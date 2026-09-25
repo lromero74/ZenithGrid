@@ -108,6 +108,50 @@ def test_floor_never_exceeds_target():
     assert compute_adaptive_allocations(bots, 200.0) == {1: 5.0, 2: 50.0}
 
 
+def test_intensity_light_keeps_two_deal_reserve():
+    # per_deal=10, lender util 0.7: medium floor 10 -> spare 5, moves money;
+    # light floor 20 -> spare max(0, 15-20) = 0, everything stands.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=10.0, util=0.7), _bot(2, 50.0, 9, 9, per_deal=10.0, util=1.0)]
+
+    assert compute_adaptive_allocations(bots, 200.0, "light") == {1: 50.0, 2: 50.0}
+
+    moved = compute_adaptive_allocations(bots, 200.0, "medium")
+    assert moved[1] == pytest.approx(45.0)
+    assert moved[2] == pytest.approx(55.0)
+
+
+def test_intensity_heavy_borrower_asks_two_deals():
+    # Heavy borrowers ask 2 x per_deal; lender spare 45 covers the 10 ask.
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    result = compute_adaptive_allocations(bots, 200.0, "heavy")
+
+    assert result[1] == pytest.approx(40.0)
+    assert result[2] == pytest.approx(60.0)
+    assert sum(result.values()) == pytest.approx(100.0)
+
+
+def test_intensity_medium_is_the_default_and_unknown_falls_back():
+    bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.0), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
+
+    assert compute_adaptive_allocations(bots, 200.0) == compute_adaptive_allocations(
+        bots, 200.0, "medium"
+    )
+    assert compute_adaptive_allocations(bots, 200.0, "turbo") == compute_adaptive_allocations(
+        bots, 200.0, "medium"
+    )
+
+
+def test_normalize_adaptive_intensity():
+    from app.services.rebalance.adaptive_budgets import normalize_adaptive_intensity
+
+    assert normalize_adaptive_intensity("heavy") == "heavy"
+    assert normalize_adaptive_intensity(" Light ") == "light"
+    assert normalize_adaptive_intensity("MEDIUM") == "medium"
+    assert normalize_adaptive_intensity("turbo") == "medium"
+    assert normalize_adaptive_intensity(None) == "medium"
+
+
 def test_dust_adjustments_snap_back_to_target():
     # 0.04pp of movement is noise: leave the slider value alone.
     bots = [_bot(1, 50.0, 0, 9, per_deal=5.0, util=0.8992), _bot(2, 50.0, 9, 9, per_deal=5.0, util=1.0)]
@@ -160,7 +204,7 @@ async def _make_account(db_session, user, name="A"):
     return account
 
 
-async def _make_group(db_session, account, currency="USDC", adaptive=True):
+async def _make_group(db_session, account, currency="USDC", adaptive=True, intensity="medium"):
     group = BotRebalancerGroup(
         account_id=account.id,
         base_currency=currency,
@@ -168,6 +212,7 @@ async def _make_group(db_session, account, currency="USDC", adaptive=True):
         overweight_tolerance_pct=5.0,
         enabled=True,
         adaptive_enabled=adaptive,
+        adaptive_intensity=intensity,
     )
     db_session.add(group)
     await db_session.flush()
@@ -247,6 +292,34 @@ async def test_pass_moves_idle_share_to_full_bot(db_session, _clean_adaptive_sta
     await db_session.refresh(borrower)
     assert lender.budget_percentage == pytest.approx(48.0)
     assert borrower.budget_percentage == pytest.approx(52.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_applies_group_intensity(db_session, _clean_adaptive_state):
+    """A heavy group moves two deals: lender 50 -> 46, borrower 50 -> 54.
+
+    One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000 aggregate.
+    """
+    user = await _make_user(db_session, "adaptive-heavy@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account, intensity="heavy")
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rewritten == 2
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert lender.budget_percentage == pytest.approx(46.0)
+    assert borrower.budget_percentage == pytest.approx(54.0)
 
 
 @pytest.mark.asyncio

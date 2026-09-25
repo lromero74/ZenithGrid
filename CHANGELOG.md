@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.54.0] - 2026-09-24
+
+### Added
+
+- Adaptive rebalancer **lend strength** (Light / Medium / Heavy) per
+  currency group. Light lenders keep a two-deal reserve, Heavy borrowers
+  ask two deals per pass; Medium is unchanged behavior and the default.
+  The one-deal lender reserve still holds at every level.
+
 ## [v3.53.14] - 2026-09-24
 
 ### Fixed

@@ -391,6 +391,11 @@ class BotRebalancerGroup(Base):
     # Adaptive mode: lend idle bots' unused share to full bots as a temporary
     # soft-ceiling bump (reversible; totals still capped at max_total_pct).
     adaptive_enabled = Column(Boolean, default=False)
+    # Adaptive intensity: light (lenders keep a two-deal reserve), medium
+    # (one-deal ask, one-deal reserve — the original behavior), heavy
+    # (borrowers ask two deals per pass). Unknown values fail closed to
+    # medium in the engine; default medium preserves current behavior.
+    adaptive_intensity = Column(String(10), default="medium")
     created_at = Column(DateTime, default=utcnow)
 
 
