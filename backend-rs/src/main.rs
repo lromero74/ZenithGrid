@@ -1,0 +1,53 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use sqlx::postgres::PgPoolOptions;
+use zenith::config::Settings;
+use zenith::version::GitVersion;
+use zenith::{AppState, app, pytime};
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    // Same .env the Python backend reads (cwd = backend/ by convention).
+    let env_file = std::env::var("ZENITH_ENV_FILE").unwrap_or_else(|_| ".env".into());
+    let settings = Settings::load(Some(&env_file))?;
+    let port: u16 = std::env::var("ZENITH_RS_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8200);
+    let host = std::env::var("ZENITH_RS_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let repo_root = std::env::var("ZENITH_REPO_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(".."));
+
+    let db = PgPoolOptions::new()
+        .max_connections(10)
+        .connect_lazy_with(zenith::db::connect_options(&settings.database_url)?);
+
+    let state = AppState {
+        settings: Arc::new(settings),
+        db,
+        version: Arc::new(GitVersion::new(repo_root)),
+        started_at: pytime::utcnow(),
+    };
+
+    let addr: SocketAddr = format!("{host}:{port}").parse()?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!(
+        "zenith-server listening on {addr} (role={})",
+        state.settings.process_role
+    );
+    axum::serve(listener, app(state))
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}

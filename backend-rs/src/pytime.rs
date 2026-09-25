@@ -1,0 +1,45 @@
+//! Python-compatible datetime rendering. The Python backend stores naive UTC
+//! datetimes and FastAPI serializes them with `datetime.isoformat()`, which
+//! omits the fractional part when microseconds are zero.
+
+use chrono::{NaiveDateTime, Timelike, Utc};
+
+/// `datetime.isoformat()` for a naive datetime.
+pub fn isoformat(dt: &NaiveDateTime) -> String {
+    let micros = dt.nanosecond() / 1_000;
+    if micros == 0 {
+        dt.format("%Y-%m-%dT%H:%M:%S").to_string()
+    } else {
+        format!("{}.{:06}", dt.format("%Y-%m-%dT%H:%M:%S"), micros)
+    }
+}
+
+/// `app.utils.timeutil.utcnow()`: naive UTC, microsecond precision.
+pub fn utcnow() -> NaiveDateTime {
+    let now = Utc::now().naive_utc();
+    now.with_nanosecond(now.nanosecond() / 1_000 * 1_000)
+        .unwrap_or(now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn isoformat_matches_python() {
+        let d = NaiveDate::from_ymd_opt(2026, 9, 25).unwrap();
+        assert_eq!(
+            isoformat(&d.and_hms_micro_opt(5, 42, 48, 210_584).unwrap()),
+            "2026-09-25T05:42:48.210584"
+        );
+        assert_eq!(
+            isoformat(&d.and_hms_micro_opt(5, 42, 48, 5).unwrap()),
+            "2026-09-25T05:42:48.000005"
+        );
+        assert_eq!(
+            isoformat(&d.and_hms_opt(5, 42, 48).unwrap()),
+            "2026-09-25T05:42:48"
+        );
+    }
+}
