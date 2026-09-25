@@ -27,6 +27,41 @@ UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # Verified GETs that are not safe or not meaningful to replay live.
 SKIP: set = set()
 
+# Where to find real values for path parameters: (list route, id field).
+# Values come from the Python API as the smoke user, so they are real rows
+# that user can see. Routes whose parameters have no source are reported as
+# skipped, never silently passed.
+PARAM_SOURCES = {"bot_id": ("/api/bots/", "id")}
+MAX_IDS_PER_PARAM = 3
+
+
+def resolve_params(token):
+    values = {}
+    for name, (path, field) in PARAM_SOURCES.items():
+        status, body = fetch(8100, path, token)
+        try:
+            rows = json.loads(body) if status == 200 else []
+        except ValueError:
+            rows = []
+        if isinstance(rows, dict):
+            rows = next((v for v in rows.values() if isinstance(v, list)), [])
+        values[name] = [str(r[field]) for r in rows if isinstance(r, dict) and field in r][:MAX_IDS_PER_PARAM]
+    return values
+
+
+def concrete_paths(template, values):
+    import re
+
+    names = re.findall(r"\{([^}:]+)[^}]*\}", template)
+    if not names:
+        return [template]
+    if any(not values.get(n) for n in names):
+        return []
+    paths = [template]
+    for n in names:
+        paths = [re.sub(r"\{" + n + r"[^}]*\}", v, p) for p in paths for v in values[n]]
+    return paths
+
 
 def fetch(port, path, token):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
@@ -60,17 +95,22 @@ def main():
     token = hostauth.mint_access_token(args.user_id)
     routes = [
         r for r in json.load(open(args.ledger))["routes"]
-        if r["rust"] and r["covered"] and r["method"] == "GET" and "{" not in r["path"]
-        and r["path"] not in SKIP
+        if r["rust"] and r["covered"] and r["method"] == "GET" and r["path"] not in SKIP
     ]
-    failed = 0
+    values = resolve_params(token)
+    failed = checked = 0
     for r in routes:
         tok = token if r["auth"] else None
-        (ps, pb), (rs, rb) = fetch(8100, r["path"], tok), fetch(8200, r["path"], tok)
-        same = ps == rs and normalize(r["path"], pb) == normalize(r["path"], rb)
-        print(f"{'OK  ' if same else 'DIFF'} GET {r['path']} python={ps} rust={rs}")
-        failed += not same
-    print(f"live parity: {len(routes) - failed}/{len(routes)} identical")
+        paths = concrete_paths(r["path"], values)
+        if not paths:
+            print(f"SKIP GET {r['path']} (no live values for its path parameters)")
+        for path in paths:
+            (ps, pb), (rs, rb) = fetch(8100, path, tok), fetch(8200, path, tok)
+            same = ps == rs and normalize(r["path"], pb) == normalize(r["path"], rb)
+            print(f"{'OK  ' if same else 'DIFF'} GET {path} python={ps} rust={rs}")
+            failed += not same
+            checked += 1
+    print(f"live parity: {checked - failed}/{checked} identical")
     sys.exit(1 if failed else 0)
 
 

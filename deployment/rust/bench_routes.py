@@ -102,9 +102,12 @@ def main():
     import hostauth
 
     token = hostauth.mint_access_token(int(os.environ.get("ZENITH_SMOKE_USER_ID", "1")), ttl_seconds=900)
+    import live_parity
+
+    values = live_parity.resolve_params(token)
     routes = [
         r for r in ledger["routes"]
-        if r["rust"] and r["covered"] and r["method"] == "GET" and "{" not in r["path"]
+        if r["rust"] and r["covered"] and r["method"] == "GET" and r["path"] not in live_parity.SKIP
     ]
     result = {
         "tag": args.tag,
@@ -115,9 +118,13 @@ def main():
     }
     for r in routes:
         tok = token if r["auth"] else None
+        paths = live_parity.concrete_paths(r["path"], values)
+        if not paths:
+            continue
+        # One representative concrete path per templated route.
         result["routes"][r["path"]] = {
-            "python": bench(8100, r["path"], args.requests, args.concurrency, args.warmup, tok),
-            "rust": bench(8200, r["path"], args.requests, args.concurrency, args.warmup, tok),
+            "python": bench(8100, paths[0], args.requests, args.concurrency, args.warmup, tok),
+            "rust": bench(8200, paths[0], args.requests, args.concurrency, args.warmup, tok),
         }
     result["rss_kb"] = {"python_web": rss_kb(8100), "rust": rss_kb(8200)}
     json.dump(result, sys.stdout, indent=1)
