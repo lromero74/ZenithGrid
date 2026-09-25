@@ -173,6 +173,7 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     is never read or written.
     """
     from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
 
     from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
 
@@ -248,7 +249,20 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
             ))
             live_by_id[bot.id] = float(bot.budget_percentage or 0.0)
         except Exception as exc:
-            logger.warning("Adaptive pass skipped bot %s: %s", getattr(bot, "id", None), exc)
+            # Reset the shared session before the next bot: a dead query
+            # aborts the transaction and every sibling would otherwise
+            # cascade 'invalid transaction' (the per-bot body above is
+            # read-only, so discarding its transaction state is safe).
+            # Driver-level deaths keep their traceback for diagnosis.
+            logger.warning(
+                "Adaptive pass skipped bot %s: %s",
+                getattr(bot, "id", None), exc,
+                exc_info=isinstance(exc, DBAPIError),
+            )
+            try:
+                await db.rollback()
+            except Exception:
+                logger.debug("Adaptive pass: session reset failed for account %s", account_id)
 
     if not states:
         return 0
@@ -285,6 +299,12 @@ async def run_due_adaptive_passes(
     from app.models.trading import BotRebalancerGroup
 
     try:
+        # Start from a clean transaction: the caller (monitor loop) reuses a
+        # long-lived session whose transaction may hold aborted state from
+        # earlier work. The scan is read-only up to each pass's own commit,
+        # so resetting first is safe — and one dead query must not doom the
+        # whole scan (prod: siblings cascaded 'invalid transaction').
+        await db.rollback()
         result = await db.execute(
             select(BotRebalancerGroup).where(
                 BotRebalancerGroup.enabled.is_(True),
