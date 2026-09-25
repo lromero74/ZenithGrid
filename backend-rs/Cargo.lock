@@ -2402,7 +2402,6 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
- "dotenvy",
  "http-body-util",
  "jsonwebtoken",
  "serde",
