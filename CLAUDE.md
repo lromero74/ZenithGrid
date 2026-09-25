@@ -47,6 +47,7 @@ As of 2026-09-24 the backend is being migrated to Rust (plan:
 - **v4 work** (Rust, parity harness, migration plumbing) branches from `main` and merges into `main`. Rust strangler releases are tagged **`rust-X.Y.Z`** (they rank below `v3.*` in `git tag --sort=-version:refname`) and shipped with `deployment/rust/ship-rust.sh`. **Never create any `v4.*` tag before the v4.0.0 release**: prod reads the highest fetched tag as "latest", so a stray v4 tag shows up on the live v3 app.
 - **Tests never trade against a live account.** The parity suite enforces this (`parity/safety.py`: credential scrub, parity-only database, outbound network blocked); keep every new test inside those guards.
 - **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `release/v3.x` and reaches `main` through the forward merge.
+- **Bugs found while porting are fixed in BOTH backends, never mirrored.** When the parity suite exposes a v3 bug (a 500, a wrong value), fix it test-first in v3 (release on `release/v3.x`), then make Rust match the fixed behavior. Parity is with *correct* v3 behavior, not with its defects. (Louis, 2026-09-25; examples: v3.54.7 aware datetimes, v3.54.8 negative offsets.)
 - **Version numbers:** `v3.x` keeps the minor-rolls-at-99 policy within 3.x. v4.0.0 is reserved for the first Rust-served release, not for rolling the odometer. If 3.x ever reaches 3.99, continue with patch releases or ask Louis.
 
 ## Test-Driven Development
