@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.54.4] - 2026-09-25
+
+### Fixed
+
+- Live market data warms up again after a restart. A bookkeeping step in the
+  streaming engine re-scanned its whole backlog every time a candle closed;
+  once the backlog grew, the trading engine spent all of its time on that,
+  fell behind on the live feeds (reconnects, stale prices), and never
+  finished warming up price history. The step now costs the same no matter
+  how large the backlog is.
 ## [v3.54.3] - 2026-09-25
 
 ### Fixed

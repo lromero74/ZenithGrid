@@ -1780,6 +1780,8 @@
     "classes": {
       "ShadowCloseCaptureWriter": [
         "__init__",
+        "_clear_pending",
+        "_drop_pending",
         "_next_batch",
         "_run_capture_writer",
         "flush",
