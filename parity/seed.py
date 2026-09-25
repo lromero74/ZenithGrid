@@ -12,7 +12,9 @@ from datetime import datetime
 T0 = datetime(2026, 9, 1, 12, 0, 0)
 PASSWORD = "Parity-Passw0rd!"
 
-ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID = 1, 2, 3, 4, 5
+ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
+USER_ACCOUNT, ADMIN_ACCOUNT = 1, 2
+USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
 REVOKED_JTI = "parity-revoked-jti"
@@ -40,6 +42,7 @@ async def _populate(url: str) -> None:
             (INACTIVE_ID, "inactive@parity.test", False, False),
             (OTHER_ID, "other@parity.test", False, True),
             (BULK_REVOKED_ID, "bulk@parity.test", False, True),
+            (EXPIRED_MEMBER_ID, "expired@parity.test", False, True),
         ):
             db.add(User(
                 id=uid, email=email, hashed_password=hashed, is_active=active,
@@ -91,6 +94,42 @@ async def _populate(url: str) -> None:
             "SELECT setval('social.chat_channels_id_seq', 100)",
             "SELECT setval('social.chat_channel_members_id_seq', 100)",
             "SELECT setval('social.chat_messages_id_seq', 100)",
+            # Accounts (no exchange keys, ever: see safety.py) and sharing:
+            # user 4 is an active shadow on user 2's account; user 6's
+            # membership expired.
+            f"INSERT INTO trading.accounts (id, user_id, name, type, is_default, is_active, exchange, "
+            f"created_at, updated_at, is_paper_trading) VALUES "
+            f"({USER_ACCOUNT}, {USER_ID}, 'User CB', 'cex', true, true, 'coinbase', '{T0}', '{T0}', false), "
+            f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true)",
+            f"INSERT INTO auth.account_memberships (id, account_id, user_id, role, invited_by_user_id, "
+            f"joined_at, expires_at) VALUES "
+            f"(1, {USER_ACCOUNT}, {OTHER_ID}, 'shadow', {USER_ID}, '{T0}', NULL), "
+            f"(2, {USER_ACCOUNT}, {EXPIRED_MEMBER_ID}, 'manager', {USER_ID}, '{T0}', '{PAST}')",
+            # Bots (created stopped: dev bots must never run).
+            f"INSERT INTO trading.bots (id, user_id, name, account_id, exchange_type, strategy_type, "
+            f"strategy_config, product_id, product_ids, is_active, created_at, updated_at) VALUES "
+            f"({USER_BOT}, {USER_ID}, 'User DCA', {USER_ACCOUNT}, 'cex', 'indicator_based', '{{}}', "
+            f"'ETH-USD', '[\"ETH-USD\", \"BTC-USD\"]', false, '{T0}', '{T0}'), "
+            f"({ADMIN_BOT}, {ADMIN_ID}, 'Admin Grid', {ADMIN_ACCOUNT}, 'cex', 'grid', '{{}}', "
+            f"'BTC-USD', '[\"BTC-USD\"]', false, '{T0}', '{T0}'), "
+            f"({USER_BOT_NO_ACCOUNT}, {USER_ID}, 'Orphan', NULL, 'cex', 'indicator_based', '{{}}', "
+            f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}')",
+            # AI bot logs: mixed products/positions/times, JSON context, NULLs.
+            "INSERT INTO system.ai_bot_logs (id, bot_id, position_id, timestamp, thinking, decision, "
+            "confidence, current_price, position_status, product_id, context) VALUES "
+            f"(1, {USER_BOT}, NULL, '2026-09-01 10:00:00', 'watching', 'hold', 55.5, 2500.25, 'none', "
+            "'ETH-USD', '{\"rsi\": 41.2, \"notes\": [\"a\", \"b\"]}'), "
+            f"(2, {USER_BOT}, 7, '2026-09-01 11:30:00.123456', 'entry', 'buy', 80, 2490.1, 'open', "
+            "'ETH-USD', NULL), "
+            f"(3, {USER_BOT}, NULL, '2026-09-02 09:15:00', 'btc view', 'hold', NULL, NULL, NULL, "
+            "'BTC-USD', '{}'), "
+            f"(4, {USER_BOT}, 7, '2026-09-03 08:00:00', 'exit', 'sell', 91.25, 2610, 'closed', 'ETH-USD', "
+            "'{\"pnl\": 4.2}'), "
+            f"(5, {ADMIN_BOT}, NULL, '2026-09-02 12:00:00', 'grid', 'hold', 1, 60000, NULL, 'BTC-USD', NULL)",
+            "SELECT setval('trading.accounts_id_seq', 100)",
+            "SELECT setval('auth.account_memberships_id_seq', 100)",
+            "SELECT setval('trading.bots_id_seq', 100)",
+            "SELECT setval('system.ai_bot_logs_id_seq', 100)",
             # Keep sequences ahead of the fixed ids.
             "SELECT setval('auth.users_id_seq', 100)",
             "SELECT setval('auth.groups_id_seq', 100)",

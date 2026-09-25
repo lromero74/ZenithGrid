@@ -8,6 +8,7 @@ use axum::middleware;
 use crate::AppState;
 
 pub mod auth;
+pub mod bots;
 pub mod chat;
 pub mod system;
 
@@ -16,6 +17,7 @@ pub fn router() -> Router<AppState> {
         .merge(system::router())
         .merge(auth::router())
         .merge(chat::router())
+        .merge(bots::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
