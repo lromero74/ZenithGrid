@@ -182,6 +182,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         return 0
     if not getattr(group, "adaptive_enabled", False):
         return 0
+    # Extract plain values up front: a mid-pass recovery rollback expires
+    # every ORM instance, and expired attribute reads raise MissingGreenlet
+    # under AsyncSession (participants are reloaded by the handler itself).
+    max_total_pct = float(getattr(group, "max_total_pct", 0.0) or 0.0)
 
     from app.models import Bot
 
@@ -272,7 +276,7 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
 
     if not states:
         return 0
-    allocations = compute_adaptive_allocations(states, float(group.max_total_pct or 0.0))
+    allocations = compute_adaptive_allocations(states, max_total_pct)
     by_id = {b.id: b for b in participants}
     rewritten = 0
     for bot_id, effective in allocations.items():
