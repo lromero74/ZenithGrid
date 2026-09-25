@@ -1,5 +1,22 @@
 # Changelog
 
+## [v3.54.10] - 2026-09-25
+
+### Fixed
+
+- Coin categories are now resolved the same way everywhere, with a fixed
+  precedence: your own override, then an exchange-specific rating, then the
+  general rating. Previously the trading filter and the positions list each
+  had their own copy and could pick whichever row the database returned
+  last, so a coin flagged at risk of delisting on your exchange could still
+  be treated as approved.
+- The positions list no longer shows a coin rating that belongs to a
+  different exchange than the position's account.
+- A limit close that has fully filled now shows as 100% filled instead of 0%.
+- Live orders on a deal are always listed in the same order.
+- Checking a single coin's category (`/api/blacklist/check/...`) now knows
+  about the Meme and Delist-risk categories, and reports hand-blacklisted
+  coins as Blacklisted.
 ## [v3.54.9] - 2026-09-25
 
 ### Fixed
