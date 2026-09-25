@@ -437,6 +437,8 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
     the next bot (prod: the first death cascaded 'invalid transaction' onto
     every sibling and the whole pass no-op'd). The dead bot is skipped and
     the siblings still move."""
+    from sqlalchemy import event
+
     from app.services.rebalance.adaptive_budgets import run_adaptive_budget_pass
 
     user = await _make_user(db_session, "adaptive-due7@example.com")
@@ -452,12 +454,15 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
             raise RuntimeError("underlying connection is closed")
         return {lender.id: [], borrower.id: [object()] * 9}[bot.id]
 
+    # Observe rollbacks via the session event hook: patching
+    # AsyncSession.rollback itself breaks its greenlet plumbing
+    # (MissingGreenlet on later IO).
     rollback_calls = []
-    orig_rollback = db_session.rollback
-
-    async def rollback_spy():
-        rollback_calls.append(1)
-        return await orig_rollback()
+    event.listen(
+        db_session.sync_session,
+        "after_rollback",
+        lambda *args: rollback_calls.append(1),
+    )
 
     exchange = _make_exchange()
     p2, p3 = _patch_position_deps(
@@ -471,7 +476,6 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
         ),
         p2,
         p3,
-        patch.object(db_session, "rollback", rollback_spy),
     ):
         rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
