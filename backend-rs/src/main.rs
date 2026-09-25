@@ -1,4 +1,9 @@
 use std::net::SocketAddr;
+
+// musl's allocator keeps freed memory mapped (RSS stayed at ~440 MiB after a
+// burst of large /api/positions/ responses); mimalloc returns it.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use std::path::PathBuf;
 use std::sync::Arc;
 
