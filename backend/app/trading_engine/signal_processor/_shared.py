@@ -17,7 +17,12 @@ from app.models import OrderHistory, Position, Signal
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.sell_executor import execute_sell
 from app.trading_engine.trade_context import TradeContext
-from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled, get_configured_max_concurrent_deals
+from app.trading_engine.soft_ceiling_config import (
+    get_configured_max_concurrent_deals,
+    is_soft_ceiling_enabled,
+    largest_quote_minimum,
+    soft_ceiling_max,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -449,28 +454,10 @@ async def calculate_soft_ceiling(
     from app.strategies.safety_order_calculator import get_total_multiplier
     multiplier = get_total_multiplier(strategy.config)
 
-    # 3. Find the largest minimum order size among ALL selected pairs
-    # (The 'worst case' coin that dictates our ceiling)
-    from app.services.order_validation import get_product_minimums
-    max_min_quote = 0.0
+    # 3. Find the largest minimum order size among the selected pairs
+    # (The 'worst case' coin that dictates our ceiling; one lookup per quote)
     product_ids = bot.product_ids or [bot.product_id]
-
-    # Group by quote currency — pairs sharing the same quote (e.g. all *-USD)
-    # share the same minimum. Query one per unique quote, not one per pair.
-    quote_currency_map: dict = {}  # quote_currency -> (product_id, min_quote)
-    for pid in product_ids:
-        quote_ccy = pid.split("-")[1] if "-" in pid else "BTC"
-        if quote_ccy not in quote_currency_map:
-            quote_currency_map[quote_ccy] = pid  # first pair as representative
-
-    for quote_ccy, rep_pid in quote_currency_map.items():
-        try:
-            min_info = await get_product_minimums(exchange, rep_pid)
-            min_quote = float(min_info.get("quote_min_size", 0.0001))
-            if min_quote > max_min_quote:
-                max_min_quote = min_quote
-        except Exception as e:
-            logger.warning(f"Failed to get minimums for {rep_pid} ({quote_ccy}) during soft ceiling calc: {e}")
+    max_min_quote = await largest_quote_minimum(exchange, product_ids)
 
     if max_min_quote <= 0:
         max_min_quote = 1.0  # Fallback for USD pairs
@@ -481,18 +468,14 @@ async def calculate_soft_ceiling(
     # Safe estimate: 1 deal needs (max_min_quote * multiplier)
     required_per_deal = max_min_quote * multiplier
 
-    # 5. Effective max deals = Total Budget / Required per deal
-    import math
-    soft_max = math.floor(total_budget / required_per_deal)
-
-    # 6. Clamp between 1 and user-specified max
+    # 5-6. Effective max deals = floor(budget / per-deal), clamped to 1..user max
     user_max = get_configured_max_concurrent_deals(strategy.config)
-    effective_max = max(1, min(soft_max, user_max))
+    effective_max = soft_ceiling_max(total_budget, required_per_deal, user_max)
 
     logger.info(
         f"  🏠 Soft Ceiling: budget={total_budget:.2f}, "
         f"min_req={max_min_quote:.2f}, mult={multiplier:.1f}, "
-        f"calc_max={soft_max}, user_max={user_max} -> result={effective_max}"
+        f"user_max={user_max} -> result={effective_max}"
     )
 
     return effective_max

@@ -590,3 +590,142 @@ async def test_due_runner_never_raises_on_missing_exchange(db_session, _clean_ad
 
     await db_session.refresh(borrower)
     assert borrower.budget_percentage == pytest.approx(50.0)
+
+
+# ---------------------------------------------------------------------------
+# Deal cost / capacity parity with the soft ceiling (one formula, rule 13)
+# ---------------------------------------------------------------------------
+
+
+def _patch_minimums_by_pid(mins_by_pid):
+    async def fake(exchange, pid):
+        return {"quote_min_size": str(mins_by_pid[pid])}
+
+    return patch("app.services.order_validation.get_product_minimums", new=fake)
+
+
+async def _make_soft_ceiling_bot(db_session, user, account, name, target, budget, stored_max, pids):
+    bot = await _make_bot(db_session, user, account, name, target, budget=budget)
+    bot.strategy_config = {
+        "max_concurrent_deals": 30, "max_safety_orders": 2, "enable_soft_ceiling": True,
+    }
+    bot.product_id = pids[0]
+    bot.product_ids = pids
+    bot.soft_ceiling_effective_max = stored_max
+    await db_session.flush()
+    return bot
+
+
+@pytest.mark.asyncio
+async def test_pass_prices_a_deal_like_the_soft_ceiling(db_session, _clean_adaptive_state):
+    """The soft ceiling prices one deal off the first pair per quote currency
+    (ETH-USDC: 100 -> 200 with the 2.0 multiplier = 2% of 10000). The adaptive
+    pass must use that same cost, not the priciest minimum across every pair
+    (prod: one $5 pair among 399 inflated the deal 5x and over-moved budget)."""
+    user = await _make_user(db_session, "adaptive-cost@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    pids = ["ETH-USDC", "API3-USDC"]
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    for bot in (lender, borrower):
+        bot.product_ids = pids
+    await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
+
+    p1, p2, _ = _patch_position_deps(
+        {lender_id: [], borrower_id: [object()] * 9},
+        {lender_id: 0.0, borrower_id: 95.0},
+    )
+    with p1, p2, _patch_minimums_by_pid({"ETH-USDC": 100.0, "API3-USDC": 500.0}):
+        await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(48.0)
+
+
+@pytest.mark.asyncio
+async def test_bumped_soft_ceiling_borrower_keeps_its_loan(db_session, _clean_adaptive_state):
+    """Capacity is measured at the target budget. A borrower already bumped to
+    52% has a live soft ceiling of 26, but holding 25 deals it is still full at
+    target (50% / 2% = 25) — it must keep the loan instead of flapping back to
+    target every other pass."""
+    user = await _make_user(db_session, "adaptive-flap@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_soft_ceiling_bot(db_session, user, account, "Lender", 50.0, 48.0, 24, ["ETH-USDC"])
+    borrower = await _make_soft_ceiling_bot(
+        db_session, user, account, "Borrower", 50.0, 52.0, 26, ["ETH-USDC"],
+    )
+    await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
+
+    p1, p2, p3 = _patch_position_deps(
+        {lender_id: [], borrower_id: [object()] * 25},
+        {lender_id: 0.0, borrower_id: 90.0},
+    )
+    with p1, p2, p3:
+        await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(48.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_feeds_target_based_utilization(db_session, _clean_adaptive_state):
+    """compute_budget_utilization reports % of the LIVE budget; the engine
+    contract is a fraction of the TARGET budget. A lender lent down to 40%
+    live that is 50% utilized there is 40% utilized against its 50% target."""
+    user = await _make_user(db_session, "adaptive-util@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0, budget=40.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0, budget=60.0)
+    await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
+
+    seen = {}
+    real = adaptive_mod.compute_adaptive_allocations
+
+    def spy(states, max_total_pct, intensity="medium"):
+        seen.update({s.bot_id: s.utilization for s in states})
+        return real(states, max_total_pct, intensity)
+
+    p1, p2, p3 = _patch_position_deps(
+        {lender_id: [], borrower_id: [object()] * 9},
+        {lender_id: 50.0, borrower_id: 95.0},
+    )
+    with p1, p2, p3, patch.object(adaptive_mod, "compute_adaptive_allocations", side_effect=spy):
+        await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+
+    assert seen[lender_id] == pytest.approx(0.40)
+    assert seen[borrower_id] == pytest.approx(0.95 * 60.0 / 50.0)
+
+
+@pytest.mark.asyncio
+async def test_soft_ceiling_uses_the_shared_deal_cost(_clean_adaptive_state):
+    """Parity: calculate_soft_ceiling and the adaptive pass share one deal-cost
+    and one clamp implementation (floor(budget / cost), clamped to 1..max)."""
+    from types import SimpleNamespace
+
+    from app.trading_engine.signal_processor._shared import calculate_soft_ceiling
+    from app.trading_engine.soft_ceiling_config import largest_quote_minimum, soft_ceiling_max
+
+    config = {"max_concurrent_deals": 30, "max_safety_orders": 2, "enable_soft_ceiling": True}
+    bot = SimpleNamespace(
+        strategy_config=config, product_ids=["ETH-USDC", "API3-USDC"], product_id="ETH-USDC",
+        get_reserved_balance=lambda aggregate: aggregate * 0.5,
+    )
+    ctx = SimpleNamespace(bot=bot, strategy=SimpleNamespace(config=config), exchange=MagicMock())
+    with _patch_minimums_by_pid({"ETH-USDC": 100.0, "API3-USDC": 500.0}):
+        ceiling = await calculate_soft_ceiling(ctx, 10000.0)
+        min_quote = await largest_quote_minimum(ctx.exchange, bot.product_ids)
+
+    assert min_quote == pytest.approx(100.0)
+    assert ceiling == soft_ceiling_max(5000.0, min_quote * 2.0, 30) == 25
+    assert soft_ceiling_max(0.0, 200.0, 30) == 1
+    assert soft_ceiling_max(1e9, 200.0, 30) == 30
