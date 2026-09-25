@@ -173,6 +173,7 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     is never read or written.
     """
     from sqlalchemy import select
+    from sqlalchemy.exc import DBAPIError
 
     from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
 
@@ -181,6 +182,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         return 0
     if not getattr(group, "adaptive_enabled", False):
         return 0
+    # Extract plain values up front: a mid-pass recovery rollback expires
+    # every ORM instance, and expired attribute reads raise MissingGreenlet
+    # under AsyncSession (participants are reloaded by the handler itself).
+    max_total_pct = float(getattr(group, "max_total_pct", 0.0) or 0.0)
 
     from app.models import Bot
 
@@ -248,11 +253,30 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
             ))
             live_by_id[bot.id] = float(bot.budget_percentage or 0.0)
         except Exception as exc:
-            logger.warning("Adaptive pass skipped bot %s: %s", getattr(bot, "id", None), exc)
+            # Reset the shared session before the next bot: a dead query
+            # aborts the transaction and every sibling would otherwise
+            # cascade 'invalid transaction' (the per-bot body above is
+            # read-only, so discarding its transaction state is safe).
+            # Driver-level deaths keep their traceback for diagnosis.
+            # A rollback expires every ORM instance, and expired attribute
+            # reads raise MissingGreenlet under AsyncSession — so reload all
+            # participants before continuing, or the "reset" just trades one
+            # cascade for another.
+            logger.warning(
+                "Adaptive pass skipped bot %s: %s",
+                getattr(bot, "id", None), exc,
+                exc_info=isinstance(exc, DBAPIError),
+            )
+            try:
+                await db.rollback()
+                for other in participants:
+                    await db.refresh(other)
+            except Exception:
+                logger.debug("Adaptive pass: session reset failed for account %s", account_id)
 
     if not states:
         return 0
-    allocations = compute_adaptive_allocations(states, float(group.max_total_pct or 0.0))
+    allocations = compute_adaptive_allocations(states, max_total_pct)
     by_id = {b.id: b for b in participants}
     rewritten = 0
     for bot_id, effective in allocations.items():
@@ -285,6 +309,11 @@ async def run_due_adaptive_passes(
     from app.models.trading import BotRebalancerGroup
 
     try:
+        # NOTE: no session reset here — the caller (monitor loop) may hold
+        # uncommitted work on this session and a rollback would discard it.
+        # Resilience against a poisoned transaction lives one level down, in
+        # the pass's per-bot handler, which only resets after a failure (an
+        # already-aborted transaction holds nothing committable).
         result = await db.execute(
             select(BotRebalancerGroup).where(
                 BotRebalancerGroup.enabled.is_(True),
