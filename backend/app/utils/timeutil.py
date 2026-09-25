@@ -12,6 +12,9 @@ runtime. Anywhere you would have written ``datetime.utcnow()`` (or passed
 """
 
 from datetime import datetime, timezone
+from typing import Annotated, Optional
+
+from pydantic import AfterValidator
 
 
 def utcnow() -> datetime:
@@ -26,3 +29,21 @@ def utcfromtimestamp(ts: float) -> datetime:
     UTC value, using the non-deprecated timezone-aware API.
     """
     return datetime.fromtimestamp(ts, timezone.utc).replace(tzinfo=None)
+
+
+def to_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
+    """Normalize an aware datetime to naive UTC; naive values pass through.
+
+    pydantic parses "...Z", "+02:00" and bare Unix timestamps as AWARE
+    datetimes. This codebase is naive UTC, so aware inputs must be converted
+    at the boundary (comparing them with naive values raises TypeError, and
+    asyncpg rejects them for ``timestamp without time zone`` columns).
+    """
+    if value is None or value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+#: Use for every datetime that arrives from a client (query params, request
+#: bodies): accepts anything pydantic accepts, always yields naive UTC.
+NaiveUtcDatetime = Annotated[datetime, AfterValidator(to_naive_utc)]

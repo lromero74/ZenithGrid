@@ -5876,6 +5876,7 @@
   "backend/app/utils/timeutil.py": {
     "classes": {},
     "functions": [
+      "to_naive_utc",
       "utcfromtimestamp",
       "utcnow"
     ]
