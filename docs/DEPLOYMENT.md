@@ -45,14 +45,15 @@ snapshot's old data into a live trader.
 
 ## Tagged release procedure (fedora.local, current prod)
 
-1. Merge the release branch into `main`, tag, push, confirm clean. Bump
+1. Merge the release branch into `release/v3.x` (the v3 line prod runs), tag,
+   forward-merge `release/v3.x` into `main`, push both plus the tag, confirm clean. Bump
    `docs/architecture/index.json` and verify with
    `python scripts/check_version_consistency.py` (exit 0).
 2. On the host, update the checkout and confirm the tag:
 
    ```bash
-   ssh fedora.local 'cd ~/ZenithGrid && git fetch --tags origin && git checkout main \
-     && git pull --ff-only && git describe --tags --exact-match'
+   ssh fedora.local 'cd ~/ZenithGrid && git fetch --tags origin && git checkout vX.Y.Z \
+     && git describe --tags --exact-match'
    ```
 3. Build the frontend **off-host** from the tagged checkout (never into the
    live production `dist`), upload it, and activate it:
@@ -80,7 +81,8 @@ snapshot's old data into a live trader.
 
 ## Tagged release procedure (Lightsail, when promoted)
 
-1. Merge the release branch into `main`, tag, push, confirm clean. Bump the
+1. Merge the release branch into `release/v3.x` (the v3 line prod runs), tag,
+   forward-merge `release/v3.x` into `main`, push both plus the tag, confirm clean. Bump the
    `version`/`updated` header in `docs/architecture/index.json` and verify with
    `python scripts/check_version_consistency.py` (exit 0).
 2. Build the frontend **off-host** from the tagged checkout (never the live

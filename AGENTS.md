@@ -11,7 +11,7 @@ the repo with other agents and with the production host.
 
 ```bash
 git fetch origin
-git pull --ff-only origin main      # or: git rebase origin/main on your branch
+git pull --ff-only                  # on release/v3.x (prod/Python) or main (v4/Rust)
 git describe --tags                  # confirm what version you're actually on
 ```
 
@@ -44,7 +44,12 @@ both health endpoints). Outside the skill, leave work uncommitted for review.
 
 ## Core rules (see CLAUDE.md for the full set)
 
-- **New work in dev branches** — never commit directly to `main`. After required
+- **Release lines** — prod runs **v3 (Python)** from tags on `release/v3.x`; `main` is the
+  **v4 (Rust)** trunk. v3 work branches from and merges into `release/v3.x`, then
+  `release/v3.x` is forward-merged into `main`. Prod deploys a tag, never a branch tip.
+  No tags on `main` until v4.0.0. Paths owned by both backends change in both with a
+  parity test. Full rules: CLAUDE.md, "Release Lines".
+- **New work in dev branches** — never commit directly to `main` or `release/v3.x`. After required
   checks pass, merge and deploy work within the user's requested scope without
   asking for separate release confirmation. Honor any explicit request to hold a release.
 - **Test first (TDD).** Write the failing test before the implementation.
@@ -146,7 +151,7 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local
   2026-09-24.)
 - **Canonical deploy (fedora):** on the host, `cd ~/ZenithGrid && git fetch
-  --tags origin && git checkout main && git pull --ff-only` (the host has
+  --tags origin && git checkout vX.Y.Z` (a v3 tag from `release/v3.x`; the host has
   GitHub credentials), then verify `git describe --tags --exact-match`. Build
   the frontend off-host into `frontend/releases/vX.Y.Z/`, rsync it to the
   host, and activate with `bash deployment/activate-frontend-release.sh
