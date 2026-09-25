@@ -1,0 +1,139 @@
+{
+ "tag": "rust-0.3.0",
+ "measured_at": "2026-09-25T10:20:40Z",
+ "ledger": {
+  "routes": 393,
+  "rust": 6,
+  "verified": 6
+ },
+ "load": {
+  "requests": 400,
+  "concurrency": 8
+ },
+ "routes": {
+  "/api/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 8.062,
+    "p95_ms": 9.894,
+    "p99_ms": 11.708,
+    "mean_ms": 8.192,
+    "rps": 968.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.193,
+    "p95_ms": 3.553,
+    "p99_ms": 5.551,
+    "mean_ms": 1.492,
+    "rps": 4948.4
+   }
+  },
+  "/api/auth/me": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 44.377,
+    "p95_ms": 56.542,
+    "p99_ms": 180.101,
+    "mean_ms": 48.044,
+    "rps": 165.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.225,
+    "p95_ms": 4.127,
+    "p99_ms": 11.187,
+    "mean_ms": 2.515,
+    "rps": 3118.6
+   }
+  },
+  "/api/brand": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.103,
+    "p95_ms": 8.67,
+    "p99_ms": 8.954,
+    "mean_ms": 4.174,
+    "rps": 1898.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.11,
+    "p95_ms": 3.323,
+    "p99_ms": 5.676,
+    "mean_ms": 1.408,
+    "rps": 5224.3
+   }
+  },
+  "/api/chat/unread": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 52.135,
+    "p95_ms": 77.544,
+    "p99_ms": 160.827,
+    "mean_ms": 56.827,
+    "rps": 140.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.215,
+    "p95_ms": 3.2,
+    "p99_ms": 4.172,
+    "mean_ms": 2.302,
+    "rps": 3380.4
+   }
+  },
+  "/api/health": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 7.252,
+    "p95_ms": 9.323,
+    "p99_ms": 9.835,
+    "mean_ms": 7.419,
+    "rps": 1069.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.192,
+    "p95_ms": 3.194,
+    "p99_ms": 4.44,
+    "mean_ms": 1.443,
+    "rps": 5099.7
+   }
+  },
+  "/api/health/version": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 6.834,
+    "p95_ms": 11.227,
+    "p99_ms": 13.406,
+    "mean_ms": 7.545,
+    "rps": 1052.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.945,
+    "p95_ms": 3.367,
+    "p99_ms": 5.053,
+    "mean_ms": 1.242,
+    "rps": 5706.8
+   }
+  }
+ },
+ "rss_kb": {
+  "python_web": 182152,
+  "rust": 6604
+ }
+}
