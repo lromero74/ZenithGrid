@@ -67,7 +67,7 @@ async def create_ai_bot_log(
 async def get_ai_bot_logs(
     bot_id: int,
     limit: int = Query(50, ge=1, le=1000),
-    offset: int = 0,
+    offset: int = Query(0, ge=0),
     product_id: Optional[str] = None,
     position_id: Optional[int] = None,
     since: Optional[NaiveUtcDatetime] = None,
@@ -123,7 +123,7 @@ async def get_ai_bot_logs(
 async def get_unified_decision_logs(
     bot_id: int,
     limit: int = Query(50, ge=1, le=1000),
-    offset: int = 0,
+    offset: int = Query(0, ge=0),
     product_id: Optional[str] = None,
     since: Optional[NaiveUtcDatetime] = None,
     db: AsyncSession = Depends(get_db),
