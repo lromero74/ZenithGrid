@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.54.3] - 2026-09-25
+
+### Fixed
+
+- The changelog in the About window shows past versions again. A release
+  tag from a different series was being treated as the oldest version,
+  which left the history empty.
 ## [v3.54.2] - 2026-09-25
 
 ### Fixed
