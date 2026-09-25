@@ -38,6 +38,13 @@ ADAPTIVE_PASS_MIN_INTERVAL_SECONDS = 300
 # value (percentage points) — avoids a DB write every pass once converged.
 ADAPTIVE_WRITE_EPSILON_PCT = 0.05
 
+# Lender/borrower intensity: how strongly idle share is lent each pass.
+# Light lenders keep a two-deal reserve; heavy borrowers ask two deals.
+# Unknown values fail closed to medium (today's behavior).
+ADAPTIVE_INTENSITIES = ("light", "medium", "heavy")
+ADAPTIVE_ASK_DEALS = {"light": 1, "medium": 1, "heavy": 2}
+ADAPTIVE_RESERVE_DEALS = {"light": 2, "medium": 1, "heavy": 1}
+
 _last_pass_at: dict[tuple[int, str], float] = {}
 
 
@@ -61,16 +68,28 @@ def _is_finite_positive(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
+def normalize_adaptive_intensity(value: Any) -> str:
+    """Map a stored intensity to light/medium/heavy; unknown fails closed to medium."""
+    text = str(value or "").strip().lower()
+    return text if text in ADAPTIVE_INTENSITIES else "medium"
+
+
 def compute_adaptive_allocations(
     bots: Sequence[AdaptiveBotState],
     max_total_pct: float,
+    intensity: str = "medium",
 ) -> dict[int, float]:
     """Return the effective budget % per bot for this pass.
 
     Every bot maps to at least its target when there is nothing to move;
     borrowers rise above target and lenders fall toward (never below) their
-    one-deal floor, with the moved total conserved.
+    reserve floor, with the moved total conserved. Intensity scales both
+    sides: light lenders keep a two-deal reserve, heavy borrowers ask two
+    deals per pass; the one-deal floor is inviolable at every level.
     """
+    intensity = normalize_adaptive_intensity(intensity)
+    ask_deals = ADAPTIVE_ASK_DEALS[intensity]
+    reserve_deals = ADAPTIVE_RESERVE_DEALS[intensity]
     result = {b.bot_id: b.target_pct for b in bots}
     valid = [
         b for b in bots
@@ -86,12 +105,12 @@ def compute_adaptive_allocations(
     if not borrowers or not lenders:
         return result
 
-    floor = {b.bot_id: min(b.target_pct, b.required_per_deal_pct) for b in valid}
+    floor = {b.bot_id: min(b.target_pct, b.required_per_deal_pct * reserve_deals) for b in valid}
     spare = {
         b.bot_id: max(0.0, b.target_pct * (1.0 - b.utilization) - floor[b.bot_id])  # type: ignore[operator]
         for b in lenders
     }
-    need = {b.bot_id: b.required_per_deal_pct for b in borrowers}
+    need = {b.bot_id: b.required_per_deal_pct * ask_deals for b in borrowers}
     total_spare = sum(spare.values())
     total_need = sum(need.values())
     if total_spare <= 0 or total_need <= 0:
@@ -185,7 +204,9 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     # Extract plain values up front: a mid-pass recovery rollback expires
     # every ORM instance, and expired attribute reads raise MissingGreenlet
     # under AsyncSession (participants are reloaded by the handler itself).
+    # Intensity is group config; getattr keeps pre-migration rows working.
     max_total_pct = float(getattr(group, "max_total_pct", 0.0) or 0.0)
+    intensity = normalize_adaptive_intensity(getattr(group, "adaptive_intensity", "medium"))
 
     from app.models import Bot
 
@@ -276,7 +297,7 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
 
     if not states:
         return 0
-    allocations = compute_adaptive_allocations(states, max_total_pct)
+    allocations = compute_adaptive_allocations(states, max_total_pct, intensity)
     by_id = {b.id: b for b in participants}
     rewritten = 0
     for bot_id, effective in allocations.items():
@@ -287,7 +308,9 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     if rewritten:
         await db.commit()
         moved = {bid: round(eff, 2) for bid, eff in allocations.items() if abs(eff - live_by_id[bid]) > 0}
-        logger.info("Adaptive budgets account=%s %s: %s", account_id, base_currency, moved)
+        logger.info(
+            "Adaptive budgets account=%s %s (%s): %s", account_id, base_currency, intensity, moved
+        )
     return rewritten
 
 
