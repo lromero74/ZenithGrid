@@ -62,7 +62,7 @@ class StreamPipelineReadinessMixin:
             warming = {
                 key for key, lookback in required.items()
                 if key not in current_gaps
-                and len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
+                and self.store.contiguous_count(*key, lookback) < lookback
             }
             exact_restart_gaps = self.get_gap_requirements(restart_only=True)
             restart_buckets = {
