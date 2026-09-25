@@ -5,8 +5,7 @@ Handles scanner/monitor log creation and retrieval for non-AI strategies.
 """
 
 import logging
-from app.utils.timeutil import utcnow
-from datetime import datetime
+from app.utils.timeutil import NaiveUtcDatetime, utcnow
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -69,7 +68,7 @@ async def get_scanner_logs(
     product_id: Optional[str] = None,
     scan_type: Optional[str] = None,
     decision: Optional[str] = None,
-    since: Optional[datetime] = None,
+    since: Optional[NaiveUtcDatetime] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
