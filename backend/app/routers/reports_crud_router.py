@@ -6,9 +6,8 @@ and viewing/downloading generated reports.
 """
 
 import json
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import NaiveUtcDatetime, utcnow
 import logging
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -92,7 +91,7 @@ class GoalCreate(BaseModel):
         None, pattern="^(amount_asc|amount_desc|custom)$"
     )
     time_horizon_months: int = Field(..., ge=1, le=120)
-    target_date: Optional[datetime] = None
+    target_date: Optional[NaiveUtcDatetime] = None
     account_id: Optional[int] = None
     chart_horizon: Optional[str] = Field("auto", pattern=r"^(auto|elapsed|full|[0-9]+)$")
     show_minimap: Optional[bool] = True  # Legacy; minimap now controlled per schedule
@@ -125,8 +124,8 @@ class GoalUpdate(BaseModel):
         None, pattern="^(amount_asc|amount_desc|custom)$"
     )
     time_horizon_months: Optional[int] = Field(None, ge=1, le=120)
-    start_date: Optional[datetime] = None
-    target_date: Optional[datetime] = None
+    start_date: Optional[NaiveUtcDatetime] = None
+    target_date: Optional[NaiveUtcDatetime] = None
     is_active: Optional[bool] = None
     chart_horizon: Optional[str] = Field(None, pattern=r"^(auto|elapsed|full|[0-9]+)$")
     show_minimap: Optional[bool] = None  # Legacy; minimap now controlled per schedule

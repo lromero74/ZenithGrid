@@ -1029,6 +1029,21 @@ class TestCreateGoal:
         result = await create_goal(body=body, db=db_session, current_user=user)
         assert result["minimap_threshold_days"] == 90
 
+    @pytest.mark.asyncio
+    async def test_create_goal_accepts_offset_aware_target_date(self, db_session):
+        """Browsers send toISOString() ("...Z"); an aware target_date compared
+        against naive utcnow() raised TypeError (500)."""
+        from datetime import timezone as _tz
+
+        user = await _make_user(db_session, "create_goal_aware@example.com")
+        target = (utcnow() + timedelta(days=400)).replace(tzinfo=_tz.utc)
+        body = GoalCreate(
+            name="Aware", target_type="balance", target_currency="USD",
+            target_value=1000.0, time_horizon_months=12, target_date=target,
+        )
+        result = await create_goal(body=body, db=db_session, current_user=user)
+        assert result["target_date"] == target.replace(tzinfo=None).isoformat()
+
     def test_goal_create_rejects_missing_income_period_for_income_target(self):
         """Failure case: income target_type without income_period is rejected."""
         with pytest.raises(ValueError):
