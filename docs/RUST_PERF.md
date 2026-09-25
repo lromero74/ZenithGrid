@@ -11,6 +11,7 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | Release | Routes on Rust | Benchmarked | Median p50 speedup | Median p99 speedup | Throughput gain | RSS Python web / Rust |
 |---|---|---|---|---|---|---|
 | rust-0.1.0 | 2/393 | 2 | 6.0x | 2.4x | 5.2x | 415 MiB / 3 MiB |
+| rust-0.2.0 | 3/393 | 3 | 6.8x | 2.0x | 5.3x | 192 MiB / 6 MiB |
 
 ## rust-0.1.0 (measured 2026-09-25T06:39:24Z, 400 req @ concurrency 8)
 
@@ -18,3 +19,11 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 |---|---|---|---|---|---|
 | `GET /api/health` | 7.078 / 10.232 | 1.269 / 4.517 | 5.6x | 1093.4 | 5068.5 |
 | `GET /api/health/version` | 8.027 / 11.463 | 1.328 / 4.732 | 6.0x | 969.6 | 4998.4 |
+
+## rust-0.2.0 (measured 2026-09-25T07:18:29Z, 400 req @ concurrency 8)
+
+| Route | Python p50 / p99 ms | Rust p50 / p99 ms | p50 speedup | Python rps | Rust rps |
+|---|---|---|---|---|---|
+| `GET /api/auth/me` | 47.134 / 158.896 | 2.274 / 10.742 | 20.7x | 159.8 | 3094.8 |
+| `GET /api/health` | 7.76 / 10.358 | 1.144 / 5.068 | 6.8x | 1001.7 | 5284.2 |
+| `GET /api/health/version` | 7.306 / 9.578 | 1.266 / 5.969 | 5.8x | 1071.1 | 4941.0 |
