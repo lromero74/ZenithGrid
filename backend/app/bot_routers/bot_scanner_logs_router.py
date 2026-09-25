@@ -64,7 +64,7 @@ async def create_scanner_log(
 async def get_scanner_logs(
     bot_id: int,
     limit: int = Query(100, ge=1, le=1000),
-    offset: int = 0,
+    offset: int = Query(0, ge=0),
     product_id: Optional[str] = None,
     scan_type: Optional[str] = None,
     decision: Optional[str] = None,
