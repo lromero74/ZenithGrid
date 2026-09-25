@@ -14,7 +14,7 @@ axum = { version = "0.8", features = ["ws", "macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 jsonwebtoken = "9"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "macros", "json"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "process", "time", "sync"] }
