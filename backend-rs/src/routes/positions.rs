@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::access::wealth_account_ids;
@@ -38,17 +38,6 @@ const LIST_SAFE_STRATEGY_CONFIG_KEYS: [&str; 13] = [
     "trailing_tp_deviation",
     "stop_loss_enabled",
     "stop_loss_percentage",
-];
-
-const OPEN_LIST_UNUSED_OPTIONAL_FIELDS: [&str; 8] = [
-    "account_id",
-    "user_attempt_number",
-    "sell_price",
-    "total_quote_received",
-    "profit_quote",
-    "btc_usd_price_at_close",
-    "profit_usd",
-    "limit_close_order_id",
 ];
 
 #[derive(sqlx::FromRow)]
@@ -333,134 +322,193 @@ async fn get_positions(
 
     let open_list = status.as_deref() == Some("open");
     let mut out = Vec::with_capacity(positions.len());
-    for pos in &positions {
-        let product_id = required(pos.product_id.clone(), "product_id")?;
-        let mut snapshot = pos.strategy_config_snapshot.clone();
-        if open_list && let Some(Value::Object(map)) = &snapshot {
-            let trimmed: Map<String, Value> = map
-                .iter()
-                .filter(|(k, _)| LIST_SAFE_STRATEGY_CONFIG_KEYS.contains(&k.as_str()))
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            snapshot = Some(Value::Object(trimmed));
+    for pos in positions {
+        let product_id = required(pos.product_id, "product_id")?;
+        let mut snapshot = pos.strategy_config_snapshot;
+        let computed_max_budget = if pos.status.as_deref() == Some("open") {
+            let bot_config = pos
+                .bot_id
+                .and_then(|id| bot_configs.get(&id))
+                .and_then(|c| c.as_ref());
+            let computed =
+                compute_resize_budget(snapshot.as_ref(), bot_config, pos.first_buy_quote_amount)
+                    .map_err(|e| ApiError::internal(e.0))?;
+            (computed > 0.0).then_some(computed)
+        } else {
+            None
+        };
+        if open_list && let Some(Value::Object(map)) = &mut snapshot {
+            map.retain(|k, _| LIST_SAFE_STRATEGY_CONFIG_KEYS.contains(&k.as_str()));
         }
-        let mut r = json!({
-            "id": pos.id,
-            "bot_id": pos.bot_id,
-            "account_id": pos.account_id,
-            "user_attempt_number": pos.user_attempt_number,
-            "user_deal_number": pos.user_deal_number,
-            "product_id": product_id,
-            "status": required(pos.status.clone(), "status")?,
-            "opened_at": opt_iso(&Some(required(pos.opened_at, "opened_at")?)),
-            "closed_at": opt_iso(&pos.closed_at),
-            "strategy_config_snapshot": snapshot,
-            "initial_quote_balance": required(pos.initial_quote_balance, "initial_quote_balance")?,
-            "max_quote_allowed": required(pos.max_quote_allowed, "max_quote_allowed")?,
-            "total_quote_spent": required(pos.total_quote_spent, "total_quote_spent")?,
-            "total_base_acquired": required(pos.total_base_acquired, "total_base_acquired")?,
-            "average_buy_price": required(pos.average_buy_price, "average_buy_price")?,
-            "sell_price": pos.sell_price,
-            "total_quote_received": pos.total_quote_received,
-            "profit_quote": pos.profit_quote,
-            "profit_percentage": pos.profit_percentage,
-            "entry_fees_quote": pos.entry_fees_quote,
-            "exit_fees_quote": pos.exit_fees_quote,
-            "btc_usd_price_at_open": pos.btc_usd_price_at_open,
-            "btc_usd_price_at_close": pos.btc_usd_price_at_close,
-            "profit_usd": pos.profit_usd,
-            "trade_count": pos.trade_count,
-            "safety_orders_deployed": pos.safety_orders_deployed.unwrap_or(0),
-            "pending_orders_count": pos.pending_order_count,
-            "first_buy_price": pos.first_buy_price,
-            "last_buy_price": pos.last_buy_price,
-            "last_error_message": pos.last_error_message,
-            "last_error_timestamp": opt_iso(&pos.last_error_timestamp),
-            "notes": pos.notes,
-            "exit_reason": pos.exit_reason,
-            "exit_source": pos.exit_source,
-            "exit_trigger_reason": pos.exit_trigger_reason,
-            "exit_process_role": pos.exit_process_role,
-            "exit_hostname": pos.exit_hostname,
-            "exit_order_id": pos.exit_order_id,
-            "closing_via_limit": required(pos.closing_via_limit, "closing_via_limit")?,
-            "limit_close_order_id": pos.limit_close_order_id,
-            "limit_order_details": null,
-            "execution_override": pos.execution_override,
-            "safety_order_plan": pos.safety_order_plan,
-            "live_orders": pending_by_pos.get(&pos.id).map(|v| v.iter().map(pending_summary).collect::<Vec<_>>()).unwrap_or_default(),
-            "is_blacklisted": false,
-            "blacklist_reason": null,
-            "coin_category": null,
-            "computed_max_budget": null,
-        });
-        let o = r.as_object_mut().expect("object");
-        if open_list {
-            for f in OPEN_LIST_UNUSED_OPTIONAL_FIELDS {
-                o.insert(f.to_string(), Value::Null);
-            }
-        }
-        let base_symbol = product_id.split('-').next().unwrap_or_default();
         let exchange = pos
             .account_id
             .and_then(|id| exchange_by_account.get(&id))
             .map(String::as_str)
             .unwrap_or("coinbase");
-        if let Some(row) = blacklist_by_exchange
+        let base_symbol = product_id.split('-').next().unwrap_or_default();
+        let blacklisted = blacklist_by_exchange
             .get(exchange)
-            .and_then(|m| m.get(base_symbol))
-        {
-            o.insert("is_blacklisted".into(), json!(true));
-            o.insert("blacklist_reason".into(), json!(row.reason));
-            o.insert(
-                "coin_category".into(),
-                json!(category_from_reason(row.reason.as_deref())),
-            );
-        }
-        if pos.status.as_deref() == Some("open") {
-            let bot_config = pos
-                .bot_id
-                .and_then(|id| bot_configs.get(&id))
-                .and_then(|c| c.as_ref());
-            let computed = compute_resize_budget(
-                pos.strategy_config_snapshot.as_ref(),
-                bot_config,
-                pos.first_buy_quote_amount,
-            )
-            .map_err(|e| ApiError::internal(e.0))?;
-            if computed > 0.0 {
-                o.insert("computed_max_budget".into(), json!(computed));
-            }
-        }
-        if pos.closing_via_limit.unwrap_or(false)
-            && let Some(order_id) = pos
-                .limit_close_order_id
+            .and_then(|m| m.get(base_symbol));
+        let limit_order_details = if pos.closing_via_limit.unwrap_or(false) {
+            pos.limit_close_order_id
                 .as_deref()
                 .filter(|s| !s.is_empty())
-            && let Some(lo) = limit_orders.get(order_id)
-        {
-            let base = lo.base_amount.unwrap_or(0.0);
-            // remaining 0.0 = fully filled; only None means "not reported".
-            let remaining = lo.remaining_base_amount.unwrap_or(base);
-            let filled = base - remaining;
-            let pct = if base > 0.0 {
-                filled / base * 100.0
+                .and_then(|id| limit_orders.get(id))
+                .map(|lo| {
+                    let base = lo.base_amount.unwrap_or(0.0);
+                    // remaining 0.0 = fully filled; only None means "not reported".
+                    let remaining = lo.remaining_base_amount.unwrap_or(base);
+                    let filled = base - remaining;
+                    LimitOrderDetails {
+                        limit_price: lo.limit_price,
+                        remaining_amount: remaining,
+                        filled_amount: filled,
+                        fill_percentage: if base > 0.0 {
+                            filled / base * 100.0
+                        } else {
+                            0.0
+                        },
+                        fills: [],
+                        status: lo.status.clone(),
+                    }
+                })
+        } else {
+            None
+        };
+        // Fields the open-positions list never reads are nulled (Python
+        // OPEN_LIST_UNUSED_OPTIONAL_FIELDS: account_id, user_attempt_number,
+        // sell_price, total_quote_received, profit_quote,
+        // btc_usd_price_at_close, profit_usd, limit_close_order_id).
+        let hide = |v| if open_list { None } else { v };
+        out.push(PositionOut {
+            id: pos.id,
+            bot_id: pos.bot_id,
+            account_id: hide(pos.account_id),
+            user_attempt_number: hide(pos.user_attempt_number),
+            user_deal_number: pos.user_deal_number,
+            status: required(pos.status, "status")?,
+            opened_at: opt_iso(&Some(required(pos.opened_at, "opened_at")?)),
+            closed_at: opt_iso(&pos.closed_at),
+            strategy_config_snapshot: snapshot,
+            initial_quote_balance: required(pos.initial_quote_balance, "initial_quote_balance")?,
+            max_quote_allowed: required(pos.max_quote_allowed, "max_quote_allowed")?,
+            total_quote_spent: required(pos.total_quote_spent, "total_quote_spent")?,
+            total_base_acquired: required(pos.total_base_acquired, "total_base_acquired")?,
+            average_buy_price: required(pos.average_buy_price, "average_buy_price")?,
+            sell_price: if open_list { None } else { pos.sell_price },
+            total_quote_received: if open_list {
+                None
             } else {
-                0.0
-            };
-            o.insert(
-                "limit_order_details".into(),
-                json!({
-                    "limit_price": lo.limit_price,
-                    "remaining_amount": remaining,
-                    "filled_amount": filled,
-                    "fill_percentage": pct,
-                    "fills": [],
-                    "status": lo.status,
-                }),
-            );
-        }
-        out.push(r);
+                pos.total_quote_received
+            },
+            profit_quote: if open_list { None } else { pos.profit_quote },
+            profit_percentage: pos.profit_percentage,
+            entry_fees_quote: pos.entry_fees_quote,
+            exit_fees_quote: pos.exit_fees_quote,
+            btc_usd_price_at_open: pos.btc_usd_price_at_open,
+            btc_usd_price_at_close: if open_list {
+                None
+            } else {
+                pos.btc_usd_price_at_close
+            },
+            profit_usd: if open_list { None } else { pos.profit_usd },
+            trade_count: pos.trade_count,
+            safety_orders_deployed: pos.safety_orders_deployed.unwrap_or(0),
+            pending_orders_count: pos.pending_order_count,
+            first_buy_price: pos.first_buy_price,
+            last_buy_price: pos.last_buy_price,
+            last_error_message: pos.last_error_message,
+            last_error_timestamp: opt_iso(&pos.last_error_timestamp),
+            notes: pos.notes,
+            exit_reason: pos.exit_reason,
+            exit_source: pos.exit_source,
+            exit_trigger_reason: pos.exit_trigger_reason,
+            exit_process_role: pos.exit_process_role,
+            exit_hostname: pos.exit_hostname,
+            exit_order_id: pos.exit_order_id,
+            closing_via_limit: required(pos.closing_via_limit, "closing_via_limit")?,
+            limit_close_order_id: if open_list {
+                None
+            } else {
+                pos.limit_close_order_id
+            },
+            limit_order_details,
+            execution_override: pos.execution_override,
+            safety_order_plan: pos.safety_order_plan,
+            live_orders: pending_by_pos
+                .get(&pos.id)
+                .map(|v| v.iter().map(pending_summary).collect())
+                .unwrap_or_default(),
+            is_blacklisted: blacklisted.is_some(),
+            blacklist_reason: blacklisted.and_then(|r| r.reason.clone()),
+            coin_category: blacklisted.map(|r| category_from_reason(r.reason.as_deref())),
+            computed_max_budget,
+            product_id,
+        });
     }
-    Ok((headers, Json(Value::Array(out))).into_response())
+    Ok((headers, Json(out)).into_response())
+}
+
+#[derive(serde::Serialize)]
+struct LimitOrderDetails {
+    limit_price: f64,
+    remaining_amount: f64,
+    filled_amount: f64,
+    fill_percentage: f64,
+    fills: [(); 0],
+    status: String,
+}
+
+/// PositionResponse, serialized straight to bytes (no intermediate Value
+/// tree: the unfiltered list is ~2.6 MB of JSON).
+#[derive(serde::Serialize)]
+struct PositionOut {
+    id: i32,
+    bot_id: Option<i32>,
+    account_id: Option<i32>,
+    user_attempt_number: Option<i32>,
+    user_deal_number: Option<i32>,
+    product_id: String,
+    status: String,
+    opened_at: Value,
+    closed_at: Value,
+    strategy_config_snapshot: Option<Value>,
+    initial_quote_balance: f64,
+    max_quote_allowed: f64,
+    total_quote_spent: f64,
+    total_base_acquired: f64,
+    average_buy_price: f64,
+    sell_price: Option<f64>,
+    total_quote_received: Option<f64>,
+    profit_quote: Option<f64>,
+    profit_percentage: Option<f64>,
+    entry_fees_quote: f64,
+    exit_fees_quote: f64,
+    btc_usd_price_at_open: Option<f64>,
+    btc_usd_price_at_close: Option<f64>,
+    profit_usd: Option<f64>,
+    trade_count: i64,
+    safety_orders_deployed: i64,
+    pending_orders_count: i64,
+    first_buy_price: Option<f64>,
+    last_buy_price: Option<f64>,
+    last_error_message: Option<String>,
+    last_error_timestamp: Value,
+    notes: Option<String>,
+    exit_reason: Option<String>,
+    exit_source: Option<String>,
+    exit_trigger_reason: Option<String>,
+    exit_process_role: Option<String>,
+    exit_hostname: Option<String>,
+    exit_order_id: Option<String>,
+    closing_via_limit: bool,
+    limit_close_order_id: Option<String>,
+    limit_order_details: Option<LimitOrderDetails>,
+    execution_override: Option<String>,
+    safety_order_plan: Option<Value>,
+    live_orders: Vec<Value>,
+    is_blacklisted: bool,
+    blacklist_reason: Option<String>,
+    coin_category: Option<&'static str>,
+    computed_max_budget: Option<f64>,
 }
