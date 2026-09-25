@@ -268,6 +268,21 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
   aware datetimes -> 500 (v3.54.7), negative pagination offsets -> 500
   (v3.54.8, with an app-wide guard test).
 
+- **Live parity runs before routing (2026-09-25).** `rust-0.5.0` passed all
+  seeded scenarios but the live smoke found 1-ULP float differences in
+  prod JSONB (`safety_order_plan`): serde_json's default float parser is not
+  correctly rounded. Fix: `float_roundtrip` feature + a seed row with the
+  exact prod values. The smoke had run after the nginx switch, so the
+  route served Rust for ~1 minute before rollback; activation now runs the
+  smoke on :8100/:8200 directly *before* touching nginx and restores the
+  previous binary on failure.
+- **Decision D (Louis, 2026-09-25): the market stream becomes its own service,
+  built directly in Rust** — no interim REST handback. Motivation, measured:
+  after v3.54.4/5/9 removed the CPU pathologies, one Python event loop still
+  cannot evaluate ~1,990 stream routes per candle close; evaluation fell
+  ~1h40m behind real time. The Rust stream service is pulled ahead of the
+  remaining route ports (see docs/MODULAR_SERVICES.md).
+
 ## Execution status
 
 | Phase | Status | Evidence |
