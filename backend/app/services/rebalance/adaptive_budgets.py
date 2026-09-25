@@ -232,47 +232,57 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         logger.warning("Adaptive budget pass skipped for account %s: unknown aggregate", account_id)
         return 0
 
-    from app.services.order_validation import get_product_minimums
     from app.strategies.safety_order_calculator import get_total_multiplier
     from app.trading_engine.position_manager import get_active_positions
     from app.trading_engine.position_quote import compute_budget_utilization
-    from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals, is_soft_ceiling_enabled
+    from app.trading_engine.soft_ceiling_config import (
+        get_configured_max_concurrent_deals,
+        is_soft_ceiling_enabled,
+        largest_quote_minimum,
+        soft_ceiling_max,
+    )
 
     states: list[AdaptiveBotState] = []
     live_by_id: dict[int, float] = {}
     for bot in participants:
         try:
             open_positions = await get_active_positions(db, bot)
-            if is_soft_ceiling_enabled(bot):
-                effective_max = getattr(bot, "soft_ceiling_effective_max", None)
-                if effective_max is None:
-                    continue  # No computed ceiling yet — fail closed.
-            else:
-                effective_max = get_configured_max_concurrent_deals(bot.strategy_config or {})
-            utilization = await compute_budget_utilization(exchange, bot, open_positions)
-            multiplier = get_total_multiplier(bot.strategy_config or {})
-            max_min_quote = 0.0
-            for pid in bot.product_ids or ([bot.product_id] if bot.product_id else []):
-                try:
-                    min_info = await get_product_minimums(exchange, pid)
-                    min_quote = float(min_info.get("quote_min_size", 0) or 0)
-                    max_min_quote = max(max_min_quote, min_quote)
-                except Exception as exc:
-                    logger.warning("Adaptive pass: minimums unavailable for %s: %s", pid, exc)
-                    max_min_quote = 0.0
-                    break
+            config = bot.strategy_config or {}
+            target_pct = float(bot.bot_rebalancer_target_pct)
+            live_pct = float(bot.budget_percentage or 0.0)
+            # One deal costs exactly what the soft ceiling charges for it.
+            max_min_quote = await largest_quote_minimum(
+                exchange, bot.product_ids or ([bot.product_id] if bot.product_id else []),
+            )
             if max_min_quote <= 0:
                 continue  # Cannot price one deal — fail closed.
-            required_pct = (max_min_quote * multiplier) / float(aggregate) * 100.0
+            required_per_deal = max_min_quote * get_total_multiplier(config)
+            user_max = get_configured_max_concurrent_deals(config)
+            # Capacity is measured at the TARGET budget, not the live one: a
+            # bumped borrower's live ceiling already includes its loan, so
+            # judging it there would revert the loan every other pass.
+            if is_soft_ceiling_enabled(bot):
+                effective_max = soft_ceiling_max(
+                    float(aggregate) * target_pct / 100.0, required_per_deal, user_max,
+                )
+            else:
+                effective_max = user_max
+            # Utilization comes back as % of the LIVE budget; the engine
+            # contract is a fraction of the TARGET budget.
+            utilization = await compute_budget_utilization(exchange, bot, open_positions)
+            target_util = (
+                (utilization / 100.0) * live_pct / target_pct
+                if utilization is not None and live_pct > 0 else None
+            )
             states.append(AdaptiveBotState(
                 bot_id=bot.id,
-                target_pct=float(bot.bot_rebalancer_target_pct),
+                target_pct=target_pct,
                 open_deals=len(open_positions),
                 effective_max=int(effective_max),
-                required_per_deal_pct=required_pct,
-                utilization=(utilization / 100.0) if utilization is not None else None,
+                required_per_deal_pct=required_per_deal / float(aggregate) * 100.0,
+                utilization=target_util,
             ))
-            live_by_id[bot.id] = float(bot.budget_percentage or 0.0)
+            live_by_id[bot.id] = live_pct
         except Exception as exc:
             # Reset the shared session before the next bot: a dead query
             # aborts the transaction and every sibling would otherwise

@@ -14,8 +14,11 @@ iteration scans all due adaptive groups (so a group adapts even when none of
 its member bots cycled recently), and each member bot's own cycle also offers
 a pass — the 5-minute throttle keeps the two triggers from doubling up:
 
-- A **borrower** is full: open deals >= its effective max (soft-ceiling max
-  when the soft ceiling is enabled, else configured max deals).
+- A **borrower** is full: open deals >= its effective max **at its target
+  budget** (soft-ceiling max for the target budget when the soft ceiling is
+  enabled, else configured max deals). Capacity is judged at target, not at
+  the live budget: a bumped borrower's live ceiling already includes the
+  loan, so judging it there would hand the loan back every other pass.
 - A **lender** is idle: below capacity with unused target share.
 
 If every bot is below capacity there is no contention and the pass is a
@@ -23,12 +26,18 @@ no-op — targets stand as-is.
 
 ## How much moves
 
-- The borrower asks for **one more soft-ceiling-sized deal**. Big asks are
-  served progressively, one deal per pass, while the borrower stays full.
+- The borrower asks for **one more soft-ceiling-sized deal** above its
+  target (two at Heavy). Loans do not stack: every pass recomputes from
+  targets, so a borrower holds at most its ask above target.
 - The lender gives down to a **floor of one soft-ceiling deal**: the same
   per-deal cost the soft-ceiling calculation uses
-  (`largest minimum order × DCA multiplier`, as % of aggregate), so there is
-  exactly one formula for "what a deal costs". A bot that cannot afford even
+  (`largest minimum order × DCA multiplier`, as % of aggregate, with the
+  minimum sampled from the first pair per quote currency). Both paths call
+  `largest_quote_minimum` and `soft_ceiling_max` in
+  `app/trading_engine/soft_ceiling_config.py`, so there is exactly one
+  formula for "what a deal costs".
+- Lender spare is measured against the **target** budget: utilization is
+  reported against the live budget and converted before the engine sees it. A bot that cannot afford even
   one deal at its target never lends; unknown minimums/aggregate/utilization
   fail closed (that bot sits the pass out).
 
