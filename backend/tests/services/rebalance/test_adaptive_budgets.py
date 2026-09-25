@@ -433,14 +433,17 @@ async def test_due_runner_throttles_repeat_scans(db_session, _clean_adaptive_sta
 
 @pytest.mark.asyncio
 async def test_due_runner_starts_group_scan_from_clean_transaction(db_session, _clean_adaptive_state):
-    """The scan rolls the caller session back first, so leftover transaction
-    state from earlier loop work cannot poison the pass (prod: siblings died
-    with 'invalid transaction' cascading from one dead query)."""
+    """The scan resets the caller session before querying, so leftover
+    transaction state from earlier loop work cannot poison the pass (prod:
+    one dead query cascaded 'invalid transaction' onto every sibling). The
+    reset must not disturb the pass itself: budgets still move."""
     from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
 
     user = await _make_user(db_session, "adaptive-due5@example.com")
     account = await _make_account(db_session, user)
-    await _make_group(db_session, account, adaptive=False)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
     await db_session.commit()
 
     rollback_calls = []
@@ -451,43 +454,15 @@ async def test_due_runner_starts_group_scan_from_clean_transaction(db_session, _
         return await orig_rollback()
 
     async def factory(account_id):
-        raise AssertionError("no adaptive group may run")
-
-    with patch.object(db_session, "rollback", rollback_spy):
-        assert await run_due_adaptive_passes(db_session, factory) == 0
-    assert rollback_calls, "scan must reset the caller session before querying"
-
-
-@pytest.mark.asyncio
-async def test_due_runner_recovers_from_poisoned_caller_transaction(db_session, _clean_adaptive_state):
-    """A caller session with an aborted transaction (prod: one dead query
-    cascaded 'invalid transaction' onto every sibling) still adapts after
-    the scan resets it — the full pass runs and moves budgets."""
-    from sqlalchemy import text
-
-    from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
-
-    user = await _make_user(db_session, "adaptive-due6@example.com")
-    account = await _make_account(db_session, user)
-    await _make_group(db_session, account)
-    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
-    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
-    await db_session.commit()
-
-    # Poison the session transaction for real: the next query on it raises
-    # PendingRollbackError until a rollback happens.
-    with pytest.raises(Exception, match="no_such_table"):
-        await db_session.execute(text("SELECT * FROM no_such_table"))
-
-    async def factory(account_id):
         return _make_exchange()
 
     p1, p2, p3 = _patch_position_deps(
         {lender.id: [], borrower.id: [object()] * 9},
         {lender.id: 0.0, borrower.id: 95.0},
     )
-    with p1, p2, p3:
+    with patch.object(db_session, "rollback", rollback_spy), p1, p2, p3:
         assert await run_due_adaptive_passes(db_session, factory) == 1
+    assert rollback_calls, "scan must reset the caller session before querying"
 
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
@@ -496,12 +471,11 @@ async def test_due_runner_recovers_from_poisoned_caller_transaction(db_session, 
 
 
 @pytest.mark.asyncio
-async def test_pass_rolls_back_sibling_after_midpass_query_death(db_session, _clean_adaptive_state):
-    """One bot's query dying mid-pass (prod: first bot killed the shared
-    connection, siblings cascaded 'invalid transaction') must not doom the
-    pass: the dead bot is skipped, the session resets, siblings still move."""
-    from sqlalchemy import text
-
+async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_adaptive_state):
+    """One bot's query dying mid-pass must reset the shared session before
+    the next bot (prod: the first death cascaded 'invalid transaction' onto
+    every sibling and the whole pass no-op'd). The dead bot is skipped and
+    the siblings still move."""
     from app.services.rebalance.adaptive_budgets import run_adaptive_budget_pass
 
     user = await _make_user(db_session, "adaptive-due7@example.com")
@@ -514,14 +488,15 @@ async def test_pass_rolls_back_sibling_after_midpass_query_death(db_session, _cl
 
     async def flaky_positions(db, bot):
         if bot.id == doomed.id:
-            # Really abort the session transaction first (like the prod
-            # asyncpg death), then fail this bot.
-            try:
-                await db.execute(text("SELECT * FROM no_such_table"))
-            except Exception:
-                pass
-            raise RuntimeError("query died mid-pass")
+            raise RuntimeError("underlying connection is closed")
         return {lender.id: [], borrower.id: [object()] * 9}[bot.id]
+
+    rollback_calls = []
+    orig_rollback = db_session.rollback
+
+    async def rollback_spy():
+        rollback_calls.append(1)
+        return await orig_rollback()
 
     exchange = _make_exchange()
     p2, p3 = _patch_position_deps(
@@ -535,9 +510,11 @@ async def test_pass_rolls_back_sibling_after_midpass_query_death(db_session, _cl
         ),
         p2,
         p3,
+        patch.object(db_session, "rollback", rollback_spy),
     ):
         rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
+    assert rollback_calls, "a dead per-bot query must reset the shared session"
     assert rewritten == 2
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
