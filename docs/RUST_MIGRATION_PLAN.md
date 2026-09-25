@@ -283,6 +283,14 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
   ~1h40m behind real time. The Rust stream service is pulled ahead of the
   remaining route ports (see docs/MODULAR_SERVICES.md).
 
+- **Memory (rust-0.5.2).** Static musl's allocator retained freed memory
+  (RSS stayed ~458 MiB after a burst of 2.6 MB `/api/positions/` responses);
+  mimalloc as the global allocator brings idle back to ~110 MiB. Measured on
+  the prod host: peak 123 MiB at concurrency 1, 280 MiB at concurrency 8.
+  Typed `Serialize` output replaced the per-request `Value` tree (did not
+  change the peak: the tree was not the main cost). Follow-up: heap-profile
+  why one 2.6 MB response needs ~100 MiB of working memory.
+
 ## Execution status
 
 | Phase | Status | Evidence |
