@@ -18,3 +18,31 @@ pub async fn accessible_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32
     .await?;
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
+
+/// Accounts the user owns (`owned_account_ids`).
+pub async fn owned_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32>, ApiError> {
+    let rows: Vec<(i32,)> = sqlx::query_as("SELECT id FROM trading.accounts WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(db)
+        .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// `wealth_account_ids`: a pinned account must be accessible (else the
+/// caller's PermissionError -> 403); unpinned = owned accounts only.
+pub async fn wealth_account_ids(
+    db: &PgPool,
+    user_id: i32,
+    account_id: Option<i64>,
+) -> Result<Option<Vec<i32>>, ApiError> {
+    match account_id {
+        Some(id) => {
+            let accessible = accessible_account_ids(db, user_id).await?;
+            Ok(i32::try_from(id)
+                .ok()
+                .filter(|id| accessible.contains(id))
+                .map(|id| vec![id]))
+        }
+        None => Ok(Some(owned_account_ids(db, user_id).await?)),
+    }
+}
