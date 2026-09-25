@@ -47,6 +47,7 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         settings: Arc::new(settings),
         db,
+        brand: Arc::new(zenith::brand::load(&repo_root)),
         version: Arc::new(GitVersion::new(repo_root)),
         started_at: pytime::utcnow(),
     };

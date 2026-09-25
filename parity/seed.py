@@ -57,12 +57,12 @@ async def _populate(url: str) -> None:
             # RBAC: user 2 -> 2 groups -> roles -> permissions (overlapping on purpose).
             "INSERT INTO auth.permissions (id, name, description) VALUES "
             "(1, 'bots:read', 'Read bots'), (2, 'bots:write', NULL), (3, 'reports:read', 'Reports'), "
-            "(4, 'games:play', NULL)",
+            "(4, 'games:play', NULL), (5, 'social:chat', NULL)",
             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
             f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}')",
             f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
             f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}')",
-            "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES (1,1),(1,2),(1,3),(2,1),(2,4)",
+            "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES (1,1),(1,2),(1,3),(1,5),(2,1),(2,4)",
             "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
             f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
             f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
@@ -71,6 +71,26 @@ async def _populate(url: str) -> None:
             f"({USER_ID}, '{SESSION_OK}', '{T0}', '{FAR_FUTURE}', true), "
             f"({USER_ID}, '{SESSION_EXPIRED}', '{T0}', '{PAST}', true), "
             f"({USER_ID}, '{SESSION_ENDED}', '{T0}', '{FAR_FUTURE}', false)",
+            # Chat: user 2 is in channels 1 (read up to T0) and 2 (never read);
+            # channel 3 excludes user 2. Deleted and pre-T0 messages don't count.
+            f"INSERT INTO social.chat_channels (id, type, name, created_by, created_at, updated_at) VALUES "
+            f"(1, 'dm', NULL, {USER_ID}, '{T0}', '{T0}'), (2, 'group', 'Traders', {ADMIN_ID}, '{T0}', '{T0}'), "
+            f"(3, 'group', 'Admins', {ADMIN_ID}, '{T0}', '{T0}'), (4, 'group', 'Quiet', {ADMIN_ID}, '{T0}', '{T0}')",
+            f"INSERT INTO social.chat_channel_members (id, channel_id, user_id, role, last_read_at, joined_at) VALUES "
+            f"(1, 1, {USER_ID}, 'member', '{T0}', '{T0}'), (2, 1, {OTHER_ID}, 'member', NULL, '{T0}'), "
+            f"(3, 2, {USER_ID}, 'member', NULL, '{T0}'), (4, 3, {ADMIN_ID}, 'admin', NULL, '{T0}'), "
+            f"(5, 4, {USER_ID}, 'member', NULL, '{T0}')",
+            "INSERT INTO social.chat_messages (id, channel_id, sender_id, content, deleted_at, created_at) VALUES "
+            f"(1, 1, {OTHER_ID}, 'old', NULL, '2026-08-31 12:00:00'), "
+            f"(2, 1, {OTHER_ID}, 'new1', NULL, '2026-09-02 12:00:00'), "
+            f"(3, 1, {OTHER_ID}, 'new2', NULL, '2026-09-03 12:00:00'), "
+            f"(4, 1, {OTHER_ID}, 'gone', '2026-09-03 13:00:00', '2026-09-03 12:30:00'), "
+            f"(5, 2, {ADMIN_ID}, 'a', NULL, '2026-09-02 09:00:00'), "
+            f"(6, 2, {ADMIN_ID}, 'b', NULL, '2026-09-02 10:00:00'), "
+            f"(7, 3, {ADMIN_ID}, 'secret', NULL, '2026-09-02 10:00:00')",
+            "SELECT setval('social.chat_channels_id_seq', 100)",
+            "SELECT setval('social.chat_channel_members_id_seq', 100)",
+            "SELECT setval('social.chat_messages_id_seq', 100)",
             # Keep sequences ahead of the fixed ids.
             "SELECT setval('auth.users_id_seq', 100)",
             "SELECT setval('auth.groups_id_seq', 100)",

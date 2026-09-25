@@ -18,7 +18,11 @@ import hostauth  # noqa: E402
 
 # Per-route comparison rules that mirror the parity suite's documented
 # divergences (fields whose value/order is process-specific in Python).
-IGNORE = {"/api/health": {"started_at"}, "/api/health/version": {"started_at"}}
+IGNORE = {
+    "/api/health": {"started_at"},
+    "/api/health/version": {"started_at"},
+    "/api/": {"startup_time"},
+}
 UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # Verified GETs that are not safe or not meaningful to replay live.
 SKIP: set = set()

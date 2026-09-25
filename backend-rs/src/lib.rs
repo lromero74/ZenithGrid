@@ -3,6 +3,7 @@
 //! differential suite in `parity/`.
 
 pub mod auth;
+pub mod brand;
 pub mod config;
 pub mod db;
 pub mod dotenv;
