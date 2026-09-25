@@ -262,6 +262,12 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
   version matches Python's, install the nginx map, `nginx -t` (restore on
   failure), reload, and verify routing. `--rollback` reactivates `previous`.
 
+- **Bugs are fixed, never mirrored (Louis, 2026-09-25).** When a
+  differential scenario exposes a v3 defect, fix it test-first in v3 on
+  `release/v3.x`, then make Rust match the corrected behavior. Found so far:
+  aware datetimes -> 500 (v3.54.7), negative pagination offsets -> 500
+  (v3.54.8, with an app-wide guard test).
+
 ## Execution status
 
 | Phase | Status | Evidence |
