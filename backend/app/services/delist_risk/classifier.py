@@ -38,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 _WAS_RE = re.compile(r"\(was ([A-Z_]+)\)")
 DELIST_RISK_LAST_COMPLETED_KEY = "delist_risk_classifier_last_completed_at"
+# Stamped when a real run starts, success or not: a run that keeps failing
+# (e.g. AI provider out of credits) must not re-scan every hourly tick.
+DELIST_RISK_LAST_ATTEMPTED_KEY = "delist_risk_classifier_last_attempted_at"
 DELIST_RISK_MIN_INTERVAL_SECONDS = 23 * 60 * 60
 
 
@@ -96,8 +99,8 @@ def build_delist_blacklist_reason(ai_reason: str, prior: Optional[str], exchange
     return f"Delisted from {venue} per AI review{ai} (was {prior or 'NONE'})"[:500]
 
 
-async def _get_last_delist_risk_run_timestamp(db) -> Optional[datetime]:
-    result = await db.execute(select(Settings).where(Settings.key == DELIST_RISK_LAST_COMPLETED_KEY))
+async def _get_last_delist_risk_run_timestamp(db, key: str = DELIST_RISK_LAST_COMPLETED_KEY) -> Optional[datetime]:
+    result = await db.execute(select(Settings).where(Settings.key == key))
     setting = result.scalars().first()
     if setting is None or not setting.value:
         return None
@@ -111,16 +114,19 @@ async def _get_last_delist_risk_run_timestamp(db) -> Optional[datetime]:
     return completed_at.astimezone(timezone.utc)
 
 
-async def _record_delist_risk_run_timestamp(db, completed_at: datetime) -> None:
-    result = await db.execute(select(Settings).where(Settings.key == DELIST_RISK_LAST_COMPLETED_KEY))
+async def _record_delist_risk_run_timestamp(
+    db, completed_at: datetime, key: str = DELIST_RISK_LAST_COMPLETED_KEY,
+) -> None:
+    result = await db.execute(select(Settings).where(Settings.key == key))
     setting = result.scalars().first()
     value = completed_at.astimezone(timezone.utc).isoformat()
     if setting is None:
+        what = "completion" if key == DELIST_RISK_LAST_COMPLETED_KEY else "attempt"
         db.add(Settings(
-            key=DELIST_RISK_LAST_COMPLETED_KEY,
+            key=key,
             value=value,
             value_type="datetime",
-            description="Durable completion time for the global daily delist-risk classifier",
+            description=f"Durable {what} time for the global daily delist-risk classifier",
         ))
     else:
         setting.value = value
@@ -162,14 +168,20 @@ async def run_delist_risk_classifier_once(
                 await db.commit()
                 logger.info("Delist-risk classifier: initialized durable cadence without a startup rerun")
                 return stats
-        if last_completed_at is not None:
-            age_seconds = (started_at - last_completed_at).total_seconds()
+            last_attempted_at = await _get_last_delist_risk_run_timestamp(db, DELIST_RISK_LAST_ATTEMPTED_KEY)
+        for label, last_at in (("completed", last_completed_at), ("attempted", last_attempted_at)):
+            if last_at is None:
+                continue
+            age_seconds = (started_at - last_at).total_seconds()
             if 0 <= age_seconds < DELIST_RISK_MIN_INTERVAL_SECONDS:
                 logger.info(
-                    "Delist-risk classifier: last completed %.1fh ago, skipping restart-triggered run",
-                    age_seconds / 3600,
+                    "Delist-risk classifier: last %s %.1fh ago, skipping this tick",
+                    label, age_seconds / 3600,
                 )
                 return stats
+        async with sm() as db:
+            await _record_delist_risk_run_timestamp(db, started_at, DELIST_RISK_LAST_ATTEMPTED_KEY)
+            await db.commit()
 
         # 1. Universe: tracked coins ∪ currently-categorized global coins.
         try:

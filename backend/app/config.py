@@ -48,7 +48,10 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./trading.db"
-    redis_url: str = "redis://localhost:6379/0"   # DB 0: rate limiting / general cache
+    # Numeric loopback on purpose: "localhost" makes every new pooled
+    # connection resolve through asyncio's shared thread pool, which stalls
+    # under load and cost the trader its leader lease (see test_redis_url_default).
+    redis_url: str = "redis://127.0.0.1:6379/0"   # DB 0: rate limiting / general cache
 
     # Ethereum RPC URL (optional override for DEX features).
     # When empty, DexWalletService falls back to a public-node RPC.
