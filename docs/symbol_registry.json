@@ -3311,7 +3311,6 @@
   "backend/app/routers/blacklist_router.py": {
     "classes": {},
     "functions": [
-      "_extract_category",
       "_last_review_info",
       "add_single_to_blacklist",
       "add_to_blacklist",
@@ -4088,10 +4087,15 @@
   "backend/app/services/coin_category_filter.py": {
     "classes": {},
     "functions": [
+      "_is_exchange_stamped",
+      "_precedence",
       "_row_applies_to_exchange",
+      "category_from_reason",
+      "category_of",
       "filter_pairs_by_allowed_categories",
       "get_account_exchange",
-      "reset_account_exchange_cache"
+      "reset_account_exchange_cache",
+      "resolve_blacklist_entries"
     ]
   },
   "backend/app/services/coin_review_service.py": {
@@ -4158,7 +4162,6 @@
       "_record_delist_risk_run_timestamp",
       "build_delist_blacklist_reason",
       "build_delist_reason",
-      "category_of",
       "parse_prior_category",
       "run_delist_risk_classifier_once"
     ]
