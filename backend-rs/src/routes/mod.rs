@@ -62,6 +62,11 @@ async fn security_headers(
     for (k, v) in SECURITY_HEADERS {
         headers.insert(HeaderName::from_static(k), HeaderValue::from_static(v));
     }
+    // Lets deploy verification (and humans) see which backend answered.
+    headers.insert(
+        HeaderName::from_static("x-zenith-backend"),
+        HeaderValue::from_static("rust"),
+    );
     let dur = started.elapsed().as_secs_f64() * 1000.0;
     if let Ok(v) = HeaderValue::from_str(&format!("app;dur={dur:.1}")) {
         headers.insert(HeaderName::from_static("server-timing"), v);

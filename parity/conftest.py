@@ -29,6 +29,10 @@ sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pgcluster  # noqa: E402
+import safety  # noqa: E402
+
+# Never let a live credential reach either backend (see safety.py).
+safety.scrub_environment()
 
 RUN_DB = "zenith_parity_run"
 SEED_DB = "zenith_parity_seed"
@@ -47,6 +51,8 @@ PARITY_ENV = {
     "ENCRYPTION_KEY": "emVuaXRoLXBhcml0eS1mZXJuZXQta2V5LTMyYnl0ZXM=",
 }
 os.environ.update(PARITY_ENV)
+safety.assert_safe_environment()
+safety.block_outbound_network()
 
 
 def _free_port() -> int:

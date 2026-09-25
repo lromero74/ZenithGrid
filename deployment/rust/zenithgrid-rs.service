@@ -1,0 +1,21 @@
+# ZenithGrid Rust backend (v4 strangler). Serves only the routes nginx maps to
+# it (deployment/rust/rust-routes.conf, generated from parity/route_ledger.json);
+# every other request still goes to the Python stack (zenithgrid-local.service).
+# Install: cp to ~/.config/systemd/user/ && systemctl --user daemon-reload
+[Unit]
+Description=ZenithGrid Rust backend (web role, strangler)
+After=zenithgrid-local.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ZenithGrid/backend
+Environment=PROCESS_ROLE=web
+Environment=ZENITH_RS_PORT=8200
+Environment=ZENITH_REPO_ROOT=%h/ZenithGrid
+Environment=RUST_LOG=info
+ExecStart=%h/ZenithGrid-rs/current/zenith-server
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

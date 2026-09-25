@@ -51,7 +51,7 @@ impl Settings {
         if let Some(path) = env_file
             && std::path::Path::new(path).exists()
         {
-            dotenvy::from_path(path).map_err(|e| anyhow::anyhow!("reading {path}: {e}"))?;
+            crate::dotenv::load_file(path)?;
         }
         Ok(Self::from_env())
     }

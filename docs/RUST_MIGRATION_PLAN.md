@@ -197,6 +197,69 @@ Rust, and a one-line rollback.
 - **Money math**: evaluate `rust_decimal` for balances/sizing as a
   deliberate, separately-released behavior change.
 
+## Refinements from execution
+
+Decisions made while building phase 0 (2026-09-24/25), with reasons.
+
+- **Parity is differential, not hand-written.** `parity/` runs each scenario
+  against BOTH backends on fresh clones of one seeded database and asserts
+  identical status, key headers (`content-type`, `www-authenticate`, security
+  headers, `retry-after`, `content-disposition`), JSON body, and optionally the
+  resulting table contents. Python runs in-process through httpx's ASGI
+  transport (no lifespan, so no monitors/jobs/network); Rust runs as a
+  subprocess. A mutation check confirmed a one-character Rust change turns the
+  suite red.
+- **Prod schema, not model schema.** The template DB is built from
+  `parity/schema.sql`, a schema-only `pg_dump` of the live database, so both
+  backends meet the exact prod schema (74 tables). Refresh it after any v3
+  migration: `pg_dump --schema-only --no-owner --no-privileges`.
+- **Route ledger is generated, never edited.** `parity/route_ledger.json`
+  lists all 393 Python method+path routes. "rust" comes from probing the Rust
+  server (its fallback marks unrouted requests with `x-zenith-unrouted`;
+  bodies stay Starlette-identical), "covered" from `@pytest.mark.covers(...)`.
+  The suite fails on a stale ledger, a ported route without a scenario, or a
+  vanished Python route. Regenerate: `pytest parity --write-ledger`.
+- **No-live-trading guard (Louis, 2026-09-25): tests in dev must never trade
+  against a live account.** Enforced in `parity/safety.py`: credential
+  variables are scrubbed and asserted absent, the database must be the
+  throwaway parity cluster, and all non-loopback network is blocked
+  in-process (tested). The seed holds no exchange keys (tested). When the
+  engine is ported, Rust exchange clients take an injected transport and
+  tests use fakes only.
+- **`.env` parsing mirrors python-dotenv and never echoes values.** The prod
+  `.env` has a multi-line EC key; `dotenvy` rejected it and printed the line.
+  The replacement (`src/dotenv.rs`) was verified against the real prod file
+  (identical 39 keys and value lengths vs python-dotenv, compared by
+  length only). Errors report line numbers only.
+- **Static musl binary.** Cross-built on the Mac with `cargo zigbuild
+  --target x86_64-unknown-linux-musl` (rustls, no OpenSSL/glibc coupling), so
+  it runs on the fedora host outside `zenith-box` and reaches Postgres at
+  127.0.0.1:5433 over the shared host network.
+- **Deploy topology.** `zenithgrid-rs.service` (user unit, `:8200`, reads the
+  same `backend/.env`, `PROCESS_ROLE=web`). nginx `map "$request_method
+  $uri"` generated from the ledger sends only verified routes to upstream
+  `zg_rust`, whose backup server is Python `:8100`: if Rust is down, those
+  requests fall back to Python. Rust responses carry `X-Zenith-Backend:
+  rust`; activation verifies routing through nginx with it.
+- **Rust releases are tagged `rust-X.Y.Z`** on the v4 line (`main`).
+  `git tag --sort=-version:refname` ranks `v3.*` above `rust-*` (verified), so
+  these tags never show as "latest" on the live v3 app. `v4.0.0` remains
+  reserved for the release that makes Rust the backend.
+- **Ship/activate/rollback.** `deployment/rust/ship-rust.sh rust-X.Y.Z` (Mac:
+  clean tree at the tag; gates fmt, clippy `-D warnings`, cargo tests, the
+  full parity suite; builds; uploads to `~/ZenithGrid-rs/releases/<tag>/`)
+  then runs `activate-rust-release.sh` on the host: symlink swap
+  (`current`/`previous`), restart only `zenithgrid-rs`, check the Rust
+  version matches Python's, install the nginx map, `nginx -t` (restore on
+  failure), reload, and verify routing. `--rollback` reactivates `previous`.
+
+## Execution status
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 0 Foundations | **in progress** | server, config, dotenv, errors, security headers, `/api/health` + `/health/version`; harness, ledger (2/393 verified), safety guards; musl build; deploy scripts |
+| 1–8 | not started | |
+
 ## Sizing (relative, not dates)
 
 Roughly: phase 0 ≈ 5%, phases 1–3 ≈ 30%, phase 4 ≈ 10%, phase 5 ≈ 25%,

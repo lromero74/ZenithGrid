@@ -15,6 +15,19 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // `--check-env FILE`: print key names + value lengths only (never values),
+    // for comparing this parser with python-dotenv on a real file.
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() == 3 && args[1] == "--check-env" {
+        let src = std::fs::read_to_string(&args[2])?;
+        let (vars, skipped) = zenith::dotenv::parse(&src);
+        for (k, v) in vars {
+            println!("{k} {}", v.chars().count());
+        }
+        println!("skipped {skipped:?}");
+        return Ok(());
+    }
+
     // Same .env the Python backend reads (cwd = backend/ by convention).
     let env_file = std::env::var("ZENITH_ENV_FILE").unwrap_or_else(|_| ".env".into());
     let settings = Settings::load(Some(&env_file))?;

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Build, gate, upload, and activate a Rust backend release (run on the Mac).
+#
+#   bash deployment/rust/ship-rust.sh rust-X.Y.Z
+#
+# Requires: clean tree with HEAD exactly at tag rust-X.Y.Z (on the v4 line),
+# cargo-zigbuild. Gates: cargo fmt/clippy/test, full parity suite (which also
+# enforces the no-live-trading safety guards). Nothing ships if a gate fails.
+set -euo pipefail
+TAG="${1:?usage: ship-rust.sh rust-X.Y.Z}"
+[[ "$TAG" =~ ^rust-[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like rust-X.Y.Z"; exit 1; }
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+[ -z "$(git status --porcelain)" ] || { echo "working tree not clean"; exit 1; }
+[ "$(git describe --tags --exact-match 2>/dev/null)" = "$TAG" ] || { echo "HEAD is not at $TAG"; exit 1; }
+export PATH="$HOME/.cargo/bin:$PATH"
+SSH_TARGET="${SSH_TARGET:-fedora.local}"
+
+echo "== gates"
+(cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --quiet)
+(cd parity && ../backend/venv/bin/python3 -m pytest -q)
+
+echo "== build (x86_64 linux, static musl)"
+(cd backend-rs && cargo zigbuild --release --target x86_64-unknown-linux-musl)
+
+STAGE=$(mktemp -d)
+cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server "$STAGE/"
+cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/nginx-zenithgrid-fedora.conf "$STAGE/"
+python3 deployment/rust/nginx_rust_map.py parity/route_ledger.json > "$STAGE/rust-routes.conf"
+cp deployment/rust/activate-rust-release.sh "$STAGE/"
+
+echo "== upload"
+ssh "$SSH_TARGET" "mkdir -p ~/ZenithGrid-rs/releases/$TAG"
+rsync -az "$STAGE/" "$SSH_TARGET:ZenithGrid-rs/releases/$TAG/"
+rm -rf "$STAGE"
+
+echo "== activate"
+ssh "$SSH_TARGET" "bash ~/ZenithGrid-rs/releases/$TAG/activate-rust-release.sh $TAG"
