@@ -17,38 +17,26 @@ class TestFilterPairsByCategoriesAdvanced:
     @pytest.mark.asyncio
     async def test_user_override_takes_precedence(self, db_session):
         """User override's category wins over the global entry's category."""
-        pairs = ["DOGE-BTC"]
+        from app.models import BlacklistedCoin, User
 
-        # Global entry: MEME (should be filtered out under APPROVED-only allow)
-        # User override: APPROVED (should be allowed)
-        mock_global = MagicMock()
-        mock_global.symbol = "DOGE"
-        mock_global.reason = "[MEME] meme coin"
-        mock_global.user_id = None
-
-        mock_override = MagicMock()
-        mock_override.symbol = "DOGE"
-        mock_override.reason = "[APPROVED] I like it"
-        mock_override.user_id = 42
-
-        # First call returns global entries, second call returns overrides
-        call_count = {"n": 0}
-
-        def execute_side_effect(query):
-            call_count["n"] += 1
-            mock_result = MagicMock()
-            if call_count["n"] == 1:
-                mock_result.scalars.return_value.all.return_value = [mock_global]
-            else:
-                mock_result.scalars.return_value.all.return_value = [mock_override]
-            return mock_result
-
-        db_session.execute = AsyncMock(side_effect=execute_side_effect)
+        # Real rows through the real query (the old version mocked the
+        # previous two-query implementation shape).
+        user = User(id=42, email="override42@example.com", hashed_password="x", is_active=True)
+        db_session.add(user)
+        await db_session.flush()
+        db_session.add(BlacklistedCoin(symbol="DOGE", user_id=None, reason="[MEME] meme coin"))
+        db_session.add(BlacklistedCoin(symbol="DOGE", user_id=42, reason="[APPROVED] I like it"))
+        await db_session.flush()
 
         result = await filter_pairs_by_allowed_categories(
-            db_session, pairs, ["APPROVED"], user_id=42,
+            db_session, ["DOGE-BTC"], ["APPROVED"], user_id=42,
         )
         assert "DOGE-BTC" in result
+        # Another user's override never applies.
+        other = await filter_pairs_by_allowed_categories(
+            db_session, ["DOGE-BTC"], ["APPROVED"], user_id=43,
+        )
+        assert other == []
 
     @pytest.mark.asyncio
     async def test_user_delist_risk_override_does_not_bleed_to_other_user(self, db_session):
@@ -295,3 +283,20 @@ class TestGetAccountExchange:
         assert await get_account_exchange(db_session, 987654321) == "coinbase"
         assert await get_account_exchange(db_session, None) == "coinbase"
         reset_account_exchange_cache()
+
+
+class TestFilterUsesAuthoritativeResolution:
+    @pytest.mark.asyncio
+    async def test_stamped_row_beats_legacy_global_row_whatever_the_insert_order(self, db_session):
+        from app.models import BlacklistedCoin
+
+        # Stamped delist-risk row inserted FIRST, legacy NULL row second: the
+        # old "last row wins" map picked APPROVED and let ETH trade.
+        db_session.add(BlacklistedCoin(symbol="ETH", user_id=None, reason="[DELIST_RISK] thin", exchange="coinbase"))
+        await db_session.flush()
+        db_session.add(BlacklistedCoin(symbol="ETH", user_id=None, reason="[APPROVED] legacy"))
+        await db_session.flush()
+        allowed = await filter_pairs_by_allowed_categories(db_session, ["ETH-USD"], ["APPROVED"], exchange="coinbase")
+        assert allowed == []
+        allowed_bn = await filter_pairs_by_allowed_categories(db_session, ["ETH-USD"], ["APPROVED"], exchange="binance")
+        assert allowed_bn == ["ETH-USD"]
