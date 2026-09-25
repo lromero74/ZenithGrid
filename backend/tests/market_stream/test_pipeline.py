@@ -3899,3 +3899,86 @@ def test_latest_missing_hour_waits_for_publication_grace(offset, expected):
     pipeline._product_close_watermarks['BTC-USD'] = datetime.fromtimestamp(6 * 3600, timezone.utc)
     now = datetime.fromtimestamp(6 * 3600 + offset, timezone.utc)
     assert (key in pipeline.get_repair_requirements(now=now)) is expected
+
+
+def _minute_candles(count: int, product_id: str = "BTC-USD"):
+    base = int(BASE_TIME.timestamp()) - count * 60
+    return tuple(
+        ClosedCandle(
+            product_id=product_id, timeframe="ONE_MINUTE", start=base + i * 60,
+            open=Decimal("100"), high=Decimal("101"), low=Decimal("99"), close=Decimal("100"),
+            volume=Decimal("1"), trade_count=1,
+        )
+        for i in range(count)
+    )
+
+
+def _canonical_backfill_rollup_seconds(history_minutes: int) -> float:
+    """Warmup backfills OLD minutes; each canonical close re-rolls every
+    window from that minute up to now. Time one such re-roll."""
+    import time
+
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): history_minutes,
+        ("BTC-USD", "THREE_MINUTE"): history_minutes // 3,
+    })
+    candles = _minute_candles(history_minutes)
+    for candle in candles:
+        pipeline.store.append(candle, recorded_at=BASE_TIME)
+    recorded_at = BASE_TIME + timedelta(seconds=5)
+    pipeline._rollup_ready_candles((candles[-1],), recorded_at=recorded_at)
+    started = time.perf_counter()
+    pipeline._rollup_ready_candles((candles[3],), recorded_at=recorded_at, canonical_source=True)
+    return time.perf_counter() - started
+
+
+def test_canonical_backfill_rollup_is_not_quadratic_in_history():
+    """Prod (2026-09-25, after v3.54.4): as warmup finalized older minutes,
+    every canonical close re-rolled all later windows and each window copied
+    and linearly scanned the whole history -- O(n^2) per product, climbing the
+    trader's event loop back to ~95% CPU. 4x the history must cost well under
+    the 16x a quadratic pass would."""
+    small = min(_canonical_backfill_rollup_seconds(300) for _ in range(3))
+    large = min(_canonical_backfill_rollup_seconds(1200) for _ in range(3))
+    assert large < small * 8, f"canonical re-roll is quadratic: 300->{small:.4f}s 1200->{large:.4f}s"
+
+
+def _incremental_rollup_seconds(history_minutes: int, repeats: int = 30) -> float:
+    """Steady state: histories already rolled up; time one new minute close."""
+    import time
+
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    # Short-window target: its boundary comes every 3 minutes, so each pass
+    # really rolls a window over the (long) one-minute history.
+    pipeline.configure_requirements({("BTC-USD", "THREE_MINUTE"): history_minutes // 3})
+    candles = _minute_candles(history_minutes)
+    for candle in candles:
+        pipeline.store.append(candle, recorded_at=BASE_TIME)
+    pipeline._rollup_ready_candles((candles[-1],), recorded_at=BASE_TIME + timedelta(seconds=5))
+    elapsed = 0.0
+    last = candles[-1]
+    for i in range(repeats):
+        nxt = ClosedCandle(**{**last.__dict__, "start": last.start + 60})
+        pipeline.store.append(nxt, recorded_at=BASE_TIME)
+        started = time.perf_counter()
+        pipeline._rollup_ready_candles(
+            (nxt,), recorded_at=BASE_TIME + timedelta(seconds=65 + 60 * i),
+        )
+        # Canonical finalization re-rolls the window holding a recent close.
+        pipeline._rollup_ready_candles(
+            (nxt,), recorded_at=BASE_TIME + timedelta(seconds=65 + 60 * i), canonical_source=True,
+        )
+        elapsed += time.perf_counter() - started
+        last = nxt
+    return elapsed
+
+
+def test_incremental_rollup_cost_does_not_grow_with_history_length():
+    """Prod (2026-09-25, after v3.54.4): as warmup filled 1-minute histories,
+    every rollup pass copied whole histories and scanned them linearly per
+    target window, climbing the trader's event loop back to ~95% CPU.
+    One new close must cost about the same whatever the history length."""
+    short = min(_incremental_rollup_seconds(600) for _ in range(3))
+    long = min(_incremental_rollup_seconds(12_000) for _ in range(3))
+    assert long < short * 4, f"rollup cost scales with history: 600->{short:.4f}s 12000->{long:.4f}s"

@@ -607,3 +607,36 @@ def test_trim_does_not_clear_unbounded_gap_markers():
     assert [candle.start for candle in store.get_history("BTC-USD", "ONE_MINUTE")] == [60, 120]
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
     assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") is None
+
+
+def test_bisect_accessors_match_linear_scans_on_gappy_history():
+    """bounds/candle_at/window/last_before replace linear scans on the rollup
+    hot path; they must return exactly what the scans returned."""
+    import random
+    from decimal import Decimal as D
+
+    from app.market_stream.candle_store import CandleStore
+    from app.market_stream.models import ClosedCandle as C
+
+    rng = random.Random(7)
+    store = CandleStore(max_history_candles=5000)
+    store.set_requirement("ETH-USD", "ONE_MINUTE", 2000)
+    starts, t = [], 60 * 1000
+    for _ in range(600):
+        t += 60 * rng.choice((1, 1, 1, 2, 5))  # gaps on purpose
+        starts.append(t)
+        store.append(C(product_id="ETH-USD", timeframe="ONE_MINUTE", start=t, open=D("1"), high=D("1"),
+                       low=D("1"), close=D("1"), volume=D("1"), trade_count=1))
+    history = store.get_history("ETH-USD", "ONE_MINUTE")
+    assert store.bounds("ETH-USD", "ONE_MINUTE") == (history[0], history[-1])
+    assert store.bounds("ETH-USD", "FIVE_MINUTE") is None
+    probes = [starts[0] - 60, starts[-1] + 60] + [rng.randint(starts[0] - 120, starts[-1] + 120) for _ in range(300)]
+    for p in probes:
+        assert store.candle_at("ETH-USD", "ONE_MINUTE", p) == next((c for c in history if c.start == p), None)
+        assert store.last_before("ETH-USD", "ONE_MINUTE", p) == next(
+            (c for c in reversed(history) if c.start < p), None)
+        end = p + 60 * rng.choice((1, 3, 5, 15))
+        assert store.window("ETH-USD", "ONE_MINUTE", p, end) == tuple(c for c in history if p <= c.start < end)
+    assert store.window("ETH-USD", "FIVE_MINUTE", 0, 10**12) == ()
+    assert store.candle_at("ETH-USD", "FIVE_MINUTE", 60) is None
+    assert store.last_before("ETH-USD", "FIVE_MINUTE", 60) is None

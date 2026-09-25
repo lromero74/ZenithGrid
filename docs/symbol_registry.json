@@ -1737,22 +1737,28 @@
         "_validate_repair_window",
         "_validated_time",
         "append",
+        "bounds",
+        "candle_at",
         "capacity",
         "get_gap_bucket_start",
         "get_gap_bucket_starts",
         "get_gap_bucket_window",
         "get_health",
         "get_history",
+        "last_before",
         "mark_gap",
         "record_repair_window",
         "replace_configuration",
         "replace_history",
         "set_parity_quarantine",
         "set_requirement",
-        "set_retention"
+        "set_retention",
+        "window"
       ]
     },
-    "functions": []
+    "functions": [
+      "_start_of"
+    ]
   },
   "backend/app/market_stream/checkpoint.py": {
     "classes": {
