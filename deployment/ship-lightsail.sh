@@ -43,7 +43,7 @@ rsync -az --delete "$BUILD_ROOT/frontend/" \
 
 echo "Updating production checkout and atomically activating frontend..."
 ssh "$SSH_TARGET" "cd ~/ZenithGrid && \
-git fetch origin --tags && git pull --ff-only origin main && \
+git fetch origin --tags && git checkout "$VERSION" && \
 bash deployment/activate-frontend-release.sh '$VERSION'"
 
 if [ "$MODE" = "--backend" ]; then
