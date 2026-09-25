@@ -411,7 +411,7 @@ class StreamCandlePipeline(
         return {
             key: lookback
             for key, lookback in self._requirements.items()
-            if len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
+            if self.store.contiguous_count(*key, lookback) < lookback
             or self._mature_missing_candle_window(key, now=now) is not None
             or self.store.get_health(
                     *key,
@@ -448,7 +448,7 @@ class StreamCandlePipeline(
             key: lookback
             for key, lookback in self._requirements.items()
             if self.store.get_health(*key, include_parity_quarantine=False) is not ProductStreamState.GAP
-            and len(self.store.get_history(*key, limit=lookback, contiguous=True)) < lookback
+            and self.store.contiguous_count(*key, lookback) < lookback
         }
 
     async def snapshot_as_of(

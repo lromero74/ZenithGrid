@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.54.9] - 2026-09-25
+
+### Fixed
+
+- The trading engine spends far less time checking whether price history is
+  warmed up. Each check rebuilt a copy of a series' recent history just to
+  measure it, for every series on every pass; it now reads a running value.
 ## [v3.54.8] - 2026-09-25
 
 ### Fixed
