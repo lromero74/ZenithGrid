@@ -13,8 +13,10 @@ ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/Ze
 # `distrobox enter` runs the stack in the container's process tree rather than
 # this user unit's cgroup. Stop both role listeners explicitly before systemd
 # tears down the podman-exec wrapper, otherwise they survive a restart and the
-# next trader can contend for the trading-leader lease.
-ExecStop=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -TERM -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8100' || true; pkill -TERM -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8101' || true"
+# next trader can contend for the trading-leader lease. Postgres is then
+# stopped cleanly for the same reason: an orphaned postmaster keeps its lock
+# file and the next start crash-loops.
+ExecStop=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -TERM -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8100' || true; pkill -TERM -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8101' || true; sleep 2; /usr/pgsql-16/bin/pg_ctl -D /home/louis/zenithgrid-postgres-data stop -m fast -t 60 || true"
 ExecStopPost=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -KILL -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8100' || true; pkill -KILL -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8101' || true"
 Restart=on-failure
 RestartSec=5
