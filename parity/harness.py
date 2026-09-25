@@ -20,6 +20,9 @@ COMPARED_HEADERS = (
     "referrer-policy",
     "retry-after",
     "content-disposition",
+    "cache-control",
+    "pragma",
+    "expires",
 )
 
 MISSING = object()

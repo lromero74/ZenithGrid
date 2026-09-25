@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 393,
-  "rust": 7,
-  "verified": 7
+  "rust": 8,
+  "verified": 8
  },
  "routes": [
   {
@@ -2420,8 +2420,8 @@
    "auth": [
     "get_current_user_cached"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
