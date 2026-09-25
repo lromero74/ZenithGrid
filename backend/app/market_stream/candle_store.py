@@ -1,5 +1,6 @@
 """Bounded immutable history for closed streaming candles."""
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -8,6 +9,10 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 UNCHANGED_CONTENT_CONFIRMATIONS_REQUIRED = 3
+
+
+def _start_of(candle: ClosedCandle) -> int:
+    return candle.start
 
 
 class PublishedCandleConflict(ValueError):
@@ -311,6 +316,34 @@ class CandleStore:
             self._parity_quarantines.add(key)
         else:
             self._parity_quarantines.discard(key)
+
+    # Histories are strictly ascending by start (append rejects anything at or
+    # before the newest start; replace_history writes an ordered list), so the
+    # accessors below use bisection and never copy the history. Hot paths
+    # (per-window rollups) must use these instead of get_history().
+
+    def bounds(self, product_id: str, timeframe: str) -> tuple[ClosedCandle, ClosedCandle] | None:
+        """(oldest, newest) candle of a history, or None when empty."""
+        history = self._history.get((product_id, timeframe))
+        return (history[0], history[-1]) if history else None
+
+    def candle_at(self, product_id: str, timeframe: str, start: int) -> ClosedCandle | None:
+        history = self._history.get((product_id, timeframe)) or ()
+        index = bisect_left(history, start, key=_start_of)
+        return history[index] if index < len(history) and history[index].start == start else None
+
+    def window(self, product_id: str, timeframe: str, start: int, end: int) -> tuple[ClosedCandle, ...]:
+        """Candles with start in [start, end), oldest first."""
+        history = self._history.get((product_id, timeframe)) or ()
+        lo = bisect_left(history, start, key=_start_of)
+        hi = bisect_left(history, end, lo=lo, key=_start_of)
+        return tuple(history[lo:hi])
+
+    def last_before(self, product_id: str, timeframe: str, start: int) -> ClosedCandle | None:
+        """Newest candle whose start is strictly before ``start``."""
+        history = self._history.get((product_id, timeframe)) or ()
+        index = bisect_left(history, start, key=_start_of)
+        return history[index - 1] if index > 0 else None
 
     def get_history(
         self,
