@@ -5771,7 +5771,9 @@
     "classes": {},
     "functions": [
       "get_configured_max_concurrent_deals",
-      "is_soft_ceiling_enabled"
+      "is_soft_ceiling_enabled",
+      "largest_quote_minimum",
+      "soft_ceiling_max"
     ]
   },
   "backend/app/trading_engine/trading_engine_v2.py": {
