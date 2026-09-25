@@ -47,6 +47,19 @@ RS=$(health 8200) || die "Rust backend failed its health check; run --rollback"
 RS_VERSION=$(echo "$RS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')
 [ "$RS_VERSION" = "$PY_VERSION" ] || die "Rust reports version $RS_VERSION, Python $PY_VERSION"
 
+# Live parity smoke on real prod data, BEFORE any routing change: it talks to
+# :8100 and :8200 directly. On failure, put the previous binary back so nginx
+# keeps serving already-verified behavior, then stop.
+if ! python3 "$REL/live_parity.py" "$REL/route_ledger.json"; then
+    if [ -L "$BASE/previous" ]; then
+        ln -sfn "$(readlink "$BASE/previous")" "$BASE/current"
+        systemctl --user restart zenithgrid-rs.service
+        die "live parity smoke failed; restored $(basename "$(readlink "$BASE/current")"), routing unchanged"
+    fi
+    systemctl --user stop zenithgrid-rs.service
+    die "live parity smoke failed; no previous release, Rust stopped (nginx falls back to Python)"
+fi
+
 # 3. nginx: install the site config + generated route map, test, reload.
 sudo -n mkdir -p "$NGX_DIR"
 sudo -n cp "$NGX_DIR/rust-routes.conf" "$NGX_DIR/rust-routes.conf.prev" 2>/dev/null || true
@@ -76,6 +89,4 @@ PY
 )
 [ "$FAIL" = 0 ] || die "routing verification failed"
 
-# 5. Live parity smoke on real prod data (read-only GETs, both backends).
-python3 "$REL/live_parity.py" "$REL/route_ledger.json" || die "live parity smoke failed; run --rollback"
 echo "Activated $TAG (Rust $RS_VERSION) — $(python3 -c "import json;s=json.load(open('$REL/route_ledger.json'))['summary'];print(f\"{s['verified']}/{s['routes']} routes on Rust\")")"
