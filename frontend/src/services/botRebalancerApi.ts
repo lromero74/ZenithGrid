@@ -12,12 +12,24 @@ export interface RebalancerBot {
   open_positions_count: number
 }
 
+export type AdaptiveIntensity = 'light' | 'medium' | 'heavy'
+
+export const ADAPTIVE_INTENSITIES: AdaptiveIntensity[] = ['light', 'medium', 'heavy']
+
+export function normalizeAdaptiveIntensity(value: unknown): AdaptiveIntensity {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return (ADAPTIVE_INTENSITIES as string[]).includes(text)
+    ? (text as AdaptiveIntensity)
+    : 'medium'
+}
+
 export interface RebalancerCurrencyGroup {
   base_currency: string
   max_total_pct: number
   overweight_tolerance_pct: number
   enabled: boolean
   adaptive_enabled: boolean
+  adaptive_intensity?: string
   bots: RebalancerBot[]
 }
 
@@ -27,6 +39,7 @@ export interface RebalancerSavePayload {
   max_total_pct: number
   overweight_tolerance_pct: number
   adaptive_enabled: boolean
+  adaptive_intensity: AdaptiveIntensity
   bots: Array<{ bot_id: number; enabled: boolean; target_pct: number }>
 }
 
