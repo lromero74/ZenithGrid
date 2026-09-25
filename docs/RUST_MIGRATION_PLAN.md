@@ -244,7 +244,16 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 - **Rust releases are tagged `rust-X.Y.Z`** on the v4 line (`main`).
   `git tag --sort=-version:refname` ranks `v3.*` above `rust-*` (verified), so
   these tags never show as "latest" on the live v3 app. `v4.0.0` remains
-  reserved for the release that makes Rust the backend.
+  reserved for the release that makes Rust the backend. Lesson: the v3
+  changelog took the lowest-sorting tag as its oldest boundary, so
+  `rust-0.1.0` emptied it; v3.54.3 made every tag consumer filter to
+  `vX.Y.Z` (`system_router.release_tags`). Any tool reading tags must do the
+  same.
+- **Live prod parity smoke gates every activation.** On the host,
+  `live_parity.py` mints a short-lived token from prod's own `.env` (never
+  leaves the host), replays every verified parameter-free GET against Python
+  and Rust on real prod data, and fails the activation on any difference.
+  The benchmark reuses it so authenticated routes are measured too.
 - **Ship/activate/rollback.** `deployment/rust/ship-rust.sh rust-X.Y.Z` (Mac:
   clean tree at the tag; gates fmt, clippy `-D warnings`, cargo tests, the
   full parity suite; builds; uploads to `~/ZenithGrid-rs/releases/<tag>/`)
@@ -257,7 +266,8 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 
 | Phase | Status | Evidence |
 |---|---|---|
-| 0 Foundations | **in progress** | server, config, dotenv, errors, security headers, `/api/health` + `/health/version`; harness, ledger (2/393 verified), safety guards; musl build; deploy scripts |
+| 0 Foundations | **in progress** | server, config, dotenv, errors, security headers, `/api/health` + `/health/version`; harness, ledger, safety guards; musl build; deploy scripts; rust-0.1.0 live in prod |
+| 0 Auth | **done** | `get_current_user` / `require_superuser` / `require_permission` ported; 26 differential scenarios cover every branch (mutation-checked); `GET /api/auth/me` |
 | 1–8 | not started | |
 
 ## Sizing (relative, not dates)
