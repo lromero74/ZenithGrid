@@ -70,6 +70,11 @@ class ShadowCloseCaptureWriter:
         self.retry_delay_seconds = float(retry_delay_seconds)
         self.shutdown_timeout_seconds = float(shutdown_timeout_seconds)
         self._pending: dict[tuple[str, str, int], _QueuedClose] = {}
+        # Running sum of work_count over _pending. Every mutation goes through
+        # _drop_pending/_clear_pending/queue_closes so this stays exact; the
+        # hot path must never re-scan the backlog (O(n) per close pinned the
+        # trader's event loop when the backlog reached ~25k closes).
+        self._pending_work = 0
         self._capture_event = asyncio.Event()
         self._idle_event = asyncio.Event()
         self._idle_event.set()
@@ -80,7 +85,16 @@ class ShadowCloseCaptureWriter:
 
     @property
     def pending_count(self) -> int:
-        return sum(item.work_count for item in self._pending.values())
+        return self._pending_work
+
+    def _drop_pending(self, key: tuple[str, str, int], item: _QueuedClose) -> None:
+        if self._pending.get(key) is item:
+            del self._pending[key]
+            self._pending_work -= item.work_count
+
+    def _clear_pending(self) -> None:
+        self._pending.clear()
+        self._pending_work = 0
 
     async def start(self) -> bool:
         if self._task is not None and not self._task.done():
@@ -103,7 +117,7 @@ class ShadowCloseCaptureWriter:
             except TimeoutError:
                 lost = self.pending_count
                 self.capture_failures += lost
-                self._pending.clear()
+                self._clear_pending()
                 self._idle_event.set()
                 logger.error(
                     "Timed out flushing shadow close capture during shutdown; counted %d unpublished routes",
@@ -124,22 +138,25 @@ class ShadowCloseCaptureWriter:
         capture_index = subscription_index or getattr(self.coordinator, "subscription_index", None)
         if not isinstance(capture_index, StreamSubscriptionIndex):
             raise ValueError("shadow close capture requires a publication subscription index")
-        pending = dict(self._pending)
+        # Stage new closes separately so a capacity rejection leaves the
+        # backlog untouched (all-or-nothing, as before) without copying it.
+        staged: dict[tuple[str, str, int], _QueuedClose] = {}
         added = 0
         for candle in candles:
             if not isinstance(candle, ClosedCandle):
                 raise ValueError("shadow close capture requires closed candles")
             key = (candle.product_id, candle.timeframe, candle.start)
-            if key in pending:
+            if key in self._pending or key in staged:
                 continue
             work_count = len(capture_index.subscriptions_for_close(candle.product_id, candle.timeframe))
             if work_count:
-                pending[key] = _QueuedClose(candle, capture_index, work_count)
+                staged[key] = _QueuedClose(candle, capture_index, work_count)
                 added += work_count
-        if sum(item.work_count for item in pending.values()) > self.max_pending:
+        if self._pending_work + added > self.max_pending:
             self.capture_failures += added
             raise ShadowCloseCaptureCapacityError("shadow close capture reached its bounded pending capacity")
-        self._pending = pending
+        self._pending.update(staged)
+        self._pending_work += added
         if self._pending:
             self.peak_pending_count = max(self.peak_pending_count, self.pending_count)
             self._idle_event.clear()
@@ -190,16 +207,14 @@ class ShadowCloseCaptureWriter:
                     failed = sum(item.work_count for item in queued)
                     self.capture_failures += failed
                     for key, item in zip(keys, queued):
-                        if self._pending.get(key) is item:
-                            self._pending.pop(key, None)
+                        self._drop_pending(key, item)
                     logger.exception(
                         "Streaming shadow close capture rejected invalid work; counted %d failed routes",
                         failed,
                     )
                     continue
                 for key, item in zip(keys, queued):
-                    if self._pending.get(key) is item:
-                        self._pending.pop(key, None)
+                    self._drop_pending(key, item)
                 await asyncio.sleep(0)
             self._idle_event.set()
 
