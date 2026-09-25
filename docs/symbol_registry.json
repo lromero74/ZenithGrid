@@ -2879,6 +2879,7 @@
       "_register_content_jobs",
       "_register_tier2_jobs",
       "_register_tier3_jobs",
+      "build_scheduler",
       "register_jobs"
     ]
   },
