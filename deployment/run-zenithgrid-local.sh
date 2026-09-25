@@ -18,6 +18,14 @@ cleanup() {
 trap 'cleanup; exit 0' TERM INT
 trap cleanup EXIT
 
+# Only this stack writes this data directory, so a postmaster that is
+# already running here is an orphan of a previous stack instance (distrobox
+# teardown does not reliably stop it). Stop it cleanly instead of crash-looping
+# on "lock file postmaster.pid already exists".
+if /usr/pgsql-16/bin/pg_ctl -D /home/louis/zenithgrid-postgres-data status >/dev/null 2>&1; then
+  echo "run-zenithgrid-local: stopping orphaned postmaster before start" >&2
+  /usr/pgsql-16/bin/pg_ctl -D /home/louis/zenithgrid-postgres-data stop -m fast -t 60
+fi
 /usr/pgsql-16/bin/postgres -D /home/louis/zenithgrid-postgres-data &
 pg_pid=$!
 /usr/bin/valkey-server /home/louis/zenithgrid-redis-data/valkey.conf &
