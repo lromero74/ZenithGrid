@@ -1,6 +1,7 @@
 # Rust Backend Migration Plan
 
-Status: **planning** (branch `feature/rust-backend`, cut from `main` at v3.54.1).
+Status: **planning**. v4 work happens on `main` (the v4 trunk); prod keeps
+shipping v3 tags from `release/v3.x` (see CLAUDE.md "Release Lines").
 The Python backend as of this cut is preserved on `archive/python-backend-v3.54.1`.
 The first release served by the Rust backend is tagged **v4.0.0**.
 
