@@ -7,11 +7,13 @@ use axum::middleware;
 
 use crate::AppState;
 
+pub mod auth;
 pub mod system;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
+        .merge(auth::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
