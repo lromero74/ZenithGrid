@@ -3,9 +3,10 @@
 //! (parity/stream/gen_candle_golden.py).
 
 use serde_json::Value;
+use serde_json::json;
 use zenith::stream::candle_builder::OneMinuteCandleBuilder;
 use zenith::stream::models::TradeEvent;
-use zenith::stream::protocol::{parse_message, parse_timestamp};
+use zenith::stream::protocol::{Parsed, parse_message, parse_timestamp};
 use zenith::stream::pydecimal::{parse_py_decimal, py_str};
 
 fn golden() -> Value {
@@ -41,83 +42,93 @@ fn trade_from(j: &Value) -> TradeEvent {
     }
 }
 
-#[test]
-fn protocol_parsing_matches_python_on_recorded_frames() {
-    let g = golden();
-    let frames = g["frames"].as_array().unwrap();
-    assert!(frames.len() > 1000);
+fn dec(d: &rust_decimal::Decimal) -> Value {
+    Value::String(py_str(d))
+}
+
+/// Every ParsedProtocolMessage field in the generator's frame_json shape.
+fn frame_json(raw: &str, p: &Parsed) -> Value {
+    let envelope: Value = serde_json::from_str(raw).unwrap();
+    let wall_clock = envelope.get("channel").is_none()
+        && !matches!(
+            envelope.get("type").and_then(Value::as_str),
+            Some("match" | "last_match" | "heartbeat")
+        );
+    let at = |d: &chrono::DateTime<chrono::Utc>| {
+        if wall_clock {
+            Value::Null
+        } else {
+            json!(iso(d))
+        }
+    };
+    json!({
+        "raw": raw,
+        "channel": p.channel,
+        "sequence_num": p.sequence_num,
+        "published_at": at(&p.published_at),
+        "trades": p.trades.iter().map(|t| json!({
+            "product_id": t.product_id, "trade_id": t.trade_id, "price": dec(&t.price), "size": dec(&t.size),
+            "side": t.side, "event_time": iso(&t.event_time), "sequence_num": t.sequence_num, "snapshot": t.snapshot,
+        })).collect::<Vec<_>>(),
+        "tickers": p.tickers.iter().map(|t| json!([
+            t.product_id, dec(&t.price), t.best_bid.as_ref().map(dec), t.best_ask.as_ref().map(dec)
+        ])).collect::<Vec<_>>(),
+        "ticker_times": p.tickers.iter().map(|t| at(&t.event_time)).collect::<Vec<_>>(),
+        "statuses": p.statuses.iter().map(|s| json!([
+            s.product_id, s.status, s.trading_disabled, at(&s.event_time)
+        ])).collect::<Vec<_>>(),
+        "subscriptions": p.subscriptions.iter().map(|(c, ps)| json!([c, ps])).collect::<Vec<_>>(),
+        "heartbeat_trade_ids": p.heartbeat_trade_ids.iter().map(|(p, t)| json!([p, t])).collect::<Vec<_>>(),
+        "continuity": p.trade_id_continuity_proven,
+        "heartbeat": p.heartbeat,
+        "unknown": p.unknown,
+    })
+}
+
+/// Known divergence: Python's Decimal keeps a positive exponent ("1E+2")
+/// while rust_decimal cannot (it prints "100"). Coinbase sends plain decimal
+/// strings, so this only affects crafted input; the values must still be equal.
+fn positive_exponent_only(got: &Value, want: &Value) -> bool {
+    match (got, want) {
+        (Value::String(g), Value::String(w)) if w.contains("E+") => {
+            let parse = |s: &str| rust_decimal::Decimal::from_scientific(s).or_else(|_| s.parse());
+            matches!((parse(g), parse(w)), (Ok(a), Ok(b)) if a == b)
+        }
+        (Value::Array(g), Value::Array(w)) => {
+            g.len() == w.len()
+                && g.iter()
+                    .zip(w)
+                    .all(|(a, b)| a == b || positive_exponent_only(a, b))
+        }
+        (Value::Object(g), Value::Object(w)) => {
+            g.len() == w.len()
+                && w.iter().all(|(k, b)| {
+                    g.get(k)
+                        .is_some_and(|a| a == b || positive_exponent_only(a, b))
+                })
+        }
+        _ => false,
+    }
+}
+
+fn check_frames(frames: &[Value]) {
     let mut failures = Vec::new();
     for (i, f) in frames.iter().enumerate() {
-        let parsed = parse_message(f["raw"].as_str().unwrap());
-        if f.get("error").is_some() {
-            if parsed.is_ok() {
-                failures.push(format!("#{i}: Python rejected, Rust accepted"));
+        let raw = f["raw"].as_str().unwrap();
+        match parse_message(raw) {
+            Err(e) if f.get("error").is_none() => {
+                failures.push(format!("#{i}: Rust rejected ({e}): {raw}"))
             }
-            continue;
-        }
-        let Ok(p) = parsed else {
-            failures.push(format!("#{i}: Rust rejected: {parsed:?}"));
-            continue;
-        };
-        if p.channel != f["channel"].as_str().unwrap()
-            || p.sequence_num != f["sequence_num"].as_i64()
-            || p.heartbeat != f["heartbeat"].as_bool().unwrap()
-            || p.unknown != f["unknown"].as_bool().unwrap()
-        {
-            failures.push(format!("#{i}: envelope differs"));
-        }
-        if let Some(pub_at) = f["published_at"].as_str()
-            && p.published_at.map(|d| iso(&d)).as_deref() != Some(pub_at)
-        {
-            failures.push(format!(
-                "#{i}: published_at {:?} != {pub_at}",
-                p.published_at
-            ));
-        }
-        let want: Vec<&Value> = f["trades"].as_array().unwrap().iter().collect();
-        if want.len() != p.trades.len() {
-            failures.push(format!("#{i}: trade count"));
-            continue;
-        }
-        for (w, t) in want.iter().zip(&p.trades) {
-            let got = (
-                t.product_id.as_str(),
-                t.trade_id.as_str(),
-                py_str(&t.price),
-                py_str(&t.size),
-                t.side.as_str(),
-                iso(&t.event_time),
-                t.snapshot,
-            );
-            let exp = (
-                w["product_id"].as_str().unwrap(),
-                w["trade_id"].as_str().unwrap(),
-                w["price"].as_str().unwrap().to_string(),
-                w["size"].as_str().unwrap().to_string(),
-                w["side"].as_str().unwrap(),
-                w["event_time"].as_str().unwrap().to_string(),
-                w["snapshot"].as_bool().unwrap(),
-            );
-            if got != exp {
-                failures.push(format!("#{i}: trade {got:?} != {exp:?}"));
+            Ok(_) if f.get("error").is_some() => {
+                failures.push(format!("#{i}: Python rejected, Rust accepted: {raw}"))
             }
-        }
-        let tickers: Vec<(String, String, Option<String>, Option<String>)> = p
-            .tickers
-            .iter()
-            .map(|t| {
-                (
-                    t.product_id.clone(),
-                    py_str(&t.price),
-                    t.best_bid.map(|d| py_str(&d)),
-                    t.best_ask.map(|d| py_str(&d)),
-                )
-            })
-            .collect();
-        let want_t: Vec<(String, String, Option<String>, Option<String>)> =
-            serde_json::from_value(f["tickers"].clone()).unwrap();
-        if tickers != want_t {
-            failures.push(format!("#{i}: tickers differ"));
+            Err(_) => {}
+            Ok(p) => {
+                let got = frame_json(raw, &p);
+                if &got != f && !positive_exponent_only(&got, f) {
+                    failures.push(format!("#{i}: {raw}\n  rust   {got}\n  python {f}"));
+                }
+            }
         }
     }
     assert!(
@@ -126,6 +137,22 @@ fn protocol_parsing_matches_python_on_recorded_frames() {
         failures.len(),
         failures[..failures.len().min(8)].join("\n")
     );
+}
+
+#[test]
+fn protocol_parsing_matches_python_on_recorded_frames() {
+    let g = golden();
+    let frames = g["frames"].as_array().unwrap();
+    assert!(frames.len() > 1000);
+    check_frames(frames);
+}
+
+#[test]
+fn protocol_parsing_matches_python_on_crafted_frames() {
+    let g = golden();
+    let frames = g["crafted_frames"].as_array().unwrap();
+    assert!(frames.len() > 60);
+    check_frames(frames);
 }
 
 fn replay(section: &Value) {
