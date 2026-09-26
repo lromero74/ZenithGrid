@@ -5,7 +5,8 @@ Public market data only: no credentials, no account. Output is JSONL of
 {"received_at": <ISO UTC>, "raw": <frame text>} used to build golden
 fixtures for the Rust stream port (gen_candle_golden.py).
 
-    backend/venv/bin/python3 parity/stream/record_coinbase.py --seconds 300 --out parity/stream/recording.jsonl && gzip -9 parity/stream/recording.jsonl
+    backend/venv/bin/python3 parity/stream/record_coinbase.py --seconds 300 --out parity/stream/recording.jsonl
+    gzip -9 parity/stream/recording.jsonl
 """
 
 import argparse

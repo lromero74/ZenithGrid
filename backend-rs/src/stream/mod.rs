@@ -4,6 +4,7 @@
 //! (parity/stream/).
 
 pub mod candle_builder;
+pub mod checkpoint;
 pub mod models;
 pub mod protocol;
 pub mod pydecimal;

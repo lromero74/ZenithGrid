@@ -18,7 +18,7 @@ def get(pair, user_id, bot_id, params=None):
     (seed.EXPIRED_MEMBER_ID, seed.USER_BOT),  # expired membership -> 404
     (seed.USER_ID, seed.ADMIN_BOT),           # someone else's bot -> 404
     (seed.ADMIN_ID, seed.USER_BOT),           # superuser gets no bypass here -> 404
-    (seed.USER_ID, seed.USER_BOT_NO_ACCOUNT), # owned bot without an account
+    (seed.USER_ID, seed.USER_BOT_NO_ACCOUNT),  # owned bot without an account
     (seed.USER_ID, 999),                      # unknown bot
 ])
 def test_access(pair, user_id, bot_id):
