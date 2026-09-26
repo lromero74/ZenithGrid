@@ -4,8 +4,9 @@
 #   bash activate-rust-release.sh rust-X.Y.Z   # activate an uploaded release
 #   bash activate-rust-release.sh --rollback   # back to the previous release
 #
-# Release layout: ~/ZenithGrid-rs/releases/<tag>/{zenith-server,route_ledger.json,
-# rust-routes.conf,zenithgrid-rs.service,nginx-zenithgrid-fedora.conf}
+# Release layout: ~/ZenithGrid-rs/releases/<tag>/{zenith-server,zenith-stream,
+# route_ledger.json,rust-routes.conf,zenithgrid-rs.service,
+# zenithgrid-stream-rs.service,nginx-zenithgrid-fedora.conf}
 # `current` / `previous` are symlinks. Only zenithgrid-rs restarts; the Python
 # stack (zenithgrid-local) is never touched. nginx reloads only after `nginx -t`.
 set -euo pipefail
@@ -88,5 +89,33 @@ for r in json.load(open(sys.argv[1]))["routes"]:
 PY
 )
 [ "$FAIL" = 0 ] || die "routing verification failed"
+
+# 5. Shadow market stream (never trades, never writes Python's keys). A failure
+# here stops only the shadow unit; the web activation above stands.
+if [ -x "$REL/zenith-stream" ]; then
+    cp "$REL/zenithgrid-stream-rs.service" "$UNIT_DIR/zenithgrid-stream-rs.service"
+    systemctl --user daemon-reload
+    systemctl --user enable zenithgrid-stream-rs.service >/dev/null
+    STARTED=$(date -u +%s)
+    systemctl --user restart zenithgrid-stream-rs.service
+    OK=0
+    for _ in $(seq 1 45); do
+        sleep 2
+        if distrobox enter zenith-box -- redis-cli -p 6379 --raw get zenith:market-stream-rs:health 2>/dev/null \
+            | python3 -c '
+import json, sys
+from datetime import datetime
+h = json.loads(sys.stdin.read() or "null")
+started = datetime.fromisoformat(h["started_at"]).timestamp() if h else 0
+fresh = h and started >= float(sys.argv[1]) - 5
+sys.exit(0 if fresh and h["messages"] > 0 and h["pipeline_errors"] == 0 else 1)
+' "$STARTED"; then OK=1; break; fi
+    done
+    if [ "$OK" != 1 ]; then
+        systemctl --user stop zenithgrid-stream-rs.service
+        die "shadow stream did not report healthy within 90s; stopped it (web activation kept)"
+    fi
+    echo "Shadow stream healthy (zenith:market-stream-rs:health)"
+fi
 
 echo "Activated $TAG (Rust $RS_VERSION) — $(python3 -c "import json;s=json.load(open('$REL/route_ledger.json'))['summary'];print(f\"{s['verified']}/{s['routes']} routes on Rust\")")"
