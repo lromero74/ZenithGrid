@@ -169,7 +169,28 @@ export interface AdminPermission {
   description: string | null
 }
 
+/** Quote warmup progress published by the trader (GET /market-stream/warmup). */
+export interface StreamWarmup {
+  series_total: number
+  series_ready: number
+  series_warming: number
+  series_gap: number
+  candles_needed: number
+  candles_have: number
+  progress_pct: number
+  complete: boolean
+  started_at: string
+  completed_at: string | null
+  rate_candles_per_minute: number | null
+  eta_seconds: number | null
+  estimated_complete_at: string | null
+}
+
 export const adminApi = {
+  // Market stream
+  getStreamWarmup: () =>
+    api.get<StreamWarmup>('/market-stream/warmup').then(r => r.data),
+
   // Users
   getUsers: () =>
     api.get<AdminUser[]>('/admin/users').then(r => r.data),
