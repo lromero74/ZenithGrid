@@ -278,6 +278,16 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
   observation on connect, subscribe-snapshot quarantine, startup first-live
   quarantine); all four plus sequence-gap reconnects are now ported
   (stream/source_guard.rs, pipeline restore) and golden-pinned.
+- **Python's histories are canonical, not live (rust-0.7.0 comparison).**
+  Scored on OHLCV only, raw live Rust candles agree with Python's stored
+  candles ~34% of the time (1m/3m/5m); the rest differ in price/volume, and
+  Python's carry trade_count 0. Python's CanonicalCloseFinalizer replaces
+  each live close with Coinbase's REST candle (and fills REST-empty minutes
+  synthetically), so live aggregation is only provisional. Parity therefore
+  needs the REST side ported next: BoundedCandleBackfill (paged planning,
+  tiered fair selection, coarse seeds, coverage proofs), the canonical close
+  finalizer, repair coordination, and a REST budget shared politely with
+  Python on the same IP (public candles are per-IP rate limited).
 
 - **Live parity runs before routing (2026-09-25).** `rust-0.5.0` passed all
   seeded scenarios but the live smoke found 1-ULP float differences in
