@@ -19,7 +19,7 @@ use zenith::stream::connection::{
     shard_logical_products,
 };
 use zenith::stream::service::{
-    REQUIREMENTS_KEY, SHADOW_HEALTH_KEY, StreamConfig, parse_requirements, run,
+    Clock, REQUIREMENTS_KEY, SHADOW_HEALTH_KEY, StreamConfig, parse_requirements, run,
 };
 
 fn recorded_frames() -> Vec<String> {
@@ -51,10 +51,61 @@ fn traded_products(frames: &[String]) -> Vec<String> {
 
 type Subscriptions = Arc<Mutex<Vec<Vec<String>>>>;
 
+/// Market time running 60x faster than the wall clock, shared by the fake
+/// exchange and the service, so candles close in seconds.
+#[derive(Clone, Copy)]
+struct SimClock {
+    base: chrono::DateTime<chrono::Utc>,
+    start: std::time::Instant,
+}
+
+impl SimClock {
+    /// Starts 2s into a minute, so the service's startup minute reliably
+    /// receives trades (the case the startup quarantine exists for).
+    fn new() -> Self {
+        let now = chrono::Utc::now().timestamp();
+        let base = chrono::DateTime::from_timestamp(now.div_euclid(60) * 60 + 2, 0).unwrap();
+        Self {
+            base,
+            start: std::time::Instant::now(),
+        }
+    }
+
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        let sim = self.start.elapsed().mul_f64(60.0);
+        self.base + chrono::Duration::from_std(sim).unwrap()
+    }
+}
+
+fn iso(dt: chrono::DateTime<chrono::Utc>) -> String {
+    dt.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
+}
+
+/// Stamp a recorded frame as if it were published now (trades 200ms earlier).
+fn restamp(raw: &str, now: chrono::DateTime<chrono::Utc>) -> String {
+    let mut v: Value = serde_json::from_str(raw).unwrap();
+    if v.get("timestamp").is_some() {
+        v["timestamp"] = json!(iso(now));
+    }
+    if let Some(events) = v.get_mut("events").and_then(Value::as_array_mut) {
+        for event in events {
+            if event.get("current_time").is_some() {
+                event["current_time"] = json!(iso(now));
+            }
+            if let Some(trades) = event.get_mut("trades").and_then(Value::as_array_mut) {
+                for t in trades {
+                    t["time"] = json!(iso(now - chrono::Duration::milliseconds(200)));
+                }
+            }
+        }
+    }
+    v.to_string()
+}
+
 /// Fake Coinbase websocket: records each connection's subscribe messages,
 /// replays the recording, and drops the first connection of every shard
 /// once to exercise reconnect.
-async fn fake_ws(frames: Arc<Vec<String>>, subs: Subscriptions) -> SocketAddr {
+async fn fake_ws(frames: Arc<Vec<String>>, subs: Subscriptions, clock: SimClock) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -68,24 +119,31 @@ async fn fake_ws(frames: Arc<Vec<String>>, subs: Subscriptions) -> SocketAddr {
                 let mut mine = Vec::new();
                 // Subscriptions arrive first; the last one is the heartbeats (shard 0) or ticker.
                 while let Ok(Some(Ok(Message::Text(t)))) =
-                    tokio::time::timeout(Duration::from_millis(400), ws.next()).await
+                    tokio::time::timeout(Duration::from_millis(100), ws.next()).await
                 {
                     mine.push(t.to_string());
                 }
                 subs.lock().unwrap().push(mine);
-                for f in frames.iter() {
-                    if ws.send(Message::text(f.clone())).await.is_err() {
-                        return;
+                for chunk in frames.chunks(10) {
+                    for f in chunk {
+                        if ws
+                            .send(Message::text(restamp(f, clock.now())))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
                 if drop_after_replay {
                     let _ = ws.close(None).await;
                     return;
                 }
                 loop {
-                    let hb = json!({"channel": "heartbeats", "timestamp": chrono::Utc::now().to_rfc3339(),
-                                    "sequence_num": 0, "events": [{"current_time": chrono::Utc::now().to_rfc3339(),
-                                    "heartbeat_counter": 1}]});
+                    let now = iso(clock.now());
+                    let hb = json!({"channel": "heartbeats", "timestamp": now,
+                                    "events": [{"current_time": now, "heartbeat_counter": 1}]});
                     if ws.send(Message::text(hb.to_string())).await.is_err() {
                         return;
                     }
@@ -129,7 +187,8 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
     let products = traded_products(&frames);
     assert!(products.len() >= 3, "recording has too few traded products");
     let subs: Subscriptions = Arc::default();
-    let ws = fake_ws(frames.clone(), subs.clone()).await;
+    let clock = SimClock::new();
+    let ws = fake_ws(frames.clone(), subs.clone(), clock).await;
     let rest = fake_rest(products.clone()).await;
 
     let redis_url = format!("redis://127.0.0.1:{}/", redis_server.port);
@@ -163,7 +222,9 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             _ => None,
         }
     };
-    let cfg = StreamConfig::from_env(redis_url.clone(), env).unwrap();
+    let mut cfg = StreamConfig::from_env(redis_url.clone(), env).unwrap();
+    cfg.clock = Clock(Arc::new(move || clock.now()));
+    let restart_cfg = cfg.clone();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let service = tokio::spawn(run(cfg, async {
         let _ = stop_rx.await;
@@ -171,7 +232,7 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
 
     // Wait for reconnects (each shard's first socket is dropped after replay) and checkpoints.
     let mut health = Value::Null;
-    for _ in 0..150 {
+    for _ in 0..300 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let raw: Option<String> = redis::cmd("GET")
             .arg(SHADOW_HEALTH_KEY)
@@ -191,8 +252,10 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
                 .unwrap()
                 .iter()
                 .all(|s| s["connected"] == json!(true));
+            let published = health["published"]["ONE_MINUTE"].as_u64().unwrap_or(0);
             if reconnects >= 2
                 && connected
+                && published > 0
                 && !keys(&mut conn, "zenith:market-stream-rs:candle:*")
                     .await
                     .is_empty()
@@ -241,6 +304,22 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             .unwrap();
         decode_candle(p, t, &raw).expect("valid shadow checkpoint");
     }
+    // The coverage guards are wired in (their logic is golden-pinned in
+    // golden_source_guard.rs / golden_pipeline.rs): the first connect
+    // observes every product, the startup minute and the subscribe snapshot
+    // are quarantined, and a dropped socket quarantines what it alone covered.
+    let guard = &health["guard_actions"];
+    for kind in [
+        "begin_observation_planned",
+        "quarantine_buckets_startup",
+        "quarantine_buckets_snapshot",
+        "quarantine_products_disconnect",
+    ] {
+        assert!(
+            guard[kind].as_u64().unwrap_or(0) > 0,
+            "{kind} never applied: {guard}"
+        );
+    }
     let history = keys(&mut conn, "zenith:market-stream-rs:candle-history:*").await;
     assert!(
         !history.is_empty(),
@@ -287,6 +366,46 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             "shard did not resubscribe after reconnect"
         );
     }
+
+    // Restart: the service restores its own shadow histories (with the
+    // restart quarantine) instead of warming from nothing.
+    let first_started = health["started_at"].clone();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let service = tokio::spawn(run(restart_cfg, async {
+        let _ = stop_rx.await;
+    }));
+    let mut restarted = Value::Null;
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let raw: Option<String> = redis::cmd("GET")
+            .arg(SHADOW_HEALTH_KEY)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        if let Some(raw) = raw {
+            let h: Value = serde_json::from_str(&raw).unwrap();
+            if h["started_at"] != first_started {
+                restarted = h;
+                break;
+            }
+        }
+    }
+    let _ = stop_tx.send(());
+    tokio::time::timeout(Duration::from_secs(10), service)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        restarted["restored_series"].as_u64().unwrap_or(0) > 0,
+        "{restarted:#}"
+    );
+    assert_eq!(restarted["restore_failures"], json!(0), "{restarted:#}");
+    assert!(
+        keys(&mut conn, "zenith:market-stream:candle*")
+            .await
+            .is_empty()
+    );
 }
 
 #[test]

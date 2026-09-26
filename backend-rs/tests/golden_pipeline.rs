@@ -138,6 +138,39 @@ fn pipeline_live_path_matches_python_golden() {
                         .unwrap();
                     assert_eq!(json!(dropped), op["dropped"], "{ctx}");
                 }
+                "restore" => {
+                    let decode = |v: &Value| {
+                        zenith::stream::checkpoint::decode_candle(
+                            v["product_id"].as_str().unwrap(),
+                            v["timeframe"].as_str().unwrap(),
+                            v["encoded"].as_str().unwrap(),
+                        )
+                        .unwrap()
+                    };
+                    let loaded: std::collections::HashMap<_, _> = op["loaded"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|row| {
+                            let checkpoint = (!row[2].is_null()).then(|| decode(&row[2]));
+                            let history = row[3]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(decode)
+                                .collect::<Vec<_>>();
+                            ((s(&row[0]), s(&row[1])), (checkpoint, history))
+                        })
+                        .collect();
+                    let restored = p
+                        .restore(
+                            &strings(&op["products"]),
+                            parse_timestamp(&op["started_at"]).unwrap(),
+                            &loaded,
+                        )
+                        .unwrap();
+                    assert_eq!(json!(restored), op["result"], "{ctx}");
+                }
                 "observe" => {
                     p.begin_observation(
                         &strings(&op["products"]),
