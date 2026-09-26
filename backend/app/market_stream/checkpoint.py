@@ -79,30 +79,43 @@ class CheckpointBatchError(RuntimeError):
         self.failed_count = failed_count
 
 
-@functools.lru_cache(maxsize=16384)
 def _encode_candle(candle: ClosedCandle) -> str:
-    """Deterministic candle encoding; cached (ClosedCandle is frozen).
-
-    Retry-heavy paths re-encode the same retained candles on every flush;
-    the cache makes repeats free. Pure function of the candle.
+    """Deterministic candle encoding: a pure function of the candle's fields
+    AS FORMATTED. The cache below is keyed on the formatted strings, never on
+    the candle: value-equal Decimals ("100.50" == "100.5") hash alike, and a
+    candle-keyed cache returned whichever formatting was encoded first.
     """
     interval = TIMEFRAME_MAP.get(candle.timeframe)
     if interval is None:
         raise ValueError("checkpoint timeframe is unsupported")
     if candle.start < 0 or candle.start % interval != 0:
         raise ValueError("checkpoint candle start is not timeframe-aligned")
+    return _encode_fields(
+        candle.start, str(candle.open), str(candle.high), str(candle.low), str(candle.close),
+        str(candle.volume), candle.trade_count, candle._synthetic, candle._synthetic_count,
+        candle._synthetic_total,
+    )
+
+
+@functools.lru_cache(maxsize=16384)
+def _encode_fields(
+    start: int, open_: str, high: str, low: str, close: str, volume: str,
+    trade_count: int, synthetic: bool, synthetic_count: int, synthetic_total: int,
+) -> str:
+    """JSON for already-formatted fields; retry-heavy paths re-encode the same
+    retained candles on every flush, so repeats are cached."""
     payload = {
         "v": 2,
-        "s": candle.start,
-        "o": str(candle.open),
-        "h": str(candle.high),
-        "l": str(candle.low),
-        "c": str(candle.close),
-        "q": str(candle.volume),
-        "n": candle.trade_count,
-        "x": candle._synthetic,
-        "xn": candle._synthetic_count,
-        "xt": candle._synthetic_total,
+        "s": start,
+        "o": open_,
+        "h": high,
+        "l": low,
+        "c": close,
+        "q": volume,
+        "n": trade_count,
+        "x": synthetic,
+        "xn": synthetic_count,
+        "xt": synthetic_total,
     }
     return json.dumps(payload, separators=(",", ":"))
 
