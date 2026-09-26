@@ -224,3 +224,88 @@ fn candle_builder_matches_python_on_recorded_trades() {
 fn candle_builder_matches_python_on_crafted_edge_cases() {
     replay(&golden()["crafted"]);
 }
+
+#[test]
+fn rollups_match_python_golden_cases() {
+    use zenith::stream::models::ClosedCandle;
+    use zenith::stream::rollups::rollup_closed_candles;
+
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../parity/stream/rollup_golden.json.gz"
+    );
+    let cases: Vec<Value> = serde_json::from_reader(std::io::BufReader::new(
+        flate2::read::GzDecoder::new(std::fs::File::open(path).expect("rollup golden")),
+    ))
+    .unwrap();
+    assert!(cases.len() >= 700);
+    let dec = |v: &Value| parse_py_decimal(v).unwrap();
+    let mut failures = Vec::new();
+    for (i, case) in cases.iter().enumerate() {
+        let src_tf = case["source_timeframe"].as_str().unwrap();
+        let source: Vec<ClosedCandle> = case["source"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| ClosedCandle {
+                product_id: "ETH-USD".into(),
+                timeframe: src_tf.into(),
+                start: c["start"].as_i64().unwrap(),
+                open: dec(&c["open"]),
+                high: dec(&c["high"]),
+                low: dec(&c["low"]),
+                close: dec(&c["close"]),
+                volume: dec(&c["volume"]),
+                trade_count: c["trade_count"].as_i64().unwrap(),
+                synthetic: c["synthetic"].as_bool().unwrap(),
+                synthetic_count: c["synthetic_count"].as_i64().unwrap(),
+                synthetic_total: c["synthetic_total"].as_i64().unwrap(),
+            })
+            .collect();
+        let k = &case["kwargs"];
+        let got = rollup_closed_candles(
+            &source,
+            case["target"].as_str().unwrap(),
+            k["source_start"].as_i64(),
+            k["source_end"].as_i64(),
+            k.get("prior_close").map(dec),
+            k["product_id"].as_str(),
+            k["source_timeframe"].as_str(),
+        );
+        match (got, case.get("error")) {
+            (Err(_), Some(_)) => {}
+            (Ok(c), None) => {
+                let got: Vec<(String, String, String)> = c
+                    .iter()
+                    .map(|c| (c.product_id.clone(), c.timeframe.clone(), c.encode()))
+                    .collect();
+                let want: Vec<(String, String, String)> = case["result"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|c| {
+                        (
+                            c["product_id"].as_str().unwrap().into(),
+                            c["timeframe"].as_str().unwrap().into(),
+                            c["encoded"].as_str().unwrap().into(),
+                        )
+                    })
+                    .collect();
+                if got != want {
+                    failures.push(format!("#{i}: {got:?}\n  != {want:?}"));
+                }
+            }
+            (got, want) => failures.push(format!(
+                "#{i}: rust {:?} vs python error {:?}",
+                got.map(|v| v.len()),
+                want
+            )),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} mismatches, e.g.\n{}",
+        failures.len(),
+        failures[..failures.len().min(6)].join("\n")
+    );
+}
