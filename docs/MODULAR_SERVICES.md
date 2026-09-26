@@ -1,8 +1,56 @@
 # Modular services and targeted restarts
 
-Status: **design** (2026-09-25). Requested by Louis after a prod night where
-every release restarted the whole stack (Postgres, Valkey, web, trader, market
-stream) and live-data warmup had to start over each time.
+Status: **design, stage A next** (updated 2026-09-26). Requested by Louis
+after a prod night where every release restarted the whole stack (Postgres,
+Valkey, web, trader, market stream) and live-data warmup had to start over
+each time. Louis's follow-up (2026-09-26): services with a dependency graph,
+minimal-set restarts orchestrated from it, and a small CLI that both depicts
+the graph and performs the restarts.
+
+## Where we are (2026-09-26)
+
+**Not yet able to keep quotes warm across a trader restart.** Warmup runs
+inside the Python trader process, and on fedora one unit
+(`zenithgrid-local`) starts Postgres, Valkey, web and trader together, so
+every backend release restarts all of them. What exists already:
+
+- Warmup is now **visible**: v3.56.0/v3.56.1 publish per-series warmup
+  progress (ready/warming/awaiting-repair series, candles held vs needed,
+  trend-based completion estimate) and show it to superusers on the Admin
+  page (`GET /api/market-stream/warmup`).
+- The Rust web backend (`zenithgrid-rs`) and the Rust shadow stream
+  (`zenithgrid-stream-rs`) already run as **separate units** with targeted
+  restarts (`deployment/rust/activate-rust-release.sh`): a Rust release never
+  touches the Python stack.
+
+## Staged delivery
+
+| Stage | What changes | What it buys |
+|---|---|---|
+| **A. Split units + graph orchestrator** (next) | `zenithgrid-local` becomes per-service units (postgres, valkey, web, trader; rust-web and rust-stream join the same graph), each with orphan-safe stop logic. A checked-in service graph (`deployment/services.toml`: units, `after` dependencies, owned paths, readiness gates) drives a CLI that computes and runs minimal restarts. | Web-only, frontend-only, Rust and config releases **stop restarting the trader**, so warmup survives them. Trader-code releases still restart the trader and its warmup. |
+| **B. Warmup leaves the trader** (decision D cutover) | The market stream runs as its own service (the Rust stream, after its REST canonicalization/repair port and parity bar are met; see `docs/RUST_MIGRATION_PLAN.md`), writing the candle histories the trader reads from Valkey. | Trader restarts find quotes **already warm**; only a stream release (or its dependencies) costs warmup. |
+
+### The CLI (`deployment/zgctl`, stage A)
+
+One tool, read-only unless asked to act:
+
+- `zgctl graph` draws the service dependency graph (text tree; `--dot` for
+  Graphviz) with each unit's live state, version and readiness.
+- `zgctl plan <from-tag> <to-tag>` maps the changed paths to services through
+  the graph (unmapped paths mean **every Python service**, so a missing rule is
+  never silent), adds everything that depends on them, and prints the minimal
+  restart set in dependency order: which steps run in sequence, which in
+  parallel, and what keeps running (including whether warmup survives).
+- `zgctl restart <services…>` / `zgctl deploy <tag>` performs a plan: stop
+  dependents first, restart in order, wait on each readiness gate, run the
+  distrobox orphan check after every step, stop and report on the first
+  failed gate. `--dry-run` everywhere; `--all` for a full ordered restart.
+- Migrations are a plan step: dump, stop the schema consumers, migrate
+  against the database alone, then restart them.
+
+The graph file is tested (every path owned or covered by the default, no
+cycles, every unit has a readiness gate), and the planner is pure and
+unit-tested on real tag diffs; only the executor talks to systemd.
 
 ## Problem
 
