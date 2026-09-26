@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.55.0] - 2026-09-26
+
+### Added
+
+- The trading engine now publishes the list of price series it keeps warm,
+  so the upcoming standalone market-data service can prepare exactly the
+  same history. No change to trading behavior.
 ## [v3.54.11] - 2026-09-26
 
 ### Fixed
