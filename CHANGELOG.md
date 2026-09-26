@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.54.11] - 2026-09-26
+
+### Fixed
+
+- Stored price history now always keeps each candle's exact price formatting.
+  A cache inside the streaming engine could swap in the formatting of an
+  earlier, equal-valued candle (for example "100.50" for "100.5"). Values
+  were never affected.
 ## [v3.54.10] - 2026-09-25
 
 ### Fixed

@@ -244,11 +244,32 @@ async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_can
 
 
 def test_encode_candle_reuses_cache_for_identical_candles():
-    from app.market_stream.checkpoint import _encode_candle
+    from app.market_stream.checkpoint import _encode_candle, _encode_fields
 
-    _encode_candle.cache_clear()
+    _encode_fields.cache_clear()
     first = _encode_candle(_candle())
-    assert _encode_candle.cache_info().misses == 1
+    assert _encode_fields.cache_info().misses == 1
     second = _encode_candle(_candle())
     assert first == second
-    assert _encode_candle.cache_info().hits >= 1
+    assert _encode_fields.cache_info().hits >= 1
+
+
+def test_encode_candle_keeps_each_candles_own_decimal_formatting():
+    """Value-equal candles ("100.50" vs "100.5") compare equal, so an
+    lru_cache keyed on the candle returned whichever formatting was encoded
+    first: stored text depended on process history (found by the Rust
+    stream port's golden fixture). Encoding must be a pure function."""
+    from decimal import Decimal
+
+    from app.market_stream.checkpoint import _encode_candle
+    from app.market_stream.models import ClosedCandle
+
+    def candle(price):
+        p = Decimal(price)
+        return ClosedCandle(product_id="ETH-USD", timeframe="ONE_MINUTE", start=60, open=p, high=p, low=p,
+                            close=p, volume=Decimal("1"), trade_count=1)
+
+    first = _encode_candle(candle("100.50"))
+    second = _encode_candle(candle("100.5"))
+    assert '"o":"100.50"' in first
+    assert '"o":"100.5"' in second and '"o":"100.50"' not in second
