@@ -61,6 +61,35 @@ def run_builder(steps):
     return out, telemetry, repairs
 
 
+def ticker_json(t) -> list:
+    return [t.product_id, str(t.price), str(t.best_bid) if t.best_bid is not None else None,
+            str(t.best_ask) if t.best_ask is not None else None]
+
+
+def frame_json(raw: str) -> dict:
+    """Every ParsedProtocolMessage field. Exchange-feed frames other than
+    match/heartbeat are stamped with the wall clock, so their time is omitted."""
+    try:
+        p = parse_coinbase_message(raw)
+    except ProtocolParseError as e:
+        return {"raw": raw, "error": str(e)[:80]}
+    envelope = json.loads(raw)
+    wall_clock = "channel" not in envelope and envelope.get("type") not in ("match", "last_match", "heartbeat")
+    return {
+        "raw": raw, "channel": p.channel, "sequence_num": p.sequence_num,
+        "published_at": None if wall_clock else iso(p.published_at),
+        "trades": [trade_json(t) for t in p.trades],
+        "tickers": [ticker_json(t) for t in p.tickers],
+        "ticker_times": [None if wall_clock else iso(t.event_time) for t in p.tickers],
+        "statuses": [[s.product_id, s.status, s.trading_disabled, None if wall_clock else iso(s.event_time)]
+                     for s in p.statuses],
+        "subscriptions": [[c, list(ps)] for c, ps in p.subscriptions],
+        "heartbeat_trade_ids": [list(h) for h in p.heartbeat_trade_ids],
+        "continuity": p.trade_id_continuity_proven,
+        "heartbeat": p.heartbeat, "unknown": p.unknown,
+    }
+
+
 def recorded():
     frames, steps = [], []
     last = None
@@ -68,24 +97,91 @@ def recorded():
         rec = json.loads(line)
         received_at = datetime.fromisoformat(rec["received_at"])
         last = received_at
-        try:
-            p = parse_coinbase_message(rec["raw"])
-        except ProtocolParseError as e:
-            frames.append({"raw": rec["raw"], "error": str(e)[:80]})
+        frame = frame_json(rec["raw"])
+        frames.append(frame)
+        if "error" in frame:
             continue
-        frames.append({
-            "raw": rec["raw"], "channel": p.channel, "sequence_num": p.sequence_num,
-            "published_at": iso(p.published_at) if p.channel not in ("subscriptions", "status", "unknown") else None,
-            "trades": [trade_json(t) for t in p.trades],
-            "tickers": [[t.product_id, str(t.price), str(t.best_bid) if t.best_bid is not None else None,
-                         str(t.best_ask) if t.best_ask is not None else None] for t in p.tickers],
-            "heartbeat": p.heartbeat, "unknown": p.unknown,
-        })
+        p = parse_coinbase_message(rec["raw"])
         for t in p.trades:
             steps.append(("trade", t, received_at, p.published_at))
         steps.append(("close", received_at))
     steps.append(("close", last + timedelta(seconds=120)))
     return frames, steps
+
+
+TS = "2026-09-25T12:00:00.123456789Z"
+
+
+def envelope(channel, events, **extra):
+    return json.dumps({"channel": channel, "timestamp": TS, "sequence_num": 7, "events": events, **extra})
+
+
+def trade(**over):
+    t = {"product_id": "ETH-USD", "trade_id": "11", "price": "100.5", "size": "0.1", "side": "BUY",
+         "time": "2026-09-25T12:00:00.5Z"}
+    t.update(over)
+    return t
+
+
+def crafted_frames() -> list[str]:
+    """Edge and malformed frames the live recording never shows."""
+    mt = lambda *trades, kind="update": envelope("market_trades", [{"type": kind, "trades": list(trades)}])  # noqa
+    tk = lambda **over: envelope("ticker", [{"type": "update", "tickers": [{"product_id": "ETH-USD", "price": "10", **over}]}])  # noqa
+    st = lambda *products: envelope("status", [{"type": "snapshot", "products": list(products)}])  # noqa
+    frames = [
+        mt(trade()), mt(trade(), kind="snapshot"), mt(trade(), kind="other"), mt(),
+        mt(trade(product_id="")), mt(trade(product_id=5)), mt(trade(trade_id=11)), mt(trade(trade_id="")),
+        mt(trade(price="0")), mt(trade(price="-1")), mt(trade(size="NaN")), mt(trade(price=100.5)),
+        mt(trade(price=True)), mt(trade(price=None)), mt(trade(side="buy")), mt(trade(time="2026-09-25T12:00:00")),
+        mt(trade(time="2026-09-25 12:00:00+00:00")), mt(trade(time="2026-09-25T12:00:00.1+02:00")),
+        mt(trade(time="")), mt({"product_id": "ETH-USD"}), mt("x"),
+        envelope("market_trades", [{"type": "update"}]), envelope("market_trades", ["x"]),
+        envelope("market_trades", []), envelope("market_trades", [{"type": "update", "trades": []}], sequence_num=-1),
+        envelope("market_trades", [{"type": "update", "trades": []}], sequence_num=True),
+        envelope("market_trades", [{"type": "update", "trades": []}], sequence_num=None),
+        json.dumps({"channel": "market_trades", "events": [{"type": "update", "trades": []}]}),
+        tk(), tk(best_bid="9", best_ask="11"), tk(best_bid="12", best_ask="11"), tk(best_bid=None),
+        tk(price="0"), tk(best_ask="0"), tk(product_id=""), tk(price="1E+2"),
+        envelope("ticker", [{"type": "update"}]),
+        st({"id": "ETH-USD", "status": "online"}), st({"id": "ETH-USD", "status": "offline", "trading_disabled": True}),
+        st({"id": "ETH-USD", "status": "online", "trading_disabled": "no"}), st({"id": "", "status": "online"}),
+        st({"id": "ETH-USD", "status": ""}), st({"status": "online"}), st("x"),
+        envelope("status", [{"type": "snapshot"}]),
+        envelope("heartbeats", [{"current_time": "2026-09-25 12:00:00.123456789 +0000 UTC m=+1.5",
+                                 "heartbeat_counter": 3}]),
+        envelope("heartbeats", [{"current_time": "2026-09-25T12:00:00Z"}]),
+        envelope("heartbeats", [{"current_time": "2026-13-25 12:00:00 +0000 UTC"}]),
+        envelope("heartbeats", [{"current_time": "yesterday"}]), envelope("heartbeats", [{}]),
+        envelope("subscriptions", [{"subscriptions": {"market_trades": ["ETH-USD", "BTC-USD"], "ticker": []}},
+                                   {"subscriptions": {"market_trades": ["ETH-USD", "SOL-USD"]}}]),
+        envelope("subscriptions", [{"subscriptions": {"ticker": [""]}}]),
+        envelope("subscriptions", [{"subscriptions": {"": ["ETH-USD"]}}]),
+        envelope("subscriptions", [{"subscriptions": ["ETH-USD"]}]),
+        envelope("l2_data", [{"type": "update"}]), envelope("", [{}]),
+        json.dumps({"type": "error", "message": "rate limited"}),
+        json.dumps({"type": "match", "trade_id": 42, "sequence": 9, "product_id": "ETH-USD", "price": "1.5",
+                    "size": "2", "side": "sell", "time": "2026-09-25T12:00:01.25Z"}),
+        json.dumps({"type": "last_match", "trade_id": "43", "sequence": 9, "product_id": "ETH-USD",
+                    "price": "1.5", "size": "2", "side": "BUY", "time": "2026-09-25T12:00:01Z"}),
+        json.dumps({"type": "match", "trade_id": True, "sequence": 9, "product_id": "ETH-USD", "price": "1.5",
+                    "size": "2", "side": "BUY", "time": "2026-09-25T12:00:01Z"}),
+        json.dumps({"type": "match", "trade_id": 1, "sequence": -1, "product_id": "ETH-USD", "price": "1.5",
+                    "size": "2", "side": "BUY", "time": "2026-09-25T12:00:01Z"}),
+        json.dumps({"type": "match", "trade_id": 1, "sequence": 1, "product_id": "ETH-USD", "price": "1.5",
+                    "size": "2", "side": "hold", "time": "2026-09-25T12:00:01Z"}),
+        json.dumps({"type": "heartbeat", "time": "2026-09-25T12:00:02Z", "sequence": 3, "product_id": "ETH-USD",
+                    "last_trade_id": 42}),
+        json.dumps({"type": "heartbeat", "time": "2026-09-25T12:00:02Z", "product_id": "ETH-USD",
+                    "last_trade_id": -1}),
+        json.dumps({"type": "subscriptions", "channels": [{"name": "matches", "product_ids": ["ETH-USD", "ETH-USD"]},
+                                                          {"name": "heartbeat", "product_ids": ["ETH-USD"]}]}),
+        json.dumps({"type": "subscriptions", "channels": [{"name": "matches", "product_ids": [""]}]}),
+        json.dumps({"type": "status", "products": [{"id": "ETH-USD", "status": "online"},
+                                                   {"id": "BTC-USD", "status": "delisted"}]}),
+        json.dumps({"type": "status", "products": [{"id": "ETH-USD", "status": ""}]}),
+        json.dumps({"type": ""}), json.dumps({"type": 5}), json.dumps([1]), "not json", json.dumps({"channel": 5}),
+    ]
+    return frames
 
 
 def crafted():
@@ -123,6 +219,7 @@ def main():
     golden = {
         "allowed_lateness_seconds": ALLOWED_LATENESS,
         "frames": frames,
+        "crafted_frames": [frame_json(raw) for raw in crafted_frames()],
         "recorded": {"steps": rec_out, "telemetry": rec_tel, "repairs": rec_rep},
         "crafted": {"steps": crafted_out, "telemetry": crafted_tel, "repairs": crafted_rep},
     }
