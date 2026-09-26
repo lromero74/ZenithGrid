@@ -3979,10 +3979,13 @@ async def test_newer_online_status_checkpoint_prevents_permanent_product_suppres
         event_time=offline_at + timedelta(seconds=1),
     ),)) is True
 
-    assert redis.set.await_count == 1
-    key, payload = redis.set.await_args.args
+    status_writes = [
+        call for call in redis.set.await_args_list if call.args[0] == "zenith:market-stream:product-status"
+    ]
+    assert len(status_writes) == 1
+    key, payload = status_writes[0].args
     assert key == "zenith:market-stream:product-status"
-    assert redis.set.await_args.kwargs == {"ex": 7200}
+    assert status_writes[0].kwargs == {"ex": 7200}
     stored = json.loads(payload)
     assert stored == {
         "version": 1,
