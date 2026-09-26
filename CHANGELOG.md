@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.56.1] - 2026-09-26
+
+### Fixed
+
+- The Admin page's quote warmup estimate now appears during a real warmup.
+  Loaded history briefly dips while repairs replace it, and each dip used to
+  restart the estimate, so it rarely showed. The estimate now follows the
+  overall trend.
+
 ## [v3.56.0] - 2026-09-26
 
 ### Added

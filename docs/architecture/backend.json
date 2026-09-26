@@ -2406,7 +2406,7 @@
     },
     {
       "file": "market_stream/warmup.py",
-      "purpose": "v3.56.0 quote warmup progress for admins. WarmupProgressTracker.observe takes one (product, timeframe, required lookback, contiguous candles held, health state) row per required series each health tick and reports ready/warming/gap series counts, candles held versus needed (capped at each lookback so extra history never inflates progress), progress_pct, and a completion estimate extrapolated from the fill rate over a 10-minute window (none until a minute of samples exists; restarted when held candles drop). A gapped series is never ready. The supervisor publishes it in the stream health snapshot under `warmup`."
+      "purpose": "v3.56.0 quote warmup progress for admins. WarmupProgressTracker.observe takes one (product, timeframe, required lookback, contiguous candles held, health state) row per required series each health tick and reports ready/warming/gap series counts, candles held versus needed (capped at each lookback so extra history never inflates progress), progress_pct, and a completion estimate extrapolated from the least-squares fill trend over a 10-minute window (none until a minute of samples exists; routine dips from repairs do not reset it, only a changed requirement set does; a flat or falling trend gives no estimate). A gapped series is never ready. The supervisor publishes it in the stream health snapshot under `warmup`."
     },
     {
       "file": "market_stream/rest_budget.py",
