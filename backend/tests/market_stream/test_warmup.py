@@ -100,11 +100,39 @@ class TestWarmupEstimate:
         # Window keeps samples from minute 6 on: 100 -> 110 over 5 minutes.
         assert snap["rate_candles_per_minute"] == pytest.approx(2.0)
 
-    def test_regression_restarts_the_estimate_instead_of_going_negative(self):
+    def test_routine_dips_do_not_restart_the_estimate(self):
+        # Prod: held candles dip as repairs replace history and contiguity
+        # briefly breaks; the trend is still up and must yield an estimate.
+        tracker = WarmupProgressTracker()
+        tracker.observe(series(10, 0), now=T0)
+        tracker.observe(series(40, 0), now=T0 + timedelta(minutes=5))
+        tracker.observe(series(35, 0), now=T0 + timedelta(minutes=6))
+        snap = tracker.observe(series(70, 0), now=T0 + timedelta(minutes=10))
+
+        assert snap["rate_candles_per_minute"] > 0
+        assert snap["eta_seconds"] is not None
+
+    def test_rate_is_the_trend_across_the_window_not_the_endpoints(self):
+        tracker = WarmupProgressTracker()
+        # Steady 6/min with one dip in the middle: least squares stays near 6.
+        for minute, have in [(0, 10), (1, 16), (2, 22), (3, 12), (4, 34), (5, 40)]:
+            snap = tracker.observe(series(have, 0), now=T0 + timedelta(minutes=minute))
+
+        assert 4 < snap["rate_candles_per_minute"] < 8
+
+    def test_a_falling_trend_gives_no_estimate(self):
         tracker = WarmupProgressTracker()
         tracker.observe(series(80, 0), now=T0)
-        # A new requirement or a gap drops held candles.
         snap = tracker.observe(series(20, 0), now=T0 + timedelta(minutes=5))
+
+        assert snap["rate_candles_per_minute"] < 0
+        assert snap["eta_seconds"] is None
+
+    def test_new_requirements_restart_the_estimate(self):
+        tracker = WarmupProgressTracker()
+        tracker.observe(series(10, 0), now=T0)
+        more = series(40, 0) + [("SOL-USD", "ONE_DAY", 30, 0, "warming")]
+        snap = tracker.observe(more, now=T0 + timedelta(minutes=5))
 
         assert snap["rate_candles_per_minute"] is None
         assert snap["eta_seconds"] is None
