@@ -21,7 +21,8 @@ echo "== gates"
 (cd parity && ../backend/venv/bin/python3 -m pytest -q)
 
 echo "== build (x86_64 linux, static musl)"
-(cd backend-rs && cargo zigbuild --release --target x86_64-unknown-linux-musl)
+# ZENITH_RELEASE is baked into the binaries (zenith-stream reports it in its health doc).
+(cd backend-rs && ZENITH_RELEASE="$TAG" cargo zigbuild --release --target x86_64-unknown-linux-musl)
 
 STAGE=$(mktemp -d)
 cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
