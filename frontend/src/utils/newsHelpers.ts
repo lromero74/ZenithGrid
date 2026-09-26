@@ -75,10 +75,11 @@ export const markdownToPlainText = (markdown: string): string => {
 
 /**
  * Scroll to an article element by data attribute with smooth animation.
+ * Returns whether the article is on screen.
  */
-export const scrollToArticle = (articleUrl: string, addPulse = false): void => {
+export const scrollToArticle = (articleUrl: string, addPulse = false): boolean => {
   const element = document.querySelector(`[data-article-url="${CSS.escape(articleUrl)}"]`)
-  if (!element) return
+  if (!element) return false
 
   element.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
@@ -87,5 +88,37 @@ export const scrollToArticle = (articleUrl: string, addPulse = false): void => {
     setTimeout(() => {
       element.classList.remove('animate-pulse-ring')
     }, 3000)
+  }
+  return true
+}
+
+export interface FindArticleDeps {
+  currentPage: number
+  /** Server lookup of the page holding the article under the current filters; null if excluded. */
+  lookupPage: () => Promise<number | null>
+  setPage: (page: number) => void
+}
+
+/**
+ * Bring an article into view: scroll to it if it is already on screen,
+ * otherwise look up its page, switch to it, and scroll once it renders.
+ *
+ * Screen first matters: under the Unseen filter the article being read is
+ * marked seen, so the server excludes it from the lookup even though it is
+ * still displayed on the current page.
+ */
+export const findArticle = async (
+  articleUrl: string,
+  addPulse: boolean,
+  { currentPage, lookupPage, setPage }: FindArticleDeps,
+): Promise<void> => {
+  if (scrollToArticle(articleUrl, addPulse)) return
+  const targetPage = await lookupPage()
+  if (targetPage === null) return
+  if (targetPage !== currentPage) {
+    setPage(targetPage)
+    setTimeout(() => scrollToArticle(articleUrl, addPulse), 250)
+  } else {
+    scrollToArticle(articleUrl, addPulse)
   }
 }
