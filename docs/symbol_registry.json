@@ -2372,6 +2372,13 @@
     },
     "functions": []
   },
+  "backend/app/market_stream/requirements_publication.py": {
+    "classes": {},
+    "functions": [
+      "publish_stream_requirements",
+      "requirements_document"
+    ]
+  },
   "backend/app/market_stream/resource_budget.py": {
     "classes": {},
     "functions": [
