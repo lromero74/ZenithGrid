@@ -8,6 +8,7 @@ pub mod candle_store;
 pub mod checkpoint;
 pub mod connection;
 pub mod models;
+pub mod pipeline;
 pub mod protocol;
 pub mod pydecimal;
 pub mod rollups;
