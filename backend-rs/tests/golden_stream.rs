@@ -180,7 +180,7 @@ fn replay(section: &Value) {
             _ => {
                 let now = parse_timestamp(&step["now"]).unwrap();
                 let got: Vec<(String, String, String)> = b
-                    .close_ready(&now)
+                    .close_ready(&now, None)
                     .iter()
                     .map(|c| (c.product_id.clone(), c.timeframe.clone(), c.encode()))
                     .collect();
