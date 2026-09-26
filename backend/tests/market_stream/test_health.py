@@ -595,6 +595,49 @@ def test_forward_sequence_gap_is_reported_and_out_of_order_does_not_move_high_wa
     assert snapshot["shards"]["0"]["sequence_gaps"] == 1
 
 
+def test_subscriptions_frame_that_reveals_a_gap_does_not_reconfirm_products():
+    """A frame proving messages were lost must not confirm coverage in the same
+    breath: the gap's products stay unconfirmed so the caller quarantines them
+    (market_trades frames already behaved this way)."""
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=2)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD", "ETH-USD"))
+    first_payload = json.loads((FIXTURE_DIR / "market_trades_snapshot.json").read_text())
+    first_payload["sequence_num"] = 0
+    tracker.record_message(parse_coinbase_message(json.dumps(first_payload)), received_at=BASE_TIME, shard_id=0)
+    ack_after_gap = {
+        "channel": "subscriptions",
+        "timestamp": "2026-07-12T12:00:00Z",
+        "sequence_num": 5,
+        "events": [{"subscriptions": {"market_trades": ["BTC-USD", "ETH-USD"]}}],
+    }
+
+    gaps = tracker.record_message(
+        parse_coinbase_message(json.dumps(ack_after_gap)), received_at=BASE_TIME, shard_id=0,
+    )
+
+    assert gaps == ("BTC-USD", "ETH-USD")
+    assert tracker.products_without_confirmation(gaps) == ("BTC-USD", "ETH-USD")
+    assert tracker.confirmed_products(0) == ()
+
+
+def test_subscriptions_frame_without_gap_still_confirms_acknowledged_products():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    tracker.register_products(["BTC-USD", "ETH-USD"])
+    tracker.record_connected(shard_id=0, product_count=2)
+    tracker.record_subscription_requested(shard_id=0, product_ids=("BTC-USD", "ETH-USD"))
+    ack = {
+        "channel": "subscriptions",
+        "timestamp": "2026-07-12T12:00:00Z",
+        "sequence_num": 1,
+        "events": [{"subscriptions": {"market_trades": ["BTC-USD", "SOL-USD"]}}],
+    }
+
+    assert tracker.record_message(parse_coinbase_message(json.dumps(ack)), received_at=BASE_TIME, shard_id=0) == ()
+    assert tracker.confirmed_products(0) == ("BTC-USD",)
+
+
 def test_connection_global_control_message_advances_sequence_without_false_product_gap():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
     tracker.register_products(["BTC-USD", "ETH-USD"])
