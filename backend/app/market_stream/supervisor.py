@@ -12,6 +12,7 @@ from typing import Any
 import websockets
 
 from app.coinbase_api.public_market_data import list_products
+from app.market_stream.requirements_publication import publish_stream_requirements
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
@@ -263,6 +264,7 @@ class CoinbaseStreamSupervisor(
                 raise RuntimeError("Coinbase stream subscription routes exceed bounded capacity")
             requirements = self.subscription_index.requirements
             self._requirements = self.candle_pipeline.configure_requirements(requirements)
+            await publish_stream_requirements(self.redis, self._requirements)
             self._acceptance_requirements = self._acceptance_requirements_for(
                 self.subscription_index,
                 self._requirements,
@@ -823,6 +825,7 @@ class CoinbaseStreamSupervisor(
                             self.acceptance_tracker.clear_series()
                 self._requirements = requirements
                 self._acceptance_requirements = acceptance_requirements
+                await publish_stream_requirements(self.redis, self._requirements)
                 self._repair_failures = {
                     key: value for key, value in self._repair_failures.items() if key in requirements
                 }
