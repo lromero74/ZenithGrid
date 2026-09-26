@@ -209,6 +209,37 @@ def test_bucket_specific_gap_accepts_authoritative_no_trade_window_proof():
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.HEALTHY
 
 
+def test_rejected_replacement_does_not_prove_gap_through_its_repair_window():
+    """An invalid replacement writes nothing, so its window must prove nothing:
+    the gap stays until a valid repair lands (fail closed)."""
+    store = CandleStore()
+    store.append(_candle(0))
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+
+    with pytest.raises(ValueError, match="authoritative empty starts"):
+        store.replace_history(
+            [_candle(0), _candle(120)],
+            repaired_window=(0, 180),
+            authoritative_empty_starts={120},  # not synthetic -> invalid proof
+        )
+
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({60})
+    assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.GAP
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == (_candle(0),)
+
+
+def test_replacement_with_invalid_window_leaves_gap_and_history_untouched():
+    store = CandleStore()
+    store.append(_candle(0))
+    store.mark_gap("BTC-USD", "ONE_MINUTE", bucket_start=60)
+
+    with pytest.raises(ValueError, match="repair window"):
+        store.replace_history([_candle(0), _candle(120)], repaired_window=(0, 90))
+
+    assert store.get_gap_bucket_starts("BTC-USD", "ONE_MINUTE") == frozenset({60})
+    assert store.get_history("BTC-USD", "ONE_MINUTE") == (_candle(0),)
+
+
 def test_bucket_specific_gap_rejects_unrelated_authoritative_window():
     store = CandleStore()
     store.append(_candle(0))
