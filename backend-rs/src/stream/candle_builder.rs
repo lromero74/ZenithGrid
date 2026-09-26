@@ -130,9 +130,16 @@ pub struct OneMinuteCandleBuilder {
 
 impl OneMinuteCandleBuilder {
     pub fn new(allowed_lateness_seconds: f64) -> Self {
+        Self::with_settle_delay(allowed_lateness_seconds, 0.0)
+    }
+
+    pub fn with_settle_delay(
+        allowed_lateness_seconds: f64,
+        close_settle_delay_seconds: f64,
+    ) -> Self {
         OneMinuteCandleBuilder {
             allowed_lateness_seconds,
-            close_settle_delay_seconds: 0.0,
+            close_settle_delay_seconds,
             dedup_window_size: 10_000,
             closed_dedup_retention_seconds: 3600.0,
             max_closed_dedup_trade_ids: 1_000_000,
@@ -267,7 +274,13 @@ impl OneMinuteCandleBuilder {
         r(true, false, false, false)
     }
 
-    pub fn close_ready(&mut self, now: &DateTime<Utc>) -> Vec<ClosedCandle> {
+    /// close_ready: finalize every bucket past its close deadline (optionally
+    /// only for `product_ids`), in (product, start) order.
+    pub fn close_ready(
+        &mut self,
+        now: &DateTime<Utc>,
+        product_ids: Option<&HashSet<String>>,
+    ) -> Vec<ClosedCandle> {
         let now_epoch = ts(now);
         if self.min_preview_deadline.is_some_and(|m| now_epoch < m) {
             return Vec::new();
@@ -275,7 +288,10 @@ impl OneMinuteCandleBuilder {
         let ready: Vec<(String, i64)> = self
             .buckets
             .keys()
-            .filter(|k| self.final_close_deadline(k.1) <= now_epoch)
+            .filter(|k| {
+                self.final_close_deadline(k.1) <= now_epoch
+                    && product_ids.is_none_or(|p| p.contains(&k.0))
+            })
             .cloned()
             .collect();
         let mut closed = Vec::with_capacity(ready.len());
@@ -302,6 +318,90 @@ impl OneMinuteCandleBuilder {
                 .reduce(f64::min);
         }
         closed
+    }
+
+    /// preview_ready: SLA-timely snapshots of open buckets (past lateness,
+    /// before the settle delay) without closing them.
+    pub fn preview_ready(
+        &self,
+        now: &DateTime<Utc>,
+        product_ids: Option<&HashSet<String>>,
+    ) -> Vec<ClosedCandle> {
+        let now_epoch = ts(now);
+        if self.min_preview_deadline.is_some_and(|m| now_epoch < m) {
+            return Vec::new();
+        }
+        let offset = ONE_MINUTE_SECONDS as f64 + self.allowed_lateness_seconds;
+        self.buckets
+            .iter()
+            .filter(|(k, _)| {
+                k.1 as f64 + offset <= now_epoch && product_ids.is_none_or(|p| p.contains(&k.0))
+            })
+            .map(|(k, trades)| close_bucket(&k.0, k.1, trades))
+            .collect()
+    }
+
+    /// restore_closed: remember a restored close so older trades count as late.
+    pub fn restore_closed(&mut self, candle: &ClosedCandle) -> Result<(), String> {
+        if candle.timeframe != "ONE_MINUTE" || candle.start % ONE_MINUTE_SECONDS != 0 {
+            return Err("restored candle must be an aligned one-minute candle".into());
+        }
+        let last = self
+            .last_closed_start
+            .entry(candle.product_id.clone())
+            .or_insert(-1);
+        *last = (*last).max(candle.start);
+        Ok(())
+    }
+
+    pub fn quarantine_open(&mut self, product_ids: &HashSet<String>) -> Vec<(String, i64)> {
+        let keys: Vec<(String, i64)> = self
+            .buckets
+            .keys()
+            .filter(|k| product_ids.contains(&k.0))
+            .cloned()
+            .collect();
+        self.quarantine_buckets(keys)
+    }
+
+    /// Drop only the specified open buckets, returned sorted.
+    pub fn quarantine_buckets(
+        &mut self,
+        buckets: impl IntoIterator<Item = (String, i64)>,
+    ) -> Vec<(String, i64)> {
+        let mut matching: Vec<(String, i64)> = buckets
+            .into_iter()
+            .filter(|k| self.buckets.contains_key(k))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        matching.sort();
+        for key in &matching {
+            self.buckets.remove(key);
+        }
+        matching
+    }
+
+    pub fn remove_products(&mut self, product_ids: &HashSet<String>) {
+        self.buckets.retain(|k, _| !product_ids.contains(&k.0));
+        let mut dropped = 0;
+        self.closed_bucket_ids.retain(|k, (_, ids)| {
+            let keep = !product_ids.contains(&k.0);
+            if !keep {
+                dropped += ids.len();
+            }
+            keep
+        });
+        self.closed_dedup_trade_id_count -= dropped;
+        self.closed_bucket_expiry
+            .retain(|Reverse(Expiry(_, k))| !product_ids.contains(&k.0));
+        for p in product_ids {
+            self.recent_ids.remove(p);
+            self.recent_order.remove(p);
+            self.last_closed_start.remove(p);
+        }
+        self.repair_events
+            .retain(|e| !product_ids.contains(&e.product_id));
     }
 
     pub fn drain_repair_events(&mut self) -> Vec<RepairEvent> {
