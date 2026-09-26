@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
-import { markdownToPlainText, scrollToArticle } from './newsHelpers'
+import { findArticle, markdownToPlainText, scrollToArticle } from './newsHelpers'
 
 describe('markdownToPlainText', () => {
   test('handles deeply nested formatting', () => {
@@ -132,6 +132,16 @@ describe('scrollToArticle', () => {
     scrollToArticle('https://nonexistent.com')
   })
 
+  test('reports whether the article was on screen', () => {
+    const el = document.createElement('div')
+    el.setAttribute('data-article-url', 'https://example.com/here')
+    el.scrollIntoView = vi.fn()
+    document.body.appendChild(el)
+
+    expect(scrollToArticle('https://example.com/here')).toBe(true)
+    expect(scrollToArticle('https://example.com/elsewhere')).toBe(false)
+  })
+
   test('adds and removes pulse animation after 3 seconds', () => {
     vi.useFakeTimers()
     const el = document.createElement('div')
@@ -164,5 +174,62 @@ describe('scrollToArticle', () => {
 
     scrollToArticle('https://example.com/default')
     expect(el.classList.contains('animate-pulse-ring')).toBe(false)
+  })
+})
+
+describe('findArticle', () => {
+  beforeEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const onScreen = (url: string) => {
+    const el = document.createElement('div')
+    el.setAttribute('data-article-url', url)
+    el.scrollIntoView = vi.fn()
+    document.body.appendChild(el)
+    return el
+  }
+
+  test('scrolls to an on-screen article without a page lookup', async () => {
+    // Regression: under the Unseen filter the article being read is marked
+    // seen, so the server lookup 404s — but it is still on this page.
+    const el = onScreen('https://example.com/reading')
+    const lookupPage = vi.fn(async () => null)
+    const setPage = vi.fn()
+
+    await findArticle('https://example.com/reading', true, { currentPage: 1, lookupPage, setPage })
+
+    expect(el.scrollIntoView).toHaveBeenCalled()
+    expect(el.classList.contains('animate-pulse-ring')).toBe(true)
+    expect(lookupPage).not.toHaveBeenCalled()
+    expect(setPage).not.toHaveBeenCalled()
+  })
+
+  test('looks up and switches to the page holding an off-screen article', async () => {
+    vi.useFakeTimers()
+    const lookupPage = vi.fn(async () => 3)
+    const setPage = vi.fn()
+
+    await findArticle('https://example.com/later', false, { currentPage: 1, lookupPage, setPage })
+    expect(lookupPage).toHaveBeenCalledOnce()
+    expect(setPage).toHaveBeenCalledWith(3)
+
+    const el = onScreen('https://example.com/later') // rendered after the page switch
+    vi.advanceTimersByTime(250)
+    expect(el.scrollIntoView).toHaveBeenCalled()
+  })
+
+  test('does nothing when the article is neither on screen nor found', async () => {
+    const lookupPage = vi.fn(async () => null)
+    const setPage = vi.fn()
+
+    await findArticle('https://example.com/gone', true, { currentPage: 2, lookupPage, setPage })
+
+    expect(lookupPage).toHaveBeenCalledOnce()
+    expect(setPage).not.toHaveBeenCalled()
   })
 })
