@@ -3,6 +3,7 @@
 //! pinned by golden fixtures built from recorded live Coinbase frames
 //! (parity/stream/).
 
+pub mod backfill;
 pub mod candle_builder;
 pub mod candle_store;
 pub mod checkpoint;
