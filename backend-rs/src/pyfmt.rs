@@ -46,3 +46,37 @@ mod tests {
         assert_eq!(py_title("ORDER"), "Order");
     }
 }
+
+/// Python float `x // y` (CPython `_float_div_mod`): fmod-based, so it can
+/// differ from `(x / y).floor()` when the quotient rounds across an integer.
+pub fn py_floordiv(x: f64, y: f64) -> f64 {
+    let m = x % y;
+    let mut div = (x - m) / y;
+    if m != 0.0 && (y < 0.0) != (m < 0.0) {
+        div -= 1.0;
+    }
+    if div != 0.0 {
+        let floor = div.floor();
+        if div - floor > 0.5 {
+            floor + 1.0
+        } else {
+            floor
+        }
+    } else {
+        0.0_f64.copysign(x / y)
+    }
+}
+
+#[cfg(test)]
+mod floordiv_tests {
+    use super::py_floordiv;
+
+    #[test]
+    fn matches_python_floor_division() {
+        // Values checked against CPython 3.12.
+        assert_eq!(py_floordiv(7.5, 2.0), 3.0);
+        assert_eq!(py_floordiv(-7.5, 2.0), -4.0);
+        assert_eq!(py_floordiv(1790006395.0, 60.0), 29833439.0);
+        assert_eq!(py_floordiv(0.3, 0.1), 2.0); // (0.3 / 0.1).floor() would be 3
+    }
+}
