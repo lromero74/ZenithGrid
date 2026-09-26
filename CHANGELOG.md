@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.55.1] - 2026-09-26
+
+### Fixed
+
+- A rejected price-history repair can no longer mark a missing candle as
+  repaired. Before, an invalid repair could clear the gap flag even though
+  the missing data was never written, so a series could look complete while
+  a candle was still missing.
+
 ## [v3.55.0] - 2026-09-26
 
 ### Added
