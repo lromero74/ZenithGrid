@@ -5,6 +5,7 @@
 
 pub mod candle_builder;
 pub mod checkpoint;
+pub mod connection;
 pub mod models;
 pub mod protocol;
 pub mod pydecimal;
