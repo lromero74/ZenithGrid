@@ -23,7 +23,7 @@ function Estimate({ warmup }: { warmup: StreamWarmup }) {
       </span>
     )
   }
-  if (warmup.rate_candles_per_minute === 0) {
+  if (warmup.rate_candles_per_minute !== null && warmup.rate_candles_per_minute <= 0) {
     return <span className="text-amber-400">No progress in the last few minutes</span>
   }
   return <span>Estimating completion time…</span>
