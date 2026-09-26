@@ -4,6 +4,7 @@
 //! (parity/stream/).
 
 pub mod candle_builder;
+pub mod candle_store;
 pub mod checkpoint;
 pub mod connection;
 pub mod models;

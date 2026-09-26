@@ -53,6 +53,10 @@ def test_stream_connection_fixture_is_current():
     _assert_gz_fixture_current("connection_golden.json.gz", "gen_connection_golden.py")
 
 
+def test_stream_store_fixture_is_current():
+    _assert_gz_fixture_current("store_golden.json.gz", "gen_store_golden.py")
+
+
 def test_stream_checkpoint_fixture_is_current():
     """Needs redis-server on PATH (the generator replays against a real one)."""
     _assert_gz_fixture_current("checkpoint_golden.json.gz", "gen_checkpoint_golden.py")
