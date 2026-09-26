@@ -65,6 +65,19 @@ export function formatTime(date: Date | string | number): string {
 }
 
 /**
+ * A rounded, human duration for an estimate (e.g. "about 18 min",
+ * "about 5 h 25 min"). For exact elapsed time use formatDuration.
+ */
+export function formatApproxDuration(seconds: number): string {
+  if (seconds < 60) return 'under a minute'
+  const minutes = Math.round(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  if (hours === 0) return `about ${minutes} min`
+  return rest === 0 ? `about ${hours} h` : `about ${hours} h ${rest} min`
+}
+
+/**
  * Format a duration from a start date to now (or to an end date)
  * Shows "Xd Yh Zm" format (e.g., "17d 4h 32m" or "2h 15m")
  */

@@ -190,9 +190,8 @@ async def health_check():
     }
 
 
-@router.get("/api/market-stream/health")
-async def get_market_stream_health(current_user: User = Depends(require_superuser)):
-    """Return the trader-published aggregate stream health to superusers."""
+async def _published_stream_health() -> dict:
+    """The trader-published stream health, or 503 when it is unavailable."""
     try:
         health = await read_published_stream_health(await get_redis())
     except Exception as exc:
@@ -201,6 +200,22 @@ async def get_market_stream_health(current_user: User = Depends(require_superuse
     if health is None:
         raise HTTPException(status_code=503, detail="Market stream health is unavailable")
     return health
+
+
+@router.get("/api/market-stream/health")
+async def get_market_stream_health(current_user: User = Depends(require_superuser)):
+    """Return the trader-published aggregate stream health to superusers."""
+    return await _published_stream_health()
+
+
+@router.get("/api/market-stream/warmup")
+async def get_market_stream_warmup(current_user: User = Depends(require_superuser)):
+    """Quote warmup progress (share of required candle history held, and a
+    completion estimate) for the admin page; see market_stream/warmup.py."""
+    warmup = (await _published_stream_health()).get("warmup")
+    if not isinstance(warmup, dict):
+        raise HTTPException(status_code=503, detail="Quote warmup progress is unavailable")
+    return warmup
 
 
 @router.get("/api/version")

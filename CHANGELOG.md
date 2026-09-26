@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.56.0] - 2026-09-26
+
+### Added
+
+- The Admin page shows quote warmup progress to superusers: how much of the
+  price history the trading engine needs is loaded (it rebuilds after a
+  restart), how many price series are ready or waiting on repair, and an
+  estimate of when warmup will be complete.
+
 ## [v3.55.3] - 2026-09-26
 
 ### Fixed
