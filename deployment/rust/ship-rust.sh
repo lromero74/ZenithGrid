@@ -24,11 +24,13 @@ echo "== build (x86_64 linux, static musl)"
 (cd backend-rs && cargo zigbuild --release --target x86_64-unknown-linux-musl)
 
 STAGE=$(mktemp -d)
-cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server "$STAGE/"
-cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/nginx-zenithgrid-fedora.conf "$STAGE/"
+cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
+    backend-rs/target/x86_64-unknown-linux-musl/release/zenith-stream "$STAGE/"
+cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/zenithgrid-stream-rs.service \
+    deployment/rust/nginx-zenithgrid-fedora.conf "$STAGE/"
 python3 deployment/rust/nginx_rust_map.py parity/route_ledger.json > "$STAGE/rust-routes.conf"
 cp deployment/rust/activate-rust-release.sh deployment/rust/bench_routes.py deployment/rust/live_parity.py \
-    deployment/rust/hostauth.py "$STAGE/"
+    deployment/rust/hostauth.py deployment/rust/compare_stream.py "$STAGE/"
 
 echo "== upload"
 ssh "$SSH_TARGET" "mkdir -p ~/ZenithGrid-rs/releases/$TAG"

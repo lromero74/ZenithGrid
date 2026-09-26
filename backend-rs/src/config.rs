@@ -61,7 +61,7 @@ impl Settings {
             database_url: normalize_database_url(
                 &var("database_url").unwrap_or_else(|| "sqlite+aiosqlite:///./trading.db".into()),
             ),
-            redis_url: var("redis_url").unwrap_or_else(|| "redis://localhost:6379/0".into()),
+            redis_url: var("redis_url").unwrap_or_else(|| "redis://127.0.0.1:6379/0".into()),
             process_role: var("process_role").unwrap_or_else(|| "combined".into()),
             single_user_mode: var("single_user_mode")
                 .and_then(|v| parse_bool(&v))
@@ -76,6 +76,15 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redis_url_defaults_to_ipv4_loopback() {
+        // Python v3.54.2: "localhost" can resolve to ::1 first and stall under load.
+        // SAFETY of the test: only asserts the default when the var is unset.
+        if var("redis_url").is_none() {
+            assert_eq!(Settings::from_env().redis_url, "redis://127.0.0.1:6379/0");
+        }
+    }
 
     #[test]
     fn database_url_drops_the_async_driver() {

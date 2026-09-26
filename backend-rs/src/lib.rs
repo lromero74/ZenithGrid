@@ -17,6 +17,7 @@ pub mod pyfmt;
 pub mod pytime;
 pub mod routes;
 pub mod state;
+pub mod stream;
 pub mod version;
 
 pub use state::AppState;
