@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.55.3] - 2026-09-26
+
+### Fixed
+
+- The News page "Find Reading" button works again. With the Unseen filter
+  on, the article being read is marked as seen, so the button's page lookup
+  could no longer find it and silently did nothing. It now scrolls straight
+  to the article when it is already on screen.
+
 ## [v3.55.2] - 2026-09-26
 
 ### Fixed

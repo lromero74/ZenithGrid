@@ -33,7 +33,8 @@ import {
   useNewsData, useArticleContent, useNewsFilterState, useNewsFilters, useSeenStatus, useTTSSync,
   type ArticleQueryParams,
 } from './news/hooks'
-import { cleanupArticleHoverHighlights, scrollToArticle, highlightArticle, unhighlightArticle, scrollToVideo } from './news/helpers'
+import { cleanupArticleHoverHighlights, highlightArticle, unhighlightArticle, scrollToVideo } from './news/helpers'
+import { findArticle as findArticleInView } from '../utils/newsHelpers'
 import { NewsFilterBar, ArticleSection, VideoSection, ArticlePreviewModal } from './news/components'
 import { markdownToPlainText } from './news/helpers'
 
@@ -201,9 +202,8 @@ export default function News() {
     return () => clearInterval(interval)
   }, [isUserEngaged])
 
-  // Navigate to the page containing an article, then scroll to it. Articles
-  // are paginated server-side now, so "which page is this article on" is a
-  // network lookup (/api/news/article-page) instead of an in-memory search.
+  // Bring an article into view: on screen first (findArticleInView), else
+  // the server says which page holds it — articles are paginated server-side.
   const findArticle = useCallback(async (articleUrl: string, addPulse = false) => {
     if (!articleParams) return
     const qs = new URLSearchParams()
@@ -214,17 +214,17 @@ export default function News() {
     if (articleParams.seen) qs.set('seen', articleParams.seen)
     if (articleParams.fullArticlesOnly) qs.set('full_articles_only', 'true')
 
-    try {
-      const response = await authFetch(`/api/news/article-page?${qs.toString()}`)
-      if (!response.ok) return
-      const { page: targetPage } = await response.json() as { page: number }
-      if (targetPage !== currentPage) {
-        setCurrentPage(targetPage)
-        setTimeout(() => scrollToArticle(articleUrl, addPulse), 250)
-      } else {
-        scrollToArticle(articleUrl, addPulse)
+    const lookupPage = async (): Promise<number | null> => {
+      try {
+        const response = await authFetch(`/api/news/article-page?${qs.toString()}`)
+        if (!response.ok) return null // excluded by the current filters
+        const { page } = await response.json() as { page: number }
+        return page
+      } catch {
+        return null
       }
-    } catch { /* article not found under current filters — no-op */ }
+    }
+    await findArticleInView(articleUrl, addPulse, { currentPage, lookupPage, setPage: setCurrentPage })
   }, [articleParams, currentPage, setCurrentPage])
 
   // Listen for playlist hover events from the TTS mini player
