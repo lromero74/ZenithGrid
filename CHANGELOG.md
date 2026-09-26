@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.55.2] - 2026-09-26
+
+### Fixed
+
+- When the market-data feed skips messages, the streaming engine now always
+  treats the affected coins' current minute as incomplete. Before, if the
+  first message after the skip was a subscription confirmation, the engine
+  could keep trusting that minute until the connection dropped.
+
 ## [v3.55.1] - 2026-09-26
 
 ### Fixed

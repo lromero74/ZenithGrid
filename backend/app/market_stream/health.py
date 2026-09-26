@@ -406,7 +406,9 @@ class StreamHealthTracker:
             source_key = (shard_id, source_id)
             requested = self._requested_products.get(source_key, set())
             self._confirmed_products.setdefault(source_key, set()).update(product_ids & requested)
-        if shard_id is not None and message.channel == "subscriptions":
+        # A frame that reveals a sequence gap confirms nothing (either channel):
+        # the gap's products must stay unconfirmed so the caller quarantines them.
+        if shard_id is not None and message.channel == "subscriptions" and not sequence_gaps:
             source_key = (shard_id, source_id)
             requested = self._requested_products.get(source_key, set())
             acknowledged = set(dict(message.subscriptions).get("market_trades", ()))
