@@ -12,11 +12,13 @@
 import { useState } from 'react'
 import { Shield, User, Users, KeyRound, Heart, ShieldBan } from 'lucide-react'
 import { useIsAdmin } from '../hooks/usePermission'
+import { useAuth } from '../contexts/AuthContext'
 import { AdminUsers } from './admin/AdminUsers'
 import { AdminGroups } from './admin/AdminGroups'
 import { AdminRoles } from './admin/AdminRoles'
 import { AdminDonations } from './admin/AdminDonations'
 import { AdminSecurity } from './admin/AdminSecurity'
+import { StreamWarmupCard } from './admin/StreamWarmupCard'
 
 type AdminTab = 'users' | 'groups' | 'roles' | 'donations' | 'security'
 
@@ -30,6 +32,8 @@ const TABS: { id: AdminTab; label: string; icon: typeof Users }[] = [
 
 export default function Admin() {
   const isAdmin = useIsAdmin()
+  // Stream telemetry is superuser-only; delegated admins would only get a 403.
+  const isSuperuser = useAuth().user?.is_superuser === true
   const [activeTab, setActiveTab] = useState<AdminTab>('users')
 
   if (!isAdmin) {
@@ -48,6 +52,8 @@ export default function Admin() {
         <Shield className="w-6 h-6 text-yellow-400" />
         <h1 className="text-2xl font-bold">Admin Management</h1>
       </div>
+
+      {isSuperuser && <StreamWarmupCard />}
 
       {/* Tab Navigation */}
       <div className="flex flex-wrap gap-1 bg-slate-800 rounded-lg p-1 border border-slate-700 w-fit max-w-full">

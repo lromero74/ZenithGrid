@@ -15,6 +15,7 @@ from app.coinbase_api.public_market_data import list_products
 from app.market_stream.requirements_publication import publish_stream_requirements
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
+from app.market_stream.candle_store import CandleStore
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_LOOKBACK,
@@ -55,6 +56,7 @@ from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSub
 from app.market_stream.supervisor_runtime import StreamSupervisorRuntimeMixin
 from app.market_stream.supervisor_subscriptions import StreamSubscriptionListenerMixin
 from app.market_stream.supervisor_trade_gaps import StreamTradeGapMixin
+from app.market_stream.warmup import WarmupProgressTracker
 
 
 logger = logging.getLogger(__name__)
@@ -221,6 +223,7 @@ class CoinbaseStreamSupervisor(
         self._previewed_acceptance_keys: set[tuple[str, str, int]] = set()
         self._reconcile_lock = asyncio.Lock()
         self._product_reconcile_lock = asyncio.Lock()
+        self.warmup_tracker = WarmupProgressTracker()
         self.health = StreamHealthTracker(
             stale_after_seconds=config.stale_after_seconds,
             shadow_mode=config.shadow_mode,
@@ -489,6 +492,17 @@ class CoinbaseStreamSupervisor(
                 **self.candle_pipeline.builder.dedup_telemetry(),
                 **self.candle_pipeline.checkpoint_telemetry(),
             })
+        store = getattr(self.candle_pipeline, "store", None)
+        if isinstance(store, CandleStore):
+            self.health.record_warmup(self.warmup_tracker.observe(
+                (
+                    (product_id, timeframe, lookback,
+                     store.contiguous_count(product_id, timeframe, lookback),
+                     store.get_health(product_id, timeframe).value)
+                    for (product_id, timeframe), lookback in self._requirements.items()
+                ),
+                now=datetime.now(timezone.utc),
+            ))
 
     @staticmethod
     def _observe_task(task: asyncio.Task) -> None:
