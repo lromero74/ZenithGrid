@@ -14,6 +14,8 @@ axum = { version = "0.8", features = ["ws", "macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 jsonwebtoken = "9"
 mimalloc = "0.1.52"
+regex = "1"
+rust_decimal = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "macros", "json"] }
@@ -25,6 +27,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [dev-dependencies]
+flate2 = "1.1.10"
 http-body-util = "0.1"
 
 [profile.release]

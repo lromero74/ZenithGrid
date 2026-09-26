@@ -1,0 +1,9 @@
+//! Market stream ("quote warmer") service port of backend/app/market_stream
+//! (decision D, docs/MODULAR_SERVICES.md). Python is authoritative; parity is
+//! pinned by golden fixtures built from recorded live Coinbase frames
+//! (parity/stream/).
+
+pub mod candle_builder;
+pub mod models;
+pub mod protocol;
+pub mod pydecimal;
