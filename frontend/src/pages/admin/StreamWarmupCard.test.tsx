@@ -64,6 +64,14 @@ describe('StreamWarmupCard', () => {
     expect(await screen.findByText(/No progress in the last few minutes/)).toBeInTheDocument()
   })
 
+  test('treats a falling trend as no progress', async () => {
+    mockedGet.mockResolvedValue({ ...warming, rate_candles_per_minute: -40, eta_seconds: null,
+      estimated_complete_at: null })
+    renderCard()
+
+    expect(await screen.findByText(/No progress in the last few minutes/)).toBeInTheDocument()
+  })
+
   test('shows a warm state once every series is ready', async () => {
     mockedGet.mockResolvedValue({ ...warming, complete: true, progress_pct: 100, series_ready: 3224,
       series_warming: 0, series_gap: 0, eta_seconds: null, completed_at: '2026-09-26T17:02:00+00:00' })
