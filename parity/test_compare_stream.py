@@ -43,6 +43,13 @@ def test_differences_are_classified_by_first_cause():
     assert r["match"] == 0
 
 
+def test_market_values_are_scored_separately_from_trade_metadata():
+    # Canonical REST candles carry n=0; identical prices still agree on OHLCV.
+    r = cs.compare_series([candle(0, n=0), candle(60, n=0, c="9")], [candle(0, n=7), candle(60, n=7)])
+    assert (r["match"], r["ohlcv_match"]) == (0, 1)
+    assert r["mismatch"] == {"trade_count": 2}
+
+
 def test_decimal_formatting_differences_are_mismatches():
     # "3" vs "3.0" is value-equal but the encoded history must be identical.
     r = cs.compare_series([candle(0, q="3")], [candle(0, q="3.0")])
@@ -63,5 +70,6 @@ def test_summary_aggregates_per_timeframe_with_bounded_examples():
     s = cs.summarize(per, examples=1)
     one = s["ONE_MINUTE"]
     assert (one["series"], one["overlap"], one["match"], one["match_pct"]) == (2, 3, 2, 66.667)
+    assert one["ohlcv_match_pct"] == 66.667
     assert one["mismatch"] == {"price": 1} and len(one["examples"]) == 1
     assert s["FIVE_MINUTE"]["match_pct"] is None

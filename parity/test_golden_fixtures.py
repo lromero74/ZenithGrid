@@ -65,6 +65,18 @@ def test_stream_source_guard_fixture_is_current():
     _assert_gz_fixture_current("source_guard_golden.json.gz", "gen_source_guard_golden.py")
 
 
+def test_stream_backfill_fixture_is_current():
+    _assert_gz_fixture_current("backfill_golden.json.gz", "gen_backfill_golden.py")
+
+
+def test_stream_rest_budget_fixture_is_current():
+    _assert_gz_fixture_current("rest_budget_golden.json.gz", "gen_rest_budget_golden.py")
+
+
+def test_stream_finalizer_fixture_is_current():
+    _assert_gz_fixture_current("finalizer_golden.json.gz", "gen_finalizer_golden.py")
+
+
 def test_stream_checkpoint_fixture_is_current():
     """Needs redis-server on PATH (the generator replays against a real one)."""
     _assert_gz_fixture_current("checkpoint_golden.json.gz", "gen_checkpoint_golden.py")
