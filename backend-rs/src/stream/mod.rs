@@ -12,6 +12,7 @@ pub mod models;
 pub mod pipeline;
 pub mod protocol;
 pub mod pydecimal;
+pub mod rest_budget;
 pub mod rollups;
 pub mod service;
 pub mod source_guard;
