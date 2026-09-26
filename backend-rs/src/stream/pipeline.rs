@@ -66,6 +66,7 @@ pub struct StreamCandlePipeline {
     pub store: CandleStore,
     pub quarantined_trade_count: u64,
     pub repair_event_count: u64,
+    pub restore_failures: u64,
     quarantined_buckets: HashSet<Bucket>,
     restart_quarantined_buckets: HashSet<Bucket>,
     reconnect_inherited_gap_buckets: HashMap<Series, BTreeSet<i64>>,
@@ -100,6 +101,7 @@ impl StreamCandlePipeline {
             store: CandleStore::new(20, 50_000).expect("valid default store bounds"),
             quarantined_trade_count: 0,
             repair_event_count: 0,
+            restore_failures: 0,
             quarantined_buckets: HashSet::new(),
             restart_quarantined_buckets: HashSet::new(),
             reconnect_inherited_gap_buckets: HashMap::new(),
@@ -660,6 +662,72 @@ impl StreamCandlePipeline {
             }
         }
         Ok(published)
+    }
+
+    /// The series restore() loads for `products`, in load order.
+    pub fn restore_keys(&self, products: &[String]) -> Vec<Series> {
+        products
+            .iter()
+            .flat_map(|p| {
+                let timeframes: Vec<String> = self
+                    .required_timeframes
+                    .get(p)
+                    .map(|s| s.iter().cloned().collect())
+                    .unwrap_or_else(|| vec!["ONE_MINUTE".into()]);
+                timeframes.into_iter().map(move |t| (p.clone(), t))
+            })
+            .collect()
+    }
+
+    /// restore: after a restart, the current minute is quarantined and each
+    /// series reloads its persisted history (the checkpoint stays
+    /// authoritative at its own start; history fills the earlier lookback).
+    /// `loaded` maps restore_keys() to (checkpoint, history); absent = nothing
+    /// persisted. A series whose reload conflicts is counted and skipped.
+    pub fn restore(
+        &mut self,
+        products: &[String],
+        started_at: DateTime<Utc>,
+        loaded: &HashMap<Series, (Option<ClosedCandle>, Vec<ClosedCandle>)>,
+    ) -> Result<usize, PipelineError> {
+        self.begin_observation(products, started_at, true, false)?;
+        let mut restored = 0;
+        for key in self.restore_keys(products) {
+            let Some((checkpoint, history)) = loaded.get(&key) else {
+                continue;
+            };
+            let Some(newest) = checkpoint.as_ref().or(history.last()).cloned() else {
+                continue;
+            };
+            let interval = seconds(&key.1).unwrap();
+            let at =
+                |start: i64| DateTime::from_timestamp(start + interval, 0).unwrap_or(started_at);
+            let mut result = Ok(true);
+            for stored in history {
+                if checkpoint.as_ref().is_some_and(|c| stored.start >= c.start) {
+                    continue;
+                }
+                result = self.store.append(stored.clone(), at(stored.start));
+                if result.is_err() {
+                    break;
+                }
+            }
+            if result.is_ok()
+                && let Some(c) = checkpoint
+            {
+                result = self.store.append(c.clone(), at(c.start));
+            }
+            if result.is_err() {
+                self.restore_failures += 1;
+                continue;
+            }
+            if key.1 == "ONE_MINUTE" {
+                self.builder.restore_closed(&newest)?;
+            }
+            restored += 1;
+        }
+        self.seed_alias_history_from_transports()?;
+        Ok(restored)
     }
 
     /// Quarantine the open buckets of `products` (a lost or restarted source)

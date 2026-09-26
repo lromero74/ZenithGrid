@@ -36,10 +36,58 @@ T0 = datetime(2026, 9, 26, 7, 58, 0, tzinfo=timezone.utc)  # just before a 4h bo
 
 
 class NullCheckpoints:
-    """Checkpoint persistence is out of scope here (golden-pinned separately)."""
+    """Checkpoint persistence is golden-pinned separately; restore reads the
+    prepared per-series (checkpoint, history) data."""
+
+    def __init__(self):
+        self.loaded = {}
 
     async def save_checkpoints(self, *_args, **_kwargs):
         return None
+
+    async def load_checkpoint(self, product_id, timeframe):
+        return self.loaded.get((product_id, timeframe), (None, ()))[0]
+
+    async def load_history(self, product_id, timeframe, *, capacity):
+        return self.loaded.get((product_id, timeframe), (None, ()))[1]
+
+
+def restore_data(rng, pipeline, products, until: datetime):
+    """Plausible persisted state per restore key: histories with holes and
+    checkpoints that match, trail, or lead the history tail."""
+    from app.market_stream.models import ClosedCandle
+    from app.utils.candle_utils import TIMEFRAME_MAP
+
+    loaded = {}
+    for p in products:
+        for tf in sorted(pipeline._required_timeframes.get(p, {"ONE_MINUTE"})):
+            if rng.random() < 0.15:
+                continue  # nothing persisted for this series
+            interval = TIMEFRAME_MAP[tf]
+            # A skewed writer can leave a close at/after startup (offset 0 or -1).
+            offset = rng.choice([1, 1, 2, 5, 0, -1]) if tf == "ONE_MINUTE" else rng.choice([1, 1, 2, 5])
+            last = (int(until.timestamp()) // interval - offset) * interval
+            starts = [last - interval * k for k in range(rng.randint(1, 40)) if rng.random() > 0.08][::-1]
+            price = Decimal("100.00")
+            history = []
+            for start in starts:
+                price += Decimal(rng.randint(-50, 50)) / 100
+                high, low = price + Decimal("0.50"), price - Decimal("0.25")
+                history.append(ClosedCandle(product_id=p, timeframe=tf, start=start, open=price, high=high,
+                                            low=low, close=price, volume=Decimal("3.5"),
+                                            trade_count=rng.randint(1, 9)))
+            roll = rng.random()
+            if roll < 0.15 or not history:
+                checkpoint = None
+            elif roll < 0.7:
+                checkpoint = history[-1]
+            elif roll < 0.85:
+                checkpoint = history[max(0, len(history) - 3)]  # trails the history tail
+            else:  # same start as the tail, different content
+                checkpoint = ClosedCandle(**{**history[-1].__dict__, "close": history[-1].low,
+                                             "trade_count": history[-1].trade_count + 1})
+            loaded[(p, tf)] = (checkpoint, tuple(history))
+    return loaded
 
 
 def iso(dt: datetime) -> str:
@@ -82,9 +130,10 @@ def state(pipeline) -> list:
     return out
 
 
-async def run_case(rng, alias: bool, duration_s: int, noisy: bool, sparse: bool = False):
+async def run_case(rng, alias: bool, duration_s: int, noisy: bool, sparse: bool = False, restore: bool = False):
+    checkpoints = NullCheckpoints()
     pipeline = StreamCandlePipeline(redis=None, allowed_lateness_seconds=LATENESS, close_settle_delay_seconds=SETTLE,
-                                    checkpoint_store=NullCheckpoints())
+                                    checkpoint_store=checkpoints)
     transports = ["ETH-USD", "BTC-USD", "SOL-USD"][: rng.randint(1, 3)]
     # Half the alias cases add ETH-USDC mid-run, so it is seeded from ETH-USD's history.
     late_alias = alias and "ETH-USD" in transports and rng.random() < 0.5
@@ -105,6 +154,12 @@ async def run_case(rng, alias: bool, duration_s: int, noisy: bool, sparse: bool 
         mapping = {"ETH-USDC": "ETH-USD", **{t: t for t in transports}}
         pipeline.configure_product_transports(mapping)
         op({"op": "transports", "mapping": sorted([k, v] for k, v in mapping.items())})
+    if restore:
+        checkpoints.loaded = restore_data(rng, pipeline, logical, T0)
+        restored = await pipeline.restore(logical, started_at=T0)
+        op({"op": "restore", "products": list(logical), "started_at": iso(T0), "result": restored,
+            "loaded": [[p, tf, enc(c) if c else None, [enc(h) for h in hist]]
+                       for (p, tf), (c, hist) in sorted(checkpoints.loaded.items())]})
     for key in ((0, 0), (0, 1)):
         await pipeline.set_close_source_active(key, active=True)
         op({"op": "source", "key": list(key), "active": True})
@@ -224,6 +279,8 @@ def main():
     for i in range(12):
         duration = rng.choice([3600, 7200, 5 * 3600])
         cases.append(asyncio.run(run_case(rng, alias=i % 2 == 0, duration_s=duration, noisy=i % 3 == 2)))
+    for i in range(4):  # restart: restore persisted histories, then continue live
+        cases.append(asyncio.run(run_case(rng, alias=i % 2 == 0, duration_s=3600, noisy=False, restore=True)))
     for i in range(3):  # sparse trading + rare heartbeats: rollups come due only at a sweep
         cases.append(asyncio.run(run_case(rng, alias=i == 0, duration_s=7200, noisy=False, sparse=True)))
     with gzip.open(HERE / "pipeline_golden.json.gz", "wt", compresslevel=9) as fh:

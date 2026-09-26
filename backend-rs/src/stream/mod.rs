@@ -13,4 +13,5 @@ pub mod protocol;
 pub mod pydecimal;
 pub mod rollups;
 pub mod service;
+pub mod source_guard;
 pub mod timeframes;
