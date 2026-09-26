@@ -1,4 +1,5 @@
 import {
+  formatApproxDuration,
   formatDateTime,
   formatDate,
   formatTime,
@@ -173,5 +174,14 @@ describe('formatDateTimeCompact', () => {
   test('includes timezone', () => {
     const result = formatDateTimeCompact(new Date())
     expect(result).toMatch(/[A-Z]{2,5}$/)
+  })
+})
+
+describe('formatApproxDuration', () => {
+  test('rounds an estimate to friendly units', () => {
+    expect(formatApproxDuration(20)).toBe('under a minute')
+    expect(formatApproxDuration(1104)).toBe('about 18 min')
+    expect(formatApproxDuration(3600)).toBe('about 1 h')
+    expect(formatApproxDuration(5 * 3600 + 25 * 60)).toBe('about 5 h 25 min')
   })
 })
