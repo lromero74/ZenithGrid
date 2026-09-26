@@ -1,6 +1,6 @@
 {
  "summary": {
-  "routes": 393,
+  "routes": 394,
   "rust": 8,
   "verified": 8
  },
@@ -1889,6 +1889,16 @@
   {
    "method": "GET",
    "path": "/api/market-stream/health",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market-stream/warmup",
    "auth": [
     "get_current_user",
     "require_superuser"
