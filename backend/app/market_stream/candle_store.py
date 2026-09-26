@@ -135,8 +135,6 @@ class CandleStore:
         if len({candle.start for candle in ordered}) != len(ordered):
             raise PublishedCandleConflict("replacement candle history contains duplicate starts")
 
-        if repaired_window is not None:
-            self.record_repair_window(*key, repaired_window)
         incoming = {candle.start: candle for candle in ordered}
         authoritative_starts = repaired_starts if repaired_starts is not None else {candle.start for candle in ordered}
         authoritative_empty_starts = authoritative_empty_starts or set()
@@ -145,6 +143,10 @@ class CandleStore:
             or any(start not in incoming or not incoming[start]._synthetic for start in authoritative_empty_starts)
         ):
             raise ValueError("authoritative empty starts must identify repaired synthetic candles")
+        # Only a fully validated replacement may prove gap buckets: a rejected
+        # one writes nothing, so its window must not clear a gap (fail closed).
+        if repaired_window is not None:
+            self.record_repair_window(*key, repaired_window)
         authoritative_nonsynthetic = {
             start: candle for start, candle in incoming.items()
             if start in authoritative_starts and not candle._synthetic
