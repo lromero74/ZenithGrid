@@ -68,6 +68,7 @@ class StreamHealthTracker:
         self._canonical_finalizer: dict[str, int] | None = None
         self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
+        self._warmup: dict[str, Any] | None = None
         self._trade_replay = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
 
     def record_candle_builder(self, telemetry: dict[str, int | float]) -> None:
@@ -166,6 +167,10 @@ class StreamHealthTracker:
         ):
             raise ValueError("stream trade replay telemetry is invalid")
         self._trade_replay = dict(telemetry)
+
+    def record_warmup(self, progress: dict[str, Any]) -> None:
+        """Quote warmup progress for admins (see market_stream/warmup.py)."""
+        self._warmup = dict(progress)
 
     def record_repair_telemetry(self, telemetry: dict[str, Any]) -> None:
         counters = {
@@ -665,6 +670,7 @@ class StreamHealthTracker:
             ),
             "repair": dict(self._repair) if self._repair is not None else None,
             "trade_replay": dict(self._trade_replay),
+            "warmup": dict(self._warmup) if self._warmup is not None else None,
             "alerts": alerts,
         }
 

@@ -7037,3 +7037,38 @@ async def test_real_quiet_rest_proof_releases_parity_and_dispatches_complete_thr
     assert [c.start for c in rollups] == [180]
     assert rollups[0]._synthetic and rollups[0].volume == 0
     assert (await pipeline.snapshot_as_of('BTC-USD', {'THREE_MINUTE': 1}, as_of_end=360)).ready
+
+
+def test_health_publishes_quote_warmup_progress_for_required_series():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+    )
+    supervisor._requirements = pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 3})
+    now = datetime.now(timezone.utc)
+    pipeline.store.append(_closed_candle(60), recorded_at=now)
+    pipeline.store.append(_closed_candle(120), recorded_at=now)
+
+    supervisor._record_candle_health()
+
+    warmup = supervisor.health.snapshot()["warmup"]
+    assert warmup["series_total"] == 1
+    assert (warmup["candles_have"], warmup["candles_needed"]) == (2, 3)
+    assert warmup["series_warming"] == 1
+    assert warmup["complete"] is False
+
+
+def test_health_warmup_is_complete_once_every_lookback_is_held():
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+    )
+    supervisor._requirements = pipeline.configure_requirements({("BTC-USD", "ONE_MINUTE"): 2})
+    now = datetime.now(timezone.utc)
+    pipeline.store.append(_closed_candle(60), recorded_at=now)
+    pipeline.store.append(_closed_candle(120), recorded_at=now)
+
+    supervisor._record_candle_health()
+
+    warmup = supervisor.health.snapshot()["warmup"]
+    assert (warmup["series_ready"], warmup["progress_pct"], warmup["complete"]) == (1, 100.0, True)

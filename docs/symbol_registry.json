@@ -2110,6 +2110,7 @@
         "record_subscription_removed",
         "record_subscription_requested",
         "record_trade_replay",
+        "record_warmup",
         "register_products",
         "requested_products",
         "retain_products",
@@ -2678,6 +2679,15 @@
         "record_live_trade_observations",
         "recover_source_trade_gaps",
         "update_source_trade_observations"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/warmup.py": {
+    "classes": {
+      "WarmupProgressTracker": [
+        "__init__",
+        "observe"
       ]
     },
     "functions": []
@@ -3580,6 +3590,7 @@
     "classes": {},
     "functions": [
       "_git_ref_is_ancestor",
+      "_published_stream_health",
       "build_changelog_cache",
       "cancel_shutdown",
       "get_ai_provider_info",
@@ -3593,6 +3604,7 @@
       "get_latest_git_tag_cached",
       "get_market_data",
       "get_market_stream_health",
+      "get_market_stream_warmup",
       "get_pair_monitor_status",
       "get_performance_capacity",
       "get_performance_summary",
