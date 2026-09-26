@@ -23,6 +23,9 @@ REQUIREMENTS_KEY = "zenith:market-stream:requirements"
 PY_HISTORY = "zenith:market-stream:candle-history"
 RS_HISTORY = "zenith:market-stream-rs:candle-history"
 FIELDS = ("o", "h", "l", "c", "q", "n", "x", "xn", "xt")
+# Market values only: Python's canonical REST-finalized candles carry n=0, so
+# trade-count metadata differs from raw live candles with identical prices.
+OHLCV = ("o", "h", "l", "c", "q")
 
 
 def decode(entries) -> dict[int, dict]:
@@ -55,7 +58,7 @@ def compare_series(py_entries, rs_entries) -> dict:
     fields (values AND their decimal formatting)."""
     py, rs = decode(py_entries), decode(rs_entries)
     overlap = sorted(set(py) & set(rs))
-    result = {"python": len(py), "rust": len(rs), "overlap": len(overlap), "match": 0,
+    result = {"python": len(py), "rust": len(rs), "overlap": len(overlap), "match": 0, "ohlcv_match": 0,
               "mismatch": defaultdict(int), "examples": []}
     if overlap:
         lo, hi = overlap[0], overlap[-1]
@@ -63,6 +66,8 @@ def compare_series(py_entries, rs_entries) -> dict:
         result["rust_only_in_overlap"] = sum(1 for s in rs if lo <= s <= hi and s not in py)
     for start in overlap:
         a, b = py[start], rs[start]
+        if all(a.get(f) == b.get(f) for f in OHLCV):
+            result["ohlcv_match"] += 1
         if all(a.get(f) == b.get(f) for f in FIELDS):
             result["match"] += 1
         else:
@@ -77,12 +82,14 @@ def summarize(per_series: dict[tuple[str, str], dict], examples: int) -> dict:
     by_tf: dict[str, dict] = {}
     for (_product, timeframe), r in sorted(per_series.items()):
         t = by_tf.setdefault(timeframe, {"series": 0, "series_with_overlap": 0, "overlap": 0, "match": 0,
+                                         "ohlcv_match": 0,
                                          "mismatch": defaultdict(int), "python_only_in_overlap": 0,
                                          "rust_only_in_overlap": 0, "examples": []})
         t["series"] += 1
         t["series_with_overlap"] += bool(r["overlap"])
         t["overlap"] += r["overlap"]
         t["match"] += r["match"]
+        t["ohlcv_match"] += r["ohlcv_match"]
         t["python_only_in_overlap"] += r.get("python_only_in_overlap", 0)
         t["rust_only_in_overlap"] += r.get("rust_only_in_overlap", 0)
         for k, v in r["mismatch"].items():
@@ -93,6 +100,7 @@ def summarize(per_series: dict[tuple[str, str], dict], examples: int) -> dict:
     for t in by_tf.values():
         t["mismatch"] = dict(t["mismatch"])
         t["match_pct"] = round(100.0 * t["match"] / t["overlap"], 3) if t["overlap"] else None
+        t["ohlcv_match_pct"] = round(100.0 * t["ohlcv_match"] / t["overlap"], 3) if t["overlap"] else None
     return by_tf
 
 
