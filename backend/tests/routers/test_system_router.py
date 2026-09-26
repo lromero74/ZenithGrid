@@ -229,6 +229,51 @@ class TestMarketStreamHealthEndpoint:
         assert response.status_code == 503
 
 
+class TestMarketStreamWarmupEndpoint:
+    """GET /api/market-stream/warmup: only the warmup section, for the admin card."""
+
+    _app = TestMarketStreamHealthEndpoint._app
+
+    def test_requires_superuser_authentication(self):
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+
+        assert TestClient(app).get("/api/market-stream/warmup").status_code in (401, 403)
+
+    def test_returns_only_the_published_warmup_progress(self):
+        redis = AsyncMock()
+        redis.get.return_value = (
+            '{"products":{"BTC-USD":{"state":"healthy"}},'
+            '"warmup":{"progress_pct":42.5,"complete":false,"eta_seconds":600.0}}'
+        )
+
+        with patch("app.routers.system_router.get_redis", new_callable=AsyncMock, return_value=redis):
+            response = TestClient(self._app()).get("/api/market-stream/warmup")
+
+        assert response.status_code == 200
+        assert response.json() == {"progress_pct": 42.5, "complete": False, "eta_seconds": 600.0}
+
+    def test_trader_without_warmup_telemetry_is_service_unavailable(self):
+        redis = AsyncMock()
+        redis.get.return_value = '{"products":{}}'
+
+        with patch("app.routers.system_router.get_redis", new_callable=AsyncMock, return_value=redis):
+            response = TestClient(self._app()).get("/api/market-stream/warmup")
+
+        assert response.status_code == 503
+
+    def test_missing_health_is_service_unavailable(self):
+        redis = AsyncMock()
+        redis.get.return_value = None
+
+        with patch("app.routers.system_router.get_redis", new_callable=AsyncMock, return_value=redis):
+            response = TestClient(self._app()).get("/api/market-stream/warmup")
+
+        assert response.status_code == 503
+
+
 class TestBrandEndpoint:
     """Tests for GET /api/brand"""
 

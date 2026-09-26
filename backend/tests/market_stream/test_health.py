@@ -720,3 +720,23 @@ async def test_health_publish_uses_bounded_redis_ttl():
     assert key == "zenith:market-stream:health"
     assert json.loads(payload)["shadow_mode"] is True
     assert redis.set.await_args.kwargs == {"ex": 15}
+
+
+def test_warmup_progress_is_published_once_recorded():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    assert tracker.snapshot(now=BASE_TIME)["warmup"] is None
+
+    tracker.record_warmup({"series_total": 2, "series_ready": 1, "progress_pct": 50.0})
+
+    assert tracker.snapshot(now=BASE_TIME)["warmup"] == {
+        "series_total": 2, "series_ready": 1, "progress_pct": 50.0,
+    }
+
+
+def test_recorded_warmup_is_copied_not_aliased():
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    progress = {"progress_pct": 10.0}
+    tracker.record_warmup(progress)
+    progress["progress_pct"] = 99.0
+
+    assert tracker.snapshot(now=BASE_TIME)["warmup"]["progress_pct"] == 10.0

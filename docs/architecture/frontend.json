@@ -53,7 +53,7 @@
     {
       "file": "pages/Admin.tsx",
       "route": "/admin",
-      "purpose": "Admin management page with tabs for users, groups, and roles (RBAC administration)"
+      "purpose": "Admin management page with tabs for users, groups, and roles (RBAC administration). v3.56.0: superusers also see StreamWarmupCard (pages/admin) above the tabs: quote warmup progress, ready/gapped series, and the estimated completion time from GET /api/market-stream/warmup, polled every 15 s."
     },
     {
       "file": "pages/PerpsBacktest.tsx",
