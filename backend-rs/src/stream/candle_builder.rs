@@ -24,6 +24,7 @@ pub struct RepairEvent {
     pub product_id: String,
     pub trade_id: String,
     pub bucket_start: i64,
+    pub event_time: DateTime<Utc>,
     pub reason: &'static str,
 }
 
@@ -218,6 +219,7 @@ impl OneMinuteCandleBuilder {
                 product_id: trade.product_id.clone(),
                 trade_id: trade.trade_id.clone(),
                 bucket_start,
+                event_time: trade.event_time,
                 reason: "future_skew",
             });
             return r(false, false, false, true);
@@ -257,6 +259,7 @@ impl OneMinuteCandleBuilder {
                 product_id: trade.product_id.clone(),
                 trade_id: trade.trade_id.clone(),
                 bucket_start,
+                event_time: trade.event_time,
                 reason: "late_after_close",
             });
             return r(false, false, true, false);
