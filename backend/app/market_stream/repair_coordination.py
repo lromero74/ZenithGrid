@@ -239,15 +239,17 @@ def rebalance_rest_budget(
         parity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, max(0, remaining - 1))
         if background_repair_pending and canonical_product_count > 0:
             if warmup_boost_enabled:
-                # Spend spare capacity on histories still warming, keeping only
-                # a fixed canonical reserve for live current-candle closes. The
-                # boost self-releases: as the due set drains, repair shrinks and
-                # canonical gets the capacity back without any further signal.
+                # Spend spare capacity on histories still warming, but keep one
+                # current-candle request per physical product: canonical closes
+                # are the only proof of quiet minutes, and starving them reopens
+                # holes in histories that were already warm (repair then chases
+                # its own tail). The boost self-releases: as the due set drains,
+                # repair shrinks and canonical gets the capacity back.
                 background_due = sum(
                     1 for key in pending
                     if key not in gaps and repair_not_before.get(key, 0) <= checked_at.timestamp()
                 )
-                reserve = max(0, warmup_canonical_reserve_per_minute)
+                reserve = max(0, warmup_canonical_reserve_per_minute, canonical_product_count)
                 boost = min(background_due, max(0, available - parity - reserve))
                 repair = max(repair, boost)
             else:
