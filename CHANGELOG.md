@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.1] - 2026-09-26
+
+### Fixed
+
+- Price-history repair no longer fails when a live one-minute candle
+  closes while a repair request is still in flight. Previously the repair
+  could stop partway and wait for the next cycle, leaving warmup gaps open
+  longer than necessary.
+
 ## [v3.57.0] - 2026-09-26
 
 ### Changed
