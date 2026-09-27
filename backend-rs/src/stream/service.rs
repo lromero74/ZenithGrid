@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use super::backfill::{BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, Window};
+use super::backfill::{
+    BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
+};
 use super::checkpoint::{CandleCheckpointStore, Namespace};
 use super::close_finalizer::{
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
@@ -33,12 +35,18 @@ use super::connection::{
     ProductSubscriptionPlan, build_product_subscription_plan, build_subscription_messages,
     channels_for_source, shard_logical_products,
 };
-use super::models::ClosedCandle;
+use super::models::{ClosedCandle, ts};
 use super::pipeline::{Requirements, StreamCandlePipeline};
 use super::protocol::{Parsed, parse_message};
+use super::repair_runner::{
+    RepairJob, RepairState, RepairTickInputs, RestProfile, apply_repair_failure,
+    apply_repair_result, apply_startup_repair_result, build_repair_job, build_startup_repair_job,
+    plan_repair_tick, resolve_rest_profile,
+};
 use super::rest_budget::{SharedBudget, StreamRestRequestBudget, stream_budget_config};
 use super::source_guard::{GuardAction, SourceGuard};
 use super::timeframes::seconds;
+use crate::pyfmt::py_floordiv;
 
 pub const REQUIREMENTS_KEY: &str = "zenith:market-stream:requirements";
 pub const SHADOW_HEALTH_KEY: &str = "zenith:market-stream-rs:health";
@@ -95,9 +103,13 @@ pub struct StreamConfig {
     pub checkpoint_interval: Duration,
     pub checkpoint_ttl_seconds: i64,
     /// Public REST capacity shared by the stream's owners (0 disables
-    /// canonical finalization: rollback switch).
+    /// canonical finalization AND candle-history repair: rollback switch).
     pub rest_requests_per_minute: i64,
     pub finalize_interval: Duration,
+    /// market_stream.config.StreamMarketDataConfig.repair_interval_seconds.
+    pub repair_interval: Duration,
+    /// market_stream.config.resolve_stream_rest_profile.
+    pub rest_profile: RestProfile,
 }
 
 impl StreamConfig {
@@ -170,6 +182,18 @@ impl StreamConfig {
                 rpm as i64
             },
             finalize_interval: Duration::from_secs_f64(num("ZENITH_STREAM_FINALIZE_SECONDS", 1.0)?),
+            repair_interval: {
+                let secs = num("ZENITH_STREAM_REPAIR_INTERVAL_SECONDS", 60.0)?;
+                if !(1.0..=300.0).contains(&secs) {
+                    anyhow::bail!("ZENITH_STREAM_REPAIR_INTERVAL_SECONDS must be 1..=300");
+                }
+                Duration::from_secs_f64(secs)
+            },
+            rest_profile: resolve_rest_profile(
+                env("ZENITH_STREAM_REST_PROFILE")
+                    .as_deref()
+                    .unwrap_or("conservative"),
+            ),
         })
     }
 }
@@ -309,12 +333,24 @@ enum Event {
         recent_errors: Vec<String>,
         budget: Value,
     },
+    Repair {
+        job: Box<RepairJob>,
+        result: Box<Result<RequirementBackfillResult, String>>,
+    },
 }
 
 /// Work for the canonical finalizer task, in arrival order.
 enum FinalizerCmd {
     Seed(Vec<ClosedCandle>),
     Queue(Vec<ClosedCandle>, DateTime<Utc>),
+    Transports(Vec<(String, String)>),
+}
+
+/// Work for the repair task, in arrival order. One job is ever in flight:
+/// the actor plans and sends the next only after the previous one's
+/// `Event::Repair` lands.
+enum RepairCmd {
+    Job(Box<RepairJob>),
     Transports(Vec<(String, String)>),
 }
 
@@ -325,13 +361,13 @@ struct FinalizerInputs {
     watermarks: HashMap<String, Option<DateTime<Utc>>>,
 }
 
-/// supervisor.CanonicalCloseFinalizer wiring: public REST candles behind the
-/// shared budget, settled after the publication grace.
-fn build_finalizer(
+/// The fetcher/permit/rate-limit-observer trio every stream REST owner
+/// (canonical finalizer, repair) shares: one HTTP client, one budget.
+fn build_rest_hooks(
     cfg: &StreamConfig,
     http: reqwest::Client,
     budget: SharedBudget,
-) -> anyhow::Result<CanonicalCloseFinalizer> {
+) -> (Fetcher, Permit, Arc<dyn Fn() + Send + Sync>) {
     let api_url = cfg.api_url.clone();
     let fetcher: Fetcher = Arc::new(move |window: Window| {
         let (http, api_url) = (http.clone(), api_url.clone());
@@ -346,11 +382,22 @@ fn build_finalizer(
             }
         })
     });
-    let observer_budget = budget.clone();
-    let observer = Arc::new(move || {
+    let observer_budget = budget;
+    let observer: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let budget = observer_budget.clone();
         tokio::spawn(async move { budget.record_rate_limit().await });
     });
+    (fetcher, permit, observer)
+}
+
+/// supervisor.CanonicalCloseFinalizer wiring: public REST candles behind the
+/// shared budget, settled after the publication grace.
+fn build_finalizer(
+    cfg: &StreamConfig,
+    http: reqwest::Client,
+    budget: SharedBudget,
+) -> anyhow::Result<CanonicalCloseFinalizer> {
+    let (fetcher, permit, observer) = build_rest_hooks(cfg, http, budget);
     let rpm = cfg.rest_requests_per_minute;
     let backfill = BoundedCandleBackfill::new(fetcher, 1, rpm, None, Owner::Canonical)
         .map_err(anyhow::Error::msg)?
@@ -364,6 +411,76 @@ fn build_finalizer(
         3,
     )
     .map_err(anyhow::Error::msg)
+}
+
+/// supervisor's `self.backfill` (repair coordinator) wiring: the same shared
+/// budget, sized and batched by the configured REST profile
+/// (lifecycle.start_market_stream's `repair` BoundedCandleBackfill).
+fn build_repair_backfill(
+    cfg: &StreamConfig,
+    http: reqwest::Client,
+    budget: SharedBudget,
+) -> anyhow::Result<BoundedCandleBackfill> {
+    let (fetcher, permit, observer) = build_rest_hooks(cfg, http, budget);
+    let profile = cfg.rest_profile;
+    BoundedCandleBackfill::new(
+        fetcher,
+        profile.repair_max_concurrency,
+        cfg.rest_requests_per_minute,
+        Some(profile.repair_max_requests_per_batch),
+        Owner::Repair,
+    )
+    .map(|b| b.with_permit(permit).with_rate_limit_observer(observer))
+    .map_err(anyhow::Error::msg)
+}
+
+/// Runs one repair batch off the actor per job so REST waits never stall
+/// frames. One job in flight at a time (the actor plans the next only after
+/// this one's result lands).
+async fn run_repair_task(
+    mut backfill: BoundedCandleBackfill,
+    mut commands: mpsc::UnboundedReceiver<RepairCmd>,
+    events: mpsc::Sender<Event>,
+) {
+    while let Some(cmd) = commands.recv().await {
+        match cmd {
+            RepairCmd::Transports(mapping) => {
+                if let Err(e) = backfill.configure_product_transports(&mapping) {
+                    tracing::warn!("repair transports update failed: {e}");
+                }
+            }
+            RepairCmd::Job(job) => {
+                let gap_windows: HashMap<_, _> = job
+                    .gap_windows
+                    .iter()
+                    .map(|(k, v)| (k.clone(), *v))
+                    .collect();
+                let result = backfill
+                    .backfill_requirements(
+                        &job.requirements,
+                        job.end,
+                        &HashMap::new(),
+                        &gap_windows,
+                        &job.prior_candles,
+                        &job.priority,
+                        &job.secondary,
+                        None,
+                        job.batch_request_limit,
+                    )
+                    .await;
+                if events
+                    .send(Event::Repair {
+                        job,
+                        result: Box::new(result),
+                    })
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Runs finalization passes off the actor so REST waits never stall frames.
@@ -570,6 +687,16 @@ struct Actor {
     finalizer: Option<mpsc::UnboundedSender<FinalizerCmd>>,
     finalizer_inputs: Option<tokio::sync::watch::Sender<FinalizerInputs>>,
     canonical: CanonicalStats,
+    repair_cmd: Option<mpsc::UnboundedSender<RepairCmd>>,
+    repair_budget: Option<SharedBudget>,
+    repair_state: RepairState,
+    repair_in_flight: bool,
+    /// `result.completed and result.deferred`: the next repair tick should
+    /// run sooner (repair_coordination._repair_candles' 1s re-run).
+    repair_progress_pending: bool,
+    /// Distinct final transports among required products (rebalance_rest_budget's
+    /// `canonical_product_count`), kept current by `configure`.
+    canonical_product_count: i64,
 }
 
 #[derive(Default)]
@@ -714,6 +841,53 @@ impl Actor {
                     }
                 }
             }
+            Event::Repair { job, result } => {
+                self.repair_in_flight = false;
+                let interval = self.cfg.repair_interval.as_secs() as i64;
+                if job.is_startup {
+                    // supervisor.start's one-shot startup repair: no
+                    // quiet-key/live-gap/telemetry bookkeeping, matching Python.
+                    match *result {
+                        Ok(result) => {
+                            if let Err(e) = apply_startup_repair_result(
+                                &mut self.pipeline,
+                                &mut self.repair_state,
+                                &job,
+                                &result,
+                                interval,
+                            ) {
+                                self.stats.pipeline_errors += 1;
+                                self.stats.last_error = Some(format!("startup repair apply: {e}"));
+                            }
+                        }
+                        Err(e) => self.stats.last_error = Some(format!("startup repair: {e}")),
+                    }
+                    return;
+                }
+                match *result {
+                    Ok(result) => {
+                        match apply_repair_result(
+                            &mut self.pipeline,
+                            &mut self.repair_state,
+                            &job,
+                            &result,
+                            interval,
+                        ) {
+                            Ok(progress_pending) => self.repair_progress_pending = progress_pending,
+                            Err(e) => {
+                                self.repair_progress_pending = false;
+                                self.stats.pipeline_errors += 1;
+                                self.stats.last_error = Some(format!("repair apply: {e}"));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        self.repair_progress_pending = false;
+                        apply_repair_failure(&mut self.repair_state, &job, interval, &e);
+                        self.stats.last_error = Some(format!("repair iteration: {e}"));
+                    }
+                }
+            }
         }
     }
 
@@ -832,6 +1006,12 @@ impl Actor {
             .cloned()
             .collect();
         self.pipeline.configure_product_transports(&mapping)?;
+        // rebalance_rest_budget's canonical_product_count: distinct final
+        // transports among the required products.
+        let transports: HashSet<&String> = mapping.iter().map(|(_, t)| t).collect();
+        self.canonical_product_count = transports.len() as i64;
+        let keep: HashSet<(String, String)> = effective.keys().cloned().collect();
+        self.repair_state.retain_series(&keep);
         let caps: Vec<((String, String), usize)> = effective
             .keys()
             .map(|(p, t)| {
@@ -916,6 +1096,7 @@ impl Actor {
             "dropped_after_gap": self.stats.dropped_after_gap,
             "guard_actions": self.stats.guard_actions,
             "canonical": self.canonical_doc(),
+            "repair": self.repair_doc(),
             "last_error": self.stats.last_error,
             "rss_bytes": rss_bytes(),
             "shards": shards,
@@ -943,6 +1124,82 @@ impl Actor {
             "recent_errors": self.canonical.recent_errors,
             "budget": self.canonical.budget,
         })
+    }
+
+    fn repair_doc(&self) -> Value {
+        let mut doc = self.repair_state.snapshot();
+        let map = doc.as_object_mut().expect("repair snapshot is an object");
+        map.insert("enabled".into(), json!(self.repair_cmd.is_some()));
+        map.insert("in_flight".into(), json!(self.repair_in_flight));
+        doc
+    }
+
+    /// Plan the next repair job from current pipeline/backoff state and,
+    /// through the repair channel, run its REST fetch off the actor.
+    /// `_repair_candles`'s selection prelude, rebalance and job assembly.
+    async fn tick_repair(&mut self) {
+        let (Some(cmd_tx), Some(budget)) = (&self.repair_cmd, &self.repair_budget) else {
+            return;
+        };
+        if self.repair_in_flight {
+            return;
+        }
+        let now = self.cfg.clock.now();
+        let now_ts = ts(&now);
+        let inputs = RepairTickInputs {
+            pending_full: self.pipeline.get_repair_requirements(Some(now)),
+            gaps: self
+                .pipeline
+                .get_gap_requirements(false)
+                .into_keys()
+                .collect(),
+            restart_gaps_all: self
+                .pipeline
+                .get_gap_requirements(true)
+                .into_keys()
+                .collect(),
+        };
+        let plan = plan_repair_tick(&inputs, &self.repair_state, now_ts);
+
+        let rebalance_inputs = super::repair_coordination::RebalanceInputs {
+            gaps: &inputs.gaps,
+            restart_gaps: &inputs.restart_gaps_all,
+            stuck_live_gap_keys: &plan.stuck,
+            pending: &inputs.pending_full,
+            not_before: &self.repair_state.not_before,
+            checked_at: now_ts,
+            restart_recovery_pending: false,
+            recovery_exercise_pending: false,
+            canonical_product_count: self.canonical_product_count,
+            warmup_boost_enabled: self.cfg.rest_profile.warmup_boost_enabled,
+            warmup_canonical_reserve_per_minute: self
+                .cfg
+                .rest_profile
+                .warmup_canonical_reserve_per_minute,
+        };
+        if let Err(e) = budget.rebalance(&rebalance_inputs).await {
+            tracing::warn!("stream repair rebalance failed: {e}");
+        }
+        let snapshot = budget.snapshot().await;
+        let effective = snapshot["effective_max_requests_per_minute"]
+            .as_i64()
+            .unwrap_or(0);
+        let repair_limit = snapshot["owner_limits"]["repair"].as_i64().unwrap_or(0);
+        let batch_request_limit = Some(effective.min(repair_limit));
+
+        let repair_end = py_floordiv(now_ts, 60.0) as i64 * 60;
+        let Some(job) = build_repair_job(
+            &mut self.pipeline,
+            plan,
+            now,
+            repair_end,
+            batch_request_limit,
+        ) else {
+            self.repair_progress_pending = false;
+            return;
+        };
+        self.repair_in_flight = true;
+        let _ = cmd_tx.send(RepairCmd::Job(Box::new(job)));
     }
 
     async fn publish_health(&mut self) {
@@ -1007,9 +1264,16 @@ pub async fn run(
         finalizer: None,
         finalizer_inputs: None,
         canonical: CanonicalStats::default(),
+        repair_cmd: None,
+        repair_budget: None,
+        repair_state: RepairState::default(),
+        repair_in_flight: false,
+        repair_progress_pending: false,
+        canonical_product_count: 0,
     };
-    // Canonical events outlive re-sharding, so they have their own channel.
+    // Canonical and repair events outlive re-sharding, so they share one channel.
     let (canonical_tx, mut canonical_rx) = mpsc::channel::<Event>(64);
+    let mut repair_task = None;
     let finalizer_task = if cfg.rest_requests_per_minute > 0 {
         let budget = SharedBudget::new(
             StreamRestRequestBudget::new(
@@ -1022,19 +1286,34 @@ pub async fn run(
         let (inputs_tx, inputs_rx) = tokio::sync::watch::channel(FinalizerInputs::default());
         actor.finalizer = Some(cmd_tx);
         actor.finalizer_inputs = Some(inputs_tx);
-        Some(tokio::spawn(run_finalizer(
+        let finalizer_task = Some(tokio::spawn(run_finalizer(
             finalizer,
-            budget,
+            budget.clone(),
             cfg.clock.clone(),
             cfg.finalize_interval,
             cmd_rx,
             inputs_rx,
-            canonical_tx,
-        )))
+            canonical_tx.clone(),
+        )));
+        let repair_backfill = build_repair_backfill(&cfg, http.clone(), budget.clone())?;
+        let (repair_cmd_tx, repair_cmd_rx) = mpsc::unbounded_channel();
+        actor.repair_cmd = Some(repair_cmd_tx);
+        actor.repair_budget = Some(budget);
+        repair_task = Some(tokio::spawn(run_repair_task(
+            repair_backfill,
+            repair_cmd_rx,
+            canonical_tx.clone(),
+        )));
+        drop(canonical_tx);
+        finalizer_task
     } else {
         drop(canonical_tx);
         None
     };
+    // Ticks the repair loop on its own cadence, resettable to a shorter
+    // 1s follow-up when a batch made progress but deferred the rest
+    // (repair_coordination._repair_candles).
+    let mut repair_next = tokio::time::Instant::now();
     let mut first_start = true;
     tokio::pin!(shutdown);
     let mut poll_redis = redis.clone();
@@ -1059,6 +1338,9 @@ pub async fn run(
         if let Some(tx) = &actor.finalizer {
             let _ = tx.send(FinalizerCmd::Transports(plan.logical_to_transport.clone()));
         }
+        if let Some(tx) = &actor.repair_cmd {
+            let _ = tx.send(RepairCmd::Transports(plan.logical_to_transport.clone()));
+        }
         actor.requirements_version = Some(doc.version.clone());
         let products: Vec<String> = {
             let set: std::collections::BTreeSet<String> =
@@ -1074,6 +1356,52 @@ pub async fn run(
                 let _ = tx.send(FinalizerCmd::Seed(
                     actor.pipeline.latest_one_minute_closes(&products),
                 ));
+            }
+            // supervisor.start's one-shot startup gap repair, run once
+            // before sockets connect so restored/registered series don't
+            // wait out the periodic loop's throttled cadence.
+            if let (Some(cmd_tx), Some(budget)) =
+                (actor.repair_cmd.clone(), actor.repair_budget.clone())
+            {
+                let now = cfg.clock.now();
+                let now_ts = ts(&now);
+                let pending_full = actor.pipeline.get_repair_requirements(Some(now));
+                let gaps: std::collections::BTreeSet<_> = actor
+                    .pipeline
+                    .get_gap_requirements(false)
+                    .into_keys()
+                    .collect();
+                let restart_gaps_all: std::collections::BTreeSet<_> = actor
+                    .pipeline
+                    .get_gap_requirements(true)
+                    .into_keys()
+                    .collect();
+                let rebalance_inputs = super::repair_coordination::RebalanceInputs {
+                    gaps: &gaps,
+                    restart_gaps: &restart_gaps_all,
+                    stuck_live_gap_keys: &std::collections::BTreeSet::new(),
+                    pending: &pending_full,
+                    not_before: &actor.repair_state.not_before,
+                    checked_at: now_ts,
+                    restart_recovery_pending: false,
+                    recovery_exercise_pending: false,
+                    canonical_product_count: actor.canonical_product_count,
+                    warmup_boost_enabled: cfg.rest_profile.warmup_boost_enabled,
+                    warmup_canonical_reserve_per_minute: cfg
+                        .rest_profile
+                        .warmup_canonical_reserve_per_minute,
+                };
+                if let Err(e) = budget.rebalance(&rebalance_inputs).await {
+                    tracing::warn!("stream startup repair rebalance failed: {e}");
+                }
+                let repair_end = py_floordiv(now_ts, 60.0) as i64 * 60;
+                if let Some(job) = build_startup_repair_job(&mut actor.pipeline, now, repair_end) {
+                    actor.repair_in_flight = true;
+                    let _ = cmd_tx.send(RepairCmd::Job(Box::new(job)));
+                    if let Some(event) = canonical_rx.recv().await {
+                        actor.handle(event);
+                    }
+                }
             }
             actor.guard.startup(&products);
         }
@@ -1112,7 +1440,24 @@ pub async fn run(
             tokio::select! {
                 _ = &mut shutdown => break false,
                 Some(event) = rx.recv() => actor.handle(event),
-                Some(event) = canonical_rx.recv() => actor.handle(event),
+                Some(event) = canonical_rx.recv() => {
+                    let is_repair = matches!(event, Event::Repair { .. });
+                    actor.handle(event);
+                    if is_repair {
+                        let delay = if actor.repair_progress_pending {
+                            Duration::from_secs(1)
+                        } else {
+                            cfg.repair_interval
+                        };
+                        repair_next = tokio::time::Instant::now() + delay;
+                    }
+                }
+                _ = tokio::time::sleep_until(repair_next), if actor.repair_cmd.is_some() && !actor.repair_in_flight => {
+                    actor.tick_repair().await;
+                    if !actor.repair_in_flight {
+                        repair_next = tokio::time::Instant::now() + cfg.repair_interval;
+                    }
+                }
                 _ = checkpoint_tick.tick() => {
                     actor.update_finalizer_inputs();
                     actor.flush_checkpoints().await
@@ -1155,6 +1500,9 @@ pub async fn run(
         actor.publish_health().await;
         if !reshard {
             if let Some(task) = &finalizer_task {
+                task.abort();
+            }
+            if let Some(task) = &repair_task {
                 task.abort();
             }
             return Ok(());
