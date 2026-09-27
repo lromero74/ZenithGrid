@@ -276,6 +276,103 @@ class TestDownloadImage:
         assert result is None
 
 
+class TestDownloadImageRedirectSafety:
+    """Tests for download_image()'s redirect handling.
+
+    Deliberately does NOT mock validate_url_not_internal — these tests prove
+    that a redirect to a private/internal address is blocked even though the
+    original URL passed validation. IP literals keep this network-free (no
+    real DNS lookups happen for dotted-quad hostnames).
+    """
+
+    @staticmethod
+    def _response(status, headers, chunks=None):
+        resp = AsyncMock()
+        resp.status = status
+        resp.headers = headers
+        if chunks is not None:
+            async def mock_iter_chunked(chunk_size):
+                for chunk in chunks:
+                    yield chunk
+            resp.content = MagicMock()
+            resp.content.iter_chunked = mock_iter_chunked
+        return resp
+
+    @classmethod
+    def _session_returning(cls, responses):
+        contexts = []
+        for resp in responses:
+            ctx = AsyncMock()
+            ctx.__aenter__ = AsyncMock(return_value=resp)
+            ctx.__aexit__ = AsyncMock(return_value=False)
+            contexts.append(ctx)
+        session = MagicMock()
+        session.get = MagicMock(side_effect=contexts)
+        return session
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_loopback_blocked(self):
+        """A 302 from a public URL to a loopback address must be rejected."""
+        redirect = self._response(302, {"Location": "http://127.0.0.1:6379/"})
+        session = self._session_returning([redirect])
+
+        result = await download_image(session, "http://8.8.8.8/thumb.jpg")
+
+        assert result is None
+        assert session.get.call_count == 1  # never follows the unsafe hop
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_metadata_endpoint_blocked(self):
+        """A 302 to the AWS metadata IP must be rejected."""
+        redirect = self._response(302, {"Location": "http://169.254.169.254/latest/meta-data/"})
+        session = self._session_returning([redirect])
+
+        result = await download_image(session, "http://8.8.8.8/thumb.jpg")
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_safe_redirect_is_followed(self):
+        """A redirect to another public address is followed and downloaded."""
+        image_data = b"\xff\xd8\xff\xe0" + b"\x00" * 50
+        redirect = self._response(302, {"Location": "http://1.1.1.1/thumb-final.jpg"})
+        final = self._response(
+            200,
+            {"Content-Type": "image/jpeg", "Content-Length": str(len(image_data))},
+            chunks=[image_data],
+        )
+        session = self._session_returning([redirect, final])
+
+        result = await download_image(session, "http://8.8.8.8/thumb.jpg")
+
+        assert result is not None
+        data, mime = result
+        assert data == image_data
+        assert mime == "image/jpeg"
+        assert session.get.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_too_many_redirects_gives_up(self):
+        """A redirect chain longer than the hop limit returns None instead of
+        looping forever."""
+        redirects = [self._response(302, {"Location": "http://1.1.1.1/next"}) for _ in range(10)]
+        session = self._session_returning(redirects)
+
+        result = await download_image(session, "http://8.8.8.8/thumb.jpg")
+
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_redirect_without_location_returns_none(self):
+        """A redirect status with no Location header fails closed."""
+        redirect = self._response(302, {})
+        session = self._session_returning([redirect])
+
+        result = await download_image(session, "http://8.8.8.8/thumb.jpg")
+
+        assert result is None
+
+
 # ---------------------------------------------------------------------------
 # download_image_as_base64
 # ---------------------------------------------------------------------------
