@@ -89,7 +89,7 @@ from app.startup_tasks import (
     run_missing_order_detector,
     run_order_reconciliation_monitor,
 )
-from app.static_cache import CachedStaticFiles, HTML_CACHE_CONTROL
+from app.static_cache import CachedStaticFiles, HTML_CACHE_CONTROL, resolve_safe_static_path
 from app.services.shutdown_manager import shutdown_manager
 from app.services.trading_leader import TradingLeaderLease
 from app.market_stream.lifecycle import start_market_stream, stop_market_stream
@@ -820,9 +820,11 @@ if _frontend_dist.exists():
     # last rebuild — the app then boots from a 404 and shows a blank screen.
     @app.get("/{full_path:path}")
     async def serve_spa(request: Request, full_path: str):
-        # Serve actual files from dist/ if they exist (e.g. favicon, manifest)
-        file_path = _frontend_dist / full_path
-        if full_path and file_path.exists() and file_path.is_file():
+        # Serve actual files from dist/ if they exist (e.g. favicon, manifest).
+        # `full_path` is attacker-controlled (a `:path` converter allows `../`
+        # segments), so resolve it and refuse anything that escapes dist/.
+        file_path = resolve_safe_static_path(_frontend_dist, full_path)
+        if file_path and file_path.is_file():
             return FileResponse(str(file_path), headers={"Cache-Control": HTML_CACHE_CONTROL})
         return FileResponse(str(_frontend_dist / "index.html"), headers={"Cache-Control": HTML_CACHE_CONTROL})
 else:

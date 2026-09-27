@@ -308,6 +308,28 @@ class TestBrandImageEndpoint:
             await get_brand_image("nonexistent-image.png")
         assert exc_info.value.status_code == 404
 
+    @pytest.mark.asyncio
+    async def test_symlink_escaping_images_dir_returns_404(self, tmp_path, monkeypatch):
+        """Failure: a symlink inside the images dir pointing outside it must not
+        be served, even though its name contains no '..' or '/' to sanitize away."""
+        from fastapi import HTTPException
+        from app.routers import system_router
+        from app.routers.system_router import get_brand_image
+
+        images_dir = tmp_path / "brand_images"
+        images_dir.mkdir()
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir()
+        secret = outside_dir / "secret.png"
+        secret.write_bytes(b"leaked")
+        (images_dir / "escape.png").symlink_to(secret)
+
+        monkeypatch.setattr(system_router, "get_brand_images_dir", lambda: images_dir)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_brand_image("escape.png")
+        assert exc_info.value.status_code == 404
+
 
 # =============================================================================
 # AI Provider Info
