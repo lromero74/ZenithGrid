@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.market_stream.warmup import WarmupProgressTracker
+from app.market_stream.warmup import WarmupProgressTracker, confirmable_contiguous_count
 
 T0 = datetime(2026, 9, 26, 12, 0, tzinfo=timezone.utc)
 
@@ -148,3 +148,70 @@ class TestWarmupEstimate:
     def test_rejects_naive_timestamps(self):
         with pytest.raises(ValueError, match="timezone-aware"):
             WarmupProgressTracker().observe([], now=datetime(2026, 9, 26))
+
+
+class TestConfirmableContiguousCount:
+    """Quiet minutes are confirmed only after Coinbase publishes REST candles,
+    so a hole still inside that window is not missing history yet."""
+
+    NOW = 10_000 * 60
+
+    def starts(self, *minutes_ago):
+        return [self.NOW - m * 60 for m in sorted(minutes_ago, reverse=True)]
+
+    def test_counts_through_a_hole_still_awaiting_confirmation(self):
+        # minute 2-ago is missing; its close was 1 minute ago (inside the window).
+        history = self.starts(6, 5, 4, 3, 1)
+        assert confirmable_contiguous_count(history, 60, now_ts=self.NOW, window_seconds=240) == 5
+
+    def test_stops_at_a_hole_older_than_the_window(self):
+        history = self.starts(12, 11, 10, 3, 2, 1)  # minutes 9..4 missing, oldest closed 8 minutes ago
+        assert confirmable_contiguous_count(history, 60, now_ts=self.NOW, window_seconds=240) == 3
+
+    def test_a_wide_hole_is_forgiven_only_if_its_oldest_bucket_is_recent(self):
+        history = self.starts(8, 7, 3)  # minutes 6..4 missing; minute 6 closed 5 minutes ago
+        assert confirmable_contiguous_count(history, 60, now_ts=self.NOW, window_seconds=240) == 1
+        assert confirmable_contiguous_count(history, 60, now_ts=self.NOW, window_seconds=300) == 3
+
+    def test_empty_and_contiguous_histories(self):
+        assert confirmable_contiguous_count([], 60, now_ts=self.NOW, window_seconds=240) == 0
+        history = self.starts(3, 2, 1)
+        assert confirmable_contiguous_count(history, 60, now_ts=self.NOW, window_seconds=0) == 3
+
+    def test_rejects_a_negative_window(self):
+        with pytest.raises(ValueError):
+            confirmable_contiguous_count([], 60, now_ts=self.NOW, window_seconds=-1)
+
+
+def _minute(start):
+    from decimal import Decimal
+
+    from app.market_stream.models import ClosedCandle
+    return ClosedCandle(product_id="AERO-USD", timeframe="ONE_MINUTE", start=start, open=Decimal(1), high=Decimal(1),
+                        low=Decimal(1), close=Decimal(1), volume=Decimal(1), trade_count=1)
+
+
+@pytest.mark.parametrize("hole_minutes_ago,ready", [(2, True), (8, False)])
+def test_supervisor_reports_a_series_awaiting_quiet_minute_confirmation_as_ready(hole_minutes_ago, ready):
+    from unittest.mock import AsyncMock
+
+    from app.market_stream.config import StreamMarketDataConfig
+    from app.market_stream.pipeline import StreamCandlePipeline
+    from app.market_stream.supervisor import CoinbaseStreamSupervisor
+
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ("AERO-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 10})
+    now_minute = int(datetime.now(timezone.utc).timestamp()) // 60 * 60
+    for age in range(30, 0, -1):
+        if age != hole_minutes_ago:
+            pipeline.store.append(_minute(now_minute - age * 60))
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock(),
+                                          candle_pipeline=pipeline)
+    supervisor._requirements = {key: 10}
+
+    supervisor._record_candle_health()
+
+    warmup = supervisor.health.snapshot()["warmup"]
+    assert warmup["complete"] is ready
+    assert warmup["series_ready"] == (1 if ready else 0)

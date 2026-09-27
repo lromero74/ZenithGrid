@@ -61,10 +61,30 @@ class TestBudget:
         budget = self._budget()
         rebalance_rest_budget(
             budget, _Pipeline({STUCK}, {STUCK: 20, **WARMING}), {}, at=NOW, stuck_live_gap_keys={STUCK},
-            canonical_product_count=150, warmup_boost_enabled=True, warmup_canonical_reserve_per_minute=12,
+            canonical_product_count=5, warmup_boost_enabled=True, warmup_canonical_reserve_per_minute=12,
         )
         # 300 - 3 replay - 1 parity - 12 canonical reserve: the rest warms histories.
         assert budget.snapshot()["owner_limits"] == {"repair": 284, "canonical": 12, "parity": 1, "replay": 3}
+
+    def test_warmup_boost_keeps_one_confirmation_request_per_market(self):
+        """Quiet minutes are only confirmed by canonical REST requests; starving
+        them reopens holes in histories that were already warm."""
+        budget = self._budget()
+        rebalance_rest_budget(
+            budget, _Pipeline(set(), WARMING), {}, at=NOW,
+            canonical_product_count=272, warmup_boost_enabled=True, warmup_canonical_reserve_per_minute=12,
+        )
+        assert budget.snapshot()["owner_limits"] == {"repair": 24, "canonical": 272, "parity": 1, "replay": 3}
+
+    def test_warmup_boost_with_more_markets_than_capacity_keeps_history_repair_alive(self):
+        budget = self._budget()
+        rebalance_rest_budget(
+            budget, _Pipeline(set(), WARMING), {}, at=NOW,
+            canonical_product_count=900, warmup_boost_enabled=True, warmup_canonical_reserve_per_minute=12,
+        )
+        limits = budget.snapshot()["owner_limits"]
+        assert limits["repair"] == 1  # the history-repair floor
+        assert limits["canonical"] == 295
 
     def test_healthy_live_gap_still_takes_live_repair_mode(self):
         budget = self._budget()
