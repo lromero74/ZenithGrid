@@ -4,7 +4,7 @@
 //! request cap. Python's stream histories are these canonical candles; the
 //! live aggregate is only provisional.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use rust_decimal::Decimal;
@@ -80,7 +80,11 @@ pub struct CanonicalCloseFinalizer {
     window_minute: Option<i64>,
     window_requests: i64,
     counters: FinalizerTelemetry,
+    /// Rust-only diagnostics: the latest REST error messages (bounded).
+    recent_errors: VecDeque<String>,
 }
+
+const RECENT_ERRORS: usize = 5;
 
 fn delta(seconds: f64) -> TimeDelta {
     TimeDelta::microseconds((seconds * 1e6).round() as i64)
@@ -120,6 +124,7 @@ impl CanonicalCloseFinalizer {
             window_minute: None,
             window_requests: 0,
             counters: FinalizerTelemetry::default(),
+            recent_errors: VecDeque::new(),
         })
     }
 
@@ -141,6 +146,11 @@ impl CanonicalCloseFinalizer {
             ready: self.pending.values().filter(|p| p.ready_at <= now).count(),
             ..self.counters.clone()
         }
+    }
+
+    /// The latest REST error messages, oldest first (diagnostics only).
+    pub fn recent_errors(&self) -> Vec<String> {
+        self.recent_errors.iter().cloned().collect()
     }
 
     /// Restore verified prior closes so quiet windows can resume after restart.
@@ -425,8 +435,13 @@ impl CanonicalCloseFinalizer {
                     self.counters.deferred += 1;
                     if capacity_deferred.contains(&key) {
                         self.counters.capacity_deferred += 1;
-                    } else if error.is_some() {
+                    } else if let Some(error) = error {
                         self.counters.rest_errors += 1;
+                        if self.recent_errors.len() == RECENT_ERRORS {
+                            self.recent_errors.pop_front();
+                        }
+                        self.recent_errors
+                            .push_back(format!("{}/{}: {error}", key.0, key.1));
                     } else {
                         self.counters.exact_candle_missing += 1;
                     }

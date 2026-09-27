@@ -306,6 +306,7 @@ enum Event {
         result: Box<Result<CanonicalCloseFinalization, String>>,
         at: DateTime<Utc>,
         telemetry: FinalizerTelemetry,
+        recent_errors: Vec<String>,
         budget: Value,
     },
 }
@@ -416,12 +417,14 @@ async fn run_finalizer(
                 let limit = budget_snapshot["owner_limits"]["canonical"].as_i64();
                 let result = finalizer.finalize_ready_candles(now, limit).await;
                 let telemetry = finalizer.telemetry(now);
+                let recent_errors = finalizer.recent_errors();
                 let skip = matches!(&result, Ok(r) if r.finalized.is_empty() && r.skipped.is_empty());
                 if !skip {
                     let event = Event::Canonical {
                         result: Box::new(result),
                         at: now,
                         telemetry,
+                        recent_errors,
                         budget: budget_snapshot,
                     };
                     if events.send(event).await.is_err() {
@@ -576,6 +579,7 @@ struct CanonicalStats {
     published: u64,
     errors: u64,
     telemetry: Option<FinalizerTelemetry>,
+    recent_errors: Vec<String>,
     budget: Value,
 }
 
@@ -695,10 +699,12 @@ impl Actor {
                 result,
                 at,
                 telemetry,
+                recent_errors,
                 budget,
             } => {
                 self.canonical.passes += 1;
                 self.canonical.telemetry = Some(telemetry);
+                self.canonical.recent_errors = recent_errors;
                 self.canonical.budget = budget;
                 match *result {
                     Ok(result) => self.apply_canonical(&result.finalized, at),
@@ -934,6 +940,7 @@ impl Actor {
             "rest_errors": t.rest_errors,
             "exact_candle_missing": t.exact_candle_missing,
             "requests": t.requests,
+            "recent_errors": self.canonical.recent_errors,
             "budget": self.canonical.budget,
         })
     }
