@@ -152,12 +152,63 @@ async def test_real_redis_batch_reservation_is_atomic_at_account_capacity(real_w
     second = _work(account_id=10, bot_id=8, candle_start=60)
     overflow = _work(account_id=10, bot_id=9, candle_start=60)
 
-    assert await journal.reserve_many((first, second)) == 2
-    assert await journal.reserve_many((first, second)) == 0
+    assert (await journal.reserve_many((first, second))).reserved == 2
+    assert (await journal.reserve_many((first, second))).reserved == 0
     with pytest.raises(ShadowWorkJournalCapacityError):
         await journal.reserve_many((first, overflow))
 
     assert await journal.load_account(10) == (first, second)
+
+
+@pytest.mark.asyncio
+async def test_real_redis_reserve_many_skips_conflicting_item_without_poisoning_batch(real_work_redis):
+    journal = ShadowWorkJournal(real_work_redis)
+    stored = _work(account_id=10, bot_id=7, candle_start=60)
+    assert await journal.reserve(stored) is True
+
+    # Same route+candle, different subscription fingerprint -> conflict.
+    conflicting = ShadowPendingWork(stored.route, stored.candle_start, "b" * 64)
+    other = _work(account_id=10, bot_id=8, candle_start=60)
+
+    result = await journal.reserve_many((conflicting, other))
+
+    assert result.reserved == 1
+    assert result.conflicts == (conflicting,)
+    # The stored entry for the conflicting field is left untouched.
+    assert await journal.load_account(10) == (stored, other)
+    assert journal.reserve_conflicts == 1
+
+
+@pytest.mark.asyncio
+async def test_real_redis_all_conflicting_reserve_many_batch_reserves_nothing_without_raising(real_work_redis):
+    journal = ShadowWorkJournal(real_work_redis)
+    stored_a = _work(account_id=10, bot_id=7, candle_start=60)
+    stored_b = _work(account_id=10, bot_id=8, candle_start=60)
+    assert await journal.reserve(stored_a) is True
+    assert await journal.reserve(stored_b) is True
+
+    conflicting_a = ShadowPendingWork(stored_a.route, 60, "b" * 64)
+    conflicting_b = ShadowPendingWork(stored_b.route, 60, "c" * 64)
+
+    result = await journal.reserve_many((conflicting_a, conflicting_b))
+
+    assert result.reserved == 0
+    assert set(result.conflicts) == {conflicting_a, conflicting_b}
+    assert await journal.load_account(10) == (stored_a, stored_b)
+
+
+@pytest.mark.asyncio
+async def test_real_redis_acknowledge_conflict_is_non_fatal_and_counted(real_work_redis):
+    journal = ShadowWorkJournal(real_work_redis)
+    stored = _work(account_id=10, bot_id=7, candle_start=60)
+    assert await journal.reserve(stored) is True
+
+    conflicting = ShadowPendingWork(stored.route, stored.candle_start, "b" * 64)
+
+    assert await journal.acknowledge(conflicting) is False
+    assert journal.acknowledge_conflicts == 1
+    # The stored entry is left untouched, not deleted.
+    assert await journal.load_account(10) == (stored,)
 
 
 @pytest.mark.asyncio
