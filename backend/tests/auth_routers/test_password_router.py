@@ -166,6 +166,7 @@ class TestResetPassword:
         before_ts = utcnow() - timedelta(seconds=1)
         result = await reset_password(
             request=ResetPasswordRequest(token=token.token, new_password="NewP@ssword1"),
+            http_request=_mock_http_request(),
             db=db_session,
         )
         assert "reset successfully" in result["message"].lower()
@@ -187,6 +188,7 @@ class TestResetPassword:
         with pytest.raises(HTTPException) as exc:
             await reset_password(
                 request=ResetPasswordRequest(token="not-a-real-token", new_password="NewP@ssword1"),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -203,6 +205,7 @@ class TestResetPassword:
         with pytest.raises(HTTPException) as exc:
             await reset_password(
                 request=ResetPasswordRequest(token=token.token, new_password="NewP@ssword1"),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -219,6 +222,7 @@ class TestResetPassword:
         with pytest.raises(HTTPException) as exc:
             await reset_password(
                 request=ResetPasswordRequest(token=token.token, new_password="NewP@ssword1"),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -236,6 +240,7 @@ class TestResetPassword:
 
         await reset_password(
             request=ResetPasswordRequest(token=token_a.token, new_password="NewP@ssword1"),
+            http_request=_mock_http_request(),
             db=db_session,
         )
         await db_session.refresh(user_a)
@@ -245,3 +250,72 @@ class TestResetPassword:
         # User B's hash must be untouched.
         assert user_b.hashed_password == original_b_hash
         assert user_b.tokens_valid_after is None
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_blocks_after_max_attempts(self, db_session):
+        """11th reset-password attempt from the same IP within the window is 429'd."""
+        from app.auth_routers.password_router import reset_password
+
+        ip = "203.0.113.5"
+        for _ in range(10):
+            with pytest.raises(HTTPException) as exc:
+                await reset_password(
+                    request=ResetPasswordRequest(token="bad-token", new_password="NewP@ssword1"),
+                    http_request=_mock_http_request(ip),
+                    db=db_session,
+                )
+            assert exc.value.status_code == 400  # invalid token, not yet rate limited
+
+        with pytest.raises(HTTPException) as exc:
+            await reset_password(
+                request=ResetPasswordRequest(token="bad-token", new_password="NewP@ssword1"),
+                http_request=_mock_http_request(ip),
+                db=db_session,
+            )
+        assert exc.value.status_code == 429
+        assert "Retry-After" in exc.value.headers
+        assert int(exc.value.headers["Retry-After"]) > 0
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_is_per_ip(self, db_session):
+        """A different IP is not blocked by another IP's exhausted attempts."""
+        from app.auth_routers.password_router import reset_password
+
+        for _ in range(11):
+            with pytest.raises(HTTPException):
+                await reset_password(
+                    request=ResetPasswordRequest(token="bad-token", new_password="NewP@ssword1"),
+                    http_request=_mock_http_request("203.0.113.9"),
+                    db=db_session,
+                )
+
+        # A fresh IP still gets the normal (non-429) error.
+        with pytest.raises(HTTPException) as exc:
+            await reset_password(
+                request=ResetPasswordRequest(token="bad-token", new_password="NewP@ssword1"),
+                http_request=_mock_http_request("203.0.113.10"),
+                db=db_session,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_window_expiry_allows_retry(self, db_session):
+        """After the window elapses, attempts are allowed again."""
+        import time
+        from app.auth_routers import rate_limiters as rl_module
+        from app.auth_routers.password_router import reset_password
+
+        ip = "203.0.113.20"
+        rl_module._reset_pw_verify_attempts[f"reset_pw_verify:{ip}"] = [
+            time.time() - 1000 for _ in range(10)
+        ]
+        rl_module._warmed.add(("reset_pw_verify", f"reset_pw_verify:{ip}"))
+
+        # Window is 900s, so entries 1000s old are stale — should NOT be rate limited.
+        with pytest.raises(HTTPException) as exc:
+            await reset_password(
+                request=ResetPasswordRequest(token="bad-token", new_password="NewP@ssword1"),
+                http_request=_mock_http_request(ip),
+                db=db_session,
+            )
+        assert exc.value.status_code == 400  # invalid token, not 429
