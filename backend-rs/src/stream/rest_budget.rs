@@ -58,6 +58,26 @@ impl BudgetConfig {
     }
 }
 
+/// The stream's owner split of one per-minute REST capacity
+/// (lifecycle.start_market_stream): replay, parity and repair take their
+/// small fixed shares and canonical finalization gets the rest.
+pub fn stream_budget_config(capacity: i64) -> Result<BudgetConfig, String> {
+    if capacity < 4 {
+        return Err("stream REST capacity must be at least 4 requests per minute".into());
+    }
+    let replay = STREAM_REPLAY_REQUESTS_PER_MINUTE.min(capacity - 1);
+    let available = capacity - replay;
+    let parity = STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE.min(available - 1);
+    let repair = STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE.min(available - parity - 1);
+    let mut config = BudgetConfig::new(capacity);
+    config.min_interval_seconds = 60.0 / capacity as f64;
+    config.repair_requests_per_minute = Some(repair);
+    config.canonical_requests_per_minute = available - parity - repair;
+    config.parity_requests_per_minute = Some(parity);
+    config.replay_requests_per_minute = replay;
+    Ok(config)
+}
+
 #[derive(Debug)]
 pub struct StreamRestRequestBudget {
     pub max_requests_per_minute: i64,
@@ -298,6 +318,35 @@ impl SharedBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_budget_config_matches_lifecycle_split() {
+        // lifecycle.py with the default 48/minute: replay 3, parity 1, repair 1, canonical 43.
+        let c = stream_budget_config(48).unwrap();
+        assert_eq!(
+            (
+                c.replay_requests_per_minute,
+                c.parity_requests_per_minute,
+                c.repair_requests_per_minute
+            ),
+            (3, Some(1), Some(1))
+        );
+        assert_eq!(c.canonical_requests_per_minute, 43);
+        assert!((c.min_interval_seconds - 1.25).abs() < 1e-12);
+        StreamRestRequestBudget::new(&c).unwrap();
+        // The config floor (ge=4): parity and repair drop out, canonical keeps one.
+        let c = stream_budget_config(4).unwrap();
+        assert_eq!(
+            (
+                c.replay_requests_per_minute,
+                c.parity_requests_per_minute,
+                c.repair_requests_per_minute
+            ),
+            (3, Some(0), Some(0))
+        );
+        assert_eq!(c.canonical_requests_per_minute, 1);
+        assert!(stream_budget_config(3).is_err());
+    }
 
     #[test]
     fn an_owner_with_no_allocation_rechecks_every_second() {
