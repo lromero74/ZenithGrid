@@ -5,9 +5,10 @@ Each health tick the supervisor passes one row per required series:
 (product, timeframe, required lookback, contiguous candles held, health
 state). Progress counts held candles up to each lookback, so extra history
 never inflates it; a series is ready only when healthy (a gap blocks it even
-with full history). The completion estimate extrapolates the fill rate over a
-recent window, and restarts whenever held candles drop (new requirements or a
-gap) rather than reporting a negative rate.
+with full history). The completion estimate extrapolates the least-squares
+fill trend over a recent window: held candles routinely dip while repairs
+replace history, so dips must not reset it. Only a changed requirement set
+(candles needed) restarts the estimate.
 """
 
 from collections import deque
@@ -25,6 +26,7 @@ class WarmupProgressTracker:
             raise ValueError("warmup estimate window must cover at least a minute")
         self.window_seconds = window_seconds
         self._samples: deque[tuple[datetime, int]] = deque()
+        self._needed: int | None = None
         self._started_at: datetime | None = None
         self._completed_at: datetime | None = None
 
@@ -48,19 +50,17 @@ class WarmupProgressTracker:
         else:
             self._completed_at = None
 
-        if self._samples and have < self._samples[-1][1]:
-            self._samples.clear()  # held candles dropped: restart the estimate
+        if needed != self._needed:
+            self._samples.clear()  # new requirements: earlier samples measure another target
+            self._needed = needed
         self._samples.append((now, have))
         cutoff = now - timedelta(seconds=self.window_seconds)
         while len(self._samples) > 1 and self._samples[0][0] < cutoff:
             self._samples.popleft()
 
-        rate = None
-        span = (now - self._samples[0][0]).total_seconds()
-        if span >= MIN_ESTIMATE_SPAN_SECONDS:
-            rate = round((have - self._samples[0][1]) / span * 60, 3)
+        rate = self._trend_per_minute(now)
         eta = None
-        if not complete and rate:
+        if not complete and rate is not None and rate > 0:
             eta = round((needed - have) / rate * 60, 1)
         return {
             "series_total": total,
@@ -77,3 +77,14 @@ class WarmupProgressTracker:
             "eta_seconds": eta,
             "estimated_complete_at": (now + timedelta(seconds=eta)).isoformat() if eta is not None else None,
         }
+
+    def _trend_per_minute(self, now: datetime) -> float | None:
+        """Least-squares slope of held candles over the window, per minute."""
+        if (now - self._samples[0][0]).total_seconds() < MIN_ESTIMATE_SPAN_SECONDS:
+            return None
+        xs = [(at - self._samples[0][0]).total_seconds() for at, _ in self._samples]
+        ys = [held for _, held in self._samples]
+        mean_x, mean_y = sum(xs) / len(xs), sum(ys) / len(ys)
+        spread = sum((x - mean_x) ** 2 for x in xs)
+        slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / spread
+        return round(slope * 60, 3)

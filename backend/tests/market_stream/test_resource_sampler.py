@@ -114,6 +114,31 @@ def test_detect_stream_service_topology_supports_combined_split_and_fedora_local
     assert local == ("local", ("zenithgrid-local.service",))
 
 
+def test_detect_stream_service_topology_supports_fedora_split_user_units():
+    """docs/MODULAR_SERVICES.md stage A: per-service user units on fedora."""
+    local_split = detect_stream_service_topology(
+        run_command=_topology_runner(
+            set(), active_user_services={"zenithgrid-web.service", "zenithgrid-trader.service"},
+        ),
+    )
+
+    assert local_split == ("local-split", ("zenithgrid-web.service", "zenithgrid-trader.service"))
+
+
+@pytest.mark.parametrize(
+    "active_user_services",
+    [
+        {"zenithgrid-web.service"},  # half a split stack
+        {"zenithgrid-web.service", "zenithgrid-trader.service", "zenithgrid-local.service"},
+    ],
+)
+def test_detect_stream_service_topology_rejects_partial_or_mixed_fedora_units(active_user_services):
+    with pytest.raises(RuntimeError, match="topology"):
+        detect_stream_service_topology(
+            run_command=_topology_runner(set(), active_user_services=active_user_services),
+        )
+
+
 def test_detect_stream_service_topology_rejects_mixed_local_and_legacy_units():
     with pytest.raises(RuntimeError, match="ambiguous"):
         detect_stream_service_topology(
@@ -178,7 +203,10 @@ async def test_collect_resource_snapshot_aggregates_active_services_and_redis_ke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("in_container", [False, True])
-async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics(monkeypatch, in_container):
+@pytest.mark.parametrize("split_units", [False, True])
+async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics(
+    monkeypatch, in_container, split_units,
+):
     monkeypatch.setattr("app.market_stream.resource_sampler.Path", lambda _path: SimpleNamespace(
         exists=lambda: in_container,
     ))
@@ -204,16 +232,22 @@ async def test_collect_resource_snapshot_reads_fedora_local_user_service_metrics
             ("cat", f"/sys/fs/cgroup{cgroup}/memory.peak"): "800000000\n",
         }[args]
 
+    topology, services = (
+        ("local", ("zenithgrid-local.service",))
+        if not split_units
+        else ("local-split", ("zenithgrid-web.service", "zenithgrid-trader.service"))
+    )
     snapshot = await collect_resource_snapshot(
         FakeRedis(),
-        topology="local",
-        services=("zenithgrid-local.service",),
+        topology=topology,
+        services=services,
         sampled_at=1_234.5,
         run_command=run,
     )
 
-    assert snapshot["topology"] == "local"
-    assert snapshot["services"]["zenithgrid-local.service"]["memory_peak_bytes"] == 300
+    assert snapshot["topology"] == topology
+    for service in services:  # read with `systemctl --user show` (asserted in run)
+        assert snapshot["services"][service]["memory_peak_bytes"] == 300
     container = snapshot["services"][f"container:zenith-box:{container_id}:2026-09-08T16:00:00Z"]
     assert container["cpu_usage_ns"] == 2_000_000_000
     assert container["memory_current_bytes"] == 600_000_000
@@ -332,6 +366,7 @@ def test_log_event_count_reads_fedora_local_user_journal():
         ("zenithgrid-local.service",),
         started_at=1_000,
         patterns=("trading leader lease lost",),
+        user=True,
         run_command=run,
     )
 
@@ -342,6 +377,37 @@ def test_log_event_count_reads_fedora_local_user_journal():
             "-u", "zenithgrid-local.service",
         )
     ]
+
+
+def test_log_event_count_scope_follows_topology_not_unit_name():
+    """zenithgrid-web/trader are system units on Lightsail but user units on fedora."""
+    calls = []
+
+    def run(args: tuple[str, ...], *, check: bool = True) -> str:
+        calls.append(args)
+        return ""
+
+    _count_log_events(SPLIT, started_at=1, patterns=("x",), user=True, run_command=run)
+    _count_log_events(SPLIT, started_at=1, patterns=("x",), user=False, run_command=run)
+
+    assert calls[0][:2] == ("journalctl", "--user")
+    assert "--user" not in calls[1]
+
+
+SPLIT = ("zenithgrid-web.service", "zenithgrid-trader.service")
+
+
+def test_api_probe_checks_both_fedora_split_process_roles():
+    requested_urls = []
+    times = iter((10.0, 10.25))
+
+    def opener(url: str, timeout: int):
+        requested_urls.append(url)
+        role = "web" if url.endswith(":8100/api/health") else "trader"
+        return FakeResponse({"status": "ok", "process_role": role})
+
+    assert _probe_api_health("local-split", opener=opener, monotonic=lambda: next(times)) == (True, 0.25)
+    assert requested_urls == ["http://127.0.0.1:8100/api/health", "http://127.0.0.1:8101/api/health"]
 
 
 @pytest.mark.asyncio

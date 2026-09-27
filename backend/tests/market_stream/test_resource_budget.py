@@ -55,11 +55,12 @@ def test_resource_window_passes_with_stable_headroom_and_healthy_probes():
     assert all(result["checks"].values())
 
 
-def test_resource_window_accepts_fedora_local_topology():
+@pytest.mark.parametrize("topology", ["local", "local-split"])
+def test_resource_window_accepts_fedora_local_topology(topology):
     before = _snapshot(sampled_at=1_000, cpu_ns=10 * 10**9, stream_bytes=1_000)
     after = _snapshot(sampled_at=1_900, cpu_ns=910 * 10**9, stream_bytes=901_000)
-    before["topology"] = "local"
-    after["topology"] = "local"
+    before["topology"] = topology
+    after["topology"] = topology
     before["services"] = {"zenithgrid-local.service": before["services"]["zenithgrid.service"]}
     after["services"] = {"zenithgrid-local.service": after["services"]["zenithgrid.service"]}
     after.update({
@@ -70,7 +71,7 @@ def test_resource_window_accepts_fedora_local_topology():
 
     result = assess_resource_window(before, after)
 
-    assert result["topology"] == "local"
+    assert result["topology"] == topology
     assert result["ready_for_resource_review"] is True
 
 
