@@ -16,6 +16,7 @@ from app.market_stream.requirements_publication import publish_stream_requiremen
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.candle_store import CandleStore
+from app.market_stream.models import ProductStreamState
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_LOOKBACK,
@@ -40,7 +41,7 @@ from app.market_stream.product_universe import ProductUniverseCoordinatorMixin
 from app.market_stream.repair_coordination import (
     LiveRepairTelemetry, StreamCandleRepairMixin, log_repair_result, publish_parity_forever,
 )
-from app.market_stream.repair_coordination import rebalance_rest_budget, update_repair_backoff
+from app.market_stream.repair_coordination import rebalance_rest_budget, stuck_live_gaps, update_repair_backoff
 from app.market_stream.recovery_exercise import (
     RecoveryExerciseCommand,
     recovery_exercise_authority_matches,
@@ -56,13 +57,17 @@ from app.market_stream.subscriptions import DEFAULT_MAX_SHADOW_ROUTES, StreamSub
 from app.market_stream.supervisor_runtime import StreamSupervisorRuntimeMixin
 from app.market_stream.supervisor_subscriptions import StreamSubscriptionListenerMixin
 from app.market_stream.supervisor_trade_gaps import StreamTradeGapMixin
-from app.market_stream.warmup import WarmupProgressTracker
+from app.market_stream.warmup import WarmupProgressTracker, confirmable_contiguous_count
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
 
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
 CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
+# Quiet minutes are confirmed by REST after the publication grace plus a
+# finalizer pass; until then a hole is pending, not missing (warmup display).
+WARMUP_CONFIRMATION_WINDOW_SECONDS = CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS + 120
 CANONICAL_RAW_CLOSE_SETTLE_SECONDS = 3.5
 # Concurrent background trade replays. The replay does bounded REST fetches
 # that must never run inline in the websocket receive loop: one slow budget
@@ -142,6 +147,7 @@ class CoinbaseStreamSupervisor(
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
+        self._live_gap_unhealed: dict[tuple[str, str], int] = {}
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         rest_profile = resolve_stream_rest_profile(getattr(self.config, "rest_profile", "conservative"))
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
@@ -149,6 +155,7 @@ class CoinbaseStreamSupervisor(
             self.candle_pipeline,
             self._repair_not_before,
             at=at,
+            stuck_live_gap_keys=stuck_live_gaps(self._live_gap_unhealed),
             restart_recovery_pending=(
                 self.acceptance_tracker.restart_recovery_pending
                 if self.acceptance_tracker is not None
@@ -494,15 +501,31 @@ class CoinbaseStreamSupervisor(
             })
         store = getattr(self.candle_pipeline, "store", None)
         if isinstance(store, CandleStore):
+            now = datetime.now(timezone.utc)
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
-                    (product_id, timeframe, lookback,
-                     store.contiguous_count(product_id, timeframe, lookback),
-                     store.get_health(product_id, timeframe).value)
+                    self._warmup_row(store, product_id, timeframe, lookback, now)
                     for (product_id, timeframe), lookback in self._requirements.items()
                 ),
-                now=datetime.now(timezone.utc),
+                now=now,
             ))
+
+    @staticmethod
+    def _warmup_row(store: CandleStore, product_id: str, timeframe: str, lookback: int, now: datetime):
+        """One warmup row; a quiet minute still awaiting REST confirmation is
+        not counted as missing history (display only: evaluation gates are
+        unchanged)."""
+        held = store.contiguous_count(product_id, timeframe, lookback)
+        state = store.get_health(product_id, timeframe).value
+        if held < lookback and state == ProductStreamState.WARMING.value:
+            held = min(lookback, confirmable_contiguous_count(
+                [candle.start for candle in store.get_history(product_id, timeframe)],
+                TIMEFRAME_MAP[timeframe], now_ts=now.timestamp(),
+                window_seconds=WARMUP_CONFIRMATION_WINDOW_SECONDS,
+            ))
+            if held >= lookback:
+                state = ProductStreamState.HEALTHY.value
+        return product_id, timeframe, lookback, held, state
 
     @staticmethod
     def _observe_task(task: asyncio.Task) -> None:

@@ -1,5 +1,29 @@
 # Changelog
 
+## [v3.57.3] - 2026-09-27
+
+### Fixed
+
+- Strategy evaluation no longer stalls on quieter markets while price
+  history warms up. Warmup was using almost all of the market-data request
+  budget, leaving too little to confirm minutes in which nothing traded;
+  those unconfirmed minutes blocked evaluation for most markets. One
+  confirmation request per market per minute is now always kept, and
+  warmup uses what is left.
+- The admin warmup indicator no longer counts a quiet minute that Coinbase
+  has not yet confirmed as missing history.
+
+## [v3.57.2] - 2026-09-27
+
+### Fixed
+
+- Price-history warmup no longer stalls behind a gap that repairs cannot
+  close. A few quiet markets had a candle that Coinbase's one-minute data
+  could never confirm; retrying it every few seconds kept the repair budget
+  reserved for it, so warmup for everything else crawled for hours. Such a
+  gap now backs off after three unsuccessful repairs, and warmup gets the
+  capacity back.
+
 ## [v3.57.1] - 2026-09-26
 
 ### Fixed
