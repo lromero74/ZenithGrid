@@ -10,7 +10,9 @@ use crate::AppState;
 pub mod auth;
 pub mod bots;
 pub mod chat;
+pub mod donations;
 pub mod friends;
+pub mod game_history;
 pub mod positions;
 pub mod system;
 
@@ -22,6 +24,8 @@ pub fn router() -> Router<AppState> {
         .merge(friends::router())
         .merge(bots::router())
         .merge(positions::router())
+        .merge(donations::router())
+        .merge(game_history::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
