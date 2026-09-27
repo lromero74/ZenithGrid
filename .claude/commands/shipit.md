@@ -3,7 +3,11 @@ Execute the full "Ship It" release process as defined in CLAUDE.md.
 Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md exactly:
 
 1. Determine version bump (patch for fixes, minor for features) from the current tag
-2. Pre-flight: review diffs, lint all changed files, ensure branch is clean
+2. Pre-flight: review diffs, lint all changed files, ensure branch is clean, and run the
+   critical-path tests for the change: `python3 scripts/select_tests.py --run` (the
+   selection is made by code from the modified files; exit 2 means an untested or
+   unmapped change: add the test or the rule, do not skip). Run the full suite
+   (`--full --run`) only when asked for extra assurance. See docs/CRITICAL_PATH_TESTING.md.
 3. **Confirm the production topology**: production is `fedora.local`, where the
    `zenith-box` Distrobox runs either the per-service user units grouped by
    `zenithgrid.target` (v3.57.0+, after `zgctl adopt`; check with
@@ -52,6 +56,9 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
    - **Frontend in DEV mode** (Vite HMR): Do NOT run `npm run build`. HMR picks up changes automatically. Only restart frontend service if Vite config or dependencies changed (`./bot.sh restart --dev --front-end`).
    - **Frontend-only in PROD mode**: `./bot.sh build` — rebuilds dist/ without restarting the backend.
    - **Backend changes in PROD mode**: `./bot.sh restart --prod`
-9. Post-ship verification: run `python3 scripts/check_version_consistency.py`, confirm tag, no stale branches, services healthy
+9. Post-ship verification: run `python3 scripts/check_version_consistency.py`, confirm tag, no stale branches, services healthy.
+   **Success is judged on prod behaviour, not green checks:** trading is happening (fresh
+   trades, evaluations not blocked in the trader log), the stream warmup actually completes
+   (`zenith:market-stream:health` `warmup`), and the change itself is verified working.
 
 Do NOT skip any steps. The end state must be: the tag is on `release/v3.x`, `main` contains it via the forward merge, all docs updated, all versions match, dev branch is gone, production is running the new code.

@@ -1,0 +1,57 @@
+# Critical-path test rules for scripts/select_tests.py (see docs/CRITICAL_PATH_TESTING.md).
+#
+# Python under backend/app and backend/tests is NOT listed here: its tests are
+# derived live from the import graph (imports + mock.patch("app....") strings),
+# so that part of the dependency graph cannot go stale.
+#
+# Every other changed path is matched against these rules in order; the first
+# match wins. `suites` maps a suite to what it runs:
+#   "all"               the whole suite
+#   ["path", ...]       these test paths (relative to the suite's directory)
+#   "related"           frontend only: `vitest related` on the changed files
+#   "referencing"       backend tests that mention the changed file's name
+# `suites = {}` means the path needs no tests (documentation and the like).
+# A path matching no rule is reported as unmapped: add a rule for it.
+
+[[rule]]
+globs = ["backend/tests/conftest.py", "backend/conftest.py", "backend/pytest.ini",
+         "backend/requirements*.txt", "backend/setup.py", "backend/pyproject.toml"]
+suites = { backend = "all" }
+
+[[rule]]
+globs = ["backend/migrations/**", "backend/update.py"]
+suites = { backend = "referencing" }
+
+[[rule]]
+globs = ["frontend/src/**"]
+suites = { frontend = "related" }
+
+[[rule]]
+globs = ["frontend/package.json", "frontend/package-lock.json", "frontend/vite*.ts",
+         "frontend/vitest*.ts", "frontend/tsconfig*.json", "frontend/index.html"]
+suites = { frontend = "all" }
+
+[[rule]]
+globs = ["backend-rs/**"]
+suites = { rust = "all" }
+
+[[rule]]
+globs = ["parity/**"]
+suites = { parity = "all" }
+
+[[rule]]
+globs = ["deployment/**"]
+suites = { backend = ["tests/deployment"] }
+
+[[rule]]
+globs = ["scripts/select_tests.py", "scripts/test_paths.toml"]
+suites = { backend = ["tests/test_select_tests.py"] }
+
+[[rule]]
+globs = ["scripts/**", "bot.sh", "setup.py"]
+suites = { backend = "referencing" }
+
+[[rule]]
+globs = ["docs/**", "*.md", ".claude/**", ".github/**", "frontend/public/**", "frontend/releases/**",
+         ".gitignore", "LICENSE*"]
+suites = {}

@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Select (and optionally run) the critical-path tests for a change.
+
+The selection is a code decision, not a judgment call: the modified files come
+from git, backend Python is mapped to tests through the live import graph
+(static imports plus mock.patch("app....") strings, including parent
+packages), and every other path through scripts/test_paths.toml. See
+docs/CRITICAL_PATH_TESTING.md.
+
+    python3 scripts/select_tests.py                  # vs origin/release/v3.x, plus uncommitted work
+    python3 scripts/select_tests.py --base v3.57.2   # what changed since a release
+    python3 scripts/select_tests.py --files a.py b.ts
+    python3 scripts/select_tests.py --run            # run the selection
+    python3 scripts/select_tests.py --full --run     # everything, for assurance
+
+Exit status: 0 selected (and passed, with --run); 1 a selected suite failed;
+2 a changed backend module has no test reaching it (write one, or pass
+--allow-uncovered) or a path matches no rule (extend test_paths.toml).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import re
+import subprocess
+import sys
+import tomllib
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RULES_PATH = Path(__file__).resolve().parent / "test_paths.toml"
+ALL = "all"
+SUITE_DIRS = {"backend": "backend", "frontend": "frontend", "rust": "backend-rs", "parity": "parity"}
+_APP_STRING = re.compile(r"^app(?:\.\w+)+$")
+
+
+@dataclass
+class Plan:
+    suites: dict[str, list[str] | str] = field(default_factory=dict)
+    uncovered: list[str] = field(default_factory=list)
+    unmapped: list[str] = field(default_factory=list)
+
+    def add(self, suite: str, tests: list[str] | str) -> None:
+        current = self.suites.get(suite)
+        if current == ALL or tests == ALL:
+            self.suites[suite] = ALL
+            return
+        self.suites[suite] = sorted(set(current or ()) | set(tests))
+
+
+class ImportGraph:
+    """Module -> modules it depends on, for backend/app and backend/tests."""
+
+    def __init__(self, backend: Path):
+        self.backend = backend
+        self.paths: dict[str, Path] = {}
+        for base in ("app", "tests"):
+            for path in (backend / base).rglob("*.py"):
+                self.paths[self.module_for(path)] = path
+        self.reverse: dict[str, set[str]] = defaultdict(set)
+        for module, path in self.paths.items():
+            for dependency in self._dependencies(module, path):
+                self.reverse[dependency].add(module)
+
+    def module_for(self, path: Path) -> str:
+        parts = list(path.relative_to(self.backend).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        return ".".join(parts)
+
+    def _known(self, name: str) -> str | None:
+        """The longest existing module prefix of a dotted name."""
+        parts = name.split(".")
+        while parts:
+            candidate = ".".join(parts)
+            if candidate in self.paths:
+                return candidate
+            parts.pop()
+        return None
+
+    def _dependencies(self, module: str, path: Path) -> set[str]:
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            return set()
+        package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    anchor = package.split(".")[: len(package.split(".")) - node.level + 1]
+                    base = ".".join(anchor + ([base] if base else []))
+                names.add(base)
+                names.update(f"{base}.{alias.name}" for alias in node.names)
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _APP_STRING.match(node.value):
+                names.add(node.value)  # mock.patch("app.x.y.attr") targets
+        found = {known for name in names if (known := self._known(name))}
+        # Importing a.b.c executes a and a.b too.
+        for known in tuple(found):
+            parts = known.split(".")
+            found.update(".".join(parts[:i]) for i in range(1, len(parts)) if ".".join(parts[:i]) in self.paths)
+        found.discard(module)
+        return found
+
+    def dependents(self, module: str) -> set[str]:
+        seen, stack = set(), [module]
+        while stack:
+            for dependent in self.reverse.get(stack.pop(), ()):
+                if dependent not in seen:
+                    seen.add(dependent)
+                    stack.append(dependent)
+        return seen
+
+    def test_files(self, modules: set[str]) -> list[str]:
+        return sorted(
+            str(self.paths[m].relative_to(self.backend))
+            for m in modules
+            if m in self.paths and m.startswith("tests") and self.paths[m].name.startswith("test_")
+        )
+
+
+def _load_rules(path: Path = RULES_PATH) -> list[dict]:
+    with path.open("rb") as handle:
+        return tomllib.load(handle)["rule"]
+
+
+def _referencing_tests(root: Path, changed: str) -> list[str]:
+    backend = root / "backend"
+    needle = Path(changed).name
+    stem = Path(changed).stem
+    hits = []
+    for path in (backend / "tests").rglob("test_*.py"):
+        text = path.read_text(errors="ignore")
+        if needle in text or (stem and re.search(rf"\b{re.escape(stem)}\b", text)):
+            hits.append(str(path.relative_to(backend)))
+    return sorted(hits)
+
+
+def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | None = None) -> Plan:
+    plan = Plan()
+    rules = rules if rules is not None else _load_rules()
+    graph: ImportGraph | None = None
+    for path in sorted(set(changed)):
+        is_backend_python = path.endswith(".py") and path.startswith(("backend/app/", "backend/tests/"))
+        if is_backend_python and path != "backend/tests/conftest.py":
+            graph = graph or ImportGraph(root / "backend")
+            file = root / path
+            if not file.exists():
+                plan.add("backend", ALL)  # a deleted module: anything may have used it
+                continue
+            module = graph.module_for(file)
+            tests = graph.test_files(graph.dependents(module) | {module})
+            if tests:
+                plan.add("backend", tests)
+            elif path.startswith("backend/app/"):
+                plan.uncovered.append(path)
+            continue
+        rule = next((r for r in rules if any(fnmatch.fnmatchcase(path, g) for g in r["globs"])), None)
+        if rule is None:
+            plan.unmapped.append(path)
+            continue
+        for suite, target in rule["suites"].items():
+            if target == "related":
+                plan.add(suite, [path.removeprefix(f"{SUITE_DIRS[suite]}/")])
+            elif target == "referencing":
+                tests = _referencing_tests(root, path)
+                if tests:
+                    plan.add(suite, tests)
+                else:
+                    plan.uncovered.append(path)
+            else:
+                plan.add(suite, target)
+    return plan
+
+
+def full_plan() -> Plan:
+    return Plan(suites={suite: ALL for suite in SUITE_DIRS})
+
+
+def commands(plan: Plan) -> list[tuple[str, list[str]]]:
+    """(suite, argv) pairs; each argv runs from REPO_ROOT / SUITE_DIRS[suite]."""
+    out = []
+    for suite in SUITE_DIRS:
+        target = plan.suites.get(suite)
+        if target is None:
+            continue
+        if suite == "backend":
+            out.append((suite, ["./venv/bin/python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                *([] if target == ALL else target)]))
+        elif suite == "frontend":
+            out.append((suite, ["npx", "vitest", "run"] if target == ALL
+                        else ["npx", "vitest", "related", "--run", *target]))
+        elif suite == "rust":
+            out.append((suite, ["cargo", "test", "--quiet"]))
+        elif suite == "parity":
+            out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q"]))
+    return out
+
+
+def changed_files(base: str, root: Path = REPO_ROOT) -> list[str]:
+    def git(*args: str) -> list[str]:
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True)
+        return [line for line in result.stdout.splitlines() if line]
+
+    # Untracked symlinks are worktree plumbing (a linked venv or node_modules),
+    # never part of a change.
+    untracked = [p for p in git("ls-files", "--others", "--exclude-standard") if not (root / p).is_symlink()]
+    return sorted(set(
+        git("diff", "--name-only", f"{base}...HEAD")
+        + git("diff", "--name-only", "HEAD")
+        + untracked
+    ))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", default="origin/release/v3.x", help="git ref the change is measured from")
+    parser.add_argument("--files", nargs="+", help="changed files (instead of asking git)")
+    parser.add_argument("--full", action="store_true", help="every suite, for assurance")
+    parser.add_argument("--run", action="store_true", help="run the selected suites")
+    parser.add_argument("--allow-uncovered", action="store_true", help="do not fail on untested changes")
+    args = parser.parse_args(argv)
+
+    if args.full:
+        plan = full_plan()
+    else:
+        files = args.files if args.files else changed_files(args.base)
+        print(f"{len(files)} changed file(s)")
+        plan = plan_for(files)
+    for suite, target in plan.suites.items():
+        if target == ALL:
+            shown = "ALL"
+        else:
+            shown = f"{len(target)}: " + " ".join(target[:12]) + (" ..." if len(target) > 12 else "")
+        print(f"  {suite}: {shown}")
+    if not plan.suites:
+        print("  no tests needed")
+    for path in plan.uncovered:
+        print(f"UNCOVERED (no test reaches it): {path}")
+    for path in plan.unmapped:
+        print(f"UNMAPPED (add a rule to scripts/test_paths.toml): {path}")
+    if plan.unmapped or (plan.uncovered and not args.allow_uncovered):
+        return 2
+    if not args.run:
+        return 0
+    failed = False
+    for suite, argv_ in commands(plan):
+        print(f"== {suite}: {' '.join(argv_[:8])}{' ...' if len(argv_) > 8 else ''}", flush=True)
+        failed |= subprocess.run(argv_, cwd=REPO_ROOT / SUITE_DIRS[suite]).returncode != 0
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
