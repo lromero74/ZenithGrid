@@ -2359,7 +2359,9 @@
       "publish_parity_forever",
       "rebalance_rest_budget",
       "select_due_repairs",
-      "update_repair_backoff"
+      "stuck_live_gaps",
+      "update_repair_backoff",
+      "update_unhealed_live_gaps"
     ]
   },
   "backend/app/market_stream/requirements.py": {
