@@ -14,6 +14,11 @@ pub fn isoformat(dt: &NaiveDateTime) -> String {
     }
 }
 
+/// `datetime.isoformat()` for an aware UTC datetime (`...+00:00`).
+pub fn isoformat_utc(dt: &chrono::DateTime<Utc>) -> String {
+    format!("{}+00:00", isoformat(&dt.naive_utc()))
+}
+
 /// `app.utils.timeutil.utcnow()`: naive UTC, microsecond precision.
 pub fn utcnow() -> NaiveDateTime {
     let now = Utc::now().naive_utc();
@@ -33,6 +38,19 @@ pub fn opt_iso(dt: &Option<NaiveDateTime>) -> serde_json::Value {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn aware_isoformat_matches_python() {
+        let d = NaiveDate::from_ymd_opt(2026, 9, 27).unwrap();
+        assert_eq!(
+            isoformat_utc(&d.and_hms_opt(12, 0, 30).unwrap().and_utc()),
+            "2026-09-27T12:00:30+00:00"
+        );
+        assert_eq!(
+            isoformat_utc(&d.and_hms_micro_opt(12, 0, 30, 7).unwrap().and_utc()),
+            "2026-09-27T12:00:30.000007+00:00"
+        );
+    }
 
     #[test]
     fn isoformat_matches_python() {
