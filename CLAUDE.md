@@ -82,6 +82,16 @@ Every new feature, endpoint, or bug fix MUST include:
 - At least 1 **failure case** test (invalid input, error handling)
 
 ### Running Tests
+
+**Before a deploy, run the critical path, chosen by code** (Louis, 2026-09-27):
+`python3 scripts/select_tests.py --run` maps the modified files (git) to the
+tests that reach them through the live import graph plus
+`scripts/test_paths.toml`, and fails on untested or unmapped changes. The full
+suite (`--full --run`) is for on-demand assurance. See
+[docs/CRITICAL_PATH_TESTING.md](docs/CRITICAL_PATH_TESTING.md). A deploy
+succeeds only when prod is trading, stream warmup completes, and the change is
+verified working; green tests alone are not success.
+
 ```bash
 # All tests
 cd /home/louis/ZenithGrid/backend && ./venv/bin/python3 -m pytest tests/ -v
@@ -285,7 +295,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 
 Use `/shipit` or follow the equivalent steps below for the full process. No separate merge or deployment confirmation is required for work within the user's requested scope unless the user explicitly asks to hold the release. Key ordering:
 
-1. Lint + review diffs
+1. Lint + review diffs, then `python3 scripts/select_tests.py --run` (critical-path tests for the change)
 2. **Documentation BEFORE tag** — all of these must be in the same commit as the version bump:
    - Run `architecture-sync` agent to update `docs/architecture/backend.json` and `frontend.json`
    - Update `README.md` if user-facing features or setup steps changed
