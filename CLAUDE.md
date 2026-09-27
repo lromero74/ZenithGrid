@@ -364,6 +364,15 @@ this is what it means in this repo.)
   log), stream warmup actually completes (`zenith:market-stream:health`
   `warmup`), and the change itself is seen working. Both `/api/health` roles
   reporting the tag is necessary but not sufficient.
+- **Track warmup after every restart that needs it** (any deploy where zgctl
+  prints "Quote warmup restarts", full-stack restarts, rollbacks, host moves):
+  start warmup tracking immediately and keep it running until warmup completes,
+  reporting plateaus or regressions (progress dropping, gaps rising, 429s, stuck
+  live gaps, evaluations blocked) as they happen. A deploy is not successful
+  until warmup has completed and trading is happening.
+- **The orchestrator does not code:** it plans, briefs cheaper agents, reviews,
+  verifies, integrates and documents; it codes itself only for deep
+  investigation or when the agents aren't getting it.
 - **User priorities override queued work:** if prod stops trading, that is the
   top priority until it is fixed and confirmed.
 
