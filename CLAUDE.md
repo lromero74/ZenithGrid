@@ -335,6 +335,38 @@ When building features, always ask:
 
 See `COMMERCIALIZATION.md` for the full roadmap.
 
+## How work gets done here: delegation, testing, deploys, cleanup
+
+(Louis, 2026-09-27. The generic version lives in Louis's global CLAUDE.md;
+this is what it means in this repo.)
+
+- **Orchestrate, delegate specified work.** The orchestrating agent decides
+  what to build; once a task has clear expectations it goes to the cheapest
+  competent model (Sonnet for ports, golden tests and integration; Haiku for
+  mechanical edits, searches and read-only prod monitoring), which reports
+  back. The orchestrator re-runs the gates itself and accepts or rejects.
+- **Agent ground rules:** at most 4 subagents at once, none of which spawns
+  its own; one owner per file; concurrent code-editing agents each get their
+  own worktree (`.claude/worktrees/`); agents never commit, push, switch
+  branches, touch fedora, or deploy. In an agent worktree, symlink the real
+  venv by absolute path and never `git add -A` (the symlink would be
+  committed). Each agent running the parity suite gets its own Postgres
+  cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
+- **Clean up after integrating:** remove the agent's worktree, delete its
+  branch locally and on origin, stop its parity cluster. Only `main`,
+  `release/v3.x`, active feature branches and `archive/python-backend-v3.54.1`
+  should exist on origin.
+- **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
+  --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
+  is for on-demand assurance.
+- **Deploy success is observed on fedora:** trading is happening (fresh rows in
+  `trading.trades`, no flood of "evaluation snapshot blocked" in the trader
+  log), stream warmup actually completes (`zenith:market-stream:health`
+  `warmup`), and the change itself is seen working. Both `/api/health` roles
+  reporting the tag is necessary but not sufficient.
+- **User priorities override queued work:** if prod stops trading, that is the
+  top priority until it is fixed and confirmed.
+
 ## Workflow: When to Use What
 
 **Proactive (Claude uses automatically — no user action needed):**
