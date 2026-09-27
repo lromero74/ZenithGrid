@@ -47,6 +47,8 @@ class FakeHost:
             return "" if self.healthy else self._fail(check)
         if "valkey-cli" in joined and "ping" in joined:
             return "PONG\n" if self.healthy else "\n"
+        if "pip" in joined and "install" in joined:
+            return "" if self.healthy else self._fail(check)
         if "pgrep" in joined:
             port = joined.split("--port ")[-1].split("'")[0].strip()
             return "".join(f"{pid}\n" for pid in self.uvicorn_pids.get(port, [4242]))
@@ -196,3 +198,47 @@ class TestAdopt:
         stop = next(i for i, c in enumerate(order) if "disable --now zenithgrid.target" in c)
         start = next(i for i, c in enumerate(order) if "enable --now zenithgrid-local.service" in c)
         assert stop < start
+
+
+class TestPipInstall:
+    def test_requirements_changed_runs_pip_install_after_checkout_before_restarts(self, graph):
+        """When backend/requirements.txt changes, plan shows install and execute runs it."""
+        host = FakeHost(changed=["backend/requirements.txt", "backend/app/main.py"])
+        report = zgctl.deploy(graph, "v3.57.0", host, yes=True)
+        checkout_idx = next(i for i, c in enumerate(host.calls) if c[:3] == ["git", "checkout", "-q"])
+        pip_idx = next(i for i, c in enumerate(host.calls) if "pip" in " ".join(c) and "install" in " ".join(c))
+        restart_idx = next(i for i, c in enumerate(host.calls) if c[:3] == ["systemctl", "--user", "restart"])
+        assert checkout_idx < pip_idx < restart_idx
+        assert any("install python" in line.lower() for line in report)
+        # RealHost runs argv without a shell: a "~" would never expand.
+        assert not any(arg.startswith("~") for call in host.calls for arg in call), host.calls[pip_idx]
+
+    def test_requirements_unchanged_skips_pip_install(self, graph):
+        """When backend/requirements.txt does NOT change, no pip install."""
+        host = FakeHost(changed=["backend/app/main.py"])
+        zgctl.deploy(graph, "v3.57.0", host, yes=True)
+        assert not host.commands("pip install")
+
+    def test_pip_install_failure_aborts_deploy_no_restarts(self, graph):
+        """If pip install fails, no services restart."""
+        host = FakeHost(changed=["backend/requirements.txt"])
+        # Make pip install fail
+        original_run = host.run
+
+        def run_with_pip_fail(args, *, check=True):
+            if "pip" in " ".join(args) and "install" in " ".join(args):
+                if check:
+                    raise zgctl.CommandFailed("pip install failed")
+                return None
+            return original_run(args, check=check)
+        host.run = run_with_pip_fail
+        with pytest.raises(zgctl.CommandFailed, match="pip install failed"):
+            zgctl.deploy(graph, "v3.57.0", host, yes=True)
+        assert systemctl_restarts(host) == []
+
+    def test_dry_run_shows_pip_install_step_but_doesnt_run_it(self, graph):
+        """Dry run prints the install step without executing."""
+        host = FakeHost(changed=["backend/requirements.txt"])
+        report = zgctl.deploy(graph, "v3.57.0", host, yes=False)
+        assert any("install python" in line.lower() for line in report)
+        assert not host.commands("pip install")
