@@ -8,7 +8,7 @@ import random
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,13 @@ from app.database import get_db
 from app.models import EmailVerificationToken, User
 
 from app.auth_routers.helpers import _build_user_response
-from app.auth_routers.rate_limiters import _check_resend_rate_limit, _record_resend_attempt
+from app.utils.client_ip import client_ip_from_request
+from app.auth_routers.rate_limiters import (
+    _check,
+    _check_resend_rate_limit,
+    _record,
+    _record_resend_attempt,
+)
 from app.auth_routers.schemas import UserResponse, VerifyEmailCodeRequest, VerifyEmailRequest
 
 logger = logging.getLogger(__name__)
@@ -29,6 +35,7 @@ router = APIRouter()
 @router.post("/verify-email", response_model=UserResponse)
 async def verify_email(
     request: VerifyEmailRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -36,6 +43,13 @@ async def verify_email(
 
     No auth required — user clicks link from email (may be in a different browser tab).
     """
+    # Rate limit token-guessing attempts by IP. Tokens are unguessable
+    # uuid4 hex (128 bits) so this is defense-in-depth, not the primary
+    # control — but an unlimited endpoint is still an unnecessary gap.
+    client_ip = client_ip_from_request(http_request)
+    await _check("verify_email_token", f"verify_email_token:{client_ip}", "Too many verification attempts.")
+    await _record("verify_email_token", f"verify_email_token:{client_ip}")
+
     result = await db.execute(
         select(EmailVerificationToken).where(
             EmailVerificationToken.token == request.token,

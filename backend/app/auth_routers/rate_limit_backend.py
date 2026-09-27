@@ -46,6 +46,8 @@ _LIMITS = {
     "disposable_email":  (2,    86400),  # 2 attempts per 24h — IP jail for throwaway emails
     "refresh":           (60,   3600),   # 60 per hour per user
     "change_pw":         (5,    900),    # 5 per 15 min per user
+    "reset_pw_verify":   (10,   900),    # 10 per 15 min per IP — /reset-password token attempts
+    "verify_email_token": (10,  900),    # 10 per 15 min per IP — /verify-email token attempts
 }
 
 # ---------------------------------------------------------------------------
