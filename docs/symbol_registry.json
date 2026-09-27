@@ -2632,6 +2632,7 @@
         "_scope_loaded_subscription_index",
         "_stop_execution_components",
         "_validate_execution_capacity",
+        "_warmup_row",
         "capture_initial_evidence_restart_backlog",
         "finalize_canonical_closes",
         "handle_published_candles",
@@ -2693,7 +2694,9 @@
         "observe"
       ]
     },
-    "functions": []
+    "functions": [
+      "confirmable_contiguous_count"
+    ]
   },
   "backend/app/middleware/datetime_timezone.py": {
     "classes": {
