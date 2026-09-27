@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.57.4] - 2026-09-27
+
+### Fixed
+
+- Stream evaluation no longer stalls for an account when a bot's settings
+  change while one of its candles is still queued. That single conflicting
+  entry used to reject the account's whole batch of work, and on the live
+  account evaluation (and so trading) stopped for about two and a half hours
+  until a restart. The conflicting entry is now skipped and counted on its
+  own; everything else proceeds.
+
 ## [v3.57.3] - 2026-09-27
 
 ### Fixed
