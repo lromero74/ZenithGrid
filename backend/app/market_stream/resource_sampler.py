@@ -17,6 +17,11 @@ from app.market_stream.health import HEALTH_REDIS_KEY
 COMBINED_SERVICE = "zenithgrid.service"
 SPLIT_SERVICES = ("zenithgrid-web.service", "zenithgrid-trader.service")
 LOCAL_COMBINED_SERVICE = "zenithgrid-local.service"
+# fedora runs user units (the combined stack, or per-service units); Lightsail
+# runs system units. zenithgrid-web/-trader exist in both scopes, so the scope
+# follows the topology, never the unit name.
+USER_SCOPED_TOPOLOGIES = frozenset({"local", "local-split"})
+RESOURCE_TOPOLOGIES = frozenset({"combined", "split", *USER_SCOPED_TOPOLOGIES})
 STREAM_REDIS_PATTERN = "zenith:market-stream:*"
 MIN_RESOURCE_SAMPLE_SECONDS = 15 * 60
 MAX_RESOURCE_SAMPLE_SECONDS = 60 * 60
@@ -39,18 +44,23 @@ def detect_stream_service_topology(
         service: runner(("systemctl", "is-active", service), check=False).strip() == "active"
         for service in services
     }
-    local_active = runner(
-        ("systemctl", "--user", "is-active", LOCAL_COMBINED_SERVICE),
-        check=False,
-    ).strip() == "active"
-    if active[COMBINED_SERVICE] and not any(active[service] for service in SPLIT_SERVICES) and not local_active:
+    user_active = {
+        service: runner(("systemctl", "--user", "is-active", service), check=False).strip() == "active"
+        for service in (LOCAL_COMBINED_SERVICE, *SPLIT_SERVICES)
+    }
+    local_active = user_active[LOCAL_COMBINED_SERVICE]
+    any_user = any(user_active.values())
+    if active[COMBINED_SERVICE] and not any(active[service] for service in SPLIT_SERVICES) and not any_user:
         return "combined", (COMBINED_SERVICE,)
-    if not active[COMBINED_SERVICE] and all(active[service] for service in SPLIT_SERVICES) and not local_active:
+    if not active[COMBINED_SERVICE] and all(active[service] for service in SPLIT_SERVICES) and not any_user:
         return "split", SPLIT_SERVICES
-    if not any(active.values()) and local_active:
+    if not any(active.values()) and local_active and not any(user_active[s] for s in SPLIT_SERVICES):
         return "local", (LOCAL_COMBINED_SERVICE,)
+    if not any(active.values()) and not local_active and all(user_active[s] for s in SPLIT_SERVICES):
+        return "local-split", SPLIT_SERVICES
     raise RuntimeError(
-        f"ZenithGrid service topology is inactive or ambiguous: {active | {LOCAL_COMBINED_SERVICE: local_active}}"
+        "ZenithGrid service topology is inactive or ambiguous: "
+        f"system {active}, user {user_active}"
     )
 
 
@@ -71,16 +81,19 @@ async def collect_resource_snapshot(
     run_command: CommandRunner | None = None,
 ) -> dict[str, Any]:
     """Collect one systemd, Redis, and stream-counter snapshot."""
-    if topology not in {"combined", "split", "local"} or not services:
+    if topology not in RESOURCE_TOPOLOGIES or not services:
         raise ValueError("resource snapshot topology and services are required")
     runner = run_command or _run_command
     service_metrics = {}
     properties = "CPUUsageNSec,MemoryCurrent,MemoryPeak,NRestarts"
     for service in services:
-        output = runner(_systemctl_command("show", service, f"--property={properties}"), check=True)
+        output = runner(
+            _systemctl_command("show", service, f"--property={properties}", user=topology in USER_SCOPED_TOPOLOGIES),
+            check=True,
+        )
         service_metrics[service] = _parse_systemctl_show(output, service)
 
-    if topology == "local":
+    if topology in USER_SCOPED_TOPOLOGIES:
         container_key, metrics = _collect_local_container_metrics(run_command=runner)
         service_metrics[container_key] = metrics
 
@@ -194,6 +207,7 @@ async def sample_resource_window(
         services,
         started_at=started_at,
         patterns=("trading leader lease lost", "trading leader renewal failing"),
+        user=topology in USER_SCOPED_TOPOLOGIES,
         run_command=runner,
     )
     oom_events = _count_log_events(
@@ -270,10 +284,9 @@ def _collect_local_container_metrics(*, run_command: CommandRunner) -> tuple[str
     return f"container:zenith-box:{identity}:{started_at}", metrics
 
 
-def _systemctl_command(action: str, service: str, *args: str) -> tuple[str, ...]:
-    """Build a systemctl command for the service's owning systemd scope."""
-    user_scope = ("--user",) if service == LOCAL_COMBINED_SERVICE else ()
-    return ("systemctl", *user_scope, action, service, *args)
+def _systemctl_command(action: str, service: str, *args: str, user: bool) -> tuple[str, ...]:
+    """Build a systemctl command in the topology's systemd scope."""
+    return ("systemctl", *(("--user",) if user else ()), action, service, *args)
 
 
 def _parse_systemctl_show(output: str, service: str) -> dict[str, int]:
@@ -360,10 +373,11 @@ def _count_log_events(
     started_at: float,
     patterns: tuple[str, ...],
     kernel: bool = False,
+    user: bool = False,
     run_command: CommandRunner,
 ) -> int:
     args = ["journalctl"]
-    if LOCAL_COMBINED_SERVICE in services:
+    if user:
         args.append("--user")
     args.extend(("--since", f"@{int(started_at)}", "--no-pager", "-o", "cat"))
     if kernel:

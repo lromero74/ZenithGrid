@@ -1,0 +1,96 @@
+# Service graph for targeted restarts on fedora.local
+# (docs/MODULAR_SERVICES.md, stage A; read by deployment/zgctl.py).
+#
+# after      start-order dependencies. Restarting a service restarts everything
+#            that (transitively) depends on it, after it.
+# owns       repo paths whose change requires restarting the service. A path
+#            owned by several services restarts all of them.
+# exclude    carve-outs from `owns` (e.g. test files next to the code).
+# ready      readiness gate zgctl waits on before the next step.
+# deploy     "restart" (systemd unit), "rust" (activate-rust-release.sh), or
+#            "frontend" (build activation, never a restart).
+#
+# A changed path that no service owns and `ignore` does not cover restarts the
+# `default` services, so a missing rule is never silent.
+
+default = ["web", "trader"]
+# The service whose restart costs quote warmup (the market stream lives in the
+# trader until the stream cutover; see stage B).
+warmup = "trader"
+migrations = ["backend/migrations/*"]
+ignore = [
+    "*.md",
+    "docs/*",
+    "backend/tests/*",
+    "backend-rs/tests/*",
+    "frontend/*.test.ts",
+    "frontend/*.test.tsx",
+    "frontend/src/test/*",
+    "parity/*",
+    "scratch/*",
+    "scripts/*",
+    ".github/*",
+    "deployment/*",
+]
+
+[service.postgres]
+unit = "zenithgrid-postgres.service"
+after = []
+owns = ["deployment/fedora/zenithgrid-postgres.service", "deployment/fedora/run-postgres.sh"]
+ready = "postgres"
+
+[service.valkey]
+unit = "zenithgrid-redis.service"
+after = []
+owns = ["deployment/fedora/zenithgrid-redis.service", "deployment/fedora/run-valkey.sh"]
+ready = "valkey"
+
+[service.web]
+unit = "zenithgrid-web.service"
+after = ["postgres", "valkey"]
+owns = ["backend/*", "deployment/fedora/zenithgrid-web.service", "deployment/fedora/run-web.sh"]
+exclude = ["backend/tests/*"]
+ready = "web"
+
+[service.trader]
+unit = "zenithgrid-trader.service"
+after = ["postgres", "valkey"]
+owns = ["backend/*", "deployment/fedora/zenithgrid-trader.service", "deployment/fedora/run-trader.sh"]
+# Router packages run only in web request handlers; the trader never executes
+# them (enforced by test_import_graph.test_only_app_assembly_imports_router_packages).
+exclude = [
+    "backend/tests/*",
+    "backend/app/routers/*",
+    "backend/app/bot_routers/*",
+    "backend/app/position_routers/*",
+    "backend/app/auth_routers/*",
+    "backend/app/accounts_routers/*",
+    "backend/app/news_routers/*",
+]
+ready = "trader"
+
+[service.frontend]
+deploy = "frontend"
+after = []
+owns = ["frontend/*"]
+exclude = ["frontend/*.test.ts", "frontend/*.test.tsx", "frontend/src/test/*"]
+
+[service.rust-web]
+unit = "zenithgrid-rs.service"
+deploy = "rust"
+after = ["postgres", "valkey"]
+owns = ["backend-rs/*", "deployment/rust/*"]
+ready = "rust-web"
+
+[service.rust-stream]
+unit = "zenithgrid-stream-rs.service"
+deploy = "rust"
+after = ["valkey"]
+owns = [
+    "backend-rs/src/stream/*",
+    "backend-rs/src/bin/zenith_stream.rs",
+    "backend-rs/Cargo.toml",
+    "backend-rs/Cargo.lock",
+    "deployment/rust/zenithgrid-stream-rs.service",
+]
+ready = "rust-stream"

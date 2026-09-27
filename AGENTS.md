@@ -150,6 +150,14 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   `ssh fedora.local`. (History: Lightsail 2026-06-13 → fedora.local
   2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local
   2026-09-24.)
+- **Per-service layout (v3.57.0+, after `deployment/zgctl.py adopt --yes`):**
+  `zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web` and
+  `zenithgrid-trader` user units grouped by `zenithgrid.target` replace
+  `zenithgrid-local` (check: `systemctl --user is-enabled zenithgrid.target`).
+  Then deploy with `python3 deployment/zgctl.py deploy vX.Y.Z [--yes]` on the
+  host instead of the restart below: it restarts only what the release changed
+  (`deployment/services.toml`), gates readiness and kills orphans. Rollback to
+  the combined unit: `zgctl.py adopt --rollback --yes`. See docs/DEPLOYMENT.md.
 - **Canonical deploy (fedora):** on the host, `cd ~/ZenithGrid && git fetch
   --tags origin && git checkout vX.Y.Z` (a v3 tag from `release/v3.x`; the host has
   GitHub credentials), then verify `git describe --tags --exact-match`. Build
