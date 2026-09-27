@@ -4,6 +4,10 @@
 //! rolls up candles with the golden-pinned pipeline, and checkpoints them to
 //! its own Valkey namespace for comparison with Python's histories.
 //!
+//! Closed one-minute candles are finalized against Coinbase's public REST
+//! candles after the publication grace (the CanonicalCloseFinalizer), as
+//! Python does, so the shadow histories are comparable with Python's.
+//!
 //! Safety: the shadow namespace is the default; writing Python's namespace
 //! requires an explicit opt-in that nothing sets during the shadow stage.
 //! The service reads only public market data and never trades.
@@ -19,7 +23,12 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
+use super::backfill::{BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, Window};
 use super::checkpoint::{CandleCheckpointStore, Namespace};
+use super::close_finalizer::{
+    CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
+    FinalizerTelemetry,
+};
 use super::connection::{
     ProductSubscriptionPlan, build_product_subscription_plan, build_subscription_messages,
     channels_for_source, shard_logical_products,
@@ -27,6 +36,7 @@ use super::connection::{
 use super::models::ClosedCandle;
 use super::pipeline::{Requirements, StreamCandlePipeline};
 use super::protocol::{Parsed, parse_message};
+use super::rest_budget::{SharedBudget, StreamRestRequestBudget, stream_budget_config};
 use super::source_guard::{GuardAction, SourceGuard};
 use super::timeframes::seconds;
 
@@ -84,6 +94,10 @@ pub struct StreamConfig {
     pub health_interval: Duration,
     pub checkpoint_interval: Duration,
     pub checkpoint_ttl_seconds: i64,
+    /// Public REST capacity shared by the stream's owners (0 disables
+    /// canonical finalization: rollback switch).
+    pub rest_requests_per_minute: i64,
+    pub finalize_interval: Duration,
 }
 
 impl StreamConfig {
@@ -146,6 +160,16 @@ impl StreamConfig {
                 1.0,
             )?),
             checkpoint_ttl_seconds: 86_400,
+            rest_requests_per_minute: {
+                let rpm = num("ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE", 48.0)?;
+                if rpm != 0.0 && !(4.0..=360.0).contains(&rpm) {
+                    anyhow::bail!(
+                        "ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE must be 0 or 4..=360"
+                    );
+                }
+                rpm as i64
+            },
+            finalize_interval: Duration::from_secs_f64(num("ZENITH_STREAM_FINALIZE_SECONDS", 1.0)?),
         })
     }
 }
@@ -199,6 +223,48 @@ pub async fn fetch_products(client: &reqwest::Client, api_url: &str) -> anyhow::
     Ok(body["products"].as_array().cloned().unwrap_or_default())
 }
 
+/// One Coinbase public candles page (public_market_data.get_candles_strict).
+pub async fn fetch_public_candles(
+    client: &reqwest::Client,
+    api_url: &str,
+    window: Window,
+) -> Result<Vec<Value>, FetchError> {
+    let (product, start, end, granularity) = window;
+    if !super::models::is_valid_product_id(&product) || seconds(&granularity).is_none() {
+        return Err(FetchError::Failed(format!(
+            "invalid candles window {product}/{granularity}"
+        )));
+    }
+    // Validated product ids ([A-Z0-9-]) and timeframe names need no escaping.
+    let url = format!(
+        "{}/api/v3/brokerage/market/products/{product}/candles?start={start}&end={end}&granularity={granularity}",
+        api_url.trim_end_matches('/')
+    );
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| FetchError::Failed(e.to_string()))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(FetchError::RateLimited);
+    }
+    if !status.is_success() {
+        return Err(FetchError::Failed(format!(
+            "public candles {status} for {product}/{granularity}"
+        )));
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|e| FetchError::Failed(e.to_string()))?;
+    body["candles"].as_array().cloned().ok_or_else(|| {
+        FetchError::Failed(format!(
+            "Public candles response for {product}/{granularity} did not contain a candles list"
+        ))
+    })
+}
+
 pub fn http_client() -> anyhow::Result<reqwest::Client> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -236,6 +302,135 @@ enum Event {
         products: Arc<Vec<String>>,
     },
     ParseFailure,
+    Canonical {
+        result: Box<Result<CanonicalCloseFinalization, String>>,
+        at: DateTime<Utc>,
+        telemetry: FinalizerTelemetry,
+        budget: Value,
+    },
+}
+
+/// Work for the canonical finalizer task, in arrival order.
+enum FinalizerCmd {
+    Seed(Vec<ClosedCandle>),
+    Queue(Vec<ClosedCandle>, DateTime<Utc>),
+    Transports(Vec<(String, String)>),
+}
+
+/// What each finalization pass needs from the pipeline.
+#[derive(Clone, Default)]
+struct FinalizerInputs {
+    one_minute_products: Vec<String>,
+    watermarks: HashMap<String, Option<DateTime<Utc>>>,
+}
+
+/// supervisor.CanonicalCloseFinalizer wiring: public REST candles behind the
+/// shared budget, settled after the publication grace.
+fn build_finalizer(
+    cfg: &StreamConfig,
+    http: reqwest::Client,
+    budget: SharedBudget,
+) -> anyhow::Result<CanonicalCloseFinalizer> {
+    let api_url = cfg.api_url.clone();
+    let fetcher: Fetcher = Arc::new(move |window: Window| {
+        let (http, api_url) = (http.clone(), api_url.clone());
+        Box::pin(async move { fetch_public_candles(&http, &api_url, window).await })
+    });
+    let permit_budget = budget.clone();
+    let permit: Permit = Arc::new(move |owner: Owner| {
+        let budget = permit_budget.clone();
+        Box::pin(async move {
+            if let Err(e) = budget.reserve(owner.as_str()).await {
+                tracing::warn!("stream REST permit refused: {e}");
+            }
+        })
+    });
+    let observer_budget = budget.clone();
+    let observer = Arc::new(move || {
+        let budget = observer_budget.clone();
+        tokio::spawn(async move { budget.record_rate_limit().await });
+    });
+    let rpm = cfg.rest_requests_per_minute;
+    let backfill = BoundedCandleBackfill::new(fetcher, 1, rpm, None, Owner::Canonical)
+        .map_err(anyhow::Error::msg)?
+        .with_permit(permit)
+        .with_rate_limit_observer(observer);
+    CanonicalCloseFinalizer::new(
+        backfill,
+        CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS as f64,
+        5.0,
+        rpm,
+        3,
+    )
+    .map_err(anyhow::Error::msg)
+}
+
+/// Runs finalization passes off the actor so REST waits never stall frames.
+async fn run_finalizer(
+    mut finalizer: CanonicalCloseFinalizer,
+    budget: SharedBudget,
+    clock: Clock,
+    interval: Duration,
+    mut commands: mpsc::UnboundedReceiver<FinalizerCmd>,
+    inputs: tokio::sync::watch::Receiver<FinalizerInputs>,
+    events: mpsc::Sender<Event>,
+) {
+    let mut tick = tokio::time::interval(interval);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let apply = |finalizer: &mut CanonicalCloseFinalizer, cmd: FinalizerCmd| {
+        let result = match cmd {
+            FinalizerCmd::Seed(candles) => {
+                finalizer.seed_canonical_priors(&candles);
+                Ok(())
+            }
+            FinalizerCmd::Queue(candles, at) => finalizer.queue_canonical_closes(&candles, at),
+            FinalizerCmd::Transports(mapping) => {
+                finalizer.backfill.configure_product_transports(&mapping)
+            }
+        };
+        if let Err(e) = result {
+            tracing::warn!("canonical finalizer command failed: {e}");
+        }
+    };
+    loop {
+        tokio::select! {
+            cmd = commands.recv() => match cmd {
+                Some(cmd) => apply(&mut finalizer, cmd),
+                None => return,
+            },
+            _ = tick.tick() => {
+                // Everything queued before this pass counts toward it.
+                while let Ok(cmd) = commands.try_recv() {
+                    apply(&mut finalizer, cmd);
+                }
+                let now = clock.now();
+                let snapshot = inputs.borrow().clone();
+                if let Err(e) = finalizer.queue_quiet_closes(
+                    &snapshot.one_minute_products,
+                    now,
+                    &snapshot.watermarks,
+                ) {
+                    tracing::warn!("canonical quiet-close queue failed: {e}");
+                }
+                let budget_snapshot = budget.snapshot().await;
+                let limit = budget_snapshot["owner_limits"]["canonical"].as_i64();
+                let result = finalizer.finalize_ready_candles(now, limit).await;
+                let telemetry = finalizer.telemetry(now);
+                let skip = matches!(&result, Ok(r) if r.finalized.is_empty() && r.skipped.is_empty());
+                if !skip {
+                    let event = Event::Canonical {
+                        result: Box::new(result),
+                        at: now,
+                        telemetry,
+                        budget: budget_snapshot,
+                    };
+                    if events.send(event).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -369,6 +564,19 @@ struct Actor {
     reconnect: HashMap<SourceKey, Arc<tokio::sync::Notify>>,
     /// Sources whose queued frames are discarded until they reconnect.
     awaiting_reconnect: HashSet<SourceKey>,
+    finalizer: Option<mpsc::UnboundedSender<FinalizerCmd>>,
+    finalizer_inputs: Option<tokio::sync::watch::Sender<FinalizerInputs>>,
+    canonical: CanonicalStats,
+}
+
+#[derive(Default)]
+struct CanonicalStats {
+    passes: u64,
+    finalized: u64,
+    published: u64,
+    errors: u64,
+    telemetry: Option<FinalizerTelemetry>,
+    budget: Value,
 }
 
 impl Actor {
@@ -473,13 +681,90 @@ impl Actor {
                     &products,
                     parsed.heartbeat,
                 ) {
-                    Ok(published) => self.record_published(&published),
+                    Ok(published) => {
+                        self.record_published(&published);
+                        self.queue_canonical(&published, received_at);
+                    }
                     Err(e) => {
                         self.stats.pipeline_errors += 1;
                         self.stats.last_error = Some(e.to_string());
                     }
                 }
             }
+            Event::Canonical {
+                result,
+                at,
+                telemetry,
+                budget,
+            } => {
+                self.canonical.passes += 1;
+                self.canonical.telemetry = Some(telemetry);
+                self.canonical.budget = budget;
+                match *result {
+                    Ok(result) => self.apply_canonical(&result.finalized, at),
+                    Err(e) => {
+                        self.canonical.errors += 1;
+                        self.stats.last_error = Some(format!("canonical finalization: {e}"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Live one-minute closes wait for their canonical REST reference.
+    fn queue_canonical(&self, published: &[ClosedCandle], at: DateTime<Utc>) {
+        let closes: Vec<ClosedCandle> = published
+            .iter()
+            .filter(|c| c.timeframe == "ONE_MINUTE")
+            .cloned()
+            .collect();
+        if let (Some(tx), false) = (&self.finalizer, closes.is_empty()) {
+            let _ = tx.send(FinalizerCmd::Queue(closes, at));
+        }
+    }
+
+    /// supervisor.finalize_canonical_closes: replace provisional minutes
+    /// with REST's canonical values and republish canonical rollups.
+    fn apply_canonical(&mut self, finalized: &[ClosedCandle], at: DateTime<Utc>) {
+        if finalized.is_empty() {
+            return;
+        }
+        let mut completed: BTreeMap<(String, String), Vec<ClosedCandle>> = BTreeMap::new();
+        for c in finalized {
+            completed
+                .entry((c.product_id.clone(), c.timeframe.clone()))
+                .or_default()
+                .push(c.clone());
+        }
+        match self.pipeline.apply_canonical_backfill(&completed, at) {
+            Ok(published) => {
+                self.canonical.finalized += finalized.len() as u64;
+                self.canonical.published += published.len() as u64;
+                self.record_published(&published);
+            }
+            Err(e) => {
+                self.canonical.errors += 1;
+                self.stats.pipeline_errors += 1;
+                self.stats.last_error = Some(format!("canonical apply: {e}"));
+            }
+        }
+    }
+
+    /// Publish what the next finalization pass needs (minute series + watermarks).
+    fn update_finalizer_inputs(&self) {
+        if let Some(tx) = &self.finalizer_inputs {
+            let mut products: Vec<String> = self
+                .pipeline
+                .requirements()
+                .keys()
+                .filter(|(_, tf)| tf == "ONE_MINUTE")
+                .map(|(p, _)| p.clone())
+                .collect();
+            products.sort();
+            tx.send_replace(FinalizerInputs {
+                one_minute_products: products,
+                watermarks: self.pipeline.get_close_watermarks(),
+            });
         }
     }
 
@@ -624,9 +909,32 @@ impl Actor {
             "out_of_order_messages": self.guard.out_of_order_messages,
             "dropped_after_gap": self.stats.dropped_after_gap,
             "guard_actions": self.stats.guard_actions,
+            "canonical": self.canonical_doc(),
             "last_error": self.stats.last_error,
             "rss_bytes": rss_bytes(),
             "shards": shards,
+        })
+    }
+
+    fn canonical_doc(&self) -> Value {
+        let Some(t) = &self.canonical.telemetry else {
+            return json!({"enabled": self.finalizer.is_some(), "passes": self.canonical.passes});
+        };
+        json!({
+            "enabled": self.finalizer.is_some(),
+            "passes": self.canonical.passes,
+            "finalized": self.canonical.finalized,
+            "published": self.canonical.published,
+            "errors": self.canonical.errors,
+            "pending": t.pending,
+            "ready": t.ready,
+            "attempted": t.attempted,
+            "deferred": t.deferred,
+            "capacity_deferred": t.capacity_deferred,
+            "rest_errors": t.rest_errors,
+            "exact_candle_missing": t.exact_candle_missing,
+            "requests": t.requests,
+            "budget": self.canonical.budget,
         })
     }
 
@@ -689,6 +997,36 @@ pub async fn run(
         guard: SourceGuard::default(),
         reconnect: HashMap::new(),
         awaiting_reconnect: HashSet::new(),
+        finalizer: None,
+        finalizer_inputs: None,
+        canonical: CanonicalStats::default(),
+    };
+    // Canonical events outlive re-sharding, so they have their own channel.
+    let (canonical_tx, mut canonical_rx) = mpsc::channel::<Event>(64);
+    let finalizer_task = if cfg.rest_requests_per_minute > 0 {
+        let budget = SharedBudget::new(
+            StreamRestRequestBudget::new(
+                &stream_budget_config(cfg.rest_requests_per_minute).map_err(anyhow::Error::msg)?,
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
+        let finalizer = build_finalizer(&cfg, http.clone(), budget.clone())?;
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (inputs_tx, inputs_rx) = tokio::sync::watch::channel(FinalizerInputs::default());
+        actor.finalizer = Some(cmd_tx);
+        actor.finalizer_inputs = Some(inputs_tx);
+        Some(tokio::spawn(run_finalizer(
+            finalizer,
+            budget,
+            cfg.clock.clone(),
+            cfg.finalize_interval,
+            cmd_rx,
+            inputs_rx,
+            canonical_tx,
+        )))
+    } else {
+        drop(canonical_tx);
+        None
     };
     let mut first_start = true;
     tokio::pin!(shutdown);
@@ -711,6 +1049,9 @@ pub async fn run(
         ));
         let requirements = streamable(&doc, &plan);
         actor.configure(&requirements, &plan)?;
+        if let Some(tx) = &actor.finalizer {
+            let _ = tx.send(FinalizerCmd::Transports(plan.logical_to_transport.clone()));
+        }
         actor.requirements_version = Some(doc.version.clone());
         let products: Vec<String> = {
             let set: std::collections::BTreeSet<String> =
@@ -722,6 +1063,11 @@ pub async fn run(
             // included), then quarantine each product's first live minute.
             first_start = false;
             actor.restore(&products).await;
+            if let Some(tx) = &actor.finalizer {
+                let _ = tx.send(FinalizerCmd::Seed(
+                    actor.pipeline.latest_one_minute_closes(&products),
+                ));
+            }
             actor.guard.startup(&products);
         }
         let shards =
@@ -759,7 +1105,11 @@ pub async fn run(
             tokio::select! {
                 _ = &mut shutdown => break false,
                 Some(event) = rx.recv() => actor.handle(event),
-                _ = checkpoint_tick.tick() => actor.flush_checkpoints().await,
+                Some(event) = canonical_rx.recv() => actor.handle(event),
+                _ = checkpoint_tick.tick() => {
+                    actor.update_finalizer_inputs();
+                    actor.flush_checkpoints().await
+                }
                 _ = health_tick.tick() => actor.publish_health().await,
                 _ = requirements_tick.tick() => {
                     match load_requirements(&mut poll_redis).await {
@@ -797,6 +1147,9 @@ pub async fn run(
         actor.flush_checkpoints().await;
         actor.publish_health().await;
         if !reshard {
+            if let Some(task) = &finalizer_task {
+                task.abort();
+            }
             return Ok(());
         }
         tracing::info!("stream: required products changed; re-sharding");
