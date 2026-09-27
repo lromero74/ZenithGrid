@@ -1,0 +1,25 @@
+# ZenithGrid trader (PROCESS_ROLE=trader: trading engine, market stream) (per-service layout; docs/MODULAR_SERVICES.md stage A).
+[Unit]
+Description=ZenithGrid trader (PROCESS_ROLE=trader: trading engine, market stream) in zenith-box
+After=podman.socket zenithgrid-postgres.service zenithgrid-redis.service
+Wants=podman.socket
+PartOf=zenithgrid.target zenithgrid-postgres.service zenithgrid-redis.service
+Conflicts=zenithgrid-local.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/distrobox enter --name zenith-box -- /bin/true
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/run-trader.sh
+# distrobox stop kills only the wrapper; stop this role's listener itself.
+ExecStop=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/stop-uvicorn.sh 8101 60
+ExecStopPost=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -KILL -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8101' || true"
+# A trading-leader lease conflict exits the trader; retry without hammering.
+Restart=always
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=zenithgrid.target

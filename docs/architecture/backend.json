@@ -1547,6 +1547,11 @@
       "type": "infrastructure"
     },
     {
+      "file": "services/friend_request_limiter.py",
+      "purpose": "v3.57.0 per-user friend-request rate limit (20/hour, in-process). Lives in the web process and prunes idle users on the request path at most hourly, because scheduled cleanup runs in the trader; routers/friends_router.py maps a refusal to HTTP 429.",
+      "type": "infrastructure"
+    },
+    {
       "file": "services/chat/game_room_manager.py",
       "purpose": "In-memory game room state for multiplayer sessions",
       "type": "infrastructure"

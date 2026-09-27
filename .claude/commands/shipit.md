@@ -5,9 +5,11 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
 1. Determine version bump (patch for fixes, minor for features) from the current tag
 2. Pre-flight: review diffs, lint all changed files, ensure branch is clean
 3. **Confirm the production topology**: production is `fedora.local`, where the
-   `zenith-box` Distrobox is supervised by the Fedora user unit
-   `zenithgrid-local.service`. Do not use `bot.sh` or Lightsail-era helpers for a
-   production deployment.
+   `zenith-box` Distrobox runs either the per-service user units grouped by
+   `zenithgrid.target` (v3.57.0+, after `zgctl adopt`; check with
+   `ssh fedora.local 'systemctl --user is-enabled zenithgrid.target'`) or the
+   combined `zenithgrid-local.service`. Do not use `bot.sh` or Lightsail-era
+   helpers for a production deployment.
 4. Database & schema: if models changed, back up DB, stop services, run migrations, update setup.py and database.py
 5. **Documentation** — do ALL of these BEFORE creating the version commit or tag:
    - Run the `architecture-sync` agent to update `docs/architecture/backend.json` and `docs/architecture/frontend.json` with any new/changed routers, models, services, hooks, or components
@@ -27,16 +29,23 @@ Follow every step of the "Ship It — Full Release Process" section in CLAUDE.md
    - Build the frontend artifact off-host and upload it under
      `~/ZenithGrid/frontend/releases/vX.Y.Z/`; never run a frontend build against
      the live `frontend/dist` directory.
-   - On Fedora, fetch tags and check out the exact release tag in the Distrobox,
-     activate the immutable frontend artifact, then restart only the manager:
+   - **Per-service layout** (`zenithgrid.target` enabled): on Fedora,
+     `cd ~/ZenithGrid && git fetch -q --tags origin && python3 deployment/zgctl.py deploy vX.Y.Z`
+     prints the minimal plan (dry run); run it again with `--yes` to check out
+     the tag, activate the frontend artifact and restart only the affected
+     services (web-only releases keep the trader and its quote warmup running).
+     It refuses releases with migrations: do those by hand (step 4).
+   - **Combined layout**: fetch tags and check out the exact release tag,
+     activate the immutable frontend artifact, then restart the manager:
      `systemctl --user restart zenithgrid-local.service`.
    - Verify both roles from inside `zenith-box`:
      `curl -fsS http://127.0.0.1:8100/api/health` and
      `curl -fsS http://127.0.0.1:8101/api/health` must report `vX.Y.Z`.
    - Frontend rollback: `ssh fedora.local 'cd ~/ZenithGrid && bash
      deployment/activate-frontend-release.sh --rollback'`.
-   - Never restart `zenithgrid-web.service` or `zenithgrid-trader.service`
-     directly, and never manipulate the `zenith:trading-leader` lease.
+   - Restart services only through `deployment/zgctl.py` (it orders
+     dependencies, waits on readiness and kills distrobox orphans), and never
+     manipulate the `zenith:trading-leader` lease.
 
    **Local development only** (`bot.sh`):
    - **Backend changes**: `./bot.sh restart --dev --back-end`
