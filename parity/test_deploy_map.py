@@ -36,3 +36,13 @@ def test_path_params_match_one_segment_and_path_params_many():
     assert not _matches(one, "POST", "/api/bots/42")
     many = nginx_rust_map.route_regex("GET", "/static/{file:path}")
     assert _matches(many, "GET", "/static/a/b.png")
+
+
+def test_zenithgrid_server_block_listens_on_loopback_only():
+    """Public traffic arrives only through the Cloudflare tunnel (localhost:80).
+    A LAN or IPv6-reachable listener would bypass Cloudflare and let a caller
+    forge CF-Connecting-IP past every per-IP rate limit."""
+    conf = (Path(__file__).resolve().parent.parent / "deployment/rust/nginx-zenithgrid-fedora.conf").read_text()
+    listens = re.findall(r"^\s*listen\s+([^;]+);", conf, flags=re.MULTILINE)
+    assert listens, "no listen directives found"
+    assert sorted(listens) == ["127.0.0.1:80", "[::1]:80"], listens
