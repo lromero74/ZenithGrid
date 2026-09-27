@@ -43,6 +43,24 @@ class TestGetTicker:
             await get_ticker(product_id="BTC-USD", coinbase=mock_coinbase)
         assert exc_info.value.status_code == 500
 
+    @pytest.mark.asyncio
+    async def test_invalid_product_id_returns_400_without_exchange_call(self):
+        """Failure: malformed product id is rejected before any exchange call.
+
+        Anonymous callers must never be able to force an uncached exchange
+        request with garbage input (e.g. path traversal, oversized strings).
+        """
+        from fastapi import HTTPException
+        from app.routers.market_data_router import get_ticker
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_current_price = AsyncMock(return_value=50000.0)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_ticker(product_id="../../etc/passwd", coinbase=mock_coinbase)
+        assert exc_info.value.status_code == 400
+        mock_coinbase.get_current_price.assert_not_awaited()
+
 
 # =============================================================================
 # GET /api/prices/batch
@@ -128,7 +146,9 @@ class TestGetPricesBatch:
 
         mock_coinbase = MagicMock()
         mock_coinbase.get_current_price = AsyncMock(return_value=1.0)
-        products = ",".join(f"FAKE{i}-USD" for i in range(500))
+        # Stay under MAX_BATCH_PRODUCTS (the request-size cap) while still
+        # exceeding MAX_BATCH_TICKER_FALLBACK (the per-product fallback cap).
+        products = ",".join(f"FAKE{i}-USD" for i in range(150))
 
         with patch(
             "app.routers.market_data_router.bulk_prices_for_products",
@@ -151,6 +171,46 @@ class TestGetPricesBatch:
         with pytest.raises(HTTPException) as exc_info:
             await get_prices_batch(products="", coinbase=mock_coinbase)
         assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_invalid_product_id_returns_400_without_exchange_call(self):
+        """Failure: a malformed product id in the batch is rejected before any
+        bulk lookup or per-product fallback call is made."""
+        from fastapi import HTTPException
+        from app.routers.market_data_router import get_prices_batch
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_current_price = AsyncMock(return_value=1.0)
+
+        with patch(
+            "app.routers.market_data_router.bulk_prices_for_products",
+            new_callable=AsyncMock,
+        ) as bulk_prices:
+            with pytest.raises(HTTPException) as exc_info:
+                await get_prices_batch(products="BTC-USD,../etc/passwd", coinbase=mock_coinbase)
+        assert exc_info.value.status_code == 400
+        bulk_prices.assert_not_awaited()
+        mock_coinbase.get_current_price.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_batch_size_over_cap_returns_400_without_exchange_call(self):
+        """Failure: an oversized product list is rejected up front (memory/DoS
+        guard), not silently truncated after doing the work of parsing it."""
+        from fastapi import HTTPException
+        from app.routers.market_data_router import MAX_BATCH_PRODUCTS, get_prices_batch
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_current_price = AsyncMock(return_value=1.0)
+        products = ",".join(f"FAKE{i}-USD" for i in range(MAX_BATCH_PRODUCTS + 1))
+
+        with patch(
+            "app.routers.market_data_router.bulk_prices_for_products",
+            new_callable=AsyncMock,
+        ) as bulk_prices:
+            with pytest.raises(HTTPException) as exc_info:
+                await get_prices_batch(products=products, coinbase=mock_coinbase)
+        assert exc_info.value.status_code == 400
+        bulk_prices.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_failed_price_excluded(self):
@@ -231,6 +291,74 @@ class TestGetCandles:
                 coinbase=mock_coinbase,
             )
         assert exc_info.value.status_code == 500
+
+    @pytest.mark.asyncio
+    async def test_invalid_product_id_returns_400_without_exchange_call(self):
+        """Failure: malformed product id is rejected before any exchange call."""
+        from fastapi import HTTPException
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(return_value=[])
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_candles(
+                product_id="../../etc/passwd",
+                granularity="FIVE_MINUTE",
+                limit=10,
+                coinbase=mock_coinbase,
+            )
+        assert exc_info.value.status_code == 400
+        mock_coinbase.get_candles.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_invalid_granularity_returns_400_without_exchange_call(self):
+        """Failure: an unrecognized granularity is rejected before any exchange
+        call — previously it silently defaulted to 5-minute bars, letting an
+        anonymous caller spam unbounded uncached upstream requests via novel
+        granularity strings that never hit the response cache."""
+        from fastapi import HTTPException
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(return_value=[])
+
+        with pytest.raises(HTTPException) as exc_info:
+            await get_candles(
+                product_id="ETH-BTC",
+                granularity="NOT_A_REAL_GRANULARITY",
+                limit=10,
+                coinbase=mock_coinbase,
+            )
+        assert exc_info.value.status_code == 400
+        mock_coinbase.get_candles.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_cache_hit_makes_no_exchange_call(self):
+        """Cache hit: a second request for the same product/interval/limit is
+        served from cache with zero exchange calls."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(return_value=[
+            {"start": "1700000300", "open": "0.034", "high": "0.035",
+             "low": "0.033", "close": "0.035", "volume": "150"},
+        ])
+
+        first = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=10, coinbase=mock_coinbase,
+        )
+        second = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=10, coinbase=mock_coinbase,
+        )
+        assert first == second
+        mock_coinbase.get_candles.assert_awaited_once()
 
 
 # =============================================================================

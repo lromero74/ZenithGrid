@@ -26,6 +26,7 @@ from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.constants import CANDLE_CACHE_TTL, CANDLE_CACHE_DEFAULT_TTL
 from app.database import get_db
+from app.market_stream.models import is_valid_product_id
 from app.models import Account
 from app.auth.dependencies import get_current_user
 from app.services.exchange_service import get_exchange_client_for_account
@@ -38,6 +39,36 @@ _TRADEABLE_QUOTES = frozenset({"USD", "USDC", "BTC", "USDT", "ETH"})
 # /prices/batch is public: cap the per-product ticker fallback so one request can't
 # fan out hundreds of exchange calls against the rate budget the trader shares.
 MAX_BATCH_TICKER_FALLBACK = 20
+
+# /prices/batch is public: cap the number of products accepted per request so an
+# anonymous caller can't force parsing/allocation work with an arbitrarily long
+# comma-separated string.
+MAX_BATCH_PRODUCTS = 200
+
+# Native Coinbase candle intervals (in seconds). Module-level so both the
+# public route's input validation and the fetch logic share one source of truth.
+NATIVE_CANDLE_INTERVALS = {
+    "ONE_MINUTE": 60,
+    "FIVE_MINUTE": 300,
+    "FIFTEEN_MINUTE": 900,
+    "THIRTY_MINUTE": 1800,
+    "ONE_HOUR": 3600,
+    "TWO_HOUR": 7200,
+    "SIX_HOUR": 21600,
+    "ONE_DAY": 86400,
+}
+
+# Synthetic intervals aggregated from native ones.
+SYNTHETIC_CANDLE_INTERVALS = {
+    "THREE_MINUTE": {"base": "ONE_MINUTE", "factor": 3},
+    "TWO_DAY": {"base": "ONE_DAY", "factor": 2},
+    "THREE_DAY": {"base": "ONE_DAY", "factor": 3},
+    "ONE_WEEK": {"base": "ONE_DAY", "factor": 7},
+    "TWO_WEEK": {"base": "ONE_DAY", "factor": 14},
+    "ONE_MONTH": {"base": "ONE_DAY", "factor": 30},
+}
+
+_ALLOWED_CANDLE_GRANULARITIES = frozenset(NATIVE_CANDLE_INTERVALS) | frozenset(SYNTHETIC_CANDLE_INTERVALS)
 
 # Cache for expensive market data (product listings don't change often)
 _market_data_cache = SimpleCache()
@@ -71,6 +102,8 @@ async def get_coinbase(db: AsyncSession = Depends(get_db)) -> CoinbaseClient:
 @router.get("/ticker/{product_id}")
 async def get_ticker(product_id: str, coinbase: CoinbaseClient = Depends(get_coinbase)):
     """Get current ticker/price for a product"""
+    if not is_valid_product_id(product_id):
+        raise HTTPException(status_code=400, detail="Invalid product_id")
     try:
         # Use get_current_price() which properly calculates mid-price from best_bid/best_ask
         current_price = await coinbase.get_current_price(product_id)
@@ -101,6 +134,16 @@ async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get
 
         if not product_list:
             raise HTTPException(status_code=400, detail="No products specified")
+
+        if len(product_list) > MAX_BATCH_PRODUCTS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Too many products requested (max {MAX_BATCH_PRODUCTS})",
+            )
+
+        invalid = [p for p in product_list if not is_valid_product_id(p)]
+        if invalid:
+            raise HTTPException(status_code=400, detail=f"Invalid product_id: {invalid[0]}")
 
         prices = await bulk_prices_for_products(product_list)
         missing_products = [p for p in product_list if p not in prices][:MAX_BATCH_TICKER_FALLBACK]
@@ -148,6 +191,11 @@ async def get_candles(
                      (* = synthetic, aggregated from native intervals)
         limit: Number of candles to fetch (default: 300)
     """
+    if not is_valid_product_id(product_id):
+        raise HTTPException(status_code=400, detail="Invalid product_id")
+    if granularity is not None and granularity not in _ALLOWED_CANDLE_GRANULARITIES:
+        raise HTTPException(status_code=400, detail=f"Invalid granularity: {granularity}")
+
     try:
         interval = granularity or settings.candle_interval
 
@@ -157,27 +205,8 @@ async def get_candles(
         if cached is not None:
             return cached
 
-        # Native Coinbase intervals (in seconds)
-        native_intervals = {
-            "ONE_MINUTE": 60,
-            "FIVE_MINUTE": 300,
-            "FIFTEEN_MINUTE": 900,
-            "THIRTY_MINUTE": 1800,
-            "ONE_HOUR": 3600,
-            "TWO_HOUR": 7200,
-            "SIX_HOUR": 21600,
-            "ONE_DAY": 86400,
-        }
-
-        # Synthetic intervals that need aggregation
-        synthetic_intervals = {
-            "THREE_MINUTE": {"base": "ONE_MINUTE", "factor": 3},
-            "TWO_DAY": {"base": "ONE_DAY", "factor": 2},
-            "THREE_DAY": {"base": "ONE_DAY", "factor": 3},
-            "ONE_WEEK": {"base": "ONE_DAY", "factor": 7},
-            "TWO_WEEK": {"base": "ONE_DAY", "factor": 14},
-            "ONE_MONTH": {"base": "ONE_DAY", "factor": 30},
-        }
+        native_intervals = NATIVE_CANDLE_INTERVALS
+        synthetic_intervals = SYNTHETIC_CANDLE_INTERVALS
 
         # Check if this is a synthetic interval
         if interval in synthetic_intervals:
