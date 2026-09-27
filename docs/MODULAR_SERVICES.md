@@ -27,7 +27,7 @@ every backend release restarts all of them. What exists already:
 
 | Stage | What changes | What it buys |
 |---|---|---|
-| **A. Split units + graph orchestrator** (next) | `zenithgrid-local` becomes per-service units (postgres, valkey, web, trader; rust-web and rust-stream join the same graph), each with orphan-safe stop logic. A checked-in service graph (`deployment/services.toml`: units, `after` dependencies, owned paths, readiness gates) drives a CLI that computes and runs minimal restarts. | Web-only, frontend-only, Rust and config releases **stop restarting the trader**, so warmup survives them. Trader-code releases still restart the trader and its warmup. |
+| **A. Split units + graph orchestrator** (built v3.57.0; prod cutover via `zgctl adopt`) | `zenithgrid-local` becomes per-service units (postgres, valkey, web, trader; rust-web and rust-stream join the same graph), each with orphan-safe stop logic. A checked-in service graph (`deployment/services.toml`: units, `after` dependencies, owned paths, readiness gates) drives a CLI that computes and runs minimal restarts. | Web-only, frontend-only, Rust and config releases **stop restarting the trader**, so warmup survives them. Trader-code releases still restart the trader and its warmup. |
 | **B. Warmup leaves the trader** (decision D cutover) | The market stream runs as its own service (the Rust stream, after its REST canonicalization/repair port and parity bar are met; see `docs/RUST_MIGRATION_PLAN.md`), writing the candle histories the trader reads from Valkey. | Trader restarts find quotes **already warm**; only a stream release (or its dependencies) costs warmup. |
 
 ### The CLI (`deployment/zgctl`, stage A)
@@ -51,6 +51,19 @@ One tool, read-only unless asked to act:
 The graph file is tested (every path owned or covered by the default, no
 cycles, every unit has a readiness gate), and the planner is pure and
 unit-tested on real tag diffs; only the executor talks to systemd.
+
+As built (v3.57.0): `deployment/services.toml`, `deployment/zgctl.py`, units
+and run scripts in `deployment/fedora/` (operations: docs/DEPLOYMENT.md,
+"Per-service units and targeted restarts"). Replayed on real releases, the
+planner shows what the old one-unit layout cost: v3.55.3 (the News
+"Find Reading" fix) needed no restart at all, and a router-only release
+restarts only web. Two defects surfaced while making "routers are web-only"
+true: a scheduled job imported a router (moved to
+`services/friend_request_limiter.py`, now self-pruning), and the in-memory
+cleanup job ran only in the trader, so web-process state (stale WebSocket
+connections, chat/game limiters, game rooms, public rate limiter, intrusion
+detector) was never pruned in the split deployment (it now runs in both
+roles).
 
 ## Problem
 

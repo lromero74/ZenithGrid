@@ -232,6 +232,25 @@ class TestImportGraph:
                     violations.append(f"{mod} -> {dep}")
         assert not violations, "Upward layering imports:\n" + "\n".join(sorted(violations))
 
+    def test_only_app_assembly_imports_router_packages(self):
+        """Router code runs only in the web process's request handlers, which is
+        what lets a router-only release skip restarting the trader
+        (deployment/services.toml). Anything else importing a router package
+        (e.g. a scheduled job, which runs in the trader) breaks that contract."""
+        _, _, all_edges = build_graph()
+        assembly = {"app.main", "app.registry"}
+
+        def is_router(mod):
+            return any(mod == r or mod.startswith(r + ".") for r in ROUTER_LAYERS)
+
+        violations = sorted(
+            f"{mod} -> {dep}"
+            for mod, deps in all_edges.items()
+            if not is_router(mod) and mod not in assembly
+            for dep in deps if is_router(dep)
+        )
+        assert not violations, "Non-router modules importing router packages:\n" + "\n".join(violations)
+
     def test_deferred_cycles_do_not_grow(self):
         """Every cycle in the full graph (incl. local imports) must stay within
         a pinned known set — new members or brand-new cycles fail."""

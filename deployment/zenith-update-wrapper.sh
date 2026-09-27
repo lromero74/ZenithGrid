@@ -3,9 +3,14 @@
 # Runs the full host-update prevention procedure around dnf update.
 set -euo pipefail
 
+# The stack is zenithgrid.target (per-service units) or zenithgrid-local.service.
+# shellcheck source=fedora/stack-unit.sh
+source "$HOME/ZenithGrid/deployment/fedora/stack-unit.sh"
+stack=$(zenithgrid_stack_unit)
+
 echo "=== ZenithGrid host-update wrapper ==="
-echo "1. Stopping zenithgrid-local.service..."
-systemctl --user stop zenithgrid-local.service || true
+echo "1. Stopping $stack..."
+systemctl --user stop "$stack" || true
 
 echo "2. Stopping zenith-box distrobox..."
 distrobox stop zenith-box 2>/dev/null || echo "zenith-box not running (ok)"
@@ -32,9 +37,9 @@ for url in http://127.0.0.1:8100/api/health http://127.0.0.1:8101/api/health; do
     echo "  $url -> $code"
 done
 
-echo "9. Restarting zenithgrid-local.service..."
-systemctl --user reset-failed zenithgrid-local.service 2>/dev/null || true
-systemctl --user restart zenithgrid-local.service || echo "service restart failed"
+echo "9. Restarting $stack..."
+systemctl --user reset-failed "$stack" 2>/dev/null || true
+systemctl --user restart "$stack" || echo "service restart failed"
 
 echo "10. Enable watchdog timer (auto-catch future desync)..."
 systemctl --user enable --now ~/ZenithGrid/deployment/zenithgrid-watchdog.timer 2>/dev/null || echo "timer enable skipped"

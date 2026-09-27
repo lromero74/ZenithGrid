@@ -2687,6 +2687,7 @@
     "classes": {
       "WarmupProgressTracker": [
         "__init__",
+        "_trend_per_minute",
         "observe"
       ]
     },
@@ -2904,6 +2905,7 @@
       "_job_error_handler",
       "_register_cleanup_jobs",
       "_register_content_jobs",
+      "_register_memory_cleanup_job",
       "_register_tier2_jobs",
       "_register_tier3_jobs",
       "build_scheduler",
@@ -3401,7 +3403,6 @@
   "backend/app/routers/friends_router.py": {
     "classes": {},
     "functions": [
-      "_check_friend_request_rate",
       "accept_friend_request",
       "block_user",
       "cancel_sent_friend_request",
@@ -3410,7 +3411,6 @@
       "list_friend_requests",
       "list_friends",
       "list_sent_friend_requests",
-      "prune_friend_request_attempts",
       "reject_friend_request",
       "remove_friend",
       "search_users",
@@ -4329,6 +4329,17 @@
       "broadcast_friend_online",
       "broadcast_user_presence",
       "notify_friend_request_accepted"
+    ]
+  },
+  "backend/app/services/friend_request_limiter.py": {
+    "classes": {},
+    "functions": [
+      "_prune_if_due",
+      "allow_friend_request",
+      "prune",
+      "reset",
+      "tracked_attempts",
+      "tracked_users"
     ]
   },
   "backend/app/services/goal_snapshot_service.py": {

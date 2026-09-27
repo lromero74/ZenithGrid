@@ -133,8 +133,11 @@ class TestSchedulerSetup:
             f"Duplicate job IDs found: {[jid for jid in job_ids if job_ids.count(jid) > 1]}"
         )
 
-    @pytest.mark.parametrize("job_id", ["content_refresh_news", "content_refresh_videos"])
-    def test_split_web_role_owns_only_content_refresh_jobs(self, job_id):
+    @pytest.mark.parametrize("job_id", ["content_refresh_news", "content_refresh_videos", "cleanup_memory_caches"])
+    def test_split_web_role_owns_content_refresh_and_its_own_memory_cleanup(self, job_id):
+        """The web process holds chat/websocket, game-room and request-limiter
+        memory; only a job in that process can prune it (the trader's copy of
+        the cleanup job prunes the trader's own, unrelated memory)."""
         from app.monitor.scheduler import register_jobs
 
         sched = AsyncIOScheduler()
@@ -143,6 +146,7 @@ class TestSchedulerSetup:
         assert {job.id for job in sched.get_jobs()} == {
             "content_refresh_news",
             "content_refresh_videos",
+            "cleanup_memory_caches",
         }
         assert sched.get_job(job_id) is not None
 
