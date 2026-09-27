@@ -163,14 +163,18 @@ const CANONICAL_PRICE: &str = "12345.6";
 async fn fake_rest(products: Vec<String>) -> SocketAddr {
     let body = json!({"products": products.iter().map(|p| json!({
         "product_id": p, "status": "online", "trading_disabled": false})).collect::<Vec<_>>()});
-    // Public candles: one flat candle per minute of the window, newest first.
+    // Public candles: one flat candle per bucket of the requested
+    // granularity within the window, newest first. Candle-history repair
+    // (FIVE_MINUTE, etc.) requests other granularities alongside the
+    // canonical finalizer's ONE_MINUTE, so this must serve any valid one.
     let candles = |axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>| async move {
         let start: i64 = q["start"].parse().unwrap();
         let end: i64 = q["end"].parse().unwrap();
-        assert_eq!(q["granularity"], "ONE_MINUTE");
-        let rows: Vec<Value> = (start.div_euclid(60)..end.div_euclid(60))
+        let interval = zenith::stream::timeframes::seconds(&q["granularity"])
+            .expect("candles request used a supported granularity");
+        let rows: Vec<Value> = (start.div_euclid(interval)..end.div_euclid(interval))
             .rev()
-            .map(|m| json!({"start": (m * 60).to_string(), "low": CANONICAL_PRICE, "high": CANONICAL_PRICE,
+            .map(|m| json!({"start": (m * interval).to_string(), "low": CANONICAL_PRICE, "high": CANONICAL_PRICE,
                            "open": CANONICAL_PRICE, "close": CANONICAL_PRICE, "volume": "1"}))
             .collect();
         axum::Json(json!({"candles": rows}))
@@ -244,6 +248,12 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             // The REST budget paces in real seconds; the sim clock runs 60x.
             "ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE" => Some("360".into()),
             "ZENITH_STREAM_FINALIZE_SECONDS" => Some("0.05".into()),
+            "ZENITH_STREAM_REPAIR_INTERVAL_SECONDS" => Some("1".into()),
+            // "standard" spends spare capacity on warming histories instead
+            // of the conservative default's single request/minute, so the
+            // fake REST server's history repair can finish inside the test's
+            // real-time budget.
+            "ZENITH_STREAM_REST_PROFILE" => Some("standard".into()),
             _ => None,
         }
     };
@@ -257,7 +267,10 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
 
     // Wait for reconnects (each shard's first socket is dropped after replay) and checkpoints.
     let mut health = Value::Null;
-    for _ in 0..300 {
+    // 60s real-time budget: the REST rate limiter paces on the wall clock
+    // (not the accelerated sim clock), and under full-suite CPU contention
+    // repair needs more real seconds than it does running in isolation.
+    for _ in 0..600 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let raw: Option<String> = redis::cmd("GET")
             .arg(SHADOW_HEALTH_KEY)
@@ -279,10 +292,19 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
                 .all(|s| s["connected"] == json!(true));
             let published = health["published"]["ONE_MINUTE"].as_u64().unwrap_or(0);
             let finalized = health["canonical"]["finalized"].as_u64().unwrap_or(0);
+            // Repair must have warmed a series before the assertions below run.
+            let repaired = health["repair"]["jobs"].as_u64().unwrap_or(0);
+            let healthy = health["series_health"]["healthy"].as_u64().unwrap_or(0);
+            let repair_jobs = health["repair"]["jobs"].as_u64().unwrap_or(0);
+            let healthy_series = health["series_health"]["healthy"].as_u64().unwrap_or(0);
             if reconnects >= 2
                 && connected
                 && published > 0
                 && finalized > 0
+                && repaired > 0
+                && healthy > 0
+                && repair_jobs > 0
+                && healthy_series > 0
                 && !keys(&mut conn, "zenith:market-stream-rs:candle:*")
                     .await
                     .is_empty()
@@ -310,6 +332,18 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
     assert_eq!(
         health["series"].as_u64().unwrap() as usize,
         products.len() * 2
+    );
+
+    // Candle-history repair backfilled the warming FIVE_MINUTE/ONE_MINUTE
+    // histories through the fake REST server: jobs ran, series reached
+    // "healthy", and nothing errored.
+    let repair = &health["repair"];
+    assert!(repair["enabled"].as_bool().unwrap(), "{repair}");
+    assert!(repair["jobs"].as_u64().unwrap() > 0, "{repair}");
+    assert_eq!(repair["recent_errors"], json!([]), "{repair}");
+    assert!(
+        health["series_health"]["healthy"].as_u64().unwrap_or(0) > 0,
+        "{health:#}"
     );
 
     // Shadow namespace only: Python's keys are never touched.
