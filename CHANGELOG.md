@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.57.2] - 2026-09-27
+
+### Fixed
+
+- Price-history warmup no longer stalls behind a gap that repairs cannot
+  close. A few quiet markets had a candle that Coinbase's one-minute data
+  could never confirm; retrying it every few seconds kept the repair budget
+  reserved for it, so warmup for everything else crawled for hours. Such a
+  gap now backs off after three unsuccessful repairs, and warmup gets the
+  capacity back.
+
 ## [v3.57.1] - 2026-09-26
 
 ### Fixed

@@ -40,7 +40,7 @@ from app.market_stream.product_universe import ProductUniverseCoordinatorMixin
 from app.market_stream.repair_coordination import (
     LiveRepairTelemetry, StreamCandleRepairMixin, log_repair_result, publish_parity_forever,
 )
-from app.market_stream.repair_coordination import rebalance_rest_budget, update_repair_backoff
+from app.market_stream.repair_coordination import rebalance_rest_budget, stuck_live_gaps, update_repair_backoff
 from app.market_stream.recovery_exercise import (
     RecoveryExerciseCommand,
     recovery_exercise_authority_matches,
@@ -142,6 +142,7 @@ class CoinbaseStreamSupervisor(
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
+        self._live_gap_unhealed: dict[tuple[str, str], int] = {}
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         rest_profile = resolve_stream_rest_profile(getattr(self.config, "rest_profile", "conservative"))
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
@@ -149,6 +150,7 @@ class CoinbaseStreamSupervisor(
             self.candle_pipeline,
             self._repair_not_before,
             at=at,
+            stuck_live_gap_keys=stuck_live_gaps(self._live_gap_unhealed),
             restart_recovery_pending=(
                 self.acceptance_tracker.restart_recovery_pending
                 if self.acceptance_tracker is not None
