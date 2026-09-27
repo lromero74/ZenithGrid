@@ -6,7 +6,7 @@
 # Install: activate-rust-release.sh copies it to ~/.config/systemd/user/.
 [Unit]
 Description=ZenithGrid Rust market stream (shadow)
-After=zenithgrid-local.service
+After=zenithgrid-local.service zenithgrid-redis.service
 
 [Service]
 Type=simple
