@@ -78,6 +78,7 @@ class Plan:
     untouched: list[str] = field(default_factory=list)  # services that keep running
     activate_frontend: bool = False
     migrate: bool = False
+    install_pip: bool = False  # install backend/requirements.txt
     unowned: list[str] = field(default_factory=list)
     reasons: dict[str, list[str]] = field(default_factory=dict)
 
@@ -177,6 +178,7 @@ def plan_for_paths(graph: Graph, paths: list[str]) -> Plan:
             reasons.setdefault(n, []).append(path)
     plan = _plan(graph, direct, reasons)
     plan.migrate = any(_matches(p, graph.migrations) for p in paths)
+    plan.install_pip = "backend/requirements.txt" in paths
     plan.unowned = unowned
     return plan
 
@@ -223,6 +225,8 @@ def render_plan(graph: Graph, plan: Plan) -> str:
     lines = []
     if plan.migrate:
         lines.append("Migrations: dump, stop schema consumers, migrate, restart them.")
+    if plan.install_pip:
+        lines.append("Install Python requirements (backend/requirements.txt changed).")
     if plan.restart:
         lines.append("Restart, in order (services on one line restart in parallel):")
         lines += [f"  {i}. {'  '.join(layer)}" for i, layer in enumerate(plan.restart, 1)]
@@ -371,6 +375,10 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool) -> list[str]:
     host.run(["git", "checkout", "-q", tag])
     if (host.run(["git", "describe", "--tags", "--exact-match"]) or "").strip() != tag:
         raise DeployError(f"checkout did not land on {tag}")
+    if plan.install_pip:
+        host.run([*BOX, "backend/venv/bin/python3", "-m", "pip", "install", "-q", "-r",
+                  "backend/requirements.txt"])
+        report.append("python: requirements installed")
     if plan.activate_frontend:
         host.run(["bash", "deployment/activate-frontend-release.sh", tag])
         report.append(f"frontend: activated {tag}")
