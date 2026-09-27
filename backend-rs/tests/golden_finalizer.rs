@@ -67,7 +67,7 @@ type Table = Arc<Mutex<HashMap<Window, Result<Vec<Value>, FetchError>>>>;
 
 #[tokio::test]
 async fn finalizer_matches_python_golden() {
-    let (mut passes, mut finalized_total) = (0, 0);
+    let (mut passes, mut finalized_total, mut recent_samples) = (0, 0, 0);
     for (ci, case) in golden().as_array().unwrap().iter().enumerate() {
         let table: Table = Arc::default();
         let requested: Arc<Mutex<Vec<Window>>> = Arc::default();
@@ -215,6 +215,12 @@ async fn finalizer_matches_python_golden() {
                         op["telemetry"],
                         "{ctx}: telemetry"
                     );
+                    // Diagnostics sample (Rust-only): bounded, and present
+                    // whenever a REST error was counted.
+                    let recent = finalizer.recent_errors();
+                    assert!(recent.len() <= 5, "{ctx}: {recent:?}");
+                    assert_eq!(recent.is_empty(), tel.rest_errors == 0, "{ctx}");
+                    recent_samples += recent.len();
                     let series: Vec<Value> = finalizer
                         .pending_series()
                         .iter()
@@ -241,4 +247,5 @@ async fn finalizer_matches_python_golden() {
         passes > 1500 && finalized_total > 2000,
         "fixture shrank: {passes} passes, {finalized_total} finalized"
     );
+    assert!(recent_samples > 0, "no REST error was ever sampled");
 }
