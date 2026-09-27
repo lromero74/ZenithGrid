@@ -6,8 +6,6 @@ All social interactions are scoped by authenticated user.
 """
 
 import logging
-import time
-from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -19,40 +17,11 @@ from app.database import get_db
 from app.models import User
 from app.models.auth import user_groups, group_roles, role_permissions, Permission
 from app.models.social import BlockedUser, FriendRequest, Friendship
+from app.services.friend_request_limiter import allow_friend_request
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/friends", tags=["friends"])
-
-# Friend request rate limiting (W10) — per-user, in-memory
-_friend_request_attempts: dict[int, list[float]] = defaultdict(list)
-_FR_RATE_LIMIT_MAX = 20   # max friend requests
-_FR_RATE_LIMIT_WINDOW = 3600  # per hour (seconds)
-
-
-def _check_friend_request_rate(user_id: int) -> None:
-    """Raise HTTPException 429 if user has exceeded friend request rate limit."""
-    now = time.monotonic()
-    attempts = _friend_request_attempts[user_id]
-    cutoff = now - _FR_RATE_LIMIT_WINDOW
-    attempts[:] = [t for t in attempts if t > cutoff]
-    if len(attempts) >= _FR_RATE_LIMIT_MAX:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many friend requests. Please try again later.",
-        )
-    attempts.append(now)
-
-
-def prune_friend_request_attempts() -> int:
-    """Remove expired entries from the friend request rate limiter."""
-    now = time.monotonic()
-    cutoff = now - _FR_RATE_LIMIT_WINDOW
-    stale = [uid for uid, ts in _friend_request_attempts.items()
-             if not any(t > cutoff for t in ts)]
-    for uid in stale:
-        del _friend_request_attempts[uid]
-    return len(stale)
 
 
 # ----- Pydantic Schemas -----
@@ -115,7 +84,11 @@ async def send_friend_request(
     current_user: User = Depends(require_permission(Perm.SOCIAL_CHAT)),
 ) -> dict:
     """Send a friend request by display name."""
-    _check_friend_request_rate(current_user.id)
+    if not allow_friend_request(current_user.id):  # rate limit (W10)
+        raise HTTPException(
+            status_code=429,
+            detail="Too many friend requests. Please try again later.",
+        )
 
     # Find target user
     result = await db.execute(

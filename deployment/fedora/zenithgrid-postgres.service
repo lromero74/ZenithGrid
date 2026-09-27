@@ -1,0 +1,21 @@
+# ZenithGrid PostgreSQL 16 (per-service layout; docs/MODULAR_SERVICES.md stage A).
+[Unit]
+Description=ZenithGrid PostgreSQL 16 in zenith-box
+After=podman.socket
+Wants=podman.socket
+PartOf=zenithgrid.target
+Conflicts=zenithgrid-local.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/distrobox enter --name zenith-box -- /bin/true
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/run-postgres.sh
+# distrobox stop kills only the wrapper; stop the postmaster itself.
+ExecStop=/usr/bin/distrobox enter --name zenith-box -- /usr/pgsql-16/bin/pg_ctl -D /home/louis/zenithgrid-postgres-data stop -m fast -t 60
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=90
+
+[Install]
+WantedBy=zenithgrid.target
