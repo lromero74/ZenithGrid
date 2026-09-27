@@ -23,6 +23,10 @@ _PUBLIC_PREFIXES = (
     "/api/product-precision/",
     "/api/version",
     "/api/brand",
+    # Authenticated only by an unguessable secret/token in the path or body,
+    # not a session — bound per-IP scanning the same as any public endpoint.
+    # (The tradingview webhook has its own dedicated per-token+per-IP limiter.)
+    "/api/telegram/webhook",
 )
 # Coin icons are served from disk cache — exclude from rate limiting to avoid
 # 429s on pages with many positions/coins loading simultaneously.

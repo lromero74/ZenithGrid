@@ -12,7 +12,12 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from httpx import ASGITransport, AsyncClient
 
-from app.static_cache import ASSET_CACHE_CONTROL, HTML_CACHE_CONTROL, CachedStaticFiles
+from app.static_cache import (
+    ASSET_CACHE_CONTROL,
+    HTML_CACHE_CONTROL,
+    CachedStaticFiles,
+    resolve_safe_static_path,
+)
 
 
 @pytest.fixture
@@ -62,3 +67,56 @@ async def test_missing_asset_is_404_not_index(spa_app):
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get("/assets/index-deleted.js")
     assert resp.status_code == 404
+
+
+class TestResolveSafeStaticPath:
+    """Tests for resolve_safe_static_path() — path-traversal containment."""
+
+    def test_happy_path_file_under_root(self, tmp_path):
+        """Happy path: a real file directly under root resolves normally."""
+        (tmp_path / "favicon.ico").write_bytes(b"x")
+        result = resolve_safe_static_path(tmp_path, "favicon.ico")
+        assert result == (tmp_path / "favicon.ico").resolve()
+
+    def test_nested_file_under_root(self, tmp_path):
+        """Edge case: a file in a subdirectory still resolves fine."""
+        sub = tmp_path / "static"
+        sub.mkdir()
+        (sub / "logo.png").write_bytes(b"x")
+        result = resolve_safe_static_path(tmp_path, "static/logo.png")
+        assert result == (sub / "logo.png").resolve()
+
+    def test_dotdot_traversal_blocked(self, tmp_path):
+        """Failure: '../' segments escaping root return None."""
+        outside = tmp_path.parent / "secret.txt"
+        outside.write_bytes(b"top secret")
+        try:
+            result = resolve_safe_static_path(tmp_path, "../secret.txt")
+            assert result is None
+        finally:
+            outside.unlink(missing_ok=True)
+
+    def test_absolute_path_blocked(self, tmp_path):
+        """Failure: an absolute path must not escape root."""
+        result = resolve_safe_static_path(tmp_path, "/etc/passwd")
+        assert result is None
+
+    def test_symlink_escape_blocked(self, tmp_path):
+        """Failure: a symlink inside root pointing outside root is blocked."""
+        outside_dir = tmp_path.parent / "outside_target"
+        outside_dir.mkdir(exist_ok=True)
+        (outside_dir / "leak.txt").write_bytes(b"leaked")
+        link = tmp_path / "escape"
+        try:
+            link.symlink_to(outside_dir)
+            result = resolve_safe_static_path(tmp_path, "escape/leak.txt")
+            assert result is None
+        finally:
+            link.unlink(missing_ok=True)
+            (outside_dir / "leak.txt").unlink(missing_ok=True)
+            outside_dir.rmdir()
+
+    def test_empty_relative_path_returns_none(self, tmp_path):
+        """Edge case: empty requested path yields no candidate file."""
+        result = resolve_safe_static_path(tmp_path, "")
+        assert result is None

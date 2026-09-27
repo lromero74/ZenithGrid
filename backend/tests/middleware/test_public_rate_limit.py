@@ -55,6 +55,26 @@ class TestPublicRateLimitCoverage:
         missing = expected - set(_PUBLIC_PREFIXES)
         assert not missing, f"Public market_data prefixes not rate-limited: {missing}"
 
+    def test_telegram_webhook_is_covered(self):
+        """The Telegram webhook is authenticated only by an unguessable secret
+        in the path — bound per-IP scanning the same as any other public
+        endpoint (the tradingview webhook has its own dedicated limiter)."""
+        assert any(p.startswith("/api/telegram/webhook") for p in _PUBLIC_PREFIXES), (
+            "Telegram webhook path not rate-limited by PublicEndpointRateLimiter"
+        )
+
+    def test_telegram_webhook_blocks_after_limit(self):
+        """Integration: repeated POSTs to the telegram webhook path get 429'd
+        per-IP once the shared limiter's window fills, method-agnostic."""
+        app = FastAPI()
+        app.post("/api/telegram/webhook/{secret}")(lambda secret: {"status": "ignored"})
+        app.add_middleware(PublicEndpointRateLimiter)
+        client = TestClient(app)
+        for _ in range(_MAX_REQUESTS):
+            assert client.post("/api/telegram/webhook/abc", json={"update_id": 1}).status_code == 200
+        blocked = client.post("/api/telegram/webhook/abc", json={"update_id": 1})
+        assert blocked.status_code == 429
+
 
 class TestPublicEndpointRateLimiter:
     def test_allows_requests_under_the_limit(self):
