@@ -55,3 +55,40 @@ suites = { backend = "referencing" }
 globs = ["docs/**", "*.md", ".claude/**", ".github/**", "frontend/public/**", "frontend/releases/**",
          ".gitignore", "LICENSE*"]
 suites = {}
+
+# Aggregate tests: assertions over the WHOLE tree (or a scanned subset of it)
+# rather than an import of the changed module, so the import graph can never
+# select them on its own. Any changed path matching `globs` adds `tests` to
+# the backend selection, on top of whatever the import graph/rules already
+# picked. See docs/CRITICAL_PATH_TESTING.md and the discovery guard in
+# backend/tests/test_select_tests.py, which fails if a tree-walking test is
+# neither declared here nor listed in [exempt] with a reason.
+
+[[aggregate]]
+# Walks every file/function under backend/app: a file-size or cycle/layering
+# violation, or an unsafe use of the cached-auth dependency, can be introduced
+# by ANY app module, not just ones already imported by the changed file.
+globs = ["backend/app/**"]
+tests = ["tests/test_file_sizes.py", "tests/test_import_graph.py", "tests/test_auth_dependencies.py"]
+
+[[aggregate]]
+# Re-derives the symbol registry snapshot live from backend/app plus the
+# scanner itself and the committed snapshot file.
+globs = ["backend/app/**", "scripts/symbol_registry.py", "docs/symbol_registry.json"]
+tests = ["tests/test_symbol_registry.py"]
+
+[exempt]
+# These also scan broadly (app.routes, the whole FastAPI app) but only ever
+# through app.main, which every live route module is transitively imported
+# by — so the import graph's dependents() traversal already reaches them for
+# any change that could affect what they check. Nothing to declare.
+"tests/routers/test_pagination_bounds.py" = "walks app.routes, reached via app.main which imports every route module"
+"tests/routers/test_reports_router.py" = "walks app.routes, reached via app.main which imports every route module"
+"tests/routers/test_reports_router_uses_read_db.py" = "walks app.routes, reached via app.main which imports every route module"
+"tests/test_main_single_user_mode.py" = "walks app.routes, reached via app.main which imports every route module"
+# These load one specific script by file path, named after themselves; the
+# scripts/** rules above already select them (the direct rule for
+# select_tests.py/test_paths.toml, and the referencing rule for everything
+# else under scripts/), so there is no tree-wide gap to declare.
+"tests/test_select_tests.py" = "loads scripts/select_tests.py by name; already the direct target of its own rule"
+"tests/deployment/test_stream_execution_rollback.py" = "loads scripts/rollback_stream_execution.py by name; already covered by the scripts/** referencing rule"
