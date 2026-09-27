@@ -375,14 +375,8 @@ async def cleanup_in_memory_caches():
         if monitor and isinstance(monitor, MultiBotMonitor):
             monitor_stats = monitor.cleanup_caches()
 
-        # --- Rate limiter in-memory pruning ---
-        import app.auth_routers.rate_limiters as _rl
-        _rl._last_prune_time = 0.0
-        _rl._prune_memory()
-
-        # --- Friend request rate limiter ---
-        from app.routers.friends_router import prune_friend_request_attempts
-        prune_friend_request_attempts()
+        # Auth and friend-request rate limiters prune themselves on the web
+        # request path (they live in the web process; this job may not).
 
         # --- Portfolio conversion tasks ---
         from app.services.portfolio_conversion_service import cleanup_old_tasks

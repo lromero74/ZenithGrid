@@ -1,0 +1,24 @@
+# ZenithGrid Web API (PROCESS_ROLE=web) (per-service layout; docs/MODULAR_SERVICES.md stage A).
+[Unit]
+Description=ZenithGrid Web API (PROCESS_ROLE=web) in zenith-box
+After=podman.socket zenithgrid-postgres.service zenithgrid-redis.service
+Wants=podman.socket
+PartOf=zenithgrid.target zenithgrid-postgres.service zenithgrid-redis.service
+Conflicts=zenithgrid-local.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/distrobox enter --name zenith-box -- /bin/true
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/run-web.sh
+# distrobox stop kills only the wrapper; stop this role's listener itself.
+ExecStop=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/stop-uvicorn.sh 8100 20
+ExecStopPost=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -KILL -f '[u]vicorn app.main:app --host 127.0.0.1 --port 8100' || true"
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=40
+
+[Install]
+WantedBy=zenithgrid.target

@@ -70,6 +70,7 @@ def register_jobs(
     scheduler.add_listener(_job_error_handler, EVENT_JOB_ERROR)
     if process_role == "web":
         _register_content_jobs(scheduler)
+        _register_memory_cleanup_job(startup_time, scheduler)  # each process prunes its own memory
         logger.info("APScheduler: registered %s web jobs", len(scheduler.get_jobs()))
         return
     _register_tier2_jobs(startup_time, scheduler)
@@ -257,13 +258,28 @@ def _register_tier3_jobs(
     )
 
 
+def _register_memory_cleanup_job(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
+    """Prune this process's in-memory caches (chat/websocket limiters, game
+    rooms, monitor caches); parts owned by the other role are no-ops here."""
+    from app.cleanup_jobs import cleanup_in_memory_caches
+
+    scheduler.add_job(
+        cleanup_in_memory_caches,
+        IntervalTrigger(minutes=5),
+        id="cleanup_memory_caches",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        next_run_time=startup_time + timedelta(minutes=2),
+    )
+
+
 def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
     """Periodic database/cache hygiene jobs."""
     from app.cleanup_jobs import (
         cleanup_expired_revoked_tokens,
         cleanup_expired_sessions,
         cleanup_failed_condition_logs,
-        cleanup_in_memory_caches,
         cleanup_old_ai_opinion_logs,
         cleanup_old_decision_logs,
         cleanup_old_failed_orders,
@@ -333,15 +349,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
         coalesce=True,
         replace_existing=True,
     )
-    scheduler.add_job(
-        cleanup_in_memory_caches,
-        IntervalTrigger(minutes=5),
-        id="cleanup_memory_caches",
-        max_instances=1,
-        coalesce=True,
-        replace_existing=True,
-        next_run_time=startup_time + timedelta(minutes=2),
-    )
+    _register_memory_cleanup_job(startup_time, scheduler)
     scheduler.add_job(
         cleanup_old_ai_opinion_logs,
         IntervalTrigger(hours=24),
