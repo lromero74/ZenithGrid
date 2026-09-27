@@ -13,6 +13,7 @@ pub mod models;
 pub mod pipeline;
 pub mod protocol;
 pub mod pydecimal;
+pub mod repair_coordination;
 pub mod rest_budget;
 pub mod rollups;
 pub mod service;
