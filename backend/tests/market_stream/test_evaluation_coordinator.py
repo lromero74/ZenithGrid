@@ -14,7 +14,7 @@ from app.market_stream.evaluation_scheduler import SchedulerCapacityError, Shado
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.shadow_state import ShadowClaim, ShadowEvaluationResult, ShadowRoute
-from app.market_stream.shadow_work_journal import ShadowPendingWork
+from app.market_stream.shadow_work_journal import ShadowPendingWork, ShadowReserveResult
 from app.market_stream.subscriptions import (
     BotStreamSubscription,
     StreamSubscriptionIndex,
@@ -114,6 +114,7 @@ class FakeJournal:
         self.pending = {}
         self.reserve_many_calls = []
         self.usage_calls = 0
+        self.acknowledge_conflicts = 0
         for work in pending:
             self.pending.setdefault(work.route.account_id, {})[work.work_field] = work
 
@@ -125,7 +126,8 @@ class FakeJournal:
 
     async def reserve_many(self, works):
         self.reserve_many_calls.append(works)
-        return sum([await self.reserve(work) for work in works])
+        reserved = sum([await self.reserve(work) for work in works])
+        return ShadowReserveResult(reserved, ())
 
     async def acknowledge(self, work):
         records = self.pending.get(work.route.account_id, {})
@@ -207,6 +209,19 @@ class FailSecondAccountReservationOnceJournal(FakeJournal):
             self.failed = True
             raise TimeoutError("redis response delayed")
         return await super().reserve_many(works)
+
+
+class ConflictFirstReservationJournal(FakeJournal):
+    """Reports the first item of any multi-item reserve_many batch as a
+    stored-payload conflict (leaving it unreserved and untouched) while still
+    reserving the remaining items -- models a real Redis conflict response
+    without poisoning the rest of the batch."""
+
+    async def reserve_many(self, works):
+        self.reserve_many_calls.append(works)
+        conflicting, *rest = works
+        reserved = sum([await self.reserve(work) for work in rest])
+        return ShadowReserveResult(reserved, (conflicting,))
 
 
 def _result(work):
@@ -526,6 +541,36 @@ async def test_close_is_durably_reserved_then_fans_out_to_exact_accounts():
     assert sorted(call.args[0].subscription.account_id for call in handler.await_args_list) == [10, 10, 20, 30]
     assert sorted(len(batch) for batch in journal.reserve_many_calls) == [1, 1, 2]
     assert journal.pending == {}
+
+
+@pytest.mark.asyncio
+async def test_reserve_conflict_skips_only_that_route_and_admits_the_rest_of_the_batch():
+    subscriptions = (
+        _subscription(bot_id=1, account_id=10, category_user_id=100),
+        _subscription(bot_id=2, account_id=10, category_user_id=100),
+    )
+    index = StreamSubscriptionIndex(subscriptions)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(), recorded_at=NOW)
+    journal = ConflictFirstReservationJournal()
+    handler = AsyncMock(side_effect=_result)
+    coordinator = ShadowEvaluationCoordinator(index, pipeline, journal, FakeStateStore(), handler)
+    await coordinator.start()
+
+    report = await coordinator.capture_closes((_candle(),))
+    await coordinator.scheduler.join()
+    telemetry = await coordinator.telemetry()
+    await coordinator.stop()
+
+    # Only the non-conflicting route (bot 2) was reserved and admitted; the
+    # conflicting route (bot 1) was skipped, not scheduled, and not journaled.
+    assert report.reserved == 1
+    assert report.admitted == 1
+    assert handler.await_count == 1
+    assert [call.args[0].subscription.bot_id for call in handler.await_args_list] == [2]
+    assert telemetry["conflict_skipped"] == 1
+    assert telemetry["failures"] == 0
 
 
 @pytest.mark.asyncio
