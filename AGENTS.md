@@ -36,11 +36,52 @@ before touching code. Do not force anything.
 ## Evidence-driven audit-fix authority
 
 When the `evidence-driven-audit-fix` skill is running and an issue is resolved
-(failing test first, minimal root-cause fix, touched-area suite green with zero
+(failing test first, minimal root-cause fix, critical-path tests green with zero
 failures AND zero warnings, `git diff` self-checked), it may commit, tag, and
 deploy without asking — this satisfies the git safety default for that flow.
 Releases still go through this file's own protocol (dev branches, CHANGELOG,
 both health endpoints). Outside the skill, leave work uncommitted for review.
+
+## How work gets done here: delegation, testing, deploys, cleanup
+
+(Louis, 2026-09-27. The generic version lives in Louis's global CLAUDE.md;
+this is what it means in this repo.)
+
+- **Orchestrate, delegate specified work.** The orchestrating agent decides
+  what to build; once a task has clear expectations it goes to the cheapest
+  competent model (Sonnet for ports, golden tests and integration; Haiku for
+  mechanical edits, searches and read-only prod monitoring), which reports
+  back. The orchestrator re-runs the gates itself and accepts or rejects.
+- **Agent ground rules:** at most 4 subagents at once, none of which spawns
+  its own; one owner per file; concurrent code-editing agents each get their
+  own worktree (`.claude/worktrees/`); agents never commit, push, switch
+  branches, touch fedora, or deploy. In an agent worktree, symlink the real
+  venv by absolute path and never `git add -A` (the symlink would be
+  committed). Each agent running the parity suite gets its own Postgres
+  cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
+- **Clean up after integrating:** remove the agent's worktree, delete its
+  branch locally and on origin, stop its parity cluster. Only `main`,
+  `release/v3.x`, active feature branches and `archive/python-backend-v3.54.1`
+  should exist on origin.
+- **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
+  --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
+  is for on-demand assurance.
+- **Deploy success is observed on fedora:** trading is happening (fresh rows in
+  `trading.trades`, no flood of "evaluation snapshot blocked" in the trader
+  log), stream warmup actually completes (`zenith:market-stream:health`
+  `warmup`), and the change itself is seen working. Both `/api/health` roles
+  reporting the tag is necessary but not sufficient.
+- **Track warmup after every restart that needs it** (any deploy where zgctl
+  prints "Quote warmup restarts", full-stack restarts, rollbacks, host moves):
+  start warmup tracking immediately and keep it running until warmup completes,
+  reporting plateaus or regressions (progress dropping, gaps rising, 429s, stuck
+  live gaps, evaluations blocked) as they happen. A deploy is not successful
+  until warmup has completed and trading is happening.
+- **The orchestrator does not code:** it plans, briefs cheaper agents, reviews,
+  verifies, integrates and documents; it codes itself only for deep
+  investigation or when the agents aren't getting it.
+- **User priorities override queued work:** if prod stops trading, that is the
+  top priority until it is fixed and confirmed.
 
 ## Core rules (see CLAUDE.md for the full set)
 

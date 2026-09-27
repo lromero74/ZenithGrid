@@ -12,6 +12,8 @@ python3 scripts/select_tests.py --run            # run it
 python3 scripts/select_tests.py --base v3.57.2   # everything changed since a release
 python3 scripts/select_tests.py --files a.py b.ts
 python3 scripts/select_tests.py --full --run     # every suite (backend, frontend, Rust, parity)
+python3 scripts/select_tests.py --verify         # run the full backend suite once and report
+                                                  # any failure the selection would have missed
 ```
 
 Exit status: `0` selected (and passed, with `--run`); `1` a selected suite
@@ -36,6 +38,44 @@ Two layers, both maintained in the repository:
    `deployment/**` the deployment tests, `scripts/**` and migrations run the
    tests that mention the file, documentation needs nothing.
 
+## Aggregates: tests the import graph can never select
+
+Some tests assert an invariant over the *whole* tree instead of importing the
+modules they depend on — a file-size ratchet, an import-cycle/layering guard,
+a symbol-registry snapshot, a "no write route uses the cached auth dependency"
+scan. There is no import edge from the changed module to these tests, so the
+import graph alone would miss them regardless of how thorough it is.
+
+`scripts/test_paths.toml` has an `[[aggregate]]` table for exactly this: each
+entry is `{ globs = [...], tests = [...] }`. Any changed path matching an
+aggregate's globs adds its `tests` to the backend selection, on top of
+whatever the import graph and the ordered `[[rule]]` table already picked
+(including for `backend/app/**` python, which today goes only through the
+import graph). Currently declared:
+
+- `backend/app/**` → `test_file_sizes.py`, `test_import_graph.py`,
+  `test_auth_dependencies.py` (its `test_cached_dep_never_guards_writes`
+  walks every app module for a decorator pattern).
+- `backend/app/**` + `scripts/symbol_registry.py` + `docs/symbol_registry.json`
+  → `test_symbol_registry.py`.
+
+Some tests that scan broadly are *not* declared, because they're already
+reached correctly: `test_pagination_bounds.py`, `test_reports_router*.py`, and
+`test_main_single_user_mode.py` walk `app.routes`, but only ever through
+`app.main` — and every live route module is transitively imported by
+`app.main`, so the import graph's dependents() traversal already reaches them
+for any change that could affect what they check. These, plus a couple of
+tests that load one specific script by its own name (already covered by the
+`scripts/**` rules), are listed in `[exempt]` with a one-line reason instead.
+
+**Discovery guard.** `backend/tests/test_select_tests.py::TestDiscoveryGuard`
+scans every `backend/tests/**/test_*.py` for the markers above (`.rglob(`,
+`os.walk(`, `glob.glob(`, `.iterdir(`, `walk_packages`, loading a file under
+`scripts/` by path, or iterating `app.routes`/`app.router.routes`) and fails,
+listing the offender, if it's neither declared under an `[[aggregate]]` nor
+present in `[exempt]` with a non-empty reason. Add a new tree-walking test by
+declaring it in one of those two places in the same commit.
+
 ## Guards that keep it honest
 
 - **Uncovered:** a changed backend module that no test reaches (or a script or
@@ -47,6 +87,11 @@ Two layers, both maintained in the repository:
   config) select the whole backend suite.
 - The selector's own behaviour is pinned by `backend/tests/test_select_tests.py`,
   which is selected whenever the selector or its rules change.
+- **`--verify`:** runs the full backend suite once and prints `MISSED: <path>`
+  for every failing test file the current selection would not have run, then
+  exits `1` if any were missed. Use it when you're not sure a new aggregate or
+  rule is complete — it's the ground-truth check the discovery guard exists to
+  make unnecessary in the common case.
 
 ## What "success" means for a deploy
 
