@@ -293,10 +293,11 @@ unit `Conflicts=zenithgrid-local.service`, so the two layouts never run together
   packages are web-only because nothing else imports them
   (`test_only_app_assembly_imports_router_packages`).
 - `zgctl.py deploy vX.Y.Z --yes` (on fedora, from `~/ZenithGrid`): checks the
-  frontend build is uploaded, checks out the tag, activates the frontend,
-  restarts the plan's services in dependency order with readiness gates and the
-  orphan check, then verifies both roles report the tag. Without `--yes` it is a
-  dry run. It refuses releases with migrations (follow step 5 by hand).
+  frontend build is uploaded, checks out the tag, installs Python requirements
+  if backend/requirements.txt changed, activates the frontend, restarts the
+  plan's services in dependency order with readiness gates and the orphan check,
+  then verifies both roles report the tag. Without `--yes` it is a dry run. It
+  refuses releases with migrations (follow step 5 by hand).
 - `zgctl.py restart SERVICE... --yes`, `zgctl.py status`.
 - `zgctl.py adopt --yes` switches from `zenithgrid-local.service` to the
   per-service units (one full restart); `zgctl.py adopt --rollback --yes`
