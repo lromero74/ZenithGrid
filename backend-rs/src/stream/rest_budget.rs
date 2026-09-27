@@ -13,6 +13,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
+use super::repair_coordination::{RebalanceInputs, rebalance_rest_budget};
 use crate::pyfmt::{py_floordiv, py_round};
 
 pub const STREAM_REPLAY_REQUESTS_PER_MINUTE: i64 = 3;
@@ -308,6 +309,15 @@ impl SharedBudget {
     pub async fn record_rate_limit(&self) {
         let now = self.now();
         self.inner.lock().await.record_rate_limit(now);
+    }
+
+    /// Recompute and apply owner limits under the lock
+    /// (repair_coordination.rebalance_rest_budget), using this budget's own
+    /// clock (429 recovery is measured on it).
+    pub async fn rebalance(&self, inputs: &RebalanceInputs<'_>) -> Result<(), String> {
+        let now = self.now();
+        let mut budget = self.inner.lock().await;
+        rebalance_rest_budget(&mut budget, now, inputs)
     }
 
     pub async fn snapshot(&self) -> Value {
