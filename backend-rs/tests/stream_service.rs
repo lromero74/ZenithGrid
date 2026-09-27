@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::io::BufRead;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -155,16 +156,37 @@ async fn fake_ws(frames: Arc<Vec<String>>, subs: Subscriptions, clock: SimClock)
     addr
 }
 
+/// The canonical REST price every fake candle carries: distinct from any
+/// recorded trade, so a finalized minute is recognizable in the store.
+const CANONICAL_PRICE: &str = "12345.6";
+
 async fn fake_rest(products: Vec<String>) -> SocketAddr {
     let body = json!({"products": products.iter().map(|p| json!({
         "product_id": p, "status": "online", "trading_disabled": false})).collect::<Vec<_>>()});
-    let app = axum::Router::new().route(
-        "/api/v3/brokerage/market/products",
-        axum::routing::get(move || {
-            let body = body.clone();
-            async move { axum::Json(body) }
-        }),
-    );
+    // Public candles: one flat candle per minute of the window, newest first.
+    let candles = |axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>| async move {
+        let start: i64 = q["start"].parse().unwrap();
+        let end: i64 = q["end"].parse().unwrap();
+        assert_eq!(q["granularity"], "ONE_MINUTE");
+        let rows: Vec<Value> = (start.div_euclid(60)..end.div_euclid(60))
+            .rev()
+            .map(|m| json!({"start": (m * 60).to_string(), "low": CANONICAL_PRICE, "high": CANONICAL_PRICE,
+                           "open": CANONICAL_PRICE, "close": CANONICAL_PRICE, "volume": "1"}))
+            .collect();
+        axum::Json(json!({"candles": rows}))
+    };
+    let app = axum::Router::new()
+        .route(
+            "/api/v3/brokerage/market/products",
+            axum::routing::get(move || {
+                let body = body.clone();
+                async move { axum::Json(body) }
+            }),
+        )
+        .route(
+            "/api/v3/brokerage/market/products/{product}/candles",
+            axum::routing::get(candles),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -219,6 +241,9 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             "ZENITH_STREAM_CHECKPOINT_SECONDS" => Some("0.1".into()),
             "ZENITH_STREAM_STALE_AFTER_SECONDS" => Some("3".into()),
             "ZENITH_STREAM_RECONNECT_MAX_SECONDS" => Some("1".into()),
+            // The REST budget paces in real seconds; the sim clock runs 60x.
+            "ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE" => Some("360".into()),
+            "ZENITH_STREAM_FINALIZE_SECONDS" => Some("0.05".into()),
             _ => None,
         }
     };
@@ -253,9 +278,11 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
                 .iter()
                 .all(|s| s["connected"] == json!(true));
             let published = health["published"]["ONE_MINUTE"].as_u64().unwrap_or(0);
+            let finalized = health["canonical"]["finalized"].as_u64().unwrap_or(0);
             if reconnects >= 2
                 && connected
                 && published > 0
+                && finalized > 0
                 && !keys(&mut conn, "zenith:market-stream-rs:candle:*")
                     .await
                     .is_empty()
@@ -325,6 +352,37 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
         !history.is_empty(),
         "history lists are written for registered series"
     );
+
+    // Canonical finalization: settled live minutes were replaced by the REST
+    // reference and persisted, with no REST or apply errors.
+    let canonical = &health["canonical"];
+    assert_eq!(canonical["enabled"], json!(true), "{canonical}");
+    assert!(canonical["finalized"].as_u64().unwrap() > 0, "{canonical}");
+    assert_eq!(canonical["errors"], json!(0), "{canonical}");
+    assert_eq!(canonical["rest_errors"], json!(0), "{canonical}");
+    let mut canonical_minutes = 0;
+    for key in keys(
+        &mut conn,
+        "zenith:market-stream-rs:candle-history:*:ONE_MINUTE",
+    )
+    .await
+    {
+        let rest = key.trim_start_matches("zenith:market-stream-rs:candle-history:");
+        let (p, t) = rest.rsplit_once(':').unwrap();
+        let rows: Vec<String> = redis::cmd("LRANGE")
+            .arg(&key)
+            .arg(0)
+            .arg(-1)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        canonical_minutes += rows
+            .iter()
+            .map(|raw| decode_candle(p, t, raw).unwrap())
+            .filter(|c| c.close.to_string() == CANONICAL_PRICE)
+            .count();
+    }
+    assert!(canonical_minutes > 0, "no canonical minute was persisted");
 
     // Each socket subscribed exactly the planned messages for its shard.
     let rest_products: Vec<Value> = products
