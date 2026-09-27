@@ -19,8 +19,10 @@ from app.models import EmailVerificationToken
 from app.utils.client_ip import client_ip_from_request
 from app.services.auth_helpers import get_user_by_email, hash_password
 from app.auth_routers.rate_limiters import (
+    _check,
     _check_forgot_pw_rate_limit,
     _is_forgot_pw_email_rate_limited,
+    _record,
     _record_forgot_pw_attempt,
     _record_forgot_pw_email_attempt,
 )
@@ -98,12 +100,20 @@ async def forgot_password(
 @router.post("/reset-password")
 async def reset_password(
     request: ResetPasswordRequest,
+    http_request: Request,
     db: AsyncSession = Depends(get_db)
 ):
     """
     Reset password using a token from the reset email.
     Invalidates all existing sessions by updating updated_at.
     """
+    # Rate limit token-guessing attempts by IP. Tokens are unguessable
+    # uuid4 hex (128 bits) so this is defense-in-depth, not the primary
+    # control — but an unlimited endpoint is still an unnecessary gap.
+    client_ip = client_ip_from_request(http_request)
+    await _check("reset_pw_verify", f"reset_pw_verify:{client_ip}", "Too many password reset attempts.")
+    await _record("reset_pw_verify", f"reset_pw_verify:{client_ip}")
+
     result = await db.execute(
         select(EmailVerificationToken).where(
             EmailVerificationToken.token == request.token,
