@@ -58,38 +58,42 @@ def backend_tests(plan):
 
 
 class TestBackendSelection:
+    """Pure import-graph mechanics: aggregates=[] so these don't also pick up
+    whatever [[aggregate]] entries the real test_paths.toml happens to declare
+    for backend/app/** (that behavior has its own tests in TestAggregateRules)."""
+
     def test_leaf_change_selects_every_transitive_dependent_test(self, sel, repo):
-        plan = sel.plan_for(["backend/app/leaf.py"], root=repo)
+        plan = sel.plan_for(["backend/app/leaf.py"], root=repo, aggregates=[])
         assert backend_tests(plan) == ["tests/test_leaf.py", "tests/test_mid.py"]
         assert plan.uncovered == []
 
     def test_unrelated_tests_are_not_selected(self, sel, repo):
-        plan = sel.plan_for(["backend/app/other.py"], root=repo)
+        plan = sel.plan_for(["backend/app/other.py"], root=repo, aggregates=[])
         assert backend_tests(plan) == ["tests/test_other.py"]
 
     def test_relative_imports_are_followed(self, sel, repo):
-        plan = sel.plan_for(["backend/app/pkg/sibling.py"], root=repo)
+        plan = sel.plan_for(["backend/app/pkg/sibling.py"], root=repo, aggregates=[])
         assert backend_tests(plan) == ["tests/test_rel.py"]
 
     def test_mock_patch_strings_count_as_dependencies(self, sel, repo):
-        plan = sel.plan_for(["backend/app/patched.py"], root=repo)
+        plan = sel.plan_for(["backend/app/patched.py"], root=repo, aggregates=[])
         assert backend_tests(plan) == ["tests/test_patch.py"]
 
     def test_a_changed_test_file_runs_itself(self, sel, repo):
-        plan = sel.plan_for(["backend/tests/test_other.py"], root=repo)
+        plan = sel.plan_for(["backend/tests/test_other.py"], root=repo, aggregates=[])
         assert backend_tests(plan) == ["tests/test_other.py"]
 
     def test_conftest_change_runs_the_whole_backend_suite(self, sel, repo):
-        plan = sel.plan_for(["backend/tests/conftest.py"], root=repo)
+        plan = sel.plan_for(["backend/tests/conftest.py"], root=repo, aggregates=[])
         assert plan.suites["backend"] == sel.ALL
 
     def test_changed_module_without_any_test_is_reported_uncovered(self, sel, repo):
-        plan = sel.plan_for(["backend/app/uncovered.py"], root=repo)
+        plan = sel.plan_for(["backend/app/uncovered.py"], root=repo, aggregates=[])
         assert plan.uncovered == ["backend/app/uncovered.py"]
         assert "backend" not in plan.suites
 
     def test_deleted_module_falls_back_to_the_whole_backend_suite(self, sel, repo):
-        plan = sel.plan_for(["backend/app/removed.py"], root=repo)
+        plan = sel.plan_for(["backend/app/removed.py"], root=repo, aggregates=[])
         assert plan.suites["backend"] == sel.ALL
 
 
@@ -117,7 +121,7 @@ class TestPathRules:
 
 class TestCommands:
     def test_commands_run_only_the_selected_suites(self, sel, repo):
-        plan = sel.plan_for(["backend/app/leaf.py", "frontend/src/a.ts"], root=repo)
+        plan = sel.plan_for(["backend/app/leaf.py", "frontend/src/a.ts"], root=repo, aggregates=[])
         commands = sel.commands(plan)
         assert commands[0][0] == "backend"
         assert commands[0][1][-2:] == ["tests/test_leaf.py", "tests/test_mid.py"]
@@ -146,3 +150,109 @@ def test_real_repo_repair_coordination_selects_a_narrow_critical_path(sel):
     selected = backend_tests(plan)
     assert "tests/market_stream/test_repair_coordination.py" in selected
     assert 0 < len(selected) < 60
+
+
+def test_real_repo_backend_change_selects_the_declared_aggregates(sel):
+    """A backend/app change must also pull in the tree-wide aggregate tests
+    (file-size ratchet, import-graph guard, symbol-registry snapshot) — these
+    check every module, not just ones the import graph can trace back to."""
+    plan = sel.plan_for(["backend/app/market_stream/warmup.py"], root=REPO_ROOT)
+    selected = backend_tests(plan)
+    for expected in ("tests/test_file_sizes.py", "tests/test_import_graph.py",
+                     "tests/test_symbol_registry.py"):
+        assert expected in selected, f"{expected} missing from: {selected}"
+
+
+class TestAggregateRules:
+    """[[aggregate]] entries in test_paths.toml add tests on top of whatever
+    the import graph/rules already picked, for any changed path matching
+    their globs — including backend/app python, which today only goes
+    through the import graph."""
+
+    def test_matching_aggregate_adds_its_tests(self, sel, repo):
+        aggregates = [{"globs": ["backend/app/**"], "tests": ["tests/test_tree_wide.py"]}]
+        plan = sel.plan_for(["backend/app/leaf.py"], root=repo, aggregates=aggregates)
+        selected = backend_tests(plan)
+        # Both the import-graph pick and the declared aggregate must be present.
+        assert "tests/test_leaf.py" in selected
+        assert "tests/test_mid.py" in selected
+        assert "tests/test_tree_wide.py" in selected
+
+    def test_non_matching_aggregate_is_not_added(self, sel, repo):
+        aggregates = [{"globs": ["docs/**"], "tests": ["tests/test_tree_wide.py"]}]
+        plan = sel.plan_for(["backend/app/leaf.py"], root=repo, aggregates=aggregates)
+        assert "tests/test_tree_wide.py" not in backend_tests(plan)
+
+    def test_aggregate_applies_to_non_backend_paths_too(self, sel, repo):
+        aggregates = [{"globs": ["scripts/symbol_registry.py"], "tests": ["tests/test_symbol_registry.py"]}]
+        plan = sel.plan_for(["scripts/symbol_registry.py"], root=repo, aggregates=aggregates)
+        # scripts/** also matches the "referencing" rule from the real test_paths.toml;
+        # the aggregate's test must be present regardless of what that rule finds.
+        assert "tests/test_symbol_registry.py" in backend_tests(plan)
+
+
+class TestDiscoveryGuard:
+    """backend/tests/**/test_*.py files that walk the tree (rglob, os.walk,
+    glob.glob, iterdir, walk_packages, loading a scripts/ file by path, or
+    iterating app.routes) must each be declared under an [[aggregate]] or
+    listed in [exempt] with a reason — otherwise a future one could silently
+    slip through the selector the same way these did."""
+
+    def test_every_tree_walking_test_is_declared_or_exempt(self, sel):
+        found = sel.tree_walking_test_files(REPO_ROOT / "backend")
+        toml = sel._load_toml()
+        declared = {t for agg in toml.get("aggregate", []) for t in agg["tests"]}
+        exempt = set(toml.get("exempt", {}).keys())
+        missing = sorted(found - declared - exempt)
+        assert not missing, (
+            "tree-walking test(s) neither declared under [[aggregate]] nor "
+            f"listed in [exempt] with a reason: {missing}"
+        )
+
+    def test_exempt_entries_all_have_a_non_empty_reason(self, sel):
+        toml = sel._load_toml()
+        bad = [k for k, v in toml.get("exempt", {}).items() if not isinstance(v, str) or not v.strip()]
+        assert not bad, f"exempt entries missing a reason: {bad}"
+
+    def test_declared_and_exempt_paths_actually_exist(self, sel):
+        """Catches stale entries left after a rename/delete."""
+        toml = sel._load_toml()
+        backend = REPO_ROOT / "backend"
+        missing = []
+        for agg in toml.get("aggregate", []):
+            for t in agg["tests"]:
+                if not (backend / t).exists():
+                    missing.append(t)
+        for t in toml.get("exempt", {}):
+            if not (backend / t).exists():
+                missing.append(t)
+        assert not missing, f"declared/exempt test path(s) no longer exist: {missing}"
+
+
+class TestVerifyFlag:
+    """--verify computes, without ever running pytest itself in these tests,
+    which failing test files a given selection would have missed."""
+
+    def test_parses_failed_files_from_pytest_rf_output(self, sel):
+        output = (
+            "FAILED tests/test_a.py::test_x - AssertionError: boom\n"
+            "FAILED tests/routers/test_b.py::TestC::test_y - ValueError\n"
+            "1 passed, 2 failed in 0.12s\n"
+        )
+        assert sel._parse_failed_files(output) == {"tests/test_a.py", "tests/routers/test_b.py"}
+
+    def test_parses_no_failures(self, sel):
+        assert sel._parse_failed_files("5 passed in 0.10s\n") == set()
+
+    def test_missed_tests_reports_failures_outside_the_selection(self, sel):
+        plan = sel.Plan(suites={"backend": ["tests/test_a.py"]})
+        missed = sel.missed_tests(plan, {"tests/test_a.py", "tests/test_b.py"})
+        assert missed == ["tests/test_b.py"]
+
+    def test_missed_tests_empty_when_selection_covers_everything(self, sel):
+        plan = sel.Plan(suites={"backend": ["tests/test_a.py", "tests/test_b.py"]})
+        assert sel.missed_tests(plan, {"tests/test_a.py"}) == []
+
+    def test_missed_tests_empty_when_selection_is_full_suite(self, sel):
+        plan = sel.Plan(suites={"backend": sel.ALL})
+        assert sel.missed_tests(plan, {"tests/test_a.py"}) == []

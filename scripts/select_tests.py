@@ -12,10 +12,13 @@ docs/CRITICAL_PATH_TESTING.md.
     python3 scripts/select_tests.py --files a.py b.ts
     python3 scripts/select_tests.py --run            # run the selection
     python3 scripts/select_tests.py --full --run     # everything, for assurance
+    python3 scripts/select_tests.py --verify         # run the full suite once and report
+                                                      # any failure the selection would miss
 
-Exit status: 0 selected (and passed, with --run); 1 a selected suite failed;
-2 a changed backend module has no test reaching it (write one, or pass
---allow-uncovered) or a path matches no rule (extend test_paths.toml).
+Exit status: 0 selected (and passed, with --run); 1 a selected suite failed
+(or, with --verify, the selection missed a real failure); 2 a changed backend
+module has no test reaching it (write one, or pass --allow-uncovered) or a
+path matches no rule (extend test_paths.toml).
 """
 
 from __future__ import annotations
@@ -36,6 +39,19 @@ RULES_PATH = Path(__file__).resolve().parent / "test_paths.toml"
 ALL = "all"
 SUITE_DIRS = {"backend": "backend", "frontend": "frontend", "rust": "backend-rs", "parity": "parity"}
 _APP_STRING = re.compile(r"^app(?:\.\w+)+$")
+
+# Markers a backend/tests/**/test_*.py file trips when it asserts an invariant
+# over the WHOLE tree (or a scanned subset of it) instead of importing the
+# modules it depends on — the import graph can never select these on its own,
+# because there is no import edge to follow. See tree_walking_test_files().
+_TREE_WALK_MARKERS = (
+    re.compile(r"\.rglob\("),
+    re.compile(r"os\.walk\("),
+    re.compile(r"glob\.glob\("),
+    re.compile(r"\.iterdir\("),
+    re.compile(r"walk_packages"),
+    re.compile(r"app\.routes\b|app\.router\.routes\b"),
+)
 
 
 @dataclass
@@ -126,9 +142,33 @@ class ImportGraph:
         )
 
 
-def _load_rules(path: Path = RULES_PATH) -> list[dict]:
+def _load_toml(path: Path = RULES_PATH) -> dict:
     with path.open("rb") as handle:
-        return tomllib.load(handle)["rule"]
+        return tomllib.load(handle)
+
+
+def _load_rules(path: Path = RULES_PATH) -> list[dict]:
+    return _load_toml(path)["rule"]
+
+
+def _load_aggregates(path: Path = RULES_PATH) -> list[dict]:
+    return _load_toml(path).get("aggregate", [])
+
+
+def tree_walking_test_files(backend: Path) -> set[str]:
+    """backend/tests/**/test_*.py files tripping a _TREE_WALK_MARKERS marker,
+    as paths relative to `backend` (e.g. "tests/test_file_sizes.py") — the
+    same format [[aggregate]].tests and [exempt] keys use. Used by the
+    discovery guard (backend/tests/test_select_tests.py) to make sure every
+    such file is either declared under an [[aggregate]] or listed in
+    [exempt] with a reason."""
+    hits = set()
+    for path in sorted((backend / "tests").rglob("test_*.py")):
+        text = path.read_text(errors="ignore")
+        is_scripts_spec = "spec_from_file_location" in text and '"scripts"' in text
+        if is_scripts_spec or any(marker.search(text) for marker in _TREE_WALK_MARKERS):
+            hits.add(str(path.relative_to(backend)))
+    return hits
 
 
 def _referencing_tests(root: Path, changed: str) -> list[str]:
@@ -143,11 +183,16 @@ def _referencing_tests(root: Path, changed: str) -> list[str]:
     return sorted(hits)
 
 
-def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | None = None) -> Plan:
+def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | None = None,
+             aggregates: list[dict] | None = None) -> Plan:
     plan = Plan()
     rules = rules if rules is not None else _load_rules()
+    aggregates = aggregates if aggregates is not None else _load_aggregates()
     graph: ImportGraph | None = None
     for path in sorted(set(changed)):
+        for aggregate in aggregates:
+            if any(fnmatch.fnmatchcase(path, glob) for glob in aggregate["globs"]):
+                plan.add("backend", list(aggregate["tests"]))
         is_backend_python = path.endswith(".py") and path.startswith(("backend/app/", "backend/tests/"))
         if is_backend_python and path != "backend/tests/conftest.py":
             graph = graph or ImportGraph(root / "backend")
@@ -204,6 +249,39 @@ def commands(plan: Plan) -> list[tuple[str, list[str]]]:
     return out
 
 
+def _parse_failed_files(output: str) -> set[str]:
+    """Test files with a failure, from pytest's `-rf` short summary lines
+    ("FAILED tests/test_a.py::test_x - AssertionError: ..."). Order/reason
+    text after the node id is ignored."""
+    failed = set()
+    for line in output.splitlines():
+        if line.startswith("FAILED "):
+            node_id = line[len("FAILED "):].split(" ", 1)[0]
+            failed.add(node_id.split("::", 1)[0])
+    return failed
+
+
+def missed_tests(plan: Plan, failing_files: set[str]) -> list[str]:
+    """Failing backend test files that `plan`'s selection would not have run.
+    Empty when the selection is the full suite (nothing can be missed)."""
+    target = plan.suites.get("backend")
+    if target == ALL:
+        return []
+    selected = set(target or ())
+    return sorted(failing_files - selected)
+
+
+def _run_full_backend_and_get_failures(root: Path = REPO_ROOT) -> set[str]:
+    """Run the whole backend suite once and return the set of test files
+    (relative to backend/) that had at least one failure."""
+    result = subprocess.run(
+        ["./venv/bin/python3", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf"],
+        cwd=root / "backend", capture_output=True, text=True,
+    )
+    print(result.stdout[-4000:])
+    return _parse_failed_files(result.stdout)
+
+
 def changed_files(base: str, root: Path = REPO_ROOT) -> list[str]:
     def git(*args: str) -> list[str]:
         result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True)
@@ -226,6 +304,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--full", action="store_true", help="every suite, for assurance")
     parser.add_argument("--run", action="store_true", help="run the selected suites")
     parser.add_argument("--allow-uncovered", action="store_true", help="do not fail on untested changes")
+    parser.add_argument("--verify", action="store_true",
+                        help="run the full backend suite once and report any failure the "
+                             "selection for this change would have missed (exit 1 if any)")
     args = parser.parse_args(argv)
 
     if args.full:
@@ -234,6 +315,14 @@ def main(argv: list[str] | None = None) -> int:
         files = args.files if args.files else changed_files(args.base)
         print(f"{len(files)} changed file(s)")
         plan = plan_for(files)
+    if args.verify:
+        failing = _run_full_backend_and_get_failures()
+        missed = missed_tests(plan, failing)
+        for path in missed:
+            print(f"MISSED: {path}")
+        if not missed:
+            print("verify: full suite failures (if any) were all within the selection")
+        return 1 if missed else 0
     for suite, target in plan.suites.items():
         if target == ALL:
             shown = "ALL"
