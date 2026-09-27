@@ -34,6 +34,8 @@ _mfa_attempts: dict = defaultdict(list)
 _disposable_email_attempts: dict = defaultdict(list)
 _refresh_attempts: dict = defaultdict(list)
 _change_pw_attempts: dict = defaultdict(list)
+_reset_pw_verify_attempts: dict = defaultdict(list)
+_verify_email_token_attempts: dict = defaultdict(list)
 
 _CATEGORY_STORE = {
     "login":              _login_attempts,
@@ -46,6 +48,8 @@ _CATEGORY_STORE = {
     "disposable_email":   _disposable_email_attempts,
     "refresh":            _refresh_attempts,
     "change_pw":          _change_pw_attempts,
+    "reset_pw_verify":    _reset_pw_verify_attempts,
+    "verify_email_token": _verify_email_token_attempts,
 }
 
 # Track whether a key has been warmed from DB

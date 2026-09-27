@@ -13,7 +13,7 @@ import base64
 import io
 import logging
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from PIL import Image
@@ -25,6 +25,14 @@ logger = logging.getLogger(__name__)
 # Image download settings
 IMAGE_DOWNLOAD_TIMEOUT = 10  # seconds
 MAX_IMAGE_SIZE = 2 * 1024 * 1024  # 2MB max
+
+# Redirects are followed manually (never by aiohttp itself): the initial URL
+# passes validate_url_not_internal, but a 302 to an internal/metadata address
+# would otherwise bypass that check entirely (aiohttp's default allow_redirects
+# follows the chain before our code ever sees an intermediate response). Every
+# hop is re-validated. Mirrors the pattern in article_content_service.py.
+_MAX_REDIRECT_HOPS = 5
+_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 # Filesystem storage directory (relative to backend/)
 NEWS_IMAGES_DIR = get_backend_root() / "news_images"
@@ -77,42 +85,64 @@ async def download_image(session: aiohttp.ClientSession, url: str) -> Optional[t
             logger.warning(f"Blocked SSRF attempt in image download: {url} - {e}")
             return None
 
-        async with session.get(
-            url,
-            timeout=aiohttp.ClientTimeout(total=IMAGE_DOWNLOAD_TIMEOUT),
-            headers={
-                'User-Agent': 'Mozilla/5.0 (compatible; ZenithGrid/1.0)',
-                'Accept': 'image/*'
-            }
-        ) as response:
-            if response.status != 200:
-                logger.debug(f"Failed to download image (status {response.status}): {url}")
-                return None
+        current_url = url
+        for _ in range(_MAX_REDIRECT_HOPS + 1):
+            async with session.get(
+                current_url,
+                timeout=aiohttp.ClientTimeout(total=IMAGE_DOWNLOAD_TIMEOUT),
+                headers={
+                    'User-Agent': 'Mozilla/5.0 (compatible; ZenithGrid/1.0)',
+                    'Accept': 'image/*'
+                },
+                allow_redirects=False,
+            ) as response:
+                if response.status in _REDIRECT_STATUSES:
+                    location = response.headers.get('Location')
+                    if not location:
+                        logger.debug(f"Redirect without Location header: {current_url}")
+                        return None
+                    next_url = urljoin(current_url, location)
+                    try:
+                        validate_url_not_internal(next_url)
+                    except ValueError as e:
+                        logger.warning(
+                            f"Blocked SSRF redirect in image download: {current_url} -> {next_url} - {e}"
+                        )
+                        return None
+                    current_url = next_url
+                    continue
 
-            # Check content type
-            content_type = response.headers.get('Content-Type', '')
-            if not content_type.startswith('image/'):
-                logger.debug(f"Not an image (content-type: {content_type}): {url}")
-                return None
-
-            # Get MIME type from header, fallback to URL extension
-            mime_type = get_mime_type_from_content_type(content_type)
-
-            # Check content length if available
-            content_length = response.headers.get('Content-Length')
-            if content_length and int(content_length) > MAX_IMAGE_SIZE:
-                logger.debug(f"Image too large ({content_length} bytes): {url}")
-                return None
-
-            # Download with size limit
-            data = b''
-            async for chunk in response.content.iter_chunked(8192):
-                data += chunk
-                if len(data) > MAX_IMAGE_SIZE:
-                    logger.debug(f"Image exceeded size limit during download: {url}")
+                if response.status != 200:
+                    logger.debug(f"Failed to download image (status {response.status}): {current_url}")
                     return None
 
-            return (data, mime_type)
+                # Check content type
+                content_type = response.headers.get('Content-Type', '')
+                if not content_type.startswith('image/'):
+                    logger.debug(f"Not an image (content-type: {content_type}): {current_url}")
+                    return None
+
+                # Get MIME type from header, fallback to URL extension
+                mime_type = get_mime_type_from_content_type(content_type)
+
+                # Check content length if available
+                content_length = response.headers.get('Content-Length')
+                if content_length and int(content_length) > MAX_IMAGE_SIZE:
+                    logger.debug(f"Image too large ({content_length} bytes): {current_url}")
+                    return None
+
+                # Download with size limit
+                data = b''
+                async for chunk in response.content.iter_chunked(8192):
+                    data += chunk
+                    if len(data) > MAX_IMAGE_SIZE:
+                        logger.debug(f"Image exceeded size limit during download: {current_url}")
+                        return None
+
+                return (data, mime_type)
+
+        logger.debug(f"Too many redirects downloading image: {url}")
+        return None
 
     except asyncio.TimeoutError:
         logger.debug(f"Timeout downloading image: {url}")
