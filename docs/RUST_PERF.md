@@ -19,6 +19,7 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | rust-0.6.0 | 8/393 | 8 | 8.8x | 13.5x | 8.4x | 496 MiB / 210 MiB |
 | rust-0.7.0 | 8/393 | 8 | 7.0x | 5.5x | 6.8x | 496 MiB / 255 MiB |
 | rust-0.8.0 | 8/394 | 8 | 9.8x | 8.5x | 9.4x | 303 MiB / 240 MiB |
+| rust-0.9.0 | 16/394 | 16 | 20.6x | 40.4x | 21.3x | 452 MiB / 287 MiB |
 
 ## rust-0.1.0 (measured 2026-09-25T06:39:24Z, 400 req @ concurrency 8)
 
@@ -122,3 +123,24 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | `GET /api/health` | 6.794 / 8.64 | 1.154 / 4.808 | 5.9x | 1157.8 | 5233.9 |
 | `GET /api/health/version` | 7.109 / 9.559 | 1.041 / 5.36 | 6.8x | 1100.5 | 5332.3 |
 | `GET /api/positions/` | 1049.982 / 1278.993 | 107.641 / 151.019 | 9.8x | 7.7 | 72.3 |
+
+## rust-0.9.0 (measured 2026-09-27T17:11:21Z, 400 req @ concurrency 8)
+
+| Route | Python p50 / p99 ms | Rust p50 / p99 ms | p50 speedup | Python rps | Rust rps |
+|---|---|---|---|---|---|
+| `GET /api/` | 6.366 / 7.567 | 1.063 / 4.288 | 6.0x | 1235.7 | 5601.3 |
+| `GET /api/auth/me` | 39.988 / 169.975 | 2.173 / 9.703 | 18.4x | 184.9 | 3163.8 |
+| `GET /api/bots/{bot_id}/logs` | 77.732 / 223.501 | 2.912 / 4.528 | 26.7x | 99.3 | 2597.6 |
+| `GET /api/brand` | 3.324 / 9.245 | 1.153 / 5.358 | 2.9x | 1796.0 | 5234.5 |
+| `GET /api/chat/unread` | 56.38 / 179.519 | 2.174 / 3.82 | 25.9x | 131.5 | 3455.5 |
+| `GET /api/donations` | 46.197 / 194.017 | 2.143 / 3.838 | 21.6x | 158.0 | 3461.0 |
+| `GET /api/donations/goal` | 54.379 / 208.763 | 2.674 / 4.339 | 20.3x | 135.5 | 2799.1 |
+| `GET /api/friends` | 78.098 / 247.238 | 2.054 / 3.394 | 38.0x | 92.1 | 3658.9 |
+| `GET /api/friends/blocked` | 48.741 / 177.103 | 2.2 / 4.384 | 22.2x | 154.3 | 3315.9 |
+| `GET /api/friends/requests` | 50.461 / 178.781 | 2.445 / 4.036 | 20.6x | 145.9 | 3129.3 |
+| `GET /api/friends/requests/sent` | 74.935 / 214.967 | 2.115 / 3.541 | 35.4x | 99.3 | 3516.8 |
+| `GET /api/game-history` | 54.322 / 198.877 | 2.796 / 4.921 | 19.4x | 132.9 | 2680.9 |
+| `GET /api/game-history/scores` | 53.103 / 199.918 | 2.481 / 5.865 | 21.4x | 140.4 | 2985.5 |
+| `GET /api/health` | 7.225 / 11.166 | 1.163 / 5.501 | 6.2x | 1050.4 | 4962.4 |
+| `GET /api/health/version` | 7.442 / 10.035 | 1.24 / 5.927 | 6.0x | 1055.3 | 4750.0 |
+| `GET /api/positions/` | 1091.676 / 1377.162 | 148.356 / 228.949 | 7.4x | 7.3 | 52.3 |
