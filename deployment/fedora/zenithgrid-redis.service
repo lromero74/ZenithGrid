@@ -1,0 +1,21 @@
+# ZenithGrid Valkey (per-service layout; docs/MODULAR_SERVICES.md stage A).
+[Unit]
+Description=ZenithGrid Valkey in zenith-box
+After=podman.socket
+Wants=podman.socket
+PartOf=zenithgrid.target
+Conflicts=zenithgrid-local.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/distrobox enter --name zenith-box -- /bin/true
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/run-valkey.sh
+ExecStop=/usr/bin/distrobox enter --name zenith-box -- /usr/bin/valkey-cli -h 127.0.0.1 -p 6379 shutdown save
+ExecStopPost=/usr/bin/distrobox enter --name zenith-box -- /bin/bash -c "pkill -KILL -f '[v]alkey-server /home/louis/zenithgrid-redis-data/valkey.conf' || true"
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=zenithgrid.target

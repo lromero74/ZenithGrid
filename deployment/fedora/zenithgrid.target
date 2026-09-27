@@ -1,0 +1,10 @@
+# The whole ZenithGrid stack in the per-service layout (stage A). Start/stop
+# everything with `systemctl --user start|stop zenithgrid.target`; use
+# deployment/zgctl.py for minimal restarts.
+[Unit]
+Description=ZenithGrid stack (per-service units)
+Wants=zenithgrid-postgres.service zenithgrid-redis.service zenithgrid-web.service zenithgrid-trader.service
+Conflicts=zenithgrid-local.service
+
+[Install]
+WantedBy=default.target
