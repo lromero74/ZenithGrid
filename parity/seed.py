@@ -7,7 +7,7 @@ Grows as routes are ported: add the rows a new scenario needs here.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta
 
 T0 = datetime(2026, 9, 1, 12, 0, 0)
 PASSWORD = "Parity-Passw0rd!"
@@ -23,6 +23,7 @@ SESSION_OK, SESSION_EXPIRED, SESSION_ENDED = (
     "00000000-0000-4000-8000-000000000002",
     "00000000-0000-4000-8000-000000000003",
 )
+GAME_CHESS, GAME_CHECKERS = "chess", "checkers"
 
 
 async def _populate(url: str) -> None:
@@ -53,6 +54,20 @@ async def _populate(url: str) -> None:
         await db.commit()
         from sqlalchemy import text
 
+        # Donation goal quarter bounds computed from real "now" (the route
+        # itself uses utcnow()), so the in/out-of-quarter rows below stay
+        # correctly classified no matter when the parity suite runs.
+        from app.utils.timeutil import utcnow as _utcnow
+
+        now = _utcnow()
+        quarter = (now.month - 1) // 3 + 1
+        quarter_start_month = (quarter - 1) * 3 + 1
+        quarter_start = datetime(now.year, quarter_start_month, 1)
+        in_quarter = quarter_start + timedelta(days=3)
+        in_quarter_2 = in_quarter + timedelta(hours=1)
+        in_quarter_3 = in_quarter + timedelta(hours=2)
+        before_quarter = quarter_start - timedelta(days=3)
+
         stmts = [
             # Bulk revocation: every token issued before 2099 is dead for user 5.
             f"UPDATE auth.users SET tokens_valid_after = '{FAR_FUTURE}' WHERE id = {BULK_REVOKED_ID}",
@@ -60,12 +75,17 @@ async def _populate(url: str) -> None:
             # RBAC: user 2 -> 2 groups -> roles -> permissions (overlapping on purpose).
             "INSERT INTO auth.permissions (id, name, description) VALUES "
             "(1, 'bots:read', 'Read bots'), (2, 'bots:write', NULL), (3, 'reports:read', 'Reports'), "
-            "(4, 'games:play', NULL), (5, 'social:chat', NULL)",
+            "(4, 'games:play', NULL), (5, 'social:chat', NULL), (6, 'games:multiplayer', NULL), "
+            "(7, 'admin:users', NULL)",
             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
             f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}')",
             f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
             f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}')",
-            "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES (1,1),(1,2),(1,3),(1,5),(2,1),(2,4)",
+            # Trader role (user 2) also gets games:multiplayer + admin:users so
+            # game-history/donations-admin happy paths and the viewer role
+            # (user 4: bots:read + games:play only) exercise the 403 branch.
+            "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES "
+            "(1,1),(1,2),(1,3),(1,5),(1,6),(1,7),(2,1),(2,4)",
             "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
             f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
             f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
@@ -217,6 +237,64 @@ async def _populate(url: str) -> None:
             "SELECT setval('auth.groups_id_seq', 100)",
             "SELECT setval('auth.roles_id_seq', 100)",
             "SELECT setval('auth.permissions_id_seq', 100)",
+            # Game history: user 2 has a chess win, a chess loss, and a
+            # checkers win (each vs. exactly one opponent, so opponent_names
+            # ordering is never ambiguous). User 6 only ever opposes user 2,
+            # never appears in user 2's own filtered history.
+            "INSERT INTO social.game_results (id, room_id, game_id, mode, started_at, finished_at, "
+            "result_data, tournament_id) VALUES "
+            "(201, 'room-201', 'chess', 'vs', '2026-09-10 10:00:00', '2026-09-10 10:15:00', "
+            "'{\"note\": \"g1\"}', NULL), "
+            "(202, 'room-202', 'chess', 'vs', '2026-09-11 10:00:00', '2026-09-11 10:20:00', NULL, NULL), "
+            "(203, 'room-203', 'checkers', 'vs', '2026-09-12 10:00:00', '2026-09-12 10:05:00', NULL, NULL)",
+            "INSERT INTO social.game_result_players (id, game_result_id, user_id, placement, score, "
+            "is_winner, stats) VALUES "
+            f"(1, 201, {USER_ID}, 1, 10, true, '{{\"streak\": 2}}'), "
+            f"(2, 201, {EXPIRED_MEMBER_ID}, 2, 5, false, NULL), "
+            f"(3, 202, {USER_ID}, 2, 3, false, NULL), "
+            f"(4, 202, {EXPIRED_MEMBER_ID}, 1, 8, true, NULL), "
+            f"(5, 203, {USER_ID}, 1, 20, true, NULL), "
+            f"(6, 203, {EXPIRED_MEMBER_ID}, 2, 15, false, NULL)",
+            "SELECT setval('social.game_results_id_seq', 1000)",
+            "SELECT setval('social.game_result_players_id_seq', 1000)",
+            # High scores: user 2 has one score per game_id (avoids any
+            # ordering ambiguity from the Python route's unordered dict-build
+            # loop); user 4's chess score must never leak into user 2's reply.
+            "INSERT INTO social.game_high_scores (id, user_id, game_id, score, score_type, difficulty, "
+            "updated_at) VALUES "
+            f"(1, {USER_ID}, 'chess', 100, 'high_score', NULL, '{T0}'), "
+            f"(2, {USER_ID}, 'checkers', 5, 'high_score', 'hard', '{T0}'), "
+            f"(3, {OTHER_ID}, 'chess', 999, 'high_score', NULL, '{T0}')",
+            "SELECT setval('social.game_high_scores_id_seq', 1000)",
+            # Donations: fixed months for the admin list's status/month
+            # filters, plus a quarter-relative pair for the goal endpoint
+            # (one inside the current quarter, one just before it).
+            "INSERT INTO reporting.donations (id, user_id, amount, currency, payment_method, "
+            "tx_reference, donor_name, notes, status, confirmed_by, donation_date, created_at, "
+            "updated_at) VALUES "
+            f"(501, {USER_ID}, 50.0, 'USD', 'paypal', 'tx1', 'Alice', NULL, 'confirmed', {ADMIN_ID}, "
+            f"'2026-08-15 10:00:00', '{T0}', '{T0}'), "
+            f"(502, {OTHER_ID}, 25.0, 'USD', 'venmo', NULL, NULL, NULL, 'pending', NULL, "
+            f"'2026-08-20 10:00:00', '{T0}', '{T0}'), "
+            f"(503, NULL, 100.0, 'USD', 'check', NULL, 'Anonymous Donor', NULL, 'rejected', {ADMIN_ID}, "
+            f"'2026-07-01 09:00:00', '{T0}', '{T0}'), "
+            f"(504, {USER_ID}, 75.5, 'USD', 'paypal', 'tx4', NULL, 'note', 'confirmed', {ADMIN_ID}, "
+            f"'2026-09-05 12:00:00', '{T0}', '{T0}')",
+            "INSERT INTO reporting.donations (id, user_id, amount, currency, payment_method, "
+            "tx_reference, donor_name, notes, status, confirmed_by, donation_date, created_at, "
+            "updated_at) VALUES "
+            f"(505, {USER_ID}, 40.0, 'USD', 'paypal', NULL, NULL, NULL, 'confirmed', NULL, "
+            f"'{in_quarter}', '{T0}', '{T0}'), "
+            f"(506, {OTHER_ID}, 10.5, 'USD', 'venmo', NULL, NULL, NULL, 'confirmed', NULL, "
+            f"'{in_quarter_2}', '{T0}', '{T0}'), "
+            f"(507, {USER_ID}, 999.0, 'USD', 'paypal', NULL, NULL, NULL, 'confirmed', NULL, "
+            f"'{before_quarter}', '{T0}', '{T0}'), "
+            f"(508, {USER_ID}, 500.0, 'USD', 'paypal', NULL, NULL, NULL, 'pending', NULL, "
+            f"'{in_quarter_3}', '{T0}', '{T0}')",
+            "SELECT setval('reporting.donations_id_seq', 1000)",
+            "INSERT INTO system.settings (id, key, value, value_type, description, updated_at) VALUES "
+            f"(1, 'donation_goal_quarterly', '250.5', 'float', 'Quarterly donation goal', '{T0}')",
+            "SELECT setval('system.settings_id_seq', 100)",
         ]
         for stmt in stmts:
             await db.execute(text(stmt))
