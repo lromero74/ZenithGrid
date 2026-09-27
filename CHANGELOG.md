@@ -1,5 +1,22 @@
 # Changelog
 
+## [v3.57.5] - 2026-09-27
+
+### Security
+
+- Anonymous price and candle requests now reject malformed products,
+  oversized batches and unknown candle intervals before contacting the
+  exchange, so they can no longer be used to exhaust the service's
+  exchange request allowance.
+- Password-reset and email-verification links now limit how many attempts
+  one client can make.
+- Static files and brand images can only be served from their own folders.
+- News images can no longer be redirected to internal addresses.
+- The Telegram webhook is rate-limited like other public endpoints.
+- Updated libraries with published security fixes (image processing, HTTP
+  client, configuration loading, and the web app's request and routing
+  libraries).
+
 ## [v3.57.4] - 2026-09-27
 
 ### Fixed
