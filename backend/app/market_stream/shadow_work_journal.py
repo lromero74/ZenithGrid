@@ -1,6 +1,7 @@
 """Durable account-scoped ownership for pending shadow evaluations."""
 
 import json
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +10,8 @@ from app.market_stream.shadow_state import ShadowRoute
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 
+logger = logging.getLogger(__name__)
+
 SHADOW_WORK_PREFIX = "zenith:market-stream:shadow-work"
 SHADOW_WORK_ACCOUNTS_KEY = f"{SHADOW_WORK_PREFIX}:accounts"
 DEFAULT_MAX_PENDING_PER_ACCOUNT = 2_000
@@ -16,27 +19,40 @@ DEFAULT_WORK_RETENTION_SECONDS = 60 * 24 * 60 * 60
 _FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
+# Per item: HGET the stored payload. A matching payload is already reserved
+# (idempotent no-op). A missing payload is new work to add. A different
+# payload is a conflict (same route+candle stored with a different
+# subscription fingerprint) and is reported back rather than poisoning the
+# whole batch -- every non-conflicting item in the batch still reserves.
 _RESERVE_SCRIPT = """
-local new_count = 0
+local conflict_fields = {}
+local add_fields = {}
+local add_payloads = {}
 for index = 4, #ARGV, 2 do
-    local existing = redis.call('HGET', KEYS[1], ARGV[index])
+    local field = ARGV[index]
+    local payload = ARGV[index + 1]
+    local existing = redis.call('HGET', KEYS[1], field)
     if existing then
-        if existing ~= ARGV[index + 1] then
-            return -2
+        if existing ~= payload then
+            table.insert(conflict_fields, field)
         end
     else
-        new_count = new_count + 1
+        table.insert(add_fields, field)
+        table.insert(add_payloads, payload)
     end
 end
+local new_count = #add_fields
 if redis.call('HLEN', KEYS[1]) + new_count > tonumber(ARGV[1]) then
-    return -1
+    return {-1}
 end
-for index = 4, #ARGV, 2 do
-    redis.call('HSET', KEYS[1], ARGV[index], ARGV[index + 1])
+for index = 1, new_count do
+    redis.call('HSET', KEYS[1], add_fields[index], add_payloads[index])
 end
-redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
-redis.call('SADD', KEYS[2], ARGV[3])
-return new_count
+if new_count > 0 then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+    redis.call('SADD', KEYS[2], ARGV[3])
+end
+return {new_count, conflict_fields}
 """
 
 
@@ -68,6 +84,16 @@ return records
 
 class ShadowWorkJournalCapacityError(RuntimeError):
     """An account's durable pending-work allocation is exhausted."""
+
+
+@dataclass(frozen=True)
+class ShadowReserveResult:
+    """Outcome of a reserve_many call: how many were newly reserved, and which
+    requested items were skipped because the stored entry already holds a
+    different payload (a route+candle conflict)."""
+
+    reserved: int
+    conflicts: tuple["ShadowPendingWork", ...]
 
 
 @dataclass(frozen=True)
@@ -129,11 +155,18 @@ class ShadowWorkJournal:
         self.redis = redis
         self.max_pending_per_account = max_pending_per_account
         self.retention_seconds = retention_seconds
+        # Non-fatal conflict counters: a stored route+candle payload differs
+        # from what this call expected (its subscription changed while the
+        # candle's work was still pending). Surfaced to callers via telemetry
+        # rather than raised, so one conflicting item never poisons a batch.
+        self.reserve_conflicts = 0
+        self.acknowledge_conflicts = 0
 
     async def reserve(self, work: ShadowPendingWork) -> bool:
-        return await self.reserve_many((work,)) == 1
+        result = await self.reserve_many((work,))
+        return result.reserved == 1
 
-    async def reserve_many(self, works: tuple[ShadowPendingWork, ...]) -> int:
+    async def reserve_many(self, works: tuple[ShadowPendingWork, ...]) -> ShadowReserveResult:
         if not isinstance(works, tuple) or not works or any(not isinstance(work, ShadowPendingWork) for work in works):
             raise ValueError("shadow work journal requires a non-empty pending-work tuple")
         account_id = works[0].route.account_id
@@ -154,13 +187,37 @@ class ShadowWorkJournal:
             account_id,
             *arguments,
         )
-        if result == -2:
-            raise ValueError("stored shadow work conflicts with the requested route scope")
-        if result == -1:
-            raise ShadowWorkJournalCapacityError("shadow work journal reached its per-account capacity")
-        if not isinstance(result, int) or isinstance(result, bool) or not 0 <= result <= len(works):
+        if not isinstance(result, (list, tuple)) or not result:
             raise ValueError("shadow work journal reserve response is malformed")
-        return result
+        if result[0] == -1:
+            if len(result) != 1:
+                raise ValueError("shadow work journal reserve response is malformed")
+            raise ShadowWorkJournalCapacityError("shadow work journal reached its per-account capacity")
+        if len(result) != 2:
+            raise ValueError("shadow work journal reserve response is malformed")
+        new_count, raw_conflict_fields = result
+        if not isinstance(new_count, int) or isinstance(new_count, bool) or not 0 <= new_count <= len(works):
+            raise ValueError("shadow work journal reserve response is malformed")
+        if not isinstance(raw_conflict_fields, (list, tuple)):
+            raise ValueError("shadow work journal reserve response is malformed")
+        field_to_work = {work.work_field: work for work in works}
+        conflicts = []
+        for raw_field in raw_conflict_fields:
+            field = raw_field.decode("utf-8") if isinstance(raw_field, bytes) else raw_field
+            work = field_to_work.get(field)
+            if work is None:
+                raise ValueError("shadow work journal reserve response is malformed")
+            conflicts.append(work)
+        if new_count + len(conflicts) > len(works):
+            raise ValueError("shadow work journal reserve response is malformed")
+        if conflicts:
+            self.reserve_conflicts += len(conflicts)
+            logger.warning(
+                "Shadow work journal reserve skipped %d conflicting item(s) out of %d for account=%s; "
+                "stored entries left untouched",
+                len(conflicts), len(works), account_id,
+            )
+        return ShadowReserveResult(new_count, tuple(conflicts))
 
     async def acknowledge(self, work: ShadowPendingWork) -> bool:
         if not isinstance(work, ShadowPendingWork):
@@ -174,10 +231,19 @@ class ShadowWorkJournal:
             work.serialized_payload(),
             work.route.account_id,
         )
-        if result == -1:
-            raise ValueError("stored shadow work conflicts with the acknowledgement scope")
-        if not isinstance(result, int) or isinstance(result, bool) or result not in {0, 1}:
+        if not isinstance(result, int) or isinstance(result, bool) or result not in (-1, 0, 1):
             raise ValueError("shadow work journal acknowledgement response is malformed")
+        if result == -1:
+            # The stored entry holds a different payload than the one we tried
+            # to acknowledge (it may be in flight elsewhere, or already stale).
+            # Leave it untouched and report a non-fatal miss rather than
+            # crashing the caller -- acknowledging can't correct a conflict.
+            self.acknowledge_conflicts += 1
+            logger.warning(
+                "Shadow work journal acknowledgement conflict for account=%s field=%s; leaving stored entry untouched",
+                work.route.account_id, work.work_field,
+            )
+            return False
         return result == 1
 
     async def load_account(self, account_id: int) -> tuple[ShadowPendingWork, ...]:
