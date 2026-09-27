@@ -72,6 +72,9 @@ snapshot's old data into a live trader.
    processes.
 6. `systemctl --user restart zenithgrid-local`. This also restarts
    Postgres/Valkey, so batch releases. Then run the distrobox orphan check.
+   **Once the per-service layout is adopted (see below), use
+   `deployment/zgctl.py deploy vX.Y.Z --yes` instead of steps 1 and 6:** it
+   checks out the tag and restarts only what changed.
 7. Verify **both** role endpoints report the tag and their role
    (`curl -fsS http://127.0.0.1:8100/api/health` / `:8101` on the host), plus
    the public URL. A prior leader lease can delay the trader by ~30s; allow
@@ -253,3 +256,44 @@ Failback steps (as run 2026-09-24):
 5. Flip the four Cloudflare DNS records to the target ingress above.
 6. Confirm public traffic serves from the target, then disable the source
    units so a restored snapshot cannot come back trading.
+
+## Per-service units and targeted restarts (`zgctl`)
+
+Stage A of docs/MODULAR_SERVICES.md. Instead of one combined unit, fedora can
+run four user units, grouped by `zenithgrid.target`:
+
+| Unit | Runs | Stop behavior |
+|---|---|---|
+| `zenithgrid-postgres.service` | `deployment/fedora/run-postgres.sh` (clears an orphaned postmaster first) | `pg_ctl stop -m fast` |
+| `zenithgrid-redis.service` | `deployment/fedora/run-valkey.sh` | `valkey-cli shutdown save`, then KILL if needed |
+| `zenithgrid-web.service` | `deployment/fedora/run-web.sh` (`PROCESS_ROLE=web`, :8100) | TERM and wait up to 20 s (`stop-uvicorn.sh`), then KILL |
+| `zenithgrid-trader.service` | `deployment/fedora/run-trader.sh` (`PROCESS_ROLE=trader`, :8101) | TERM and wait up to 60 s, then KILL; `Restart=always` after 10 s (lease conflicts) |
+
+Web and trader are `PartOf` Postgres and Valkey, and all four are `PartOf`
+`zenithgrid.target`: restarting a data service restarts its dependents, and
+`systemctl --user restart zenithgrid.target` is an ordered full restart. Every
+unit `Conflicts=zenithgrid-local.service`, so the two layouts never run together.
+
+`deployment/zgctl.py` reads the service graph in `deployment/services.toml`:
+
+- `zgctl.py graph [--dot]` shows the services and dependencies (and which one
+  holds quote warmup: the trader, until the stream cutover).
+- `zgctl.py plan FROM TO` or `zgctl.py paths FILE...` prints the minimal restart
+  set: router-only changes restart only web, frontend-only changes restart
+  nothing, other backend changes restart web and trader. Unknown paths restart
+  web and trader and are listed, so a missing rule is never silent. Router
+  packages are web-only because nothing else imports them
+  (`test_only_app_assembly_imports_router_packages`).
+- `zgctl.py deploy vX.Y.Z --yes` (on fedora, from `~/ZenithGrid`): checks the
+  frontend build is uploaded, checks out the tag, activates the frontend,
+  restarts the plan's services in dependency order with readiness gates and the
+  orphan check, then verifies both roles report the tag. Without `--yes` it is a
+  dry run. It refuses releases with migrations (follow step 5 by hand).
+- `zgctl.py restart SERVICE... --yes`, `zgctl.py status`.
+- `zgctl.py adopt --yes` switches from `zenithgrid-local.service` to the
+  per-service units (one full restart); `zgctl.py adopt --rollback --yes`
+  switches back.
+
+`/api/health` versions stay truthful without restarting untouched services:
+the plan only skips a service when none of the files it owns changed, so its
+running code is identical to the new tag's.

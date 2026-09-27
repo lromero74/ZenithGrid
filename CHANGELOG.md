@@ -1,5 +1,21 @@
 # Changelog
 
+## [v3.57.0] - 2026-09-26
+
+### Changed
+
+- Releases can now restart only the parts of the service that changed.
+  Updates that touch only the website or API no longer interrupt the trading
+  engine, so price-history warmup keeps running through them.
+
+### Fixed
+
+- Periodic cleanup now runs in the web process too: stale live-update
+  (WebSocket) connections, chat and game rate limits, game rooms, request
+  limiters and intrusion-detection records are pruned again. Since the web
+  and trading processes were split, this cleanup ran only in the trading
+  process, which holds none of that state.
+
 ## [v3.56.1] - 2026-09-26
 
 ### Fixed
