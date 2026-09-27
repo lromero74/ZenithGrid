@@ -19,6 +19,13 @@ from app.market_stream.rest_budget import (
 
 logger = logging.getLogger(__name__)
 
+# Consecutive live-gap repairs that complete without healing the gap, after
+# which the gap backs off like a quiet series and stops holding the budget in
+# live-repair mode. REST can complete without ever proving a bucket
+# (Coinbase's one-minute candles can miss trades its live feed and coarser
+# candles carry), and an unhealable gap must not starve history warmup.
+LIVE_GAP_STUCK_ATTEMPTS = 3
+
 
 class LiveRepairTelemetry:
     """Bounded process-local accounting that cannot affect repair scheduling."""
@@ -148,12 +155,35 @@ class LiveRepairTelemetry:
         }
 
 
+def update_unhealed_live_gaps(
+    unhealed: dict[tuple[str, str], int],
+    *,
+    live_gap_keys: set[tuple[str, str]],
+    completed: set[tuple[str, str]],
+    degraded: set[tuple[str, str]],
+) -> None:
+    """Count consecutive completed-but-still-degraded repairs per live gap."""
+    for key in tuple(unhealed):
+        if key not in live_gap_keys:
+            del unhealed[key]
+    for key in live_gap_keys & completed:
+        if key in degraded:
+            unhealed[key] = unhealed.get(key, 0) + 1
+        else:
+            unhealed.pop(key, None)
+
+
+def stuck_live_gaps(unhealed: dict[tuple[str, str], int]) -> set[tuple[str, str]]:
+    return {key for key, count in unhealed.items() if count >= LIVE_GAP_STUCK_ATTEMPTS}
+
+
 def rebalance_rest_budget(
     rest_budget: Any,
     candle_pipeline: Any,
     repair_not_before: dict[tuple[str, str], float],
     *,
     at: datetime | None = None,
+    stuck_live_gap_keys: set[tuple[str, str]] | frozenset[tuple[str, str]] = frozenset(),
     restart_recovery_pending: bool = False,
     recovery_exercise_pending: bool = False,
     canonical_product_count: int = 0,
@@ -165,7 +195,8 @@ def rebalance_rest_budget(
     checked_at = at or datetime.now(timezone.utc)
     gaps = set(candle_pipeline.get_gap_requirements())
     restart_gaps = set(candle_pipeline.get_gap_requirements(restart_only=True))
-    live_gaps = gaps - restart_gaps
+    # A stuck live gap waits out its backoff like a stale series instead.
+    live_gaps = gaps - restart_gaps - set(stuck_live_gap_keys)
     pending = candle_pipeline.get_repair_requirements(now=checked_at)
     live_repair_pending = any(key in live_gaps for key in pending)
     restart_repair_pending = any(
@@ -341,8 +372,9 @@ class StreamCandleRepairMixin:
                 )
                 self.repair_telemetry.retain(live_gap_keys)
                 requested = set(pending)
+                stuck = stuck_live_gaps(self._live_gap_unhealed)
                 pending = select_due_repairs(
-                    pending, live_gap_keys=live_gap_keys, quiet_keys=self._repair_quiet_keys,
+                    pending, live_gap_keys=live_gap_keys, quiet_keys=self._repair_quiet_keys | stuck,
                     not_before=self._repair_not_before, now_timestamp=checked_at.timestamp(),
                 )
                 restart_gap_keys &= set(pending)
@@ -395,7 +427,11 @@ class StreamCandleRepairMixin:
                         interval_seconds=self.config.repair_interval_seconds,
                         checked_at=checked_at,
                         live_gap_keys=active_recovery_gap_keys | (gap_keys & set(result.completed)),
-                        quiet_keys=set(result.quiet_windows),
+                        quiet_keys=set(result.quiet_windows) | stuck,
+                    )
+                    update_unhealed_live_gaps(
+                        self._live_gap_unhealed, live_gap_keys=live_gap_keys,
+                        completed=set(result.completed), degraded=set(degraded_after_apply),
                     )
                     self.repair_telemetry.record_result(
                         live_gap_keys=live_gap_keys, gap_windows=gap_windows,
