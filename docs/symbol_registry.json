@@ -5329,7 +5329,9 @@
         "file_response"
       ]
     },
-    "functions": []
+    "functions": [
+      "resolve_safe_static_path"
+    ]
   },
   "backend/app/strategies/__init__.py": {
     "classes": {

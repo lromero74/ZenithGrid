@@ -960,7 +960,7 @@ class TestVerifyEmail:
         await db_session.flush()
 
         request = VerifyEmailRequest(token="valid-token-123")
-        result = await verify_email(request=request, db=db_session)
+        result = await verify_email(request=request, http_request=MagicMock(), db=db_session)
         assert result.email_verified is True
 
     @pytest.mark.asyncio
@@ -972,7 +972,7 @@ class TestVerifyEmail:
 
         request = VerifyEmailRequest(token="nonexistent-token")
         with pytest.raises(HTTPException) as exc_info:
-            await verify_email(request=request, db=db_session)
+            await verify_email(request=request, http_request=MagicMock(), db=db_session)
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
@@ -1003,7 +1003,7 @@ class TestVerifyEmail:
 
         request = VerifyEmailRequest(token="expired-token-123")
         with pytest.raises(HTTPException) as exc_info:
-            await verify_email(request=request, db=db_session)
+            await verify_email(request=request, http_request=MagicMock(), db=db_session)
         assert exc_info.value.status_code == 400
         assert "expired" in exc_info.value.detail.lower()
 
@@ -1036,7 +1036,7 @@ class TestVerifyEmail:
 
         request = VerifyEmailRequest(token="used-token-123")
         with pytest.raises(HTTPException) as exc_info:
-            await verify_email(request=request, db=db_session)
+            await verify_email(request=request, http_request=MagicMock(), db=db_session)
         assert exc_info.value.status_code == 400
         assert "already been used" in exc_info.value.detail.lower()
 
@@ -1074,7 +1074,7 @@ class TestResetPassword:
         await db_session.flush()
 
         request = ResetPasswordRequest(token="reset-token-abc", new_password="NewPass1x")
-        result = await reset_password(request=request, db=db_session)
+        result = await reset_password(request=request, http_request=MagicMock(), db=db_session)
         assert "successfully" in result["message"].lower()
 
         # Verify new password works
@@ -1091,7 +1091,7 @@ class TestResetPassword:
 
         request = ResetPasswordRequest(token="nonexistent", new_password="NewPass1x")
         with pytest.raises(HTTPException) as exc_info:
-            await reset_password(request=request, db=db_session)
+            await reset_password(request=request, http_request=MagicMock(), db=db_session)
         assert exc_info.value.status_code == 400
 
 

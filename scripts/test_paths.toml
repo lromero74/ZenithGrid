@@ -83,6 +83,7 @@ tests = ["tests/test_symbol_registry.py"]
 # by — so the import graph's dependents() traversal already reaches them for
 # any change that could affect what they check. Nothing to declare.
 "tests/routers/test_pagination_bounds.py" = "walks app.routes, reached via app.main which imports every route module"
+"tests/test_watch_warmup.py" = "loads scripts/watch_warmup.py by path; selected through the scripts/** referencing rule"
 "tests/routers/test_reports_router.py" = "walks app.routes, reached via app.main which imports every route module"
 "tests/routers/test_reports_router_uses_read_db.py" = "walks app.routes, reached via app.main which imports every route module"
 "tests/test_main_single_user_mode.py" = "walks app.routes, reached via app.main which imports every route module"
