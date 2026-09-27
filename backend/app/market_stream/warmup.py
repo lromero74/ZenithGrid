@@ -12,11 +12,31 @@ replace history, so dips must not reset it. Only a changed requirement set
 """
 
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 READY_STATES = frozenset({"healthy", "stale"})
+
+
+def confirmable_contiguous_count(
+    starts: Sequence[int], interval: int, *, now_ts: float, window_seconds: float,
+) -> int:
+    """Candles held from the tail back, stepping over holes whose every missing
+    bucket closed within `window_seconds` (quiet minutes Coinbase has not yet
+    confirmed over REST are not missing history yet)."""
+    if window_seconds < 0:
+        raise ValueError("warmup confirmation window must be non-negative")
+    held = 0
+    for index in range(len(starts) - 1, -1, -1):
+        if index < len(starts) - 1 and starts[index + 1] - starts[index] != interval:
+            oldest_missing_close = starts[index] + 2 * interval
+            if now_ts - oldest_missing_close > window_seconds:
+                break
+        held += 1
+    return held
+
+
 MIN_ESTIMATE_SPAN_SECONDS = 60.0
 
 

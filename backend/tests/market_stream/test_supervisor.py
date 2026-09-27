@@ -343,7 +343,7 @@ def test_history_warmup_uses_spare_capacity_after_reserving_each_canonical_trans
     assert budget.owner_limits["canonical"] == maximum - 4
 
 
-def test_standard_profile_spends_spare_capacity_on_warming_histories():
+def test_standard_profile_spends_only_capacity_beyond_one_confirmation_per_market_on_warmup():
     maximum = 240
     budget = StreamRestRequestBudget(max_requests_per_minute=maximum)
     pipeline = MagicMock()
@@ -360,7 +360,9 @@ def test_standard_profile_spends_spare_capacity_on_warming_histories():
 
     supervisor._rebalance_rest_budget()
 
-    assert budget.owner_limits == {"repair": 224, "canonical": 12, "parity": 1, "replay": 3}
+    # 400 markets need a confirmation request each per minute, more than the
+    # cap: history repair keeps only its floor instead of starving them.
+    assert budget.owner_limits == {"repair": 1, "canonical": 235, "parity": 1, "replay": 3}
     assert sum(budget.owner_limits.values()) == maximum
 
 
