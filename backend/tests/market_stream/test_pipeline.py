@@ -3982,3 +3982,49 @@ def test_incremental_rollup_cost_does_not_grow_with_history_length():
     short = min(_incremental_rollup_seconds(600) for _ in range(3))
     long = min(_incremental_rollup_seconds(12_000) for _ in range(3))
     assert long < short * 4, f"rollup cost scales with history: 600->{short:.4f}s 12000->{long:.4f}s"
+
+
+def _minute(start: int, *, close: str = "100", synthetic: bool = False) -> ClosedCandle:
+    price = Decimal(close)
+    return ClosedCandle(
+        product_id="BTC-USD", timeframe="ONE_MINUTE", start=start, open=price, high=price, low=price,
+        close=price, volume=Decimal(0 if synthetic else 1), trade_count=0 if synthetic else 1,
+        _synthetic=synthetic,
+    )
+
+
+@pytest.mark.asyncio
+async def test_backfill_keeps_live_close_that_lands_during_fetch_over_rest_empty_minute():
+    """A live close past the repair fence wins over a REST-synthesized empty
+    minute; the empty proof must not claim a bucket the repair did not write."""
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 3})
+    start = int(BASE_TIME.timestamp())
+    recorded_at = BASE_TIME + timedelta(minutes=5)
+    pipeline.store.append(_minute(start), recorded_at=recorded_at)
+    fences = pipeline.get_repair_fences({key: 3})
+    live = _minute(start + 60, close="101")
+    pipeline.store.append(live, recorded_at=recorded_at)  # closed while REST was in flight
+    rest = (_minute(start - 60), _minute(start), _minute(start + 60, synthetic=True))
+
+    await pipeline.apply_backfill(
+        {key: rest}, recorded_at=recorded_at, repair_fences=fences,
+        authoritative_empty_starts={key: frozenset({start + 60})},
+    )
+
+    assert pipeline.store.get_history(*key) == (rest[0], rest[1], live)
+
+
+@pytest.mark.asyncio
+async def test_backfill_still_rejects_empty_proof_for_a_non_synthetic_repair():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    key = ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({key: 3})
+    start = int(BASE_TIME.timestamp())
+
+    with pytest.raises(ValueError, match="authoritative empty starts"):
+        await pipeline.apply_backfill(
+            {key: (_minute(start),)}, recorded_at=BASE_TIME + timedelta(minutes=5), repair_fences={key: None},
+            authoritative_empty_starts={key: frozenset({start})},
+        )
