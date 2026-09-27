@@ -133,6 +133,7 @@ class ShadowEvaluationCoordinator:
         self._decision_evidence_started_at: datetime | None = None
         self._decision_evidence_baseline: dict[str, int] | None = None
         self.stale_journal_work = 0
+        self.journal_conflict_skipped = 0
         self.terminal_acknowledgement_retries = 0
         self.scheduler = ShadowEvaluationScheduler(
             subscription_index,
@@ -219,6 +220,8 @@ class ShadowEvaluationCoordinator:
             "timed_out": self.scheduler.timed_out_work,
             "overflowed": self.scheduler.overflowed_work,
             "stale": self.scheduler.stale_work + self.stale_journal_work,
+            "conflict_skipped": self.journal_conflict_skipped,
+            "journal_acknowledge_conflicts": self.journal.acknowledge_conflicts,
             "commit_observer_failures": self.scheduler.commit_observer_failures,
             "terminal_acknowledgement_retries": self.terminal_acknowledgement_retries,
             "terminal_acknowledgement_failures": self.scheduler.terminal_acknowledgement_failures,
@@ -376,7 +379,17 @@ class ShadowEvaluationCoordinator:
             ):
                 raise ShadowCaptureCapacityError("shadow evaluator global durable work capacity exceeded")
             for account_work in by_account.values():
-                reserved += await self.journal.reserve_many(tuple(pending for _work, pending in account_work))
+                reserve_result = await self.journal.reserve_many(
+                    tuple(pending for _work, pending in account_work)
+                )
+                reserved += reserve_result.reserved
+                if reserve_result.conflicts:
+                    self.journal_conflict_skipped += len(reserve_result.conflicts)
+                    conflict_fields = {conflict.work_field for conflict in reserve_result.conflicts}
+                    account_work = [
+                        (work, pending) for work, pending in account_work
+                        if pending.work_field not in conflict_fields
+                    ]
                 for work, pending in account_work:
                     self._deferred[work.work_key] = pending
                     self.scheduler.observe_latest_work(work)
