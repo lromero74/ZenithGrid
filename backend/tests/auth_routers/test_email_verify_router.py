@@ -11,7 +11,7 @@ Covers /verify-email, /resend-verification, /verify-email-code:
 
 from datetime import timedelta
 from app.utils.timeutil import utcnow
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
@@ -28,6 +28,16 @@ def _reset_rate_limiter_state():
         store.clear()
     _warmed.clear()
     yield
+
+
+def _mock_http_request(ip: str = "127.0.0.1"):
+    """Build a minimal Request-like mock with the headers the router reads."""
+    req = MagicMock()
+    req.headers = {"X-Forwarded-For": ip}
+    req.client = MagicMock()
+    req.client.host = ip
+    req.scope = {"headers": [(b"x-forwarded-for", ip.encode())], "client": (ip, 0)}
+    return req
 
 
 async def _mk_user(db_session, email: str, verified: bool = False) -> User:
@@ -82,6 +92,7 @@ class TestVerifyEmail:
 
         result = await verify_email(
             request=VerifyEmailRequest(token=token.token),
+            http_request=_mock_http_request(),
             db=db_session,
         )
         assert result.email_verified is True
@@ -99,6 +110,7 @@ class TestVerifyEmail:
         with pytest.raises(HTTPException) as exc:
             await verify_email(
                 request=VerifyEmailRequest(token="no-such-token"),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -114,6 +126,7 @@ class TestVerifyEmail:
         with pytest.raises(HTTPException) as exc:
             await verify_email(
                 request=VerifyEmailRequest(token=token.token),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -129,6 +142,7 @@ class TestVerifyEmail:
         with pytest.raises(HTTPException) as exc:
             await verify_email(
                 request=VerifyEmailRequest(token=token.token),
+                http_request=_mock_http_request(),
                 db=db_session,
             )
         assert exc.value.status_code == 400
@@ -145,12 +159,79 @@ class TestVerifyEmail:
 
         await verify_email(
             request=VerifyEmailRequest(token=token_a.token),
+            http_request=_mock_http_request(),
             db=db_session,
         )
         await db_session.refresh(user_a)
         await db_session.refresh(user_b)
         assert user_a.email_verified is True
         assert user_b.email_verified is False
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_blocks_after_max_attempts(self, db_session):
+        """11th verify-email attempt from the same IP within the window is 429'd."""
+        from app.auth_routers.email_verify_router import verify_email
+
+        ip = "203.0.113.30"
+        for _ in range(10):
+            with pytest.raises(HTTPException) as exc:
+                await verify_email(
+                    request=VerifyEmailRequest(token="no-such-token"),
+                    http_request=_mock_http_request(ip),
+                    db=db_session,
+                )
+            assert exc.value.status_code == 400  # invalid token, not yet rate limited
+
+        with pytest.raises(HTTPException) as exc:
+            await verify_email(
+                request=VerifyEmailRequest(token="no-such-token"),
+                http_request=_mock_http_request(ip),
+                db=db_session,
+            )
+        assert exc.value.status_code == 429
+        assert "Retry-After" in exc.value.headers
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_is_per_ip(self, db_session):
+        """A different IP is not blocked by another IP's exhausted attempts."""
+        from app.auth_routers.email_verify_router import verify_email
+
+        for _ in range(11):
+            with pytest.raises(HTTPException):
+                await verify_email(
+                    request=VerifyEmailRequest(token="no-such-token"),
+                    http_request=_mock_http_request("203.0.113.31"),
+                    db=db_session,
+                )
+
+        with pytest.raises(HTTPException) as exc:
+            await verify_email(
+                request=VerifyEmailRequest(token="no-such-token"),
+                http_request=_mock_http_request("203.0.113.32"),
+                db=db_session,
+            )
+        assert exc.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_window_expiry_allows_retry(self, db_session):
+        """After the window elapses, attempts are allowed again."""
+        import time
+        from app.auth_routers import rate_limiters as rl_module
+        from app.auth_routers.email_verify_router import verify_email
+
+        ip = "203.0.113.33"
+        rl_module._verify_email_token_attempts[f"verify_email_token:{ip}"] = [
+            time.time() - 1000 for _ in range(10)
+        ]
+        rl_module._warmed.add(("verify_email_token", f"verify_email_token:{ip}"))
+
+        with pytest.raises(HTTPException) as exc:
+            await verify_email(
+                request=VerifyEmailRequest(token="no-such-token"),
+                http_request=_mock_http_request(ip),
+                db=db_session,
+            )
+        assert exc.value.status_code == 400  # invalid token, not 429
 
 
 # ---------------------------------------------------------------------------
