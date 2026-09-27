@@ -556,19 +556,25 @@ class StreamCandlePipeline(
                 if key not in self._requirements:
                     continue
                 existing = self.store.get_history(*key)
+                repaired = {candle.start: candle for candle in candles}
                 merged = {candle.start: candle for candle in existing}
-                merged.update({candle.start: candle for candle in candles})
+                merged.update(repaired)
                 fence = repair_fences.get(key)
+                kept_live = set()
                 for candle in existing:
                     if fence is None or candle.start > fence:
                         merged[candle.start] = candle
+                        if repaired.get(candle.start, candle) != candle:
+                            kept_live.add(candle.start)
                 history = tuple(merged[start] for start in sorted(merged))
+                # A close that landed during the fetch outranks REST; REST's
+                # empty proof covers only the buckets the repair wrote.
                 self.store.replace_history(
                     history,
                     recorded_at=recorded_at,
                     repaired_starts={candle.start for candle in candles},
                     repaired_window=repair_windows.get(key),
-                    authoritative_empty_starts=authoritative_empty_starts.get(key),
+                    authoritative_empty_starts=frozenset(authoritative_empty_starts.get(key, ())) - kept_live,
                 )
                 self._remember_authoritative_history(key, candles)
                 unresolved_gap_buckets = set(self.store.get_gap_bucket_starts(*key) or ())
