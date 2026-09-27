@@ -13,6 +13,7 @@ T0 = datetime(2026, 9, 1, 12, 0, 0)
 PASSWORD = "Parity-Passw0rd!"
 
 ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
+BLOCKED_TARGET_ID = 7
 USER_ACCOUNT, ADMIN_ACCOUNT = 1, 2
 USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 FAR_FUTURE = datetime(2099, 1, 1)
@@ -43,6 +44,7 @@ async def _populate(url: str) -> None:
             (OTHER_ID, "other@parity.test", False, True),
             (BULK_REVOKED_ID, "bulk@parity.test", False, True),
             (EXPIRED_MEMBER_ID, "expired@parity.test", False, True),
+            (BLOCKED_TARGET_ID, "blockedtarget@parity.test", False, True),
         ):
             db.add(User(
                 id=uid, email=email, hashed_password=hashed, is_active=active,
@@ -218,10 +220,34 @@ async def _populate(url: str) -> None:
             "SELECT setval('auth.roles_id_seq', 100)",
             "SELECT setval('auth.permissions_id_seq', 100)",
         ]
+        stmts += _friends_seed_statements()
         for stmt in stmts:
             await db.execute(text(stmt))
         await db.commit()
     await engine.dispose()
+
+
+def _friends_seed_statements() -> list[str]:
+    """Friends/requests/blocks for parity/test_friends.py.
+
+    USER_ID is friends with EXPIRED_MEMBER_ID ("expired") and OTHER_ID
+    ("other") — bidirectional rows, ordered by display_name to exercise the
+    ORDER BY. USER_ID has one pending incoming request (from ADMIN_ID) and
+    one pending outgoing request (to BULK_REVOKED_ID), plus one blocked user
+    (BLOCKED_TARGET_ID). ADMIN_ID has none of the above (empty-result cases).
+    """
+    return [
+        "INSERT INTO social.friendships (id, user_id, friend_id, created_at) VALUES "
+        f"(1, {USER_ID}, {OTHER_ID}, '{T0}'), (2, {OTHER_ID}, {USER_ID}, '{T0}'), "
+        f"(3, {USER_ID}, {EXPIRED_MEMBER_ID}, '{T0}'), (4, {EXPIRED_MEMBER_ID}, {USER_ID}, '{T0}')",
+        "INSERT INTO social.friend_requests (id, from_user_id, to_user_id, created_at) VALUES "
+        f"(1, {ADMIN_ID}, {USER_ID}, '{T0}'), (2, {USER_ID}, {BULK_REVOKED_ID}, '2026-09-01 13:00:00')",
+        "INSERT INTO social.blocked_users (id, blocker_id, blocked_id, created_at) VALUES "
+        f"(1, {USER_ID}, {BLOCKED_TARGET_ID}, '{T0}')",
+        "SELECT setval('social.friendships_id_seq', 100)",
+        "SELECT setval('social.friend_requests_id_seq', 100)",
+        "SELECT setval('social.blocked_users_id_seq', 100)",
+    ]
 
 
 def populate(url: str) -> None:

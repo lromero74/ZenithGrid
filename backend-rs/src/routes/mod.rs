@@ -10,6 +10,7 @@ use crate::AppState;
 pub mod auth;
 pub mod bots;
 pub mod chat;
+pub mod friends;
 pub mod positions;
 pub mod system;
 
@@ -18,6 +19,7 @@ pub fn router() -> Router<AppState> {
         .merge(system::router())
         .merge(auth::router())
         .merge(chat::router())
+        .merge(friends::router())
         .merge(bots::router())
         .merge(positions::router())
         .fallback(unrouted)
