@@ -164,7 +164,8 @@ impl StreamRestRequestBudget {
         self.rate_limit_events += 1;
     }
 
-    fn effective_limit(&self, now: f64) -> i64 {
+    /// The cap after 429 throttling and stepwise recovery.
+    pub fn effective_limit(&self, now: f64) -> i64 {
         let Some(last) = self.last_rate_limit_at else {
             return self.max_requests_per_minute;
         };
