@@ -38,6 +38,7 @@ from app.performance_metrics import get_performance_snapshot, record_client_timi
 from app.market_stream.health import read_published_stream_health
 from app.redis_client import get_redis
 from app.services.brand_service import get_brand, get_brand_images_dir
+from app.static_cache import resolve_safe_static_path
 from app.schemas import (
     DashboardStats,
     MarketDataResponse,
@@ -495,14 +496,17 @@ async def get_brand_config():
 @router.get("/api/brand/images/{filename}")
 async def get_brand_image(filename: str):
     """Serve a brand image. Public endpoint (needed for login page)."""
-    # Sanitize filename to prevent path traversal
+    # Reject filenames with traversal characters outright (clearer 400 for the
+    # common attack shape) before the resolve-and-contain check below, which
+    # also catches subtler escapes (e.g. a symlink inside images_dir pointing
+    # outside it) that don't contain "/", "\", or "..".
     safe_name = filename.replace("/", "").replace("\\", "").replace("..", "")
     if not safe_name or safe_name != filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
     images_dir = get_brand_images_dir()
-    file_path = images_dir / safe_name
-    if not file_path.is_file():
+    file_path = resolve_safe_static_path(images_dir, safe_name)
+    if not file_path or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
 
     return FileResponse(file_path)
