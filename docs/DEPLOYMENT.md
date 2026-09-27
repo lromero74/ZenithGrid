@@ -79,7 +79,15 @@ snapshot's old data into a live trader.
    (`curl -fsS http://127.0.0.1:8100/api/health` / `:8101` on the host), plus
    the public URL. A prior leader lease can delay the trader by ~30s; allow
    the retry loop and never delete the lease.
-8. Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback`. Backend rollback: check out the previous tag
+8. **Track warmup completion** if the deployment triggers it (cgctl prints
+   "Quote warmup restarts" for route changes, or full-stack restarts). Run
+   `python3 scripts/watch_warmup.py --log /tmp/warmup.log` in the background;
+   it monitors stream health telemetry and exits 0 when warmup completes or
+   3/4 if attention is needed (rate limits, gaps, regressions, plateaus,
+   stalls). Do not declare the deploy successful until warmup exits 0 and
+   trading activity resumes (fresh rows in `trading.trades`, no evaluation
+   blockage spikes in trader logs).
+9. Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback`. Backend rollback: check out the previous tag
    and restart.
 
 ## Tagged release procedure (Lightsail, when promoted)

@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""
+Monitor ZenithGrid warmup progress and alert on stalls/regressions.
+
+Samples stream health telemetry every --interval seconds and exits with a distinct
+status when a condition fires:
+  0: COMPLETE (ready >= total - --allow-unready for 3 consecutive samples)
+  3: ATTENTION (429s > 0, live_gaps > 0 for 10 samples, progress regression, or gaps not draining)
+  4: EVALUATION STALLED (completed-evaluations counter unchanged for 10 samples)
+  2: PLATEAU (no new peak for 45 samples)
+  5: too many failed samples in a row (10)
+
+Decision logic is a pure function so it can be unit-tested.
+Sampling (ssh/subprocess) is behind a small function that tests can mock.
+Restarts are marked with "---" lines; only samples since the last restart are judged.
+"""
+import argparse
+import datetime
+import json
+import re
+import subprocess
+import sys
+import time
+
+
+def sample_health(host: str) -> dict:
+    """
+    Fetch zenith:market-stream:health from Redis and evaluation-blocked count from journalctl.
+
+    Returns:
+        dict with 'health' (parsed JSON) and 'blocked' (int) or None on failure.
+    """
+    try:
+        blocked = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "ConnectTimeout=10",
+                host,
+                "journalctl --user -u zenithgrid-trader --since '1 min ago' --no-pager "
+                "| grep -c 'evaluation snapshot blocked'",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        blocked_count = int(blocked.stdout.strip()) if blocked.returncode == 0 else 0
+    except Exception:
+        return None
+
+    try:
+        cmd_output = subprocess.run(
+            [
+                "ssh",
+                "-o",
+                "ConnectTimeout=10",
+                host,
+                "distrobox enter zenith-box -- redis-cli GET zenith:market-stream:health",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if cmd_output.returncode != 0:
+            return None
+        health = json.loads(cmd_output.stdout.strip())
+        return {"health": health, "blocked": blocked_count}
+    except Exception:
+        return None
+
+
+def format_sample(health: dict) -> str:
+    """Format a parsed health sample into a one-line log entry."""
+    if health is None:
+        return "sample failed"
+
+    h = health["health"]
+    blocked = health["blocked"]
+    w = h["warmup"]
+    b = h["rest_budget"]
+    r = h["repair"]
+    e = h["shadow_evaluation"]
+
+    timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M")
+    return (
+        f"{timestamp} pct={w['progress_pct']} ready={w['series_ready']}/{w['series_total']} "
+        f"warming={w['series_warming']} gap={w['series_gap']} "
+        f"have={w['candles_have']}/{w['candles_needed']} "
+        f"rate={w['rate_candles_per_minute']} eta={w['eta_seconds']} "
+        f"limits={b['owner_limits']} eff={b['effective_max_requests_per_minute']} "
+        f"429s={b['rate_limit_events']} live_gaps={r['active_live_gap_count']} "
+        f"complete={w['complete']} eval_done={e['completed']} stale={e['stale']} "
+        f"blocked/min={blocked}"
+    )
+
+
+def parse_sample(line: str) -> tuple or None:
+    """
+    Parse a formatted sample line into a tuple of (time, pct, ready, total, gap, 429s,
+    live_gaps, complete_bool, eval_done).
+
+    Returns None if the line doesn't match (e.g., it's a restart marker or failed sample).
+    """
+    m = re.search(
+        r"^(\d\d:\d\d) pct=([\d.]+) ready=(\d+)/(\d+) .*gap=(\d+)"
+        r".*429s=(\d+) live_gaps=(\d+) complete=(\w+) eval_done=(\d+)",
+        line,
+    )
+    if not m:
+        return None
+    return (
+        m[1],
+        float(m[2]),
+        int(m[3]),
+        int(m[4]),
+        int(m[5]),
+        int(m[6]),
+        int(m[7]),
+        m[8] == "True",
+        int(m[9]),
+    )
+
+
+def decide_exit(samples: list) -> int or None:
+    """
+    Decide whether to exit and with which code, based on accumulated samples.
+    Pure function so it can be unit-tested independently.
+
+    Args:
+        samples: list of parsed sample tuples (time, pct, ready, total, gap, 429s,
+                 live_gaps, complete, eval_done) collected since the last restart.
+
+    Returns:
+        exit code (0, 2, 3, 4, 5) or None to continue watching.
+    """
+    if not samples:
+        return None
+
+    last = samples[-1]
+    complete_bool = last[7]
+
+    # 0: COMPLETE
+    if complete_bool:
+        return 0
+    if len(samples) >= 3:
+        if all(samples[i][2] >= samples[i][3] - 41 for i in range(-3, 0)):
+            return 0
+
+    # 4: EVALUATION STALLED (eval_done unchanged for 10 samples)
+    if len(samples) >= 10:
+        eval_done_values = {samples[i][8] for i in range(-10, 0)}
+        if len(eval_done_values) == 1:
+            return 4
+
+    # 3: 429s > 0
+    if last[5] > 0:
+        return 3
+
+    # 3: live_gaps > 0 for 10 samples
+    if len(samples) >= 10:
+        if all(samples[i][6] > 0 for i in range(-10, 0)):
+            return 3
+
+    # 3: progress below (peak - 10) for 3 samples, but only after gaps settle (<= 100)
+    # (restart gaps legitimately fall while draining; judge only post-drain)
+    settled_idx = next((i for i, x in enumerate(samples) if x[4] <= 100), None)
+    if settled_idx is not None:
+        after_settled = samples[settled_idx:]
+        if len(after_settled) >= 3:
+            peak_after = max(after_settled[i][1] for i in range(len(after_settled)))
+            if all(after_settled[i][1] < peak_after - 10 for i in range(-3, 0)):
+                return 3
+
+    # 3: gaps > 100 for 10 samples and not decreasing
+    if len(samples) >= 10:
+        if all(samples[i][4] > 100 for i in range(-10, 0)):
+            if samples[-1][4] >= samples[-10][4]:
+                return 3
+
+    # 2: PLATEAU (no new peak for 45 samples)
+    if len(samples) >= 45:
+        peak_last_15 = max(samples[i][1] for i in range(-15, 0))
+        peak_45_to_15 = max(samples[i][1] for i in range(-45, -15))
+        if peak_last_15 <= peak_45_to_15:
+            return 2
+
+    return None
+
+
+def run(host: str, interval: int, log_path: str, allow_unready: int = 41) -> int:
+    """
+    Main loop: sample every interval seconds, log results, check exit conditions.
+
+    Returns:
+        exit code (0-5)
+    """
+    samples = []
+    failed_count = 0
+
+    # Write restart marker
+    try:
+        with open(log_path, "a") as f:
+            f.write("---\n")
+    except Exception as e:
+        print(f"Failed to write restart marker to {log_path}: {e}", file=sys.stderr)
+        return 5
+
+    while True:
+        health = sample_health(host)
+        line = format_sample(health)
+        print(line, flush=True)
+
+        # Write to log
+        try:
+            with open(log_path, "a") as f:
+                f.write(line + "\n")
+        except Exception as e:
+            print(f"Failed to write to {log_path}: {e}", file=sys.stderr)
+            return 5
+
+        # Parse and decide
+        parsed = parse_sample(line)
+        if parsed is None:
+            failed_count += 1
+            if failed_count >= 10:
+                return 5
+            time.sleep(interval)
+            continue
+
+        failed_count = 0
+        samples.append(parsed)
+
+        exit_code = decide_exit(samples)
+        if exit_code is not None:
+            return exit_code
+
+        time.sleep(interval)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--host",
+        default="fedora.local",
+        help="SSH host to sample (default: fedora.local)",
+    )
+    parser.add_argument(
+        "--interval",
+        type=int,
+        default=60,
+        help="Seconds between samples (default: 60)",
+    )
+    parser.add_argument(
+        "--log",
+        required=True,
+        help="Path to append log lines to",
+    )
+    parser.add_argument(
+        "--allow-unready",
+        type=int,
+        default=41,
+        help="Unready threshold for COMPLETE (default: 41)",
+    )
+    args = parser.parse_args()
+
+    exit_code = run(args.host, args.interval, args.log, args.allow_unready)
+    sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()
