@@ -82,17 +82,27 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
-- **Capture CPU, round 2** (branch `fix/capture-cpu-round2`): v3.57.6 was
-  not enough — trading ran ~80 min after deploy, then stalled again at
-  ~13:12 UTC 2026-09-28 (trader 98% CPU). py-spy profile: capture 67% of CPU;
-  `snapshot_as_of` 51% = per-candle dataclass re-validation 39% + contiguous
-  tail recomputed per subscription 21%; the per-(product, requirements) cache
-  barely hits because lookbacks differ per bot. Fix in progress: one shared
-  window + contiguous tail per (product, timeframe, as-of) sliced per
-  lookback; no re-validation of trusted store candles. Stopgap until then:
-  restart the trader when `watch_warmup.py` alerts (last restart 13:21 UTC).
-- **watch_warmup.py backlog alert** (branch `feature/watch-warmup-backlog`):
-  also exit 4 when `capture_pending` keeps growing or reaches 40,000.
+- **Prod v3.57.7 holding** (deployed 2026-09-28 17:01 UTC; capture-CPU round
+  2: one shared validated window per (product, as-of end) sliced per
+  subscription via `StreamCandlePipeline.narrow_snapshot` in new
+  `backend/app/market_stream/pipeline_narrowing.py`). Trading continuous
+  (~150 trades/10min), trader CPU ~63-67%, zero 429s, `capture_pending` ~0.
+  Warmup oscillates 76-94% on feed reconnect churn (~1/90s across 12 shards;
+  environmental, not release-gating).
+- **Rust route ports, reports + tournaments/templates merged** (on
+  `feature/rust-stream`, pushed d8ca311e): reports (a592b360: 23 handlers,
+  110 scenarios; `POST /api/reports/preview` stays python-only) merged
+  clean; tournaments/templates (534cf9f6: 15 handlers, 115 scenarios;
+  new jbody `req_list_of_str_min`/`opt_list_of_str`) merged with one
+  trivial mod.rs conflict (adjacent `.merge()` lines). Two reports.rs
+  `ApiError` literals needed `retry_after: None` (same as news fix).
+  Full merged-tree parity **820 passed, zero failures**; ledger at
+  **161/394**, fmt/clippy/cargo/flake8 clean. Both agent worktrees
+  removed after integration. Flake lesson: two pytest runs sharing one
+  parity cluster corrupt each other's DROP/CREATE clones — one cluster
+  per runner, always. Next: cut rust-0.9.x shadow release
+  (checkpoint-isolation fix already merged), re-measure
+  `compare_stream.py` OHLCV parity.
 
 ## Next (in priority order)
 
@@ -109,12 +119,12 @@ If this file and reality disagree, fix the file.
 5. Security follow-ups: refresh-token rotation with reuse detection (needs a
    design); replace python-jose (pulls unfixable `ecdsa`); WebSocket
    connections-per-IP cap; app-level request body limit.
-6. Rust: resume route ports in parallel batches (order history, accounts,
-   blacklist + alert/automation rules, MFA devices/preferences/invitations/
-   chat channels were briefed and interrupted); then measure shadow-stream
-   OHLCV parity with `compare_stream.py`; then Python's external-stream-source
-   mode (paper first) and the stream cutover. See docs/RUST_MIGRATION_PLAN.md
-   "Execution status".
+6. Rust: order history + accounts + blacklist/alerts/automation + MFA +
+   invitations/chat + news + reports + tournaments/templates merged
+   (ledger 161/394, pushed d8ca311e; full parity 820 green).
+   Then measure shadow-stream OHLCV parity with `compare_stream.py`; then
+   Python's external-stream-source mode (paper first) and the stream cutover.
+   See docs/RUST_MIGRATION_PLAN.md "Execution status".
 7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
    `git fetch` in `build_changelog_cache()` at startup.
 
