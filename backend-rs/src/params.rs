@@ -370,7 +370,7 @@ impl Params {
 }
 
 /// application/x-www-form-urlencoded pairs (`+` is space, %-decoding).
-fn form_urlencoded_pairs(q: &str) -> Vec<(String, String)> {
+pub(crate) fn form_urlencoded_pairs(q: &str) -> Vec<(String, String)> {
     fn decode(s: &str) -> String {
         let bytes = s.as_bytes();
         let mut out = Vec::with_capacity(bytes.len());
