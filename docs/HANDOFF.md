@@ -45,7 +45,7 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-28)
+## State (2026-09-28 13:25 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
   deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.6**.
@@ -82,9 +82,17 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
-- **Confirm v3.57.6 deploy success:** trading continues AND warmup completes
-  with the trader's CPU staying well below 100% once histories are full
-  (the old failure mode). `watch_warmup.py` is running for this.
+- **Capture CPU, round 2** (branch `fix/capture-cpu-round2`): v3.57.6 was
+  not enough — trading ran ~80 min after deploy, then stalled again at
+  ~13:12 UTC 2026-09-28 (trader 98% CPU). py-spy profile: capture 67% of CPU;
+  `snapshot_as_of` 51% = per-candle dataclass re-validation 39% + contiguous
+  tail recomputed per subscription 21%; the per-(product, requirements) cache
+  barely hits because lookbacks differ per bot. Fix in progress: one shared
+  window + contiguous tail per (product, timeframe, as-of) sliced per
+  lookback; no re-validation of trusted store candles. Stopgap until then:
+  restart the trader when `watch_warmup.py` alerts (last restart 13:21 UTC).
+- **watch_warmup.py backlog alert** (branch `feature/watch-warmup-backlog`):
+  also exit 4 when `capture_pending` keeps growing or reaches 40,000.
 
 ## Next (in priority order)
 
@@ -94,10 +102,6 @@ If this file and reality disagree, fix the file.
 2. Set `ENVIRONMENT=production` in prod `backend/.env` (currently unset, so
    the app runs its "development" defaults; the CORS guard only enforces in
    production). Low risk; do it with a quiet deploy.
-3. `watch_warmup.py` misses a *throughput collapse* where evaluations still
-   trickle (the 2026-09-28 04:51 stall ran ~7 h unnoticed): alert when the
-   capture backlog (`shadow_evaluation.capture_pending`) keeps growing or
-   evaluation throughput drops far below the close rate.
 4. Warmup indicator: widen the "awaiting confirmation" window (~6 min) and
    count very new listings as complete once they hold all available history,
    so "complete" is reachable (display only; see the 2026-09-27 analysis in
