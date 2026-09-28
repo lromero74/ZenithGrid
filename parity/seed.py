@@ -482,6 +482,8 @@ async def _populate(url: str) -> None:
         ]
         stmts += _friends_seed_statements()
         stmts += _chat_invite_seed_statements()
+        stmts += _tournament_seed_statements()
+        stmts += _template_seed_statements()
         for stmt in stmts:
             await db.execute(text(stmt))
         await db.commit()
@@ -557,6 +559,82 @@ def _chat_invite_seed_statements() -> list[str]:
         f"'{FAR_FUTURE}', NULL, NULL, NULL, '{T0}')",
         "SELECT setval('auth.account_invitations_id_seq', 100)",
         "SELECT setval('auth.account_membership_events_id_seq', 100)",
+    ]
+
+
+def _tournament_seed_statements() -> list[str]:
+    """Tournament rows for parity/test_tournaments.py.
+
+    T1 ('Champions Cup', pending, creator user 2): players user 2, admin 1
+    (score 150), other 4 (score 50); admin has already voted to delete, so
+    one more vote (user 2) reaches the majority of 2 and deletes it.
+    T2 ('Active Arena', active, creator admin 1): players admin 1, user 2,
+    with a standing vote by user 2 (duplicate-vote 409 case); join/leave
+    hit the already-started 400. T3 ('Duo Hunt', pending, creator user 2):
+    only user 2 enrolled, so start hits the 2-player 400. T4 ('Old Cup',
+    pending, creator user 2): user 2's row is archived, so the list hides it.
+    T5 ('Big Cup', pending, creator admin 1): four players, no votes, so a
+    single vote stays below the majority of 3 (deleted:false case).
+    """
+    return [
+        "INSERT INTO social.tournaments (id, name, creator_id, game_ids, config, status, "
+        "created_at, started_at, finished_at) VALUES "
+        f"(1, 'Champions Cup', {USER_ID}, '[\"chess\", \"checkers\"]', NULL, 'pending', "
+        f"'{T0}', NULL, NULL), "
+        f"(2, 'Active Arena', {ADMIN_ID}, '[\"chess\"]', '{{\"rounds\": 3}}', 'active', "
+        f"'2026-09-01 13:00:00', '{T0}', NULL), "
+        f"(3, 'Duo Hunt', {USER_ID}, '[\"checkers\"]', NULL, 'pending', "
+        f"'2026-09-02 12:00:00', NULL, NULL), "
+        f"(4, 'Old Cup', {USER_ID}, '[\"chess\"]', NULL, 'pending', "
+        f"'2026-08-01 12:00:00', NULL, NULL), "
+        f"(5, 'Big Cup', {ADMIN_ID}, '[\"chess\", \"checkers\"]', NULL, 'pending', "
+        f"'2026-09-03 12:00:00', NULL, NULL)",
+        "INSERT INTO social.tournament_players (id, tournament_id, user_id, total_score, "
+        "placement, archived, joined_at) VALUES "
+        f"(1, 1, {USER_ID}, 100, NULL, false, '{T0}'), "
+        f"(2, 1, {ADMIN_ID}, 150, 1, false, '{T0}'), "
+        f"(3, 1, {OTHER_ID}, 50, NULL, false, '{T0}'), "
+        f"(4, 2, {ADMIN_ID}, 200, 1, false, '{T0}'), "
+        f"(5, 2, {USER_ID}, 120, NULL, false, '{T0}'), "
+        f"(6, 3, {USER_ID}, 0, NULL, false, '2026-09-02 12:00:00'), "
+        f"(7, 4, {USER_ID}, 10, NULL, true, '2026-08-01 12:00:00'), "
+        f"(8, 5, {ADMIN_ID}, 300, 1, false, '2026-09-03 12:00:00'), "
+        f"(9, 5, {USER_ID}, 250, NULL, false, '2026-09-03 12:00:00'), "
+        f"(10, 5, {OTHER_ID}, 50, NULL, false, '2026-09-03 12:00:00'), "
+        f"(11, 5, {EXPIRED_MEMBER_ID}, 0, NULL, false, '2026-09-03 12:00:00')",
+        "INSERT INTO social.tournament_delete_votes (id, tournament_id, user_id, voted_at) VALUES "
+        f"(1, 1, {ADMIN_ID}, '{T0}'), "
+        f"(2, 2, {USER_ID}, '{T0}')",
+        "SELECT setval('social.tournaments_id_seq', 100)",
+        "SELECT setval('social.tournament_players_id_seq', 100)",
+        "SELECT setval('social.tournament_delete_votes_id_seq', 100)",
+    ]
+
+
+def _template_seed_statements() -> list[str]:
+    """Bot-template rows for parity/test_templates.py.
+
+    Template 1 ('Seeded Default', default, no owner) and 4 ('Second Default')
+    are visible to everyone. Template 2 ('My Template', owner user 2) has one
+    junction row. Template 3 ('Other Template', owner other 4) is invisible
+    to user 2 (leak/404 cases) but writable by superuser admin.
+    """
+    return [
+        "INSERT INTO trading.bot_templates (id, user_id, name, description, strategy_type, "
+        "strategy_config, product_ids, split_budget_across_pairs, is_default, created_at, "
+        "updated_at) VALUES "
+        f"(1, NULL, 'Seeded Default', 'seeded preset', 'indicator_based', '{{}}', '[]', "
+        f"false, true, '{T0}', '{T0}'), "
+        f"(2, {USER_ID}, 'My Template', 'mine', 'indicator_based', '{{\"take_profit_percentage\": 2.0}}', "
+        f"'[\"BTC-USD\"]', true, false, '{T0}', '{T0}'), "
+        f"(3, {OTHER_ID}, 'Other Template', 'theirs', 'grid_trading', '{{}}', '[]', "
+        f"false, false, '{T0}', '{T0}'), "
+        f"(4, NULL, 'Second Default', NULL, 'indicator_based', '{{}}', '[]', "
+        f"false, true, '2026-09-02 12:00:00', '2026-09-02 12:00:00')",
+        "INSERT INTO trading.bot_template_products (id, template_id, product_id, created_at) VALUES "
+        f"(1, 2, 'BTC-USD', '{T0}')",
+        "SELECT setval('trading.bot_templates_id_seq', 100)",
+        "SELECT setval('trading.bot_template_products_id_seq', 100)",
     ]
 
 
