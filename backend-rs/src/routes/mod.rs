@@ -7,6 +7,7 @@ use axum::middleware;
 
 use crate::AppState;
 
+pub mod accounts;
 pub mod auth;
 pub mod bots;
 pub mod chat;
@@ -20,6 +21,7 @@ pub mod system;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
+        .merge(accounts::router())
         .merge(auth::router())
         .merge(chat::router())
         .merge(friends::router())
