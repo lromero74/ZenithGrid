@@ -5,6 +5,10 @@ working in this repository. The authoritative development guide is **`CLAUDE.md`
 read it fully. This file highlights the rules that matter most for agents that share
 the repo with other agents and with the production host.
 
+> **Picking up work? Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first** — the current plan,
+> what's done, what's in flight, and what to do next. Keep it updated as you work
+> (and before you stop) so the next agent can continue.
+
 ## Always sync before you edit
 
 **Before reading or editing any code, bring your checkout up to date:**
