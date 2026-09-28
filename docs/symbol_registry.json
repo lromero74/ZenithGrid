@@ -1754,7 +1754,8 @@
         "set_parity_quarantine",
         "set_requirement",
         "set_retention",
-        "window"
+        "window",
+        "window_ending_before"
       ]
     },
     "functions": [
@@ -1974,6 +1975,7 @@
         "_observe_committed",
         "_pending_for_work",
         "_snapshot_for_subscription",
+        "_snapshot_requirements",
         "_subscription_matches_pending",
         "_work_from_pending",
         "capture_closes",
