@@ -27,6 +27,10 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 
 SHADOW_USAGE_REFRESH_SECONDS = 60.0
+# Every N per-subscription snapshot evaluations inside capture_closes, yield to
+# the event loop once so a single large close batch can't monopolize it and
+# starve other coroutines (evaluation workers, canonical finalizer, repair).
+CAPTURE_YIELD_BATCH_SIZE = 250
 logger = logging.getLogger(__name__)
 DEFAULT_TERMINAL_ACKNOWLEDGEMENT_ATTEMPTS = 5
 DEFAULT_TERMINAL_ACKNOWLEDGEMENT_RETRY_DELAY_SECONDS = 1.0
@@ -316,6 +320,12 @@ class ShadowEvaluationCoordinator:
             raise ValueError("shadow close capture subscription index is invalid")
         prepared: list[tuple[ShadowEvaluationWork, ShadowPendingWork]] = []
         ordered = sorted(candles, key=lambda item: (item.start, TIMEFRAME_MAP[item.timeframe], item.product_id))
+        # Many subscriptions share the same product and timeframe requirements
+        # (several bots trading the same pair). One snapshot is identical for
+        # all of them at a given as-of end, so build it once per batch and
+        # share it instead of recomputing it per subscription.
+        snapshot_cache: dict[tuple[str, int, tuple[tuple[str, int], ...]], AsOfCandleSnapshot] = {}
+        evaluated_subscriptions = 0
         for candle in ordered:
             subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
             subscriptions = tuple(
@@ -325,11 +335,19 @@ class ShadowEvaluationCoordinator:
             )
             if not subscriptions:
                 continue
+            as_of_end = candle.start + TIMEFRAME_MAP[candle.timeframe]
             for subscription in subscriptions:
-                snapshot = await self._snapshot_for_subscription(
-                    subscription, candle.product_id,
-                    as_of_end=candle.start + TIMEFRAME_MAP[candle.timeframe],
-                )
+                requirements = self._snapshot_requirements(subscription, candle.product_id)
+                cache_key = (candle.product_id, as_of_end, tuple(sorted(requirements.items())))
+                snapshot = snapshot_cache.get(cache_key)
+                if snapshot is None:
+                    snapshot = await self.candle_pipeline.snapshot_as_of(
+                        candle.product_id, requirements, as_of_end=as_of_end,
+                    )
+                    snapshot_cache[cache_key] = snapshot
+                evaluated_subscriptions += 1
+                if evaluated_subscriptions % CAPTURE_YIELD_BATCH_SIZE == 0:
+                    await asyncio.sleep(0)
                 if not snapshot.ready:
                     if self.bot_telemetry is not None:
                         await self.bot_telemetry.record_waiting(ShadowEvaluationWork(
@@ -460,6 +478,14 @@ class ShadowEvaluationCoordinator:
                 admitted += report.accepted
         return admitted
 
+    @staticmethod
+    def _snapshot_requirements(subscription: BotStreamSubscription, product_id: str) -> dict[str, int]:
+        return {
+            timeframe: lookback
+            for required_product, timeframe, lookback in subscription.evaluation_requirements
+            if required_product == product_id
+        }
+
     async def _snapshot_for_subscription(
         self,
         subscription: BotStreamSubscription,
@@ -467,11 +493,7 @@ class ShadowEvaluationCoordinator:
         *,
         as_of_end: int,
     ) -> AsOfCandleSnapshot:
-        requirements = {
-            timeframe: lookback
-            for required_product, timeframe, lookback in subscription.evaluation_requirements
-            if required_product == product_id
-        }
+        requirements = self._snapshot_requirements(subscription, product_id)
         return await self.candle_pipeline.snapshot_as_of(
             product_id, requirements, as_of_end=as_of_end,
         )
