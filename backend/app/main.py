@@ -149,6 +149,9 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
+    # Deny browser features this API never uses — pure JSON/WS backend, no
+    # media capture, geolocation, or in-browser payment UI.
+    "Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=()",
 }
 
 
@@ -639,6 +642,18 @@ async def shutdown_event():
 # WebSocket for real-time updates (order fill notifications)
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket, token: str = None):
+    # Reject cross-origin handshakes before doing any auth work — same
+    # allow-list CORS uses, since a browser always sends Origin on a WS
+    # upgrade. Stops a malicious page on another origin from opening a
+    # cookie/credential-backed connection via a victim's browser.
+    from app.services.websocket_manager import is_allowed_ws_origin
+
+    origin = websocket.headers.get("origin")
+    if not is_allowed_ws_origin(origin, settings.get_cors_origins_list()):
+        logger.warning("WebSocket rejected: disallowed Origin %r", origin)
+        await websocket.close(code=4003, reason="Origin not allowed")
+        return
+
     # Validate JWT token before accepting WebSocket connection
     if not token:
         await websocket.close(code=4001, reason="Authentication required")
@@ -713,6 +728,13 @@ async def websocket_endpoint(websocket: WebSocket, token: str = None):
                 )
             except asyncio.TimeoutError:
                 await websocket.close(code=4010, reason="Idle timeout")
+                break
+
+            # Enforce per-connection message rate limit (independent of the
+            # size check below, which only bounds a single message)
+            if not ws_manager.check_message_rate(websocket):
+                logger.warning(f"WebSocket rate limit exceeded for user {user_id}")
+                await websocket.close(code=4029, reason="Rate limit exceeded")
                 break
 
             # Enforce message size limit

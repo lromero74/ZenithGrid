@@ -47,6 +47,41 @@ class TestJwtSecretKeyValidator:
         assert s.jwt_secret_key != DEFAULT_JWT_SECRET
 
 
+class TestCorsOriginsValidator:
+    """CORS is served with allow_credentials=True (app/main.py), so a wildcard
+    origin is never valid — browsers reject it, and it would otherwise be an
+    open reflection of any Origin. Production must not ship a wildcard."""
+
+    PROD_SECRET = "a-real-non-default-secret-that-is-plausibly-unique"
+
+    def test_wildcard_rejected_in_production(self):
+        with pytest.raises(ValidationError) as exc_info:
+            Settings(environment="production", cors_origins="*", jwt_secret_key=self.PROD_SECRET)
+        assert "cors_origins" in str(exc_info.value).lower()
+
+    def test_wildcard_rejected_even_when_mixed_with_real_origins(self):
+        with pytest.raises(ValidationError):
+            Settings(
+                environment="production",
+                cors_origins="https://example.com,*",
+                jwt_secret_key=self.PROD_SECRET,
+            )
+
+    def test_wildcard_allowed_in_development_with_warning(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="app.config"):
+            s = Settings(environment="development", cors_origins="*")
+        assert s.cors_origins == "*"
+        assert any("cors_origins" in r.message.lower() for r in caplog.records)
+
+    def test_explicit_origins_accepted_in_production(self):
+        s = Settings(
+            environment="production",
+            cors_origins="https://bigtruckincrypto.com,https://www.bigtruckincrypto.com",
+            jwt_secret_key=self.PROD_SECRET,
+        )
+        assert "bigtruckincrypto.com" in s.get_cors_origins_list()[0]
+
+
 class TestSingleUserMode:
     """single_user_mode gates multi-user-only routers (friends, chat, games,
     account sharing) out of the compiled binary distribution -- a
