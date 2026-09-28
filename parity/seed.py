@@ -14,7 +14,7 @@ PASSWORD = "Parity-Passw0rd!"
 
 ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
 BLOCKED_TARGET_ID = 7
-USER_ACCOUNT, ADMIN_ACCOUNT = 1, 2
+USER_ACCOUNT, ADMIN_ACCOUNT, INACTIVE_ACCOUNT = 1, 2, 3
 USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
@@ -122,11 +122,41 @@ async def _populate(url: str) -> None:
             f"INSERT INTO trading.accounts (id, user_id, name, type, is_default, is_active, exchange, "
             f"created_at, updated_at, is_paper_trading) VALUES "
             f"({USER_ACCOUNT}, {USER_ID}, 'User CB', 'cex', true, true, 'coinbase', '{T0}', '{T0}', false), "
-            f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true)",
+            f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true), "
+            f"({INACTIVE_ACCOUNT}, {USER_ID}, 'Old DEX', 'dex', false, false, NULL, '{T0}', '{T0}', false)",
+            f"UPDATE trading.accounts SET wallet_address = '0x1234567890abcdef1234567890abcdef12345678', "
+            f"chain_id = 1, wallet_type = 'metamask' WHERE id = {INACTIVE_ACCOUNT}",
             f"INSERT INTO auth.account_memberships (id, account_id, user_id, role, invited_by_user_id, "
             f"joined_at, expires_at) VALUES "
             f"(1, {USER_ACCOUNT}, {OTHER_ID}, 'shadow', {USER_ID}, '{T0}', NULL), "
             f"(2, {USER_ACCOUNT}, {EXPIRED_MEMBER_ID}, 'manager', {USER_ID}, '{T0}', '{PAST}')",
+            # Sharing invitations for account 1: one pending, plus one of each
+            # terminal state (accepted/declined/revoked/expired) that the
+            # owner-only pending list must exclude.
+            "INSERT INTO auth.account_invitations (id, account_id, invited_email, invited_by_user_id, "
+            "role, token, expires_at, accepted_at, declined_at, revoked_at, created_at) VALUES "
+            f"(1, {USER_ACCOUNT}, 'pending@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000001', '{FAR_FUTURE}', NULL, NULL, NULL, '{T0}'), "
+            f"(2, {USER_ACCOUNT}, 'accepted@parity.test', {USER_ID}, 'manager', "
+            f"'00000000000000000000000000000002', '{FAR_FUTURE}', '{T0}', NULL, NULL, '{T0}'), "
+            f"(3, {USER_ACCOUNT}, 'declined@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000003', '{FAR_FUTURE}', NULL, '{T0}', NULL, '{T0}'), "
+            f"(4, {USER_ACCOUNT}, 'revoked@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000004', '{FAR_FUTURE}', NULL, NULL, '{T0}', '{T0}'), "
+            f"(5, {USER_ACCOUNT}, 'stale@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000005', '{PAST}', NULL, NULL, NULL, '{T0}')",
+            # Speculative-weights proposals for the admin on their own account:
+            # a newer pending row and an older decided one (reverse-chronological
+            # list must return pending first).
+            "INSERT INTO trading.speculative_weights_proposals (id, user_id, account_id, status, "
+            "algorithm, sample_size, overall_win_rate_pct, baseline_weights, proposed_weights, "
+            "divergence_pp, reason, created_at, decided_at) VALUES "
+            f"(1, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'applied', 'sharpe', 40, 62.5, "
+            f"'{{\"trend\": 0.6, \"mean\": 0.4}}', '{{\"trend\": 0.7, \"mean\": 0.3}}', "
+            f"3.25, 'first pass', '2026-09-02 10:00:00', '2026-09-02 11:00:00'), "
+            f"(2, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'pending', 'sharpe', 55, 64.0, "
+            f"'{{\"trend\": 0.7, \"mean\": 0.3}}', '{{\"trend\": 0.75, \"mean\": 0.25}}', "
+            f"NULL, NULL, '2026-09-05 10:00:00', NULL)",
             # Bots (created stopped: dev bots must never run).
             f"INSERT INTO trading.bots (id, user_id, name, account_id, exchange_type, strategy_type, "
             f"strategy_config, product_id, product_ids, is_active, created_at, updated_at) VALUES "
@@ -232,6 +262,8 @@ async def _populate(url: str) -> None:
             "SELECT setval('trading.blacklisted_coins_id_seq', 1000)",
             "SELECT setval('trading.accounts_id_seq', 100)",
             "SELECT setval('auth.account_memberships_id_seq', 100)",
+            "SELECT setval('auth.account_invitations_id_seq', 100)",
+            "SELECT setval('trading.speculative_weights_proposals_id_seq', 100)",
             "SELECT setval('trading.bots_id_seq', 100)",
             "SELECT setval('system.ai_bot_logs_id_seq', 100)",
             # Keep sequences ahead of the fixed ids.
@@ -297,8 +329,161 @@ async def _populate(url: str) -> None:
             "INSERT INTO system.settings (id, key, value, value_type, description, updated_at) VALUES "
             f"(1, 'donation_goal_quarterly', '250.5', 'float', 'Quarterly donation goal', '{T0}')",
             "SELECT setval('system.settings_id_seq', 100)",
+            # Order history: user 2 sees rows 1-3 (own bot 10, account 1)
+            # and row 5 (own bot 12, NULL account); user 4 sees rows 1-3 via
+            # the account-1 shadow membership; admin sees row 4 only. Row 6
+            # has a NULL bot (deleted bot) and is excluded by the inner join
+            # in both backends. Distinct timestamps pin DESC ordering.
+            "INSERT INTO trading.order_history (id, timestamp, bot_id, position_id, product_id, side, "
+            "order_type, trade_type, quote_amount, base_amount, price, status, order_id, error_message) "
+            "VALUES "
+            f"(1, '2026-09-01 10:00:00', {USER_BOT}, 101, 'ETH-USD', 'BUY', 'MARKET', 'initial', 10.0, "
+            "0.004, 2500.0, 'success', 'cb-1', NULL), "
+            f"(2, '2026-09-02 11:00:00', {USER_BOT}, NULL, 'BTC-USD', 'BUY', 'MARKET', 'initial', 20.0, "
+            "NULL, 66000.0, 'failed', NULL, 'Insufficient funds'), "
+            f"(3, '2026-09-03 09:30:00.123456', {USER_BOT}, 103, 'SOL-USD', 'SELL', 'LIMIT', 'dca', 50.0, "
+            "0.3, 170.5, 'canceled', 'cb-3', NULL), "
+            f"(4, '2026-09-02 12:00:00', {ADMIN_BOT}, 105, 'BTC-USD', 'BUY', 'MARKET', 'initial', 100.0, "
+            "0.0016, 62000.0, 'success', 'cb-4', NULL), "
+            f"(5, '2026-09-04 08:00:00', {USER_BOT_NO_ACCOUNT}, NULL, 'DOGE-USD', 'BUY', 'MARKET', "
+            "'initial', 5.0, NULL, 0.5, 'failed', NULL, 'Product not found'), "
+            "(6, '2026-09-05 08:00:00', NULL, NULL, 'ETH-USD', 'BUY', 'MARKET', 'initial', 7.0, NULL, "
+            "NULL, 'failed', NULL, 'orphaned')",
+            "SELECT setval('trading.order_history_id_seq', 1000)",
+            # Alert rules: user 2 owns three (one pinned to account 1, one
+            # with a firing timestamp); admin owns one (scoping cases).
+            "INSERT INTO system.alert_rules (id, user_id, account_id, rule_type, threshold, "
+            "enabled, cooldown_minutes, notify_email, last_triggered_at, created_at) VALUES "
+            f"(1, {USER_ID}, NULL, 'bot_inactivity_hours', 24, true, 360, false, NULL, '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'account_drawdown_pct', 10.5, true, 60, true, '{T0}', '{T0}'), "
+            f"(3, {USER_ID}, NULL, 'position_safety_orders_remaining', 2, false, 1440, false, NULL, '{T0}'), "
+            f"(4, {ADMIN_ID}, NULL, 'bot_inactivity_hours', 48, true, 360, false, NULL, '{T0}')",
+            "SELECT setval('system.alert_rules_id_seq', 100)",
+            # Automation rules: user 2 owns two on account 1 (distinct
+            # created_at so created_at-DESC order is deterministic); admin
+            # owns one on account 2 (scoping cases).
+            "INSERT INTO trading.automation_rules (id, user_id, account_id, name, description, "
+            "trigger_type, trigger_config, action_type, action_config, enabled, last_fired_at, "
+            "fire_count, created_at, updated_at) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Notify on check', 'daily ping', 'period_check', "
+            f"'{{\"interval\": \"daily\"}}', 'send_notification', NULL, true, NULL, 0, '{T0}', '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'Sell stale', NULL, 'holding_threshold', "
+            f"'{{\"hours\": 72}}', 'sell_all_positions', '{{\"dry_run\": true}}', false, NULL, 3, "
+            f"'2026-09-01 13:00:00', '2026-09-01 13:00:00'), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin rule', NULL, 'price_threshold', "
+            f"'{{\"symbol\": \"BTC-USD\"}}', 'cancel_open_orders', NULL, true, NULL, 0, '{T0}', '{T0}')",
+            "SELECT setval('trading.automation_rules_id_seq', 100)",
+            # Report goals: user 2 owns a balance goal, an expenses goal
+            # (with items below), and an income goal (trend 400 case); admin
+            # owns a profit goal (scoping cases).
+            "INSERT INTO reporting.report_goals (id, user_id, account_id, name, target_type, "
+            "target_currency, target_value, target_balance_value, target_profit_value, "
+            "income_period, time_horizon_months, start_date, target_date, is_active, "
+            "achieved_at, created_at, updated_at, expense_period, tax_withholding_pct, "
+            "expense_sort_mode, chart_horizon, show_minimap, minimap_threshold_days) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Reach 50k', 'balance', 'USD', 50000, NULL, NULL, "
+            f"NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'Monthly budget', 'expenses', 'USD', 2100, NULL, "
+            f"NULL, NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', "
+            "'monthly', 10, 'custom', 'auto', true, 90), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin profit', 'profit', 'USD', 10000, NULL, "
+            f"NULL, NULL, 6, '{T0}', '2027-03-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(4, {USER_ID}, {USER_ACCOUNT}, 'Side income', 'income', 'USD', 2000, NULL, NULL, "
+            f"'monthly', 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(5, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin budget', 'expenses', 'USD', 150, NULL, "
+            f"NULL, NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', "
+            "'monthly', 0, 'amount_asc', 'auto', true, 90)",
+            "SELECT setval('reporting.report_goals_id_seq', 100)",
+            # Expense items for goal 2 (two fixed expenses + one savings
+            # target; distinct created_at for deterministic ordering).
+            "INSERT INTO reporting.expense_items (id, goal_id, user_id, category, name, amount, "
+            "frequency, frequency_n, frequency_anchor, due_day, due_month, login_url, "
+            "amount_mode, percent_of_income, percent_basis, is_active, sort_order, created_at, "
+            "updated_at, item_type, savings_target_amount, savings_target_date, "
+            "savings_is_recurring, savings_recurrence_months, assumed_growth_rate_pct, "
+            "savings_current_balance) VALUES "
+            f"(1, 2, {USER_ID}, 'Housing', 'Rent', 1500, 'monthly', NULL, NULL, 1, NULL, NULL, "
+            f"'fixed', NULL, NULL, true, 0, '{T0}', '{T0}', 'expense', NULL, NULL, false, "
+            "NULL, NULL, 0), "
+            f"(2, 2, {USER_ID}, 'Food', 'Groceries', 600, 'monthly', NULL, NULL, NULL, NULL, "
+            f"NULL, 'fixed', NULL, NULL, true, 1, '2026-09-01 13:00:00', '{T0}', 'expense', "
+            "NULL, NULL, false, NULL, NULL, 0), "
+            f"(3, 2, {USER_ID}, 'Savings', 'Emergency fund', 0, 'monthly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 2, '2026-09-01 14:00:00', '{T0}', "
+            "'savings_target', 10000, '2027-09-01', false, NULL, 5.0, 2000), "
+            f"(4, 5, {ADMIN_ID}, 'Subscriptions', 'Software', 100, 'monthly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 0, '{T0}', '{T0}', 'expense', NULL, NULL, "
+            "false, NULL, NULL, 0), "
+            f"(5, 5, {ADMIN_ID}, 'Subscriptions', 'Domains', 50, 'yearly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 1, '2026-09-01 13:00:00', '{T0}', "
+            "'expense', NULL, NULL, false, NULL, NULL, 0)",
+            "SELECT setval('reporting.expense_items_id_seq', 100)",
+            # Report schedules: user 2 weekly on account 1 (linked to goal 1);
+            # admin monthly on account 2 (scoping cases).
+            "INSERT INTO reporting.report_schedules (id, user_id, account_id, name, periodicity, "
+            "schedule_type, schedule_days, quarter_start_month, period_window, lookback_value, "
+            "lookback_unit, force_standard_days, show_expense_lookahead, is_enabled, "
+            "recipients, ai_provider, generate_ai_summary, last_run_at, next_run_at, "
+            "created_at, updated_at, chart_horizon, chart_lookahead_multiplier, show_minimap, "
+            "retention_count, retention_days) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Weekly report', 'Every Mon - full prior period', "
+            f"'weekly', '[0]', NULL, 'full_prior', NULL, NULL, NULL, true, true, "
+            "'[{\"email\": \"user@parity.test\", \"color_scheme\": \"dark\"}]', NULL, true, NULL, "
+            f"'2026-09-08 06:00:00', '{T0}', '{T0}', 'auto', 1.0, true, NULL, NULL), "
+            f"(2, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin monthly', "
+            f"'Monthly on 1st - full prior period', 'monthly', '[1]', NULL, 'full_prior', NULL, "
+            f"NULL, NULL, true, true, '[]', 'openai', false, NULL, '2026-10-01 06:00:00', "
+            f"'{T0}', '{T0}', 'auto', 1.0, true, NULL, NULL)",
+            "SELECT setval('reporting.report_schedules_id_seq', 100)",
+            "INSERT INTO reporting.report_schedule_goals (schedule_id, goal_id) VALUES "
+            "(1, 1), (2, 3)",
+            "SELECT setval('reporting.report_schedule_goals_id_seq', 100)",
+            # Reports: user 2 owns two on schedule 1 (one with fixed PDF bytes
+            # for the byte-for-byte download check, one without a PDF) plus a
+            # stale pending row (generate must reap it); admin owns one.
+            "INSERT INTO reporting.reports (id, user_id, account_id, schedule_id, period_start, "
+            "period_end, periodicity, report_data, html_content, pdf_content, ai_summary, "
+            "ai_provider_used, delivery_status, delivered_at, delivery_recipients, "
+            "delivery_error, generation_status, generation_error, created_at) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', '{{\"account_value_usd\": 10000}}', "
+            "'<h1>Weekly</h1>', decode('255044462d706172697479', 'hex'), NULL, NULL, "
+            f"'manual', NULL, NULL, NULL, 'complete', NULL, '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', NULL, '<h1>No pdf</h1>', NULL, NULL, NULL, "
+            "'manual', NULL, NULL, NULL, 'complete', NULL, '2026-09-01 13:00:00'), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 2, '2026-08-01 00:00:00', '2026-09-01 00:00:00', "
+            f"'Monthly on 1st - full prior period', NULL, NULL, NULL, NULL, NULL, 'manual', "
+            f"NULL, NULL, NULL, 'complete', NULL, '{T0}'), "
+            f"(99, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', NULL, NULL, NULL, NULL, NULL, 'pending', NULL, "
+            "NULL, NULL, 'pending', NULL, '2020-01-01 00:00:00')",
+            "SELECT setval('reporting.reports_id_seq', 100)",
+            # Goal snapshots for goal 1 (trend reads, no backfill needed).
+            "INSERT INTO reporting.goal_progress_snapshots (id, goal_id, user_id, snapshot_date, "
+            "current_value, target_value, progress_pct, on_track, created_at) VALUES "
+            f"(1, 1, {USER_ID}, '2026-09-01 00:00:00', 40000, 50000, 80, true, '{T0}'), "
+            f"(2, 1, {USER_ID}, '2026-09-02 00:00:00', 41000, 50000, 82, true, '{T0}')",
+            "SELECT setval('reporting.goal_progress_snapshots_id_seq', 100)",
+            # Account value snapshots (trading metrics + trend backfill).
+            "INSERT INTO reporting.account_value_snapshots (id, account_id, user_id, "
+            "snapshot_date, total_value_btc, total_value_usd, created_at) VALUES "
+            f"(1, {USER_ACCOUNT}, {USER_ID}, '2026-09-01 00:00:00', 0.5, 40000, '{T0}'), "
+            f"(2, {USER_ACCOUNT}, {USER_ID}, '2026-09-02 00:00:00', 0.51, 41000, '{T0}')",
+            "SELECT setval('reporting.account_value_snapshots_id_seq', 100)",
+            # AI provider credential: user 2 has claude configured.
+            "INSERT INTO content.ai_provider_credentials (id, user_id, provider, api_key, "
+            "is_active, created_at, updated_at, last_used_at) VALUES "
+            f"(1, {USER_ID}, 'claude', 'parity-key', true, '{T0}', '{T0}', NULL)",
+            "SELECT setval('content.ai_provider_credentials_id_seq', 100)",
         ]
         stmts += _friends_seed_statements()
+        stmts += _chat_invite_seed_statements()
+        stmts += _tournament_seed_statements()
+        stmts += _template_seed_statements()
         for stmt in stmts:
             await db.execute(text(stmt))
         await db.commit()
@@ -325,6 +510,131 @@ def _friends_seed_statements() -> list[str]:
         "SELECT setval('social.friendships_id_seq', 100)",
         "SELECT setval('social.friend_requests_id_seq', 100)",
         "SELECT setval('social.blocked_users_id_seq', 100)",
+    ]
+
+
+def _chat_invite_seed_statements() -> list[str]:
+    """Chat + invitation rows for parity/test_chat.py and test_invitations.py.
+
+    Channel 5 ('Owned') is user 2's owned group (member: user 4) so the
+    owner-only branches (rename/delete/roles/pin/remove) have a target.
+    Message 8 (user 2, pinned, reacted by user 4) and message 9 (user 4)
+    cover edit/react/pin/delete-as-owner paths. Invitations 11-16 span every
+    token state (pending/expired/accepted/revoked/declined/wrong-email).
+    """
+    PEND = "pend0000000000000000000000000001"
+    EXPIRED = "expi0000000000000000000000000002"
+    ACCEPTED = "acce0000000000000000000000000003"
+    REVOKED = "revo0000000000000000000000000004"
+    DECLINED = "decl0000000000000000000000000005"
+    OTHER = "othe0000000000000000000000000006"
+    return [
+        f"INSERT INTO social.chat_channels (id, type, name, created_by, created_at, updated_at) VALUES "
+        f"(5, 'group', 'Owned', {USER_ID}, '{T0}', '2026-09-05 12:00:00')",
+        f"INSERT INTO social.chat_channel_members (id, channel_id, user_id, role, last_read_at, joined_at) VALUES "
+        f"(6, 5, {USER_ID}, 'owner', NULL, '{T0}'), (7, 5, {OTHER_ID}, 'member', NULL, '{T0}')",
+        "INSERT INTO social.chat_messages (id, channel_id, sender_id, content, deleted_at, created_at, "
+        "is_pinned) VALUES "
+        f"(8, 5, {USER_ID}, 'hello owned', NULL, '2026-09-04 12:00:00', true), "
+        f"(9, 5, {OTHER_ID}, 'member here', NULL, '2026-09-04 13:00:00', false)",
+        f"INSERT INTO social.chat_message_reactions (id, message_id, user_id, emoji, created_at) VALUES "
+        f"(1, 8, {OTHER_ID}, '👍', '{T0}')",
+        "SELECT setval('social.chat_message_reactions_id_seq', 100)",
+        # Account-sharing invitations: id 11 pending for user 2, 12 expired,
+        # 13 accepted, 14 revoked, 15 declined, 16 pending for user 4.
+        # (Ids 1-5 belong to the accounts seed above.)
+        "INSERT INTO auth.account_invitations (id, account_id, invited_email, invited_by_user_id, "
+        "role, token, expires_at, accepted_at, declined_at, revoked_at, created_at) VALUES "
+        f"(11, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{PEND}', "
+        f"'{FAR_FUTURE}', NULL, NULL, NULL, '{T0}'), "
+        f"(12, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'shadow', '{EXPIRED}', "
+        f"'{PAST}', NULL, NULL, NULL, '{T0}'), "
+        f"(13, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{ACCEPTED}', "
+        f"'{FAR_FUTURE}', '{T0}', NULL, NULL, '{T0}'), "
+        f"(14, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'shadow', '{REVOKED}', "
+        f"'{FAR_FUTURE}', NULL, NULL, '{T0}', '{T0}'), "
+        f"(15, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{DECLINED}', "
+        f"'{FAR_FUTURE}', NULL, '{T0}', NULL, '{T0}'), "
+        f"(16, {USER_ACCOUNT}, 'other@parity.test', {ADMIN_ID}, 'shadow', '{OTHER}', "
+        f"'{FAR_FUTURE}', NULL, NULL, NULL, '{T0}')",
+        "SELECT setval('auth.account_invitations_id_seq', 100)",
+        "SELECT setval('auth.account_membership_events_id_seq', 100)",
+    ]
+
+
+def _tournament_seed_statements() -> list[str]:
+    """Tournament rows for parity/test_tournaments.py.
+
+    T1 ('Champions Cup', pending, creator user 2): players user 2, admin 1
+    (score 150), other 4 (score 50); admin has already voted to delete, so
+    one more vote (user 2) reaches the majority of 2 and deletes it.
+    T2 ('Active Arena', active, creator admin 1): players admin 1, user 2,
+    with a standing vote by user 2 (duplicate-vote 409 case); join/leave
+    hit the already-started 400. T3 ('Duo Hunt', pending, creator user 2):
+    only user 2 enrolled, so start hits the 2-player 400. T4 ('Old Cup',
+    pending, creator user 2): user 2's row is archived, so the list hides it.
+    T5 ('Big Cup', pending, creator admin 1): four players, no votes, so a
+    single vote stays below the majority of 3 (deleted:false case).
+    """
+    return [
+        "INSERT INTO social.tournaments (id, name, creator_id, game_ids, config, status, "
+        "created_at, started_at, finished_at) VALUES "
+        f"(1, 'Champions Cup', {USER_ID}, '[\"chess\", \"checkers\"]', NULL, 'pending', "
+        f"'{T0}', NULL, NULL), "
+        f"(2, 'Active Arena', {ADMIN_ID}, '[\"chess\"]', '{{\"rounds\": 3}}', 'active', "
+        f"'2026-09-01 13:00:00', '{T0}', NULL), "
+        f"(3, 'Duo Hunt', {USER_ID}, '[\"checkers\"]', NULL, 'pending', "
+        f"'2026-09-02 12:00:00', NULL, NULL), "
+        f"(4, 'Old Cup', {USER_ID}, '[\"chess\"]', NULL, 'pending', "
+        f"'2026-08-01 12:00:00', NULL, NULL), "
+        f"(5, 'Big Cup', {ADMIN_ID}, '[\"chess\", \"checkers\"]', NULL, 'pending', "
+        f"'2026-09-03 12:00:00', NULL, NULL)",
+        "INSERT INTO social.tournament_players (id, tournament_id, user_id, total_score, "
+        "placement, archived, joined_at) VALUES "
+        f"(1, 1, {USER_ID}, 100, NULL, false, '{T0}'), "
+        f"(2, 1, {ADMIN_ID}, 150, 1, false, '{T0}'), "
+        f"(3, 1, {OTHER_ID}, 50, NULL, false, '{T0}'), "
+        f"(4, 2, {ADMIN_ID}, 200, 1, false, '{T0}'), "
+        f"(5, 2, {USER_ID}, 120, NULL, false, '{T0}'), "
+        f"(6, 3, {USER_ID}, 0, NULL, false, '2026-09-02 12:00:00'), "
+        f"(7, 4, {USER_ID}, 10, NULL, true, '2026-08-01 12:00:00'), "
+        f"(8, 5, {ADMIN_ID}, 300, 1, false, '2026-09-03 12:00:00'), "
+        f"(9, 5, {USER_ID}, 250, NULL, false, '2026-09-03 12:00:00'), "
+        f"(10, 5, {OTHER_ID}, 50, NULL, false, '2026-09-03 12:00:00'), "
+        f"(11, 5, {EXPIRED_MEMBER_ID}, 0, NULL, false, '2026-09-03 12:00:00')",
+        "INSERT INTO social.tournament_delete_votes (id, tournament_id, user_id, voted_at) VALUES "
+        f"(1, 1, {ADMIN_ID}, '{T0}'), "
+        f"(2, 2, {USER_ID}, '{T0}')",
+        "SELECT setval('social.tournaments_id_seq', 100)",
+        "SELECT setval('social.tournament_players_id_seq', 100)",
+        "SELECT setval('social.tournament_delete_votes_id_seq', 100)",
+    ]
+
+
+def _template_seed_statements() -> list[str]:
+    """Bot-template rows for parity/test_templates.py.
+
+    Template 1 ('Seeded Default', default, no owner) and 4 ('Second Default')
+    are visible to everyone. Template 2 ('My Template', owner user 2) has one
+    junction row. Template 3 ('Other Template', owner other 4) is invisible
+    to user 2 (leak/404 cases) but writable by superuser admin.
+    """
+    return [
+        "INSERT INTO trading.bot_templates (id, user_id, name, description, strategy_type, "
+        "strategy_config, product_ids, split_budget_across_pairs, is_default, created_at, "
+        "updated_at) VALUES "
+        f"(1, NULL, 'Seeded Default', 'seeded preset', 'indicator_based', '{{}}', '[]', "
+        f"false, true, '{T0}', '{T0}'), "
+        f"(2, {USER_ID}, 'My Template', 'mine', 'indicator_based', '{{\"take_profit_percentage\": 2.0}}', "
+        f"'[\"BTC-USD\"]', true, false, '{T0}', '{T0}'), "
+        f"(3, {OTHER_ID}, 'Other Template', 'theirs', 'grid_trading', '{{}}', '[]', "
+        f"false, false, '{T0}', '{T0}'), "
+        f"(4, NULL, 'Second Default', NULL, 'indicator_based', '{{}}', '[]', "
+        f"false, true, '2026-09-02 12:00:00', '2026-09-02 12:00:00')",
+        "INSERT INTO trading.bot_template_products (id, template_id, product_id, created_at) VALUES "
+        f"(1, 2, 'BTC-USD', '{T0}')",
+        "SELECT setval('trading.bot_templates_id_seq', 100)",
+        "SELECT setval('trading.bot_template_products_id_seq', 100)",
     ]
 
 

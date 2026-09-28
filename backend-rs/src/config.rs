@@ -12,7 +12,19 @@ pub struct Settings {
     pub single_user_mode: bool,
     pub jwt_secret_key: String,
     pub jwt_algorithm: String,
+    pub jwt_access_token_expire_minutes: i64,
+    pub jwt_refresh_token_expire_days: i64,
+    pub encryption_key: String,
+    pub mfa_email_code_lifetime_minutes: i64,
     pub environment: String,
+    /// AI provider API keys (empty = unconfigured). Order matches
+    /// `get_configured_ai_providers` in app/services/settings_service.py.
+    pub anthropic_api_key: String,
+    pub openai_api_key: String,
+    pub gemini_api_key: String,
+    pub grok_api_key: String,
+    pub muse_api_key: String,
+    pub giphy_api_key: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -68,7 +80,23 @@ impl Settings {
                 .unwrap_or(false),
             jwt_secret_key: var("jwt_secret_key").unwrap_or_default(),
             jwt_algorithm: var("jwt_algorithm").unwrap_or_else(|| "HS256".into()),
+            jwt_access_token_expire_minutes: var("jwt_access_token_expire_minutes")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30),
+            jwt_refresh_token_expire_days: var("jwt_refresh_token_expire_days")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(7),
+            encryption_key: var("encryption_key").unwrap_or_default(),
+            mfa_email_code_lifetime_minutes: var("mfa_email_code_lifetime_minutes")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5),
             environment: var("environment").unwrap_or_else(|| "development".into()),
+            anthropic_api_key: var("anthropic_api_key").unwrap_or_default(),
+            openai_api_key: var("openai_api_key").unwrap_or_default(),
+            gemini_api_key: var("gemini_api_key").unwrap_or_default(),
+            grok_api_key: var("grok_api_key").unwrap_or_default(),
+            muse_api_key: var("muse_api_key").unwrap_or_default(),
+            giphy_api_key: var("giphy_api_key").unwrap_or_default(),
         }
     }
 }

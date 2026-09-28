@@ -158,7 +158,21 @@ fn decode_inner(product_id: &str, timeframe: &str, raw: &str) -> Result<ClosedCa
     Ok(candle)
 }
 
-type Series = (String, String);
+pub type Series = (String, String);
+
+/// Per-series outcome of an isolated checkpoint flush.
+///
+/// Unlike [`CandleCheckpointStore::save_checkpoints`], which fail-fasts the
+/// whole batch on one bad series, the isolated flush persists every valid
+/// series and reports the failures per series, so the caller retries only
+/// what actually failed instead of re-dirtying the tick.
+#[derive(Debug, Default)]
+pub struct CheckpointFlushSummary {
+    /// Series whose checkpoint + history were persisted, in input order.
+    pub written: Vec<Series>,
+    /// Series that were NOT persisted, with the reason, in input order.
+    pub failed: Vec<(Series, String)>,
+}
 
 pub struct CandleCheckpointStore<C> {
     conn: C,
@@ -231,6 +245,58 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         &self.capacities
     }
 
+    /// Build one series' write command: validate and encode first (the
+    /// caller decides what to do with a poisoned series).
+    fn checkpoint_command(
+        &self,
+        candle: &ClosedCandle,
+        history: Option<&Vec<ClosedCandle>>,
+    ) -> Result<redis::Cmd, CheckpointError> {
+        let interval = seconds(&candle.timeframe)
+            .ok_or_else(|| invalid("checkpoint timeframe is unsupported"))?;
+        let payload = encode_candle(candle)?;
+        let series = (candle.product_id.clone(), candle.timeframe.clone());
+        let capacity = self.capacities.get(&series).copied();
+        let history = history.map(Vec::as_slice).unwrap_or(&[]);
+        if !history.is_empty() && capacity.is_none_or(|c| history.len() > c) {
+            return Err(invalid("checkpoint history exceeds registered capacity"));
+        }
+        if history
+            .iter()
+            .any(|h| h.product_id != series.0 || h.timeframe != series.1 || h.start > candle.start)
+        {
+            return Err(invalid(
+                "checkpoint history does not match its latest candle",
+            ));
+        }
+        let encoded_history = history
+            .iter()
+            .map(encode_candle)
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = self.checkpoint_key(&candle.product_id, &candle.timeframe)?;
+        let ttl = self.ttl_seconds.max(interval * 2);
+        let mut cmd;
+        match capacity {
+            None => {
+                cmd = redis::cmd("SET");
+                cmd.arg(key).arg(payload).arg("EX").arg(ttl);
+            }
+            Some(cap) => {
+                let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
+                cmd = redis::cmd("EVAL");
+                cmd.arg(SAVE_HISTORY_LUA)
+                    .arg(2)
+                    .arg(key)
+                    .arg(history_key)
+                    .arg(cap)
+                    .arg(ttl)
+                    .arg(payload)
+                    .arg(encoded_history);
+            }
+        }
+        Ok(cmd)
+    }
+
     /// save_checkpoints: validate and encode everything first (nothing is
     /// written on invalid input), then pipeline in batches of 250.
     pub async fn save_checkpoints(
@@ -245,48 +311,8 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
         let mut cmds = Vec::with_capacity(candles.len());
         for candle in candles {
-            let interval = seconds(&candle.timeframe)
-                .ok_or_else(|| invalid("checkpoint timeframe is unsupported"))?;
-            let payload = encode_candle(candle)?;
             let series = (candle.product_id.clone(), candle.timeframe.clone());
-            let capacity = self.capacities.get(&series).copied();
-            let history = histories.get(&series).map(Vec::as_slice).unwrap_or(&[]);
-            if !history.is_empty() && capacity.is_none_or(|c| history.len() > c) {
-                return Err(invalid("checkpoint history exceeds registered capacity"));
-            }
-            if history.iter().any(|h| {
-                h.product_id != series.0 || h.timeframe != series.1 || h.start > candle.start
-            }) {
-                return Err(invalid(
-                    "checkpoint history does not match its latest candle",
-                ));
-            }
-            let encoded_history = history
-                .iter()
-                .map(encode_candle)
-                .collect::<Result<Vec<_>, _>>()?;
-            let key = self.checkpoint_key(&candle.product_id, &candle.timeframe)?;
-            let ttl = self.ttl_seconds.max(interval * 2);
-            let mut cmd;
-            match capacity {
-                None => {
-                    cmd = redis::cmd("SET");
-                    cmd.arg(key).arg(payload).arg("EX").arg(ttl);
-                }
-                Some(cap) => {
-                    let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
-                    cmd = redis::cmd("EVAL");
-                    cmd.arg(SAVE_HISTORY_LUA)
-                        .arg(2)
-                        .arg(key)
-                        .arg(history_key)
-                        .arg(cap)
-                        .arg(ttl)
-                        .arg(payload)
-                        .arg(encoded_history);
-                }
-            }
-            cmds.push(cmd);
+            cmds.push(self.checkpoint_command(candle, histories.get(&series))?);
         }
         for (i, batch) in cmds.chunks(BATCH_SIZE).enumerate() {
             let failed_count = cmds.len() - i * BATCH_SIZE;
@@ -321,6 +347,114 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             })?;
         }
         Ok(())
+    }
+
+    /// save_checkpoints_isolated: per-series fault isolation for the flush path.
+    ///
+    /// Each series is validated independently; the valid ones are still
+    /// pipelined in batches of 250 under one shared deadline. A poisoned
+    /// series (unregistered capacity, over-capacity or mismatched history,
+    /// encode error) fails alone while healthy series persist, and a batch or
+    /// timeout failure marks only that batch plus the unattempted remainder
+    /// as failed. Never returns `Err`: every outcome lands in the summary.
+    pub async fn save_checkpoints_isolated(
+        &mut self,
+        candles: &[ClosedCandle],
+        histories: &HashMap<Series, Vec<ClosedCandle>>,
+        timeout: Option<Duration>,
+    ) -> CheckpointFlushSummary {
+        let mut summary = CheckpointFlushSummary::default();
+        if timeout.is_some_and(|t| t.is_zero()) {
+            for candle in candles {
+                summary.failed.push((
+                    (candle.product_id.clone(), candle.timeframe.clone()),
+                    "checkpoint timeout_seconds must be positive".to_string(),
+                ));
+            }
+            return summary;
+        }
+        let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        // Per-series validation: one command per valid series, poisoned
+        // series recorded without touching the rest.
+        let mut pending: Vec<(Series, redis::Cmd)> = Vec::with_capacity(candles.len());
+        for candle in candles {
+            let series = (candle.product_id.clone(), candle.timeframe.clone());
+            match self.checkpoint_command(candle, histories.get(&series)) {
+                Ok(cmd) => pending.push((series, cmd)),
+                Err(e) => summary.failed.push((series, e.to_string())),
+            }
+        }
+        // Pipeline the valid series in batches under the shared deadline.
+        for (i, batch) in pending.chunks(BATCH_SIZE).enumerate() {
+            if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
+                for (series, _) in batch {
+                    summary.failed.push((
+                        series.clone(),
+                        "checkpoint flush deadline exceeded".to_string(),
+                    ));
+                }
+                for chunk in pending.chunks(BATCH_SIZE).skip(i + 1) {
+                    for (series, _) in chunk {
+                        summary.failed.push((
+                            series.clone(),
+                            "checkpoint flush deadline exceeded".to_string(),
+                        ));
+                    }
+                }
+                return summary;
+            }
+            let mut pipe = redis::pipe();
+            for (_, cmd) in batch {
+                pipe.add_command(cmd.clone()).ignore();
+            }
+            let op = pipe.query_async::<()>(&mut self.conn);
+            let result = match deadline {
+                None => op.await,
+                Some(d) => match tokio::time::timeout_at(d, op).await {
+                    Ok(r) => r,
+                    Err(_) => {
+                        for (series, _) in batch {
+                            summary.failed.push((
+                                series.clone(),
+                                "checkpoint flush deadline exceeded".to_string(),
+                            ));
+                        }
+                        for chunk in pending.chunks(BATCH_SIZE).skip(i + 1) {
+                            for (series, _) in chunk {
+                                summary.failed.push((
+                                    series.clone(),
+                                    "checkpoint batch skipped after timeout".to_string(),
+                                ));
+                            }
+                        }
+                        return summary;
+                    }
+                },
+            };
+            match result {
+                Ok(()) => {
+                    for (series, _) in batch {
+                        summary.written.push(series.clone());
+                    }
+                }
+                Err(e) => {
+                    let reason = format!("checkpoint pipeline failed: {e}");
+                    for (series, _) in batch {
+                        summary.failed.push((series.clone(), reason.clone()));
+                    }
+                    for chunk in pending.chunks(BATCH_SIZE).skip(i + 1) {
+                        for (series, _) in chunk {
+                            summary.failed.push((
+                                series.clone(),
+                                "checkpoint batch skipped after earlier batch failure".to_string(),
+                            ));
+                        }
+                    }
+                    return summary;
+                }
+            }
+        }
+        summary
     }
 
     pub async fn load_checkpoint(

@@ -7,25 +7,48 @@ use axum::middleware;
 
 use crate::AppState;
 
+pub mod accounts;
+pub mod alert_rules;
 pub mod auth;
+pub mod automation;
+pub mod blacklist;
 pub mod bots;
 pub mod chat;
 pub mod donations;
 pub mod friends;
 pub mod game_history;
+pub mod invitations;
+pub mod mfa;
+pub mod news;
+pub(crate) mod news_static;
+pub mod order_history;
 pub mod positions;
+pub mod reports;
 pub mod system;
+pub mod templates;
+pub mod tournaments;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
+        .merge(accounts::router())
         .merge(auth::router())
+        .merge(alert_rules::router())
+        .merge(automation::router())
+        .merge(blacklist::router())
         .merge(chat::router())
         .merge(friends::router())
         .merge(bots::router())
         .merge(positions::router())
         .merge(donations::router())
         .merge(game_history::router())
+        .merge(invitations::router())
+        .merge(mfa::router())
+        .merge(news::router())
+        .merge(order_history::router())
+        .merge(reports::router())
+        .merge(templates::router())
+        .merge(tournaments::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
