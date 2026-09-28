@@ -370,6 +370,8 @@ impl Params {
 }
 
 /// application/x-www-form-urlencoded pairs (`+` is space, %-decoding).
+/// `pub(crate)` so route handlers can read an optional query fallback like
+/// Starlette (widened for the blacklist ports; MFA uses it directly).
 pub(crate) fn form_urlencoded_pairs(q: &str) -> Vec<(String, String)> {
     fn decode(s: &str) -> String {
         let bytes = s.as_bytes();
