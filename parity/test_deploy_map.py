@@ -49,12 +49,12 @@ def test_zenithgrid_server_block_listens_on_loopback_only():
 
 
 def test_zenithgrid_server_block_sends_security_headers():
-    """HSTS and Permissions-Policy are enforced; the CSP ships Report-Only
-    until browsers show no violations on the live site."""
+    """HSTS, Permissions-Policy and the CSP are all enforced (the CSP went
+    live after a clean Report-Only run)."""
     conf = (Path(__file__).resolve().parent.parent / "deployment/rust/nginx-zenithgrid-fedora.conf").read_text()
     assert re.search(r'add_header Strict-Transport-Security "max-age=\d+" always;', conf)
     assert 'add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()" always;' in conf
-    csp = re.search(r'add_header Content-Security-Policy-Report-Only "([^"]+)" always;', conf)
+    csp = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', conf)
     assert csp and "default-src 'self'" in csp.group(1) and "frame-ancestors 'none'" in csp.group(1)
 
 
