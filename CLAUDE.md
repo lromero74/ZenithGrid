@@ -2,6 +2,10 @@
 
 This file is the authoritative source of truth for how to work on ZenithGrid. Read it fully before making any changes.
 
+> **Picking up work? Read [`docs/HANDOFF.md`](docs/HANDOFF.md) first** — the current plan,
+> what's done, what's in flight, and what to do next. Keep it updated as you work
+> (and before you stop) so the next agent can continue.
+
 ## Development Philosophy
 
 - **KISS**: Choose the straightforward solution. Simple code is easier to debug, review, and extend.
