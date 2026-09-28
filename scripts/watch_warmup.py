@@ -6,7 +6,7 @@ Samples stream health telemetry every --interval seconds and exits with a distin
 status when a condition fires:
   0: COMPLETE (ready >= total - --allow-unready for 3 consecutive samples)
   3: ATTENTION (429s > 0, live_gaps > 0 for 10 samples, progress regression, or gaps not draining)
-  4: EVALUATION STALLED (completed-evaluations counter unchanged for 10 samples)
+  4: EVALUATION STALLED (completed-evaluations counter unchanged for 10 samples, or backlog growing)
   2: PLATEAU (no new peak for 45 samples)
   5: too many failed samples in a row (10)
 
@@ -82,6 +82,8 @@ def format_sample(health: dict) -> str:
     e = h["shadow_evaluation"]
 
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M")
+    capture_pending = e.get("capture_pending", 0)
+    pending = e.get("pending", 0)
     return (
         f"{timestamp} pct={w['progress_pct']} ready={w['series_ready']}/{w['series_total']} "
         f"warming={w['series_warming']} gap={w['series_gap']} "
@@ -90,15 +92,16 @@ def format_sample(health: dict) -> str:
         f"limits={b['owner_limits']} eff={b['effective_max_requests_per_minute']} "
         f"429s={b['rate_limit_events']} live_gaps={r['active_live_gap_count']} "
         f"complete={w['complete']} eval_done={e['completed']} stale={e['stale']} "
-        f"blocked/min={blocked}"
+        f"blocked/min={blocked} capture_pending={capture_pending} pending={pending}"
     )
 
 
 def parse_sample(line: str) -> tuple or None:
     """
     Parse a formatted sample line into a tuple of (time, pct, ready, total, gap, 429s,
-    live_gaps, complete_bool, eval_done).
+    live_gaps, complete_bool, eval_done, capture_pending, pending).
 
+    capture_pending and pending may be None if the line is in old format without these fields.
     Returns None if the line doesn't match (e.g., it's a restart marker or failed sample).
     """
     m = re.search(
@@ -108,6 +111,18 @@ def parse_sample(line: str) -> tuple or None:
     )
     if not m:
         return None
+
+    # Extract new fields if present, otherwise None
+    capture_pending = None
+    pending = None
+    cp_match = re.search(r"capture_pending=(\d+)", line)
+    if cp_match:
+        capture_pending = int(cp_match.group(1))
+    # Match "pending=" but not "capture_pending=" (use word boundary or negative lookbehind)
+    p_match = re.search(r"\bpending=(\d+)", line)
+    if p_match:
+        pending = int(p_match.group(1))
+
     return (
         m[1],
         float(m[2]),
@@ -118,6 +133,8 @@ def parse_sample(line: str) -> tuple or None:
         int(m[7]),
         m[8] == "True",
         int(m[9]),
+        capture_pending,
+        pending,
     )
 
 
@@ -128,7 +145,8 @@ def decide_exit(samples: list) -> int or None:
 
     Args:
         samples: list of parsed sample tuples (time, pct, ready, total, gap, 429s,
-                 live_gaps, complete, eval_done) collected since the last restart.
+                 live_gaps, complete, eval_done, capture_pending, pending)
+                 collected since the last restart.
 
     Returns:
         exit code (0, 2, 3, 4, 5) or None to continue watching.
@@ -145,6 +163,26 @@ def decide_exit(samples: list) -> int or None:
     if len(samples) >= 3:
         if all(samples[i][2] >= samples[i][3] - 41 for i in range(-3, 0)):
             return 0
+
+    # 4: EVALUATION BACKLOG GROWING
+    # Check if any sample has capture_pending >= 40000 (immediate alert)
+    # Only check samples that have the new fields (len >= 11)
+    if any(len(s) >= 11 and s[9] is not None and s[9] >= 40000 for s in samples):
+        return 4
+
+    # Or: capture_pending increasing for 5 samples and > 2000
+    if len(samples) >= 5:
+        last_5 = samples[-5:]
+        capture_pending_values = [s[9] if len(s) >= 11 else None for s in last_5]
+        # Check if all values are present (not None from old format)
+        if all(v is not None for v in capture_pending_values):
+            # Check if all last 5 samples are increasing AND last value > 2000
+            if capture_pending_values[-1] > 2000:
+                if all(
+                    capture_pending_values[i] < capture_pending_values[i + 1]
+                    for i in range(len(capture_pending_values) - 1)
+                ):
+                    return 4
 
     # 4: EVALUATION STALLED (eval_done unchanged for 10 samples)
     if len(samples) >= 10:
@@ -171,10 +209,11 @@ def decide_exit(samples: list) -> int or None:
             if all(after_settled[i][1] < peak_after - 10 for i in range(-3, 0)):
                 return 3
 
-    # 3: gaps > 100 for 10 samples and not decreasing
-    if len(samples) >= 10:
-        if all(samples[i][4] > 100 for i in range(-10, 0)):
-            if samples[-1][4] >= samples[-10][4]:
+    # 3: gaps > 100 for 20 samples and not decreasing (restart gaps can take
+    # ~15-20 min to drain and fluctuate while they do)
+    if len(samples) >= 20:
+        if all(samples[i][4] > 100 for i in range(-20, 0)):
+            if samples[-1][4] >= samples[-20][4]:
                 return 3
 
     # 2: PLATEAU (no new peak for 45 samples)
