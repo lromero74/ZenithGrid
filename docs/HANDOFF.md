@@ -82,13 +82,15 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
-- **Prod v3.57.7 holding** (deployed 2026-09-28 17:01 UTC; capture-CPU round
-  2: one shared validated window per (product, as-of end) sliced per
-  subscription via `StreamCandlePipeline.narrow_snapshot` in new
-  `backend/app/market_stream/pipeline_narrowing.py`). Trading continuous
-  (~150 trades/10min), trader CPU ~63-67%, zero 429s, `capture_pending` ~0.
-  Warmup oscillates 76-94% on feed reconnect churn (~1/90s across 12 shards;
-  environmental, not release-gating).
+- **Prod v3.57.8 holding** (deployed 2026-09-28 ~23:39 UTC via
+  `zgctl.py deploy v3.57.8`; web restarted, trader untouched, warmup
+  survived; 51 trades/10min after). Header changelog now serves
+  plain-language CHANGELOG.md bullets instead of raw git subjects
+  (verified live; retroactive, no history rewrite). Trading continuous,
+  trader CPU ~63-67%, zero 429s, `capture_pending` ~0. Warmup oscillates
+  76-94% on feed reconnect churn (~1/90s across 12 shards; environmental,
+  not release-gating). Prior: v3.57.7 capture-CPU round 2
+  (`StreamCandlePipeline.narrow_snapshot`).
 - **Rust route ports, reports + tournaments/templates merged** (on
   `feature/rust-stream`, pushed d8ca311e): reports (a592b360: 23 handlers,
   110 scenarios; `POST /api/reports/preview` stays python-only) merged
@@ -103,6 +105,15 @@ If this file and reality disagree, fix the file.
   per runner, always. Next: cut rust-0.9.x shadow release
   (checkpoint-isolation fix already merged), re-measure
   `compare_stream.py` OHLCV parity.
+- **Next route batches, 3 agents in flight** (briefed 2026-09-28 on
+  `feature/rust-stream` @ 6e2aea1b, isolated worktrees, own clusters
+  55451/55452/55453, never commit/push/deploy): bots-detail
+  (`rust-port/bots-detail`, /api/bots remainder ~21), positions-detail
+  (`rust-port/positions-detail`, /api/positions remainder ~16),
+  accounts-remainder (`rust-port/accounts-remainder`, /api/accounts
+  remainder ~21, with cross-account bleed test). 233 routes remain.
+  Next: integrate first landing report the same pipeline as
+  reports/tournaments (verify → merge → ledger regen → push → cleanup).
 
 ## Next (in priority order)
 
