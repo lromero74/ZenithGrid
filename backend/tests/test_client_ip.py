@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 import pytest
 from starlette.requests import Request
 
+from app.middleware import public_rate_limit as public_rate_limit_module
 from app.middleware.public_rate_limit import _MAX_REQUESTS, PublicEndpointRateLimiter
 from app.utils.client_ip import client_ip_from_request, client_ip_from_scope, resolve_client_ip
 
@@ -88,8 +89,26 @@ class TestAdapters:
 
 class TestConsumersUseResolver:
     @pytest.fixture(autouse=True)
-    def _reset(self):
+    def _reset(self, monkeypatch):
+        """Isolate both the limiter's class-level bucket AND its clock.
+
+        The bucket is shared class state (also reset by sibling test files),
+        so clearing it here is necessary but not sufficient: the loop below
+        asserts an *exact* pass-through count out of a real `time.time()`
+        60s window. A real-world stall of the test process mid-loop (GC,
+        OS scheduling, a loaded full-suite run) can age early timestamps
+        out of the window and let extra requests through, which is exactly
+        the flake this fixture eliminates by freezing/advancing a fake
+        clock instead of depending on real wall-clock elapsed time.
+        """
         PublicEndpointRateLimiter._ip_timestamps.clear()
+        fake_now = {"value": 1_700_000_000.0}
+
+        def _tick():
+            fake_now["value"] += 0.001
+            return fake_now["value"]
+
+        monkeypatch.setattr(public_rate_limit_module.time, "time", _tick)
         yield
         PublicEndpointRateLimiter._ip_timestamps.clear()
 
