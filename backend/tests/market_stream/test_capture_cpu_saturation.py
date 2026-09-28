@@ -22,6 +22,7 @@ This module proves, at a size shaped like production, that:
 """
 
 import asyncio
+import random
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock
@@ -41,6 +42,20 @@ ONE_MINUTE_LOOKBACK = 1_440
 FIVE_MINUTE_LOOKBACK = 288
 PRODUCT_COUNT = 200
 SUBSCRIPTIONS_PER_PRODUCT = 4  # -> 800 subscriptions, prod-scale ratio (~4x products)
+
+# Real-shape scale: ~500 products, ~2,000 subscriptions, varied lookbacks per
+# timeframe (20-200) across six timeframes, full per-timeframe histories.
+VARIED_TIMEFRAMES = (
+    "ONE_MINUTE", "FIVE_MINUTE", "FIFTEEN_MINUTE", "ONE_HOUR", "FOUR_HOUR", "ONE_DAY",
+)
+VARIED_PRODUCT_COUNT = 500
+VARIED_SUBSCRIPTIONS_PER_PRODUCT = 4  # -> 2,000 subscriptions
+VARIED_MIN_LOOKBACK = 20
+VARIED_MAX_LOOKBACK = 200
+# Comfortably above the 20-200 lookback range on every timeframe, so every
+# subscription's window is a genuine slice of a real, full history rather
+# than the whole thing.
+VARIED_HISTORY_CANDLES = 260
 
 
 def _make_candle(product_id: str, timeframe: str, start: int) -> ClosedCandle:
@@ -110,6 +125,187 @@ def _closing_candles(as_of_end: int) -> tuple[ClosedCandle, ...]:
         _make_candle(f"COIN{product_index}-USD", "ONE_MINUTE", start)
         for product_index in range(PRODUCT_COUNT)
     )
+
+
+def _build_varied_lookback_pipeline_and_index():
+    """Prod-shape fixture: many products, varied per-subscription lookbacks.
+
+    Unlike ``_build_prod_scale_pipeline_and_index`` (every subscription on a
+    product wants the identical lookback, so even a naive per-subscription
+    cache keyed on requirements would coincidentally hit), every subscription
+    here gets its own random subset of timeframes and its own lookback
+    (20-200) per timeframe — the shape that made the real per-(product,
+    requirements, as-of) cache barely hit in production.
+    """
+    rng = random.Random(20260927)
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    subscriptions = []
+    product_max_requirements: dict[tuple[str, str], int] = {}
+    bot_id = 0
+    for product_index in range(VARIED_PRODUCT_COUNT):
+        product_id = f"COIN{product_index}-USD"
+        for _bot_offset in range(VARIED_SUBSCRIPTIONS_PER_PRODUCT):
+            bot_id += 1
+            # Every subscription requires ONE_MINUTE (as prod bots do — the
+            # fastest timeframe is always what routes a close event to a
+            # subscription; see StreamSubscriptionIndex.subscriptions_for_close),
+            # plus a random subset of the slower timeframes.
+            other_timeframes = VARIED_TIMEFRAMES[1:]
+            extra_count = rng.randint(1, len(other_timeframes))
+            chosen = ["ONE_MINUTE", *rng.sample(other_timeframes, k=extra_count)]
+            requirements = tuple(
+                (product_id, timeframe, rng.randint(VARIED_MIN_LOOKBACK, VARIED_MAX_LOOKBACK))
+                for timeframe in sorted(chosen, key=TIMEFRAME_MAP.__getitem__)
+            )
+            for _product_id, timeframe, lookback in requirements:
+                key = (product_id, timeframe)
+                product_max_requirements[key] = max(product_max_requirements.get(key, 0), lookback)
+            subscriptions.append(BotStreamSubscription(
+                bot_id=bot_id,
+                account_id=bot_id,
+                category_user_id=1,
+                strategy_type="indicator_based",
+                requirements=requirements,
+                open_position_product_ids=(),
+            ))
+    index = StreamSubscriptionIndex(tuple(subscriptions))
+    pipeline.configure_requirements(index.requirements)
+
+    as_of_end = None
+    for product_index in range(VARIED_PRODUCT_COUNT):
+        product_id = f"COIN{product_index}-USD"
+        for timeframe in VARIED_TIMEFRAMES:
+            key = (product_id, timeframe)
+            if key not in product_max_requirements:
+                continue
+            interval = TIMEFRAME_MAP[timeframe]
+            # A single shared wall-clock instant, expressed per timeframe via
+            # the same floor-alignment formula production uses to compute a
+            # snapshot's expected latest bucket — so every timeframe's
+            # freshest candle lines up with one common as_of_end below.
+            anchor = 10_000_000 * TIMEFRAME_MAP["ONE_MINUTE"]
+            latest_start = ((anchor // interval) * interval) - interval
+            for i in range(VARIED_HISTORY_CANDLES):
+                start = latest_start - (VARIED_HISTORY_CANDLES - 1 - i) * interval
+                pipeline.store.append(_make_candle(product_id, timeframe, start), recorded_at=NOW)
+            if timeframe == "ONE_MINUTE":
+                as_of_end = latest_start + interval
+    return pipeline, index, subscriptions, as_of_end
+
+
+def _varied_closing_candles(as_of_end: int) -> tuple[ClosedCandle, ...]:
+    start = as_of_end - TIMEFRAME_MAP["ONE_MINUTE"]
+    return tuple(
+        _make_candle(f"COIN{product_index}-USD", "ONE_MINUTE", start)
+        for product_index in range(VARIED_PRODUCT_COUNT)
+    )
+
+
+@pytest.mark.asyncio
+async def test_capture_closes_prod_shape_shares_work_by_product_not_subscription():
+    """Real prod shape: varied per-subscription lookbacks must still share
+    store reads and candle/snapshot validation across a batch by (product,
+    timeframe), not degrade to one read+validation per subscription.
+
+    Fails on a naive per-(product, requirements, as-of) cache: since every
+    subscription here has its own random lookback/timeframe subset, that
+    cache key is different for almost every subscription, so its hit rate
+    collapses and read/validation counts scale with subscription count
+    again — exactly the production incident this guards against.
+    """
+    pipeline, index, subscriptions, as_of_end = _build_varied_lookback_pipeline_and_index()
+    coordinator = ShadowEvaluationCoordinator(
+        index, pipeline, FakeJournal(), FakeStateStore(), _handler,
+    )
+    await coordinator.start()
+    try:
+        read_calls = 0
+        original_window = CandleStore.window_ending_before
+
+        def _counting_window(self, *args, **kwargs):
+            nonlocal read_calls
+            read_calls += 1
+            return original_window(self, *args, **kwargs)
+
+        CandleStore.window_ending_before = _counting_window
+        try:
+            started = asyncio.get_event_loop().time()
+            report = await coordinator.capture_closes(_varied_closing_candles(as_of_end))
+            elapsed = asyncio.get_event_loop().time() - started
+        finally:
+            CandleStore.window_ending_before = original_window
+
+        assert report.reserved == len(subscriptions)
+        # One store read per distinct (product, timeframe) the batch
+        # actually needs (union across all subscriptions on that product),
+        # never once per subscription. There are at most
+        # VARIED_PRODUCT_COUNT * len(VARIED_TIMEFRAMES) distinct series, and
+        # subscription count (2,000) is far higher, so this is the work-based
+        # assertion that fails on the pre-fix per-subscription cache.
+        max_possible_distinct_series = VARIED_PRODUCT_COUNT * len(VARIED_TIMEFRAMES)
+        assert read_calls <= max_possible_distinct_series
+        # Each subscription needs 2-6 timeframes, so total per-subscription
+        # store reads (the pre-fix cost, since almost no requirement tuples
+        # collide) would be several times subscription count; bounding to
+        # products x timeframes catches a regression back to that shape.
+        assert read_calls < len(subscriptions) * 2
+        # Wall-clock backstop: comfortably below a minute of CPU for a
+        # minute's worth of candles at real scale.
+        assert elapsed < 10.0
+        await coordinator.scheduler.join()
+    finally:
+        await coordinator.stop()
+
+
+@pytest.mark.asyncio
+async def test_narrow_snapshot_matches_direct_snapshot():
+    """Slicing a shared union window must be value-identical to a direct read.
+
+    The shared-window optimization only pays off if ``narrow_snapshot`` of a
+    union snapshot returns exactly what ``snapshot_as_of`` would have built
+    per subscription — same series, health, blocked reasons, readiness — on
+    both the healthy path and the insufficient-history path.
+    """
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    product_id = "COIN0-USD"
+    pipeline.configure_requirements({
+        (product_id, "ONE_MINUTE"): 200,
+        (product_id, "FIVE_MINUTE"): 200,
+    })
+    one_minute_interval = TIMEFRAME_MAP["ONE_MINUTE"]
+    latest_start = 10_000_000 * one_minute_interval
+    for i in range(260):
+        start = latest_start - (260 - 1 - i) * one_minute_interval
+        pipeline.store.append(_make_candle(product_id, "ONE_MINUTE", start), recorded_at=NOW)
+    as_of_end = latest_start + one_minute_interval
+    five_minute_interval = TIMEFRAME_MAP["FIVE_MINUTE"]
+    latest_five_start = ((as_of_end // five_minute_interval) * five_minute_interval) - five_minute_interval
+    # Short on purpose: exercises the insufficient-history path.
+    for i in range(30):
+        start = latest_five_start - (30 - 1 - i) * five_minute_interval
+        pipeline.store.append(_make_candle(product_id, "FIVE_MINUTE", start), recorded_at=NOW)
+
+    union = {"ONE_MINUTE": 200, "FIVE_MINUTE": 200}
+    shared = await pipeline.snapshot_as_of(product_id, union, as_of_end=as_of_end)
+    cases = [
+        {"ONE_MINUTE": 200, "FIVE_MINUTE": 200},  # identical to the shared window
+        {"ONE_MINUTE": 20},  # subset of timeframes, smaller lookback
+        {"ONE_MINUTE": 50, "FIVE_MINUTE": 200},  # mixed: healthy + blocked
+    ]
+    for requirements in cases:
+        narrowed = pipeline.narrow_snapshot(shared, requirements)
+        direct = await pipeline.snapshot_as_of(product_id, requirements, as_of_end=as_of_end)
+        assert narrowed.product_id == direct.product_id
+        assert narrowed.as_of_end == direct.as_of_end
+        assert narrowed.blocked_reasons == direct.blocked_reasons
+        assert narrowed.ready == direct.ready
+        assert [
+            (item.timeframe, item.required_lookback, item.health, item.candles)
+            for item in narrowed.series
+        ] == [
+            (item.timeframe, item.required_lookback, item.health, item.candles)
+            for item in direct.series
+        ]
 
 
 class FakeJournal:
