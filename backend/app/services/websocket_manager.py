@@ -8,6 +8,7 @@ Connections are scoped by user_id so notifications only reach the owning user.
 import logging
 from app.utils.timeutil import utcnow
 import asyncio
+import time
 from dataclasses import dataclass
 from typing import Optional
 
@@ -19,6 +20,25 @@ logger = logging.getLogger(__name__)
 MAX_CONNECTIONS_PER_USER = 5
 MAX_MESSAGE_SIZE = 32768  # 32 KB — game state broadcasts (spectator view) need headroom
 RECEIVE_TIMEOUT_SECONDS = 300  # 5 minutes
+# Per-connection message frequency cap — independent of MAX_MESSAGE_SIZE, which
+# only bounds a single message. Generous enough for chat/game bursts, tight
+# enough to stop a client from flooding the event loop.
+MAX_MESSAGES_PER_WINDOW = 60
+RATE_LIMIT_WINDOW_SECONDS = 10.0
+
+
+def is_allowed_ws_origin(origin: Optional[str], allowed_origins: list[str]) -> bool:
+    """Check a WebSocket handshake's Origin header against the same allow-list
+    CORS uses. Browsers always send Origin on a WS upgrade (unlike simple
+    GET requests), so a missing header is treated as untrusted rather than
+    silently allowed — this prevents a malicious page on another origin from
+    opening a cookie/credential-backed connection via a victim's browser.
+    """
+    if "*" in allowed_origins:
+        return True
+    if not origin:
+        return False
+    return origin in allowed_origins
 
 
 @dataclass
@@ -59,6 +79,8 @@ class WebSocketManager:
         self._user_connections: dict[int, set[WebSocket]] = {}
         # WebSocket → user_id (reverse lookup for disconnect)
         self._socket_owners: dict[WebSocket, int] = {}
+        # WebSocket → recent inbound-message timestamps (sliding window rate limit)
+        self._message_timestamps: dict[WebSocket, list[float]] = {}
         self._lock = asyncio.Lock()
 
     @property
@@ -112,9 +134,22 @@ class WebSocketManager:
                     sockets.discard(websocket)
                     if not sockets:
                         del self._user_connections[user_id]
+            self._message_timestamps.pop(websocket, None)
 
         total = sum(len(s) for s in self._user_connections.values())
         logger.info(f"WebSocket disconnected. Total connections: {total}")
+
+    def check_message_rate(self, websocket: WebSocket) -> bool:
+        """Record an inbound message and check it against the per-connection
+        sliding-window rate limit. Returns False when the caller should close
+        the connection (limit exceeded)."""
+        now = time.monotonic()
+        cutoff = now - RATE_LIMIT_WINDOW_SECONDS
+        timestamps = self._message_timestamps.setdefault(websocket, [])
+        while timestamps and timestamps[0] < cutoff:
+            timestamps.pop(0)
+        timestamps.append(now)
+        return len(timestamps) <= MAX_MESSAGES_PER_WINDOW
 
     async def broadcast(self, message: dict, user_id: Optional[int] = None):
         """
