@@ -45,12 +45,23 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-28 16:45 UTC)
+## State (2026-09-28 18:35 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
   deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.7**
-  (deployed 2026-09-28; confirm both `/api/health` roles + fresh
-  `trading.trades` rows + lower trader CPU before calling it done).
+  holding since 17:01 UTC (~1.5 h): both `/api/health` roles report the
+  tag, trading continuous (100+/10 min at peak), trader CPU ~63% with no
+  stall signature, zero 429s, `capture_pending` near 0, no
+  blocked-snapshot flood. The release did its job.
+- **Warmup is NOT complete and may stay that way a while**: it oscillates
+  76–94% (ready ~2.6–3.0k/3224) on feed reconnect churn — roughly one
+  source reconnect every ~90 s spread evenly across all 12 shards
+  (telemetry `reconnects` 27→41 in 20 min; all shards stay connected).
+  Each burst opens hundreds of live gaps; repair defers/parks ~300 and
+  drains slowly. `watch_warmup.py` attention-exited 5x on live_gaps; the
+  tight restart loop was stopped — re-run it any time for the safety net
+  (its exit-4 backlog alert is the real stall detector and has stayed
+  quiet). Completion is gated on feed stability, not on v3.57.7.
   Rust: **rust-0.9.0** (16/394 routes on Rust behind nginx; shadow market
   stream `zenithgrid-stream-rs` with canonical finalization + repair loop,
   writing `zenith:market-stream-rs:*` only).
@@ -94,12 +105,15 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
-- **v3.57.7 warmup tracking**: after the deploy, run
-  `scripts/watch_warmup.py` until it exits 0 (warmup complete + trading).
-  Report plateaus or regressions as they happen. Stopgap if trading stalls
-  again: capture evidence first (`py-spy dump` of the trader, several
-  samples, plus CPU), then restart the trader
-  (`zgctl.py restart trader --yes`).
+- **Parked-gaps policy (needs Louis's call)**: ~300 series sit in backed-off
+  live gaps that repair never confirms. Either they are unfillable
+  (delisted feeds, missing exchange history) and `watch_warmup.py` needs an
+  `--allow-unready` policy, or repair's throttle/backoff needs revisiting
+  so they actually drain. Until then, warmup's completion bar may be
+  unreachable while prod trades fine.
+- Stopgap if trading stalls: capture evidence first (`py-spy dump` of the
+  trader into a throwaway install, several samples, plus CPU), then restart
+  the trader (`zgctl.py restart trader --yes`).
 
 ## Next (in priority order)
 
