@@ -46,3 +46,21 @@ def test_zenithgrid_server_block_listens_on_loopback_only():
     listens = re.findall(r"^\s*listen\s+([^;]+);", conf, flags=re.MULTILINE)
     assert listens, "no listen directives found"
     assert sorted(listens) == ["127.0.0.1:80", "[::1]:80"], listens
+
+
+def test_zenithgrid_server_block_sends_security_headers():
+    """HSTS and Permissions-Policy are enforced; the CSP ships Report-Only
+    until browsers show no violations on the live site."""
+    conf = (Path(__file__).resolve().parent.parent / "deployment/rust/nginx-zenithgrid-fedora.conf").read_text()
+    assert re.search(r'add_header Strict-Transport-Security "max-age=\d+" always;', conf)
+    assert 'add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()" always;' in conf
+    csp = re.search(r'add_header Content-Security-Policy-Report-Only "([^"]+)" always;', conf)
+    assert csp and "default-src 'self'" in csp.group(1) and "frame-ancestors 'none'" in csp.group(1)
+
+
+def test_locations_with_their_own_headers_repeat_the_security_headers():
+    """A location that sets add_header stops inheriting server-level headers."""
+    conf = (Path(__file__).resolve().parent.parent / "deployment/rust/nginx-zenithgrid-fedora.conf").read_text()
+    for block in re.findall(r"    location [^{]+\{\n(?:.*\n)*?    \}\n", conf):
+        if "add_header" in block:
+            assert "Strict-Transport-Security" in block and "Content-Security-Policy" in block, block
