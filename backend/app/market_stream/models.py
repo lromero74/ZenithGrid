@@ -169,6 +169,67 @@ class AsOfCandleSeries:
         if len(self.candles) > self.required_lookback:
             raise ValueError("snapshot series exceeds its requested lookback")
 
+    @classmethod
+    def from_trusted(
+        cls,
+        timeframe: str,
+        required_lookback: int,
+        health: ProductStreamState,
+        candles: tuple[ClosedCandle, ...],
+    ) -> "AsOfCandleSeries":
+        """Build a series without walking every candle's invariants.
+
+        Callers must guarantee ``candles`` is a trailing slice of a window
+        this module already validated (e.g. a tail of another
+        ``AsOfCandleSeries.candles`` for the same timeframe) — never raw,
+        unverified input. Used only inside the market_stream pipeline to
+        narrow an already-validated shared snapshot per subscription without
+        re-paying its O(candles) construction cost.
+        """
+        series = object.__new__(cls)
+        object.__setattr__(series, "timeframe", timeframe)
+        object.__setattr__(series, "required_lookback", required_lookback)
+        object.__setattr__(series, "health", health)
+        object.__setattr__(series, "candles", candles)
+        return series
+
+
+def build_as_of_series(
+    timeframe: str,
+    lookback: int,
+    as_of_end: int,
+    candles: tuple[ClosedCandle, ...],
+    health: ProductStreamState,
+    *,
+    trusted: bool = False,
+) -> tuple[AsOfCandleSeries, tuple[str, ...]]:
+    """Single authoritative per-timeframe as-of series + blocked-reason logic.
+
+    Shared by ``StreamCandlePipeline.snapshot_as_of`` (computes directly from
+    the candle store, once per shared window) and
+    ``StreamCandlePipeline.narrow_snapshot`` (slices an already-computed
+    shared window per subscription). ``trusted=True`` skips per-candle
+    invariant re-validation via ``AsOfCandleSeries.from_trusted`` — only use
+    it when ``candles`` is already a validated trailing slice.
+    """
+    interval = TIMEFRAME_MAP[timeframe]
+    if health is ProductStreamState.WARMING and len(candles) >= lookback:
+        health = ProductStreamState.HEALTHY
+    reasons: list[str] = []
+    if health is not ProductStreamState.HEALTHY:
+        reasons.append(f"{timeframe}:{health.value}")
+    if len(candles) < lookback:
+        reasons.append(f"{timeframe}:insufficient_history")
+    expected_start = ((as_of_end // interval) * interval) - interval
+    if expected_start < 0 or not candles or candles[-1].start != expected_start:
+        reasons.append(f"{timeframe}:latest_closed_bucket_missing")
+    series = (
+        AsOfCandleSeries.from_trusted(timeframe, lookback, health, candles)
+        if trusted
+        else AsOfCandleSeries(timeframe, lookback, health, candles)
+    )
+    return series, tuple(reasons)
+
 
 @dataclass(frozen=True)
 class AsOfCandleSnapshot:
@@ -218,6 +279,35 @@ class AsOfCandleSnapshot:
                     or item.candles[-1].start != expected_start
                 ):
                     raise ValueError("ready snapshot must contain complete healthy latest series")
+
+    @classmethod
+    def from_trusted(
+        cls,
+        *,
+        product_id: str,
+        as_of_end: int,
+        series: tuple["AsOfCandleSeries", ...],
+        blocked_reasons: tuple[str, ...],
+        best_bid: Decimal | None,
+        best_ask: Decimal | None,
+    ) -> "AsOfCandleSnapshot":
+        """Build a snapshot without re-walking every series' candles.
+
+        Callers must guarantee ``series`` was built (directly or via
+        ``AsOfCandleSeries.from_trusted``) from an already-validated shared
+        ``AsOfCandleSnapshot`` sharing this ``as_of_end`` — never raw,
+        unverified input. Used only by ``StreamCandlePipeline.narrow_snapshot``
+        to give each subscription its own view of a shared batch snapshot in
+        O(timeframes), not O(candles).
+        """
+        snapshot = object.__new__(cls)
+        object.__setattr__(snapshot, "product_id", product_id)
+        object.__setattr__(snapshot, "as_of_end", as_of_end)
+        object.__setattr__(snapshot, "series", series)
+        object.__setattr__(snapshot, "blocked_reasons", blocked_reasons)
+        object.__setattr__(snapshot, "best_bid", best_bid)
+        object.__setattr__(snapshot, "best_ask", best_ask)
+        return snapshot
 
     @property
     def ready(self) -> bool:
