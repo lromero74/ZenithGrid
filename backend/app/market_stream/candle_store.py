@@ -356,6 +356,23 @@ class CandleStore:
         index = bisect_left(history, start, key=_start_of)
         return history[index - 1] if index > 0 else None
 
+    def window_ending_before(
+        self, product_id: str, timeframe: str, *, before: int, limit: int,
+    ) -> tuple[ClosedCandle, ...]:
+        """Up to ``limit`` newest candles with ``start < before``, oldest first.
+
+        Bisects instead of copying and filtering the whole retained history —
+        an as-of snapshot only ever needs its trailing lookback window, not a
+        rescan of every stored candle (see the capture-CPU-saturation fix:
+        this replaced an O(history length) copy+filter per snapshot).
+        """
+        if limit <= 0:
+            return ()
+        history = self._history.get((product_id, timeframe)) or ()
+        hi = bisect_left(history, before, key=_start_of)
+        lo = max(0, hi - limit)
+        return tuple(history[lo:hi])
+
     def contiguous_count(self, product_id: str, timeframe: str, limit: int | None = None) -> int:
         """len(get_history(limit=limit, contiguous=True)) without building it."""
         key = (product_id, timeframe)
