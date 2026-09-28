@@ -22,11 +22,11 @@ class TestParseSample:
             "12:34 pct=45.5 ready=10/100 warming=30 gap=60 "
             "have=500/1000 rate=10 eta=300 "
             "limits=60 eff=50 429s=0 live_gaps=0 "
-            "complete=False eval_done=42 stale=3 blocked/min=0"
+            "complete=False eval_done=42 stale=3 blocked/min=0 capture_pending=100 pending=50"
         )
         parsed = watch_warmup.parse_sample(line)
         assert parsed is not None
-        time, pct, ready, total, gap, limit_429s, live_gaps, complete, eval_done = parsed
+        time, pct, ready, total, gap, limit_429s, live_gaps, complete, eval_done, cp, p = parsed
         assert time == "12:34"
         assert pct == 45.5
         assert ready == 10
@@ -36,6 +36,8 @@ class TestParseSample:
         assert live_gaps == 0
         assert complete is False
         assert eval_done == 42
+        assert cp == 100
+        assert p == 50
 
     def test_parse_complete_true(self):
         """Parse a sample with complete=True."""
@@ -43,7 +45,7 @@ class TestParseSample:
             "12:34 pct=100.0 ready=100/100 warming=0 gap=0 "
             "have=1000/1000 rate=10 eta=0 "
             "limits=60 eff=50 429s=0 live_gaps=0 "
-            "complete=True eval_done=100 stale=0 blocked/min=0"
+            "complete=True eval_done=100 stale=0 blocked/min=0 capture_pending=100 pending=50"
         )
         parsed = watch_warmup.parse_sample(line)
         assert parsed is not None
@@ -281,20 +283,22 @@ class TestDecideExitGapsNotDraining:
     """Test exit condition 3: gaps > 100 for 10 samples and not decreasing."""
 
     def test_gaps_high_not_draining(self):
-        """gaps > 100 for 10 samples with no decrease should return 3."""
+        """gaps > 100 for 20 samples with no decrease should return 3."""
         samples = [
-            ("12:00", 10.0, 5, 100, 150, 0, 0, False, 42),
-            ("12:01", 11.0, 6, 100, 150, 0, 0, False, 43),
-            ("12:02", 12.0, 7, 100, 150, 0, 0, False, 44),
-            ("12:03", 13.0, 8, 100, 150, 0, 0, False, 45),
-            ("12:04", 14.0, 9, 100, 150, 0, 0, False, 46),
-            ("12:05", 15.0, 10, 100, 150, 0, 0, False, 47),
-            ("12:06", 16.0, 11, 100, 150, 0, 0, False, 48),
-            ("12:07", 17.0, 12, 100, 150, 0, 0, False, 49),
-            ("12:08", 18.0, 13, 100, 150, 0, 0, False, 50),
-            ("12:09", 19.0, 14, 100, 150, 0, 0, False, 51),
+            (f"12:{i:02d}", 10.0 + i, 5 + i, 100, 150, 0, 0, False, 42 + i)
+            for i in range(20)
         ]
         assert watch_warmup.decide_exit(samples) == 3
+
+    def test_post_restart_gap_fluctuation_within_20_samples_no_alert(self):
+        """Real 2026-09-28 13:22-13:32 trace: restart gaps fluctuate
+        (424 -> 304 -> 655) while draining; 10 samples must not alert."""
+        gaps = [993, 870, 760, 640, 520, 424, 380, 304, 470, 655]
+        samples = [
+            (f"13:{22 + i:02d}", 55.0 + i, 2400 + i, 3224, g, 0, 0, False, 1000 + 400 * i)
+            for i, g in enumerate(gaps)
+        ]
+        assert watch_warmup.decide_exit(samples) is None
 
     def test_gaps_draining_no_alert(self):
         """gaps draining (decreasing) should not alert."""
@@ -369,3 +373,97 @@ class TestDecideExitEmpty:
     def test_empty_samples(self):
         """Empty samples list should return None (keep watching)."""
         assert watch_warmup.decide_exit([]) is None
+
+
+class TestBacklogGrowingCondition:
+    """Test exit condition: EVALUATION BACKLOG GROWING."""
+
+    def test_backlog_growing_5_samples_above_2000(self):
+        """capture_pending increasing for 5 samples and above 2000 should return 4."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 1500, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 1700, 100),
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, 1900, 100),
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, 2100, 100),
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, 2300, 100),
+        ]
+        assert watch_warmup.decide_exit(samples) == 4
+
+    def test_backlog_at_40000(self):
+        """capture_pending >= 40000 in any sample should return 4."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 39000, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 40000, 100),
+        ]
+        assert watch_warmup.decide_exit(samples) == 4
+
+    def test_backlog_exactly_40000(self):
+        """capture_pending exactly 40000 should return 4."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 40000, 100),
+        ]
+        assert watch_warmup.decide_exit(samples) == 4
+
+    def test_backlog_transient_spike_drains(self):
+        """A spike that drains should not trigger backlog alert."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 2500, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 2400, 100),  # decreasing
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, 2200, 100),  # decreasing
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, 2000, 100),  # decreasing back to 2000
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, 1800, 100),  # below threshold
+        ]
+        assert watch_warmup.decide_exit(samples) is None
+
+    def test_backlog_below_2000_no_alert(self):
+        """capture_pending below 2000 should not trigger even if increasing."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 500, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 600, 100),
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, 700, 100),
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, 800, 100),
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, 900, 100),
+        ]
+        assert watch_warmup.decide_exit(samples) is None
+
+    def test_backlog_decreasing_then_increasing_no_alert(self):
+        """If backlog decreases at any point, no alert even if later increasing."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 2500, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 2600, 100),
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, 2500, 100),  # decreased
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, 2600, 100),  # increased again
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, 2700, 100),  # increased
+        ]
+        # Should not alert because one sample decreased
+        assert watch_warmup.decide_exit(samples) is None
+
+    def test_backlog_old_format_no_fields(self):
+        """Old format lines without capture_pending/pending should not trigger backlog alert."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, None, None),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, None, None),
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, None, None),
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, None, None),
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, None, None),
+        ]
+        assert watch_warmup.decide_exit(samples) is None
+
+    def test_backlog_40000_overrides_2000_threshold(self):
+        """At 40000, should alert immediately regardless of sample count."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 1500, 100),  # below 2000
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 40000, 100),  # hit limit
+        ]
+        assert watch_warmup.decide_exit(samples) == 4
+
+    def test_backlog_exactly_2000_needs_5_increasing_samples(self):
+        """capture_pending exactly 2000 and increasing for 5 samples should alert."""
+        samples = [
+            ("12:00", 10.0, 5, 100, 10, 0, 0, False, 42, 2000, 100),
+            ("12:01", 11.0, 6, 100, 10, 0, 0, False, 42, 2100, 100),
+            ("12:02", 12.0, 7, 100, 10, 0, 0, False, 42, 2200, 100),
+            ("12:03", 13.0, 8, 100, 10, 0, 0, False, 42, 2300, 100),
+            ("12:04", 14.0, 9, 100, 10, 0, 0, False, 42, 2400, 100),
+        ]
+        assert watch_warmup.decide_exit(samples) == 4
