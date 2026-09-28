@@ -651,6 +651,7 @@
         "get_stream_canary_routes",
         "is_postgres",
         "parse_cors_origins",
+        "reject_wildcard_cors_in_production",
         "require_non_default_secret_in_production",
         "validate_process_role",
         "validate_stream_execution_gate"
@@ -1754,7 +1755,8 @@
         "set_parity_quarantine",
         "set_requirement",
         "set_retention",
-        "window"
+        "window",
+        "window_ending_before"
       ]
     },
     "functions": [
@@ -1974,6 +1976,7 @@
         "_observe_committed",
         "_pending_for_work",
         "_snapshot_for_subscription",
+        "_snapshot_requirements",
         "_subscription_matches_pending",
         "_work_from_pending",
         "capture_closes",
@@ -5304,6 +5307,7 @@
         "active_connections",
         "broadcast",
         "broadcast_order_fill",
+        "check_message_rate",
         "connect",
         "disconnect",
         "get_connected_user_ids",
@@ -5312,7 +5316,9 @@
         "sweep_stale_connections"
       ]
     },
-    "functions": []
+    "functions": [
+      "is_allowed_ws_origin"
+    ]
   },
   "backend/app/startup_tasks.py": {
     "classes": {},

@@ -69,6 +69,32 @@ class Settings(BaseSettings):
         # Just validate it's a string - actual parsing happens in main.py
         return v
 
+    @model_validator(mode="after")
+    def reject_wildcard_cors_in_production(self) -> "Settings":
+        """CORSMiddleware is added with allow_credentials=True (app/main.py), so
+        a wildcard origin is never a safe combination — it would let any site
+        make credentialed requests. Reject it outright in production; warn in
+        development/test so a stray "*" doesn't silently ship.
+
+        A model_validator (not a field_validator) so `environment` — declared
+        later in this class — is guaranteed to already be resolved.
+        """
+        origins = self.get_cors_origins_list()
+        if "*" in origins:
+            env = (self.environment or "development").lower()
+            if env == "production":
+                raise ValueError(
+                    "cors_origins must not include a wildcard '*' in production "
+                    "(allow_credentials=True makes this an open CORS misconfiguration) "
+                    "— set explicit origins in .env"
+                )
+            logger.warning(
+                "cors_origins includes a wildcard '*' — this is only safe outside "
+                "production (environment=%s)",
+                env,
+            )
+        return self
+
     def get_cors_origins_list(self) -> List[str]:
         """Get CORS origins as a list"""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
