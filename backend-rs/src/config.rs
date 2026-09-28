@@ -24,6 +24,7 @@ pub struct Settings {
     pub gemini_api_key: String,
     pub grok_api_key: String,
     pub muse_api_key: String,
+    pub giphy_api_key: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -95,6 +96,7 @@ impl Settings {
             gemini_api_key: var("gemini_api_key").unwrap_or_default(),
             grok_api_key: var("grok_api_key").unwrap_or_default(),
             muse_api_key: var("muse_api_key").unwrap_or_default(),
+            giphy_api_key: var("giphy_api_key").unwrap_or_default(),
         }
     }
 }
