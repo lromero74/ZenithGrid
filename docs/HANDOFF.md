@@ -75,14 +75,13 @@ If this file and reality disagree, fix the file.
   `--verify`), `scripts/watch_warmup.py`, `zgctl deploy` installs changed
   Python requirements.
 - IDOR / tenant-isolation audit of authenticated routes: no gaps.
+- 2026-09-28 Flaky spoofed-XFF limiter test fixed (test used the real wall
+  clock; now a fake clock). Resolver confirmed deterministic.
 - Rust: REST canonical side ported and wired into the shadow stream
   (backfill, budget, finalizer, repair coordination, repair loop).
 
 ## In flight
 
-- Flaky test `tests/test_client_ip.py::…rotating_spoofed_forwarded_for`
-  (failed once in a full run, passes alone) — being investigated on
-  `fix/flaky-client-ip-limiter`.
 - **Confirm v3.57.6 deploy success:** trading continues AND warmup completes
   with the trader's CPU staying well below 100% once histories are full
   (the old failure mode). `watch_warmup.py` is running for this.
