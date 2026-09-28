@@ -682,6 +682,90 @@ pub fn req_list_of_str(
     }
 }
 
+/// Required list of strings with a `min_length` (pydantic `Field(min_length=1)`
+/// renders `too_short`, not `string_too_short`).
+pub fn req_list_of_str_min(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    whole: &Map<String, Value>,
+    name: &str,
+    min_length: usize,
+) -> Option<Vec<String>> {
+    match obj.get(name) {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", name], "msg": "Field required", "input": whole}));
+            None
+        }
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            let mut ok = true;
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    Value::String(s) => out.push(s.clone()),
+                    _ => {
+                        errors.push(json!({"type": "string_type", "loc": ["body", name, i],
+                            "msg": "Input should be a valid string", "input": item}));
+                        ok = false;
+                    }
+                }
+            }
+            if !ok {
+                return None;
+            }
+            if out.len() < min_length {
+                let noun = if min_length == 1 { "item" } else { "items" };
+                errors.push(json!({"type": "too_short", "loc": ["body", name],
+                    "msg": format!(
+                        "List should have at least {min_length} {noun} after validation, not {}",
+                        out.len()),
+                    "input": obj.get(name),
+                    "ctx": {"field_type": "List", "min_length": min_length,
+                        "actual_length": out.len()}}));
+                return None;
+            }
+            Some(out)
+        }
+        Some(v) => {
+            errors.push(json!({"type": "list_type", "loc": ["body", name],
+                "msg": "Input should be a valid list", "input": v}));
+            None
+        }
+    }
+}
+
+/// Optional list of strings (`Optional[List[str]] = None`): absent-or-null ->
+/// None; otherwise strict string items (numbers are `string_type`, unlike lax
+/// int coercion — probed against pydantic 2.13).
+pub fn opt_list_of_str(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+) -> Option<Option<Vec<String>>> {
+    match obj.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            let mut ok = true;
+            for (i, item) in items.iter().enumerate() {
+                match item {
+                    Value::String(s) => out.push(s.clone()),
+                    _ => {
+                        errors.push(json!({"type": "string_type", "loc": ["body", name, i],
+                            "msg": "Input should be a valid string", "input": item}));
+                        ok = false;
+                    }
+                }
+            }
+            ok.then_some(Some(out))
+        }
+        Some(v) => {
+            errors.push(json!({"type": "list_type", "loc": ["body", name],
+                "msg": "Input should be a valid list", "input": v}));
+            None
+        }
+    }
+}
+
 /// Python `repr(list_of_str)`: single quotes, e.g. `['a', 'b']`.
 pub fn py_str_list_repr(items: &[impl AsRef<str>]) -> String {
     let inner: Vec<String> = items.iter().map(|s| format!("'{}'", s.as_ref())).collect();
