@@ -1,0 +1,129 @@
+# HANDOFF — plan, state, next steps
+
+**Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
+Hermes, or anyone else). It says what we are trying to do, what is done, what
+is in flight, and what to do next.
+
+## Keep this file current (required)
+
+Whoever works on the project updates this file **as they go**, not only at the
+end: when you finish, start, or abandon a piece of work, when prod changes, and
+before you stop (out of tokens, session ending, handing over). Edit the
+sections in place (State, Done, In flight, Next, Known issues), date entries
+as `YYYY-MM-DD`, and delete things that are no longer true. Commit it with the
+work it describes (docs-only changes can go straight to `release/v3.x` via a
+short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
+If this file and reality disagree, fix the file.
+
+## Goals (owner: Louis)
+
+1. **Keep prod trading.** Trading must actually be happening; stream warmup
+   must complete. This outranks everything else.
+2. **Harden the web app** against more users and bad actors (the only
+   internet-facing surface is the Cloudflare tunnel's hostnames; see Known
+   facts). Don't get us blocked (no scanning our own domain through
+   Cloudflare, don't exhaust Coinbase limits).
+3. **Move the backend to Rust** with feature parity, full TDD, and prod
+   deployment (plan: `docs/RUST_MIGRATION_PLAN.md`). Strangler migration:
+   Python v3 keeps serving; Rust takes routes and the market stream piece by
+   piece, proven by differential parity tests.
+
+## How work is done here (Louis's rules, 2026-09-27)
+
+- The orchestrating agent plans, delegates specified coding to cheaper agents
+  (Sonnet for real code, Haiku for mechanical work), reviews, verifies,
+  integrates, documents. Agents work in their own worktree, state their base
+  branch explicitly, never commit/push/deploy, never spawn sub-agents, and
+  report back. At most 4 at once. Clean up worktrees/branches after merging.
+  Cheapest correct way wins (a script beats a polling agent).
+- Test the critical path chosen by code: `python3 scripts/select_tests.py --run`
+  (docs/CRITICAL_PATH_TESTING.md). Full suite on demand (`--full --run`).
+- Deploy success = prod is trading + warmup completes + the change is seen
+  working. After any restart that resets warmup, run
+  `python3 scripts/watch_warmup.py` in the background until it exits 0.
+- Bugs found while porting are fixed in v3 first, then Rust matches.
+- Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
+  Rules) and AGENTS.md.
+
+## State (2026-09-28)
+
+- **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
+  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.6**.
+  Rust: **rust-0.9.0** (16/394 routes on Rust behind nginx; shadow market
+  stream `zenithgrid-stream-rs` with canonical finalization + repair loop,
+  writing `zenith:market-stream-rs:*` only).
+- **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk),
+  `feature/rust-stream` (active Rust stream work, merges into `main`),
+  `archive/python-backend-v3.54.1` (frozen). Nothing else should exist on
+  origin.
+
+## Done recently
+
+- 2026-09-28 v3.57.6: close capture no longer saturates the trader's CPU
+  (per-batch shared snapshots, bounded history slices, event-loop yields) —
+  this halted live trading three times on 2026-09-27; WebSocket origin check
+  and per-connection message rate limit; CORS wildcard guard; Permissions-Policy.
+- 2026-09-28 nginx: CSP enforced (after a clean Report-Only run), HSTS,
+  Permissions-Policy; ZenithGrid server block listens on loopback only.
+- 2026-09-27 v3.57.5: security hardening (anonymous market-data input checks,
+  reset/verify token attempt limits, static-file containment, news-image
+  redirect re-validation, Telegram webhook rate limit, vulnerable dependency
+  upgrades). v3.57.4: a conflicting journal entry no longer stalls an
+  account's evaluation. v3.57.2/.3: warmup budget fixes (stuck live gaps
+  back off; one canonical confirmation per market per minute).
+- Tooling: `scripts/select_tests.py` (+ aggregate tests, discovery guard,
+  `--verify`), `scripts/watch_warmup.py`, `zgctl deploy` installs changed
+  Python requirements.
+- IDOR / tenant-isolation audit of authenticated routes: no gaps.
+- Rust: REST canonical side ported and wired into the shadow stream
+  (backfill, budget, finalizer, repair coordination, repair loop).
+
+## In flight
+
+- Flaky test `tests/test_client_ip.py::…rotating_spoofed_forwarded_for`
+  (failed once in a full run, passes alone) — being investigated on
+  `fix/flaky-client-ip-limiter`.
+- **Confirm v3.57.6 deploy success:** trading continues AND warmup completes
+  with the trader's CPU staying well below 100% once histories are full
+  (the old failure mode). `watch_warmup.py` is running for this.
+
+## Next (in priority order)
+
+1. If trading stalls again: capture evidence first (`py-spy dump` of the
+   trader into a throwaway install, several samples, plus CPU), then restart
+   the trader (`zgctl.py restart trader --yes`) and fix the cause.
+2. Set `ENVIRONMENT=production` in prod `backend/.env` (currently unset, so
+   the app runs its "development" defaults; the CORS guard only enforces in
+   production). Low risk; do it with a quiet deploy.
+3. `watch_warmup.py` misses a *throughput collapse* where evaluations still
+   trickle (the 2026-09-28 04:51 stall ran ~7 h unnoticed): alert when the
+   capture backlog (`shadow_evaluation.capture_pending`) keeps growing or
+   evaluation throughput drops far below the close rate.
+4. Warmup indicator: widen the "awaiting confirmation" window (~6 min) and
+   count very new listings as complete once they hold all available history,
+   so "complete" is reachable (display only; see the 2026-09-27 analysis in
+   git log / CHANGELOG v3.57.3).
+5. Security follow-ups: refresh-token rotation with reuse detection (needs a
+   design); replace python-jose (pulls unfixable `ecdsa`); WebSocket
+   connections-per-IP cap; app-level request body limit.
+6. Rust: resume route ports in parallel batches (order history, accounts,
+   blacklist + alert/automation rules, MFA devices/preferences/invitations/
+   chat channels were briefed and interrupted); then measure shadow-stream
+   OHLCV parity with `compare_stream.py`; then Python's external-stream-source
+   mode (paper first) and the stream cutover. See docs/RUST_MIGRATION_PLAN.md
+   "Execution status".
+7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
+   `git fetch` in `build_changelog_cache()` at startup.
+
+## Known facts (don't re-investigate)
+
+- Internet exposure: IPv4 is carrier NAT; the T-Mobile gateway drops inbound
+  IPv6 (verified 2026-09-27). Only the Cloudflare tunnel's routed hostnames are
+  public. LAN exposure is not a concern for Louis now.
+- Public Coinbase REST is per-IP; Python's stream budget is 300/min with a
+  5 req/s pacer; the Rust shadow uses at most 48/min.
+- Dated deadline: 2027-10-03, google.api_core starts warning on Python 3.12
+  (docs/TECH_DEBT.md) — move to Python 3.13 before then.
+- An uncommitted campaign banner (`frontend/src/App.tsx`,
+  `frontend/src/config/campaign.ts`, flag off) sits in the Mac checkout; it is
+  Louis's call, not ours — leave it alone.

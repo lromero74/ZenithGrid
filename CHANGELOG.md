@@ -1,5 +1,23 @@
 # Changelog
 
+## [v3.57.6] - 2026-09-28
+
+### Fixed
+
+- Trading no longer stalls once price histories finish warming up. Preparing
+  each candle close for strategy evaluation repeated the same heavy work for
+  every bot on a market and rescanned whole histories, until it used all of
+  the trading process's time and evaluation stopped (three times on
+  2026-09-27). The work is now shared per market and bounded.
+
+### Security
+
+- Live-update connections are only accepted from this site's own pages, and
+  each connection's message rate is limited.
+- The server refuses to start in production with an open cross-site policy.
+- Browsers are told not to grant this site camera, microphone, location or
+  payment access.
+
 ## [v3.57.5] - 2026-09-27
 
 ### Security

@@ -8,7 +8,13 @@ and broadcasts order fill events to connected clients scoped by user_id.
 import pytest
 from unittest.mock import AsyncMock
 
-from app.services.websocket_manager import WebSocketManager, MAX_CONNECTIONS_PER_USER, OrderFillEvent
+from app.services.websocket_manager import (
+    WebSocketManager,
+    MAX_CONNECTIONS_PER_USER,
+    MAX_MESSAGES_PER_WINDOW,
+    OrderFillEvent,
+    is_allowed_ws_origin,
+)
 
 
 def _make_ws(accept_side_effect=None, send_json_side_effect=None, close_side_effect=None):
@@ -253,3 +259,72 @@ class TestCountUserConnections:
         await mgr.connect(_make_ws(), user_id=2)
         assert mgr._count_user_connections(1) == 2
         assert mgr._count_user_connections(2) == 1
+
+
+class TestIsAllowedWsOrigin:
+    """Tests for is_allowed_ws_origin() — mirrors the CORS allow-list so a
+    malicious page on another origin cannot open a credentialed /ws
+    connection using a victim's browser."""
+
+    ALLOWED = ["https://bigtruckincrypto.com", "https://www.bigtruckincrypto.com"]
+
+    def test_allowed_origin_passes(self):
+        assert is_allowed_ws_origin("https://bigtruckincrypto.com", self.ALLOWED) is True
+
+    def test_unlisted_origin_rejected(self):
+        """Failure: an attacker-controlled origin is rejected."""
+        assert is_allowed_ws_origin("https://evil.example.com", self.ALLOWED) is False
+
+    def test_missing_origin_rejected(self):
+        """Edge case: browsers always send Origin on a WS upgrade; a missing
+        header is treated as untrusted rather than silently allowed."""
+        assert is_allowed_ws_origin(None, self.ALLOWED) is False
+
+    def test_wildcard_allow_list_permits_any_origin(self):
+        """Dev-mode escape hatch mirrors the CORS wildcard behavior."""
+        assert is_allowed_ws_origin("https://anything.example.com", ["*"]) is True
+
+
+class TestCheckMessageRate:
+    """Tests for check_message_rate() — per-connection message frequency cap,
+    independent of MAX_MESSAGE_SIZE (which only bounds a single message)."""
+
+    @pytest.mark.asyncio
+    async def test_messages_within_limit_are_allowed(self):
+        mgr = WebSocketManager()
+        ws = _make_ws()
+        await mgr.connect(ws, user_id=1)
+        for _ in range(MAX_MESSAGES_PER_WINDOW):
+            assert mgr.check_message_rate(ws) is True
+
+    @pytest.mark.asyncio
+    async def test_exceeding_limit_is_rejected(self):
+        """Failure: a burst past the window limit is flagged."""
+        mgr = WebSocketManager()
+        ws = _make_ws()
+        await mgr.connect(ws, user_id=1)
+        for _ in range(MAX_MESSAGES_PER_WINDOW):
+            mgr.check_message_rate(ws)
+        assert mgr.check_message_rate(ws) is False
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_is_per_connection(self):
+        """Edge case: a second connection has its own independent budget."""
+        mgr = WebSocketManager()
+        ws1 = _make_ws()
+        ws2 = _make_ws()
+        await mgr.connect(ws1, user_id=1)
+        await mgr.connect(ws2, user_id=2)
+        for _ in range(MAX_MESSAGES_PER_WINDOW + 5):
+            mgr.check_message_rate(ws1)
+        assert mgr.check_message_rate(ws2) is True
+
+    @pytest.mark.asyncio
+    async def test_disconnect_clears_rate_state(self):
+        """Edge case: disconnecting frees the per-socket timestamp tracking."""
+        mgr = WebSocketManager()
+        ws = _make_ws()
+        await mgr.connect(ws, user_id=1)
+        mgr.check_message_rate(ws)
+        await mgr.disconnect(ws)
+        assert ws not in mgr._message_timestamps
