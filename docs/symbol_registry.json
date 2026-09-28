@@ -3636,6 +3636,7 @@
       "get_version",
       "health_check",
       "is_update_available",
+      "parse_changelog_markdown",
       "prepare_shutdown",
       "release_tags",
       "root",

@@ -274,6 +274,55 @@ _changelog_cache: dict = {
     "current_version": None,
 }
 
+_CHANGELOG_VERSION_RE = re.compile(r"^##\s+\[?(v[\d.]+)\]?(?:\s+-\s+.*)?$")
+
+
+def parse_changelog_markdown(text: str) -> dict[str, list[str]]:
+    """Parse Keep-a-Changelog markdown into {version: [entry, ...]}.
+
+    Only bullet entries are kept (`###` subsection headers are skipped and
+    indented continuation lines are joined to their bullet), so the result
+    is plain user-facing language for the header changelog UI.
+    """
+    entries: dict[str, list[str]] = {}
+    current: str | None = None
+    current_items: list[str] = []
+    current_item: list[str] | None = None
+
+    def flush_item() -> None:
+        nonlocal current_item
+        if current is not None and current_item:
+            current_items.append(" ".join(current_item))
+        current_item = None
+
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        match = _CHANGELOG_VERSION_RE.match(line)
+        if match:
+            flush_item()
+            if current is not None:
+                entries[current] = current_items
+            current = match.group(1)
+            current_items = []
+            continue
+        if current is None:
+            continue
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            flush_item()
+            continue
+        if stripped.startswith(("- ", "* ")):
+            flush_item()
+            current_item = [stripped[2:].strip()]
+        elif line[:1].isspace() and current_item is not None:
+            current_item.append(stripped)
+        else:
+            flush_item()
+    flush_item()
+    if current is not None:
+        entries[current] = current_items
+    return entries
+
 
 def build_changelog_cache() -> None:
     """Build the full changelog cache. Called at startup and when cache is invalid."""
@@ -386,6 +435,18 @@ def build_changelog_cache() -> None:
                 "version": tags[i], "date": "", "commits": [],
                 "is_installed": tags[i] == current_version,
             })
+
+    # Prefer the user-facing CHANGELOG.md entries over raw git subjects for
+    # the header changelog UI: commit messages are internal, release notes
+    # are written for users. Versions missing from CHANGELOG keep git subjects.
+    try:
+        changelog_text = (get_repo_root() / "CHANGELOG.md").read_text(encoding="utf-8")
+        notes = parse_changelog_markdown(changelog_text)
+        for version in versions:
+            if notes.get(version["version"]):
+                version["commits"] = notes[version["version"]]
+    except Exception:
+        logger.debug("CHANGELOG.md unavailable for changelog cache", exc_info=True)
 
     _changelog_cache = {
         "latest_tag": tags[0] if tags else None,

@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.57.8] - 2026-09-28
+
+### Fixed
+
+- The update list behind the version number in the header now shows the
+  plain-language release notes instead of internal technical entries.
+
 ## [v3.57.7] - 2026-09-28
 
 ### Fixed
