@@ -54,6 +54,11 @@ pub const COINBASE_WS_URL: &str = "wss://advanced-trade-ws.coinbase.com";
 pub const COINBASE_API_URL: &str = "https://api.coinbase.com";
 /// supervisor.CANONICAL_RAW_CLOSE_SETTLE_SECONDS
 pub const CLOSE_SETTLE_SECONDS: f64 = 3.5;
+/// Maximum series checkpointed in one flush tick, so a huge dirty set still
+/// fits the flush deadline; the remainder stays dirty for the next tick.
+const MAX_CHECKPOINT_SERIES_PER_TICK: usize = 250;
+/// One flush tick's shared checkpoint deadline.
+const CHECKPOINT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// The release tag baked in by ship-rust.sh (`ZENITH_RELEASE`), else the crate version.
 pub const RELEASE: &str = match option_env!("ZENITH_RELEASE") {
     Some(tag) => tag,
@@ -1026,33 +1031,52 @@ impl Actor {
     }
 
     /// Checkpoint every touched series: newest stored candle + bounded history.
+    ///
+    /// Fault-isolated per series: one poisoned series fails alone, healthy
+    /// series persist, and only the series that actually failed are re-dirtied
+    /// for the next tick — never the whole tick.
     async fn flush_checkpoints(&mut self) {
         if self.dirty.is_empty() {
             return;
         }
-        let mut latest = Vec::new();
+        // Bound one flush so a huge dirty set still fits the deadline; the
+        // remainder stays dirty for the next tick.
+        let mut series: Vec<(String, String)> = self
+            .dirty
+            .iter()
+            .take(MAX_CHECKPOINT_SERIES_PER_TICK)
+            .cloned()
+            .collect();
+        series.sort();
+        for key in &series {
+            self.dirty.remove(key);
+        }
+        let mut latest = Vec::with_capacity(series.len());
         let mut histories = HashMap::new();
-        for (p, t) in self.dirty.drain() {
+        for (p, t) in series {
             let history = self.pipeline.store.history(&p, &t);
+            // No candles yet: nothing to save, stays clean.
             if let Some(last) = history.last() {
                 latest.push(last.clone());
                 histories.insert((p, t), history.to_vec());
             }
         }
-        match self
-            .checkpoints
-            .save_checkpoints(&latest, &histories, Some(Duration::from_secs(5)))
-            .await
-        {
-            Ok(()) => self.stats.checkpoint_writes += latest.len() as u64,
-            Err(e) => {
-                self.stats.checkpoint_failures += 1;
-                self.stats.last_error = Some(e.to_string());
-                // Retry next tick: the store still holds the content.
-                self.dirty
-                    .extend(latest.into_iter().map(|c| (c.product_id, c.timeframe)));
-            }
+        if latest.is_empty() {
+            return;
         }
+        let summary = self
+            .checkpoints
+            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT))
+            .await;
+        self.stats.checkpoint_writes += summary.written.len() as u64;
+        self.stats.checkpoint_failures += summary.failed.len() as u64;
+        if let Some((_, reason)) = summary.failed.last() {
+            self.stats.last_error = Some(reason.clone());
+        }
+        // Retry next tick: the store still holds the content, but only for
+        // the series that actually failed.
+        self.dirty
+            .extend(summary.failed.into_iter().map(|(s, _)| s));
     }
 
     fn health_doc(&mut self) -> Value {
