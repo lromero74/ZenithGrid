@@ -340,6 +340,49 @@ impl Params {
         self.query.get(name).cloned()
     }
 
+    /// Required query string with length bounds (pydantic `min_length` /
+    /// `max_length` on a required `Query`). Lengths count characters.
+    pub fn query_req_str(
+        &mut self,
+        name: &str,
+        min_length: usize,
+        max_length: usize,
+    ) -> Option<String> {
+        let raw = match self.query.get(name).cloned() {
+            None => {
+                self.push(json!({
+                    "type": "missing", "loc": ["query", name],
+                    "msg": "Field required", "input": null,
+                }));
+                return None;
+            }
+            Some(raw) => raw,
+        };
+        let len = raw.chars().count();
+        if len < min_length {
+            let noun = if min_length == 1 {
+                "character"
+            } else {
+                "characters"
+            };
+            self.push(json!({
+                "type": "string_too_short", "loc": ["query", name],
+                "msg": format!("String should have at least {min_length} {noun}"),
+                "input": raw, "ctx": {"min_length": min_length},
+            }));
+            return None;
+        }
+        if len > max_length {
+            self.push(json!({
+                "type": "string_too_long", "loc": ["query", name],
+                "msg": format!("String should have at most {max_length} characters"),
+                "input": raw, "ctx": {"max_length": max_length},
+            }));
+            return None;
+        }
+        Some(raw)
+    }
+
     pub fn query_opt_datetime(&mut self, name: &str) -> Option<NaiveDateTime> {
         let raw = self.query.get(name).cloned()?;
         match parse_py_datetime(&raw) {
@@ -364,6 +407,7 @@ impl Params {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
                 detail: Value::Array(self.errors),
                 bearer_challenge: false,
+                retry_after: None,
             })
         }
     }

@@ -18,6 +18,7 @@ fn err422(detail: Value) -> ApiError {
         status: StatusCode::UNPROCESSABLE_ENTITY,
         detail,
         bearer_challenge: false,
+        retry_after: None,
     }
 }
 
@@ -91,6 +92,7 @@ pub fn parse_object(body: &[u8], errors: &mut Errors) -> Option<Map<String, Valu
 
 /// Python `int(str)` syntax: trim, optional sign, digits with single
 /// underscores between them. Returns the digits for range-independent use.
+/// (Strict: no decimal point — `int("5.0")` raises, so path/query ints 422.)
 fn int_digits(s: &str) -> Option<(bool, String)> {
     let t = s.trim();
     let (negative, body) = match t.as_bytes().first() {
@@ -180,7 +182,10 @@ pub fn parse_lax_int(v: &Value) -> Result<i64, &'static str> {
             if let Some(i) = n.as_i64() {
                 Ok(i)
             } else if let Some(u) = n.as_u64() {
-                i64::try_from(u).map_err(|_| "int_from_float")
+                // Python ints are unbounded: a too-large id stays valid and
+                // simply matches no row downstream. Saturate, like the
+                // string path below.
+                Ok(i64::try_from(u).unwrap_or(i64::MAX))
             } else if let Some(f) = n.as_f64() {
                 if f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
                     Ok(f as i64)
@@ -191,7 +196,9 @@ pub fn parse_lax_int(v: &Value) -> Result<i64, &'static str> {
                 Err("int_from_float")
             }
         }
-        Value::String(s) => match int_digits(s) {
+        // Pydantic lax int-from-str also accepts a zero-only fractional part
+        // ("5.0" -> 5, probed 2026-09-28); anything else dotted is int_parsing.
+        Value::String(s) => match lax_int_digits(s) {
             None => Err("int_parsing"),
             Some((negative, digits)) => {
                 let trimmed = digits.trim_start_matches('0');
@@ -205,6 +212,30 @@ pub fn parse_lax_int(v: &Value) -> Result<i64, &'static str> {
         },
         Value::Null | Value::Array(_) | Value::Object(_) => Err("int_type"),
     }
+}
+
+/// Lax int-from-str digits: [`int_digits`] plus a zero-only fractional part.
+fn lax_int_digits(s: &str) -> Option<(bool, String)> {
+    let t = s.trim();
+    let unsigned = match t.as_bytes().first() {
+        Some(b'-') | Some(b'+') => &t[1..],
+        Some(_) => t,
+        None => return None,
+    };
+    let stripped = match unsigned.split_once('.') {
+        Some((int_part, frac)) if !frac.is_empty() && frac.bytes().all(|b| b == b'0') => {
+            if t.starts_with('-') {
+                format!("-{int_part}")
+            } else if t.starts_with('+') {
+                format!("+{int_part}")
+            } else {
+                int_part.to_string()
+            }
+        }
+        Some(_) => return None,
+        None => t.to_string(),
+    };
+    int_digits(&stripped)
 }
 
 const INT_PARSING_MSG: &str =
@@ -657,6 +688,157 @@ pub fn py_str_list_repr(items: &[impl AsRef<str>]) -> String {
     format!("[{}]", inner.join(", "))
 }
 
+/// Narrow a validated integer to i32. Out-of-range values become i32::MAX,
+/// which no real row can match — the same "not found" convention the path
+/// and query helpers use for huge ints.
+pub fn narrow_i32(n: i64) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// Shared `min_length` / `max_length` / `pattern` checks for a validated
+/// string (pydantic measures characters, not bytes). Pushes at most one
+/// error; returns false when an error was pushed.
+fn check_str_constraints(
+    errors: &mut Errors,
+    name: &str,
+    s: &str,
+    input: &Value,
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    pattern: Option<(&str, &regex::Regex)>,
+) -> bool {
+    // pydantic measures characters, not bytes.
+    let char_len = s.chars().count();
+    if let Some(min) = min_length
+        && char_len < min
+    {
+        let noun = if min == 1 { "character" } else { "characters" };
+        errors.push(json!({"type": "string_too_short", "loc": ["body", name],
+            "msg": format!("String should have at least {min} {noun}"),
+            "input": input, "ctx": {"min_length": min}}));
+        return false;
+    }
+    if let Some(max) = max_length
+        && char_len > max
+    {
+        errors.push(json!({"type": "string_too_long", "loc": ["body", name],
+            "msg": format!("String should have at most {max} characters"),
+            "input": input, "ctx": {"max_length": max}}));
+        return false;
+    }
+    if let Some((source, re)) = pattern
+        && !re.is_match(s)
+    {
+        errors.push(
+            json!({"type": "string_pattern_mismatch", "loc": ["body", name],
+            "msg": format!("String should match pattern '{source}'"),
+            "input": input, "ctx": {"pattern": source}}),
+        );
+        return false;
+    }
+    true
+}
+
+/// Required string with optional pydantic constraints.
+pub fn req_str_constrained(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    whole: &Map<String, Value>,
+    name: &str,
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    pattern: Option<(&str, &regex::Regex)>,
+) -> Option<String> {
+    match obj.get(name) {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", name], "msg": "Field required", "input": whole}));
+            None
+        }
+        Some(Value::String(s)) => {
+            let v = Value::String(s.clone());
+            check_str_constraints(errors, name, s, &v, min_length, max_length, pattern)
+                .then(|| s.clone())
+        }
+        Some(v) => {
+            errors.push(json!({"type": "string_type", "loc": ["body", name],
+                "msg": "Input should be a valid string", "input": v}));
+            None
+        }
+    }
+}
+
+/// Optional string with an optional `max_length` (absent-or-null -> None).
+pub fn opt_str_max(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+    max_length: Option<usize>,
+) -> Option<Option<String>> {
+    match obj.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => {
+            let v = Value::String(s.clone());
+            check_str_constraints(errors, name, s, &v, None, max_length, None)
+                .then(|| Some(s.clone()))
+        }
+        Some(v) => {
+            errors.push(json!({"type": "string_type", "loc": ["body", name],
+                "msg": "Input should be a valid string", "input": v}));
+            None
+        }
+    }
+}
+
+/// String field with a default (pydantic `content: str = ""`): absent is the
+/// default, but an explicit null is a `string_type` error.
+pub fn default_str(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+    default: &str,
+    max_length: Option<usize>,
+) -> Option<String> {
+    match obj.get(name) {
+        None => Some(default.to_string()),
+        Some(Value::String(s)) => {
+            let v = Value::String(s.clone());
+            check_str_constraints(errors, name, s, &v, None, max_length, None).then(|| s.clone())
+        }
+        Some(v) => {
+            errors.push(json!({"type": "string_type", "loc": ["body", name],
+                "msg": "Input should be a valid string", "input": v}));
+            None
+        }
+    }
+}
+
+/// `list[int]` with a default: absent is `[]`, but an explicit null is a
+/// `list_type` error (pydantic keeps the default only when absent). Item
+/// errors carry the index in loc.
+pub fn opt_int_list(errors: &mut Errors, obj: &Map<String, Value>, name: &str) -> Option<Vec<i64>> {
+    let value = match obj.get(name) {
+        None => return Some(Vec::new()),
+        Some(v) => v,
+    };
+    let Value::Array(items) = value else {
+        errors.push(json!({"type": "list_type", "loc": ["body", name],
+            "msg": "Input should be a valid list", "input": value}));
+        return None;
+    };
+    let mut out = Vec::with_capacity(items.len());
+    let mut ok = true;
+    for (i, item) in items.iter().enumerate() {
+        match parse_lax_int(item) {
+            Ok(n) => out.push(n),
+            Err(kind) => {
+                errors.push(int_err(json!(["body", name, i]), item, kind));
+                ok = false;
+            }
+        }
+    }
+    ok.then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -682,6 +864,11 @@ mod tests {
         assert_eq!(parse_lax_int(&json!(5.5)), Err("int_from_float"));
         assert_eq!(parse_lax_int(&json!("5.5")), Err("int_parsing"));
         assert_eq!(parse_lax_int(&json!(null)), Err("int_type"));
+        // Pydantic lax int-from-str accepts a zero-only fraction (probed).
+        assert_eq!(parse_lax_int(&json!("5.0")), Ok(5));
+        assert_eq!(parse_lax_int(&json!("-5.00")), Ok(-5));
+        // u64-range JSON ints stay valid and saturate (Python ints unbounded).
+        assert_eq!(parse_lax_int(&json!(18446744073709551615u64)), Ok(i64::MAX));
     }
 
     #[test]
