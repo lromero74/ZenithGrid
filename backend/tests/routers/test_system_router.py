@@ -477,6 +477,63 @@ class TestChangelogEndpoint:
         assert "versions" in result
 
 
+class TestChangelogShowsReleaseNotes:
+    """The header changelog must show user-facing release notes, never raw git subjects."""
+
+    def test_parse_changelog_markdown(self):
+        """Happy path: versions map to joined bullet entries; headers skipped."""
+        from app.routers.system_router import parse_changelog_markdown
+
+        text = (
+            "# Changelog\n\n"
+            "## [v1.1.0] - 2026-09-28\n\n"
+            "### Fixed\n\n"
+            "- Trading no longer stalls while histories warm up. Preparing\n"
+            "  each close repeated the same heavy work for every bot.\n"
+            "- Second entry.\n\n"
+            "## [v1.0.0] - 2026-09-27\n\n"
+            "### Security\n\n"
+            "- Anonymous requests now reject malformed products.\n"
+        )
+        assert parse_changelog_markdown(text) == {
+            "v1.1.0": [
+                "Trading no longer stalls while histories warm up. Preparing "
+                "each close repeated the same heavy work for every bot.",
+                "Second entry.",
+            ],
+            "v1.0.0": ["Anonymous requests now reject malformed products."],
+        }
+
+    def test_build_cache_prefers_changelog_over_git_subjects(self, monkeypatch, tmp_path):
+        """Happy path: a version with release notes shows them, not git subjects."""
+        import subprocess
+        from app.routers import system_router
+
+        (tmp_path / "CHANGELOG.md").write_text(
+            "# Changelog\n\n## [v1.1.0] - 2026-09-28\n\n### Fixed\n\n"
+            "- Friendly note for users.\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(system_router, "get_sorted_tags", lambda: ["v1.1.0", "v1.0.0"])
+        monkeypatch.setattr(system_router, "get_git_version", lambda: "v1.1.0")
+        monkeypatch.setattr(system_router, "get_repo_root", lambda: tmp_path)
+
+        def fake_run(args, *a, **k):
+            if list(args[:2]) == ["git", "fetch"]:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            return subprocess.CompletedProcess(
+                args, 0,
+                "tag: v1.1.0|2026-09-28 10:00:00 +0000|raw technical subject\n"
+                "tag: v1.0.0|2026-09-27 10:00:00 +0000|older subject\n", "",
+            )
+
+        monkeypatch.setattr(system_router.subprocess, "run", fake_run)
+        system_router.build_changelog_cache()
+        versions = {v["version"]: v["commits"] for v in system_router._changelog_cache["versions"]}
+        assert versions["v1.1.0"] == ["Friendly note for users."]
+        assert versions["v1.0.0"] == ["older subject"]
+
+
 # =============================================================================
 # Trades endpoint
 # =============================================================================
