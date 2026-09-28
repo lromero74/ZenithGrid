@@ -340,6 +340,12 @@ impl Params {
     }
 }
 
+/// application/x-www-form-urlencoded pairs (`+` is space, %-decoding),
+/// exposed for handlers that read an optional query fallback like Starlette.
+pub fn query_pairs(q: &str) -> Vec<(String, String)> {
+    form_urlencoded_pairs(q)
+}
+
 /// application/x-www-form-urlencoded pairs (`+` is space, %-decoding).
 fn form_urlencoded_pairs(q: &str) -> Vec<(String, String)> {
     fn decode(s: &str) -> String {
