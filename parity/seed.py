@@ -297,6 +297,29 @@ async def _populate(url: str) -> None:
             "INSERT INTO system.settings (id, key, value, value_type, description, updated_at) VALUES "
             f"(1, 'donation_goal_quarterly', '250.5', 'float', 'Quarterly donation goal', '{T0}')",
             "SELECT setval('system.settings_id_seq', 100)",
+            # Alert rules: user 2 owns three (one pinned to account 1, one
+            # with a firing timestamp); admin owns one (scoping cases).
+            "INSERT INTO system.alert_rules (id, user_id, account_id, rule_type, threshold, "
+            "enabled, cooldown_minutes, notify_email, last_triggered_at, created_at) VALUES "
+            f"(1, {USER_ID}, NULL, 'bot_inactivity_hours', 24, true, 360, false, NULL, '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'account_drawdown_pct', 10.5, true, 60, true, '{T0}', '{T0}'), "
+            f"(3, {USER_ID}, NULL, 'position_safety_orders_remaining', 2, false, 1440, false, NULL, '{T0}'), "
+            f"(4, {ADMIN_ID}, NULL, 'bot_inactivity_hours', 48, true, 360, false, NULL, '{T0}')",
+            "SELECT setval('system.alert_rules_id_seq', 100)",
+            # Automation rules: user 2 owns two on account 1 (distinct
+            # created_at so created_at-DESC order is deterministic); admin
+            # owns one on account 2 (scoping cases).
+            "INSERT INTO trading.automation_rules (id, user_id, account_id, name, description, "
+            "trigger_type, trigger_config, action_type, action_config, enabled, last_fired_at, "
+            "fire_count, created_at, updated_at) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Notify on check', 'daily ping', 'period_check', "
+            f"'{{\"interval\": \"daily\"}}', 'send_notification', NULL, true, NULL, 0, '{T0}', '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'Sell stale', NULL, 'holding_threshold', "
+            f"'{{\"hours\": 72}}', 'sell_all_positions', '{{\"dry_run\": true}}', false, NULL, 3, "
+            f"'2026-09-01 13:00:00', '2026-09-01 13:00:00'), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin rule', NULL, 'price_threshold', "
+            f"'{{\"symbol\": \"BTC-USD\"}}', 'cancel_open_orders', NULL, true, NULL, 0, '{T0}', '{T0}')",
+            "SELECT setval('trading.automation_rules_id_seq', 100)",
         ]
         stmts += _friends_seed_statements()
         for stmt in stmts:
