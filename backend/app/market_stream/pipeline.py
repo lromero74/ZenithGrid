@@ -482,12 +482,11 @@ class StreamCandlePipeline(
         async with self._mutation_lock:
             for timeframe, lookback in sorted(checked_requirements.items(), key=lambda item: TIMEFRAME_MAP[item[0]]):
                 interval = TIMEFRAME_MAP[timeframe]
-                history = tuple(
-                    candle
-                    for candle in self.store.get_history(product_id, timeframe)
-                    if candle.start + interval <= as_of_end
+                candles = contiguous_candle_suffix(
+                    self.store.window_ending_before(
+                        product_id, timeframe, before=as_of_end - interval + 1, limit=lookback,
+                    )
                 )
-                candles = contiguous_candle_suffix(history[-lookback:])
                 health = self.store.get_health(product_id, timeframe)
                 if health is ProductStreamState.WARMING and len(candles) >= lookback:
                     health = ProductStreamState.HEALTHY
