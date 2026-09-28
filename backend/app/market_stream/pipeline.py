@@ -16,15 +16,16 @@ from app.market_stream.candle_store import CandleStore
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.checkpoint import CandleCheckpointStore
 from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
+from app.market_stream.pipeline_narrowing import StreamNarrowingMixin
 from app.market_stream.pipeline_quarantine import StreamQuarantineMixin
 from app.market_stream.pipeline_readiness import StreamPipelineReadinessMixin
 from app.market_stream.models import (
-    AsOfCandleSeries,
     AsOfCandleSnapshot,
     ClosedCandle,
     ProductStreamState,
     TickerEvent,
     TradeEvent,
+    build_as_of_series,
     is_valid_product_id,
     contiguous_candle_suffix,
 )
@@ -47,7 +48,7 @@ class SnapshotCapacityError(RuntimeError):
 
 
 class StreamCandlePipeline(
-    StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin
+    StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin, StreamNarrowingMixin
 ):
     def __init__(
         self,
@@ -488,16 +489,9 @@ class StreamCandlePipeline(
                     )
                 )
                 health = self.store.get_health(product_id, timeframe)
-                if health is ProductStreamState.WARMING and len(candles) >= lookback:
-                    health = ProductStreamState.HEALTHY
-                if health is not ProductStreamState.HEALTHY:
-                    blocked_reasons.append(f"{timeframe}:{health.value}")
-                if len(candles) < lookback:
-                    blocked_reasons.append(f"{timeframe}:insufficient_history")
-                expected_start = ((as_of_end // interval) * interval) - interval
-                if expected_start < 0 or not candles or candles[-1].start != expected_start:
-                    blocked_reasons.append(f"{timeframe}:latest_closed_bucket_missing")
-                series.append(AsOfCandleSeries(timeframe, lookback, health, candles))
+                item, reasons = build_as_of_series(timeframe, lookback, as_of_end, candles, health)
+                series.append(item)
+                blocked_reasons.extend(reasons)
             ticker = self._latest_tickers.get(product_id)
             if ticker is None or ticker.best_bid is None or ticker.best_ask is None:
                 transport_product = self._product_transports.get(product_id, product_id)

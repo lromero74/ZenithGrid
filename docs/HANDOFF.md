@@ -45,10 +45,12 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-28 13:25 UTC)
+## State (2026-09-28 16:45 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
-  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.6**.
+  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.7**
+  (deployed 2026-09-28; confirm both `/api/health` roles + fresh
+  `trading.trades` rows + lower trader CPU before calling it done).
   Rust: **rust-0.9.0** (16/394 routes on Rust behind nginx; shadow market
   stream `zenithgrid-stream-rs` with canonical finalization + repair loop,
   writing `zenith:market-stream-rs:*` only).
@@ -59,6 +61,16 @@ If this file and reality disagree, fix the file.
 
 ## Done recently
 
+- 2026-09-28 v3.57.7: capture CPU round 2 — one shared validated window
+  per (product, as-of end) from the union of subscriptions' lookbacks,
+  sliced per subscription via `StreamCandlePipeline.narrow_snapshot`
+  (new `pipeline_narrowing.py` mixin; `build_as_of_series` is the single
+  authoritative series/blocked-reason builder). Proves itself with a
+  500-product / 2,000-subscription varied-lookback test plus a
+  narrow==direct equivalence test. Also: `watch_warmup.py` exits 4 on a
+  growing/huge capture backlog; restart gaps get 20 min grace. The v3.57.6
+  trader sat at ~69% sustained CPU while still trading — this release is
+  the remedy; confirm CPU drops after deploy.
 - 2026-09-28 v3.57.6: close capture no longer saturates the trader's CPU
   (per-batch shared snapshots, bounded history slices, event-loop yields) —
   this halted live trading three times on 2026-09-27; WebSocket origin check
@@ -82,17 +94,12 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
-- **Capture CPU, round 2** (branch `fix/capture-cpu-round2`): v3.57.6 was
-  not enough — trading ran ~80 min after deploy, then stalled again at
-  ~13:12 UTC 2026-09-28 (trader 98% CPU). py-spy profile: capture 67% of CPU;
-  `snapshot_as_of` 51% = per-candle dataclass re-validation 39% + contiguous
-  tail recomputed per subscription 21%; the per-(product, requirements) cache
-  barely hits because lookbacks differ per bot. Fix in progress: one shared
-  window + contiguous tail per (product, timeframe, as-of) sliced per
-  lookback; no re-validation of trusted store candles. Stopgap until then:
-  restart the trader when `watch_warmup.py` alerts (last restart 13:21 UTC).
-- **watch_warmup.py backlog alert** (branch `feature/watch-warmup-backlog`):
-  also exit 4 when `capture_pending` keeps growing or reaches 40,000.
+- **v3.57.7 warmup tracking**: after the deploy, run
+  `scripts/watch_warmup.py` until it exits 0 (warmup complete + trading).
+  Report plateaus or regressions as they happen. Stopgap if trading stalls
+  again: capture evidence first (`py-spy dump` of the trader, several
+  samples, plus CPU), then restart the trader
+  (`zgctl.py restart trader --yes`).
 
 ## Next (in priority order)
 
