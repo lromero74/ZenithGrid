@@ -10,6 +10,8 @@ pub struct ApiError {
     pub status: StatusCode,
     pub detail: Value,
     pub bearer_challenge: bool,
+    /// Rendered as a `Retry-After` response header (user rate limiting).
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -18,6 +20,14 @@ impl ApiError {
             status,
             detail: Value::String(detail.into()),
             bearer_challenge: false,
+            retry_after: None,
+        }
+    }
+    /// 429 with a `Retry-After` header (user rate limiting).
+    pub fn rate_limited(detail: impl Into<String>, retry_after: u64) -> Self {
+        ApiError {
+            retry_after: Some(retry_after),
+            ..Self::new(StatusCode::TOO_MANY_REQUESTS, detail)
         }
     }
     /// 401 with `WWW-Authenticate: Bearer` (FastAPI auth dependencies).
@@ -68,6 +78,11 @@ impl IntoResponse for ApiError {
         if self.bearer_challenge {
             resp.headers_mut()
                 .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        if let Some(secs) = self.retry_after
+            && let Ok(v) = HeaderValue::from_str(&secs.to_string())
+        {
+            resp.headers_mut().insert(header::RETRY_AFTER, v);
         }
         resp
     }
