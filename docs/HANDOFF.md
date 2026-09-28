@@ -114,6 +114,38 @@ If this file and reality disagree, fix the file.
 - Stopgap if trading stalls: capture evidence first (`py-spy dump` of the
   trader into a throwaway install, several samples, plus CPU), then restart
   the trader (`zgctl.py restart trader --yes`).
+- **Prod v3.57.8 holding** (deployed 2026-09-28 ~23:39 UTC via
+  `zgctl.py deploy v3.57.8`; web restarted, trader untouched, warmup
+  survived; 51 trades/10min after). Header changelog now serves
+  plain-language CHANGELOG.md bullets instead of raw git subjects
+  (verified live; retroactive, no history rewrite). Trading continuous,
+  trader CPU ~63-67%, zero 429s, `capture_pending` ~0. Warmup oscillates
+  76-94% on feed reconnect churn (~1/90s across 12 shards; environmental,
+  not release-gating). Prior: v3.57.7 capture-CPU round 2
+  (`StreamCandlePipeline.narrow_snapshot`).
+- **Rust route ports, reports + tournaments/templates merged** (on
+  `feature/rust-stream`, pushed d8ca311e): reports (a592b360: 23 handlers,
+  110 scenarios; `POST /api/reports/preview` stays python-only) merged
+  clean; tournaments/templates (534cf9f6: 15 handlers, 115 scenarios;
+  new jbody `req_list_of_str_min`/`opt_list_of_str`) merged with one
+  trivial mod.rs conflict (adjacent `.merge()` lines). Two reports.rs
+  `ApiError` literals needed `retry_after: None` (same as news fix).
+  Full merged-tree parity **820 passed, zero failures**; ledger at
+  **161/394**, fmt/clippy/cargo/flake8 clean. Both agent worktrees
+  removed after integration. Flake lesson: two pytest runs sharing one
+  parity cluster corrupt each other's DROP/CREATE clones — one cluster
+  per runner, always. Next: cut rust-0.9.x shadow release
+  (checkpoint-isolation fix already merged), re-measure
+  `compare_stream.py` OHLCV parity.
+- **Next route batches, 3 agents in flight** (briefed 2026-09-28 on
+  `feature/rust-stream` @ 6e2aea1b, isolated worktrees, own clusters
+  55451/55452/55453, never commit/push/deploy): bots-detail
+  (`rust-port/bots-detail`, /api/bots remainder ~21), positions-detail
+  (`rust-port/positions-detail`, /api/positions remainder ~16),
+  accounts-remainder (`rust-port/accounts-remainder`, /api/accounts
+  remainder ~21, with cross-account bleed test). 233 routes remain.
+  Next: integrate first landing report the same pipeline as
+  reports/tournaments (verify → merge → ledger regen → push → cleanup).
 
 ## Next (in priority order)
 
@@ -130,12 +162,12 @@ If this file and reality disagree, fix the file.
 5. Security follow-ups: refresh-token rotation with reuse detection (needs a
    design); replace python-jose (pulls unfixable `ecdsa`); WebSocket
    connections-per-IP cap; app-level request body limit.
-6. Rust: resume route ports in parallel batches (order history, accounts,
-   blacklist + alert/automation rules, MFA devices/preferences/invitations/
-   chat channels were briefed and interrupted); then measure shadow-stream
-   OHLCV parity with `compare_stream.py`; then Python's external-stream-source
-   mode (paper first) and the stream cutover. See docs/RUST_MIGRATION_PLAN.md
-   "Execution status".
+6. Rust: order history + accounts + blacklist/alerts/automation + MFA +
+   invitations/chat + news + reports + tournaments/templates merged
+   (ledger 161/394, pushed d8ca311e; full parity 820 green).
+   Then measure shadow-stream OHLCV parity with `compare_stream.py`; then
+   Python's external-stream-source mode (paper first) and the stream cutover.
+   See docs/RUST_MIGRATION_PLAN.md "Execution status".
 7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
    `git fetch` in `build_changelog_cache()` at startup.
 
