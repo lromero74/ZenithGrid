@@ -20,6 +20,7 @@ pub mod game_history;
 pub mod mfa;
 pub mod order_history;
 pub mod positions;
+pub mod reports;
 pub mod system;
 
 pub fn router() -> Router<AppState> {
@@ -38,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .merge(game_history::router())
         .merge(mfa::router())
         .merge(order_history::router())
+        .merge(reports::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn(security_headers))
