@@ -1674,6 +1674,7 @@ async fn get_article_content(
             detail: json!([{ "type": "missing", "loc": ["query", "url"],
                              "msg": "Field required", "input": Value::Null }]),
             bearer_challenge: false,
+            retry_after: None,
         });
     };
 
