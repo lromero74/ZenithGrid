@@ -14,7 +14,7 @@ PASSWORD = "Parity-Passw0rd!"
 
 ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
 BLOCKED_TARGET_ID = 7
-USER_ACCOUNT, ADMIN_ACCOUNT = 1, 2
+USER_ACCOUNT, ADMIN_ACCOUNT, INACTIVE_ACCOUNT = 1, 2, 3
 USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
@@ -122,11 +122,41 @@ async def _populate(url: str) -> None:
             f"INSERT INTO trading.accounts (id, user_id, name, type, is_default, is_active, exchange, "
             f"created_at, updated_at, is_paper_trading) VALUES "
             f"({USER_ACCOUNT}, {USER_ID}, 'User CB', 'cex', true, true, 'coinbase', '{T0}', '{T0}', false), "
-            f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true)",
+            f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true), "
+            f"({INACTIVE_ACCOUNT}, {USER_ID}, 'Old DEX', 'dex', false, false, NULL, '{T0}', '{T0}', false)",
+            f"UPDATE trading.accounts SET wallet_address = '0x1234567890abcdef1234567890abcdef12345678', "
+            f"chain_id = 1, wallet_type = 'metamask' WHERE id = {INACTIVE_ACCOUNT}",
             f"INSERT INTO auth.account_memberships (id, account_id, user_id, role, invited_by_user_id, "
             f"joined_at, expires_at) VALUES "
             f"(1, {USER_ACCOUNT}, {OTHER_ID}, 'shadow', {USER_ID}, '{T0}', NULL), "
             f"(2, {USER_ACCOUNT}, {EXPIRED_MEMBER_ID}, 'manager', {USER_ID}, '{T0}', '{PAST}')",
+            # Sharing invitations for account 1: one pending, plus one of each
+            # terminal state (accepted/declined/revoked/expired) that the
+            # owner-only pending list must exclude.
+            "INSERT INTO auth.account_invitations (id, account_id, invited_email, invited_by_user_id, "
+            "role, token, expires_at, accepted_at, declined_at, revoked_at, created_at) VALUES "
+            f"(1, {USER_ACCOUNT}, 'pending@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000001', '{FAR_FUTURE}', NULL, NULL, NULL, '{T0}'), "
+            f"(2, {USER_ACCOUNT}, 'accepted@parity.test', {USER_ID}, 'manager', "
+            f"'00000000000000000000000000000002', '{FAR_FUTURE}', '{T0}', NULL, NULL, '{T0}'), "
+            f"(3, {USER_ACCOUNT}, 'declined@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000003', '{FAR_FUTURE}', NULL, '{T0}', NULL, '{T0}'), "
+            f"(4, {USER_ACCOUNT}, 'revoked@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000004', '{FAR_FUTURE}', NULL, NULL, '{T0}', '{T0}'), "
+            f"(5, {USER_ACCOUNT}, 'stale@parity.test', {USER_ID}, 'shadow', "
+            f"'00000000000000000000000000000005', '{PAST}', NULL, NULL, NULL, '{T0}')",
+            # Speculative-weights proposals for the admin on their own account:
+            # a newer pending row and an older decided one (reverse-chronological
+            # list must return pending first).
+            "INSERT INTO trading.speculative_weights_proposals (id, user_id, account_id, status, "
+            "algorithm, sample_size, overall_win_rate_pct, baseline_weights, proposed_weights, "
+            "divergence_pp, reason, created_at, decided_at) VALUES "
+            f"(1, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'applied', 'sharpe', 40, 62.5, "
+            f"'{{\"trend\": 0.6, \"mean\": 0.4}}', '{{\"trend\": 0.7, \"mean\": 0.3}}', "
+            f"3.25, 'first pass', '2026-09-02 10:00:00', '2026-09-02 11:00:00'), "
+            f"(2, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'pending', 'sharpe', 55, 64.0, "
+            f"'{{\"trend\": 0.7, \"mean\": 0.3}}', '{{\"trend\": 0.75, \"mean\": 0.25}}', "
+            f"NULL, NULL, '2026-09-05 10:00:00', NULL)",
             # Bots (created stopped: dev bots must never run).
             f"INSERT INTO trading.bots (id, user_id, name, account_id, exchange_type, strategy_type, "
             f"strategy_config, product_id, product_ids, is_active, created_at, updated_at) VALUES "
@@ -232,6 +262,8 @@ async def _populate(url: str) -> None:
             "SELECT setval('trading.blacklisted_coins_id_seq', 1000)",
             "SELECT setval('trading.accounts_id_seq', 100)",
             "SELECT setval('auth.account_memberships_id_seq', 100)",
+            "SELECT setval('auth.account_invitations_id_seq', 100)",
+            "SELECT setval('trading.speculative_weights_proposals_id_seq', 100)",
             "SELECT setval('trading.bots_id_seq', 100)",
             "SELECT setval('system.ai_bot_logs_id_seq', 100)",
             # Keep sequences ahead of the fixed ids.

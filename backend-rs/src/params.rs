@@ -84,6 +84,15 @@ pub fn parse_py_int(raw: &str) -> Option<PyInt> {
     }
 }
 
+/// pydantic v2 lax str -> bool (case-insensitive, no whitespace stripping).
+pub fn parse_py_bool(raw: &str) -> Option<bool> {
+    match raw.to_lowercase().as_str() {
+        "1" | "true" | "t" | "yes" | "y" | "on" => Some(true),
+        "0" | "false" | "f" | "no" | "n" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 fn date_error(bytes: &[u8]) -> Result<NaiveDate, &'static str> {
     if bytes.len() < 10 {
         return Err("input is too short");
@@ -307,6 +316,26 @@ impl Params {
         self.bounded("query", name, &raw, None, None)
     }
 
+    /// FastAPI/pydantic v2 lax bool: `true/1/yes/on/y/t` (any case) and the
+    /// `false/...` counterparts; no whitespace stripping; anything else is a
+    /// `bool_parsing` 422 item.
+    pub fn query_bool(&mut self, name: &str, default: bool) -> bool {
+        match self.query.get(name).cloned() {
+            None => default,
+            Some(raw) => match parse_py_bool(&raw) {
+                Some(b) => b,
+                None => {
+                    self.push(json!({
+                        "type": "bool_parsing", "loc": ["query", name],
+                        "msg": "Input should be a valid boolean, unable to interpret input",
+                        "input": raw,
+                    }));
+                    default
+                }
+            },
+        }
+    }
+
     pub fn query_opt_str(&mut self, name: &str) -> Option<String> {
         self.query.get(name).cloned()
     }
@@ -482,6 +511,27 @@ mod tests {
         for (raw, err) in cases {
             assert_eq!(dt(raw), Err(err), "{raw}");
         }
+    }
+
+    #[test]
+    fn bools_like_pydantic() {
+        for raw in [
+            "true", "True", "TRUE", "1", "yes", "YES", "on", "y", "t", "T",
+        ] {
+            assert_eq!(parse_py_bool(raw), Some(true), "{raw}");
+        }
+        for raw in ["false", "False", "0", "no", "off", "n", "f", "F"] {
+            assert_eq!(parse_py_bool(raw), Some(false), "{raw}");
+        }
+        for raw in ["", "2", "maybe", " true", "true ", "10", "yep"] {
+            assert_eq!(parse_py_bool(raw), None, "{raw}");
+        }
+        let mut p = Params::new(Some("flag=maybe"));
+        assert!(!p.query_bool("flag", false));
+        let err = p.finish().unwrap_err();
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err.detail[0]["type"], "bool_parsing");
+        assert_eq!(err.detail[0]["loc"], serde_json::json!(["query", "flag"]));
     }
 
     #[test]
