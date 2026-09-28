@@ -320,12 +320,17 @@ class ShadowEvaluationCoordinator:
             raise ValueError("shadow close capture subscription index is invalid")
         prepared: list[tuple[ShadowEvaluationWork, ShadowPendingWork]] = []
         ordered = sorted(candles, key=lambda item: (item.start, TIMEFRAME_MAP[item.timeframe], item.product_id))
-        # Many subscriptions share the same product and timeframe requirements
-        # (several bots trading the same pair). One snapshot is identical for
-        # all of them at a given as-of end, so build it once per batch and
-        # share it instead of recomputing it per subscription.
-        snapshot_cache: dict[tuple[str, int, tuple[tuple[str, int], ...]], AsOfCandleSnapshot] = {}
-        evaluated_subscriptions = 0
+        # Subscriptions on the same product usually have DIFFERENT lookbacks
+        # (and sometimes different timeframe subsets), so a per-subscription
+        # (product, requirements, as-of end) cache barely hits. Instead:
+        # resolve every candle's subscriptions first (pass 1), fetch one
+        # shared as-of snapshot per (product, as-of end) using the union of
+        # every matched subscription's lookback per timeframe (pass 2), then
+        # slice each subscription's own view out of that shared snapshot
+        # (pass 3) — O(products x timeframes) store reads/validation for the
+        # batch, not O(subscriptions x candles).
+        close_events: list[tuple[ClosedCandle, tuple[BotStreamSubscription, ...]]] = []
+        group_requirements: dict[tuple[str, int], dict[str, int]] = {}
         for candle in ordered:
             subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
             subscriptions = tuple(
@@ -336,15 +341,27 @@ class ShadowEvaluationCoordinator:
             if not subscriptions:
                 continue
             as_of_end = candle.start + TIMEFRAME_MAP[candle.timeframe]
+            group_key = (candle.product_id, as_of_end)
+            union = group_requirements.setdefault(group_key, {})
+            for subscription in subscriptions:
+                for timeframe, lookback in self._snapshot_requirements(subscription, candle.product_id).items():
+                    if lookback > union.get(timeframe, 0):
+                        union[timeframe] = lookback
+            close_events.append((candle, subscriptions))
+
+        group_snapshots: dict[tuple[str, int], AsOfCandleSnapshot] = {}
+        for (group_product_id, group_as_of_end), requirements in group_requirements.items():
+            group_snapshots[(group_product_id, group_as_of_end)] = await self.candle_pipeline.snapshot_as_of(
+                group_product_id, requirements, as_of_end=group_as_of_end,
+            )
+
+        evaluated_subscriptions = 0
+        for candle, subscriptions in close_events:
+            as_of_end = candle.start + TIMEFRAME_MAP[candle.timeframe]
+            group_snapshot = group_snapshots[(candle.product_id, as_of_end)]
             for subscription in subscriptions:
                 requirements = self._snapshot_requirements(subscription, candle.product_id)
-                cache_key = (candle.product_id, as_of_end, tuple(sorted(requirements.items())))
-                snapshot = snapshot_cache.get(cache_key)
-                if snapshot is None:
-                    snapshot = await self.candle_pipeline.snapshot_as_of(
-                        candle.product_id, requirements, as_of_end=as_of_end,
-                    )
-                    snapshot_cache[cache_key] = snapshot
+                snapshot = self.candle_pipeline.narrow_snapshot(group_snapshot, requirements)
                 evaluated_subscriptions += 1
                 if evaluated_subscriptions % CAPTURE_YIELD_BATCH_SIZE == 0:
                     await asyncio.sleep(0)
