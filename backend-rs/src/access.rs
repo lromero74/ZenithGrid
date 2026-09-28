@@ -19,6 +19,21 @@ pub async fn accessible_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
+/// Accounts the user can write to: owned, or an active manager membership.
+/// `manager_account_ids` (gates mutating bot/automation endpoints).
+pub async fn manager_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32>, ApiError> {
+    let rows: Vec<(i32,)> = sqlx::query_as(
+        "SELECT a.id FROM trading.accounts a WHERE a.user_id = $1 OR a.id IN ( \
+           SELECT m.account_id FROM auth.account_memberships m \
+           WHERE m.user_id = $1 AND m.role = 'manager' AND (m.expires_at IS NULL \
+             OR m.expires_at > (now() AT TIME ZONE 'utc')))",
+    )
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
 /// Accounts the user owns (`owned_account_ids`).
 pub async fn owned_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32>, ApiError> {
     let rows: Vec<(i32,)> = sqlx::query_as("SELECT id FROM trading.accounts WHERE user_id = $1")

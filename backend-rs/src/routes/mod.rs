@@ -8,7 +8,10 @@ use axum::middleware;
 use crate::AppState;
 
 pub mod accounts;
+pub mod alert_rules;
 pub mod auth;
+pub mod automation;
+pub mod blacklist;
 pub mod bots;
 pub mod chat;
 pub mod donations;
@@ -23,6 +26,9 @@ pub fn router() -> Router<AppState> {
         .merge(system::router())
         .merge(accounts::router())
         .merge(auth::router())
+        .merge(alert_rules::router())
+        .merge(automation::router())
+        .merge(blacklist::router())
         .merge(chat::router())
         .merge(friends::router())
         .merge(bots::router())

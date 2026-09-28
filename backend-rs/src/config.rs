@@ -13,6 +13,13 @@ pub struct Settings {
     pub jwt_secret_key: String,
     pub jwt_algorithm: String,
     pub environment: String,
+    /// AI provider API keys (empty = unconfigured). Order matches
+    /// `get_configured_ai_providers` in app/services/settings_service.py.
+    pub anthropic_api_key: String,
+    pub openai_api_key: String,
+    pub gemini_api_key: String,
+    pub grok_api_key: String,
+    pub muse_api_key: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -69,6 +76,11 @@ impl Settings {
             jwt_secret_key: var("jwt_secret_key").unwrap_or_default(),
             jwt_algorithm: var("jwt_algorithm").unwrap_or_else(|| "HS256".into()),
             environment: var("environment").unwrap_or_else(|| "development".into()),
+            anthropic_api_key: var("anthropic_api_key").unwrap_or_default(),
+            openai_api_key: var("openai_api_key").unwrap_or_default(),
+            gemini_api_key: var("gemini_api_key").unwrap_or_default(),
+            grok_api_key: var("grok_api_key").unwrap_or_default(),
+            muse_api_key: var("muse_api_key").unwrap_or_default(),
         }
     }
 }
