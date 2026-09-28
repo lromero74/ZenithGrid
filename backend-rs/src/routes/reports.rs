@@ -4961,6 +4961,7 @@ async fn create_expense_item(
                     status: StatusCode::UNPROCESSABLE_ENTITY,
                     detail: Value::String("savings_target_date must be YYYY-MM-DD".to_string()),
                     bearer_challenge: false,
+                    retry_after: None,
                 });
             }
         },
@@ -5308,6 +5309,7 @@ async fn update_expense_item(
                         status: StatusCode::UNPROCESSABLE_ENTITY,
                         detail: Value::String("savings_target_date must be YYYY-MM-DD".to_string()),
                         bearer_challenge: false,
+                        retry_after: None,
                     });
                 }
             },
