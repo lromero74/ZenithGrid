@@ -535,6 +535,7 @@ impl BodyErrors {
                 status: StatusCode::UNPROCESSABLE_ENTITY,
                 detail: Value::Array(self.errors),
                 bearer_challenge: false,
+                retry_after: None,
             })
         }
     }
@@ -673,6 +674,7 @@ fn parse_body(raw: &[u8]) -> Result<Map<String, Value>, ApiError> {
                 "input": other,
             }]),
             bearer_challenge: false,
+            retry_after: None,
         }),
         Err(_) => Err(ApiError {
             status: StatusCode::UNPROCESSABLE_ENTITY,
@@ -682,6 +684,7 @@ fn parse_body(raw: &[u8]) -> Result<Map<String, Value>, ApiError> {
                 "input": {},
             }]),
             bearer_challenge: false,
+            retry_after: None,
         }),
     }
 }

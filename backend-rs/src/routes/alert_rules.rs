@@ -250,6 +250,7 @@ async fn update_alert_rule(
             status: StatusCode::UNPROCESSABLE_ENTITY,
             detail: Value::String("threshold must be >= 0".into()),
             bearer_challenge: false,
+            retry_after: None,
         });
     }
 

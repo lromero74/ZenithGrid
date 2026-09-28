@@ -375,6 +375,7 @@ async def _populate(url: str) -> None:
             "SELECT setval('trading.automation_rules_id_seq', 100)",
         ]
         stmts += _friends_seed_statements()
+        stmts += _chat_invite_seed_statements()
         for stmt in stmts:
             await db.execute(text(stmt))
         await db.commit()
@@ -401,6 +402,55 @@ def _friends_seed_statements() -> list[str]:
         "SELECT setval('social.friendships_id_seq', 100)",
         "SELECT setval('social.friend_requests_id_seq', 100)",
         "SELECT setval('social.blocked_users_id_seq', 100)",
+    ]
+
+
+def _chat_invite_seed_statements() -> list[str]:
+    """Chat + invitation rows for parity/test_chat.py and test_invitations.py.
+
+    Channel 5 ('Owned') is user 2's owned group (member: user 4) so the
+    owner-only branches (rename/delete/roles/pin/remove) have a target.
+    Message 8 (user 2, pinned, reacted by user 4) and message 9 (user 4)
+    cover edit/react/pin/delete-as-owner paths. Invitations 11-16 span every
+    token state (pending/expired/accepted/revoked/declined/wrong-email).
+    """
+    PEND = "pend0000000000000000000000000001"
+    EXPIRED = "expi0000000000000000000000000002"
+    ACCEPTED = "acce0000000000000000000000000003"
+    REVOKED = "revo0000000000000000000000000004"
+    DECLINED = "decl0000000000000000000000000005"
+    OTHER = "othe0000000000000000000000000006"
+    return [
+        f"INSERT INTO social.chat_channels (id, type, name, created_by, created_at, updated_at) VALUES "
+        f"(5, 'group', 'Owned', {USER_ID}, '{T0}', '2026-09-05 12:00:00')",
+        f"INSERT INTO social.chat_channel_members (id, channel_id, user_id, role, last_read_at, joined_at) VALUES "
+        f"(6, 5, {USER_ID}, 'owner', NULL, '{T0}'), (7, 5, {OTHER_ID}, 'member', NULL, '{T0}')",
+        "INSERT INTO social.chat_messages (id, channel_id, sender_id, content, deleted_at, created_at, "
+        "is_pinned) VALUES "
+        f"(8, 5, {USER_ID}, 'hello owned', NULL, '2026-09-04 12:00:00', true), "
+        f"(9, 5, {OTHER_ID}, 'member here', NULL, '2026-09-04 13:00:00', false)",
+        f"INSERT INTO social.chat_message_reactions (id, message_id, user_id, emoji, created_at) VALUES "
+        f"(1, 8, {OTHER_ID}, '👍', '{T0}')",
+        "SELECT setval('social.chat_message_reactions_id_seq', 100)",
+        # Account-sharing invitations: id 11 pending for user 2, 12 expired,
+        # 13 accepted, 14 revoked, 15 declined, 16 pending for user 4.
+        # (Ids 1-5 belong to the accounts seed above.)
+        "INSERT INTO auth.account_invitations (id, account_id, invited_email, invited_by_user_id, "
+        "role, token, expires_at, accepted_at, declined_at, revoked_at, created_at) VALUES "
+        f"(11, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{PEND}', "
+        f"'{FAR_FUTURE}', NULL, NULL, NULL, '{T0}'), "
+        f"(12, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'shadow', '{EXPIRED}', "
+        f"'{PAST}', NULL, NULL, NULL, '{T0}'), "
+        f"(13, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{ACCEPTED}', "
+        f"'{FAR_FUTURE}', '{T0}', NULL, NULL, '{T0}'), "
+        f"(14, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'shadow', '{REVOKED}', "
+        f"'{FAR_FUTURE}', NULL, NULL, '{T0}', '{T0}'), "
+        f"(15, {USER_ACCOUNT}, 'user@parity.test', {ADMIN_ID}, 'manager', '{DECLINED}', "
+        f"'{FAR_FUTURE}', NULL, '{T0}', NULL, '{T0}'), "
+        f"(16, {USER_ACCOUNT}, 'other@parity.test', {ADMIN_ID}, 'shadow', '{OTHER}', "
+        f"'{FAR_FUTURE}', NULL, NULL, NULL, '{T0}')",
+        "SELECT setval('auth.account_invitations_id_seq', 100)",
+        "SELECT setval('auth.account_membership_events_id_seq', 100)",
     ]
 
 

@@ -651,6 +651,7 @@ async fn add_single_to_blacklist(
             status: StatusCode::CONFLICT,
             detail: Value::String(format!("{normalized} is already categorized")),
             bearer_challenge: false,
+            retry_after: None,
         });
     }
     let row: GlobalRow = sqlx::query_as(
