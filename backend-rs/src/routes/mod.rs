@@ -18,6 +18,8 @@ pub mod donations;
 pub mod friends;
 pub mod game_history;
 pub mod mfa;
+pub mod news;
+pub(crate) mod news_static;
 pub mod order_history;
 pub mod positions;
 pub mod system;
@@ -37,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .merge(donations::router())
         .merge(game_history::router())
         .merge(mfa::router())
+        .merge(news::router())
         .merge(order_history::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
