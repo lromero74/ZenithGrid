@@ -297,6 +297,27 @@ async def _populate(url: str) -> None:
             "INSERT INTO system.settings (id, key, value, value_type, description, updated_at) VALUES "
             f"(1, 'donation_goal_quarterly', '250.5', 'float', 'Quarterly donation goal', '{T0}')",
             "SELECT setval('system.settings_id_seq', 100)",
+            # Order history: user 2 sees rows 1-3 (own bot 10, account 1)
+            # and row 5 (own bot 12, NULL account); user 4 sees rows 1-3 via
+            # the account-1 shadow membership; admin sees row 4 only. Row 6
+            # has a NULL bot (deleted bot) and is excluded by the inner join
+            # in both backends. Distinct timestamps pin DESC ordering.
+            "INSERT INTO trading.order_history (id, timestamp, bot_id, position_id, product_id, side, "
+            "order_type, trade_type, quote_amount, base_amount, price, status, order_id, error_message) "
+            "VALUES "
+            f"(1, '2026-09-01 10:00:00', {USER_BOT}, 101, 'ETH-USD', 'BUY', 'MARKET', 'initial', 10.0, "
+            "0.004, 2500.0, 'success', 'cb-1', NULL), "
+            f"(2, '2026-09-02 11:00:00', {USER_BOT}, NULL, 'BTC-USD', 'BUY', 'MARKET', 'initial', 20.0, "
+            "NULL, 66000.0, 'failed', NULL, 'Insufficient funds'), "
+            f"(3, '2026-09-03 09:30:00.123456', {USER_BOT}, 103, 'SOL-USD', 'SELL', 'LIMIT', 'dca', 50.0, "
+            "0.3, 170.5, 'canceled', 'cb-3', NULL), "
+            f"(4, '2026-09-02 12:00:00', {ADMIN_BOT}, 105, 'BTC-USD', 'BUY', 'MARKET', 'initial', 100.0, "
+            "0.0016, 62000.0, 'success', 'cb-4', NULL), "
+            f"(5, '2026-09-04 08:00:00', {USER_BOT_NO_ACCOUNT}, NULL, 'DOGE-USD', 'BUY', 'MARKET', "
+            "'initial', 5.0, NULL, 0.5, 'failed', NULL, 'Product not found'), "
+            "(6, '2026-09-05 08:00:00', NULL, NULL, 'ETH-USD', 'BUY', 'MARKET', 'initial', 7.0, NULL, "
+            "NULL, 'failed', NULL, 'orphaned')",
+            "SELECT setval('trading.order_history_id_seq', 1000)",
         ]
         stmts += _friends_seed_statements()
         for stmt in stmts:

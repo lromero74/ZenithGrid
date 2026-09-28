@@ -1,10 +1,17 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 16,
-  "verified": 16
+  "rust": 20,
+  "verified": 20
  },
  "routes": [
+  {
+   "method": "GET",
+   "path": "/",
+   "auth": [],
+   "rust": false,
+   "covered": false
+  },
   {
    "method": "GET",
    "path": "/api/",
@@ -2275,8 +2282,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2284,8 +2291,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2293,8 +2300,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2302,8 +2309,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3494,13 +3501,6 @@
    "auth": [
     "token_query"
    ],
-   "rust": false,
-   "covered": false
-  },
-  {
-   "method": "GET",
-   "path": "/{full_path:path}",
-   "auth": [],
    "rust": false,
    "covered": false
   }
