@@ -373,6 +373,112 @@ async def _populate(url: str) -> None:
             f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin rule', NULL, 'price_threshold', "
             f"'{{\"symbol\": \"BTC-USD\"}}', 'cancel_open_orders', NULL, true, NULL, 0, '{T0}', '{T0}')",
             "SELECT setval('trading.automation_rules_id_seq', 100)",
+            # Report goals: user 2 owns a balance goal, an expenses goal
+            # (with items below), and an income goal (trend 400 case); admin
+            # owns a profit goal (scoping cases).
+            "INSERT INTO reporting.report_goals (id, user_id, account_id, name, target_type, "
+            "target_currency, target_value, target_balance_value, target_profit_value, "
+            "income_period, time_horizon_months, start_date, target_date, is_active, "
+            "achieved_at, created_at, updated_at, expense_period, tax_withholding_pct, "
+            "expense_sort_mode, chart_horizon, show_minimap, minimap_threshold_days) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Reach 50k', 'balance', 'USD', 50000, NULL, NULL, "
+            f"NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'Monthly budget', 'expenses', 'USD', 2100, NULL, "
+            f"NULL, NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', "
+            "'monthly', 10, 'custom', 'auto', true, 90), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin profit', 'profit', 'USD', 10000, NULL, "
+            f"NULL, NULL, 6, '{T0}', '2027-03-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(4, {USER_ID}, {USER_ACCOUNT}, 'Side income', 'income', 'USD', 2000, NULL, NULL, "
+            f"'monthly', 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', NULL, 0, "
+            "'amount_asc', 'auto', true, 90), "
+            f"(5, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin budget', 'expenses', 'USD', 150, NULL, "
+            f"NULL, NULL, 12, '{T0}', '2027-09-01 12:00:00', true, NULL, '{T0}', '{T0}', "
+            "'monthly', 0, 'amount_asc', 'auto', true, 90)",
+            "SELECT setval('reporting.report_goals_id_seq', 100)",
+            # Expense items for goal 2 (two fixed expenses + one savings
+            # target; distinct created_at for deterministic ordering).
+            "INSERT INTO reporting.expense_items (id, goal_id, user_id, category, name, amount, "
+            "frequency, frequency_n, frequency_anchor, due_day, due_month, login_url, "
+            "amount_mode, percent_of_income, percent_basis, is_active, sort_order, created_at, "
+            "updated_at, item_type, savings_target_amount, savings_target_date, "
+            "savings_is_recurring, savings_recurrence_months, assumed_growth_rate_pct, "
+            "savings_current_balance) VALUES "
+            f"(1, 2, {USER_ID}, 'Housing', 'Rent', 1500, 'monthly', NULL, NULL, 1, NULL, NULL, "
+            f"'fixed', NULL, NULL, true, 0, '{T0}', '{T0}', 'expense', NULL, NULL, false, "
+            "NULL, NULL, 0), "
+            f"(2, 2, {USER_ID}, 'Food', 'Groceries', 600, 'monthly', NULL, NULL, NULL, NULL, "
+            f"NULL, 'fixed', NULL, NULL, true, 1, '2026-09-01 13:00:00', '{T0}', 'expense', "
+            "NULL, NULL, false, NULL, NULL, 0), "
+            f"(3, 2, {USER_ID}, 'Savings', 'Emergency fund', 0, 'monthly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 2, '2026-09-01 14:00:00', '{T0}', "
+            "'savings_target', 10000, '2027-09-01', false, NULL, 5.0, 2000), "
+            f"(4, 5, {ADMIN_ID}, 'Subscriptions', 'Software', 100, 'monthly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 0, '{T0}', '{T0}', 'expense', NULL, NULL, "
+            "false, NULL, NULL, 0), "
+            f"(5, 5, {ADMIN_ID}, 'Subscriptions', 'Domains', 50, 'yearly', NULL, NULL, NULL, "
+            f"NULL, NULL, 'fixed', NULL, NULL, true, 1, '2026-09-01 13:00:00', '{T0}', "
+            "'expense', NULL, NULL, false, NULL, NULL, 0)",
+            "SELECT setval('reporting.expense_items_id_seq', 100)",
+            # Report schedules: user 2 weekly on account 1 (linked to goal 1);
+            # admin monthly on account 2 (scoping cases).
+            "INSERT INTO reporting.report_schedules (id, user_id, account_id, name, periodicity, "
+            "schedule_type, schedule_days, quarter_start_month, period_window, lookback_value, "
+            "lookback_unit, force_standard_days, show_expense_lookahead, is_enabled, "
+            "recipients, ai_provider, generate_ai_summary, last_run_at, next_run_at, "
+            "created_at, updated_at, chart_horizon, chart_lookahead_multiplier, show_minimap, "
+            "retention_count, retention_days) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'Weekly report', 'Every Mon - full prior period', "
+            f"'weekly', '[0]', NULL, 'full_prior', NULL, NULL, NULL, true, true, "
+            "'[{\"email\": \"user@parity.test\", \"color_scheme\": \"dark\"}]', NULL, true, NULL, "
+            f"'2026-09-08 06:00:00', '{T0}', '{T0}', 'auto', 1.0, true, NULL, NULL), "
+            f"(2, {ADMIN_ID}, {ADMIN_ACCOUNT}, 'Admin monthly', "
+            f"'Monthly on 1st - full prior period', 'monthly', '[1]', NULL, 'full_prior', NULL, "
+            f"NULL, NULL, true, true, '[]', 'openai', false, NULL, '2026-10-01 06:00:00', "
+            f"'{T0}', '{T0}', 'auto', 1.0, true, NULL, NULL)",
+            "SELECT setval('reporting.report_schedules_id_seq', 100)",
+            "INSERT INTO reporting.report_schedule_goals (schedule_id, goal_id) VALUES "
+            "(1, 1), (2, 3)",
+            "SELECT setval('reporting.report_schedule_goals_id_seq', 100)",
+            # Reports: user 2 owns two on schedule 1 (one with fixed PDF bytes
+            # for the byte-for-byte download check, one without a PDF) plus a
+            # stale pending row (generate must reap it); admin owns one.
+            "INSERT INTO reporting.reports (id, user_id, account_id, schedule_id, period_start, "
+            "period_end, periodicity, report_data, html_content, pdf_content, ai_summary, "
+            "ai_provider_used, delivery_status, delivered_at, delivery_recipients, "
+            "delivery_error, generation_status, generation_error, created_at) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', '{{\"account_value_usd\": 10000}}', "
+            "'<h1>Weekly</h1>', decode('255044462d706172697479', 'hex'), NULL, NULL, "
+            f"'manual', NULL, NULL, NULL, 'complete', NULL, '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', NULL, '<h1>No pdf</h1>', NULL, NULL, NULL, "
+            "'manual', NULL, NULL, NULL, 'complete', NULL, '2026-09-01 13:00:00'), "
+            f"(3, {ADMIN_ID}, {ADMIN_ACCOUNT}, 2, '2026-08-01 00:00:00', '2026-09-01 00:00:00', "
+            f"'Monthly on 1st - full prior period', NULL, NULL, NULL, NULL, NULL, 'manual', "
+            f"NULL, NULL, NULL, 'complete', NULL, '{T0}'), "
+            f"(99, {USER_ID}, {USER_ACCOUNT}, 1, '2026-08-25 00:00:00', '2026-09-01 00:00:00', "
+            f"'Every Mon - full prior period', NULL, NULL, NULL, NULL, NULL, 'pending', NULL, "
+            "NULL, NULL, 'pending', NULL, '2020-01-01 00:00:00')",
+            "SELECT setval('reporting.reports_id_seq', 100)",
+            # Goal snapshots for goal 1 (trend reads, no backfill needed).
+            "INSERT INTO reporting.goal_progress_snapshots (id, goal_id, user_id, snapshot_date, "
+            "current_value, target_value, progress_pct, on_track, created_at) VALUES "
+            f"(1, 1, {USER_ID}, '2026-09-01 00:00:00', 40000, 50000, 80, true, '{T0}'), "
+            f"(2, 1, {USER_ID}, '2026-09-02 00:00:00', 41000, 50000, 82, true, '{T0}')",
+            "SELECT setval('reporting.goal_progress_snapshots_id_seq', 100)",
+            # Account value snapshots (trading metrics + trend backfill).
+            "INSERT INTO reporting.account_value_snapshots (id, account_id, user_id, "
+            "snapshot_date, total_value_btc, total_value_usd, created_at) VALUES "
+            f"(1, {USER_ACCOUNT}, {USER_ID}, '2026-09-01 00:00:00', 0.5, 40000, '{T0}'), "
+            f"(2, {USER_ACCOUNT}, {USER_ID}, '2026-09-02 00:00:00', 0.51, 41000, '{T0}')",
+            "SELECT setval('reporting.account_value_snapshots_id_seq', 100)",
+            # AI provider credential: user 2 has claude configured.
+            "INSERT INTO content.ai_provider_credentials (id, user_id, provider, api_key, "
+            "is_active, created_at, updated_at, last_used_at) VALUES "
+            f"(1, {USER_ID}, 'claude', 'parity-key', true, '{T0}', '{T0}', NULL)",
+            "SELECT setval('content.ai_provider_credentials_id_seq', 100)",
         ]
         stmts += _friends_seed_statements()
         stmts += _chat_invite_seed_statements()
