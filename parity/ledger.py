@@ -22,6 +22,24 @@ from pathlib import Path
 LEDGER_PATH = Path(__file__).with_name("route_ledger.json")
 UNROUTED_HEADER = "x-zenith-unrouted"
 
+# Routes that need a live signed exchange client stay python-side, even if a
+# probe suggests otherwise: a shadowed static path can be caught by a
+# neighboring capture route (e.g. /api/positions/{position_id} answers for
+# /api/positions/page-summary), and the parity sandbox has no network so a
+# green run can never prove live behavior for these. Re-porting one requires
+# a working Rust exchange client AND removing it from this set.
+PYTHON_ONLY = {
+    "GET /api/positions/page-summary",
+    "GET /api/accounts/{account_id}/account-value-summary",
+    "POST /api/accounts/{account_id}/dust-sweep",
+    "GET /api/accounts/{account_id}/dust-sweep-settings",
+    "GET /api/accounts/{account_id}/fee-summary",
+    "POST /api/accounts/{account_id}/link-perps-portfolio",
+    "GET /api/accounts/{account_id}/portfolio",
+    "GET /api/accounts/{account_id}/rebalance-status",
+    "GET /api/accounts/{account_id}/speculative-bucket",
+}
+
 
 def python_routes(app) -> list[dict]:
     from fastapi.routing import APIRoute, APIWebSocketRoute
@@ -61,9 +79,10 @@ def build(app, client, covered: set[str]) -> dict:
     routes = []
     for row in python_routes(app):
         key = f"{row['method']} {row['path']}"
+        probed = rust_serves(client, row["method"], row["path"])
         routes.append({
             **row,
-            "rust": rust_serves(client, row["method"], row["path"]) or key in covered and row["method"] == "WS",
+            "rust": (probed or key in covered and row["method"] == "WS") and key not in PYTHON_ONLY,
             "covered": key in covered,
         })
     ported = sum(1 for r in routes if r["rust"])
