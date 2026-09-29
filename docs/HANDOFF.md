@@ -137,15 +137,19 @@ If this file and reality disagree, fix the file.
   per runner, always. Next: cut rust-0.9.x shadow release
   (checkpoint-isolation fix already merged), re-measure
   `compare_stream.py` OHLCV parity.
-- **Next route batches, 3 agents in flight** (briefed 2026-09-28 on
-  `feature/rust-stream` @ 6e2aea1b, isolated worktrees, own clusters
-  55451/55452/55453, never commit/push/deploy): bots-detail
-  (`rust-port/bots-detail`, /api/bots remainder ~21), positions-detail
-  (`rust-port/positions-detail`, /api/positions remainder ~16),
-  accounts-remainder (`rust-port/accounts-remainder`, /api/accounts
-  remainder ~21, with cross-account bleed test). 233 routes remain.
-  Next: integrate first landing report the same pipeline as
-  reports/tournaments (verify → merge → ledger regen → push → cleanup).
+- **Next route batches: bots done, positions/accounts redoing**
+  (2026-09-28/29): bots-detail finished 27 routes, parity green —
+  checkpointed by orchestrator to `rust-port/bots-detail` (da36064b),
+  awaiting integration. Positions (14 routes) and accounts (14/22; other
+  8 need a live signed exchange client absent in Rust) both finished and
+  reported green, but their isolated workspaces were auto-cleaned BEFORE
+  integration and the uncommitted work was LOST. Lesson: agents never
+  commit, so the orchestrator must snapshot landing work to the agent
+  branch immediately (as done for bots) — redo agents briefed for both
+  (`rust-port/positions-detail2`, `rust-port/accounts-remainder2`,
+  clusters 55452/55453). 233 routes remain minus bots-27 pending merge.
+  rust-0.9.3 (local_today + fernet rustcrypto) tagged, ship re-running
+  after a contention-flake on the shadow e2e gate test (passes alone).
 
 ## Next (in priority order)
 
