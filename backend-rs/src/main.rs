@@ -20,6 +20,12 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // reqwest is built on `rustls-no-provider`, which panics in
+    // Client::build() unless a crypto provider is installed process-wide.
+    // Install ring once here so no code path (shadow stream, news routes)
+    // can hit that panic. (Hit live on rust-0.9.3's first activation.)
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // `--check-env FILE`: print key names + value lengths only (never values),
     // for comparing this parser with python-dotenv on a real file.
     let args: Vec<String> = std::env::args().collect();
