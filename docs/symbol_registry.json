@@ -1726,6 +1726,19 @@
       "_trade_sort_key"
     ]
   },
+  "backend/app/market_stream/candle_history_store.py": {
+    "classes": {},
+    "functions": [
+      "_decimal",
+      "_series_of",
+      "_to_candle",
+      "_to_record",
+      "_trim_series",
+      "history_window_limit",
+      "load_history_windows",
+      "persist_closed_candles"
+    ]
+  },
   "backend/app/market_stream/candle_store.py": {
     "classes": {
       "CandleStore": [
@@ -2289,6 +2302,17 @@
         "checkpoint_telemetry",
         "flush_checkpoints",
         "stop_checkpoint_writer"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_history.py": {
+    "classes": {
+      "StreamHistoryPersistenceMixin": [
+        "configure_history_persistence",
+        "history_lookbacks",
+        "persist_closed_history",
+        "restore_history_windows"
       ]
     },
     "functions": []
