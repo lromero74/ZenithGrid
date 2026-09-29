@@ -1,9 +1,15 @@
 """Parity: positions detail routes (app/position_routers/* under /api/positions).
 
 Covers every unported /api/positions route: detail, trades, AI logs/opinions,
-P&L timeseries, completed stats, realized PnL, page summary, actions (cancel,
+P&L timeseries, completed stats, realized PnL, actions (cancel,
 force-close, settings, resize, add-funds, notes), limit-close flows, ticker,
 slippage-check, execution-mode, and panic-sell.
+
+NOT covered here: GET /api/positions/page-summary stays python-only. Its
+balances panel needs a live signed exchange client; the parity sandbox has
+no network and seed accounts carry no keys, so parity can never prove live
+behavior for it (it passed on paper/unavailable paths but 500d on every
+live account in production on 2026-09-29). See ledger.PYTHON_ONLY.
 
 Offline notes (parity blocks network, seed accounts carry no API keys):
 - Exchange-backed reads/writes degrade exactly like Python with no client
@@ -27,7 +33,6 @@ AI_OPINIONS = "GET /api/positions/ai-opinions"
 PNL_TS = "GET /api/positions/pnl-timeseries"
 STATS = "GET /api/positions/completed/stats"
 REALIZED = "GET /api/positions/realized-pnl"
-SUMMARY = "GET /api/positions/page-summary"
 CANCEL = "POST /api/positions/{position_id}/cancel"
 FORCE = "POST /api/positions/{position_id}/force-close"
 SETTINGS = "PATCH /api/positions/{position_id}/settings"
@@ -260,23 +265,6 @@ def test_completed_stats_forbidden_pin(pair, params):
 ])
 def test_realized_pnl(pair, uid, params):
     pair.call("GET", "/api/positions/realized-pnl", token=tok(uid),
-              params=params).assert_same()
-
-
-# ---------------------------------------------------------------------------
-# GET /api/positions/page-summary
-# ---------------------------------------------------------------------------
-
-@pytest.mark.covers(SUMMARY)
-@pytest.mark.parametrize("uid,params", [
-    (seed.USER_ID, {"account_id": seed.USER_ACCOUNT}),
-    (seed.OTHER_ID, {"account_id": seed.USER_ACCOUNT}),
-    (seed.USER_ID, {"account_id": 999}),
-    (seed.USER_ID, None),
-    (seed.USER_ID, {"account_id": "x"}),
-])
-def test_page_summary(pair, uid, params):
-    pair.call("GET", "/api/positions/page-summary", token=tok(uid),
               params=params).assert_same()
 
 
