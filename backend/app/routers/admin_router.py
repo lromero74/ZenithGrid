@@ -280,7 +280,7 @@ async def list_groups(
             "is_system": g.is_system,
             "session_policy": g.session_policy,
             "member_count": member_counts.get(g.id, 0),
-            "roles": [{"id": r.id, "name": r.name} for r in g.roles],
+            "roles": [{"id": r.id, "name": r.name} for r in sorted(g.roles, key=lambda r: r.id)],
         }
         for g in groups
     ]
@@ -424,7 +424,9 @@ async def list_roles(
             "description": r.description,
             "is_system": r.is_system,
             "requires_mfa": r.requires_mfa,
-            "permissions": [{"id": p.id, "name": p.name} for p in r.permissions],
+            "permissions": [
+                {"id": p.id, "name": p.name} for p in sorted(r.permissions, key=lambda p: p.id)
+            ],
         }
         for r in roles
     ]

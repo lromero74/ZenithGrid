@@ -300,6 +300,32 @@ class TestRolePermissionValidation:
         assert "permission" in exc_info.value.detail.lower()
 
 
+class TestListOrdering:
+    """Nested collections come back in id order regardless of attach order."""
+
+    @pytest.mark.asyncio
+    async def test_list_roles_permissions_sorted(self, db_session, admin_user):
+        from app.routers.admin_router import list_roles
+        perms = [Permission(id=i, name=f"p{i}", description="x") for i in (30, 10, 20)]
+        role = Role(id=1, name="r", description="x", is_system=False,
+                    permissions=[perms[0], perms[1], perms[2]])  # 30, 10, 20
+        db_session.add(role)
+        await db_session.flush()
+        result = await list_roles(db=db_session, current_user=admin_user)
+        assert [p["id"] for p in result[0]["permissions"]] == [10, 20, 30]
+
+    @pytest.mark.asyncio
+    async def test_list_groups_roles_sorted(self, db_session, admin_user):
+        from app.routers.admin_router import list_groups
+        roles = [Role(id=i, name=f"g{i}", description="x", is_system=False) for i in (30, 10, 20)]
+        group = Group(id=1, name="G", description="x", is_system=False,
+                      roles=[roles[0], roles[1], roles[2]])  # 30, 10, 20
+        db_session.add(group)
+        await db_session.flush()
+        result = await list_groups(db=db_session, current_user=admin_user)
+        assert [r["id"] for r in result[0]["roles"]] == [10, 20, 30]
+
+
 class TestListPermissions:
     """Tests for GET /api/admin/permissions"""
 

@@ -94,8 +94,10 @@ async def _populate(url: str) -> None:
             # Trader role (user 2) also gets games:multiplayer + admin:users so
             # game-history/donations-admin happy paths and the viewer role
             # (user 4: bots:read + games:play only) exercise the 403 branch.
+            # Inserted out of id order on purpose: physical order differs from
+            # id order, so any unordered nested-collection read diverges.
             "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES "
-            "(1,1),(1,2),(1,3),(1,5),(1,6),(1,7),(2,1),(2,4)",
+            "(1,7),(1,5),(1,3),(1,2),(1,6),(1,1),(2,4),(2,1)",
             "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
             f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
             f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
