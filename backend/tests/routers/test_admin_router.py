@@ -202,6 +202,29 @@ class TestCreateGroup:
             await create_group(request=request, db=db_session, current_user=admin_user)
         assert exc_info.value.status_code == 400
 
+    @pytest.mark.asyncio
+    async def test_create_group_unknown_role_fails(self, db_session, admin_user):
+        from app.routers.admin_router import create_group, GroupCreateRequest
+        from fastapi import HTTPException
+        request = GroupCreateRequest(name="Bad Roles", role_ids=[999])
+        with pytest.raises(HTTPException) as exc_info:
+            await create_group(request=request, db=db_session, current_user=admin_user)
+        assert exc_info.value.status_code == 400
+        assert "role" in exc_info.value.detail.lower()
+
+    @pytest.mark.asyncio
+    async def test_update_group_unknown_role_fails(self, db_session, admin_user, test_group):
+        from app.routers.admin_router import update_group, GroupUpdateRequest
+        from fastapi import HTTPException
+        request = GroupUpdateRequest(role_ids=[999])
+        with pytest.raises(HTTPException) as exc_info:
+            await update_group(
+                group_id=test_group.id, request=request,
+                db=db_session, current_user=admin_user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "role" in exc_info.value.detail.lower()
+
 
 class TestDeleteGroup:
     """Tests for DELETE /api/admin/groups/{id}"""
@@ -248,6 +271,33 @@ class TestDeleteRole:
         with pytest.raises(HTTPException) as exc_info:
             await delete_role(role_id=system_role.id, db=db_session, current_user=admin_user)
         assert exc_info.value.status_code == 400
+
+
+class TestRolePermissionValidation:
+    """Unknown permission ids are 400, not an FK-violation 500."""
+
+    @pytest.mark.asyncio
+    async def test_create_role_unknown_permission_fails(self, db_session, admin_user):
+        from app.routers.admin_router import create_role, RoleCreateRequest
+        from fastapi import HTTPException
+        request = RoleCreateRequest(name="Bad Perms", permission_ids=[999])
+        with pytest.raises(HTTPException) as exc_info:
+            await create_role(request=request, db=db_session, current_user=admin_user)
+        assert exc_info.value.status_code == 400
+        assert "permission" in exc_info.value.detail.lower()
+
+    @pytest.mark.asyncio
+    async def test_update_role_unknown_permission_fails(self, db_session, admin_user, test_role):
+        from app.routers.admin_router import update_role, RoleUpdateRequest
+        from fastapi import HTTPException
+        request = RoleUpdateRequest(permission_ids=[999])
+        with pytest.raises(HTTPException) as exc_info:
+            await update_role(
+                role_id=test_role.id, request=request,
+                db=db_session, current_user=admin_user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "permission" in exc_info.value.detail.lower()
 
 
 class TestListPermissions:

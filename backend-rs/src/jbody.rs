@@ -979,6 +979,97 @@ pub fn opt_int_list(errors: &mut Errors, obj: &Map<String, Value>, name: &str) -
     ok.then_some(out)
 }
 
+/// Required bool (`is_active: bool`): absent is `missing` (input is the whole
+/// body); null/array/object is `bool_type`; other scalars use lax parsing
+/// with `bool_parsing` on failure (probed: 1/"yes" ok, 2/"x" fail).
+pub fn req_bool(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    whole: &Map<String, Value>,
+    name: &str,
+) -> Option<bool> {
+    match obj.get(name) {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", name],
+                "msg": "Field required", "input": whole}));
+            None
+        }
+        Some(v) => {
+            let loc = json!(["body", name]);
+            match parse_lax_bool(v) {
+                Ok(b) => Some(b),
+                Err("bool_type") => {
+                    errors.push(json!({"type": "bool_type", "loc": loc,
+                        "msg": "Input should be a valid boolean", "input": v}));
+                    None
+                }
+                Err(_) => {
+                    errors.push(json!({"type": "bool_parsing", "loc": loc,
+                        "msg": "Input should be a valid boolean, unable to interpret input", "input": v}));
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn int_list_items(errors: &mut Errors, name: &str, items: &[Value]) -> Option<Vec<i64>> {
+    let mut out = Vec::with_capacity(items.len());
+    let mut ok = true;
+    for (i, item) in items.iter().enumerate() {
+        match parse_lax_int(item) {
+            Ok(n) => out.push(n),
+            Err(kind) => {
+                errors.push(int_err(json!(["body", name, i]), item, kind));
+                ok = false;
+            }
+        }
+    }
+    ok.then_some(out)
+}
+
+/// Required `list[int]` (pydantic lax int items, index in loc): absent is
+/// `missing`; null/non-list is `list_type`.
+pub fn req_int_list(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    whole: &Map<String, Value>,
+    name: &str,
+) -> Option<Vec<i64>> {
+    match obj.get(name) {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", name],
+                "msg": "Field required", "input": whole}));
+            None
+        }
+        Some(Value::Array(items)) => int_list_items(errors, name, items),
+        Some(v) => {
+            errors.push(json!({"type": "list_type", "loc": ["body", name],
+                "msg": "Input should be a valid list", "input": v}));
+            None
+        }
+    }
+}
+
+/// `Optional[list[int]]` (absent-or-null -> None; otherwise lax int items).
+/// Unlike `opt_int_list` (absent -> `[]`), this preserves the None-vs-`[]`
+/// distinction PUT role/group assignment needs (`[]` clears, None skips).
+pub fn opt_int_list_present(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+) -> Option<Option<Vec<i64>>> {
+    match obj.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Array(items)) => int_list_items(errors, name, items).map(Some),
+        Some(v) => {
+            errors.push(json!({"type": "list_type", "loc": ["body", name],
+                "msg": "Input should be a valid list", "input": v}));
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1026,5 +1117,59 @@ mod tests {
     #[test]
     fn py_repr_uses_single_quotes() {
         assert_eq!(py_str_list_repr(&["a", "b"]), "['a', 'b']");
+    }
+
+    #[test]
+    fn admin_body_validators() {
+        // Pinned against the admin_router.py probe (pydantic 2.13): required
+        // bool, required int list, and optional int list (None-vs-[]).
+        let whole: Map<String, Value> = serde_json::from_value(json!({"is_active": true})).unwrap();
+        let mut e = Errors::default();
+        assert_eq!(req_bool(&mut e, &whole, &whole, "is_active"), Some(true));
+        assert!(e.items.is_empty());
+        let mut e = Errors::default();
+        assert_eq!(
+            req_bool(&mut e, &Map::new(), &Map::new(), "is_active"),
+            None
+        );
+        assert_eq!(e.items[0]["type"], json!("missing"));
+        let mut e = Errors::default();
+        let null: Map<String, Value> = serde_json::from_value(json!({"is_active": null})).unwrap();
+        assert_eq!(req_bool(&mut e, &null, &null, "is_active"), None);
+        assert_eq!(e.items[0]["type"], json!("bool_type"));
+
+        let g: Map<String, Value> =
+            serde_json::from_value(json!({"group_ids": [1, "3", true]})).unwrap();
+        let mut e = Errors::default();
+        assert_eq!(
+            req_int_list(&mut e, &g, &g, "group_ids"),
+            Some(vec![1, 3, 1])
+        );
+        assert!(e.items.is_empty());
+        let mut e = Errors::default();
+        assert_eq!(
+            req_int_list(&mut e, &Map::new(), &Map::new(), "group_ids"),
+            None
+        );
+        assert_eq!(e.items[0]["type"], json!("missing"));
+        let bad: Map<String, Value> =
+            serde_json::from_value(json!({"group_ids": [1, "x"]})).unwrap();
+        let mut e = Errors::default();
+        assert_eq!(req_int_list(&mut e, &bad, &bad, "group_ids"), None);
+        assert_eq!(e.items[0]["loc"], json!(["body", "group_ids", 1]));
+
+        let mut e = Errors::default();
+        assert_eq!(
+            opt_int_list_present(&mut e, &Map::new(), "role_ids"),
+            Some(None)
+        );
+        let mut e = Errors::default();
+        assert_eq!(opt_int_list_present(&mut e, &null, "is_active"), Some(None));
+        let empty: Map<String, Value> = serde_json::from_value(json!({"role_ids": []})).unwrap();
+        let mut e = Errors::default();
+        assert_eq!(
+            opt_int_list_present(&mut e, &empty, "role_ids"),
+            Some(Some(vec![]))
+        );
     }
 }
