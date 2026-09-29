@@ -24,6 +24,25 @@ def test_every_ported_route_has_a_parity_scenario(generated):
     assert not untested, f"Rust serves routes with no parity scenario: {untested}"
 
 
+# Routes that need a live signed exchange client stay python-side: the
+# parity sandbox has no network, so a green parity run can NEVER prove live
+# behavior for them (2026-09-29: GET /api/positions/page-summary passed
+# parity on paper/unavailable paths but 500d on every live account,
+# emptying the Positions page Balances box in production). The set lives in
+# ledger.PYTHON_ONLY (single source); re-porting one of these requires a
+# working Rust exchange client AND removing it there.
+def test_client_dependent_routes_stay_python_side(generated):
+    known = {f"{r['method']} {r['path']}" for r in generated["routes"]}
+    stale = sorted(set(ledger.PYTHON_ONLY) - known)
+    assert not stale, f"PYTHON_ONLY names routes Python no longer has: {stale}"
+    served = [
+        f"{r['method']} {r['path']}"
+        for r in generated["routes"]
+        if r["rust"] and f"{r['method']} {r['path']}" in ledger.PYTHON_ONLY
+    ]
+    assert not served, f"Rust serves routes needing a live exchange client: {served}"
+
+
 def test_committed_ledger_is_current(generated, request):
     if request.config.getoption("--write-ledger"):
         ledger.write(generated)
