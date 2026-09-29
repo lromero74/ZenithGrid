@@ -1,5 +1,38 @@
 # Changelog
 
+## [v3.57.12] - 2026-09-29
+
+### Fixed
+
+- The role and group lists in the admin panel now always come back in a
+  stable order instead of an order that could shuffle after edits.
+
+## [v3.57.11] - 2026-09-29
+
+### Fixed
+
+- Dollar amounts (USD, USDC, USDT) now show 2 decimals everywhere instead
+  of a flood of trailing digits, and prices show just the digits that
+  matter: 2 past the dot above $10, out to the tick below, more detail
+  for sub-cent prices.
+
+## [v3.57.10] - 2026-09-29
+
+### Fixed
+
+- Restarting no longer wipes warmed market history. The trading process
+  now saves recent market data as it goes and picks up where it left off
+  after a restart, so full coverage returns much faster.
+
+## [v3.57.9] - 2026-09-29
+
+### Fixed
+
+- Positions now exit on time during busy market periods. Recording each
+  market update rewrote far more saved data than needed, which could slow
+  evaluations down enough to miss a planned sale. Only changed data is
+  written now.
+
 ## [v3.57.8] - 2026-09-28
 
 ### Fixed

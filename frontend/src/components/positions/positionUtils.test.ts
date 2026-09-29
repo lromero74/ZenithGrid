@@ -114,6 +114,11 @@ describe('getQuoteCurrency', () => {
     expect(result.decimals).toBe(2)
   })
 
+  test('returns 2 decimals for USDT and USDC pairs', () => {
+    expect(getQuoteCurrency('BTC-USDT').decimals).toBe(2)
+    expect(getQuoteCurrency('BTC-USDC').decimals).toBe(2)
+  })
+
   test('defaults to BTC when no separator', () => {
     const result = getQuoteCurrency('')
     expect(result.symbol).toBe('BTC')
@@ -126,6 +131,11 @@ describe('getBaseCurrency', () => {
     expect(result.symbol).toBe('ETH')
     expect(result.decimals).toBe(6)
   })
+
+  test('caps stablecoin holdings at 2 decimals', () => {
+    expect(getBaseCurrency('USDC-USD').decimals).toBe(2)
+    expect(getBaseCurrency('USDT-USD').decimals).toBe(2)
+  })
 })
 
 describe('formatPrice', () => {
@@ -135,6 +145,30 @@ describe('formatPrice', () => {
 
   test('formats BTC price', () => {
     expect(formatPrice(0.05, 'ETH-BTC')).toBe('0.05000000 BTC')
+  })
+
+  test('caps stablecoin prices above 10 at 2 decimals', () => {
+    expect(formatPrice(1234.5678, 'ETH-USDC')).toBe('1234.57 USDC')
+    expect(formatPrice(12.3456, 'ETH-USDC')).toBe('12.35 USDC')
+    expect(formatPrice(50000.567, 'BTC-USDT')).toBe('50000.57 USDT')
+  })
+
+  test('shows stablecoin prices from 1 to 10 out to the tick, trimmed past 4 decimals', () => {
+    expect(formatPrice(1.2345, 'ETH-USDC')).toBe('1.2345 USDC')
+    expect(formatPrice(1.23456, 'ETH-USDC')).toBe('1.2346 USDC')
+    expect(formatPrice(3.74665433, 'ICP-USDC')).toBe('3.7467 USDC')
+    expect(formatPrice(10, 'ETH-USDC')).toBe('10 USDC')
+  })
+
+  test('shows sub-dollar stablecoin prices with 4 significant digits', () => {
+    expect(formatPrice(0.12345, 'ETH-USDC')).toBe('0.1235 USDC')
+    expect(formatPrice(0.0123456, 'ETH-USDC')).toBe('0.01235 USDC')
+    expect(formatPrice(0.00123456, 'ETH-USDC')).toBe('0.001235 USDC')
+    expect(formatPrice(0.0000123456, 'ETH-USDC')).toBe('0.00001235 USDC')
+  })
+
+  test('formats zero stablecoin price with 2 decimals', () => {
+    expect(formatPrice(0, 'ETH-USDC')).toBe('0.00 USDC')
   })
 })
 
@@ -159,6 +193,10 @@ describe('formatPriceForQuote', () => {
     expect(formatPriceForQuote(50000, 'USDT')).toBe('50000.00')
   })
 
+  test('shows sub-dollar stablecoin price with 4 significant digits, no symbol', () => {
+    expect(formatPriceForQuote(0.0123456, 'USDC')).toBe('0.01235')
+  })
+
   test('formats BTC price at 8 decimals, no symbol', () => {
     expect(formatPriceForQuote(0.05, 'BTC')).toBe('0.05000000')
   })
@@ -167,6 +205,11 @@ describe('formatPriceForQuote', () => {
 describe('formatBaseAmount', () => {
   test('formats with base currency symbol', () => {
     expect(formatBaseAmount(1.5, 'ETH-BTC')).toBe('1.500000 ETH')
+  })
+
+  test('caps stablecoin holdings at 2 decimals', () => {
+    expect(formatBaseAmount(1234.5678, 'USDC-USD')).toBe('1234.57 USDC')
+    expect(formatBaseAmount(99.999, 'USDT-USD')).toBe('100.00 USDT')
   })
 })
 
@@ -177,6 +220,12 @@ describe('formatQuoteAmount', () => {
 
   test('formats USD amounts', () => {
     expect(formatQuoteAmount(100.5, 'BTC-USD')).toBe('100.50 USD')
+  })
+
+  test('caps stablecoin quote amounts at 2 decimals', () => {
+    expect(formatQuoteAmount(100.5678, 'BTC-USDC')).toBe('100.57 USDC')
+    expect(formatQuoteAmount(100.5678, 'BTC-USDT')).toBe('100.57 USDT')
+    expect(formatQuoteAmount(3.74665433, 'ICP-USDC')).toBe('3.75 USDC')
   })
 })
 
