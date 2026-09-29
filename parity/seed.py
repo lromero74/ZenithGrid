@@ -21,6 +21,7 @@ USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 # STAT_BOT is aged (created 2026-06-01) with stored running seconds and mixed
 # closed positions; STAT_BOT_EMPTY has no positions (neg-zero guard).
 STAT_BOT, STAT_BOT_EMPTY = 13, 14
+RUNNER_BOT = 15
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
 REVOKED_JTI = "parity-revoked-jti"
@@ -170,7 +171,26 @@ async def _populate(url: str) -> None:
             f"({ADMIN_BOT}, {ADMIN_ID}, 'Admin Grid', {ADMIN_ACCOUNT}, 'cex', 'grid', '{{}}', "
             f"'BTC-USD', '[\"BTC-USD\"]', false, '{T0}', '{T0}'), "
             f"({USER_BOT_NO_ACCOUNT}, {USER_ID}, 'Orphan', NULL, 'cex', 'indicator_based', '{{}}', "
-            f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}')",
+            f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}'), "
+            # Social-batch webhook scenarios: bulk's Runner is flagged active
+            # (inert data — no trader runs in parity) so /start-already-running
+            # and /stop-running have a target; account NULL so deactivation
+            # skips exchange resolution exactly like Python with no client.
+            f"({RUNNER_BOT}, {BULK_REVOKED_ID}, 'Runner', NULL, 'cex', 'indicator_based', '{{}}', "
+            f"'ETH-USD', '[\"ETH-USD\"]', true, '{T0}', '{T0}')",
+            # Telegram settings for social-batch webhook/settings scenarios.
+            # Fixed secrets/chats so webhook lookups are deterministic.
+            "INSERT INTO system.telegram_settings (id, user_id, bot_token, chat_id, "
+            f"notify_order_filled, notify_position_opened, notify_position_closed, "
+            f"notify_bot_started, notify_bot_stopped, commands_enabled, webhook_secret, "
+            f"created_at, updated_at) VALUES "
+            f"(1, {ADMIN_ID}, 'admintoken', '111', true, true, true, true, true, true, "
+            f"'parity-secret-admin', '{T0}', '{T0}'), "
+            f"(2, {USER_ID}, 'usertoken', '222', true, true, true, true, true, true, "
+            f"'parity-secret-user', '{T0}', '{T0}'), "
+            f"(3, {BULK_REVOKED_ID}, 'bulktoken', '555', true, true, true, true, true, true, "
+            f"'parity-secret-bulk', '{T0}', '{T0}')",
+            "SELECT setval('system.telegram_settings_id_seq', 100)",
             # Backfill ADMIN_BOT's non-nullable BotResponse columns so the admin
             # list returns 200 (both backends validate the same row).
             f"UPDATE trading.bots SET market_type = 'spot', split_budget_across_pairs = false, "
