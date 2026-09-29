@@ -21,6 +21,7 @@ USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 # STAT_BOT is aged (created 2026-06-01) with stored running seconds and mixed
 # closed positions; STAT_BOT_EMPTY has no positions (neg-zero guard).
 STAT_BOT, STAT_BOT_EMPTY = 13, 14
+RUNNER_BOT = 15
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
 REVOKED_JTI = "parity-revoked-jti"
@@ -85,9 +86,11 @@ async def _populate(url: str) -> None:
             "(4, 'games:play', NULL), (5, 'social:chat', NULL), (6, 'games:multiplayer', NULL), "
             "(7, 'admin:users', NULL)",
             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
-            f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}')",
+            f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}'), "
+            f"(10, 'ephemeral', NULL, false, false, '{T0}')",
             f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
-            f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}')",
+            f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}'), "
+            f"(10, 'Ephemeral', NULL, false, '{T0}')",
             # Trader role (user 2) also gets games:multiplayer + admin:users so
             # game-history/donations-admin happy paths and the viewer role
             # (user 4: bots:read + games:play only) exercise the 403 branch.
@@ -101,6 +104,16 @@ async def _populate(url: str) -> None:
             f"({USER_ID}, '{SESSION_OK}', '{T0}', '{FAR_FUTURE}', true), "
             f"({USER_ID}, '{SESSION_EXPIRED}', '{T0}', '{PAST}', true), "
             f"({USER_ID}, '{SESSION_ENDED}', '{T0}', '{FAR_FUTURE}', false)",
+            # Admin parity: user 4 holds two active sessions with distinct
+            # timestamps (ordering proof) and NULL IPs (no geo lookup — the
+            # parity sandbox blocks Python's network but not the Rust side's,
+            # so any real IP would diverge).
+            "INSERT INTO auth.active_sessions (id, user_id, session_id, ip_address, user_agent, "
+            "created_at, expires_at, is_active) VALUES "
+            f"(10, {OTHER_ID}, '00000000-0000-4000-8000-000000000010', NULL, 'ParityAgent/1.0', "
+            f"'2026-09-02 10:00:00', '{FAR_FUTURE}', true), "
+            f"(11, {OTHER_ID}, '00000000-0000-4000-8000-000000000011', NULL, NULL, "
+            f"'2026-09-03 10:00:00', '{FAR_FUTURE}', true)",
             # Chat: user 2 is in channels 1 (read up to T0) and 2 (never read);
             # channel 3 excludes user 2. Deleted and pre-T0 messages don't count.
             f"INSERT INTO social.chat_channels (id, type, name, created_by, created_at, updated_at) VALUES "
@@ -170,7 +183,26 @@ async def _populate(url: str) -> None:
             f"({ADMIN_BOT}, {ADMIN_ID}, 'Admin Grid', {ADMIN_ACCOUNT}, 'cex', 'grid', '{{}}', "
             f"'BTC-USD', '[\"BTC-USD\"]', false, '{T0}', '{T0}'), "
             f"({USER_BOT_NO_ACCOUNT}, {USER_ID}, 'Orphan', NULL, 'cex', 'indicator_based', '{{}}', "
-            f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}')",
+            f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}'), "
+            # Social-batch webhook scenarios: bulk's Runner is flagged active
+            # (inert data — no trader runs in parity) so /start-already-running
+            # and /stop-running have a target; account NULL so deactivation
+            # skips exchange resolution exactly like Python with no client.
+            f"({RUNNER_BOT}, {BULK_REVOKED_ID}, 'Runner', NULL, 'cex', 'indicator_based', '{{}}', "
+            f"'ETH-USD', '[\"ETH-USD\"]', true, '{T0}', '{T0}')",
+            # Telegram settings for social-batch webhook/settings scenarios.
+            # Fixed secrets/chats so webhook lookups are deterministic.
+            "INSERT INTO system.telegram_settings (id, user_id, bot_token, chat_id, "
+            f"notify_order_filled, notify_position_opened, notify_position_closed, "
+            f"notify_bot_started, notify_bot_stopped, commands_enabled, webhook_secret, "
+            f"created_at, updated_at) VALUES "
+            f"(1, {ADMIN_ID}, 'admintoken', '111', true, true, true, true, true, true, "
+            f"'parity-secret-admin', '{T0}', '{T0}'), "
+            f"(2, {USER_ID}, 'usertoken', '222', true, true, true, true, true, true, "
+            f"'parity-secret-user', '{T0}', '{T0}'), "
+            f"(3, {BULK_REVOKED_ID}, 'bulktoken', '555', true, true, true, true, true, true, "
+            f"'parity-secret-bulk', '{T0}', '{T0}')",
+            "SELECT setval('system.telegram_settings_id_seq', 100)",
             # Backfill ADMIN_BOT's non-nullable BotResponse columns so the admin
             # list returns 200 (both backends validate the same row).
             f"UPDATE trading.bots SET market_type = 'spot', split_budget_across_pairs = false, "

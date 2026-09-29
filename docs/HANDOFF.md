@@ -45,16 +45,60 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-29 ~09:00 UTC)
+## State (2026-09-29 ~13:00 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
   deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.8**,
-  trading live, warmup rebuilding (~44%, day-long on this link).
-  Rust shadow: **rust-0.9.7** (**227/394** routes on Rust behind nginx,
-  smoke **94/94**; shadow stream `zenithgrid-stream-rs` healthy, writing
-  `zenith:market-stream-rs:*` only). Python trader/web untouched.
+  trading live (28 trades/10min), warmup rebuilding (day-long on this link).
+  Rust shadow: **rust-0.9.9** (**226/394** routes on Rust behind nginx,
+  smoke **93/93**, bench 0 Rust errors, median ~20x vs Python; shadow
+  stream healthy, writing `zenith:market-stream-rs:*` only).
+  Python trader/web untouched.
+  **Balances fix verified live**: `GET /api/positions/page-summary`
+  pinned to Python via exact nginx map entry — authenticated live check
+  on the real Coinbase account returns 200 with all three panels
+  (completed_stats, realized_pnl, balances incl. USDC row).
+- **Layer-2 root cause (2026-09-29 ~14:00 UTC, Louis-confirmed prod-wide)**:
+  checkpoint history Lua rewrites the FULL window per close per series on
+  BOTH writers → 17.3B RPUSH/2.4d (~83k/s), valkey saturated, loop starved,
+  846 pair-task 120s timeouts/24h → missed sells. **Relief applied**:
+  `zenithgrid-stream-rs` STOPPED (Louis-approved, diagnostic-only,
+  reversible; stream-parity paused) — valkey 117k→~0 ops/s, timeouts 0/10min.
+  Python writer still spirals (174 delayed/10min) — durable incremental-Lua
+  fix in flight (luafix-v3 + luafix-main worktrees, Sonnet agent).
+- **v3.57.9 SHIPPED 2026-09-29 ~14:20 UTC**: incremental checkpoint Lua
+  (O(changed) writes; 3 amp tests red→green, 82 checkpoint tests, selector
+  exit 0/1112, golden 13 green) + plain-language CHANGELOG entry. Both
+  roles healthy, no orphans, trading live, valkey ~0 ops/s. Rust mirror on
+  main (a9486534); rust-0.9.10 shipping → restart shadow after. Warmup
+  rebuilding from the trader restart (day-long).
+- **v3.57.10 SHIPPED 2026-09-29 ~14:47 UTC** (candle-store landing):
+  selector exit 0/7325, S3 backup BACKUP-OK first. Both roles healthy, no
+  orphans, trading live, `trading.stream_candle_history` created via
+  create_all and filling (228 rows in ~2min). Resume-equivalence proof
+  pending: next restart should come back near-full. Warmup rebuilding
+  (valkey elevated post-restart — watch trend).
+- **rust-0.9.10 DONE 2026-09-29 ~15:15 UTC** (Lua mirror): ship activated
+  (smoke 93/93; bench re-run clean after first attempt raced the v3.57.10
+  deploy), perf committed (4d9de2a2), **shadow stream RESTARTED** —
+  both writers on incremental Lua, valkey 117k→2-4k ops/s (~30x down),
+  pair timeouts 0. Stream parity resumes. HANDOFF edits uncommitted in
+  root worktree (review + commit with next release).
+- **v3.57.11 SHIPPED 2026-09-29 (frontend only, no restarts, warmup
+  survives)**: stable display precision — dollar amounts capped at 2
+  decimals, stable prices >10 → 2dp, 1–10 → tick-trimmed (max 4dp),
+  sub-dollar → 4 significant digits (never 0.00 for a nonzero price).
+  Shared positionUtils helpers + PositionCard/ClosedPositions call sites;
+  70 frontend tests + tsc + selector green.
+- **Admin + social batches MERGED 2026-09-29 (feature/rust-stream, ledger
+  264/394)**: admin 20/21 Rust (GET /api/admin/users PYTHON_ONLY,
+  in-process presence) + new 400s for unknown role/permission ids (Python
+  aligned + tested); social 19 Rust (friends 7, telegram 5, users 4,
+  settings key routes; GET /api/settings, POST /api/settings,
+  POST /api/test-connection, GET /api/friends/online held python-side).
+  Full parity 1619 passed zero warnings; fmt/clippy/flake8/registry clean.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
-  rust-0.9.7 + perf reports), `feature/rust-stream` (active Rust work,
+  rust-0.9.9 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
   Nothing else should exist on origin.
 - **Standing policies** (Louis): trader restarts only for trader code

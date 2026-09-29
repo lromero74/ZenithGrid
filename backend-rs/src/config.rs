@@ -33,6 +33,18 @@ pub struct Settings {
     pub stream_shadow_evaluation_enabled: bool,
     pub stream_execution_enabled: bool,
     pub stream_canary_routes: String,
+    /// Trading settings surfaced by GET /api/settings (backend/app/config.py).
+    /// Only read here; the Python-side POST /api/settings owns mutation.
+    pub coinbase_api_key: String,
+    pub coinbase_api_secret: String,
+    pub initial_btc_percentage: f64,
+    pub dca_percentage: f64,
+    pub max_btc_usage_percentage: f64,
+    pub min_profit_percentage: f64,
+    pub macd_fast_period: i64,
+    pub macd_slow_period: i64,
+    pub macd_signal_period: i64,
+    pub candle_interval: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -118,6 +130,30 @@ impl Settings {
                 .and_then(|v| parse_bool(&v))
                 .unwrap_or(false),
             stream_canary_routes: var("stream_canary_routes").unwrap_or_default(),
+            coinbase_api_key: var("coinbase_api_key").unwrap_or_default(),
+            coinbase_api_secret: var("coinbase_api_secret").unwrap_or_default(),
+            initial_btc_percentage: var("initial_btc_percentage")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5.0),
+            dca_percentage: var("dca_percentage")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3.0),
+            max_btc_usage_percentage: var("max_btc_usage_percentage")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(25.0),
+            min_profit_percentage: var("min_profit_percentage")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.0),
+            macd_fast_period: var("macd_fast_period")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(12),
+            macd_slow_period: var("macd_slow_period")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(26),
+            macd_signal_period: var("macd_signal_period")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(9),
+            candle_interval: var("candle_interval").unwrap_or_else(|| "FIVE_MINUTE".into()),
         }
     }
 }
