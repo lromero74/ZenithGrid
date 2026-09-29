@@ -467,7 +467,7 @@ export const PositionCard = memo(function PositionCard({
             {(position.funding_fees_total ?? 0) > 0 && (
               <div>
                 <span className="text-slate-500">Funding</span>
-                <div className="text-yellow-400">-{position.funding_fees_total?.toFixed(4)} USDC</div>
+                <div className="text-yellow-400">-{position.funding_fees_total?.toFixed(2)} USDC</div>
               </div>
             )}
           </div>

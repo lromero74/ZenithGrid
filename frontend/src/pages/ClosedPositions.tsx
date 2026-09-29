@@ -9,6 +9,7 @@ import { formatDateTime } from '../utils/dateFormat'
 import { useAccount, getChainName } from '../contexts/AccountContext'
 import { useAuth } from '../contexts/AuthContext'
 import { FilterPanel } from './positions/components/FilterPanel'
+import { formatPrice, formatQuoteAmount } from '../components/positions/positionUtils'
 import { useMarketPrice } from '../hooks/useMarketPrice'
 
 function ClosedPositions() {
@@ -336,19 +337,6 @@ function ClosedPositions() {
     }
   }, [activeTab, currentClosedCount, currentFailedCount, lastSeenClosedCount, lastSeenFailedCount, getAccessToken, user, updateUser])
 
-  const getQuoteCurrency = (productId: string) => {
-    const quote = productId?.split('-')[1] || 'BTC'
-    return {
-      symbol: quote,
-      decimals: quote === 'USD' ? 2 : 8
-    }
-  }
-
-  const formatQuoteAmount = (amount: number, productId: string) => {
-    const { symbol, decimals } = getQuoteCurrency(productId)
-    return `${amount.toFixed(decimals)} ${symbol}`
-  }
-
   const calculateDuration = (openedAt: string, closedAt: string) => {
     const start = new Date(openedAt)
     const end = new Date(closedAt)
@@ -658,7 +646,7 @@ function ClosedPositions() {
                               </div>
                               <div>
                                 <p className="text-slate-500 text-xs mb-1">Price</p>
-                                <p className="text-white">{trade.price?.toFixed(8) || '-'}</p>
+                                <p className="text-white">{trade.price != null ? formatPrice(trade.price, position.product_id || 'ETH-BTC') : '-'}</p>
                               </div>
                             </div>
                           ))}
@@ -698,7 +686,7 @@ function ClosedPositions() {
                                   )}
                                   {log.current_price !== null && (
                                     <span className="text-slate-500 text-xs">
-                                      @ {log.current_price.toFixed(8)}
+                                      @ {formatPrice(log.current_price, position.product_id || 'ETH-BTC')}
                                     </span>
                                   )}
                                 </div>
@@ -815,13 +803,13 @@ function ClosedPositions() {
                         <div>
                           <p className="text-slate-400 text-xs mb-1">Amount</p>
                           <p className="font-semibold text-white">
-                            {order.quote_amount.toFixed(order.product_id.endsWith('USD') ? 2 : 8)} {order.product_id.split('-')[1]}
+                            {formatQuoteAmount(order.quote_amount, order.product_id)}
                           </p>
                         </div>
                         <div>
                           <p className="text-slate-400 text-xs mb-1">Price</p>
                           <p className="font-semibold text-white">
-                            {order.price ? order.price.toFixed(8) : '-'}
+                            {order.price ? formatPrice(order.price, order.product_id) : '-'}
                           </p>
                         </div>
                         <div>

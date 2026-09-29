@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.11] - 2026-09-29
+
+### Fixed
+
+- Dollar amounts (USD, USDC, USDT) now show 2 decimals everywhere instead
+  of a flood of trailing digits, and prices show just the digits that
+  matter: 2 past the dot above $10, out to the tick below, more detail
+  for sub-cent prices.
+
 ## [v3.57.10] - 2026-09-29
 
 ### Fixed
