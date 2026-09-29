@@ -96,7 +96,7 @@ export const getQuoteCurrency = (productId: string) => {
   const quote = productId?.split('-')[1] || 'BTC'
   return {
     symbol: quote,
-    decimals: quote === 'USD' ? 2 : 8
+    decimals: getQuotePrecision(quote)
   }
 }
 
@@ -104,14 +104,44 @@ export const getBaseCurrency = (productId: string) => {
   const base = productId?.split('-')[0] || 'ETH'
   return {
     symbol: base,
-    decimals: 6  // Most altcoins use 6 decimals for display
+    // Stablecoin holdings are dollar values: 2 decimals. Other coins keep 6.
+    decimals: STABLE_QUOTE_CURRENCIES.includes(base) ? 2 : 6
   }
+}
+
+// Stable-denominated prices keep the screen quiet: over 10 → 2 decimals;
+// 1–10 → out to the tick (capped at 4 decimals, trailing zeros stripped);
+// under 1 → 4 significant digits so a nonzero price never renders as
+// 0.00; exactly 0 → '0.00'.
+const formatStablePriceValue = (price: number): string => {
+  if (price === 0) return '0.00'
+  const sign = price < 0 ? '-' : ''
+  const abs = Math.abs(price)
+  if (abs > 10) return `${sign}${abs.toFixed(2)}`
+  if (abs >= 1) return `${sign}${trimTrailingZeros(abs.toFixed(4))}`
+  return `${sign}${fourSignificantDigits(abs)}`
+}
+
+// '3.7000' → '3.7'; '10.0000' → '10'. At least one digit always remains.
+const trimTrailingZeros = (fixed: string): string =>
+  fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed
+
+// Four significant digits in plain notation (never exponential).
+const fourSignificantDigits = (value: number): string => {
+  const precise = value.toPrecision(4)
+  if (!/[eE]/.test(precise)) return precise
+  const parts = precise.split(/[eE]/)
+  const exp = parseInt(parts[1], 10)
+  const digits = parts[0].replace('.', '')
+  if (exp < 0) return `0.${'0'.repeat(-exp - 1)}${digits}`
+  return `${digits}${'0'.repeat(exp - digits.length + 1)}`
 }
 
 export const formatPrice = (price: number, productId: string = 'ETH-BTC') => {
   const { symbol, decimals } = getQuoteCurrency(productId)
-  if (symbol === 'USD') {
-    return `$${price.toFixed(decimals)}`
+  if (STABLE_QUOTE_CURRENCIES.includes(symbol)) {
+    const rendered = formatStablePriceValue(price)
+    return symbol === 'USD' ? `$${rendered}` : `${rendered} ${symbol}`
   }
   return `${price.toFixed(decimals)} ${symbol}`
 }
@@ -126,16 +156,21 @@ export const formatQuoteAmount = (amount: number, productId: string) => {
   return `${amount.toFixed(decimals)} ${symbol}`
 }
 
-// Quote currencies pegged 1:1 to USD display with 2 decimals; crypto quotes (BTC, etc.) use 8.
+// Quote currencies pegged 1:1 to USD. Amounts in these display with
+// 2 decimals; prices follow formatStablePriceValue. Crypto quotes use 8.
 export const STABLE_QUOTE_CURRENCIES = ['USD', 'USDT', 'USDC']
 
-// Single source of truth for price display precision, keyed on the quote-currency symbol.
+// Single source of truth for amount display precision (and price-input
+// step sizes), keyed on the quote-currency symbol.
 export const getQuotePrecision = (quoteCurrency: string): number =>
   STABLE_QUOTE_CURRENCIES.includes(quoteCurrency) ? 2 : 8
 
-// Format a bare price (no currency symbol) at its quote currency's display precision.
+// Format a bare price (no currency symbol): stable quotes follow the
+// stable price rule, crypto quotes keep 8 decimals.
 export const formatPriceForQuote = (price: number, quoteCurrency: string): string =>
-  price.toFixed(getQuotePrecision(quoteCurrency))
+  STABLE_QUOTE_CURRENCIES.includes(quoteCurrency)
+    ? formatStablePriceValue(price)
+    : price.toFixed(getQuotePrecision(quoteCurrency))
 
 // ─── Safety Order Level Calculation ──────────────────────────────────────────
 // Mirrors backend: indicator_based.py _get_dca_reference_price() +
