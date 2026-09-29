@@ -31,6 +31,13 @@ _CHECKPOINT_BATCH_SIZE = 250
 
 # Keep the existing list encoding while deduplicating before capacity trimming.
 # Every registered series updates its latest checkpoint and history atomically.
+# Steady-state writes are incremental: when the stored list is already a clean
+# sorted window, the merged result is a surviving stored prefix plus a new tail,
+# so only the dropped head is LTRIMmed, corrected positions are LSET, and new
+# closes are RPUSHed -- O(changed) writes instead of a full DEL + RPUSH x
+# window on every close. Anything else (malformed entries, duplicate or
+# unordered starts, backfilled/inserted starts that shift positions) falls back
+# to the exact full rewrite, so merge semantics never change.
 _SAVE_HISTORY_LUA = """
 local capacity = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
@@ -42,12 +49,20 @@ if prior_raw then
     if ok and type(decoded) == 'table' and type(decoded.s) == 'number' then prior = decoded end
 end
 local stale = prior and prior.s > incoming_latest.s
+local stored = redis.call('LRANGE', KEYS[2], 0, -1)
 local by_start = {}
-for _, raw in ipairs(redis.call('LRANGE', KEYS[2], 0, -1)) do
+local stored_starts = {}
+local positional = true
+for i, raw in ipairs(stored) do
     local ok, candle = pcall(cjson.decode, raw)
-    if ok and type(candle) == 'table' and type(candle.s) == 'number' then
-        by_start[candle.s] = raw
+    local start = ok and type(candle) == 'table' and candle.s or nil
+    if type(start) ~= 'number' or by_start[start] ~= nil then
+        positional = false
+    elseif positional and i > 1 and start <= stored_starts[i - 1] then
+        positional = false
     end
+    if type(start) == 'number' then by_start[start] = raw end
+    stored_starts[i] = type(start) == 'number' and start or false
 end
 for i = 3, #ARGV do
     local candle = cjson.decode(ARGV[i])
@@ -57,13 +72,34 @@ if stale then by_start[prior.s] = prior_raw else by_start[incoming_latest.s] = A
 local starts = {}
 for start, _ in pairs(by_start) do table.insert(starts, start) end
 table.sort(starts)
-redis.call('DEL', KEYS[2])
-for i = math.max(1, #starts - capacity + 1), #starts do
-    redis.call('RPUSH', KEYS[2], by_start[starts[i]])
+local total = #starts
+local first = math.max(1, total - capacity + 1)
+local incremental = positional
+local trim = 0
+if incremental then
+    while trim < #stored and stored_starts[trim + 1] < starts[first] do trim = trim + 1 end
+    local j = first
+    for i = trim + 1, #stored do
+        if j > total or stored_starts[i] ~= starts[j] then incremental = false break end
+        j = j + 1
+    end
+    if incremental and (j - first) ~= (#stored - trim) then incremental = false end
+end
+if incremental then
+    local surviving = #stored - trim
+    if trim > 0 then redis.call('LTRIM', KEYS[2], trim, -1) end
+    for k = 1, surviving do
+        local want = by_start[starts[first + k - 1]]
+        if stored[trim + k] ~= want then redis.call('LSET', KEYS[2], k - 1, want) end
+    end
+    for k = first + surviving, total do redis.call('RPUSH', KEYS[2], by_start[starts[k]]) end
+else
+    redis.call('DEL', KEYS[2])
+    for i = first, total do redis.call('RPUSH', KEYS[2], by_start[starts[i]]) end
 end
 redis.call('EXPIRE', KEYS[2], ttl)
 if not stale then redis.call('SET', KEYS[1], ARGV[3], 'EX', ttl) end
-return #starts
+return total
 """
 
 
