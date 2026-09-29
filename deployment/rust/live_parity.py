@@ -18,14 +18,26 @@ import hostauth  # noqa: E402
 
 # Per-route comparison rules that mirror the parity suite's documented
 # divergences (fields whose value/order is process-specific in Python).
+# Upstream-cache timestamps: each backend fetches upstream independently and
+# stamps its own cache, so cached_at/cache_expires_at always differ by ms.
+# last_refresh is Python-process-local (its own news updater) and unknowable
+# to the Rust process.
 IGNORE = {
     "/api/health": {"started_at"},
     "/api/health/version": {"started_at"},
     "/api/": {"startup_time"},
+    "/api/news/": {"cached_at", "cache_expires_at"},
+    "/api/news/videos": {"cached_at", "cache_expires_at"},
+    "/api/news/cache-stats": {"last_refresh"},
 }
 UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # Verified GETs that are not safe or not meaningful to replay live.
-SKIP: set = set()
+# Giphy trending/search mirror the upstream API per request: every media and
+# analytics URL embeds a per-request token, so two backends can never agree.
+SKIP = {
+    "/api/chat/giphy/trending",
+    "/api/chat/giphy/search",
+}
 
 # Where to find real values for path parameters: (list route, id field).
 # Values come from the Python API as the smoke user, so they are real rows

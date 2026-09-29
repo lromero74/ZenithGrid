@@ -273,10 +273,15 @@ fn goal_expense_stats(
     all: &[ExpenseRow],
     period: &str,
 ) -> Result<(i64, i64, Option<f64>), ApiError> {
+    // Id order: float addition is order-sensitive and Python sums in id
+    // order, so both sides must agree deterministically (a 1-ulp
+    // difference flips the rounded cent at .xx5 boundaries).
+    let mut ordered: Vec<&ExpenseRow> = all.iter().collect();
+    ordered.sort_by_key(|i| i.id);
     let mut total_monthly = 0.0;
     let mut count = 0i64;
     let mut savings = 0i64;
-    for i in all {
+    for i in ordered {
         if i.is_active == Some(false) {
             continue;
         }
@@ -5030,9 +5035,11 @@ async fn recalculate_in_tx(
     goal_id: i32,
     expense_period: Option<&str>,
 ) -> Result<f64, ApiError> {
+    // ORDER BY id: float addition is order-sensitive and Python sums in id
+    // order (see goal_expense_stats).
     let items: Vec<ExpenseRow> = sqlx::query_as(&format!(
         "SELECT {EXPENSE_COLUMNS} FROM reporting.expense_items \
-         WHERE goal_id = $1 AND is_active IS TRUE"
+         WHERE goal_id = $1 AND is_active IS TRUE ORDER BY id"
     ))
     .bind(goal_id)
     .fetch_all(&mut **tx)
