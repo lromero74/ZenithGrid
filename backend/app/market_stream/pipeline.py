@@ -16,6 +16,7 @@ from app.market_stream.candle_store import CandleStore
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.checkpoint import CandleCheckpointStore
 from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
+from app.market_stream.pipeline_history import StreamHistoryPersistenceMixin
 from app.market_stream.pipeline_narrowing import StreamNarrowingMixin
 from app.market_stream.pipeline_quarantine import StreamQuarantineMixin
 from app.market_stream.pipeline_readiness import StreamPipelineReadinessMixin
@@ -48,7 +49,8 @@ class SnapshotCapacityError(RuntimeError):
 
 
 class StreamCandlePipeline(
-    StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin, StreamNarrowingMixin
+    StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin,
+    StreamNarrowingMixin, StreamHistoryPersistenceMixin,
 ):
     def __init__(
         self,
@@ -122,6 +124,7 @@ class StreamCandlePipeline(
         self._last_published_rollup_start: dict[tuple[str, str], int] = {}
         self._provisional_closes: dict[tuple[str, str, int], ClosedCandle] = {}
         self._product_transports: dict[str, str] = {}
+        self._history_session_factory: Any = None
 
     async def set_close_source_active(
         self,
@@ -542,12 +545,14 @@ class StreamCandlePipeline(
         authoritative_empty_starts: dict[tuple[str, str], frozenset[int]] | None = None,
     ) -> dict[tuple[str, str], int]:
         checkpoint_candles = []
+        repaired_candles: list[ClosedCandle] = []
         repair_windows = repair_windows or {}
         authoritative_empty_starts = authoritative_empty_starts or {}
         async with self._mutation_lock:
             for key, candles in completed.items():
                 if key not in self._requirements:
                     continue
+                repaired_candles.extend(candles)
                 existing = self.store.get_history(*key)
                 repaired = {candle.start: candle for candle in candles}
                 merged = {candle.start: candle for candle in existing}
@@ -607,6 +612,7 @@ class StreamCandlePipeline(
             self._settle_repaired_restart_gaps(set(completed) | set(repair_windows))
             degraded_after_apply = self.get_repair_requirements(now=recorded_at)
         self._queue_checkpoints(checkpoint_candles)
+        await self.persist_closed_history(repaired_candles)
         return degraded_after_apply
 
     async def apply_canonical_backfill(
@@ -648,6 +654,7 @@ class StreamCandlePipeline(
             for product_id, timeframe in sorted({(candle.product_id, candle.timeframe) for candle in rollups})
         ))
         if rollups:
+            await self.persist_closed_history(rollups)
             await asyncio.sleep(0)
         return canonical + rollups
 
@@ -656,6 +663,10 @@ class StreamCandlePipeline(
             raise ValueError("checkpoint restore started_at must be timezone-aware")
         products = tuple(product_ids)
         await self.begin_observation(products, observed_at=started_at, restart=True)
+        # Durable Postgres window first: warmup progress derives from these
+        # holdings, and the checkpoint restore below stays authoritative at its
+        # own start. Live-edge and in-window holes stay for the repair path.
+        await self.restore_history_windows()
         checkpoint_keys = tuple(
             (product_id, timeframe)
             for product_id in products
@@ -880,6 +891,7 @@ class StreamCandlePipeline(
         published = closed + rollups
         self._queue_checkpoints(published)
         if published:
+            await self.persist_closed_history(published)
             await asyncio.sleep(0)
         return published
 

@@ -15,7 +15,7 @@ from app.models.auth import (
 from app.models.trading import (
     Account, Bot, BotProduct, BotTemplate, BotTemplateProduct,
     BotRebalancerGroup,
-    Position, Trade, Signal, PendingOrder, OrderHistory, BlacklistedCoin,
+    Position, Trade, Signal, PendingOrder, OrderHistory, BlacklistedCoin, StreamCandleHistory,
     AIOpinionLog, SpeculativeWeightsProposal, ProposalStatus, AutomationRule,
     AITeamRun,
 )
@@ -54,7 +54,7 @@ __all__ = [
     # Trading
     "Account", "Bot", "BotProduct", "BotTemplate", "BotTemplateProduct",
     "BotRebalancerGroup",
-    "Position", "Trade", "Signal", "PendingOrder", "OrderHistory", "BlacklistedCoin",
+    "Position", "Trade", "Signal", "PendingOrder", "OrderHistory", "BlacklistedCoin", "StreamCandleHistory",
     "AIOpinionLog", "SpeculativeWeightsProposal", "ProposalStatus", "AutomationRule",
     "AITeamRun",
     # Content
