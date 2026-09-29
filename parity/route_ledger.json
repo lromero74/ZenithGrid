@@ -1,17 +1,10 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 213,
-  "verified": 213
+  "rust": 227,
+  "verified": 227
  },
  "routes": [
-  {
-   "method": "GET",
-   "path": "/",
-   "auth": [],
-   "rust": false,
-   "covered": false
-  },
   {
    "method": "GET",
    "path": "/api/",
@@ -124,8 +117,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -142,8 +135,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -160,8 +153,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -187,8 +180,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -223,8 +216,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -277,8 +270,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -295,8 +288,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -304,8 +297,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -322,8 +315,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -331,8 +324,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -349,8 +342,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "PUT",
@@ -358,8 +351,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -376,8 +369,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -385,8 +378,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3501,6 +3494,13 @@
    "auth": [
     "token_query"
    ],
+   "rust": false,
+   "covered": false
+  },
+  {
+   "method": "GET",
+   "path": "/{full_path:path}",
+   "auth": [],
    "rust": false,
    "covered": false
   }
