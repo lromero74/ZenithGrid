@@ -25,6 +25,14 @@ pub struct Settings {
     pub grok_api_key: String,
     pub muse_api_key: String,
     pub giphy_api_key: String,
+    /// Stream evaluation engine flags (`StreamMarketDataConfig.from_settings`).
+    /// Only the scan-telemetry endpoint needs them; defaults must match
+    /// backend/app/config.py.
+    pub stream_market_data_enabled: bool,
+    pub stream_shadow_mode: bool,
+    pub stream_shadow_evaluation_enabled: bool,
+    pub stream_execution_enabled: bool,
+    pub stream_canary_routes: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -97,6 +105,19 @@ impl Settings {
             grok_api_key: var("grok_api_key").unwrap_or_default(),
             muse_api_key: var("muse_api_key").unwrap_or_default(),
             giphy_api_key: var("giphy_api_key").unwrap_or_default(),
+            stream_market_data_enabled: var("stream_market_data_enabled")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(false),
+            stream_shadow_mode: var("stream_shadow_mode")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(true),
+            stream_shadow_evaluation_enabled: var("stream_shadow_evaluation_enabled")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(false),
+            stream_execution_enabled: var("stream_execution_enabled")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(false),
+            stream_canary_routes: var("stream_canary_routes").unwrap_or_default(),
         }
     }
 }

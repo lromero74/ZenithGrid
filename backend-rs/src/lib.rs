@@ -6,6 +6,7 @@
 pub mod access;
 pub mod auth;
 pub mod blacklist;
+pub mod bot_telemetry;
 pub mod brand;
 pub mod config;
 pub mod db;

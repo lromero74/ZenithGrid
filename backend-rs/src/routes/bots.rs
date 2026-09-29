@@ -5,10 +5,13 @@
 //!   that would trade on them does not run in this port.
 //! - This port has no exchange client, so every exchange-backed value degrades
 //!   exactly like Python with no usable client: the list returns the
-//!   counts-only shape, stats use the budget fallback, sell-all and the
-//!   bidirectional reservation path report "No exchange client", and
-//!   validate-config / get-worst-case-minimum report "No active exchange or
-//!   paper trading account" (or the offline paper degraded result).
+//!   counts-only shape without one (paper accounts construct offline, so the
+//!   full path runs there with DB-priced budgets), stats use the budget
+//!   fallback, sell-all and the bidirectional reservation path report "No
+//!   exchange client", and validate-config / get-worst-case-minimum report
+//!   "No active exchange or paper trading account" (or the offline paper
+//!   degraded result). Position prices are never fetched live; the spent
+//!   fallback matches Python whenever its price lookups fail.
 //! - `rebalancer_gated` / `rebalancer_bot_overweight` are in-memory monitor
 //!   state in Python; this port always reports false.
 //! - Strategy constructor defaults, declared parameter bounds, and risk-preset
@@ -30,10 +33,11 @@ use serde_json::{Map, Value, json};
 use crate::AppState;
 use crate::access::{accessible_account_ids, exchange_client_exists, manager_account_ids};
 use crate::auth::{CurrentUser, require_permission};
+use crate::bot_telemetry;
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::params::Params;
-use crate::pyfmt::{py_repr_float, py_repr_num};
+use crate::pyfmt::{no_neg_zero, py_repr_float, py_repr_num, py_truthy};
 use crate::pytime::{isoformat, opt_iso, utcnow};
 
 pub const BOTS_WRITE: &str = "bots:write";
@@ -203,6 +207,8 @@ struct BotRow {
     reserved_btc_for_shorts: Option<f64>,
     soft_ceiling_effective_max: Option<i32>,
     webhook_token: Option<String>,
+    total_running_seconds: Option<f64>,
+    last_started_at: Option<NaiveDateTime>,
 }
 
 const BOT_COLUMNS: &str = "id, user_id, name, description, account_id, exchange_type, \
@@ -210,7 +216,8 @@ const BOT_COLUMNS: &str = "id, user_id, name, description, account_id, exchange_
      split_budget_across_pairs, is_active, check_interval_seconds, reserved_btc_balance, \
      reserved_usd_balance, budget_percentage, created_at, updated_at, last_signal_check, \
      bot_rebalancer_enabled, bot_rebalancer_target_pct, reserved_usd_for_longs, \
-     reserved_btc_for_shorts, soft_ceiling_effective_max, webhook_token";
+     reserved_btc_for_shorts, soft_ceiling_effective_max, webhook_token, \
+     total_running_seconds, last_started_at";
 
 /// Integer ids bind to int4 columns: out-of-range values make asyncpg raise,
 /// surfacing as Python's unhandled 500 — mirror that instead of 404.
@@ -354,6 +361,9 @@ fn quote_currency(pairs: &[String]) -> String {
 /// Serialize a bot the way `BotResponse` does. Any NULL in a non-nullable
 /// column fails Python's `model_validate`, surfacing as the unhandled 500 —
 /// mirror that instead of inventing defaults.
+/// Enriched stats for `bot_response`: `None` renders the bare schema defaults
+/// (detail, counts-only list, create/clone/copy — exactly like Python, which
+/// only enriches the full client-backed list path).
 #[allow(clippy::too_many_arguments)]
 fn bot_response(
     row: &BotRow,
@@ -363,6 +373,7 @@ fn bot_response(
     closed_count: i64,
     closed_today_count: i64,
     reveal_secret: bool,
+    enrich: Option<(&StatsBlock, &BudgetOut)>,
 ) -> ApiResult<Value> {
     let (
         Some(name),
@@ -420,20 +431,20 @@ fn bot_response(
         "total_positions_count": total_count,
         "closed_positions_count": closed_count,
         "closed_today_count": closed_today_count,
-        "trades_per_day": 0.0,
-        "total_pnl_usd": 0.0,
-        "total_pnl_btc": 0.0,
-        "total_pnl_percentage": 0.0,
-        "avg_daily_pnl_usd": 0.0,
-        "avg_daily_pnl_btc": 0.0,
-        "insufficient_funds": false,
-        "budget_utilization_percentage": 0.0,
-        "budget_data_available": true,
-        "win_rate": 0.0,
-        "avg_daily_pnl_usd_active": 0.0,
-        "avg_daily_pnl_btc_active": 0.0,
-        "aggregate_running_days": 0.0,
-        "calendar_days": 0.0,
+        "trades_per_day": enrich.map_or(0.0, |(s, _)| s.trades_per_day),
+        "total_pnl_usd": enrich.map_or(0.0, |(s, _)| s.total_pnl_usd),
+        "total_pnl_btc": enrich.map_or(0.0, |(s, _)| s.total_pnl_btc),
+        "total_pnl_percentage": enrich.map_or(0.0, |(s, _)| s.total_pnl_percentage),
+        "avg_daily_pnl_usd": enrich.map_or(0.0, |(s, _)| s.avg_daily_pnl_usd),
+        "avg_daily_pnl_btc": enrich.map_or(0.0, |(s, _)| s.avg_daily_pnl_btc),
+        "insufficient_funds": enrich.is_some_and(|(_, b)| b.insufficient),
+        "budget_utilization_percentage": enrich.map_or(0.0, |(_, b)| b.utilization),
+        "budget_data_available": enrich.is_none_or(|(_, b)| b.available),
+        "win_rate": enrich.map_or(0.0, |(s, _)| s.win_rate),
+        "avg_daily_pnl_usd_active": enrich.map_or(0.0, |(s, _)| s.avg_daily_pnl_usd_active),
+        "avg_daily_pnl_btc_active": enrich.map_or(0.0, |(s, _)| s.avg_daily_pnl_btc_active),
+        "aggregate_running_days": enrich.map_or(0.0, |(s, _)| s.aggregate_running_days),
+        "calendar_days": enrich.map_or(0.0, |(s, _)| s.calendar_days),
         "quote_currency": quote,
         "account_id": row.account_id,
         "exchange_type": row.exchange_type,
@@ -446,6 +457,285 @@ fn bot_response(
         "webhook_configured": configured,
         "check_interval_seconds": row.check_interval_seconds,
     }))
+}
+
+/// One full stats position row (`calculate_bot_pnl` / budget inputs).
+#[derive(sqlx::FromRow)]
+struct FullPosition {
+    bot_id: Option<i32>,
+    status: Option<String>,
+    profit_usd: Option<f64>,
+    profit_quote: Option<f64>,
+    product_id: Option<String>,
+    exit_reason: Option<String>,
+    total_quote_spent: Option<f64>,
+    closed_at: Option<NaiveDateTime>,
+    btc_usd_price_at_close: Option<f64>,
+    btc_usd_price_at_open: Option<f64>,
+    total_base_acquired: Option<f64>,
+}
+
+const FULL_POSITION_COLUMNS: &str = "bot_id, status, profit_usd, profit_quote, product_id, \
+     exit_reason, total_quote_spent, closed_at, btc_usd_price_at_close, btc_usd_price_at_open, \
+     total_base_acquired";
+
+/// `FALLBACK_BTC_USD_PRICE` (app.constants): BTC/USD used when a position
+/// recorded no stored price.
+const FALLBACK_BTC_USD_PRICE: f64 = 100_000.0;
+
+/// Naive-datetime difference in seconds (Python `timedelta.total_seconds`).
+fn secs_between(a: NaiveDateTime, b: NaiveDateTime) -> f64 {
+    (a - b).num_microseconds().unwrap_or(0) as f64 / 1_000_000.0
+}
+
+/// Enriched stats block shared by the list/detail `BotResponse`
+/// (`calculate_bot_pnl` + the `closed_today` count the list computes next to
+/// it). Every float is neg-zero-normalized like Python's `sum()`-from-`0`.
+struct StatsBlock {
+    trades_per_day: f64,
+    total_pnl_usd: f64,
+    total_pnl_btc: f64,
+    total_pnl_percentage: f64,
+    avg_daily_pnl_usd: f64,
+    avg_daily_pnl_btc: f64,
+    avg_daily_pnl_usd_active: f64,
+    avg_daily_pnl_btc_active: f64,
+    win_rate: f64,
+    aggregate_running_days: f64,
+    calendar_days: f64,
+    closed_today_count: i64,
+}
+
+/// `calculate_bot_pnl` (bot_stats_service.py), verbatim. `created_at` is
+/// `None` only for rows `BotResponse` already rejects; Python raises its
+/// unhandled 500 there too, so this errors the same way.
+fn bot_stats_from_parts(
+    bot: &BotRow,
+    created_at: Option<NaiveDateTime>,
+    positions: &[FullPosition],
+    now: NaiveDateTime,
+    timeframe: Option<&str>,
+) -> ApiResult<StatsBlock> {
+    let created_at =
+        created_at.ok_or_else(|| ApiError::internal("bot row failed BotStats validation"))?;
+    let timeframe_days: Option<i64> = match timeframe {
+        Some("7d") => Some(7),
+        Some("14d") => Some(14),
+        Some("30d") => Some(30),
+        Some("3m") => Some(90),
+        Some("6m") => Some(180),
+        Some("1y") => Some(365),
+        _ => None,
+    };
+    let cutoff = timeframe_days.map(|d| now - chrono::Duration::days(d));
+    let is_btc_pair = |pid: &Option<String>| pid.as_deref().is_some_and(|p| p.contains("-BTC"));
+    // `resolve_btc_usd_price`: close, then open, then the fixed fallback.
+    let resolve_btc = |pos: &FullPosition| {
+        [pos.btc_usd_price_at_close, pos.btc_usd_price_at_open]
+            .into_iter()
+            .flatten()
+            .find(|p| *p > 0.0)
+            .unwrap_or(FALLBACK_BTC_USD_PRICE)
+    };
+    let closed: Vec<&FullPosition> = positions
+        .iter()
+        .filter(|p| p.status.as_deref() == Some("closed"))
+        .collect();
+    let mut total_pnl_usd = 0.0f64;
+    let mut total_pnl_btc = 0.0f64;
+    let mut recent_usd = 0.0f64;
+    let mut recent_btc = 0.0f64;
+    let mut winning = 0i64;
+    let mut deployed = 0.0f64;
+    for pos in &closed {
+        let profit_usd = pos.profit_usd.unwrap_or(0.0);
+        let btc_pair = is_btc_pair(&pos.product_id);
+        let profit_btc = if btc_pair {
+            pos.profit_quote.unwrap_or(0.0)
+        } else {
+            let px = resolve_btc(pos);
+            if px > 0.0 { profit_usd / px } else { 0.0 }
+        };
+        total_pnl_usd += profit_usd;
+        total_pnl_btc += profit_btc;
+        let is_recent = match (cutoff, pos.closed_at) {
+            (None, _) => true,
+            (Some(cut), Some(at)) => at >= cut,
+            (Some(_), None) => false,
+        };
+        if is_recent {
+            recent_usd += profit_usd;
+            recent_btc += profit_btc;
+        }
+        if pos.exit_reason.as_deref() != Some("manual") && pos.profit_usd.is_some_and(|p| p > 0.0) {
+            winning += 1;
+        }
+        let spent = pos.total_quote_spent.unwrap_or(0.0);
+        deployed += if btc_pair {
+            spent * resolve_btc(pos)
+        } else {
+            spent
+        };
+    }
+    // `max(1, ...)` keeps the int: recent/days below is a float either way.
+    let days_recent = match timeframe_days {
+        None => 1.0f64.max(secs_between(now, created_at) / 86400.0),
+        Some(d) => d as f64,
+    };
+    let days_active = secs_between(now, created_at) / 86400.0;
+    let trades_per_day = if days_active > 0.0 {
+        closed.len() as f64 / days_active
+    } else {
+        0.0
+    };
+    let driven = closed
+        .iter()
+        .filter(|p| p.exit_reason.as_deref() != Some("manual"))
+        .count();
+    let win_rate = if driven == 0 {
+        0.0
+    } else {
+        winning as f64 / driven as f64 * 100.0
+    };
+    let pnl_pct = if deployed > 0.0 {
+        total_pnl_usd / deployed * 100.0
+    } else {
+        0.0
+    };
+    // Stored seconds plus the current session, when active.
+    let mut running_secs = bot.total_running_seconds.unwrap_or(0.0);
+    if bot.is_active.unwrap_or(false)
+        && let Some(started) = bot.last_started_at
+    {
+        running_secs += secs_between(now, started);
+    }
+    let running_days = running_secs / 86400.0;
+    let (avg_active_usd, avg_active_btc) = if running_days >= 0.01 {
+        (recent_usd / running_days, recent_btc / running_days)
+    } else {
+        (recent_usd / days_recent, recent_btc / days_recent)
+    };
+    let today_start = now.date().and_hms_opt(0, 0, 0).expect("midnight exists");
+    let closed_today = closed
+        .iter()
+        .filter(|p| p.closed_at.is_some_and(|c| c >= today_start))
+        .count() as i64;
+    Ok(StatsBlock {
+        trades_per_day: no_neg_zero(trades_per_day),
+        total_pnl_usd: no_neg_zero(total_pnl_usd),
+        total_pnl_btc: no_neg_zero(total_pnl_btc),
+        total_pnl_percentage: no_neg_zero(pnl_pct),
+        avg_daily_pnl_usd: no_neg_zero(recent_usd / days_recent),
+        avg_daily_pnl_btc: no_neg_zero(recent_btc / days_recent),
+        avg_daily_pnl_usd_active: no_neg_zero(avg_active_usd),
+        avg_daily_pnl_btc_active: no_neg_zero(avg_active_btc),
+        win_rate: no_neg_zero(win_rate),
+        aggregate_running_days: no_neg_zero(running_days),
+        calendar_days: no_neg_zero(days_active),
+        closed_today_count: closed_today,
+    })
+}
+
+/// `calculate_budget_utilization` result.
+struct BudgetOut {
+    utilization: f64,
+    insufficient: bool,
+    available: bool,
+}
+
+fn budget_unavailable() -> BudgetOut {
+    BudgetOut {
+        utilization: 0.0,
+        insufficient: false,
+        available: false,
+    }
+}
+
+/// `calculate_budget_utilization` (bot_stats_service.py), verbatim.
+/// `prices` is the fetched price map (empty offline); `aggregate` is the
+/// account's market budget for the bot's quote (`None` = unavailable, like
+/// Python's early return). A truthy non-numeric `max_concurrent_deals`
+/// raises `TypeError` in Python (caught into unavailable); a present but
+/// non-object `strategy_config` raises `AttributeError` outside the guarded
+/// block (the endpoint 500s) — mirrored here.
+fn calculate_budget_utilization(
+    bot: &BotRow,
+    quote: &str,
+    open_positions: &[&FullPosition],
+    prices: &HashMap<String, f64>,
+    aggregate: Option<f64>,
+) -> ApiResult<BudgetOut> {
+    let raw_deals = bot
+        .strategy_config
+        .as_ref()
+        .map(|c| {
+            c.as_object()
+                .ok_or_else(|| ApiError::internal("bot row failed BotBudget validation"))
+        })
+        .transpose()?
+        .and_then(|m| {
+            ["max_concurrent_deals", "max_concurrent_positions"]
+                .into_iter()
+                .filter_map(|k| m.get(k))
+                .find(|v| py_truthy(v))
+        });
+    // Raw-value semantics: only numbers/bools survive the comparisons below.
+    let max_deals = match raw_deals {
+        None => 1.0f64,
+        Some(Value::Bool(b)) => f64::from(*b as u8),
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::MAX),
+        Some(_) => return Ok(budget_unavailable()),
+    };
+    let aggregate = match aggregate {
+        Some(a) => a,
+        None => return Ok(budget_unavailable()),
+    };
+    // `Bot.get_reserved_balance`: percentage slice, else the legacy balance
+    // for the bot's quote. `None` on either path raises in Python.
+    let reserved = match bot.budget_percentage {
+        None => return Ok(budget_unavailable()),
+        Some(pct) => {
+            if pct > 0.0 {
+                aggregate * (pct / 100.0)
+            } else if quote == "USD" {
+                bot.reserved_usd_balance
+                    .ok_or_else(|| ApiError::internal("bot row failed BotBudget validation"))?
+            } else {
+                bot.reserved_btc_balance
+                    .ok_or_else(|| ApiError::internal("bot row failed BotBudget validation"))?
+            }
+        }
+    };
+    let mut in_positions = 0.0f64;
+    for pos in open_positions {
+        // `prices.get(None)` misses exactly like Python, falling to spent.
+        let pid = pos.product_id.as_deref().unwrap_or("");
+        match prices.get(pid) {
+            Some(px) => match pos.total_base_acquired {
+                Some(base) => in_positions += base * px,
+                None => return Ok(budget_unavailable()),
+            },
+            None => match pos.total_quote_spent {
+                Some(spent) => in_positions += spent,
+                None => return Ok(budget_unavailable()),
+            },
+        }
+    }
+    let utilization = if reserved > 0.0 {
+        in_positions / reserved * 100.0
+    } else {
+        0.0
+    };
+    let insufficient = if (open_positions.len() as f64) < max_deals {
+        (reserved - in_positions) < reserved / max_deals.max(1.0)
+    } else {
+        false
+    };
+    Ok(BudgetOut {
+        utilization: no_neg_zero(utilization),
+        insufficient,
+        available: true,
+    })
 }
 
 /// `validate_quote_currency`: one shared quote or a 400 listing the mix.
@@ -508,17 +798,6 @@ fn as_f64(v: &Value) -> Option<f64> {
         Value::Number(n) => n.as_f64(),
         Value::Bool(b) => Some(f64::from(*b as u8)),
         _ => None,
-    }
-}
-
-fn py_truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(m) => !m.is_empty(),
     }
 }
 
@@ -880,6 +1159,110 @@ async fn ai_bot_logs(
 /// with live PnL/budget data when an exchange client exists; with no client
 /// (the parity environment) it returns bare counts, which is what this port
 /// serves. Live enrichment needs the network and is out of scope here.
+/// Mirror of the list endpoint's client probe: the default keyed live-CEX
+/// account (`get_coinbase_from_db`: first by default, then oldest, needing
+/// both key fields) or any active paper account (`_get_paper_account`,
+/// whose virtual client always constructs). Only the ordering/query shape
+/// is mirrored — construction itself never fails offline.
+async fn list_budget_client_available(db: &sqlx::PgPool, user_id: i32) -> ApiResult<bool> {
+    let mut sql = "SELECT api_key_name, api_private_key FROM trading.accounts \
+         WHERE type = 'cex' AND is_active IS TRUE AND is_paper_trading IS NOT TRUE"
+        .to_string();
+    if user_id != 0 {
+        sql.push_str(" AND user_id = $1");
+    }
+    sql.push_str(" ORDER BY is_default DESC, created_at LIMIT 1");
+    let mut q = sqlx::query_as::<_, (Option<String>, Option<String>)>(&sql);
+    if user_id != 0 {
+        q = q.bind(user_id);
+    }
+    let keyed = q.fetch_optional(db).await?;
+    if keyed
+        .is_some_and(|(k, p)| k.is_some_and(|s| !s.is_empty()) && p.is_some_and(|s| !s.is_empty()))
+    {
+        return Ok(true);
+    }
+    let paper: Option<(i32,)> = sqlx::query_as(
+        "SELECT id FROM trading.accounts WHERE user_id = $1 \
+         AND is_active IS TRUE AND is_paper_trading IS TRUE LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(paper.is_some())
+}
+
+/// Default virtual balances for never-initialized paper accounts.
+fn default_paper_balances() -> Map<String, Value> {
+    Map::from_iter(
+        [
+            ("BTC", 1.0),
+            ("ETH", 10.0),
+            ("USD", 100_000.0),
+            ("USDC", 0.0),
+            ("USDT", 0.0),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), Value::from(v))),
+    )
+}
+
+/// `PaperTradingClient.calculate_market_budget` for a paper account: virtual
+/// balances plus open positions in the quote's pairs, priced at the average
+/// buy price. The live-price lookups (`bulk_prices_for_products`,
+/// `get_current_price`) have no Rust counterpart, so this is the exact
+/// offline shape — which is also what Python computes whenever those
+/// lookups fail (the parity/hermetic case). Never `None`: mirrors the
+/// always-float Python return.
+async fn paper_market_budget(db: &sqlx::PgPool, account_id: i32, quote: &str) -> ApiResult<f64> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT paper_balances FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(db)
+            .await?;
+    // `if account.paper_balances:` — missing/empty falls back to the default
+    // balances; anything unparseable (or not an object) raises in Python too.
+    let balances: Map<String, Value> = match row.and_then(|(b,)| b) {
+        None => default_paper_balances(),
+        Some(raw) if raw.is_empty() => default_paper_balances(),
+        Some(raw) => serde_json::from_str::<Value>(&raw)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .ok_or_else(|| ApiError::internal("paper account balances are invalid"))?,
+    };
+    let mut total = balances
+        .get(quote)
+        .map(|v| {
+            // `dict.get(quote, 0.0)`; bools add as 0/1, anything else
+            // non-numeric raises on `+=`.
+            match v {
+                Value::Bool(b) => Ok(f64::from(*b as u8)),
+                Value::Number(n) => n
+                    .as_f64()
+                    .ok_or_else(|| ApiError::internal("paper account balances are invalid")),
+                _ => Err(ApiError::internal("paper account balances are invalid")),
+            }
+        })
+        .transpose()?
+        .unwrap_or(0.0);
+    let rows: Vec<(Option<f64>, Option<f64>)> = sqlx::query_as(
+        "SELECT total_base_acquired, average_buy_price FROM trading.positions \
+         WHERE account_id = $1 AND status = 'open' AND product_id LIKE $2",
+    )
+    .bind(account_id)
+    .bind(format!("%-{quote}"))
+    .fetch_all(db)
+    .await?;
+    for (base, avg) in rows {
+        // `if pos.total_base_acquired` / `elif pos.average_buy_price`:
+        // falsy amounts/prices contribute nothing.
+        if base.is_some_and(|b| b != 0.0) && avg.is_some_and(|a| a != 0.0) {
+            total += base.unwrap_or(0.0) * avg.unwrap_or(0.0);
+        }
+    }
+    Ok(total)
+}
+
 async fn list_bots(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -888,7 +1271,6 @@ async fn list_bots(
     let mut p = Params::new(query.as_deref());
     let active_only = p.query_bool("active_only", false);
     let projection_timeframe = p.query_opt_str("projection_timeframe");
-    let _ = projection_timeframe;
     let account_id = p.query_opt_int("account_id");
     p.finish()?;
     let mut account_id_opt: Option<i32> = None;
@@ -938,29 +1320,120 @@ async fn list_bots(
         ids
     };
     let bot_ids: Vec<i32> = bots.iter().map(|b| b.id).collect();
-    let counts: Vec<(i32, i64, i64)> = if bot_ids.is_empty() || bot_account_ids.is_empty() {
+    // No exchange client (nor paper fallback) means the counts-only shape:
+    // bare `BotResponse` rows with position counts, exactly like Python.
+    if !list_budget_client_available(&state.db, user.user.id).await? {
+        let counts: Vec<(i32, i64, i64)> = if bot_ids.is_empty() || bot_account_ids.is_empty() {
+            Vec::new()
+        } else {
+            sqlx::query_as(
+                "SELECT bot_id, COUNT(*), COUNT(CASE WHEN status = 'open' THEN 1 END) \
+                 FROM trading.positions WHERE bot_id = ANY($1) AND account_id = ANY($2) \
+                 GROUP BY bot_id",
+            )
+            .bind(&bot_ids)
+            .bind(&bot_account_ids)
+            .fetch_all(&state.db)
+            .await?
+        };
+        let counts_map: HashMap<i32, (i64, i64)> = counts
+            .into_iter()
+            .map(|(bid, total, open)| (bid, (open, total)))
+            .collect();
+        let mut out = Vec::with_capacity(bots.len());
+        for bot in &bots {
+            let (open, total) = counts_map.get(&bot.id).copied().unwrap_or((0, 0));
+            let junction = bot_junction_pairs(&state, bot.id).await?;
+            out.push(bot_response(
+                bot, &junction, open, total, 0, 0, false, None,
+            )?);
+        }
+        return Ok(Json(Value::Array(out)));
+    }
+    // Full path: per-bot PnL/days math plus per-account budget aggregates.
+    // Position prices are always unfetched here (no exchange client in the
+    // shadow), matching Python's empty-map fallback whenever its price
+    // lookups fail.
+    let all_positions: Vec<FullPosition> = if bot_ids.is_empty() || bot_account_ids.is_empty() {
         Vec::new()
     } else {
-        sqlx::query_as(
-            "SELECT bot_id, COUNT(*), COUNT(CASE WHEN status = 'open' THEN 1 END) \
-             FROM trading.positions WHERE bot_id = ANY($1) AND account_id = ANY($2) \
-             GROUP BY bot_id",
-        )
+        sqlx::query_as(&format!(
+            "SELECT {FULL_POSITION_COLUMNS} FROM trading.positions \
+             WHERE bot_id = ANY($1) AND account_id = ANY($2) ORDER BY id",
+        ))
         .bind(&bot_ids)
         .bind(&bot_account_ids)
         .fetch_all(&state.db)
         .await?
     };
-    let counts_map: HashMap<i32, (i64, i64)> = counts
+    let paper_flags: Vec<(i32, Option<bool>)> = if bot_account_ids.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as("SELECT id, is_paper_trading FROM trading.accounts WHERE id = ANY($1)")
+            .bind(&bot_account_ids)
+            .fetch_all(&state.db)
+            .await?
+    };
+    let is_paper: HashMap<i32, bool> = paper_flags
         .into_iter()
-        .map(|(bid, total, open)| (bid, (open, total)))
+        .map(|(id, flag)| (id, flag.unwrap_or(false)))
         .collect();
-
+    let prices: HashMap<String, f64> = HashMap::new();
+    let mut aggregates: HashMap<(i32, String), Option<f64>> = HashMap::new();
+    // Partition rows by bot (each row belongs to exactly one bot).
+    let mut by_bot: HashMap<i32, Vec<FullPosition>> = HashMap::new();
+    for pos in all_positions {
+        if let Some(bid) = pos.bot_id {
+            by_bot.entry(bid).or_default().push(pos);
+        }
+    }
+    let now = utcnow();
+    let timeframe = projection_timeframe.as_deref();
     let mut out = Vec::with_capacity(bots.len());
     for bot in &bots {
-        let (open, total) = counts_map.get(&bot.id).copied().unwrap_or((0, 0));
         let junction = bot_junction_pairs(&state, bot.id).await?;
-        out.push(bot_response(bot, &junction, open, total, 0, 0, false)?);
+        let pairs = trading_pairs(&junction, bot);
+        let quote = quote_currency(&pairs);
+        let mine = by_bot.remove(&bot.id).unwrap_or_default();
+        let open: Vec<&FullPosition> = mine
+            .iter()
+            .filter(|p| p.status.as_deref() == Some("open"))
+            .collect();
+        let closed_count = mine
+            .iter()
+            .filter(|p| p.status.as_deref() == Some("closed"))
+            .count() as i64;
+        let stats = bot_stats_from_parts(bot, bot.created_at, &mine, now, timeframe)?;
+        // Per-account market budgets, cached by (account, quote) exactly like
+        // `build_account_budget_aggregates` (no-bleed partition). Non-paper
+        // accounts have no fetchable client here, mirroring the offline
+        // client-build failure.
+        let aggregate = match bot.account_id {
+            None => None,
+            Some(aid) => match aggregates.get(&(aid, quote.clone())) {
+                Some(cached) => *cached,
+                None => {
+                    let value = if is_paper.get(&aid).copied().unwrap_or(false) {
+                        Some(paper_market_budget(&state.db, aid, &quote).await?)
+                    } else {
+                        None
+                    };
+                    aggregates.insert((aid, quote.clone()), value);
+                    value
+                }
+            },
+        };
+        let budget = calculate_budget_utilization(bot, &quote, &open, &prices, aggregate)?;
+        out.push(bot_response(
+            bot,
+            &junction,
+            open.len() as i64,
+            mine.len() as i64,
+            closed_count,
+            stats.closed_today_count,
+            false,
+            Some((&stats, &budget)),
+        )?);
     }
     Ok(Json(Value::Array(out)))
 }
@@ -987,7 +1460,7 @@ async fn get_bot(
     .await?;
     let junction = bot_junction_pairs(&state, bot.id).await?;
     Ok(Json(bot_response(
-        &bot, &junction, counts.1, counts.0, 0, 0, false,
+        &bot, &junction, counts.1, counts.0, 0, 0, false, None,
     )?))
 }
 
@@ -1238,7 +1711,7 @@ async fn create_bot(
 
     Ok((
         axum::http::StatusCode::CREATED,
-        Json(bot_response(&row, &junction, 0, 0, 0, 0, true)?),
+        Json(bot_response(&row, &junction, 0, 0, 0, 0, true, None)?),
     )
         .into_response())
 }
@@ -1558,6 +2031,7 @@ async fn update_bot(
         0,
         0,
         false,
+        None,
     )?))
 }
 
@@ -1718,7 +2192,7 @@ async fn clone_bot(
     Ok((
         axum::http::StatusCode::CREATED,
         Json(with_default_quote(bot_response(
-            &row, &junction, 0, 0, 0, 0, true,
+            &row, &junction, 0, 0, 0, 0, true, None,
         )?)),
     )
         .into_response())
@@ -1880,7 +2354,7 @@ async fn copy_bot_to_account(
     Ok((
         axum::http::StatusCode::CREATED,
         Json(with_default_quote(bot_response(
-            &row, &junction, 0, 0, 0, 0, false,
+            &row, &junction, 0, 0, 0, 0, false, None,
         )?)),
     )
         .into_response())
@@ -1900,7 +2374,8 @@ fn strip_copy_suffix(name: &str) -> String {
 }
 
 /// GET /api/bots/{bot_id}/stats (get_bot_stats): DB aggregates always, plus
-/// the budget fallback (live budget math needs an exchange client).
+/// the shared budget math (paper accounts resolve a DB-priced aggregate;
+/// keyed live accounts fall back, mirroring the offline client failure).
 async fn get_bot_stats(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -1914,42 +2389,42 @@ async fn get_bot_stats(
         .await?
         .ok_or_else(|| ApiError::not_found("Bot not found"))?;
 
-    let positions: Vec<StatPosition> = if bot.account_id.is_some() {
-        sqlx::query_as(
-            "SELECT status, profit_quote, exit_reason, product_id FROM trading.positions \
-                 WHERE bot_id = $1 AND account_id = $2",
-        )
+    let positions: Vec<FullPosition> = if bot.account_id.is_some() {
+        sqlx::query_as(&format!(
+            "SELECT {FULL_POSITION_COLUMNS} FROM trading.positions \
+                 WHERE bot_id = $1 AND account_id = $2 ORDER BY id",
+        ))
         .bind(bot.id)
         .bind(bot.account_id)
         .fetch_all(&state.db)
         .await?
     } else {
-        sqlx::query_as(
-            "SELECT status, profit_quote, exit_reason, product_id FROM trading.positions \
-                 WHERE bot_id = $1 AND account_id IS NULL",
-        )
+        sqlx::query_as(&format!(
+            "SELECT {FULL_POSITION_COLUMNS} FROM trading.positions \
+                 WHERE bot_id = $1 AND account_id IS NULL ORDER BY id",
+        ))
         .bind(bot.id)
         .fetch_all(&state.db)
         .await?
     };
     let total = positions.len() as i64;
-    let open = positions.iter().filter(|(s, _, _, _)| s == "open").count() as i64;
-    let closed = positions
+    let open_count = positions
         .iter()
-        .filter(|(s, _, _, _)| s == "closed")
+        .filter(|p| p.status.as_deref() == Some("open"))
         .count() as i64;
-    let total_profit: f64 = positions
+    let closed_positions: Vec<&FullPosition> = positions
         .iter()
-        .filter(|(s, _, _, _)| s == "closed")
-        .filter_map(|(_, p, _, _)| *p)
-        .sum();
-    let driven: Vec<&StatPosition> = positions
+        .filter(|p| p.status.as_deref() == Some("closed"))
+        .collect();
+    let closed = closed_positions.len() as i64;
+    let total_profit: f64 = closed_positions.iter().filter_map(|p| p.profit_quote).sum();
+    let driven: Vec<&&FullPosition> = closed_positions
         .iter()
-        .filter(|(s, _, e, _)| s == "closed" && e.as_deref() != Some("manual"))
+        .filter(|p| p.exit_reason.as_deref() != Some("manual"))
         .collect();
     let winning = driven
         .iter()
-        .filter(|(_, p, _, _)| p.is_some_and(|v| v > 0.0))
+        .filter(|p| p.profit_quote.is_some_and(|v| v > 0.0))
         .count();
     let win_rate = if driven.is_empty() {
         0.0
@@ -1968,22 +2443,46 @@ async fn get_bot_stats(
         .unwrap_or(1);
     let junction = bot_junction_pairs(&state, bot.id).await?;
     let quote = quote_currency(&trading_pairs(&junction, &bot));
+    // Budget via the shared math: paper accounts resolve a DB-priced
+    // aggregate (like Python's paper client); keyed live accounts have no
+    // fetchable client here, mirroring the offline client-build failure.
+    // Python swallows every failure inside this endpoint into the
+    // `{false, 0.0}` fallback, so resolution errors become `None` here.
+    let aggregate = match bot.account_id {
+        Some(aid) => {
+            let paper: Option<(i32,)> = sqlx::query_as(
+                "SELECT id FROM trading.accounts WHERE id = $1 AND is_paper_trading IS TRUE",
+            )
+            .bind(aid)
+            .fetch_optional(&state.db)
+            .await?;
+            if paper.is_some() {
+                paper_market_budget(&state.db, aid, &quote).await.ok()
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+    let open_refs: Vec<&FullPosition> = positions
+        .iter()
+        .filter(|p| p.status.as_deref() == Some("open"))
+        .collect();
+    let prices: HashMap<String, f64> = HashMap::new();
+    let budget = calculate_budget_utilization(&bot, &quote, &open_refs, &prices, aggregate)?;
     Ok(Json(json!({
         "total_positions": total,
-        "open_positions": open,
+        "open_positions": open_count,
         "closed_positions": closed,
         "max_concurrent_deals": max_deals,
-        "total_profit_btc": total_profit,
-        "total_profit_quote": total_profit,
+        "total_profit_btc": no_neg_zero(total_profit),
+        "total_profit_quote": no_neg_zero(total_profit),
         "quote_currency": quote,
-        "win_rate": win_rate,
-        "insufficient_funds": false,
-        "budget_utilization_percentage": 0.0,
+        "win_rate": no_neg_zero(win_rate),
+        "insufficient_funds": budget.insufficient,
+        "budget_utilization_percentage": budget.utilization,
     })))
 }
-
-/// One stats position row: (status, profit_quote, exit_reason, product_id).
-type StatPosition = (String, Option<f64>, Option<String>, Option<String>);
 
 /// Lax int for `max_concurrent_deals` (falsy values are filtered by callers).
 fn config_int(v: &Value) -> Option<i64> {
@@ -2272,7 +2771,7 @@ async fn regenerate_webhook_token(
     .await?;
     let junction = bot_junction_pairs(&state, bot.id).await?;
     Ok(Json(with_default_quote(bot_response(
-        &updated, &junction, 0, 0, 0, 0, true,
+        &updated, &junction, 0, 0, 0, 0, true, None,
     )?)))
 }
 
@@ -2304,7 +2803,7 @@ async fn revoke_webhook_token(
     .await?;
     let junction = bot_junction_pairs(&state, bot.id).await?;
     Ok(Json(with_default_quote(bot_response(
-        &updated, &junction, 0, 0, 0, 0, false,
+        &updated, &junction, 0, 0, 0, 0, false, None,
     )?)))
 }
 
@@ -2762,9 +3261,22 @@ fn bump_summary(entry: &mut Value, met: &Option<bool>) {
     }
 }
 
-/// GET /api/bots/{bot_id}/indicator-logs/scan-telemetry: monitor/stream
-/// telemetry is in-memory/Redis state with no rows offline in either backend,
-/// so both report null after the access check.
+/// `stream_account_eligible`: the exact account, active and stream-supported.
+async fn stream_account_eligible(db: &sqlx::PgPool, account_id: i32) -> ApiResult<bool> {
+    let row: Option<(i32,)> = sqlx::query_as(
+        "SELECT id FROM trading.accounts WHERE id = $1 AND is_active IS TRUE \
+         AND type = 'cex' AND (exchange = 'coinbase' OR is_paper_trading IS TRUE)",
+    )
+    .bind(account_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// GET /api/bots/{bot_id}/indicator-logs/scan-telemetry: the latest monitor
+/// pass counts from Redis (`bot_scan_telemetry`), plus the evaluation-engine
+/// fields and stream telemetry exactly like Python. Redis/parse failures
+/// yield null, mirroring the swallowed-exception reads.
 async fn get_indicator_scan_telemetry(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -2774,23 +3286,137 @@ async fn get_indicator_scan_telemetry(
     let bot_id = p.path_int("bot_id", &raw_bot_id);
     p.finish()?;
     let bot_id = bot_id.expect("validated");
-    let bot_id_i32 = id_i32(bot_id)?;
-    // Telemetry predicate: owned bots without an account, or any bot on an
-    // accessible account (mirrors the Python `and_`/`or_` filter).
-    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
-    let bot: Option<(i32,)> = sqlx::query_as(
-        "SELECT id FROM trading.bots WHERE id = $1 AND ((account_id IS NULL AND user_id = $2) \
-         OR account_id = ANY($3))",
-    )
-    .bind(bot_id_i32)
-    .bind(user.user.id)
-    .bind(&accessible)
-    .fetch_optional(&state.db)
-    .await?;
-    if bot.is_none() {
-        return Err(ApiError::not_found("Bot not found"));
+    let bot = readable_bot(&state, user.user.id, bot_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Bot not found"))?;
+    let account_id = bot.account_id.map(i64::from);
+    let redis_url = state.settings.redis_url.clone();
+    let telemetry = match bot_telemetry::scan_telemetry_key(account_id, i64::from(bot.id)) {
+        None => None,
+        Some(key) => match bot_telemetry::redis_get(&redis_url, &key).await {
+            None => None,
+            Some(raw) => serde_json::from_str::<Value>(&raw)
+                .ok()
+                .filter(|v| bot_telemetry::valid_scan_payload(v, account_id, i64::from(bot.id)))
+                .and_then(|v| v.as_object().cloned()),
+        },
+    };
+    // Engine resolution only applies to account-backed bots (the endpoint
+    // passes `bot.account_id` straight through; `None` stays REST).
+    let mut engine = bot_telemetry::EvalEngine::Rest;
+    let mut stream: Option<Map<String, Value>> = None;
+    if let Some(aid) = account_id {
+        let eligible = stream_account_eligible(&state.db, aid as i32).await?;
+        let strategy_config = bot.strategy_config.as_ref().and_then(Value::as_object);
+        let market = match bot.market_type.as_deref() {
+            Some(m) if !m.is_empty() => m,
+            _ => "spot",
+        };
+        let canary = bot_telemetry::parse_canary_routes(&state.settings.stream_canary_routes)
+            .map_err(|_| ApiError::internal("stream canary routes are invalid"))?;
+        let user_id = bot
+            .user_id
+            .map(i64::from)
+            .ok_or_else(|| ApiError::internal("bot row failed BotTelemetry validation"))?;
+        engine = bot_telemetry::evaluation_engine(&bot_telemetry::EngineInputs {
+            enabled: state.settings.stream_market_data_enabled,
+            shadow_mode: state.settings.stream_shadow_mode,
+            shadow_evaluation_enabled: state.settings.stream_shadow_evaluation_enabled,
+            execution_enabled: state.settings.stream_execution_enabled,
+            canary_routes: &canary,
+            account_eligible: eligible,
+            bot_market_type: Some(market),
+            bot_exchange_type: bot.exchange_type.as_deref().unwrap_or(""),
+            strategy_type: bot.strategy_type.as_deref(),
+            strategy_config,
+            account_id: aid,
+            bot_id: i64::from(bot.id),
+            category_user_id: user_id,
+        })
+        .map_err(|_| ApiError::internal("bot evaluation engine is invalid"))?;
+        if engine != bot_telemetry::EvalEngine::Rest {
+            let key = format!(
+                "zenith:market-stream:bot-telemetry:account:{aid}:bot:{}",
+                bot.id
+            );
+            if let Some(raw) = bot_telemetry::redis_get(&redis_url, &key).await
+                && let Ok(value) = serde_json::from_str::<Value>(&raw)
+                && bot_telemetry::valid_stream_payload(
+                    &value,
+                    raw.len(),
+                    aid,
+                    i64::from(bot.id),
+                    user_id,
+                )
+                && let Some(obj) = value.as_object().cloned()
+            {
+                stream = Some(obj);
+            }
+        }
     }
-    Ok(Json(Value::Null))
+    if telemetry.is_none() && stream.is_none() {
+        return Ok(Json(Value::Null));
+    }
+    let mut obj = match telemetry {
+        Some(m) => m,
+        None => {
+            // Stream-only fallback: synthesized zero pass shaped exactly
+            // like Python's (counts zeroed, `started_at` from the stream).
+            let stream_obj = stream.clone().expect("stream present");
+            let junction = bot_junction_pairs(&state, bot.id).await?;
+            let configured = trading_pairs(&junction, &bot).len() as i64;
+            let started = stream_obj.get("updated_at").cloned().unwrap_or(Value::Null);
+            Map::from_iter(
+                [
+                    (
+                        "account_id",
+                        bot.account_id.map(Value::from).unwrap_or(Value::Null),
+                    ),
+                    ("bot_id", Value::from(bot.id)),
+                    ("configured_pairs", Value::from(configured)),
+                    ("eligible_pairs", Value::from(0)),
+                    ("selected_pairs", Value::from(0)),
+                    ("completed_pairs", Value::from(0)),
+                    ("timed_out_pairs", Value::from(0)),
+                    ("error_pairs", Value::from(0)),
+                    ("not_completed_pairs", Value::from(0)),
+                    ("deferred_pairs", Value::from(0)),
+                    ("started_at", started),
+                    ("finished_at", Value::Null),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v)),
+            )
+        }
+    };
+    obj.insert(
+        "entry_engine".to_string(),
+        Value::String(
+            if engine == bot_telemetry::EvalEngine::Stream {
+                "stream"
+            } else {
+                "rest"
+            }
+            .to_string(),
+        ),
+    );
+    obj.insert(
+        "observation_engine".to_string(),
+        if engine == bot_telemetry::EvalEngine::StreamShadow {
+            Value::String("stream_shadow".to_string())
+        } else {
+            Value::Null
+        },
+    );
+    obj.insert(
+        "position_engine".to_string(),
+        Value::String("rest".to_string()),
+    );
+    obj.insert(
+        "stream".to_string(),
+        stream.map(Value::Object).unwrap_or(Value::Null),
+    );
+    Ok(Json(Value::Object(obj)))
 }
 
 #[derive(sqlx::FromRow)]
@@ -3315,7 +3941,7 @@ async fn get_rebalancer_state(
         let mut bot_list = Vec::new();
         for bot in &by_currency[&currency] {
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
-            bot_list.push(bot_response(bot, &junction, 0, 0, 0, 0, false)?);
+            bot_list.push(bot_response(bot, &junction, 0, 0, 0, 0, false, None)?);
         }
         out.push(json!({
             "base_currency": currency,
