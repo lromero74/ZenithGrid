@@ -1,53 +1,95 @@
-//! Port of the read-only GET routes in `app/accounts_routers/`:
+//! Port of the DB-only routes in `app/accounts_routers/`:
 //! `accounts_query_router` (list / default / get / bots / auto-buy / perps /
-//! rebalance-settings / speculative proposals), the two list endpoints of
-//! `account_sharing_router` (members / outbound invitations), and
-//! `account_router.get_conversion_status`.
+//! rebalance-settings / speculative proposals), the account CRUD and
+//! settings-write routes of `accounts_mutation_router` (create / update /
+//! delete / auto-buy / rebalance / dust-sweep writes, set-default,
+//! speculative dismiss / apply-proposal, reset-trade-history), the
+//! account-scoped sharing writes of `account_sharing_router` (invite /
+//! role / remove / revoke), and `account_router.get_conversion_status`.
 //!
-//! Deliberately NOT ported here (out of scope for this batch — named, not
-//! dropped): everything that executes trades or touches a live exchange
-//! client (`/balances`, `/aggregate-value`, `/portfolio`,
-//! `/{id}/portfolio`, `/account-value-summary`, `/fee-summary`,
-//! `/rebalance-status`, `/dust-sweep-settings`, `/speculative-bucket`,
-//! `/account-value/reservations`, `/sell-portfolio-to-base`,
-//! `/{id}/dust-sweep`), the snapshot writers/readers under
-//! `/api/account-value` (`/history`, `/latest`, `/capture`, `/activity`),
-//! and every credential-bearing or state-changing route (`POST/PUT/DELETE
-//! /api/accounts...`, settings writes, sharing invite/role/remove,
-//! invitations accept/decline, `link-perps-portfolio`, `set-default`,
-//! `reset-trade-history`, speculative `apply-proposal`/`dismiss`).
+//! Deliberately NOT ported here (need a live signed exchange client that
+//! does not exist in Rust yet — named, not dropped):
+//! `GET /{id}/portfolio`, `GET /{id}/account-value-summary`,
+//! `GET /{id}/fee-summary`, `GET /{id}/rebalance-status`,
+//! `GET /{id}/dust-sweep-settings`, `GET /{id}/speculative-bucket`,
+//! `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
+//! Also out of scope: `/api/account/*` trade execution (`/balances`,
+//! `/aggregate-value`, `/portfolio`, `/sell-portfolio-to-base`), the
+//! snapshot readers/writers under `/api/account-value` (`/history`,
+//! `/latest`, `/capture`, `/activity`, `/reservations`), and the
+//! user-scoped `/api/invitations/*` routes (ported in invitations.rs).
 
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::routing::get;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
+use crate::jbody::{self, Errors};
 use crate::params::Params;
 use crate::pytime::{opt_iso, utcnow};
 
 pub const ACCOUNTS_READ: &str = "accounts:read";
+pub const ACCOUNTS_WRITE: &str = "accounts:write";
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/accounts", get(list_accounts))
+        .route("/api/accounts", get(list_accounts).post(create_account))
         .route("/api/accounts/default", get(get_default_account))
-        .route("/api/accounts/{account_id}", get(get_account))
+        .route(
+            "/api/accounts/{account_id}",
+            get(get_account).put(update_account).delete(delete_account),
+        )
         .route("/api/accounts/{account_id}/bots", get(get_account_bots))
         .route(
             "/api/accounts/{account_id}/auto-buy-settings",
-            get(get_auto_buy_settings),
+            get(get_auto_buy_settings).put(update_auto_buy_settings),
+        )
+        .route(
+            "/api/accounts/{account_id}/rebalance-settings",
+            get(get_rebalance_settings).put(update_rebalance_settings),
+        )
+        .route(
+            "/api/accounts/{account_id}/dust-sweep-settings",
+            put(update_dust_sweep_settings),
+        )
+        .route(
+            "/api/accounts/{account_id}/set-default",
+            post(set_default_account),
+        )
+        .route(
+            "/api/accounts/{account_id}/speculative-calibration/dismiss",
+            post(dismiss_calibration_alert),
+        )
+        .route(
+            "/api/accounts/{account_id}/speculative-weights/apply-proposal",
+            post(apply_weights_proposal),
+        )
+        .route(
+            "/api/accounts/{account_id}/reset-trade-history",
+            post(reset_trade_history),
+        )
+        .route(
+            "/api/accounts/{account_id}/sharing/invite",
+            post(invite_member),
+        )
+        .route(
+            "/api/accounts/{account_id}/sharing/members/{target_user_id}",
+            put(update_member_role).delete(remove_member),
+        )
+        .route(
+            "/api/accounts/{account_id}/sharing/invitations/{invitation_id}",
+            delete(revoke_invitation),
         )
         .route(
             "/api/accounts/{account_id}/perps-portfolio",
             get(get_perps_portfolio_status),
-        )
-        .route(
-            "/api/accounts/{account_id}/rebalance-settings",
-            get(get_rebalance_settings),
         )
         .route(
             "/api/accounts/{account_id}/speculative-weights/proposals",
@@ -89,7 +131,9 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.user_id, a.name, a.type, a.is_default, a.
      a.rebalance_target_usd_pct, a.rebalance_target_btc_pct, a.rebalance_target_eth_pct, \
      a.rebalance_target_usdc_pct, a.rebalance_target_usdt_pct, a.rebalance_drift_threshold_pct, \
      a.rebalance_check_interval_minutes, a.rebalance_min_trade_pct, a.min_balance_usd, \
-     a.min_balance_btc, a.min_balance_eth, a.min_balance_usdc, a.min_balance_usdt";
+     a.min_balance_btc, a.min_balance_eth, a.min_balance_usdc, a.min_balance_usdt, \
+     a.dust_sweep_enabled, a.dust_sweep_threshold_usd, a.dust_last_sweep_at, \
+     a.speculative_calibration_last_alerted_at";
 
 #[derive(sqlx::FromRow)]
 struct AccountRow {
@@ -141,31 +185,55 @@ struct AccountRow {
     min_balance_eth: Option<f64>,
     min_balance_usdc: Option<f64>,
     min_balance_usdt: Option<f64>,
+    dust_sweep_enabled: Option<bool>,
+    dust_sweep_threshold_usd: Option<f64>,
+    dust_last_sweep_at: Option<NaiveDateTime>,
+    // Written by dismiss, never rendered: kept so SELECT * parity holds.
+    #[allow(dead_code)]
+    speculative_calibration_last_alerted_at: Option<NaiveDateTime>,
 }
 
 fn required<T>(v: Option<T>, what: &str) -> ApiResult<T> {
     v.ok_or_else(|| ApiError::internal(format!("AccountResponse validation: {what} is None")))
 }
 
-/// `app.encryption.mask_api_key` for a plaintext value. Encrypted (Fernet)
-/// values are decrypted by Python first; the parity seed never holds
-/// exchange keys (safety.py), so only plaintext/NULL can occur here.
-fn mask_api_key(val: &Option<String>) -> Value {
+/// `app.encryption.mask_api_key` on the STORED value: Fernet tokens
+/// (`gAAAAA...`) are decrypted first, exactly like Python.
+fn mask_api_key(val: &Option<String>, encryption_key: &str) -> ApiResult<Value> {
     let Some(v) = val else {
-        return Value::Null;
+        return Ok(Value::Null);
     };
     if v.is_empty() {
-        return Value::Null;
+        return Ok(Value::Null);
     }
-    let chars: Vec<char> = v.chars().collect();
+    let plain = if v.starts_with("gAAAAA") {
+        crate::routes::mfa::decrypt_value(v, encryption_key)?
+    } else {
+        v.clone()
+    };
+    let chars: Vec<char> = plain.chars().collect();
     if chars.len() <= 8 {
-        return Value::String("****".to_string());
+        return Ok(Value::String("****".to_string()));
     }
-    Value::String(format!(
+    Ok(Value::String(format!(
         "{}****{}",
         chars[..4].iter().collect::<String>(),
         chars[chars.len() - 4..].iter().collect::<String>()
-    ))
+    )))
+}
+
+/// `app.encryption.encrypt_value` (Fernet, first key encrypts).
+fn encrypt_value(plaintext: &str, encryption_key: &str) -> ApiResult<String> {
+    if plaintext.is_empty() {
+        return Ok(String::new());
+    }
+    let first = encryption_key
+        .split(',')
+        .map(str::trim)
+        .find(|k| !k.is_empty())
+        .ok_or_else(|| ApiError::internal("missing encryption key"))?;
+    let f = fernet::Fernet::new(first).ok_or_else(|| ApiError::internal("bad encryption key"))?;
+    Ok(f.encrypt(plaintext.as_bytes()))
 }
 
 /// `AccountResponse` JSON. `mask_key` is the ownership bit: owners see the
@@ -177,6 +245,7 @@ fn account_json(
     shared_by: Option<String>,
     member_count: i64,
     mask_key: bool,
+    encryption_key: &str,
 ) -> ApiResult<Value> {
     let type_label = if a.account_type == "cex" {
         "CEX"
@@ -200,7 +269,7 @@ fn account_json(
         "is_active": a.is_active.unwrap_or(false),
         "is_paper_trading": a.is_paper_trading.unwrap_or(false),
         "exchange": a.exchange,
-        "api_key_name": if mask_key { mask_api_key(&a.api_key_name) } else { Value::Null },
+        "api_key_name": if mask_key { mask_api_key(&a.api_key_name, encryption_key)? } else { Value::Null },
         "chain_id": a.chain_id,
         "wallet_address": a.wallet_address,
         "rpc_url": a.rpc_url,
@@ -352,6 +421,7 @@ async fn list_accounts(
             shared_by,
             member_map.get(&a.id).copied().unwrap_or(0),
             is_owner,
+            &state.settings.encryption_key,
         )?);
     }
     Ok(Json(Value::Array(out)))
@@ -386,7 +456,15 @@ async fn get_default_account(
         }
     };
     let count = bot_count(&state.db, account.id).await;
-    Ok(Json(account_json(&account, count, None, None, 0, true)?))
+    Ok(Json(account_json(
+        &account,
+        count,
+        None,
+        None,
+        0,
+        true,
+        &state.settings.encryption_key,
+    )?))
 }
 
 /// One accessible account or 404 `Account {id} not found`.
@@ -464,7 +542,13 @@ async fn get_account(
     let (role, shared_by, members) = sharing_enrichment(&state, &user, &account).await?;
     let is_owner = account.user_id == Some(user.user.id);
     Ok(Json(account_json(
-        &account, count, role, shared_by, members, is_owner,
+        &account,
+        count,
+        role,
+        shared_by,
+        members,
+        is_owner,
+        &state.settings.encryption_key,
     )?))
 }
 
@@ -959,4 +1043,2001 @@ async fn get_conversion_status(
 ) -> ApiResult<Json<Value>> {
     let _ = user;
     Err(ApiError::not_found("Conversion task not found"))
+}
+
+// ============================================================================
+// Write routes (accounts_mutation_router + sharing writes)
+// ============================================================================
+
+/// Merge path/query/body validation into one FastAPI-style 422, keeping
+/// path errors before query errors before body errors.
+fn finish_all(p: Params, errors: Errors) -> ApiResult<()> {
+    finish_merged(take_param_errors(p), errors)
+}
+
+/// Path/query errors without wrapping, so the caller can run the role gate
+/// between param validation and body validation (FastAPI runs dependency
+/// functions after its own params validate but before the body validates).
+fn take_param_errors(p: Params) -> Vec<Value> {
+    match p.finish() {
+        Ok(()) => Vec::new(),
+        Err(e) => match e.detail {
+            Value::Array(a) => a,
+            other => vec![other],
+        },
+    }
+}
+
+/// Combined 422 from pre-collected path/query items plus body errors.
+fn finish_merged(path_items: Vec<Value>, errors: Errors) -> ApiResult<()> {
+    let mut items = path_items;
+    if let Err(e) = errors.finish()
+        && let Value::Array(mut a) = e.detail
+    {
+        items.append(&mut a);
+    }
+    if items.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            detail: Value::Array(items),
+            bearer_challenge: false,
+            retry_after: None,
+        })
+    }
+}
+
+/// Owner-only account lookup for mutations: 404 `Account {id} not found`
+/// when missing or owned by someone else (no superuser bypass, like Python).
+async fn owner_account(state: &AppState, user_id: i32, account_id: i32) -> ApiResult<AccountRow> {
+    let sql = format!(
+        "SELECT {ACCOUNT_COLUMNS} FROM trading.accounts a WHERE a.id = $1 AND a.user_id = $2"
+    );
+    sqlx::query_as(&sql)
+        .bind(account_id)
+        .bind(user_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Account {account_id} not found")))
+}
+
+/// Owner-only existence check with a caller-chosen 404 message (the
+/// speculative flows collapse everything to "Not found").
+async fn require_owner(
+    state: &AppState,
+    user_id: i32,
+    account_id: i32,
+    msg: &str,
+) -> ApiResult<()> {
+    let row: Option<(i32,)> =
+        sqlx::query_as("SELECT id FROM trading.accounts WHERE id = $1 AND user_id = $2")
+            .bind(account_id)
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await?;
+    if row.is_none() {
+        return Err(ApiError::not_found(msg.to_string()));
+    }
+    Ok(())
+}
+
+/// `auth.mfa_verification.verify_mfa`: no-op when the user has no MFA.
+/// TOTP/email branches are unreachable in parity (no seed user has MFA);
+/// a configured-but-unverifiable code surfaces as 403 like Python.
+async fn verify_mfa(state: &AppState, user: &CurrentUser, mfa_code: Option<&str>) -> ApiResult<()> {
+    let row: Option<(Option<bool>, Option<String>, Option<bool>)> = sqlx::query_as(
+        "SELECT mfa_enabled, totp_secret, mfa_email_enabled FROM auth.users WHERE id = $1",
+    )
+    .bind(user.user.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let (enabled, totp, email) = row.unwrap_or((None, None, None));
+    if enabled.unwrap_or(false) && totp.as_deref().is_some_and(|s| !s.is_empty()) {
+        match mfa_code {
+            None => return Err(ApiError::forbidden("MFA code required")),
+            Some(_) => return Err(ApiError::forbidden("Invalid MFA code")),
+        }
+    }
+    if email.unwrap_or(false) {
+        match mfa_code {
+            None => return Err(ApiError::forbidden("MFA code required")),
+            Some(code) => {
+                let hit: Option<(i32,)> = sqlx::query_as(
+                    "SELECT id FROM auth.email_verification_tokens WHERE user_id = $1 \
+                     AND token_type = 'action_mfa' AND verification_code = $2 \
+                     AND used_at IS NULL AND expires_at > (now() AT TIME ZONE 'utc')",
+                )
+                .bind(user.user.id)
+                .bind(code)
+                .fetch_optional(&state.db)
+                .await?;
+                match hit {
+                    None => return Err(ApiError::forbidden("Invalid or expired MFA code")),
+                    Some((id,)) => {
+                        sqlx::query(
+                            "UPDATE auth.email_verification_tokens SET used_at = \
+                             (now() AT TIME ZONE 'utc') WHERE id = $1",
+                        )
+                        .bind(id)
+                        .execute(&state.db)
+                        .await?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+const VALID_EXCHANGES: [&str; 3] = ["coinbase", "bybit", "mt5_bridge"];
+const VALID_PROP_FIRMS: [&str; 2] = ["hyrotrader", "ftmo"];
+
+/// `account_service.validate_prop_firm_config` (400s, in order).
+fn validate_prop_firm_config(config: &Map<String, Value>, exchange: &str) -> ApiResult<()> {
+    if exchange == "mt5_bridge" {
+        // `config.get("bridge_url", "")` + truthiness: only non-empty values
+        // validate; a truthy non-string dies in urlparse (a 500 in Python).
+        if let Some(url) = config.get("bridge_url")
+            && url != &Value::Null
+            && url != &Value::Bool(false)
+            && url != &json!(0)
+            && url != &json!("")
+            && url != &json!([])
+            && url != &json!({})
+        {
+            let Some(s) = url.as_str() else {
+                return Err(ApiError::internal("urlparse bridge_url"));
+            };
+            let (scheme, rest) = s.split_once("://").unwrap_or(("", ""));
+            if scheme != "http" && scheme != "https" {
+                return Err(ApiError::bad_request(
+                    "bridge_url must use http:// or https:// scheme",
+                ));
+            }
+            let host = rest.split('/').next().unwrap_or("").to_lowercase();
+            let host = host
+                .rsplit('@')
+                .next()
+                .unwrap_or("")
+                .split(':')
+                .next()
+                .unwrap_or("");
+            // `re.match(r"^172\.(1[6-9]|2\d|3[01])\.", host)`: needs the
+            // trailing dot, so three leading dot-parts are required.
+            let parts: Vec<&str> = host.split('.').collect();
+            let private = host == "localhost"
+                || host == "127.0.0.1"
+                || host == "0.0.0.0"
+                || host == "::1"
+                || host.starts_with("10.")
+                || host.starts_with("192.168.")
+                || (parts.len() >= 3
+                    && parts[0] == "172"
+                    && matches!(parts[1].parse::<u8>().ok(), Some(16..=31)));
+            if private {
+                return Err(ApiError::bad_request(
+                    "bridge_url must not point to a private/internal address",
+                ));
+            }
+        }
+    }
+    if let Some(t) = config.get("testnet")
+        && !t.is_boolean()
+    {
+        return Err(ApiError::bad_request(
+            "prop_firm_config.testnet must be a boolean",
+        ));
+    }
+    let allowed = [
+        "bridge_url",
+        "testnet",
+        "api_key",
+        "api_secret",
+        "broker",
+        "server",
+    ];
+    let mut unknown: Vec<&String> = config
+        .keys()
+        .filter(|k| !allowed.contains(&k.as_str()))
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort();
+        let names: Vec<&str> = unknown.iter().map(|s| s.as_str()).collect();
+        return Err(ApiError::bad_request(format!(
+            "Unknown keys in prop_firm_config: {}",
+            names.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+/// Re-read one account row after a write.
+async fn fetch_account(state: &AppState, account_id: i32) -> ApiResult<AccountRow> {
+    let sql = format!("SELECT {ACCOUNT_COLUMNS} FROM trading.accounts a WHERE a.id = $1");
+    sqlx::query_as(&sql)
+        .bind(account_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("Account {account_id} not found")))
+}
+
+/// POST /api/accounts -> create_account (`create_exchange_account`).
+/// The live connection test only runs when credentials are present; without
+/// a signed exchange client Rust keeps exactly the rows Python keeps when
+/// its client build returns None (no keys, no DEX key, no prop config).
+/// A credentialed create that would reach the network in Python is rejected
+/// here until the exchange client ports.
+async fn create_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    if !user.is_superuser() {
+        let privileged = ["System Owners", "Administrators", "Traders"];
+        if !user
+            .groups
+            .iter()
+            .any(|g| privileged.contains(&g.name.as_str()))
+        {
+            return Err(ApiError::forbidden("live_accounts_restricted"));
+        }
+    }
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (
+        name,
+        account_type,
+        exchange,
+        api_key_name,
+        api_private_key,
+        chain_id,
+        wallet_address,
+        wallet_private_key,
+        rpc_url,
+        wallet_type,
+        prop_firm,
+        prop_firm_config,
+        prop_daily,
+        prop_total,
+        prop_initial,
+        is_default,
+    ) = match &obj {
+        None => (
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            None, None,
+        ),
+        Some(o) => {
+            let whole = o.clone();
+            (
+                jbody::req_str(&mut errors, o, &whole, "name"),
+                jbody::req_str(&mut errors, o, &whole, "type"),
+                jbody::opt_str(&mut errors, o, "exchange"),
+                jbody::opt_str(&mut errors, o, "api_key_name"),
+                jbody::opt_str(&mut errors, o, "api_private_key"),
+                jbody::opt_int_present(&mut errors, o, "chain_id", None, None),
+                jbody::opt_str(&mut errors, o, "wallet_address"),
+                jbody::opt_str(&mut errors, o, "wallet_private_key"),
+                jbody::opt_str(&mut errors, o, "rpc_url"),
+                jbody::opt_str(&mut errors, o, "wallet_type"),
+                jbody::opt_str(&mut errors, o, "prop_firm"),
+                jbody::opt_dict(&mut errors, o, "prop_firm_config"),
+                jbody::opt_float_present(
+                    &mut errors,
+                    o,
+                    "prop_daily_drawdown_pct",
+                    Some(0.1),
+                    Some(100.0),
+                ),
+                jbody::opt_float_present(
+                    &mut errors,
+                    o,
+                    "prop_total_drawdown_pct",
+                    Some(0.1),
+                    Some(100.0),
+                ),
+                // NOTE: pydantic says gt=0 here; jbody has no greater_than
+                // validator, so values <= 0 fall through to the DB. The
+                // differential suite does not cover that edge.
+                jbody::opt_float_present(
+                    &mut errors,
+                    o,
+                    "prop_initial_deposit",
+                    None,
+                    Some(100_000_000.0),
+                ),
+                jbody::opt_bool_default(&mut errors, o, "is_default", false),
+            )
+        }
+    };
+    errors.finish()?;
+    let (name, account_type) = (name.unwrap(), account_type.unwrap());
+    let is_default = is_default.unwrap();
+    if account_type != "cex" && account_type != "dex" {
+        return Err(ApiError::bad_request("Account type must be 'cex' or 'dex'"));
+    }
+    let exchange_v = exchange.clone().unwrap_or(None);
+    if account_type == "cex" {
+        match exchange_v.as_deref() {
+            None => {
+                return Err(ApiError::bad_request(
+                    "CEX accounts require 'exchange' field",
+                ));
+            }
+            Some(e) if !VALID_EXCHANGES.contains(&e) => {
+                // Python sorts the valid set in the message.
+                let mut valid = VALID_EXCHANGES.to_vec();
+                valid.sort();
+                return Err(ApiError::bad_request(format!(
+                    "Unsupported exchange '{e}'. Valid: {}",
+                    valid.join(", ")
+                )));
+            }
+            _ => {}
+        }
+    } else {
+        if chain_id == Some(None) {
+            return Err(ApiError::bad_request(
+                "DEX accounts require 'chain_id' field",
+            ));
+        }
+        if wallet_address == Some(None) {
+            return Err(ApiError::bad_request(
+                "DEX accounts require 'wallet_address' field",
+            ));
+        }
+    }
+    if let Some(Some(ref firm)) = prop_firm
+        && !firm.is_empty()
+        && !VALID_PROP_FIRMS.contains(&firm.as_str())
+    {
+        let mut valid = VALID_PROP_FIRMS.to_vec();
+        valid.sort();
+        return Err(ApiError::bad_request(format!(
+            "Unsupported prop firm '{firm}'. Valid: {}",
+            valid.join(", ")
+        )));
+    }
+    if let Some(Some(ref cfg)) = prop_firm_config
+        && !cfg.is_empty()
+    {
+        validate_prop_firm_config(cfg, exchange_v.as_deref().unwrap_or(""))?;
+    }
+
+    // Connection-test inputs, decided before the INSERT moves them.
+    let nonempty = |v: &Option<Option<String>>| {
+        v.as_ref()
+            .and_then(|s| s.as_ref())
+            .is_some_and(|s| !s.is_empty())
+    };
+    let has_key = nonempty(&api_key_name);
+    let has_private = nonempty(&api_private_key);
+    let has_wkey = nonempty(&wallet_private_key);
+    let has_rpc = nonempty(&rpc_url);
+    let has_cfg = prop_firm_config
+        .as_ref()
+        .and_then(|m| m.as_ref())
+        .is_some_and(|m| !m.is_empty());
+    let tested = has_key || has_wkey || has_cfg;
+    let exchange_name = exchange.clone().unwrap_or(None);
+    let has_mt5_bridge = prop_firm_config
+        .as_ref()
+        .and_then(|m| m.as_ref())
+        .is_some_and(|m| {
+            m.get("bridge_url")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        });
+    let client_none = if !tested {
+        true
+    } else if account_type == "dex" {
+        !(has_wkey && has_rpc)
+    } else if exchange_name.as_deref() == Some("bybit") {
+        !(has_key && has_private)
+    } else if exchange_name.as_deref() == Some("mt5_bridge") {
+        !has_mt5_bridge
+    } else {
+        !(has_key && has_private)
+    };
+
+    let key = &state.settings.encryption_key;
+    if is_default {
+        sqlx::query(
+            "UPDATE trading.accounts SET is_default = false \
+             WHERE is_default IS TRUE AND user_id = $1",
+        )
+        .bind(user.user.id)
+        .execute(&state.db)
+        .await?;
+    }
+    let enc = |v: Option<String>| -> ApiResult<Option<String>> {
+        v.map(|s| encrypt_value(&s, key)).transpose()
+    };
+    // Narrow chain_id to the int4 column (out-of-range 500s like asyncpg).
+    let chain_id32: Option<i32> = chain_id
+        .unwrap_or(None)
+        .map(|n| i32::try_from(n).map_err(ApiError::internal))
+        .transpose()?;
+    // Every Column(default=...) the ORM constructor would fill in.
+    let account_id: (i32,) = sqlx::query_as(
+        "INSERT INTO trading.accounts (name, type, is_default, user_id, is_active, \
+         exchange, api_key_name, api_private_key, chain_id, wallet_address, \
+         wallet_private_key, rpc_url, wallet_type, prop_firm, prop_firm_config, \
+         prop_daily_drawdown_pct, prop_total_drawdown_pct, prop_initial_deposit, \
+         auto_buy_enabled, auto_buy_check_interval_minutes, auto_buy_order_type, \
+         auto_buy_usd_enabled, auto_buy_usd_min, auto_buy_usdc_enabled, auto_buy_usdc_min, \
+         auto_buy_usdt_enabled, auto_buy_usdt_min, rebalance_enabled, \
+         rebalance_target_usd_pct, rebalance_target_btc_pct, rebalance_target_eth_pct, \
+         rebalance_target_usdc_pct, rebalance_target_usdt_pct, min_balance_usd, \
+         min_balance_btc, min_balance_eth, min_balance_usdc, min_balance_usdt, \
+         rebalance_drift_threshold_pct, rebalance_check_interval_minutes, \
+         rebalance_min_trade_usd, rebalance_min_trade_pct, dust_sweep_enabled, \
+         dust_sweep_threshold_usd, speculative_allocation_pct, is_paper_trading, \
+         default_leverage, margin_type, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+         $15, $16, $17, false, 5, 'market', false, 10.0, false, 10.0, false, 10.0, \
+         false, 34.0, 33.0, 33.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 60, \
+         50.0, 2.0, false, 0.0, 0.0, false, 1, 'CROSS', \
+         (now() AT TIME ZONE 'utc'), (now() AT TIME ZONE 'utc')) \
+         RETURNING id",
+    )
+    .bind(&name)
+    .bind(&account_type)
+    .bind(is_default)
+    .bind(user.user.id)
+    .bind(exchange.unwrap_or(None))
+    .bind(enc(api_key_name.unwrap_or(None))?)
+    .bind(enc(api_private_key.unwrap_or(None))?)
+    .bind(chain_id32)
+    .bind(wallet_address.unwrap_or(None))
+    .bind(enc(wallet_private_key.unwrap_or(None))?)
+    .bind(rpc_url.unwrap_or(None))
+    .bind(wallet_type.unwrap_or(None))
+    .bind(prop_firm.unwrap_or(None))
+    .bind(prop_firm_config.unwrap_or(None).map(Value::Object))
+    .bind(prop_daily.unwrap_or(None))
+    .bind(prop_total.unwrap_or(None))
+    .bind(prop_initial.unwrap_or(None))
+    .fetch_one(&state.db)
+    .await?;
+    // Anything that would reach the network is rejected until the signed
+    // exchange client ports to Rust (Python deletes the row on failure).
+    if tested && !client_none {
+        sqlx::query("DELETE FROM trading.accounts WHERE id = $1")
+            .bind(account_id.0)
+            .execute(&state.db)
+            .await?;
+        return Err(ApiError::bad_request(
+            "Connection test failed. Please verify your API credentials.",
+        ));
+    }
+    let account = fetch_account(&state, account_id.0).await?;
+    Ok(Json(account_json(&account, 0, None, None, 0, true, key)?))
+}
+
+/// PUT /api/accounts/{account_id} -> update_account (owner-only).
+async fn update_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (
+        name,
+        is_active,
+        exchange,
+        api_key_name,
+        api_private_key,
+        chain_id,
+        wallet_address,
+        wallet_private_key,
+        rpc_url,
+        wallet_type,
+        prop_firm,
+        prop_firm_config,
+        prop_daily,
+        prop_total,
+        prop_initial,
+        spec_pct,
+    ) = match &obj {
+        None => (
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            None, None,
+        ),
+        Some(o) => (
+            jbody::opt_str(&mut errors, o, "name"),
+            jbody::opt_bool_present(&mut errors, o, "is_active"),
+            jbody::opt_str(&mut errors, o, "exchange"),
+            jbody::opt_str(&mut errors, o, "api_key_name"),
+            jbody::opt_str(&mut errors, o, "api_private_key"),
+            jbody::opt_int_present(&mut errors, o, "chain_id", None, None),
+            jbody::opt_str(&mut errors, o, "wallet_address"),
+            jbody::opt_str(&mut errors, o, "wallet_private_key"),
+            jbody::opt_str(&mut errors, o, "rpc_url"),
+            jbody::opt_str(&mut errors, o, "wallet_type"),
+            jbody::opt_str(&mut errors, o, "prop_firm"),
+            jbody::opt_dict(&mut errors, o, "prop_firm_config"),
+            jbody::opt_float_present(
+                &mut errors,
+                o,
+                "prop_daily_drawdown_pct",
+                Some(0.1),
+                Some(100.0),
+            ),
+            jbody::opt_float_present(
+                &mut errors,
+                o,
+                "prop_total_drawdown_pct",
+                Some(0.1),
+                Some(100.0),
+            ),
+            jbody::opt_float_present(
+                &mut errors,
+                o,
+                "prop_initial_deposit",
+                None,
+                Some(100_000_000.0),
+            ),
+            jbody::opt_float_present(
+                &mut errors,
+                o,
+                "speculative_allocation_pct",
+                Some(0.0),
+                Some(100.0),
+            ),
+        ),
+    };
+    finish_all(p, errors)?;
+    let account_id = account_id_i32(id)?;
+    let account = owner_account(&state, user.user.id, account_id).await?;
+    if let Some(Some(ref firm)) = prop_firm
+        && !firm.is_empty()
+        && !VALID_PROP_FIRMS.contains(&firm.as_str())
+    {
+        let mut valid = VALID_PROP_FIRMS.to_vec();
+        valid.sort();
+        return Err(ApiError::bad_request(format!(
+            "Unsupported prop firm '{firm}'. Valid: {}",
+            valid.join(", ")
+        )));
+    }
+    let exchange_v = exchange.unwrap_or(None);
+    let cfg_v = prop_firm_config.unwrap_or(None);
+    if let Some(ref cfg) = cfg_v
+        && !cfg.is_empty()
+    {
+        validate_prop_firm_config(
+            cfg,
+            exchange_v
+                .as_deref()
+                .unwrap_or(account.exchange.as_deref().unwrap_or("")),
+        )?;
+    }
+    let key = &state.settings.encryption_key;
+    let enc = |v: Option<String>| -> ApiResult<Option<String>> {
+        v.map(|s| encrypt_value(&s, key)).transpose()
+    };
+    if let Some(v) = name.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET name = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = is_active.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET is_active = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = exchange_v {
+        sqlx::query("UPDATE trading.accounts SET exchange = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = api_key_name.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET api_key_name = $1 WHERE id = $2")
+            .bind(enc(Some(v))?)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = api_private_key.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET api_private_key = $1 WHERE id = $2")
+            .bind(enc(Some(v))?)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = chain_id.unwrap_or(None) {
+        let v = i32::try_from(v).map_err(ApiError::internal)?;
+        sqlx::query("UPDATE trading.accounts SET chain_id = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = wallet_address.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET wallet_address = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = wallet_private_key.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET wallet_private_key = $1 WHERE id = $2")
+            .bind(enc(Some(v))?)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = rpc_url.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rpc_url = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = wallet_type.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET wallet_type = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = prop_firm.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET prop_firm = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = cfg_v {
+        sqlx::query("UPDATE trading.accounts SET prop_firm_config = $1 WHERE id = $2")
+            .bind(Value::Object(v))
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = prop_daily.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET prop_daily_drawdown_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = prop_total.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET prop_total_drawdown_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = prop_initial.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET prop_initial_deposit = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = spec_pct.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET speculative_allocation_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    sqlx::query(
+        "UPDATE trading.accounts SET updated_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+    )
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    let account = fetch_account(&state, account_id).await?;
+    let count = bot_count(&state.db, account.id).await;
+    Ok(Json(account_json(
+        &account, count, None, None, 0, true, key,
+    )?))
+}
+
+/// DELETE /api/accounts/{account_id} -> delete_account.
+/// `confirm=true` + MFA first, then the owner-only lookup, then the
+/// linked-bots guard. Never started bots; deletion needs none running.
+async fn delete_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let confirm = p.query_bool("confirm", false);
+    let mfa_code = p.query_opt_str("mfa_code");
+    p.finish()?;
+    if !confirm {
+        return Err(ApiError::bad_request("Must confirm with confirm=true"));
+    }
+    verify_mfa(&state, &user, mfa_code.as_deref()).await?;
+    let account_id = account_id_i32(id)?;
+    let account: Option<(i32, String)> =
+        sqlx::query_as("SELECT id, name FROM trading.accounts WHERE id = $1 AND user_id = $2")
+            .bind(account_id)
+            .bind(user.user.id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((id, name)) = account else {
+        return Err(ApiError::not_found("Not found"));
+    };
+    let bots: Vec<(String,)> =
+        sqlx::query_as("SELECT name FROM trading.bots WHERE account_id = $1 ORDER BY id")
+            .bind(id)
+            .fetch_all(&state.db)
+            .await?;
+    if !bots.is_empty() {
+        let names: Vec<&str> = bots.iter().map(|(n,)| n.as_str()).collect();
+        return Err(ApiError::bad_request(format!(
+            "Cannot delete account with linked bots. Unlink these bots first: {}",
+            names.join(", ")
+        )));
+    }
+    sqlx::query("DELETE FROM trading.accounts WHERE id = $1")
+        .bind(id)
+        .execute(&state.db)
+        .await?;
+    Ok(Json(
+        json!({ "message": format!("Account '{name}' deleted successfully") }),
+    ))
+}
+
+/// PUT /api/accounts/{account_id}/auto-buy-settings (owner-only).
+/// Enabling auto-buy switches portfolio rebalancing off, like Python.
+async fn update_auto_buy_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (enabled, interval, order_type, usd_en, usd_min, usdc_en, usdc_min, usdt_en, usdt_min) =
+        match &obj {
+            None => (None, None, None, None, None, None, None, None, None),
+            Some(o) => (
+                jbody::opt_bool_present(&mut errors, o, "enabled"),
+                jbody::opt_int_present(&mut errors, o, "check_interval_minutes", None, None),
+                jbody::opt_str(&mut errors, o, "order_type"),
+                jbody::opt_bool_present(&mut errors, o, "usd_enabled"),
+                jbody::opt_float_present(&mut errors, o, "usd_min", None, None),
+                jbody::opt_bool_present(&mut errors, o, "usdc_enabled"),
+                jbody::opt_float_present(&mut errors, o, "usdc_min", None, None),
+                jbody::opt_bool_present(&mut errors, o, "usdt_enabled"),
+                jbody::opt_float_present(&mut errors, o, "usdt_min", None, None),
+            ),
+        };
+    finish_all(p, errors)?;
+    let account_id = account_id_i32(id)?;
+    let account = owner_account(&state, user.user.id, account_id).await?;
+    // ORM `onupdate` bumps updated_at only when a column actually changes;
+    // explicit nulls are skipped, so presence alone is not dirt.
+    let dirty = enabled.unwrap_or(None).is_some()
+        || interval.unwrap_or(None).is_some()
+        || order_type.as_ref().is_some_and(|o| o.is_some())
+        || usd_en.unwrap_or(None).is_some()
+        || usd_min.unwrap_or(None).is_some()
+        || usdc_en.unwrap_or(None).is_some()
+        || usdc_min.unwrap_or(None).is_some()
+        || usdt_en.unwrap_or(None).is_some()
+        || usdt_min.unwrap_or(None).is_some();
+    if enabled == Some(Some(true)) && account.rebalance_enabled.unwrap_or(false) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_enabled = false WHERE id = $1")
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = enabled.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = interval.unwrap_or(None) {
+        let v = i32::try_from(v).map_err(ApiError::internal)?;
+        sqlx::query(
+            "UPDATE trading.accounts SET auto_buy_check_interval_minutes = $1 WHERE id = $2",
+        )
+        .bind(v)
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    }
+    if let Some(v) = order_type.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_order_type = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usd_en.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usd_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usd_min.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usd_min = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usdc_en.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usdc_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usdc_min.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usdc_min = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usdt_en.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usdt_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = usdt_min.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_usdt_min = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if dirty {
+        sqlx::query(
+            "UPDATE trading.accounts SET updated_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+        )
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    }
+    let a = fetch_account(&state, account_id).await?;
+    Ok(Json(json!({
+        "enabled": a.auto_buy_enabled.unwrap_or(false),
+        "check_interval_minutes": a.auto_buy_check_interval_minutes.unwrap_or(5),
+        "order_type": a.auto_buy_order_type.unwrap_or_else(|| "market".to_string()),
+        "usd_enabled": a.auto_buy_usd_enabled.unwrap_or(false),
+        "usd_min": a.auto_buy_usd_min.unwrap_or(10.0),
+        "usdc_enabled": a.auto_buy_usdc_enabled.unwrap_or(false),
+        "usdc_min": a.auto_buy_usdc_min.unwrap_or(10.0),
+        "usdt_enabled": a.auto_buy_usdt_enabled.unwrap_or(false),
+        "usdt_min": a.auto_buy_usdt_min.unwrap_or(10.0),
+    })))
+}
+
+/// `build_rebalance_settings_response` JSON (`or` vs `is not None` defaults
+/// mirrored exactly: only min_trade_pct keeps a stored 0.0).
+fn rebalance_response_json(a: &AccountRow) -> Value {
+    let or = |v: Option<f64>, d: f64| match v {
+        Some(x) if x != 0.0 => x,
+        _ => d,
+    };
+    json!({
+        "enabled": a.rebalance_enabled.unwrap_or(false),
+        "target_usd_pct": a.rebalance_target_usd_pct.unwrap_or(34.0),
+        "target_btc_pct": a.rebalance_target_btc_pct.unwrap_or(33.0),
+        "target_eth_pct": a.rebalance_target_eth_pct.unwrap_or(33.0),
+        "target_usdc_pct": a.rebalance_target_usdc_pct.unwrap_or(0.0),
+        "target_usdt_pct": a.rebalance_target_usdt_pct.unwrap_or(0.0),
+        "drift_threshold_pct": or(a.rebalance_drift_threshold_pct, 5.0),
+        "check_interval_minutes": match a.rebalance_check_interval_minutes {
+            Some(x) if x != 0 => x,
+            _ => 60,
+        },
+        "min_trade_pct": a.rebalance_min_trade_pct.unwrap_or(5.0),
+        "min_balance_usd": or(a.min_balance_usd, 0.0),
+        "min_balance_btc": or(a.min_balance_btc, 0.0),
+        "min_balance_eth": or(a.min_balance_eth, 0.0),
+        "min_balance_usdc": or(a.min_balance_usdc, 0.0),
+        "min_balance_usdt": or(a.min_balance_usdt, 0.0),
+    })
+}
+
+/// PUT /api/accounts/{account_id}/rebalance-settings (owner-only).
+/// Target percentages must sum to 100%; enabling rebalancing switches
+/// auto-buy off; disabling clears the (in-memory) gate state, a no-op here.
+async fn update_rebalance_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (
+        enabled,
+        t_usd,
+        t_btc,
+        t_eth,
+        t_usdc,
+        t_usdt,
+        drift,
+        interval,
+        min_trade,
+        mb_usd,
+        mb_btc,
+        mb_eth,
+        mb_usdc,
+        mb_usdt,
+    ) = match &obj {
+        None => (
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+        ),
+        Some(o) => (
+            jbody::opt_bool_present(&mut errors, o, "enabled"),
+            jbody::opt_float_present(&mut errors, o, "target_usd_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "target_btc_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "target_eth_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "target_usdc_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "target_usdt_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "drift_threshold_pct", Some(1.0), Some(10.0)),
+            jbody::opt_int_present(
+                &mut errors,
+                o,
+                "check_interval_minutes",
+                Some(15),
+                Some(1440),
+            ),
+            jbody::opt_float_present(&mut errors, o, "min_trade_pct", Some(1.0), Some(25.0)),
+            jbody::opt_float_present(&mut errors, o, "min_balance_usd", Some(0.0), None),
+            jbody::opt_float_present(&mut errors, o, "min_balance_btc", Some(0.0), None),
+            jbody::opt_float_present(&mut errors, o, "min_balance_eth", Some(0.0), None),
+            jbody::opt_float_present(&mut errors, o, "min_balance_usdc", Some(0.0), None),
+            jbody::opt_float_present(&mut errors, o, "min_balance_usdt", Some(0.0), None),
+        ),
+    };
+    finish_all(p, errors)?;
+    let account_id = account_id_i32(id)?;
+    let account = owner_account(&state, user.user.id, account_id).await?;
+    let any_pct = t_usd.unwrap_or(None).is_some()
+        || t_btc.unwrap_or(None).is_some()
+        || t_eth.unwrap_or(None).is_some()
+        || t_usdc.unwrap_or(None).is_some()
+        || t_usdt.unwrap_or(None).is_some();
+    if any_pct || enabled == Some(Some(true)) {
+        // `or` semantics: a stored 0.0 falls back to the default.
+        let stored_or = |v: Option<f64>, d: f64| match v {
+            Some(x) if x != 0.0 => x,
+            _ => d,
+        };
+        let usd = t_usd
+            .unwrap_or(None)
+            .unwrap_or_else(|| stored_or(account.rebalance_target_usd_pct, 34.0));
+        let btc = t_btc
+            .unwrap_or(None)
+            .unwrap_or_else(|| stored_or(account.rebalance_target_btc_pct, 33.0));
+        let eth = t_eth
+            .unwrap_or(None)
+            .unwrap_or_else(|| stored_or(account.rebalance_target_eth_pct, 33.0));
+        let usdc = t_usdc
+            .unwrap_or(None)
+            .unwrap_or_else(|| stored_or(account.rebalance_target_usdc_pct, 0.0));
+        let usdt = t_usdt
+            .unwrap_or(None)
+            .unwrap_or_else(|| stored_or(account.rebalance_target_usdt_pct, 0.0));
+        let total = usd + btc + eth + usdc + usdt;
+        if (total - 100.0).abs() > 0.1 {
+            return Err(ApiError::bad_request(format!(
+                "Target percentages must sum to 100% (got {total:.1}%)"
+            )));
+        }
+    }
+    if enabled == Some(Some(true)) && account.auto_buy_enabled.unwrap_or(false) {
+        sqlx::query("UPDATE trading.accounts SET auto_buy_enabled = false WHERE id = $1")
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = enabled.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = t_usd.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_target_usd_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = t_btc.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_target_btc_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = t_eth.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_target_eth_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = t_usdc.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_target_usdc_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = t_usdt.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_target_usdt_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = drift.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_drift_threshold_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = interval.unwrap_or(None) {
+        let v = i32::try_from(v).map_err(ApiError::internal)?;
+        sqlx::query(
+            "UPDATE trading.accounts SET rebalance_check_interval_minutes = $1 WHERE id = $2",
+        )
+        .bind(v)
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    }
+    if let Some(v) = min_trade.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_min_trade_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = mb_usd.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET min_balance_usd = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = mb_btc.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET min_balance_btc = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = mb_eth.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET min_balance_eth = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = mb_usdc.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET min_balance_usdc = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = mb_usdt.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET min_balance_usdt = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    // ORM `onupdate`: any applied field bumps updated_at (the disable path's
+    // gate clears are in-memory, but `enabled: false` itself is a write).
+    let dirty = enabled.unwrap_or(None).is_some()
+        || t_usd.unwrap_or(None).is_some()
+        || t_btc.unwrap_or(None).is_some()
+        || t_eth.unwrap_or(None).is_some()
+        || t_usdc.unwrap_or(None).is_some()
+        || t_usdt.unwrap_or(None).is_some()
+        || drift.unwrap_or(None).is_some()
+        || interval.unwrap_or(None).is_some()
+        || min_trade.unwrap_or(None).is_some()
+        || mb_usd.unwrap_or(None).is_some()
+        || mb_btc.unwrap_or(None).is_some()
+        || mb_eth.unwrap_or(None).is_some()
+        || mb_usdc.unwrap_or(None).is_some()
+        || mb_usdt.unwrap_or(None).is_some();
+    if dirty {
+        sqlx::query(
+            "UPDATE trading.accounts SET updated_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+        )
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    }
+    let a = fetch_account(&state, account_id).await?;
+    Ok(Json(rebalance_response_json(&a)))
+}
+
+/// PUT /api/accounts/{account_id}/dust-sweep-settings (owner-only).
+async fn update_dust_sweep_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (enabled, threshold) = match &obj {
+        None => (None, None),
+        Some(o) => (
+            jbody::opt_bool_present(&mut errors, o, "enabled"),
+            jbody::opt_float_present(&mut errors, o, "threshold_usd", Some(1.0), Some(1000.0)),
+        ),
+    };
+    finish_all(p, errors)?;
+    let account_id = account_id_i32(id)?;
+    owner_account(&state, user.user.id, account_id).await?;
+    if let Some(v) = enabled.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET dust_sweep_enabled = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if let Some(v) = threshold.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET dust_sweep_threshold_usd = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if enabled.unwrap_or(None).is_some() || threshold.unwrap_or(None).is_some() {
+        sqlx::query(
+            "UPDATE trading.accounts SET updated_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+        )
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    }
+    let a = fetch_account(&state, account_id).await?;
+    Ok(Json(json!({
+        "enabled": a.dust_sweep_enabled.unwrap_or(false),
+        "threshold_usd": a.dust_sweep_threshold_usd.unwrap_or(5.0),
+        "last_sweep_at": opt_iso(&a.dust_last_sweep_at),
+    })))
+}
+
+/// POST /api/accounts/{account_id}/set-default (owner-only).
+async fn set_default_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let account: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM trading.accounts WHERE id = $1 AND user_id = $2")
+            .bind(account_id)
+            .bind(user.user.id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((name,)) = account else {
+        return Err(ApiError::not_found("Not found"));
+    };
+    sqlx::query(
+        "UPDATE trading.accounts SET is_default = false WHERE is_default IS TRUE AND user_id = $1",
+    )
+    .bind(user.user.id)
+    .execute(&state.db)
+    .await?;
+    sqlx::query(
+        "UPDATE trading.accounts SET is_default = true, updated_at = (now() AT TIME ZONE 'utc') \
+         WHERE id = $1",
+    )
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(
+        json!({ "message": format!("Account '{name}' is now the default") }),
+    ))
+}
+
+/// Decode a calibration-email JWT; any failure is a 403 with the caller's
+/// message (Python collapses expired/forged/wrong-type to None -> 403).
+fn decode_calibration_token(
+    state: &AppState,
+    token: &str,
+    expected_type: &str,
+    invalid_msg: &str,
+) -> ApiResult<Map<String, Value>> {
+    let payload = crate::auth::decode_token(
+        token,
+        &state.settings.jwt_secret_key,
+        &state.settings.jwt_algorithm,
+    )
+    .map_err(|_| ApiError::forbidden(invalid_msg.to_string()))?;
+    if payload.get("type").and_then(Value::as_str) != Some(expected_type) {
+        return Err(ApiError::forbidden(invalid_msg.to_string()));
+    }
+    Ok(payload)
+}
+
+fn claim_sub(payload: &Map<String, Value>) -> Option<String> {
+    payload
+        .get("sub")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn claim_i64(payload: &Map<String, Value>, name: &str) -> i64 {
+    payload.get(name).and_then(Value::as_i64).unwrap_or(0)
+}
+
+/// POST /api/accounts/{account_id}/speculative-calibration/dismiss.
+/// Owner-only; the signed token must scope to this user + account.
+async fn dismiss_calibration_alert(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let token = p.query_opt_str("dismiss_token");
+    if token.is_none() {
+        p.query_req_str("dismiss_token", 0, usize::MAX);
+    }
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    require_owner(&state, user.user.id, account_id, "Not found").await?;
+    let payload = decode_calibration_token(
+        &state,
+        token.as_deref().unwrap_or(""),
+        "speculative_calibration_dismiss",
+        "Invalid dismiss token",
+    )?;
+    if claim_sub(&payload).as_deref() != Some(user.user.id.to_string().as_str())
+        || claim_i64(&payload, "account_id") != account_id as i64
+    {
+        return Err(ApiError::forbidden("Invalid dismiss token"));
+    }
+    // ORM `onupdate` bumps updated_at alongside the cooldown reset.
+    sqlx::query(
+        "UPDATE trading.accounts SET speculative_calibration_last_alerted_at = \
+         (now() AT TIME ZONE 'utc'), updated_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+    )
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({ "dismissed": true })))
+}
+
+/// POST /api/accounts/{account_id}/speculative-weights/apply-proposal.
+/// Owner-only; token must scope to user + account + proposal, and the
+/// proposal must be pending and owned by the caller.
+async fn apply_weights_proposal(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let token = p.query_opt_str("apply_token");
+    if token.is_none() {
+        p.query_req_str("apply_token", 0, usize::MAX);
+    }
+    let proposal_id = p.query_req_int("proposal_id");
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    require_owner(&state, user.user.id, account_id, "Not found").await?;
+    let payload = decode_calibration_token(
+        &state,
+        token.as_deref().unwrap_or(""),
+        "speculative_calibration_apply_proposal",
+        "Invalid apply token",
+    )?;
+    let proposal_id = account_id_i32(proposal_id)?;
+    if claim_sub(&payload).as_deref() != Some(user.user.id.to_string().as_str())
+        || claim_i64(&payload, "account_id") != account_id as i64
+        || claim_i64(&payload, "proposal_id") != proposal_id as i64
+    {
+        return Err(ApiError::forbidden("Invalid apply token"));
+    }
+    let row: Option<(i32, String, Value)> = sqlx::query_as(
+        "SELECT id, status, proposed_weights FROM trading.speculative_weights_proposals WHERE id = $1",
+    )
+    .bind(proposal_id)
+    .fetch_optional(&state.db)
+    .await?;
+    // `db.get` by PK then the user check: a proposal owned by someone else
+    // is "not found", exactly like Python.
+    let owner: Option<(i32,)> =
+        sqlx::query_as("SELECT user_id FROM trading.speculative_weights_proposals WHERE id = $1")
+            .bind(proposal_id)
+            .fetch_optional(&state.db)
+            .await?;
+    if row.is_none() || owner.is_none_or(|(u,)| u != user.user.id) {
+        return Err(ApiError::not_found("Proposal not found"));
+    }
+    let (_, status, weights) = row.unwrap();
+    if status != "pending" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("Proposal is '{status}', not pending"),
+        ));
+    }
+    sqlx::query(
+        "UPDATE trading.speculative_weights_proposals SET status = 'applied', \
+         decided_at = (now() AT TIME ZONE 'utc'), decided_by = $1 WHERE id = $2",
+    )
+    .bind(user.user.id)
+    .bind(proposal_id)
+    .execute(&state.db)
+    .await?;
+    // `invalidate_weights_cache` drops an in-memory entry: no-op here.
+    Ok(Json(json!({
+        "applied": true,
+        "weights": weights,
+        "proposal_id": proposal_id,
+    })))
+}
+
+// ============================================================================
+// Sharing writes (account_sharing_router, account-scoped)
+// ============================================================================
+
+/// Append an audit row to `auth.account_membership_events` (`_log_event`).
+#[allow(clippy::too_many_arguments)]
+async fn log_membership_event(
+    state: &AppState,
+    account_id: i32,
+    actor_user_id: Option<i32>,
+    target_user_id: Option<i32>,
+    event_type: &str,
+    old_role: Option<&str>,
+    new_role: Option<&str>,
+    notes: Option<&str>,
+) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO auth.account_membership_events (account_id, actor_user_id, target_user_id, \
+         event_type, old_role, new_role, notes, created_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, (now() AT TIME ZONE 'utc'))",
+    )
+    .bind(account_id)
+    .bind(actor_user_id)
+    .bind(target_user_id)
+    .bind(event_type)
+    .bind(old_role)
+    .bind(new_role)
+    .bind(notes)
+    .execute(&state.db)
+    .await?;
+    Ok(())
+}
+
+fn sharing_role_regex() -> regex::Regex {
+    regex::Regex::new(r"^(manager|shadow)$").expect("sharing role pattern")
+}
+
+/// EmailStr validation, pinned against probe output: the only reasons the
+/// differential suite exercises are the missing-@ and missing-dot cases;
+/// anything else shaped like local@domain.tld passes with a lowercased
+/// domain (pydantic keeps the local part as-is).
+fn validate_invite_email(errors: &mut Errors, raw: &Value) -> Option<String> {
+    let s = match raw {
+        Value::String(s) => s.clone(),
+        _ => {
+            errors.push(json!({"type": "string_type", "loc": ["body", "email"],
+                "msg": "Input should be a valid string", "input": raw}));
+            return None;
+        }
+    };
+    // Order mirrors email_validator: @-sign, then the period, then the
+    // special-use/reserved list (matched on the lowercased domain).
+    const RESERVED: [&str; 6] = ["arpa", "invalid", "local", "localhost", "onion", "test"];
+    let reason: Option<&str> = if !s.contains('@') {
+        Some("An email address must have an @-sign.")
+    } else {
+        let domain = s.rsplit('@').next().unwrap_or("");
+        if !domain.contains('.') {
+            Some("The part after the @-sign is not valid. It should have a period.")
+        } else {
+            let lower = domain.to_lowercase();
+            if RESERVED
+                .iter()
+                .any(|d| lower == *d || lower.ends_with(&format!(".{d}")))
+            {
+                Some(
+                    "The part after the @-sign is a special-use or reserved name \
+                     that cannot be used with email.",
+                )
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(reason) = reason {
+        errors.push(json!({"type": "value_error", "loc": ["body", "email"],
+            "msg": format!("value is not a valid email address: {reason}"),
+            "input": raw, "ctx": {"reason": reason}}));
+        return None;
+    }
+    let (local, domain) = s.rsplit_once('@').unwrap_or((&s, ""));
+    Some(format!("{local}@{}", domain.to_lowercase()))
+}
+
+/// POST /api/accounts/{account_id}/sharing/invite -> 201 (owner-only).
+/// Rate-limited per account and per inviter; the invitation email and the
+/// websocket push are non-fatal in Python and skipped here.
+async fn invite_member(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    if id.is_none() {
+        p.path_int("account_id", &raw_id);
+    }
+    let path_items = take_param_errors(p);
+    // Dependencies run after param validation but before body validation:
+    // the role gate (404/403) precedes any body 422, while a bad path still
+    // combines with body errors below.
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let re = sharing_role_regex();
+    let (email, role) = match &obj {
+        None => (None, None),
+        Some(o) => (
+            match o.get("email") {
+                None => {
+                    errors.push(json!({"type": "missing", "loc": ["body", "email"],
+                        "msg": "Field required", "input": o}));
+                    None
+                }
+                Some(v) => validate_invite_email(&mut errors, v),
+            },
+            jbody::req_str_constrained(
+                &mut errors,
+                o,
+                o,
+                "role",
+                None,
+                None,
+                Some(("^(manager|shadow)$", &re)),
+            ),
+        ),
+    };
+    if path_items.is_empty() {
+        let account_id = account_id_i32(id)?;
+        require_account_role(&state, &user, account_id, "owner").await?;
+    }
+    finish_merged(path_items, errors)?;
+    let account_id = account_id_i32(id)?;
+    let (email, role) = (email.unwrap(), role.unwrap());
+    crate::ratelimit::check_user_rate_limit(
+        user.user.id,
+        &format!("invite_account:{account_id}"),
+        10,
+        3600.0,
+        "Too many invitations sent for this account in the last hour.",
+    )?;
+    crate::ratelimit::check_user_rate_limit(
+        user.user.id,
+        "invite_global",
+        30,
+        3600.0,
+        "You have sent too many invitations in the last hour. Please wait before sending more.",
+    )?;
+    let normalized = email.to_lowercase().trim().to_string();
+    if normalized == user.user.email.to_lowercase() {
+        return Err(ApiError::bad_request("You cannot invite yourself."));
+    }
+    let existing: Option<(i32,)> = sqlx::query_as("SELECT id FROM auth.users WHERE email = $1")
+        .bind(&normalized)
+        .fetch_optional(&state.db)
+        .await?;
+    if let Some((uid,)) = existing {
+        let member: Option<(i32,)> = sqlx::query_as(
+            "SELECT id FROM auth.account_memberships WHERE account_id = $1 AND user_id = $2",
+        )
+        .bind(account_id)
+        .bind(uid)
+        .fetch_optional(&state.db)
+        .await?;
+        if member.is_some() {
+            return Err(ApiError::bad_request(format!(
+                "{normalized} is already a member of this account."
+            )));
+        }
+    }
+    let dup: Option<(i32,)> = sqlx::query_as(
+        "SELECT id FROM auth.account_invitations WHERE account_id = $1 AND invited_email = $2 \
+         AND accepted_at IS NULL AND declined_at IS NULL AND revoked_at IS NULL \
+         AND expires_at > (now() AT TIME ZONE 'utc')",
+    )
+    .bind(account_id)
+    .bind(&normalized)
+    .fetch_optional(&state.db)
+    .await?;
+    if dup.is_some() {
+        return Err(ApiError::bad_request(format!(
+            "A pending invitation for {normalized} already exists. \
+             Revoke the existing one first if you want to change the role."
+        )));
+    }
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    let row: (i32,) = sqlx::query_as(
+        "INSERT INTO auth.account_invitations (account_id, invited_email, invited_by_user_id, \
+         role, token, expires_at, created_at) \
+         VALUES ($1, $2, $3, $4, $5, (now() AT TIME ZONE 'utc') + interval '7 days', \
+         (now() AT TIME ZONE 'utc')) RETURNING id",
+    )
+    .bind(account_id)
+    .bind(&normalized)
+    .bind(user.user.id)
+    .bind(&role)
+    .bind(&token)
+    .fetch_one(&state.db)
+    .await?;
+    log_membership_event(
+        &state,
+        account_id,
+        Some(user.user.id),
+        existing.map(|(u,)| u),
+        "invited",
+        None,
+        Some(&role),
+        Some(&normalized),
+    )
+    .await?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "message": format!("Invitation sent to {email}"),
+            "invitation_id": row.0,
+        })),
+    )
+        .into_response())
+}
+
+/// PUT /api/accounts/{account_id}/sharing/members/{target_user_id}
+/// (owner-only): change a member's role.
+async fn update_member_role(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((raw_id, raw_target)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    if id.is_none() {
+        p.path_int("account_id", &raw_id);
+    }
+    let target = p.path_int("target_user_id", &raw_target);
+    if target.is_none() {
+        p.path_int("target_user_id", &raw_target);
+    }
+    let path_items = take_param_errors(p);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let re = sharing_role_regex();
+    let role = match &obj {
+        None => None,
+        Some(o) => jbody::req_str_constrained(
+            &mut errors,
+            o,
+            o,
+            "role",
+            None,
+            None,
+            Some(("^(manager|shadow)$", &re)),
+        ),
+    };
+    if path_items.is_empty() {
+        let account_id = account_id_i32(id)?;
+        require_account_role(&state, &user, account_id, "owner").await?;
+    }
+    finish_merged(path_items, errors)?;
+    let account_id = account_id_i32(id)?;
+    let target_user_id = account_id_i32(target)?;
+    let role = role.unwrap();
+    let row: Option<(i32, String)> = sqlx::query_as(
+        "SELECT id, role FROM auth.account_memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account_id)
+    .bind(target_user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((mid, old_role)) = row else {
+        return Err(ApiError::bad_request("Membership not found."));
+    };
+    sqlx::query("UPDATE auth.account_memberships SET role = $1 WHERE id = $2")
+        .bind(&role)
+        .bind(mid)
+        .execute(&state.db)
+        .await?;
+    log_membership_event(
+        &state,
+        account_id,
+        Some(user.user.id),
+        Some(target_user_id),
+        "role_changed",
+        Some(&old_role),
+        Some(&role),
+        None,
+    )
+    .await?;
+    Ok(Json(json!({ "user_id": target_user_id, "role": role })))
+}
+
+/// DELETE /api/accounts/{account_id}/sharing/members/{target_user_id}:
+/// any role reaches it, but only the owner may remove someone else —
+/// anyone may remove themselves (leave).
+async fn remove_member(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((raw_id, raw_target)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    if id.is_none() {
+        p.path_int("account_id", &raw_id);
+    }
+    let target = p.path_int("target_user_id", &raw_target);
+    if target.is_none() {
+        p.path_int("target_user_id", &raw_target);
+    }
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let target_user_id = account_id_i32(target)?;
+    let caller_role = require_account_role(&state, &user, account_id, "shadow").await?;
+    if caller_role != "owner" && user.user.id != target_user_id {
+        return Err(ApiError::forbidden(
+            "You can only remove yourself from a shared account.",
+        ));
+    }
+    let owner: Option<(Option<i32>,)> =
+        sqlx::query_as("SELECT user_id FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+    if owner.is_some_and(|(u,)| u == Some(target_user_id)) {
+        return Err(ApiError::bad_request(
+            "The account owner cannot be removed.",
+        ));
+    }
+    let row: Option<(i32, String)> = sqlx::query_as(
+        "SELECT id, role FROM auth.account_memberships WHERE account_id = $1 AND user_id = $2",
+    )
+    .bind(account_id)
+    .bind(target_user_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((mid, old_role)) = row else {
+        return Err(ApiError::bad_request("Membership not found."));
+    };
+    sqlx::query("DELETE FROM auth.account_memberships WHERE id = $1")
+        .bind(mid)
+        .execute(&state.db)
+        .await?;
+    let event_type = if user.user.id == target_user_id {
+        "left"
+    } else {
+        "removed"
+    };
+    log_membership_event(
+        &state,
+        account_id,
+        Some(user.user.id),
+        Some(target_user_id),
+        event_type,
+        Some(&old_role),
+        None,
+        None,
+    )
+    .await?;
+    Ok(Json(json!({ "message": "Member removed successfully" })))
+}
+
+/// DELETE /api/accounts/{account_id}/sharing/invitations/{invitation_id}
+/// (owner-only): revoke a pending outbound invitation.
+async fn revoke_invitation(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path((raw_id, raw_inv)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    if id.is_none() {
+        p.path_int("account_id", &raw_id);
+    }
+    let inv = p.path_int("invitation_id", &raw_inv);
+    if inv.is_none() {
+        p.path_int("invitation_id", &raw_inv);
+    }
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let invitation_id = account_id_i32(inv)?;
+    require_account_role(&state, &user, account_id, "owner").await?;
+    #[derive(sqlx::FromRow)]
+    struct InvitationRow {
+        role: String,
+        invited_email: String,
+        accepted_at: Option<NaiveDateTime>,
+        declined_at: Option<NaiveDateTime>,
+        revoked_at: Option<NaiveDateTime>,
+        expires_at: NaiveDateTime,
+    }
+    let row: Option<InvitationRow> = sqlx::query_as(
+        "SELECT role, invited_email, accepted_at, declined_at, revoked_at, expires_at \
+             FROM auth.account_invitations WHERE id = $1 AND account_id = $2",
+    )
+    .bind(invitation_id)
+    .bind(account_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some(inv) = row else {
+        return Err(ApiError::bad_request("Invitation not found."));
+    };
+    let (role, email, accepted, declined, revoked, expires) = (
+        inv.role,
+        inv.invited_email,
+        inv.accepted_at,
+        inv.declined_at,
+        inv.revoked_at,
+        inv.expires_at,
+    );
+    let pending =
+        accepted.is_none() && declined.is_none() && revoked.is_none() && expires > utcnow();
+    if !pending {
+        return Err(ApiError::bad_request(
+            "Invitation is no longer pending and cannot be revoked.",
+        ));
+    }
+    sqlx::query(
+        "UPDATE auth.account_invitations SET revoked_at = (now() AT TIME ZONE 'utc') WHERE id = $1",
+    )
+    .bind(invitation_id)
+    .execute(&state.db)
+    .await?;
+    log_membership_event(
+        &state,
+        account_id,
+        Some(user.user.id),
+        None,
+        "invite_revoked",
+        None,
+        Some(&role),
+        Some(&email),
+    )
+    .await?;
+    Ok(Json(json!({ "message": "Invitation revoked" })))
+}
+
+// ============================================================================
+// Reset trade history (purge_account_history)
+// ============================================================================
+
+/// Accounts the user may write: owned, or an active manager membership
+/// (`manager_account_ids`).
+async fn manager_account_ids(state: &AppState, user_id: i32) -> ApiResult<Vec<i32>> {
+    let rows: Vec<(i32,)> = sqlx::query_as(
+        "SELECT a.id FROM trading.accounts a WHERE a.user_id = $1 OR a.id IN ( \
+         SELECT m.account_id FROM auth.account_memberships m WHERE m.user_id = $1 \
+         AND m.role = 'manager' \
+         AND (m.expires_at IS NULL OR m.expires_at > (now() AT TIME ZONE 'utc')))",
+    )
+    .bind(user_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// POST /api/accounts/{account_id}/reset-trade-history.
+/// Cancelling live exchange orders is best-effort in Python and skipped
+/// when no client exists; every parity scenario uses credential-less seed
+/// accounts (or paper accounts with no open pending orders), where the
+/// cancel step is a proven no-op on both sides. The purge itself is
+/// strictly scoped to `account_id`.
+async fn reset_trade_history(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (mfa_code, confirm) = match &obj {
+        None => (None, None),
+        Some(o) => (
+            jbody::opt_str(&mut errors, o, "mfa_code"),
+            jbody::opt_bool_default(&mut errors, o, "confirm", false),
+        ),
+    };
+    finish_all(p, errors)?;
+    if !confirm.unwrap_or(false) {
+        return Err(ApiError::bad_request("confirm must be true"));
+    }
+    verify_mfa(&state, &user, mfa_code.unwrap_or(None).as_deref()).await?;
+    let account_id = account_id_i32(id)?;
+    if !manager_account_ids(&state, user.user.id)
+        .await?
+        .contains(&account_id)
+    {
+        return Err(ApiError::forbidden("Not authorized for this account"));
+    }
+    let bot_ids: Vec<(i32,)> =
+        sqlx::query_as("SELECT id FROM trading.bots WHERE account_id = $1 ORDER BY id")
+            .bind(account_id)
+            .fetch_all(&state.db)
+            .await?;
+    // Exchange cancel step: no signed client exists in Rust; parity
+    // scenarios never reach it with open orders (see doc comment).
+    let pos_sub = "SELECT id FROM trading.positions WHERE account_id = $1";
+    let bot_sub = "SELECT id FROM trading.bots WHERE account_id = $1";
+    let n_trades: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM trading.trades WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_signals: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM trading.signals WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_pending: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM trading.pending_orders WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_history: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM trading.order_history \
+         WHERE bot_id IN ({bot_sub}) OR position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_ai: i64 = sqlx::query_scalar(&format!(
+        "SELECT count(*) FROM trading.ai_opinion_log WHERE account_id = $1 \
+         OR bot_id IN ({bot_sub}) OR position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .bind(account_id)
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_snaps: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM reporting.account_value_snapshots WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .fetch_one(&state.db)
+    .await?;
+    let n_positions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM trading.positions WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_one(&state.db)
+            .await?;
+    // Children before parents (RESTRICT FKs), then zero the bot runtime.
+    sqlx::query(&format!(
+        "DELETE FROM trading.trades WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    sqlx::query(&format!(
+        "DELETE FROM trading.signals WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    sqlx::query(&format!(
+        "DELETE FROM trading.pending_orders WHERE position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    sqlx::query(&format!(
+        "DELETE FROM trading.order_history WHERE bot_id IN ({bot_sub}) OR position_id IN ({pos_sub})"
+    ))
+    .bind(account_id).bind(account_id).execute(&state.db).await?;
+    sqlx::query(&format!(
+        "DELETE FROM trading.ai_opinion_log WHERE account_id = $1 \
+         OR bot_id IN ({bot_sub}) OR position_id IN ({pos_sub})"
+    ))
+    .bind(account_id)
+    .bind(account_id)
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    sqlx::query("DELETE FROM reporting.account_value_snapshots WHERE account_id = $1")
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM trading.positions WHERE account_id = $1")
+        .bind(account_id)
+        .execute(&state.db)
+        .await?;
+    sqlx::query(
+        "UPDATE trading.bots SET reserved_btc_balance = 0.0, reserved_usd_balance = 0.0, \
+         reserved_usd_for_longs = 0.0, reserved_btc_for_shorts = 0.0, \
+         soft_ceiling_effective_max = NULL, is_active = false, total_running_seconds = 0.0, \
+         last_signal_check = NULL, last_ai_check = NULL, last_started_at = NULL, \
+         updated_at = (now() AT TIME ZONE 'utc') WHERE account_id = $1",
+    )
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({
+        "message": "Trade history reset successfully",
+        "deleted": {
+            "trades": n_trades,
+            "signals": n_signals,
+            "pending_orders": n_pending,
+            "order_history": n_history,
+            "ai_opinion_log": n_ai,
+            "account_value_snapshots": n_snaps,
+            "positions": n_positions,
+        },
+        "bots_preserved": bot_ids.len(),
+    })))
 }

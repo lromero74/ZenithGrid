@@ -156,6 +156,11 @@ If this file and reality disagree, fix the file.
 1. If trading stalls again: capture evidence first (`py-spy dump` of the
    trader into a throwaway install, several samples, plus CPU), then restart
    the trader (`zgctl.py restart trader --yes`) and fix the cause.
+   Restart discipline (Louis, 2026-09-29): only the services a release
+   requires, in dependency order — a trader restart resets the day-long
+   quote warmup. Persisted candle history is required work (see
+   docs/RUST_MIGRATION_PLAN.md "Post-v4 roadmap"): warmed candles go to
+   durable storage so restarts resume instead of re-downloading.
 2. Set `ENVIRONMENT=production` in prod `backend/.env` (currently unset, so
    the app runs its "development" defaults; the CORS guard only enforces in
    production). Low risk; do it with a quiet deploy.
