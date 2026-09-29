@@ -7,6 +7,7 @@ from functools import partial
 from typing import Any
 
 from app.coinbase_api.public_market_data import subscribe_public_rate_limits
+from app.database import async_session_maker
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
@@ -213,6 +214,10 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             shadow_evaluation_factory=shadow_evaluation_factory,
             execution_evaluation_factory=execution_evaluation_factory,
             route_ownership_controller=route_ownership_controller,
+            # start_market_stream only runs on trading-role processes (main.py
+            # returns early for PROCESS_ROLE=web), so the durable candle window
+            # is written by the trader alone.
+            history_session_factory=async_session_maker,
         )
         started = await supervisor.start()
         if not started:

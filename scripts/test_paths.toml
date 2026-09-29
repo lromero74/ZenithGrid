@@ -22,6 +22,15 @@ suites = { backend = "all" }
 globs = ["backend/migrations/**", "backend/update.py"]
 suites = { backend = "referencing" }
 
+# backend/alembic/versions holds migration drafts, but alembic is NOT wired:
+# no env.py, no config, no runner or deploy step executes them, and nothing
+# imports them. Table schema comes from the SQLAlchemy models via
+# init_db/create_all (covered through the import graph). If alembic is ever
+# wired up, change this to `referencing` and add a revision-chain test.
+[[rule]]
+globs = ["backend/alembic/**"]
+suites = {}
+
 [[rule]]
 globs = ["frontend/src/**"]
 suites = { frontend = "related" }
