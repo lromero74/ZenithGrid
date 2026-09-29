@@ -1,10 +1,22 @@
 """The route ledger is generated from reality and must be committed current."""
 
+import importlib.util
+import sys
+from pathlib import Path
+
 import httpx
 import pytest
 
 import ledger
 from conftest import covered_routes
+
+_ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "nginx_rust_map", _ROOT / "deployment" / "rust" / "nginx_rust_map.py"
+)
+rust_map = importlib.util.module_from_spec(_spec)
+sys.modules["nginx_rust_map"] = rust_map
+_spec.loader.exec_module(rust_map)
 
 
 @pytest.fixture(scope="module")
@@ -31,16 +43,40 @@ def test_every_ported_route_has_a_parity_scenario(generated):
 # emptying the Positions page Balances box in production). The set lives in
 # ledger.PYTHON_ONLY (single source); re-porting one of these requires a
 # working Rust exchange client AND removing it there.
-def test_client_dependent_routes_stay_python_side(generated):
+def test_client_dependent_routes_stay_python_side(generated, rust_server):
     known = {f"{r['method']} {r['path']}" for r in generated["routes"]}
     stale = sorted(set(ledger.PYTHON_ONLY) - known)
     assert not stale, f"PYTHON_ONLY names routes Python no longer has: {stale}"
-    served = [
-        f"{r['method']} {r['path']}"
+    # Probe the Rust server directly: ledger.build() masks PYTHON_ONLY keys
+    # to rust=False, so reading the ledger back can never catch a
+    # re-ported route — only a live probe can. A served probe is a
+    # violation unless a Rust capture template shadows the static path
+    # (e.g. /api/positions/{position_id} answers for page-summary); then
+    # the nginx exact pin (asserted below) is the production enforcement.
+    rust_templates = [
+        (r["method"], r["path"])
         for r in generated["routes"]
-        if r["rust"] and f"{r['method']} {r['path']}" in ledger.PYTHON_ONLY
+        if r["rust"] and r["method"] != "WS" and "{" in r["path"]
     ]
-    assert not served, f"Rust serves routes needing a live exchange client: {served}"
+    with httpx.Client(base_url=rust_server, timeout=30) as client:
+        served, shadowed = [], []
+        for key in sorted(ledger.PYTHON_ONLY):
+            if key not in known:
+                continue
+            method, path = key.split(" ", 1)
+            if not ledger.rust_serves(client, method, path):
+                continue
+            if any(m == method and rust_map.shadows(t, path) for m, t in rust_templates):
+                shadowed.append(key)
+            else:
+                served.append(key)
+    assert not served, f"Rust serves python-only routes (live client or process-local state): {served}"
+    # Every shadowed python-only route needs an exact zg_python pin or
+    # nginx delivers it to Rust despite the ledger (2026-09-29 Balances
+    # box outage).
+    rendered = rust_map.render(generated)
+    unpinned = [k for k in shadowed if f'"{k}" zg_python;' not in rendered]
+    assert not unpinned, f"shadowed python-only routes without an nginx exact pin: {unpinned}"
 
 
 def test_committed_ledger_is_current(generated, request):

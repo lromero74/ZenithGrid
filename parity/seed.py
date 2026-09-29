@@ -85,9 +85,11 @@ async def _populate(url: str) -> None:
             "(4, 'games:play', NULL), (5, 'social:chat', NULL), (6, 'games:multiplayer', NULL), "
             "(7, 'admin:users', NULL)",
             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
-            f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}')",
+            f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}'), "
+            f"(10, 'ephemeral', NULL, false, false, '{T0}')",
             f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
-            f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}')",
+            f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}'), "
+            f"(10, 'Ephemeral', NULL, false, '{T0}')",
             # Trader role (user 2) also gets games:multiplayer + admin:users so
             # game-history/donations-admin happy paths and the viewer role
             # (user 4: bots:read + games:play only) exercise the 403 branch.
@@ -101,6 +103,16 @@ async def _populate(url: str) -> None:
             f"({USER_ID}, '{SESSION_OK}', '{T0}', '{FAR_FUTURE}', true), "
             f"({USER_ID}, '{SESSION_EXPIRED}', '{T0}', '{PAST}', true), "
             f"({USER_ID}, '{SESSION_ENDED}', '{T0}', '{FAR_FUTURE}', false)",
+            # Admin parity: user 4 holds two active sessions with distinct
+            # timestamps (ordering proof) and NULL IPs (no geo lookup — the
+            # parity sandbox blocks Python's network but not the Rust side's,
+            # so any real IP would diverge).
+            "INSERT INTO auth.active_sessions (id, user_id, session_id, ip_address, user_agent, "
+            "created_at, expires_at, is_active) VALUES "
+            f"(10, {OTHER_ID}, '00000000-0000-4000-8000-000000000010', NULL, 'ParityAgent/1.0', "
+            f"'2026-09-02 10:00:00', '{FAR_FUTURE}', true), "
+            f"(11, {OTHER_ID}, '00000000-0000-4000-8000-000000000011', NULL, NULL, "
+            f"'2026-09-03 10:00:00', '{FAR_FUTURE}', true)",
             # Chat: user 2 is in channels 1 (read up to T0) and 2 (never read);
             # channel 3 excludes user 2. Deleted and pre-T0 messages don't count.
             f"INSERT INTO social.chat_channels (id, type, name, created_by, created_at, updated_at) VALUES "
