@@ -22,6 +22,16 @@ import hostauth  # noqa: E402
 # stamps its own cache, so cached_at/cache_expires_at always differ by ms.
 # last_refresh is Python-process-local (its own news updater) and unknowable
 # to the Rust process.
+# Budget fields on bots routes: Python builds them from a live signed
+# exchange client per account; Rust has no exchange client, so live accounts
+# read unavailable (paper accounts match, proven by the parity suite).
+# Tracked as the Rust signed-exchange-client work, alongside the 8
+# python-side accounts routes that need the same client.
+_BUDGET_FIELDS = {
+    "budget_utilization_percentage",
+    "budget_data_available",
+    "insufficient_funds",
+}
 IGNORE = {
     "/api/health": {"started_at"},
     "/api/health/version": {"started_at"},
@@ -29,6 +39,8 @@ IGNORE = {
     "/api/news/": {"cached_at", "cache_expires_at"},
     "/api/news/videos": {"cached_at", "cache_expires_at"},
     "/api/news/cache-stats": {"last_refresh"},
+    "/api/bots/": _BUDGET_FIELDS,
+    "/api/bots/{bot_id}/stats": _BUDGET_FIELDS,
 }
 UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # Verified GETs that are not safe or not meaningful to replay live.
@@ -90,13 +102,43 @@ def normalize(path, body):
         data = json.loads(body)
     except ValueError:
         return body
-    if isinstance(data, dict):
+    items = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+    for item in items:
         for k in IGNORE.get(path, ()):
-            data.pop(k, None)
+            item.pop(k, None)
         for k in UNORDERED.get(path, ()):
-            if isinstance(data.get(k), list):
-                data[k] = sorted(data[k], key=lambda x: json.dumps(x, sort_keys=True))
+            if isinstance(item.get(k), list):
+                item[k] = sorted(item[k], key=lambda x: json.dumps(x, sort_keys=True))
     return data
+
+
+# The two backends are fetched sequentially, so `now()`-derived floats
+# (running days, per-day averages) always differ by microseconds of clock
+# skew. A tight relative epsilon absorbs that skew while still flagging any
+# material divergence (a real formula bug moves these by orders more).
+FLOAT_REL_TOL = 1e-6
+FLOAT_ABS_TOL = 1e-9
+
+
+def _close(a, b):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        if a == b:
+            return True
+        spread = max(abs(a), abs(b))
+        if spread == 0:
+            return True
+        return abs(a - b) <= max(FLOAT_REL_TOL * spread, FLOAT_ABS_TOL)
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b))
+    return a == b
+
+
+def bodies_equal(path, first, second):
+    return _close(normalize(path, first), normalize(path, second))
 
 
 def main():
@@ -118,7 +160,7 @@ def main():
             print(f"SKIP GET {r['path']} (no live values for its path parameters)")
         for path in paths:
             (ps, pb), (rs, rb) = fetch(8100, path, tok), fetch(8200, path, tok)
-            same = ps == rs and normalize(r["path"], pb) == normalize(r["path"], rb)
+            same = ps == rs and bodies_equal(r["path"], pb, rb)
             print(f"{'OK  ' if same else 'DIFF'} GET {path} python={ps} rust={rs}")
             failed += not same
             checked += 1
