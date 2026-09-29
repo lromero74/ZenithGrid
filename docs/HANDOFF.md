@@ -45,17 +45,24 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-28 13:25 UTC)
+## State (2026-09-29 ~09:00 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
-  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.6**.
-  Rust: **rust-0.9.0** (16/394 routes on Rust behind nginx; shadow market
-  stream `zenithgrid-stream-rs` with canonical finalization + repair loop,
-  writing `zenith:market-stream-rs:*` only).
-- **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk),
-  `feature/rust-stream` (active Rust stream work, merges into `main`),
-  `archive/python-backend-v3.54.1` (frozen). Nothing else should exist on
-  origin.
+  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.8**,
+  trading live, warmup rebuilding (~44%, day-long on this link).
+  Rust shadow: **rust-0.9.7** (**227/394** routes on Rust behind nginx,
+  smoke **94/94**; shadow stream `zenithgrid-stream-rs` healthy, writing
+  `zenith:market-stream-rs:*` only). Python trader/web untouched.
+- **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
+  rust-0.9.7 + perf reports), `feature/rust-stream` (active Rust work,
+  merges into `main`), `archive/python-backend-v3.54.1` (frozen).
+  Nothing else should exist on origin.
+- **Standing policies** (Louis): trader restarts only for trader code
+  changes, dependency order, or confirmed-stuck recovery (watchdog
+  briefed, last resort); persisted candle history is required work
+  (Postgres window store, FINAL in docs/RUST_MIGRATION_PLAN.md);
+  restart approvals: Louis pre-approved the one backup + planned trader
+  restart that ships the candle store.
 
 ## Done recently
 
@@ -105,19 +112,22 @@ If this file and reality disagree, fix the file.
   per runner, always. Next: cut rust-0.9.x shadow release
   (checkpoint-isolation fix already merged), re-measure
   `compare_stream.py` OHLCV parity.
-- **Next route batches: bots done, positions/accounts redoing**
-  (2026-09-28/29): bots-detail finished 27 routes, parity green —
-  checkpointed by orchestrator to `rust-port/bots-detail` (da36064b),
-  awaiting integration. Positions (14 routes) and accounts (14/22; other
-  8 need a live signed exchange client absent in Rust) both finished and
-  reported green, but their isolated workspaces were auto-cleaned BEFORE
-  integration and the uncommitted work was LOST. Lesson: agents never
-  commit, so the orchestrator must snapshot landing work to the agent
-  branch immediately (as done for bots) — redo agents briefed for both
-  (`rust-port/positions-detail2`, `rust-port/accounts-remainder2`,
-  clusters 55452/55453). 233 routes remain minus bots-27 pending merge.
-  rust-0.9.3 (local_today + fernet rustcrypto) tagged, ship re-running
-  after a contention-flake on the shadow e2e gate test (passes alone).
+- **Rust route ports: accounts + positions + bots-stats landed, 0.9.7
+  live** (2026-09-29): accounts-remainder3 (14 routes, 123 scenarios),
+  positions-detail3 (25 routes, 155 scenarios) and bots-stats2 (real PnL,
+  budget utilization, Redis scan-telemetry, -0.0 fix, 8 new scenarios)
+  all verified by orchestrator (parity + fmt/clippy/cargo/flake8),
+  merged to `feature/rust-stream`, ledger **227/394**, pushed; agent
+  worktrees/branches removed. Redo work went to parent-owned worktrees
+  after the v1 workspace-cleanup loss — no repeat. `rust-0.9.7` tagged,
+  shipped, smoke **94/94**, nginx serving Rust (`x-zenith-backend:
+  rust`). Ship lesson: never pipe ship to `tail` (masks the exit code);
+  log to a file and read `SHIP-EXIT`. Smoke lesson: sequential
+  Python-then-Rust fetches need float epsilon (clock skew) + carve-outs
+  for live-only inputs (budget fields need a signed exchange client —
+  tracked debt, see Next #8). Stream parity at 0.9.7
+  (docs/rust_perf/stream-rust-0.9.7.json): ONE_MINUTE 95%, slow TFs lag
+  (ONE_HOUR 45%, FOUR_HOUR 34%) — rollup gap still open.
 
 ## Next (in priority order)
 
