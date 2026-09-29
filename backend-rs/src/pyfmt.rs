@@ -40,6 +40,27 @@ mod tests {
     }
 
     #[test]
+    fn repr_float_like_python() {
+        // Values checked against CPython repr().
+        assert_eq!(py_repr_float(0.0), "0.0");
+        assert_eq!(py_repr_float(-0.0), "-0.0");
+        assert_eq!(py_repr_float(1.0), "1.0");
+        assert_eq!(py_repr_float(-5.0), "-5.0");
+        assert_eq!(py_repr_float(2.5), "2.5");
+        assert_eq!(py_repr_float(100.0), "100.0");
+        assert_eq!(py_repr_float(0.1), "0.1");
+        assert_eq!(py_repr_float(0.001), "0.001");
+        assert_eq!(py_repr_float(0.0001), "0.0001");
+        assert_eq!(py_repr_float(0.00001), "1e-05");
+        assert_eq!(py_repr_float(1e10), "10000000000.0");
+        assert_eq!(py_repr_float(1e16), "1e+16");
+        assert_eq!(py_repr_float(1234567890123456.0), "1234567890123456.0");
+        assert_eq!(py_repr_float(3.3000000000000003), "3.3000000000000003");
+        assert_eq!(py_repr_float(2500.25), "2500.25");
+        assert_eq!(py_repr_float(-12.0), "-12.0");
+    }
+
+    #[test]
     fn title_like_python() {
         assert_eq!(py_title("take profit"), "Take Profit");
         assert_eq!(py_title("o'neil 2nd"), "O'Neil 2Nd");
@@ -64,6 +85,91 @@ pub fn py_floordiv(x: f64, y: f64) -> f64 {
         }
     } else {
         0.0_f64.copysign(x / y)
+    }
+}
+
+/// Python `repr`/`str` of a finite float: shortest round-trip digits, `repr`
+/// layout (scientific when E <= -4 or E >= 17 for value = 0.sig * 10^E,
+/// `.0` for integral values). Used for error messages that interpolate
+/// floats (`validate_strategy_config_bounds`, bidirectional budget sums).
+pub fn py_repr_float(v: f64) -> String {
+    if v.is_nan() {
+        return "nan".to_string();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 {
+            "inf".to_string()
+        } else {
+            "-inf".to_string()
+        };
+    }
+    if v == 0.0 {
+        return if v.is_sign_negative() {
+            "-0.0".to_string()
+        } else {
+            "0.0".to_string()
+        };
+    }
+    // Rust `{}` renders shortest round-trip decimal digits without exponent.
+    let raw = format!("{v}");
+    let neg = raw.starts_with('-');
+    let digits: String = raw.chars().filter(|c| c.is_ascii_digit()).collect();
+    let int_len: i64 = match raw.find('.') {
+        Some(i) => (i - usize::from(neg)) as i64,
+        None => digits.len() as i64,
+    };
+    let leading_zeros = digits.len() - digits.trim_start_matches('0').len();
+    let sig = digits.trim_start_matches('0');
+    let sig = if sig.is_empty() { "0" } else { sig };
+    // E: value = 0.sig * 10^E (E = floor(log10(v)) + 1). CPython uses
+    // scientific notation exactly when E <= -4 or E >= 17.
+    let exp = int_len - leading_zeros as i64;
+    let sign = if neg { "-" } else { "" };
+    if exp <= -4 || exp >= 17 {
+        let e = exp - 1;
+        let rest = sig[1..].trim_end_matches('0');
+        let mantissa = if rest.is_empty() {
+            sig[..1].to_string()
+        } else {
+            format!("{}.{}", &sig[..1], rest)
+        };
+        if e >= 0 {
+            format!("{sign}{mantissa}e+{e:02}")
+        } else {
+            format!("{sign}{mantissa}e-{e_abs:02}", e_abs = e.abs())
+        }
+    } else if exp <= 0 {
+        format!("{sign}0.{zeros}{sig}", zeros = "0".repeat((-exp) as usize))
+    } else {
+        let sig_len = sig.len() as i64;
+        if exp >= sig_len {
+            let int_part = format!("{sig}{}", "0".repeat((exp - sig_len) as usize));
+            format!("{sign}{int_part}.0")
+        } else {
+            let (head, tail) = sig.split_at(exp as usize);
+            let tail = tail.trim_end_matches('0');
+            if tail.is_empty() {
+                format!("{sign}{head}.0")
+            } else {
+                format!("{sign}{head}.{tail}")
+            }
+        }
+    }
+}
+
+/// Python `str` of a JSON number: ints plain, floats via `py_repr_float`.
+pub fn py_repr_num(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                i.to_string()
+            } else if let Some(f) = n.as_f64() {
+                py_repr_float(f)
+            } else {
+                n.to_string()
+            }
+        }
+        _ => v.to_string(),
     }
 }
 
