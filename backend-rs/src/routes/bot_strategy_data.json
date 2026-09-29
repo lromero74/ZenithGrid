@@ -1,0 +1,1268 @@
+{
+ "defaults": {
+  "ai_team": {},
+  "dsl_trading": {},
+  "grid_trading": {},
+  "indicator_based": {
+   "ai_min_confidence": 60,
+   "ai_model": "claude",
+   "ai_model_override": "",
+   "ai_timeframe": "15m",
+   "auto_mirror_conditions": true,
+   "base_execution_type": "market",
+   "base_order_fixed": 0.001,
+   "base_order_percentage": 10.0,
+   "base_order_type": "percentage",
+   "bull_flag_min_pole_gain": 3.0,
+   "bull_flag_timeframe": "FIFTEEN_MINUTE",
+   "dca_execution_type": "market",
+   "dca_target_reference": "average_price",
+   "deal_cooldown_seconds": 0,
+   "enable_bidirectional": false,
+   "enable_buy_prefilter": true,
+   "enable_neutral_zone": true,
+   "enable_soft_ceiling": false,
+   "grace_safety_orders": 0,
+   "long_budget_percentage": 50.0,
+   "max_buy_slippage_pct": 0.5,
+   "max_concurrent_deals": 1,
+   "max_safety_orders": 5,
+   "max_sell_slippage_pct": 0.5,
+   "max_simultaneous_same_pair": 1,
+   "neutral_zone_percentage": 5.0,
+   "price_deviation": 2.0,
+   "qfl_base_timeframe": "ONE_HOUR",
+   "qfl_bounce_pct": 3.0,
+   "qfl_crack_pct": 2.0,
+   "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+   "qfl_lookback_candles": 100,
+   "safety_order_fixed": 0.0005,
+   "safety_order_percentage": 50.0,
+   "safety_order_step_scale": 1.0,
+   "safety_order_type": "percentage_of_base",
+   "safety_order_volume_scale": 1.0,
+   "short_budget_percentage": 50.0,
+   "simulate_slippage": true,
+   "slippage_guard": false,
+   "stop_loss_enabled": false,
+   "stop_loss_percentage": -10.0,
+   "take_profit_mode": "fixed",
+   "take_profit_order_type": "market",
+   "take_profit_percentage": 3.0,
+   "trailing_deviation": 1.0,
+   "trailing_stop_deviation": 5.0,
+   "trailing_stop_loss": false,
+   "volatility_multiplier": 0.5
+  },
+  "market_making": {},
+  "spatial_arbitrage": {
+   "buy_exchange": "auto",
+   "execution_timeout_seconds": 30,
+   "include_gas_in_calc": true,
+   "max_daily_trades": 50,
+   "max_position_size_usd": 1000,
+   "min_position_size_usd": 50,
+   "min_profit_pct": 0.3,
+   "position_size_pct": 80,
+   "scan_interval_seconds": 5,
+   "sell_exchange": "auto",
+   "slippage_tolerance": 0.5,
+   "target_profit_pct": 0.5
+  },
+  "statistical_arbitrage": {
+   "lookback_period": 30,
+   "max_holding_period": 14,
+   "max_open_positions": 3,
+   "min_correlation": 0.7,
+   "pair_1": "ETH-USD",
+   "pair_2": "ETH-BTC",
+   "position_size_usd": 500,
+   "stop_loss_pct": 5.0,
+   "use_hedge_ratio": true,
+   "z_score_entry": 2.0,
+   "z_score_exit": 0.5,
+   "z_score_stop_loss": 4.0
+  },
+  "triangular_arbitrage": {
+   "abort_on_partial_fill": true,
+   "base_currency": "ETH",
+   "currencies_list": [
+    "ETH",
+    "BTC",
+    "USDT"
+   ],
+   "currencies_to_scan": "ETH,BTC,USDT",
+   "execution_timeout_ms": 5000,
+   "fee_pct": 0.1,
+   "max_paths_to_check": 20,
+   "max_trades_per_hour": 20,
+   "min_profit_pct": 0.1,
+   "scan_interval_ms": 1000,
+   "target_profit_pct": 0.3,
+   "trade_amount": 0.5
+  }
+ },
+ "parameters": {
+  "ai_team": [
+   {
+    "display_name": "AI Model",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_model",
+    "options": [
+     "claude",
+     "gpt",
+     "gemini"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Model Override (optional)",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_model_override",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "Minimum Confidence",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "min_confidence",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Maximum Risk Score",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "max_risk_score",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Max Deploy Fraction",
+    "max_value": 1.0,
+    "min_value": 0.0,
+    "name": "max_deploy_fraction",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Pipeline Timeout (s)",
+    "max_value": 300.0,
+    "min_value": 10.0,
+    "name": "pipeline_timeout",
+    "options": null,
+    "type": "float"
+   }
+  ],
+  "dsl_trading": [
+   {
+    "display_name": "Trading Script",
+    "max_value": null,
+    "min_value": null,
+    "name": "script",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "Execution Trigger",
+    "max_value": null,
+    "min_value": null,
+    "name": "trigger",
+    "options": [
+     "every_tick"
+    ],
+    "type": "string"
+   }
+  ],
+  "grid_trading": [
+   {
+    "display_name": "Grid Type",
+    "max_value": null,
+    "min_value": null,
+    "name": "grid_type",
+    "options": [
+     "arithmetic",
+     "geometric"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Grid Mode",
+    "max_value": null,
+    "min_value": null,
+    "name": "grid_mode",
+    "options": [
+     "neutral",
+     "long"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Range Setup",
+    "max_value": null,
+    "min_value": null,
+    "name": "range_mode",
+    "options": [
+     "manual",
+     "auto_volatility",
+     "hybrid_ai"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Upper Price Limit",
+    "max_value": 999999.0,
+    "min_value": 1e-06,
+    "name": "upper_limit",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Lower Price Limit",
+    "max_value": 999999.0,
+    "min_value": 1e-06,
+    "name": "lower_limit",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Volatility Analysis Period (days)",
+    "max_value": 90.0,
+    "min_value": 7.0,
+    "name": "auto_range_period_days",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Range Buffer (%)",
+    "max_value": 20.0,
+    "min_value": 0.0,
+    "name": "range_buffer_percent",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Number of Grid Levels",
+    "max_value": 100.0,
+    "min_value": 5.0,
+    "name": "num_grid_levels",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Total Investment (Quote Currency)",
+    "max_value": 999999.0,
+    "min_value": 0.0001,
+    "name": "total_investment_quote",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Enable Dynamic Breakout Handling",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_dynamic_adjustment",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Breakout Threshold (%)",
+    "max_value": 20.0,
+    "min_value": 1.0,
+    "name": "breakout_threshold_percent",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Rebalance Cooldown (minutes)",
+    "max_value": 60.0,
+    "min_value": 0.0,
+    "name": "rebalance_cooldown_minutes",
+    "options": null,
+    "type": "integer"
+   },
+   {
+    "display_name": "Stop Loss (%)",
+    "max_value": 50.0,
+    "min_value": 0.0,
+    "name": "stop_loss_percent",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Enable AI-Dynamic Optimization",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_ai_optimization",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "AI Provider",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_provider",
+    "options": [
+     "anthropic",
+     "openai",
+     "gemini"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "AI Model",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_model",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "AI Check Interval (minutes)",
+    "max_value": 1440.0,
+    "min_value": 15.0,
+    "name": "ai_adjustment_interval_minutes",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "AI Analysis Depth",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_analysis_depth",
+    "options": [
+     "quick",
+     "standard",
+     "deep"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Enable Volume-Weighted Levels",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_volume_weighting",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Volume Analysis Period (hours)",
+    "max_value": 168.0,
+    "min_value": 6.0,
+    "name": "volume_analysis_hours",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Volume Clustering Strength",
+    "max_value": 3.0,
+    "min_value": 1.0,
+    "name": "volume_clustering_strength",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Enable Time-Based Profit Rotation",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_time_rotation",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Rotation Interval (hours)",
+    "max_value": 168.0,
+    "min_value": 12.0,
+    "name": "rotation_interval_hours",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Profit Lock Threshold (%)",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "profit_lock_percent",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Minimum Profit to Trigger Rotation",
+    "max_value": 999999.0,
+    "min_value": 0.0,
+    "name": "min_profit_to_rotate",
+    "options": null,
+    "type": "float"
+   }
+  ],
+  "indicator_based": [
+   {
+    "display_name": "Max Concurrent Deals",
+    "max_value": 1000.0,
+    "min_value": 1.0,
+    "name": "max_concurrent_deals",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Enable Deal Soft Ceiling",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_soft_ceiling",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Max Simultaneous Deals (Same Pair)",
+    "max_value": 1000.0,
+    "min_value": 1.0,
+    "name": "max_simultaneous_same_pair",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Deal Cooldown (seconds)",
+    "max_value": 86400.0,
+    "min_value": 0.0,
+    "name": "deal_cooldown_seconds",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Base Order Type",
+    "max_value": null,
+    "min_value": null,
+    "name": "base_order_type",
+    "options": [
+     "percentage",
+     "fixed_btc",
+     "fixed_usd"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Base Order % of Balance",
+    "max_value": 100.0,
+    "min_value": 1.0,
+    "name": "base_order_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Base Order Fixed Amount",
+    "max_value": 10000.0,
+    "min_value": 0.0001,
+    "name": "base_order_fixed",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Base Order Execution",
+    "max_value": null,
+    "min_value": null,
+    "name": "base_execution_type",
+    "options": [
+     "market",
+     "limit",
+     "post_only_limit"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Max Safety Orders",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "max_safety_orders",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Grace Safety Orders",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "grace_safety_orders",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Safety Order Type",
+    "max_value": null,
+    "min_value": null,
+    "name": "safety_order_type",
+    "options": [
+     "percentage_of_base",
+     "fixed_btc",
+     "fixed_usd"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Safety Order % of Base",
+    "max_value": 500.0,
+    "min_value": 10.0,
+    "name": "safety_order_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Safety Order Fixed Amount",
+    "max_value": 10000.0,
+    "min_value": 0.0001,
+    "name": "safety_order_fixed",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Price Deviation %",
+    "max_value": 20.0,
+    "min_value": 0.1,
+    "name": "price_deviation",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Volatility Multiplier",
+    "max_value": 5.0,
+    "min_value": 0.0,
+    "name": "volatility_multiplier",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Safety Order Step Scale",
+    "max_value": 5.0,
+    "min_value": 1.0,
+    "name": "safety_order_step_scale",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Safety Order Volume Scale",
+    "max_value": 5.0,
+    "min_value": 1.0,
+    "name": "safety_order_volume_scale",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "DCA Target Reference",
+    "max_value": null,
+    "min_value": null,
+    "name": "dca_target_reference",
+    "options": [
+     "base_order",
+     "average_price",
+     "last_buy"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "DCA Order Execution",
+    "max_value": null,
+    "min_value": null,
+    "name": "dca_execution_type",
+    "options": [
+     "market",
+     "limit",
+     "post_only_limit"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Take Profit %",
+    "max_value": 50.0,
+    "min_value": 0.1,
+    "name": "take_profit_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Take Profit Mode",
+    "max_value": null,
+    "min_value": null,
+    "name": "take_profit_mode",
+    "options": [
+     "fixed",
+     "trailing",
+     "minimum"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Trailing Deviation %",
+    "max_value": 10.0,
+    "min_value": 0.1,
+    "name": "trailing_deviation",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Exit Order Execution",
+    "max_value": null,
+    "min_value": null,
+    "name": "take_profit_order_type",
+    "options": [
+     "market",
+     "limit",
+     "post_only_limit"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Slippage Guard",
+    "max_value": null,
+    "min_value": null,
+    "name": "slippage_guard",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Max Buy Slippage %",
+    "max_value": 5.0,
+    "min_value": 0.01,
+    "name": "max_buy_slippage_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Max Sell Slippage %",
+    "max_value": 5.0,
+    "min_value": 0.01,
+    "name": "max_sell_slippage_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Simulate Slippage (Paper Trading)",
+    "max_value": null,
+    "min_value": null,
+    "name": "simulate_slippage",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Enable Stop Loss",
+    "max_value": null,
+    "min_value": null,
+    "name": "stop_loss_enabled",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Stop Loss %",
+    "max_value": -0.1,
+    "min_value": -50.0,
+    "name": "stop_loss_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Trailing Stop Loss",
+    "max_value": null,
+    "min_value": null,
+    "name": "trailing_stop_loss",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Trailing Stop Deviation %",
+    "max_value": 20.0,
+    "min_value": 0.1,
+    "name": "trailing_stop_deviation",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "AI Model",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_model",
+    "options": [
+     "claude",
+     "gpt",
+     "gemini"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "AI Model Override",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_model_override",
+    "options": [
+     "",
+     "claude-opus-4-7",
+     "claude-opus-4-5",
+     "claude-sonnet-4-5",
+     "claude-haiku-4-5",
+     "claude-3-5-sonnet",
+     "claude-3-5-haiku",
+     "gpt-4o",
+     "gpt-4o-mini",
+     "gpt-4-turbo",
+     "gpt-4",
+     "o1-mini",
+     "gemini-2.0-flash",
+     "gemini-1.5-pro",
+     "gemini-1.5-flash"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "AI Check Timeframe",
+    "max_value": null,
+    "min_value": null,
+    "name": "ai_timeframe",
+    "options": [
+     "5m",
+     "15m",
+     "30m",
+     "1h",
+     "4h"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "AI Min Confidence",
+    "max_value": 100.0,
+    "min_value": 0.0,
+    "name": "ai_min_confidence",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Enable Buy Pre-filter",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_buy_prefilter",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Bull Flag Timeframe",
+    "max_value": null,
+    "min_value": null,
+    "name": "bull_flag_timeframe",
+    "options": [
+     "FIVE_MINUTE",
+     "FIFTEEN_MINUTE",
+     "THIRTY_MINUTE",
+     "ONE_HOUR"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Bull Flag Min Pole Gain %",
+    "max_value": 20.0,
+    "min_value": 1.0,
+    "name": "bull_flag_min_pole_gain",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "QFL Base Timeframe",
+    "max_value": null,
+    "min_value": null,
+    "name": "qfl_base_timeframe",
+    "options": [
+     "ONE_HOUR",
+     "TWO_HOUR",
+     "SIX_HOUR",
+     "ONE_DAY"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "QFL Crack Timeframe",
+    "max_value": null,
+    "min_value": null,
+    "name": "qfl_crack_timeframe",
+    "options": [
+     "ONE_MINUTE",
+     "FIVE_MINUTE",
+     "FIFTEEN_MINUTE",
+     "THIRTY_MINUTE"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "QFL Lookback Candles",
+    "max_value": 500.0,
+    "min_value": 20.0,
+    "name": "qfl_lookback_candles",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "QFL Min Bounce %",
+    "max_value": 20.0,
+    "min_value": 0.5,
+    "name": "qfl_bounce_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "QFL Crack %",
+    "max_value": 20.0,
+    "min_value": 0.1,
+    "name": "qfl_crack_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Enable Bidirectional Trading",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_bidirectional",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Long Budget %",
+    "max_value": 90.0,
+    "min_value": 10.0,
+    "name": "long_budget_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Short Budget %",
+    "max_value": 90.0,
+    "min_value": 10.0,
+    "name": "short_budget_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Enforce Neutral Zone",
+    "max_value": null,
+    "min_value": null,
+    "name": "enable_neutral_zone",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Neutral Zone %",
+    "max_value": 20.0,
+    "min_value": 1.0,
+    "name": "neutral_zone_percentage",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Auto-Mirror Conditions",
+    "max_value": null,
+    "min_value": null,
+    "name": "auto_mirror_conditions",
+    "options": null,
+    "type": "bool"
+   }
+  ],
+  "market_making": [
+   {
+    "display_name": "Spread (bps)",
+    "max_value": 500.0,
+    "min_value": 1.0,
+    "name": "spread_bps",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Order Size (quote)",
+    "max_value": null,
+    "min_value": 1.0,
+    "name": "order_size",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Max Inventory (base)",
+    "max_value": null,
+    "min_value": 0.0,
+    "name": "max_inventory",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Recenter Threshold %",
+    "max_value": 10.0,
+    "min_value": 0.01,
+    "name": "recenter_threshold_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Order Refresh Interval (s)",
+    "max_value": 3600.0,
+    "min_value": 1.0,
+    "name": "order_refresh_interval",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Quote Currency",
+    "max_value": null,
+    "min_value": null,
+    "name": "quote_currency",
+    "options": [
+     "USD",
+     "BTC"
+    ],
+    "type": "string"
+   }
+  ],
+  "spatial_arbitrage": [
+   {
+    "display_name": "Minimum Profit %",
+    "max_value": 5.0,
+    "min_value": 0.1,
+    "name": "min_profit_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Target Profit %",
+    "max_value": 10.0,
+    "min_value": 0.2,
+    "name": "target_profit_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Max Position Size (USD)",
+    "max_value": 100000.0,
+    "min_value": 100.0,
+    "name": "max_position_size_usd",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Min Position Size (USD)",
+    "max_value": 1000.0,
+    "min_value": 10.0,
+    "name": "min_position_size_usd",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Position Size % of Opportunity",
+    "max_value": 100.0,
+    "min_value": 10.0,
+    "name": "position_size_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Buy Exchange",
+    "max_value": null,
+    "min_value": null,
+    "name": "buy_exchange",
+    "options": [
+     "auto",
+     "coinbase",
+     "uniswap_v3",
+     "pancakeswap"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Sell Exchange",
+    "max_value": null,
+    "min_value": null,
+    "name": "sell_exchange",
+    "options": [
+     "auto",
+     "coinbase",
+     "uniswap_v3",
+     "pancakeswap"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Slippage Tolerance %",
+    "max_value": 3.0,
+    "min_value": 0.1,
+    "name": "slippage_tolerance",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Execution Timeout (seconds)",
+    "max_value": 120.0,
+    "min_value": 5.0,
+    "name": "execution_timeout_seconds",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Max Daily Trades",
+    "max_value": 500.0,
+    "min_value": 1.0,
+    "name": "max_daily_trades",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Include Gas Fees",
+    "max_value": null,
+    "min_value": null,
+    "name": "include_gas_in_calc",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Scan Interval (seconds)",
+    "max_value": 60.0,
+    "min_value": 1.0,
+    "name": "scan_interval_seconds",
+    "options": null,
+    "type": "int"
+   }
+  ],
+  "statistical_arbitrage": [
+   {
+    "display_name": "Pair 1",
+    "max_value": null,
+    "min_value": null,
+    "name": "pair_1",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "Pair 2",
+    "max_value": null,
+    "min_value": null,
+    "name": "pair_2",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "Lookback Period (days)",
+    "max_value": 90.0,
+    "min_value": 7.0,
+    "name": "lookback_period",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Minimum Correlation",
+    "max_value": 0.95,
+    "min_value": 0.5,
+    "name": "min_correlation",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Z-Score Entry Threshold",
+    "max_value": 4.0,
+    "min_value": 1.0,
+    "name": "z_score_entry",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Z-Score Exit Threshold",
+    "max_value": 1.5,
+    "min_value": 0.0,
+    "name": "z_score_exit",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Z-Score Stop Loss",
+    "max_value": 6.0,
+    "min_value": 2.5,
+    "name": "z_score_stop_loss",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Position Size (USD)",
+    "max_value": 50000.0,
+    "min_value": 100.0,
+    "name": "position_size_usd",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Use Hedge Ratio",
+    "max_value": null,
+    "min_value": null,
+    "name": "use_hedge_ratio",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Max Holding Period (days)",
+    "max_value": 60.0,
+    "min_value": 1.0,
+    "name": "max_holding_period",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Max Open Stat-Arb Positions",
+    "max_value": 10.0,
+    "min_value": 1.0,
+    "name": "max_open_positions",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Stop Loss %",
+    "max_value": 20.0,
+    "min_value": 1.0,
+    "name": "stop_loss_pct",
+    "options": null,
+    "type": "float"
+   }
+  ],
+  "triangular_arbitrage": [
+   {
+    "display_name": "Base Currency",
+    "max_value": null,
+    "min_value": null,
+    "name": "base_currency",
+    "options": [
+     "ETH",
+     "BTC",
+     "USDT",
+     "USDC"
+    ],
+    "type": "string"
+   },
+   {
+    "display_name": "Trade Amount",
+    "max_value": 100.0,
+    "min_value": 0.01,
+    "name": "trade_amount",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Minimum Profit %",
+    "max_value": 2.0,
+    "min_value": 0.01,
+    "name": "min_profit_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Target Profit %",
+    "max_value": 5.0,
+    "min_value": 0.05,
+    "name": "target_profit_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
+    "display_name": "Scan Interval (ms)",
+    "max_value": 10000.0,
+    "min_value": 100.0,
+    "name": "scan_interval_ms",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Max Paths to Check",
+    "max_value": 100.0,
+    "min_value": 5.0,
+    "name": "max_paths_to_check",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Currencies to Scan",
+    "max_value": null,
+    "min_value": null,
+    "name": "currencies_to_scan",
+    "options": null,
+    "type": "string"
+   },
+   {
+    "display_name": "Max Trades Per Hour",
+    "max_value": 100.0,
+    "min_value": 1.0,
+    "name": "max_trades_per_hour",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Execution Timeout (ms)",
+    "max_value": 30000.0,
+    "min_value": 1000.0,
+    "name": "execution_timeout_ms",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Abort on Partial Fill",
+    "max_value": null,
+    "min_value": null,
+    "name": "abort_on_partial_fill",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Trading Fee %",
+    "max_value": 1.0,
+    "min_value": 0.0,
+    "name": "fee_pct",
+    "options": null,
+    "type": "float"
+   }
+  ]
+ },
+ "presets": {
+  "aggressive": {
+   "ai_confidence_threshold": 60,
+   "entry_timeframe": "FIVE_MINUTE",
+   "max_volatility": null,
+   "min_confluence_score": 30,
+   "require_trend_alignment": false,
+   "trend_timeframe": "ONE_HOUR"
+  },
+  "conservative": {
+   "ai_confidence_threshold": 80,
+   "entry_timeframe": "THIRTY_MINUTE",
+   "max_volatility": 5.0,
+   "min_confluence_score": 50,
+   "require_trend_alignment": true,
+   "trend_timeframe": "ONE_DAY"
+  },
+  "moderate": {
+   "ai_confidence_threshold": 70,
+   "entry_timeframe": "FIFTEEN_MINUTE",
+   "max_volatility": 10.0,
+   "min_confluence_score": 40,
+   "require_trend_alignment": true,
+   "trend_timeframe": "FOUR_HOUR"
+  },
+  "speculative": {
+   "ai_confidence_threshold": 70,
+   "entry_timeframe": "FIFTEEN_MINUTE",
+   "is_speculative": "true",
+   "max_safety_orders": 0,
+   "max_volatility": null,
+   "min_confluence_score": 35,
+   "prefilter_max_drop_24h": 10.0,
+   "prefilter_max_gain_24h": 50.0,
+   "prefilter_min_gain_24h": -10.0,
+   "prefilter_rsi_max": 85.0,
+   "prefilter_volume_min_ratio": 1.5,
+   "require_trend_alignment": false,
+   "speculative_max_hold_hours": 24,
+   "speculative_mode": true,
+   "stop_loss_enabled": true,
+   "stop_loss_percentage": -12.0,
+   "take_profit_percentage": 25.0,
+   "target_horizon_hours": 24,
+   "target_multiple": 2.0,
+   "trailing_take_profit": true,
+   "trailing_tp_deviation": 5.0,
+   "trend_timeframe": "ONE_HOUR"
+  }
+ }
+}
