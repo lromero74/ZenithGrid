@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.57.12] - 2026-09-29
+
+### Fixed
+
+- The role and group lists in the admin panel now always come back in a
+  stable order instead of an order that could shuffle after edits.
+
 ## [v3.57.11] - 2026-09-29
 
 ### Fixed
