@@ -84,6 +84,19 @@ If this file and reality disagree, fix the file.
   both writers on incremental Lua, valkey 117k→2-4k ops/s (~30x down),
   pair timeouts 0. Stream parity resumes. HANDOFF edits uncommitted in
   root worktree (review + commit with next release).
+- **v3.57.11 SHIPPED 2026-09-29 (frontend only, no restarts, warmup
+  survives)**: stable display precision — dollar amounts capped at 2
+  decimals, stable prices >10 → 2dp, 1–10 → tick-trimmed (max 4dp),
+  sub-dollar → 4 significant digits (never 0.00 for a nonzero price).
+  Shared positionUtils helpers + PositionCard/ClosedPositions call sites;
+  70 frontend tests + tsc + selector green.
+- **Admin + social batches MERGED 2026-09-29 (feature/rust-stream, ledger
+  264/394)**: admin 20/21 Rust (GET /api/admin/users PYTHON_ONLY,
+  in-process presence) + new 400s for unknown role/permission ids (Python
+  aligned + tested); social 19 Rust (friends 7, telegram 5, users 4,
+  settings key routes; GET /api/settings, POST /api/settings,
+  POST /api/test-connection, GET /api/friends/online held python-side).
+  Full parity 1619 passed zero warnings; fmt/clippy/flake8/registry clean.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
   rust-0.9.9 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
