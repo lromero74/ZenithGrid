@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.9] - 2026-09-29
+
+### Fixed
+
+- Positions now exit on time during busy market periods. Recording each
+  market update rewrote far more saved data than needed, which could slow
+  evaluations down enough to miss a planned sale. Only changed data is
+  written now.
+
 ## [v3.57.8] - 2026-09-28
 
 ### Fixed
