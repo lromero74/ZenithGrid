@@ -455,6 +455,57 @@ pub fn opt_float_present(
     }
 }
 
+/// Optional float with default and optional bounds (pydantic
+/// `x: float = Field(default, ge=..)`): absent is the default, but an
+/// explicit null is a `float_type` error.
+pub fn opt_float_default(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+    default: f64,
+    ge: Option<f64>,
+    le: Option<f64>,
+) -> Option<f64> {
+    match obj.get(name) {
+        None => Some(default),
+        Some(v) => {
+            let loc = json!(["body", name]);
+            match parse_lax_float(v) {
+                Err("float_type") => {
+                    errors.push(json!({"type": "float_type", "loc": loc,
+                        "msg": "Input should be a valid number", "input": v}));
+                    None
+                }
+                Err(_) => {
+                    errors.push(json!({"type": "float_parsing", "loc": loc,
+                        "msg": "Input should be a valid number, unable to parse string as a number",
+                        "input": v}));
+                    None
+                }
+                Ok(f) => {
+                    if let Some(ge) = ge
+                        && f < ge
+                    {
+                        errors.push(json!({"type": "greater_than_equal", "loc": loc,
+                            "msg": format!("Input should be greater than or equal to {ge}"),
+                            "input": v, "ctx": {"ge": ge}}));
+                        return None;
+                    }
+                    if let Some(le) = le
+                        && f > le
+                    {
+                        errors.push(json!({"type": "less_than_equal", "loc": loc,
+                            "msg": format!("Input should be less than or equal to {le}"),
+                            "input": v, "ctx": {"le": le}}));
+                        return None;
+                    }
+                    Some(f)
+                }
+            }
+        }
+    }
+}
+
 /// Pydantic lax bool: 0/1 and "true/1/yes/y/on" style strings; anything else
 /// scalar -> `bool_parsing`; null/array/object -> `bool_type`.
 pub fn parse_lax_bool(v: &Value) -> Result<bool, &'static str> {
