@@ -179,6 +179,10 @@ If this file and reality disagree, fix the file.
    See docs/RUST_MIGRATION_PLAN.md "Execution status".
 7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
    `git fetch` in `build_changelog_cache()` at startup.
+8. Rust signed exchange client (tracked debt): live budget aggregates on
+   bots routes + 8 python-side accounts routes need one. Until it exists,
+   the live smoke carves out the three budget fields (math proven by
+   parity on paper accounts) — see deployment/rust/live_parity.py.
 
 ## Known facts (don't re-investigate)
 
