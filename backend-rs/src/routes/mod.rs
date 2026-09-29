@@ -8,6 +8,7 @@ use axum::middleware;
 use crate::AppState;
 
 pub mod accounts;
+pub mod admin;
 pub mod alert_rules;
 pub mod auth;
 pub mod automation;
@@ -32,6 +33,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
         .merge(accounts::router())
+        .merge(admin::router())
         .merge(auth::router())
         .merge(alert_rules::router())
         .merge(automation::router())
