@@ -97,6 +97,16 @@ If this file and reality disagree, fix the file.
 
 ## Done recently
 
+- 2026-09-28 v3.57.7: capture CPU round 2 — one shared validated window
+  per (product, as-of end) from the union of subscriptions' lookbacks,
+  sliced per subscription via `StreamCandlePipeline.narrow_snapshot`
+  (new `pipeline_narrowing.py` mixin; `build_as_of_series` is the single
+  authoritative series/blocked-reason builder). Proves itself with a
+  500-product / 2,000-subscription varied-lookback test plus a
+  narrow==direct equivalence test. Also: `watch_warmup.py` exits 4 on a
+  growing/huge capture backlog; restart gaps get 20 min grace. The v3.57.6
+  trader sat at ~69% sustained CPU while still trading — this release is
+  the remedy; confirm CPU drops after deploy.
 - 2026-09-28 v3.57.6: close capture no longer saturates the trader's CPU
   (per-batch shared snapshots, bounded history slices, event-loop yields) —
   this halted live trading three times on 2026-09-27; WebSocket origin check
@@ -120,6 +130,15 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
+- **Parked-gaps policy (needs Louis's call)**: ~300 series sit in backed-off
+  live gaps that repair never confirms. Either they are unfillable
+  (delisted feeds, missing exchange history) and `watch_warmup.py` needs an
+  `--allow-unready` policy, or repair's throttle/backoff needs revisiting
+  so they actually drain. Until then, warmup's completion bar may be
+  unreachable while prod trades fine.
+- Stopgap if trading stalls: capture evidence first (`py-spy dump` of the
+  trader into a throwaway install, several samples, plus CPU), then restart
+  the trader (`zgctl.py restart trader --yes`).
 - **Prod v3.57.8 holding** (deployed 2026-09-28 ~23:39 UTC via
   `zgctl.py deploy v3.57.8`; web restarted, trader untouched, warmup
   survived; 51 trades/10min after). Header changelog now serves

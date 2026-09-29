@@ -2152,11 +2152,13 @@
   "backend/app/market_stream/models.py": {
     "classes": {
       "AsOfCandleSeries": [
-        "__post_init__"
+        "__post_init__",
+        "from_trusted"
       ],
       "AsOfCandleSnapshot": [
         "__post_init__",
         "candles_for",
+        "from_trusted",
         "ready"
       ],
       "ClosedCandle": [
@@ -2176,6 +2178,7 @@
       ]
     },
     "functions": [
+      "build_as_of_series",
       "contiguous_candle_suffix",
       "is_valid_product_id"
     ]
@@ -2286,6 +2289,14 @@
         "checkpoint_telemetry",
         "flush_checkpoints",
         "stop_checkpoint_writer"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_narrowing.py": {
+    "classes": {
+      "StreamNarrowingMixin": [
+        "narrow_snapshot"
       ]
     },
     "functions": []
@@ -3625,6 +3636,7 @@
       "get_version",
       "health_check",
       "is_update_available",
+      "parse_changelog_markdown",
       "prepare_shutdown",
       "release_tags",
       "root",

@@ -1,5 +1,25 @@
 # Changelog
 
+## [v3.57.8] - 2026-09-28
+
+### Fixed
+
+- The update list behind the version number in the header now shows the
+  plain-language release notes instead of internal technical entries.
+
+## [v3.57.7] - 2026-09-28
+
+### Fixed
+
+- Preparing each candle close for strategy evaluation no longer repeats
+  store reads and candle validation once per bot when bots on the same
+  market want different history depths. One validated window per market is
+  now shared and each bot gets its own slice, so the trading process stays
+  well clear of the CPU saturation that halted trading on 2026-09-27/28.
+- The warmup watcher now also raises the alarm when the close-capture
+  backlog keeps growing or reaches 40,000, and it gives the trader 20
+  minutes of grace after a restart before judging gaps.
+
 ## [v3.57.6] - 2026-09-28
 
 ### Fixed
