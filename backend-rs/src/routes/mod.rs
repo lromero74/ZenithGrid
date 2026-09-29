@@ -25,9 +25,12 @@ pub(crate) mod news_static;
 pub mod order_history;
 pub mod positions;
 pub mod reports;
+pub mod settings;
 pub mod system;
+pub mod telegram;
 pub mod templates;
 pub mod tournaments;
+pub mod users;
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -49,6 +52,9 @@ pub fn router() -> Router<AppState> {
         .merge(news::router())
         .merge(order_history::router())
         .merge(reports::router())
+        .merge(settings::router())
+        .merge(telegram::router())
+        .merge(users::router())
         .merge(templates::router())
         .merge(tournaments::router())
         .fallback(unrouted)

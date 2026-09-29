@@ -13,6 +13,7 @@ pub mod db;
 pub mod dotenv;
 pub mod engine;
 pub mod error;
+pub mod friend_limiter;
 pub mod jbody;
 pub mod params;
 pub mod pyfmt;
