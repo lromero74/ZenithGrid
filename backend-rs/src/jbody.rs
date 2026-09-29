@@ -172,9 +172,10 @@ pub fn query_int_param(
     }
 }
 
-/// Pydantic lax int from a JSON value. Bool -> 1/0; integral floats ok;
-/// fractional floats -> `int_from_float`; numeric strings strict; null and
-/// arrays/objects -> `int_type`.
+/// Pydantic lax int from a JSON value. Bool -> 1/0; integral floats ok
+/// (huge ones saturate, like big ints); fractional floats ->
+/// `int_from_float`; numeric strings strict; null and arrays/objects ->
+/// `int_type`.
 pub fn parse_lax_int(v: &Value) -> Result<i64, &'static str> {
     match v {
         Value::Bool(b) => Ok(i64::from(*b)),
@@ -187,10 +188,14 @@ pub fn parse_lax_int(v: &Value) -> Result<i64, &'static str> {
                 // string path below.
                 Ok(i64::try_from(u).unwrap_or(i64::MAX))
             } else if let Some(f) = n.as_f64() {
-                if f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
+                if f.fract() != 0.0 {
+                    Err("int_from_float")
+                } else if f >= i64::MIN as f64 && f <= i64::MAX as f64 {
                     Ok(f as i64)
                 } else {
-                    Err("int_from_float")
+                    // Integral but beyond i64 (serde_json parses 20-digit
+                    // JSON ints as f64): a valid huge int in Python.
+                    Ok(i64::MAX)
                 }
             } else {
                 Err("int_from_float")
@@ -1095,6 +1100,10 @@ mod tests {
         assert_eq!(parse_lax_int(&json!("-5.00")), Ok(-5));
         // u64-range JSON ints stay valid and saturate (Python ints unbounded).
         assert_eq!(parse_lax_int(&json!(18446744073709551615u64)), Ok(i64::MAX));
+        // 20-digit JSON ints parse as f64 in serde_json; integral ones are
+        // valid huge ints in Python, so they saturate rather than 422.
+        assert_eq!(parse_lax_int(&json!(1e20)), Ok(i64::MAX));
+        assert_eq!(parse_lax_int(&json!(-1e20)), Ok(i64::MAX));
     }
 
     #[test]
