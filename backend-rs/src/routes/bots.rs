@@ -28,7 +28,7 @@ use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
-use crate::access::{accessible_account_ids, manager_account_ids};
+use crate::access::{accessible_account_ids, exchange_client_exists, manager_account_ids};
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
@@ -788,27 +788,6 @@ fn auto_correct_market_focus(strategy_type: &str, config: &mut Map<String, Value
     }
 }
 
-/// Whether an account could back an exchange client: present, active, and
-/// either paper or carrying API keys (mirrors the client builders' None
-/// paths; real clients need the network, which this port never touches).
-async fn exchange_client_exists(state: &AppState, account_id: Option<i32>) -> ApiResult<bool> {
-    let Some(aid) = account_id else {
-        return Ok(false);
-    };
-    let row: Option<(bool, bool, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT is_active, is_paper_trading, api_key_name, api_private_key \
-         FROM trading.accounts WHERE id = $1",
-    )
-    .bind(aid)
-    .fetch_optional(&state.db)
-    .await?;
-    Ok(match row {
-        Some((true, true, _, _)) => true,
-        Some((true, false, Some(k), Some(s))) if !k.is_empty() && !s.is_empty() => true,
-        _ => false,
-    })
-}
-
 /// Raw query pairs (last value wins), like the sibling list routes.
 fn raw_query_map(raw: Option<&str>) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -1036,7 +1015,7 @@ async fn bidirectional_gate(
             py_repr_float(long_pct + short_pct)
         )));
     }
-    if !exchange_client_exists(state, account_id).await? {
+    if !exchange_client_exists(&state.db, account_id).await? {
         return Err(ApiError::bad_request("No exchange client for account"));
     }
     // A resolvable client would do live aggregate math here; without the
@@ -2222,7 +2201,7 @@ async fn sell_all_positions(
         .await?
         .ok_or_else(|| ApiError::not_found("Bot not found"))?;
 
-    if !exchange_client_exists(&state, bot.account_id).await? {
+    if !exchange_client_exists(&state.db, bot.account_id).await? {
         return Err(ApiError::bad_request(format!(
             "No exchange client for account {}",
             bot.account_id.map_or("None".to_string(), |a| a.to_string())
