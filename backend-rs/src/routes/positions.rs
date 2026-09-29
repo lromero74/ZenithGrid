@@ -36,7 +36,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/positions/", get(get_positions))
         .route("/api/positions/ai-opinions", get(get_ai_opinions))
         .route("/api/positions/completed/stats", get(get_completed_stats))
-        .route("/api/positions/page-summary", get(get_page_summary))
         .route("/api/positions/panic-sell", post(panic_sell))
         .route(
             "/api/positions/panic-sell-send-mfa",
@@ -1587,64 +1586,6 @@ async fn get_realized_pnl(
     p.finish()?;
     let scope_ids = wealth_scope(&state, user.user.id, account_id).await?;
     Ok(Json(realized_pnl_for(&state, &scope_ids).await?))
-}
-
-/// GET /api/positions/page-summary (three account-scoped panels, one response).
-async fn get_page_summary(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    RawQuery(query): RawQuery,
-) -> ApiResult<Json<Value>> {
-    // `account_id: int = Query(...)`: required.
-    if !form_urlencoded_pairs(query.as_deref().unwrap_or_default())
-        .iter()
-        .any(|(k, _)| k == "account_id")
-    {
-        return Err(ApiError {
-            status: axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-            detail: json!([{"type": "missing", "loc": ["query", "account_id"],
-                            "msg": "Field required", "input": Value::Null}]),
-            bearer_challenge: false,
-            retry_after: None,
-        });
-    }
-    let mut p = Params::new(query.as_deref());
-    let account_id = p.query_opt_int("account_id");
-    p.finish()?;
-    let account_id = id_i32(account_id.expect("validated"))?;
-
-    let user_account_ids = accessible_account_ids(&state.db, user.user.id).await?;
-    if !user_account_ids.contains(&account_id) {
-        return Err(ApiError::not_found("Account not found"));
-    }
-    let completed_stats = completed_stats_for(&state, &[account_id]).await?;
-    let realized_pnl = realized_pnl_for(&state, &[account_id]).await?;
-    balances_gate(&state, account_id).await?;
-    // A live client exists (impossible without the network): balances need
-    // live exchange reads, so this is the generic 500 Python would raise.
-    let _ = (completed_stats, realized_pnl);
-    Err(ApiError::internal(
-        "account balances need a live exchange client",
-    ))
-}
-
-/// Pinned-account balances gate: 404 is checked by the caller; here 503 when
-/// no client could serve the account (mirrors `get_account_balances` raising
-/// `ExchangeUnavailableError`), Ok when a client could exist.
-async fn balances_gate(state: &AppState, account_id: i32) -> ApiResult<()> {
-    let paper: Option<(bool,)> =
-        sqlx::query_as("SELECT is_paper_trading FROM trading.accounts WHERE id = $1")
-            .bind(account_id)
-            .fetch_optional(&state.db)
-            .await?;
-    if paper.is_none_or(|(paper,)| !paper)
-        && !exchange_client_exists(&state.db, Some(account_id)).await?
-    {
-        return Err(ApiError::service_unavailable(format!(
-            "No exchange client for account {account_id}"
-        )));
-    }
-    Ok(())
 }
 
 /// POST /api/positions/{position_id}/cancel (leave balances as-is).

@@ -161,6 +161,13 @@ If this file and reality disagree, fix the file.
    bots routes + 8 python-side accounts routes need one. Until it exists,
    the live smoke carves out the three budget fields (math proven by
    parity on paper accounts) — see deployment/rust/live_parity.py.
+   HARD RULE (2026-09-29, after the page-summary outage): routes needing
+   a live exchange client stay python-side (`parity/ledger.py`
+   PYTHON_ONLY, enforced by
+   `test_client_dependent_routes_stay_python_side`). The parity sandbox
+   has no network and seeds carry no keys, so green parity can NEVER
+   prove live behavior for such routes — a 500-on-live-accounts port
+   passed parity and emptied the Positions Balances box in production.
 
 ## Known facts (don't re-investigate)
 
