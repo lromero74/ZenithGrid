@@ -299,6 +299,13 @@ unit `Conflicts=zenithgrid-local.service`, so the two layouts never run together
   then verifies both roles report the tag. Without `--yes` it is a dry run. It
   refuses releases with migrations (follow step 5 by hand).
 - `zgctl.py restart SERVICE... --yes`, `zgctl.py status`.
+
+Restart discipline (Louis, 2026-09-29): restart only the services the
+release actually requires — the plan's minimal set, in dependency order.
+A trader restart wipes its in-memory candle history and restarts the
+day-long quote warmup, so the trader restarts only for trader code
+changes (or dependency order), plus recovery when trading is confirmed
+stuck. Never restart around the problem to "see if it helps".
 - `zgctl.py adopt --yes` switches from `zenithgrid-local.service` to the
   per-service units (one full restart); `zgctl.py adopt --rollback --yes`
   switches back.

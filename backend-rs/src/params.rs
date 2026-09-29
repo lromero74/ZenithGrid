@@ -316,6 +316,21 @@ impl Params {
         self.bounded("query", name, &raw, None, None)
     }
 
+    /// Required query int (FastAPI `x: int = Query(...)`): a missing key is
+    /// a `missing` 422 item; a present-but-unparseable value is `int_parsing`.
+    pub fn query_req_int(&mut self, name: &str) -> Option<i64> {
+        match self.query.get(name).cloned() {
+            None => {
+                self.push(json!({
+                    "type": "missing", "loc": ["query", name],
+                    "msg": "Field required", "input": null,
+                }));
+                None
+            }
+            Some(raw) => self.bounded("query", name, &raw, None, None),
+        }
+    }
+
     /// FastAPI/pydantic v2 lax bool: `true/1/yes/on/y/t` (any case) and the
     /// `false/...` counterparts; no whitespace stripping; anything else is a
     /// `bool_parsing` 422 item.

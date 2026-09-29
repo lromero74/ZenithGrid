@@ -196,6 +196,19 @@ Rust, and a one-line rollback.
   - Remove the sidecar process and its Python runtime from the host.
 - **Money math**: evaluate `rust_decimal` for balances/sizing as a
   deliberate, separately-released behavior change.
+- **Persisted candle history** (Louis, 2026-09-29 — FINAL, accepted):
+  - Store: Postgres, one table keyed on (product, timeframe, start).
+  - Window: the existing per-timeframe lookback plus the forming candle,
+    derived from the same requirements builder warmup uses (no second
+    copy of the numbers). Older rows trimmed on write; ~1M rows steady.
+  - Resume: load the stored window, then fetch only the live edge since
+    the newest stored candle plus in-window holes (existing repair path).
+    Stored-but-out-of-window rows are skipped. Synthetic candles stored
+    with their flag so resume reproduces identical state.
+  - Writer/reader: trader is the sole writer; web never writes; the Rust
+    trader reads the same tables on boot under parity.
+  - Until phase 8 the schema is Python-owned, so the store's tables are
+    designed Python-side with a Rust reader added under parity.
 
 ## Refinements from execution
 
