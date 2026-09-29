@@ -9,6 +9,26 @@ pub fn py_round(x: f64, ndigits: usize) -> f64 {
     format!("{x:.ndigits$}").parse().unwrap_or(x)
 }
 
+/// Normalize negative zero to positive zero for JSON output. Python's
+/// `sum()` starts from int `0`, so zero-valued stats serialize as `0.0`;
+/// Rust float sums can produce `-0.0` (serde_json renders it `"-0.0"`),
+/// which the shadow diff flags against Python's `0.0`.
+pub fn no_neg_zero(v: f64) -> f64 {
+    if v == 0.0 { 0.0 } else { v }
+}
+
+/// Python truthiness for JSON values (`or`-chains, `py_truthy` filters).
+pub fn py_truthy(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(b) => *b,
+        serde_json::Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        serde_json::Value::String(s) => !s.is_empty(),
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(m) => !m.is_empty(),
+    }
+}
+
 /// `str.title()`: uppercase the first cased char after any uncased char,
 /// lowercase the rest.
 pub fn py_title(s: &str) -> String {
@@ -58,6 +78,14 @@ mod tests {
         assert_eq!(py_repr_float(3.3000000000000003), "3.3000000000000003");
         assert_eq!(py_repr_float(2500.25), "2500.25");
         assert_eq!(py_repr_float(-12.0), "-12.0");
+    }
+
+    #[test]
+    fn neg_zero_normalizes_to_positive_zero() {
+        assert_eq!(no_neg_zero(-0.0).to_bits(), 0.0f64.to_bits());
+        assert_eq!(no_neg_zero(0.0).to_bits(), 0.0f64.to_bits());
+        assert_eq!(no_neg_zero(13.0), 13.0);
+        assert_eq!(no_neg_zero(-2.5), -2.5);
     }
 
     #[test]
