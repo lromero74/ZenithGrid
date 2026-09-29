@@ -104,6 +104,7 @@ class CoinbaseStreamSupervisor(
         route_ownership_controller: Any = None,
         recovery_exercise_authorizer: Callable[[RecoveryExerciseCommand], bool] = recovery_exercise_authority_matches,
         websocket_jwt_provider: Callable[[], Awaitable[str]] | None = None,
+        history_session_factory: Callable[[], Any] | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -120,6 +121,7 @@ class CoinbaseStreamSupervisor(
         self.wait_for = wait_for
         self.jitter, self.monotonic = jitter, monotonic
         self.websocket_jwt_provider = websocket_jwt_provider
+        self.history_session_factory = history_session_factory
         self.candle_pipeline = candle_pipeline or StreamCandlePipeline(
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
@@ -296,6 +298,8 @@ class CoinbaseStreamSupervisor(
         self.health.register_products(products)
         self._startup_first_live_products = set(products)
         started_at = datetime.now(timezone.utc)
+        if self.history_session_factory is not None:
+            self.candle_pipeline.configure_history_persistence(self.history_session_factory)
         await self.candle_pipeline.restore(products, started_at=started_at)
         if self.canonical_close_finalizer is not None:
             self.canonical_close_finalizer.seed_canonical_priors(
