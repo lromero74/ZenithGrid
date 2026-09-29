@@ -370,7 +370,7 @@ fn decode_mfa_token(token: &str, secret: &str, alg: &str) -> ApiResult<i64> {
 /// `encryption.decrypt_value` with key rotation (`ENCRYPTION_KEY` may hold a
 /// comma-separated list; the first encrypts, all decrypt). Empty input
 /// passes through like Python. `InvalidToken` re-raises in Python (a 500).
-fn decrypt_value(ciphertext: &str, encryption_key: &str) -> ApiResult<String> {
+pub(crate) fn decrypt_value(ciphertext: &str, encryption_key: &str) -> ApiResult<String> {
     if ciphertext.is_empty() {
         return Ok(String::new());
     }
