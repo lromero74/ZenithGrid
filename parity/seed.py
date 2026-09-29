@@ -16,6 +16,11 @@ ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1
 BLOCKED_TARGET_ID = 7
 USER_ACCOUNT, ADMIN_ACCOUNT, INACTIVE_ACCOUNT = 1, 2, 3
 USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
+# Bots-stats scenarios: fully populated rows (BotResponse-valid) on the admin's
+# paper account, so the bots list takes the full-enrichment path offline.
+# STAT_BOT is aged (created 2026-06-01) with stored running seconds and mixed
+# closed positions; STAT_BOT_EMPTY has no positions (neg-zero guard).
+STAT_BOT, STAT_BOT_EMPTY = 13, 14
 FAR_FUTURE = datetime(2099, 1, 1)
 PAST = datetime(2020, 1, 1)
 REVOKED_JTI = "parity-revoked-jti"
@@ -166,6 +171,58 @@ async def _populate(url: str) -> None:
             f"'BTC-USD', '[\"BTC-USD\"]', false, '{T0}', '{T0}'), "
             f"({USER_BOT_NO_ACCOUNT}, {USER_ID}, 'Orphan', NULL, 'cex', 'indicator_based', '{{}}', "
             f"'SOL-USD', '[\"SOL-USD\"]', false, '{T0}', '{T0}')",
+            # Backfill ADMIN_BOT's non-nullable BotResponse columns so the admin
+            # list returns 200 (both backends validate the same row).
+            f"UPDATE trading.bots SET market_type = 'spot', split_budget_across_pairs = false, "
+            f"reserved_btc_balance = 0.0, reserved_usd_balance = 0.0, budget_percentage = 0.0, "
+            f"check_interval_seconds = 300, bot_rebalancer_enabled = false, "
+            f"bot_rebalancer_target_pct = 0.0 WHERE id = {ADMIN_BOT}",
+            # Fully populated stats-scenario bots (distinct created_at values
+            # keep ORDER BY created_at DESC total; never start dev bots).
+            "INSERT INTO trading.bots (id, user_id, name, account_id, exchange_type, market_type, "
+            "strategy_type, strategy_config, product_id, product_ids, split_budget_across_pairs, "
+            "is_active, check_interval_seconds, reserved_btc_balance, reserved_usd_balance, "
+            "budget_percentage, created_at, updated_at, total_running_seconds, last_started_at, "
+            "bot_rebalancer_enabled, bot_rebalancer_target_pct) VALUES "
+            f"({STAT_BOT}, {ADMIN_ID}, 'Parity Stats', {ADMIN_ACCOUNT}, 'cex', 'spot', "
+            f"'indicator_based', '{{\"max_concurrent_deals\": 2}}', 'ETH-USD', "
+            f"'[\"ETH-USD\", \"SOL-USD\"]', false, false, 300, 0.0, 1000.0, 0.0, "
+            f"'2026-06-01 12:00:00', '2026-06-01 12:00:00', 259200.0, NULL, false, 0.0), "
+            f"({STAT_BOT_EMPTY}, {ADMIN_ID}, 'Parity Empty', {ADMIN_ACCOUNT}, 'cex', 'spot', "
+            f"'grid', '{{}}', 'BTC-USD', '[\"BTC-USD\"]', false, false, 300, 0.0, 0.0, 0.0, "
+            f"'2026-09-02 12:00:00', '2026-09-02 12:00:00', 0.0, NULL, false, 0.0)",
+            "INSERT INTO trading.bot_products (id, bot_id, product_id, created_at) VALUES "
+            f"(1, {STAT_BOT}, 'ETH-USD', '{T0}'), "
+            f"(2, {STAT_BOT}, 'SOL-USD', '{T0}'), "
+            f"(3, {STAT_BOT_EMPTY}, 'BTC-USD', '{T0}')",
+            "SELECT setval('trading.bot_products_id_seq', 100)",
+            # Mixed closed positions for STAT_BOT: a winner, a loser, and a
+            # manual-close winner (excluded from win-rate numerator+denominator),
+            # plus one open position. Stored BTC prices keep conversion exact.
+            "INSERT INTO trading.positions (id, bot_id, account_id, user_id, user_attempt_number, "
+            "user_deal_number, product_id, status, opened_at, closed_at, direction, exchange_type, "
+            "strategy_config_snapshot, initial_quote_balance, max_quote_allowed, total_quote_spent, "
+            "total_base_acquired, average_buy_price, sell_price, total_quote_received, profit_quote, "
+            "profit_percentage, btc_usd_price_at_open, btc_usd_price_at_close, profit_usd, "
+            "last_error_message, last_error_timestamp, notes, closing_via_limit, limit_close_order_id, "
+            "exit_reason, entry_fees_quote, exit_fees_quote, exit_source, execution_override, safety_order_plan) "
+            "VALUES "
+            f"(201, {STAT_BOT}, {ADMIN_ACCOUNT}, {ADMIN_ID}, 1, 1, 'SOL-USD', 'closed', "
+            f"'2026-08-01 10:00:00', '2026-08-05 12:00:00', 'long', 'cex', '{{}}', 100.0, 100.0, 100.0, "
+            f"0.5, 200.0, 210.0, 105.0, 5.0, 5.0, 60000.0, 61000.0, 5.0, NULL, NULL, NULL, false, NULL, "
+            f"'take_profit', 0.1, 0.1, 'engine', NULL, NULL), "
+            f"(202, {STAT_BOT}, {ADMIN_ACCOUNT}, {ADMIN_ID}, 2, 2, 'ETH-USD', 'closed', "
+            f"'2026-08-10 10:00:00', '2026-08-12 12:00:00', 'long', 'cex', '{{}}', 50.0, 50.0, 50.0, "
+            f"0.02, 2500.0, 2400.0, 48.0, -2.0, -4.0, 60500.0, 60800.0, -2.0, NULL, NULL, NULL, false, NULL, "
+            f"'stop_loss', 0.05, 0.05, 'engine', NULL, NULL), "
+            f"(203, {STAT_BOT}, {ADMIN_ACCOUNT}, {ADMIN_ID}, 3, 3, 'ETH-USD', 'closed', "
+            f"'2026-08-15 10:00:00', '2026-08-16 12:00:00', 'long', 'cex', '{{}}', 20.0, 20.0, 20.0, "
+            f"0.008, 2500.0, 3750.0, 30.0, 10.0, 50.0, 60000.0, 60000.0, 10.0, NULL, NULL, NULL, false, NULL, "
+            f"'manual', 0.02, 0.02, 'engine', NULL, NULL), "
+            f"(204, {STAT_BOT}, {ADMIN_ACCOUNT}, {ADMIN_ID}, 4, 4, 'ETH-USD', 'open', "
+            f"'2026-09-01 10:00:00', NULL, 'long', 'cex', '{{}}', 30.0, 30.0, 30.0, "
+            f"0.012, 2500.0, NULL, NULL, NULL, NULL, 60000.0, NULL, NULL, NULL, NULL, NULL, false, NULL, "
+            f"NULL, 0.0, 0.0, NULL, NULL, NULL)",
             # AI bot logs: mixed products/positions/times, JSON context, NULLs.
             "INSERT INTO system.ai_bot_logs (id, bot_id, position_id, timestamp, thinking, decision, "
             "confidence, current_price, position_status, product_id, context) VALUES "
