@@ -2,7 +2,7 @@
 //! datetimes and FastAPI serializes them with `datetime.isoformat()`, which
 //! omits the fractional part when microseconds are zero.
 
-use chrono::{NaiveDateTime, Timelike, Utc};
+use chrono::{Local, NaiveDate, NaiveDateTime, Timelike, Utc};
 
 /// `datetime.isoformat()` for a naive datetime.
 pub fn isoformat(dt: &NaiveDateTime) -> String {
@@ -24,6 +24,16 @@ pub fn utcnow() -> NaiveDateTime {
     let now = Utc::now().naive_utc();
     now.with_nanosecond(now.nanosecond() / 1_000 * 1_000)
         .unwrap_or(now)
+}
+
+/// `datetime.date.today()`: the server-local calendar date. Python savings
+/// math (`expense_service`) uses `date.today()`, which is local — not UTC.
+/// The two disagree whenever UTC and local are on different dates, so any
+/// Rust mirror of a `date.today()` call site must use this, never
+/// `utcnow().date()`. Both backends run on the same host in every
+/// environment (dev, parity, prod), so local agrees everywhere it matters.
+pub fn local_today() -> NaiveDate {
+    Local::now().date_naive()
 }
 
 /// Optional naive datetime as JSON (`null` or `isoformat()`).

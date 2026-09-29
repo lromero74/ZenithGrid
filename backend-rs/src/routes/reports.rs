@@ -40,7 +40,7 @@ use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::pyfmt::py_round;
-use crate::pytime::{isoformat, opt_iso, utcnow};
+use crate::pytime::{isoformat, local_today, opt_iso, utcnow};
 
 pub const REPORTS_WRITE: &str = "reports:write";
 pub const REPORTS_DELETE: &str = "reports:delete";
@@ -4656,7 +4656,7 @@ async fn list_expense_items(
         "custom",
         annual_return_pct,
         account_balance,
-        now.date(),
+        local_today(),
     )?;
     let cov_items = coverage["items"].as_array().cloned().unwrap_or_default();
     let cov_savings = coverage["savings_targets"]
@@ -4671,8 +4671,13 @@ async fn list_expense_items(
     }
     let mut enriched = Vec::with_capacity(items.len());
     for item in &items {
-        let mut d =
-            expense_item_to_dict(item, Some(&period), annual_return_pct, tax_pct, now.date());
+        let mut d = expense_item_to_dict(
+            item,
+            Some(&period),
+            annual_return_pct,
+            tax_pct,
+            local_today(),
+        );
         let dmap = d.as_object_mut().unwrap();
         if let Some(wf) = by_id.get(&item.id) {
             let wf = wf.as_object().unwrap();
@@ -5016,7 +5021,7 @@ async fn create_expense_item(
         Some(&period),
         0.0,
         0.0,
-        now.date(),
+        local_today(),
     )))
 }
 
@@ -5373,7 +5378,7 @@ async fn update_expense_item(
         Some(&period),
         0.0,
         0.0,
-        now.date(),
+        local_today(),
     )))
 }
 
