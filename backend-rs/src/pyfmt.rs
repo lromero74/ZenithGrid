@@ -157,6 +157,23 @@ pub fn py_repr_float(v: f64) -> String {
     }
 }
 
+/// Python `str()` of a JSON value (config-change messages): `None` / `True` /
+/// `False`, strings verbatim, numbers via `py_repr_num`.
+pub fn py_str(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "None".to_string(),
+        serde_json::Value::Bool(b) => {
+            if *b {
+                "True".to_string()
+            } else {
+                "False".to_string()
+            }
+        }
+        serde_json::Value::String(s) => s.clone(),
+        _ => py_repr_num(v),
+    }
+}
+
 /// Python `str` of a JSON number: ints plain, floats via `py_repr_float`.
 pub fn py_repr_num(v: &serde_json::Value) -> String {
     match v {

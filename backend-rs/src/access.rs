@@ -43,6 +43,30 @@ pub async fn owned_account_ids(db: &PgPool, user_id: i32) -> Result<Vec<i32>, Ap
     Ok(rows.into_iter().map(|(id,)| id).collect())
 }
 
+/// Whether an account could back an exchange client: present, active, and
+/// either paper or carrying API keys (mirrors the client builders' None
+/// paths; real clients need the network, which this port never touches).
+pub async fn exchange_client_exists(
+    db: &PgPool,
+    account_id: Option<i32>,
+) -> Result<bool, ApiError> {
+    let Some(aid) = account_id else {
+        return Ok(false);
+    };
+    let row: Option<(bool, bool, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT is_active, is_paper_trading, api_key_name, api_private_key \
+         FROM trading.accounts WHERE id = $1",
+    )
+    .bind(aid)
+    .fetch_optional(db)
+    .await?;
+    Ok(match row {
+        Some((true, true, _, _)) => true,
+        Some((true, false, Some(k), Some(s))) if !k.is_empty() && !s.is_empty() => true,
+        _ => false,
+    })
+}
+
 /// `wealth_account_ids`: a pinned account must be accessible (else the
 /// caller's PermissionError -> 403); unpinned = owned accounts only.
 pub async fn wealth_account_ids(
