@@ -28,6 +28,12 @@ UNROUTED_HEADER = "x-zenith-unrouted"
 # /api/positions/page-summary), and the parity sandbox has no network so a
 # green run can never prove live behavior for these. Re-porting one requires
 # a working Rust exchange client AND removing it from this set.
+#
+# Routes that need Python-process-local state stay python-side for the same
+# reason: GET /api/admin/users reads presence from the in-process websocket
+# manager, which has no Rust counterpart, so a parity run (no connections
+# in-process) can never prove the live field. Re-porting requires presence
+# readable from Rust AND removing it from this set.
 PYTHON_ONLY = {
     "GET /api/positions/page-summary",
     "GET /api/accounts/{account_id}/account-value-summary",
@@ -38,6 +44,7 @@ PYTHON_ONLY = {
     "GET /api/accounts/{account_id}/portfolio",
     "GET /api/accounts/{account_id}/rebalance-status",
     "GET /api/accounts/{account_id}/speculative-bucket",
+    "GET /api/admin/users",
 }
 
 
