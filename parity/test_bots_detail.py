@@ -14,6 +14,12 @@ Offline notes (parity blocks network, seed accounts carry no API keys):
   (fully populated) rows via clone/copy/create responses.
 """
 
+import json
+import socket
+import subprocess
+import time
+from datetime import datetime, timezone
+
 import pytest
 
 import seed
@@ -51,6 +57,19 @@ BOT_VOLATILE = ["trading.bots.created_at", "trading.bots.updated_at",
                 "trading.bots.last_signal_check", "trading.bots.last_started_at",
                 "trading.bots.webhook_token", "trading.bot_products.created_at"]
 TS_IGNORE = {"created_at", "updated_at"}
+
+# Wall-clock-derived list floats: identical math on both sides but
+# seconds-apart runs, so exact equality is impossible. Ignored in
+# assert_same wherever the list returns 200 with real enrichment; the
+# stats-parity scenarios below pin them with approx bounds on both bodies.
+STAT_IGNORE = {"*.calendar_days", "*.trades_per_day",
+               "*.avg_daily_pnl_usd", "*.avg_daily_pnl_btc"}
+STAT_CREATED = datetime(2026, 6, 1, 12, 0, 0)
+STAT_EMPTY_CREATED = datetime(2026, 9, 2, 12, 0, 0)
+
+
+def _by_id(body):
+    return {b["id"]: b for b in body}
 
 
 def valid_create(name="Parity Bot"):
@@ -92,7 +111,8 @@ def test_list_validation_errors(pair, params):
 @pytest.mark.covers(LIST)
 @pytest.mark.parametrize("user_id", [seed.OTHER_ID, seed.EXPIRED_MEMBER_ID, seed.ADMIN_ID])
 def test_list_other_users(pair, user_id):
-    pair.call("GET", "/api/bots/", token=seed.token(user_id)).assert_same()
+    pair.call("GET", "/api/bots/", token=seed.token(user_id),
+              ignore=STAT_IGNORE).assert_same()
 
 
 @pytest.mark.covers(LIST)
@@ -961,3 +981,257 @@ def test_rebalancer_save_requires_auth(pair):
               json_body={"account_id": seed.USER_ACCOUNT,
                          "base_currency": "USD", "max_total_pct": 100.0,
                          "bots": []}).assert_same()
+
+
+# ---------------------------------------------------------------------------
+# Bots stats parity (live-smoke stub closure)
+#
+# The Rust list/detail/stats/telemetry handlers used to return stub zeros
+# (and null telemetry) where Python returns real data. These scenarios pin
+# the real values. `seed.STAT_BOT` (aged, stored running seconds, mixed
+# closed positions, reserved budget) rides the admin's paper account so the
+# list takes the full-enrichment path offline; `seed.STAT_BOT_EMPTY` has no
+# positions (neg-zero guard).
+# ---------------------------------------------------------------------------
+
+@pytest.mark.covers(LIST)
+def test_list_stats_block_enriched(pair):
+    r = pair.call("GET", "/api/bots/", token=seed.token(seed.ADMIN_ID),
+                  ignore=STAT_IGNORE).assert_same()
+    py = _by_id(r.py.json)
+    rs = _by_id(r.rs.json)
+    b = py[seed.STAT_BOT]
+    # Vacuity guards: Python took the full-enrichment path (counts-only
+    # would report bare zeros here).
+    assert b["total_positions_count"] == 4
+    assert b["open_positions_count"] == 1
+    assert b["closed_positions_count"] == 3
+    assert b["closed_today_count"] == 0
+    assert b["total_pnl_usd"] == 13.0
+    assert b["aggregate_running_days"] == 3.0
+    assert b["win_rate"] == 50.0
+    assert b["budget_utilization_percentage"] == 3.0
+    assert b["insufficient_funds"] is False
+    assert b["budget_data_available"] is True
+    assert b["calendar_days"] > 100
+    # Deterministic fields (exact on both sides via assert_same); pinned.
+    assert rs[seed.STAT_BOT]["total_pnl_btc"] == b["total_pnl_btc"]
+    assert b["total_pnl_btc"] == 5 / 61000 - 2 / 60800 + 10 / 60000
+    assert rs[seed.STAT_BOT]["total_pnl_percentage"] == b["total_pnl_percentage"]
+    assert b["total_pnl_percentage"] == 13 / 170 * 100
+    assert rs[seed.STAT_BOT]["avg_daily_pnl_usd_active"] == b["avg_daily_pnl_usd_active"]
+    assert b["avg_daily_pnl_usd_active"] == 13 / 3
+    # The empty bot stays exactly zero (never -0.0; see the raw guard below).
+    # Only its calendar days are wall-clock (no positions, never started).
+    e = rs[seed.STAT_BOT_EMPTY]
+    assert e["total_pnl_usd"] == 0.0 and e["total_pnl_btc"] == 0.0
+    assert e["aggregate_running_days"] == 0.0
+    assert e["trades_per_day"] == 0.0
+    assert e["total_positions_count"] == 0
+    # Wall-clock fields: approximate on both sides.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    cal = (now - STAT_CREATED).total_seconds() / 86400
+    empty_cal = (now - STAT_EMPTY_CREATED).total_seconds() / 86400
+    for body in (r.py.json, r.rs.json):
+        x = _by_id(body)[seed.STAT_BOT]
+        assert x["calendar_days"] == pytest.approx(cal, abs=0.05)
+        assert x["trades_per_day"] == pytest.approx(3 / cal, rel=0.02)
+        assert x["avg_daily_pnl_usd"] == pytest.approx(13.0 / cal, rel=0.02)
+        assert x["avg_daily_pnl_btc"] == pytest.approx(x["total_pnl_btc"] / cal, rel=0.02)
+        assert _by_id(body)[seed.STAT_BOT_EMPTY]["calendar_days"] == pytest.approx(
+            empty_cal, abs=0.05)
+    # Python serializes zero floats as 0.0, never -0.0; the port must too.
+    assert "-0.0" not in r.rs.body.decode()
+
+
+@pytest.mark.covers(LIST)
+def test_list_stats_timeframed(pair):
+    r = pair.call("GET", "/api/bots/", token=seed.token(seed.ADMIN_ID),
+                  params={"projection_timeframe": "7d"},
+                  ignore={"*.calendar_days", "*.trades_per_day"}).assert_same()
+    # All closes are older than 7d, so the recent window is empty (exact 0.0)
+    # while all-time totals stay real: proves the timeframe was applied.
+    b = _by_id(r.py.json)[seed.STAT_BOT]
+    assert b["avg_daily_pnl_usd"] == 0.0
+    assert b["avg_daily_pnl_btc"] == 0.0
+    assert b["total_pnl_usd"] == 13.0
+    assert b["avg_daily_pnl_usd_active"] == 0.0
+    assert "-0.0" not in r.rs.body.decode()
+
+
+@pytest.mark.covers(GET_ONE)
+@pytest.mark.parametrize("bot_id", [seed.STAT_BOT, seed.STAT_BOT_EMPTY])
+def test_get_one_stats_bare(pair, bot_id):
+    # Python leaves detail unenriched (bare schema defaults); the port
+    # mirrors the bare shape rather than inventing values.
+    r = pair.call("GET", f"/api/bots/{bot_id}",
+                  token=seed.token(seed.ADMIN_ID)).assert_same()
+    assert r.py.json["aggregate_running_days"] == 0.0
+    assert r.py.json["calendar_days"] == 0.0
+    assert r.py.json["total_pnl_usd"] == 0.0
+    assert "-0.0" not in r.rs.body.decode()
+
+
+@pytest.mark.covers(STATS)
+@pytest.mark.parametrize("bot_id", [seed.STAT_BOT, seed.STAT_BOT_EMPTY])
+def test_stats_seeded(pair, bot_id):
+    r = pair.call("GET", f"/api/bots/{bot_id}/stats",
+                  token=seed.token(seed.ADMIN_ID)).assert_same()
+    if bot_id == seed.STAT_BOT:
+        # Vacuity guards: real DB-backed computation, not fallbacks.
+        assert r.py.json["total_positions"] == 4
+        assert r.py.json["open_positions"] == 1
+        assert r.py.json["closed_positions"] == 3
+        assert r.py.json["max_concurrent_deals"] == 2
+        assert r.py.json["total_profit_quote"] == 13.0
+        assert r.py.json["total_profit_btc"] == 13.0
+        assert r.py.json["quote_currency"] == "USD"
+        assert r.py.json["win_rate"] == 50.0
+        assert r.py.json["insufficient_funds"] is False
+        # Paper accounts resolve a real aggregate even in /stats (spent
+        # fallback offline): the open 30.0 against the 1000.0 reserve.
+        assert r.py.json["budget_utilization_percentage"] == 3.0
+    else:
+        assert r.py.json["total_positions"] == 0
+        assert r.py.json["total_profit_quote"] == 0.0
+    assert "-0.0" not in r.rs.body.decode()
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def telemetry_redis():
+    """Throwaway redis-server both backends read scan telemetry from."""
+    import redis as redis_lib
+
+    port = _free_port()
+    proc = subprocess.Popen(
+        ["redis-server", "--port", str(port), "--bind", "127.0.0.1",
+         "--save", "", "--appendonly", "no", "--daemonize", "no"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    url = f"redis://127.0.0.1:{port}/0"
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        try:
+            if redis_lib.Redis.from_url(url, socket_timeout=1).ping():
+                break
+        except Exception:
+            time.sleep(0.1)
+    else:
+        proc.terminate()
+        raise RuntimeError("throwaway redis-server did not start")
+    yield url
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+@pytest.fixture(scope="module")
+def telemetry_pair(telemetry_redis, database, py_app, rust_binary):
+    """Pair whose backends both point at the throwaway redis.
+
+    The session harness is hermetic (REDIS_URL unreachable on purpose), so
+    telemetry would read null on both sides without this: a null-vs-null
+    pass that diverges live. Here the payload is seeded through Python's
+    own key helper, Python reads it via a patched client, and a second
+    Rust server starts with REDIS_URL pointed at the same instance.
+    """
+    import redis.asyncio as aioredis
+
+    import pgcluster
+    from conftest import RUN_DB, SEED_DB
+    from harness import Pair
+
+    from app.services.bot_scan_telemetry import _telemetry_key
+    import app.services.bot_scan_telemetry as tel_mod
+
+    payload = {"account_id": seed.ADMIN_ACCOUNT, "bot_id": seed.STAT_BOT,
+               "configured_pairs": 2, "eligible_pairs": 2, "selected_pairs": 1,
+               "completed_pairs": 1, "timed_out_pairs": 0, "error_pairs": 0,
+               "not_completed_pairs": 0, "deferred_pairs": 0,
+               "started_at": "2026-09-20T10:00:00+00:00",
+               "finished_at": "2026-09-20T10:05:00+00:00"}
+    # Seed with a sync client (no event loop); serve reads through one async
+    # client created lazily inside the pair's loop.
+    import redis as redis_lib
+
+    sync_client = redis_lib.Redis.from_url(telemetry_redis, decode_responses=True)
+    sync_client.set(_telemetry_key(seed.ADMIN_ACCOUNT, seed.STAT_BOT), json.dumps(payload))
+    sync_client.close()
+
+    holder = {}
+    orig_get_redis = tel_mod.get_redis
+
+    async def fake_get_redis():
+        if "client" not in holder:
+            holder["client"] = aioredis.from_url(telemetry_redis, decode_responses=True)
+        return holder["client"]
+
+    tel_mod.get_redis = fake_get_redis
+
+    import os
+
+    import conftest as conftest_mod
+
+    port = _free_port()
+    env = {**os.environ, **conftest_mod.PARITY_ENV,
+           "DATABASE_URL": pgcluster.url(RUN_DB),
+           "REDIS_URL": telemetry_redis,
+           "ZENITH_RS_PORT": str(port),
+           "ZENITH_ENV_FILE": "/nonexistent/.env",
+           "ZENITH_REPO_ROOT": str(conftest_mod.ROOT),
+           "RUST_LOG": "warn"}
+    proc = subprocess.Popen([str(rust_binary)], env=env)
+    base = f"http://127.0.0.1:{port}"
+    import httpx
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(f"{base}/api/health", timeout=1).status_code == 200:
+                break
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    else:
+        proc.kill()
+        raise RuntimeError("telemetry rust server did not become healthy")
+    p = Pair(py_app, base, run_db=RUN_DB, seed_db=SEED_DB)
+    yield p
+    tel_mod.get_redis = orig_get_redis
+    if "client" in holder:
+        p.loop.run_until_complete(holder["client"].aclose())
+    p.rust.close()
+    p.loop.run_until_complete(p.loop.shutdown_asyncgens())
+    p.loop.close()
+    proc.terminate()
+    proc.wait(timeout=10)
+
+
+@pytest.mark.covers(TELEMETRY)
+def test_scan_telemetry_present(telemetry_pair):
+    r = telemetry_pair.call(
+        "GET", f"/api/bots/{seed.STAT_BOT}/indicator-logs/scan-telemetry",
+        token=seed.token(seed.ADMIN_ID)).assert_same()
+    # Vacuity guards: the Redis payload came through (not a null-vs-null pass).
+    assert r.py.json["configured_pairs"] == 2
+    assert r.py.json["completed_pairs"] == 1
+    assert r.py.json["finished_at"] == "2026-09-20T10:05:00+00:00"
+    assert r.py.json["entry_engine"] == "rest"
+    assert r.py.json["observation_engine"] is None
+    assert r.py.json["position_engine"] == "rest"
+    assert r.py.json["stream"] is None
+
+
+@pytest.mark.covers(TELEMETRY)
+def test_scan_telemetry_absent(telemetry_pair):
+    # No payload seeded for the empty bot: null on both sides, even with a
+    # working redis behind them.
+    r = telemetry_pair.call(
+        "GET", f"/api/bots/{seed.STAT_BOT_EMPTY}/indicator-logs/scan-telemetry",
+        token=seed.token(seed.ADMIN_ID)).assert_same()
+    assert r.py.json is None
+    assert r.rs.json is None
