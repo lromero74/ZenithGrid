@@ -50,6 +50,10 @@ impl ApiError {
     pub fn bad_request(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, detail)
     }
+    /// Exchange client missing (service-layer `ExchangeUnavailableError`).
+    pub fn service_unavailable(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::SERVICE_UNAVAILABLE, detail)
+    }
     /// Unhandled failure. Mirrors main.py's `unhandled_exception_handler`.
     pub fn internal(err: impl std::fmt::Display) -> Self {
         tracing::error!("unhandled error: {err}");
