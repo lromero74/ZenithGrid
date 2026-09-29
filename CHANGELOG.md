@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.57.10] - 2026-09-29
+
+### Fixed
+
+- Restarting no longer wipes warmed market history. The trading process
+  now saves recent market data as it goes and picks up where it left off
+  after a restart, so full coverage returns much faster.
+
 ## [v3.57.9] - 2026-09-29
 
 ### Fixed

@@ -4,6 +4,7 @@ from app.utils.timeutil import utcnow
 from typing import Optional
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1065,3 +1067,37 @@ class AITeamRun(Base):
     # Relationships
     account = relationship("Account")
     bot = relationship("Bot", foreign_keys=[bot_id])
+
+
+class StreamCandleHistory(Base):
+    """Durable per-series window of closed streaming candles for restart resume.
+
+    Keyed on (product_id, timeframe, start). Each series keeps its effective
+    lookback plus the forming/live-edge candle; trim-on-write bounds the table.
+    Candle rows are exchange-global market data, not per-account state.
+    """
+
+    __tablename__ = "stream_candle_history"
+    __table_args__ = (
+        Index(
+            "ix_stream_candle_history_series_start",
+            "product_id",
+            "timeframe",
+            "start",
+        ),
+        {"schema": "trading"},
+    )
+
+    product_id = Column(String, primary_key=True)
+    timeframe = Column(String, primary_key=True)
+    start = Column(BigInteger, primary_key=True)
+    open = Column(Numeric, nullable=False)
+    high = Column(Numeric, nullable=False)
+    low = Column(Numeric, nullable=False)
+    close = Column(Numeric, nullable=False)
+    volume = Column(Numeric, nullable=False)
+    trade_count = Column(Integer, nullable=False, default=0)
+    is_synthetic = Column(Boolean, nullable=False, default=False)
+    synthetic_count = Column(Integer, nullable=False, default=0)
+    synthetic_total = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, index=True)
