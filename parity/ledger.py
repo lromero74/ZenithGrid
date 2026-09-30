@@ -63,6 +63,20 @@ PYTHON_ONLY = {
     "GET /api/news/article-content",
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
+    # Analytics batch (2026-09-29): backtesting needs a live signed
+    # exchange client for candles; performance reads in-process Python
+    # aggregates/pool state; seasonality needs live Fear & Greed /
+    # CoinGecko data plus the shared season cache. None has a Rust
+    # counterpart parity could prove.
+    "POST /api/backtesting/run",
+    "POST /api/backtesting/run-bull-flag-perps",
+    "POST /api/backtesting/optimize",
+    "POST /api/performance/client",
+    "GET /api/performance/summary",
+    "GET /api/performance/capacity",
+    "GET /api/seasonality",
+    "POST /api/seasonality",
+    "GET /api/seasonality/check-bot",
     # -- sources/market-data batch (2026-09-29): live exchange, live network,
     # or process/file state with no Rust counterpart. Re-porting any of these
     # requires the missing counterpart AND removing the key from this set.
