@@ -51,6 +51,33 @@ PYTHON_ONLY = {
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    # -- sources/market-data batch (2026-09-29): live exchange, live network,
+    # or process/file state with no Rust counterpart. Re-porting any of these
+    # requires the missing counterpart AND removing the key from this set.
+    # POST /api/sources/add: live robots.txt fetch gates news sources; a Rust
+    # copy that skips the fetch would silently allow what robots.txt blocks.
+    "POST /api/sources/add",
+    # POST /api/sources/check-robots: pure live-network robots.txt probe.
+    "POST /api/sources/check-robots",
+    # Live Coinbase exchange client (ticker/prices/candles/products/coins/
+    # order book); parity blocks network so green proves nothing live.
+    "GET /api/ticker/{product_id}",
+    "GET /api/prices/batch",
+    "GET /api/candles",
+    "GET /api/products",
+    "GET /api/coins",
+    "GET /api/orderbook/{product_id}",
+    "GET /api/market/btc-usd-price",
+    "GET /api/market/eth-usd-price",
+    # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
+    "GET /api/coin-icons/{symbol}",
+    # Redis-published trader state; backend-rs has no Redis client.
+    "GET /api/market-stream/health",
+    "GET /api/market-stream/warmup",
+    # GET /api/product-precision/{product_id}: reads product_precision.json,
+    # mutated at runtime by ensure_product_precision(); a Rust copy goes stale
+    # after every update (same reason GET/POST /api/settings stay here).
+    "GET /api/product-precision/{product_id}",
 }
 
 
