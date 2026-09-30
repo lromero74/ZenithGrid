@@ -113,8 +113,36 @@ If this file and reality disagree, fix the file.
   test_live_generation_routes_stay_python_side. Verified live via nginx.
   Lesson: routes needing live upstream can never be proven in the sandbox;
   hold python-side until Rust can really do the work.
+- **4 batches MERGED 2026-09-30 (auth 117 + sources/market-data 41 +
+  analytics 29 + system 120 parity scenarios, ledger 307/394)**: batch
+  agents in isolated worktrees with per-agent parity PG clusters; union
+  PYTHON_ONLY on merge conflicts. Two Python determinism fixes came out
+  of the ports (auth groups sorted by id / permissions by name;
+  subscribed-sources ORDER BY type,name) with regression tests.
+- **v3.57.13 SHIPPED 2026-09-30** (atomic candle upsert, park unfillable
+  repair gaps — web+trader per zgctl; warmup rebuilding day-long).
+- **v3.57.14 SHIPPED 2026-09-30 (web-only, trader untouched) + rust-0.9.14
+  SHIPPED (smoke 116/116, bench clean, 307/394)**: first 0.9.14 ship
+  caught a live-only divergence (GET /api/sources/subscribed: prod
+  Python had no ORDER BY → id order, Rust (type,name) order; sandbox
+  seed masked it because both sides already matched on main). Same
+  lesson as admin/roles in 0.9.11: any listed collection needs explicit
+  order on both sides AND the Python fix must reach prod before the Rust
+  ship. Shipped the two batch Python fixes as v3.57.14, restarted web
+  only, re-shipped 0.9.14 clean. Trading live throughout (106
+  trades/30min at deploy).
+- **Remaining: 87 unported = 55 held python-side + 32 portable.** Held
+  need the Rust signed exchange client (accounts routes), live
+  generation, or in-process state. Portable form natural batches:
+  ai-credentials (6: list/create/get/put/delete/status) + ai-providers +
+  ai/cost-summary (~8); donations (5); perps (5: portfolio/positions/
+  products/close/modify-tp-sl); game-history (4); scattered writes
+  (automation test, blacklist ai-review, monitor start/stop, reports
+  preview, trading market-sell, webhooks tradingview — each needs a
+  careful look before porting since some move money or start loops).
+  GET /{full_path:path} (SPA fallback) and WS /ws are special.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
-  rust-0.9.9 + perf reports), `feature/rust-stream` (active Rust work,
+  rust-0.9.14 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
   Nothing else should exist on origin.
 - **Standing policies** (Louis): trader restarts only for trader code
