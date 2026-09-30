@@ -316,6 +316,34 @@ impl Params {
         self.bounded("query", name, &raw, None, None)
     }
 
+    /// Required query float (FastAPI `x: float = Query(...)`): a missing key
+    /// is a `missing` 422 item; a present-but-unparseable value is
+    /// `float_parsing`. Mirrors the body-float shapes in reports.rs with a
+    /// `query` loc.
+    pub fn query_req_float(&mut self, name: &str) -> Option<f64> {
+        let raw = match self.query.get(name).cloned() {
+            None => {
+                self.push(json!({
+                    "type": "missing", "loc": ["query", name],
+                    "msg": "Field required", "input": null,
+                }));
+                return None;
+            }
+            Some(raw) => raw,
+        };
+        match raw.trim().parse::<f64>() {
+            Ok(f) => Some(f),
+            Err(_) => {
+                self.push(json!({
+                    "type": "float_parsing", "loc": ["query", name],
+                    "msg": "Input should be a valid number, unable to parse string as a number",
+                    "input": raw,
+                }));
+                None
+            }
+        }
+    }
+
     /// Required query int (FastAPI `x: int = Query(...)`): a missing key is
     /// a `missing` 422 item; a present-but-unparseable value is `int_parsing`.
     pub fn query_req_int(&mut self, name: &str) -> Option<i64> {
@@ -606,5 +634,23 @@ mod tests {
         assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(err.detail[0]["type"], "greater_than_equal");
         assert_eq!(err.detail[1]["type"], "int_parsing");
+    }
+
+    #[test]
+    fn req_float_shapes() {
+        let mut p = Params::new(Some("amount=12.5"));
+        assert_eq!(p.query_req_float("amount"), Some(12.5));
+        p.finish().unwrap();
+        let mut p = Params::new(None);
+        assert_eq!(p.query_req_float("amount"), None);
+        let err = p.finish().unwrap_err();
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err.detail[0]["type"], "missing");
+        assert_eq!(err.detail[0]["loc"], serde_json::json!(["query", "amount"]));
+        let mut p = Params::new(Some("amount=many"));
+        assert_eq!(p.query_req_float("amount"), None);
+        let err = p.finish().unwrap_err();
+        assert_eq!(err.detail[0]["type"], "float_parsing");
+        assert_eq!(err.detail[0]["loc"], serde_json::json!(["query", "amount"]));
     }
 }
