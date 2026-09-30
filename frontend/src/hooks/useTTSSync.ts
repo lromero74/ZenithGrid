@@ -8,8 +8,11 @@ import { useState, useRef, useCallback, useEffect } from 'react'
 import { authFetch } from '../services/api'
 import { devLog } from '../utils/devLog'
 import {
+  isNetworkTtsError,
+  isOffline,
   isRetryableTtsStatus,
   isTransientTtsError,
+  NETWORK_TTS_ERROR_MESSAGE,
   ttsErrorMessageForStatus,
 } from '../utils/ttsRetry'
 
@@ -558,8 +561,14 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
         }
 
         const isAbort = (err as Error).name === 'AbortError'
-        const message = (err as Error).message || 'Failed to generate speech'
-        const canRetry = !isAbort && isTransientTtsError(message) && attempt < MAX_ATTEMPTS - 1
+        const rawMessage = (err as Error).message || 'Failed to generate speech'
+        // Dead-zone fetch failures surface distinctly so the article reader can
+        // wait for reconnection instead of treating them as skippable errors.
+        // Network errors never take the transient retry path here — the reader
+        // owns the reconnect wait with its own backoff and cap.
+        const network = !isAbort && (isNetworkTtsError(rawMessage) || isOffline())
+        const message = network ? NETWORK_TTS_ERROR_MESSAGE : rawMessage
+        const canRetry = !isAbort && !network && isTransientTtsError(message) && attempt < MAX_ATTEMPTS - 1
 
         if (!canRetry) {
           console.error('TTS sync error after retries:', err)
