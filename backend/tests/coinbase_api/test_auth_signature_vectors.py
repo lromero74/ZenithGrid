@@ -75,3 +75,42 @@ def test_jwt_uri_strips_query_and_claims_shape():
 
 def test_base_url_and_paths():
     assert auth.BASE_URL == "https://api.coinbase.com"
+
+
+# Test-only SEC1 key pair (generated locally via
+# `openssl ecparam -genkey -name prime256v1`, same key embedded in
+# backend-rs/src/exchange.rs; never a live key). Coinbase CDP/Advanced Trade
+# issues this PEM shape ("BEGIN EC PRIVATE KEY"), which the Rust client must
+# also accept (SEC1 DER wrapped to PKCS#8 before ring from_pkcs8).
+TEST_SEC1_PRIVATE_PEM = """-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIOjGz/HeCTitBnSh0AYJ+YOcksnWHJQu4KBC/+AjLUdooAoGCCqGSM49
+AwEHoUQDQgAEQIYGEtCYajhlpXm5NEOIfEYV5PgwfCmBxcIMPsouNOm7NNYBPSrZ
+5l3dJR+RGJ7dB244yI4/dHbXYg1xF4xGTQ==
+-----END EC PRIVATE KEY-----"""
+TEST_SEC1_PUBLIC_PEM = """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQIYGEtCYajhlpXm5NEOIfEYV5Pgw
+fCmBxcIMPsouNOm7NNYBPSrZ5l3dJR+RGJ7dB244yI4/dHbXYg1xF4xGTQ==
+-----END PUBLIC KEY-----"""
+
+
+def test_jwt_sec1_pem_verifies():
+    token = auth.generate_jwt(
+        TEST_KEY_NAME,
+        TEST_SEC1_PRIVATE_PEM,
+        "GET",
+        "/api/v3/brokerage/transaction_summary",
+    )
+    claims = pyjwt.decode(
+        token,
+        TEST_SEC1_PUBLIC_PEM,
+        algorithms=["ES256"],
+        options={"verify_exp": False},
+    )
+    assert claims["sub"] == TEST_KEY_NAME
+    assert claims["iss"] == "cdp"
+    uri = "GET api.coinbase.com/api/v3/brokerage/transaction_summary"
+    assert claims["uri"] == uri
+    assert claims["exp"] - claims["nbf"] == 120
+    header = pyjwt.get_unverified_header(token)
+    assert header["alg"] == "ES256"
+    assert header["kid"] == TEST_KEY_NAME

@@ -116,10 +116,59 @@ fn pem_to_der(pem: &str) -> anyhow::Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(body)?)
 }
 
+/// True when `der` is a SEC1 ECPrivateKey (ASN.1 version 1) rather than a
+/// PKCS#8 PrivateKeyInfo (version 0): skips the outer SEQUENCE header, then
+/// reads the version INTEGER.
+fn is_sec1_der(der: &[u8]) -> bool {
+    if der.first() != Some(&0x30) || der.len() < 6 {
+        return false;
+    }
+    let len_byte = der[1];
+    let ver_at = if len_byte & 0x80 == 0 {
+        2
+    } else {
+        2 + (len_byte & 0x7f) as usize
+    };
+    der.get(ver_at) == Some(&0x02)
+        && der.get(ver_at + 1) == Some(&0x01)
+        && der.get(ver_at + 2) == Some(&0x01)
+}
+
+fn der_len(n: usize, out: &mut Vec<u8>) {
+    if n < 128 {
+        out.push(n as u8);
+    } else {
+        let bytes = n.to_be_bytes();
+        let start = bytes.iter().position(|&b| b != 0).unwrap_or(7);
+        out.push(0x80 | (8 - start) as u8);
+        out.extend_from_slice(&bytes[start..]);
+    }
+}
+
+/// Wrap a SEC1 ECPrivateKey DER in a PKCS#8 PrivateKeyInfo for P-256: version
+/// 0 + ecPublicKey/prime256v1 AlgorithmIdentifier + the SEC1 bytes as the
+/// privateKey OCTET STRING. Fixed prefix, no new crates.
+fn sec1_to_pkcs8(sec1: &[u8]) -> Vec<u8> {
+    const ALG_ID: &[u8] = &[
+        0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86,
+        0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+    ];
+    let mut body = vec![0x02, 0x01, 0x00];
+    body.extend_from_slice(ALG_ID);
+    body.push(0x04);
+    der_len(sec1.len(), &mut body);
+    body.extend_from_slice(sec1);
+    let mut out = vec![0x30];
+    der_len(body.len(), &mut out);
+    out.extend(body);
+    out
+}
+
 /// Sign a CDP JWT (ES256) for `method`/`path` at current time (mirrors
-/// `generate_jwt`, including `kid` + `nonce` header entries). Accepts the
-/// PKCS#8 PEM encoding Coinbase CDP issues (`load_pem_private_key` also
-/// accepts SEC1, which CDP never emits).
+/// `generate_jwt`, including `kid` + `nonce` header entries). Accepts both
+/// the PKCS#8 PEM (`BEGIN PRIVATE KEY`) and the SEC1 PEM
+/// (`BEGIN EC PRIVATE KEY`) Coinbase CDP/Advanced Trade issues, like
+/// Python's `load_pem_private_key`.
 pub fn generate_jwt(
     key_name: &str,
     private_key_pem: &str,
@@ -136,10 +185,15 @@ pub fn generate_jwt(
         b64u(claims.to_string().as_bytes())
     );
     let der = pem_to_der(private_key_pem)?;
+    let pkcs8 = if is_sec1_der(&der) {
+        sec1_to_pkcs8(&der)
+    } else {
+        der
+    };
     let rng = ring::rand::SystemRandom::new();
     let keys = ring::signature::EcdsaKeyPair::from_pkcs8(
         &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
-        &der,
+        &pkcs8,
         &rng,
     )?;
     let sig = keys.sign(&rng, signing_input.as_bytes())?;
@@ -672,6 +726,43 @@ mod tests {
     }
 
     #[test]
+    fn jwt_accepts_sec1_pem() {
+        // Coinbase CDP/Advanced Trade issues SEC1 PEM ("BEGIN EC PRIVATE
+        // KEY"), not PKCS#8: generate_jwt must sign with it like Python's
+        // `load_pem_private_key` does.
+        let token = generate_jwt(
+            TEST_KEY_NAME,
+            TEST_SEC1_PRIVATE_PEM,
+            "GET",
+            "/api/v3/brokerage/transaction_summary",
+        )
+        .unwrap();
+        let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::ES256);
+        validation.validate_exp = false;
+        validation.set_issuer(&["cdp"]);
+        let key = jsonwebtoken::DecodingKey::from_ec_pem(TEST_SEC1_PUBLIC_PEM.as_bytes()).unwrap();
+        let data = jsonwebtoken::decode::<serde_json::Value>(&token, &key, &validation).unwrap();
+        assert_eq!(data.claims["sub"], TEST_KEY_NAME);
+        assert_eq!(
+            data.claims["uri"],
+            "GET api.coinbase.com/api/v3/brokerage/transaction_summary"
+        );
+        let header = jsonwebtoken::decode_header(&token).unwrap();
+        assert_eq!(header.alg, jsonwebtoken::Algorithm::ES256);
+        assert_eq!(header.kid.as_deref(), Some(TEST_KEY_NAME));
+    }
+
+    #[test]
+    fn sec1_detector_only_matches_version_one() {
+        let sec1 = pem_to_der(TEST_SEC1_PRIVATE_PEM).unwrap();
+        let pkcs8 = pem_to_der(TEST_PRIVATE_PEM).unwrap();
+        assert!(is_sec1_der(&sec1));
+        assert!(!is_sec1_der(&pkcs8));
+        assert!(!is_sec1_der(&[]));
+        assert!(!is_sec1_der(b"not-der"));
+    }
+
+    #[test]
     fn header_sets_match_python_names() {
         let cdp = cdp_headers("TOKEN");
         assert_eq!(
@@ -874,4 +965,8 @@ mod tests {
     const TEST_KEY_NAME: &str = "test-key-name";
     const TEST_PRIVATE_PEM: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgXW1ek6QOq0w2MbJn\nkEdhNcIaq6mflmCJdmkoIvr4gkShRANCAAQX2yAlK3d9355dtYNOsSTE7Paf/eaG\nNov5NvGmRBl51Q35yINLDs8OXLKdPMew6z4iW/b56kerGh2+oqlnPdFm\n-----END PRIVATE KEY-----";
     const TEST_PUBLIC_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEF9sgJSt3fd+eXbWDTrEkxOz2n/3m\nhjaL+TbxpkQZedUN+ciDSw7PDlyynTzHsOs+Ilv2+epHqxodvqKpZz3RZg==\n-----END PUBLIC KEY-----";
+    // Test-only SEC1 key pair (generated locally via
+    // `openssl ecparam -genkey -name prime256v1`; never a live key).
+    const TEST_SEC1_PRIVATE_PEM: &str = "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIOjGz/HeCTitBnSh0AYJ+YOcksnWHJQu4KBC/+AjLUdooAoGCCqGSM49\nAwEHoUQDQgAEQIYGEtCYajhlpXm5NEOIfEYV5PgwfCmBxcIMPsouNOm7NNYBPSrZ\n5l3dJR+RGJ7dB244yI4/dHbXYg1xF4xGTQ==\n-----END EC PRIVATE KEY-----";
+    const TEST_SEC1_PUBLIC_PEM: &str = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEQIYGEtCYajhlpXm5NEOIfEYV5Pgw\nfCmBxcIMPsouNOm7NNYBPSrZ5l3dJR+RGJ7dB244yI4/dHbXYg1xF4xGTQ==\n-----END PUBLIC KEY-----";
 }
