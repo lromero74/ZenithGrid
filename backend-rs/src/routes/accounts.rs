@@ -7,10 +7,11 @@
 //! account-scoped sharing writes of `account_sharing_router` (invite /
 //! role / remove / revoke), and `account_router.get_conversion_status`.
 //!
-//! Deliberately NOT ported here (need a live signed exchange client that
-//! does not exist in Rust yet — named, not dropped):
+//! `GET /{id}/fee-summary` is ported here on the new signed client
+//! (`crate::exchange`); the remaining live-client routes are deliberately
+//! NOT ported (named, not dropped):
 //! `GET /{id}/portfolio`, `GET /{id}/account-value-summary`,
-//! `GET /{id}/fee-summary`, `GET /{id}/rebalance-status`,
+//! `GET /{id}/rebalance-status`,
 //! `GET /{id}/dust-sweep-settings`, `GET /{id}/speculative-bucket`,
 //! `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
 //! Also out of scope: `/api/account/*` trade execution (`/balances`,
@@ -19,6 +20,8 @@
 //! client (`/capture`, `/reservations`) — `/history`, `/latest` and
 //! `/activity` are pure-SQL readers ported in system.rs — and the
 //! user-scoped `/api/invitations/*` routes (ported in invitations.rs).
+
+use std::sync::LazyLock;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -32,6 +35,7 @@ use serde_json::{Map, Value, json};
 use crate::AppState;
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
+use crate::exchange;
 use crate::jbody::{self, Errors};
 use crate::params::Params;
 use crate::pytime::{opt_iso, utcnow};
@@ -48,6 +52,10 @@ pub fn router() -> Router<AppState> {
             get(get_account).put(update_account).delete(delete_account),
         )
         .route("/api/accounts/{account_id}/bots", get(get_account_bots))
+        .route(
+            "/api/accounts/{account_id}/fee-summary",
+            get(get_fee_summary),
+        )
         .route(
             "/api/accounts/{account_id}/auto-buy-settings",
             get(get_auto_buy_settings).put(update_auto_buy_settings),
@@ -551,6 +559,86 @@ async fn get_account(
         is_owner,
         &state.settings.encryption_key,
     )?))
+}
+
+/// GET /api/accounts/{account_id}/fee-summary -> get_account_fee_summary.
+/// Trailing 30-day volume + maker/taker tier via the signed exchange client.
+/// Non-live-Coinbase accounts return `available: false`; missing credentials
+/// are a 503 like Python's `ExchangeUnavailableError`; a failed live fetch
+/// degrades to `available: false` like Python's `except Exception` branch.
+/// Fee state is cached per account id (never just user id, never unscoped).
+static FEE_CACHE: LazyLock<exchange::FeeCache> = LazyLock::new(exchange::FeeCache::new);
+
+fn maybe_decrypt(val: &Option<String>, encryption_key: &str) -> ApiResult<Option<String>> {
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    if v.is_empty() {
+        return Ok(None);
+    }
+    if v.starts_with("gAAAAA") {
+        return Ok(Some(crate::routes::mfa::decrypt_value(v, encryption_key)?));
+    }
+    Ok(Some(v.clone()))
+}
+
+async fn get_fee_summary(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let account = accessible_account(&state, user.user.id, account_id).await?;
+    if account.account_type != "cex"
+        || account.exchange.as_deref() != Some("coinbase")
+        || account.is_paper_trading == Some(true)
+    {
+        return Ok(Json(json!({
+            "available": false,
+            "reason": "Fee tier is only available for live Coinbase accounts",
+        })));
+    }
+    if let Some(cached) = FEE_CACHE.get(account.id) {
+        return Ok(Json(cached));
+    }
+    let creds: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT api_key_name, api_private_key FROM trading.accounts WHERE id = $1")
+            .bind(account.id)
+            .fetch_optional(&state.db)
+            .await?;
+    let (key_name, private_key) = creds.unwrap_or((None, None));
+    let credentials = exchange::Credentials::detect(
+        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
+        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
+        None,
+        None,
+    );
+    let Some(credentials) = credentials else {
+        return Err(ApiError::service_unavailable(
+            "Coinbase account missing API credentials. Please update in Settings.",
+        ));
+    };
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    let client = exchange::CoinbaseClient::new(
+        credentials,
+        Some(account.id),
+        exchange::ReqwestTransport { client: http },
+    );
+    match client.get_transaction_summary().await {
+        Ok(res) => {
+            let data = exchange::normalize_fee_summary(&res);
+            FEE_CACHE.put(account.id, data.clone());
+            Ok(Json(data))
+        }
+        Err(_) => Ok(Json(json!({
+            "available": false,
+            "reason": "Fee summary temporarily unavailable",
+        }))),
+    }
 }
 
 #[derive(sqlx::FromRow)]
