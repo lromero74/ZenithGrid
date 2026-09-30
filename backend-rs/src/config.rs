@@ -26,6 +26,7 @@ pub struct Settings {
     pub openai_api_key: String,
     pub gemini_api_key: String,
     pub grok_api_key: String,
+    pub groq_api_key: String,
     pub muse_api_key: String,
     pub giphy_api_key: String,
     /// Stream evaluation engine flags (`StreamMarketDataConfig.from_settings`).
@@ -121,6 +122,7 @@ impl Settings {
             openai_api_key: var("openai_api_key").unwrap_or_default(),
             gemini_api_key: var("gemini_api_key").unwrap_or_default(),
             grok_api_key: var("grok_api_key").unwrap_or_default(),
+            groq_api_key: var("groq_api_key").unwrap_or_default(),
             muse_api_key: var("muse_api_key").unwrap_or_default(),
             giphy_api_key: var("giphy_api_key").unwrap_or_default(),
             stream_market_data_enabled: var("stream_market_data_enabled")
