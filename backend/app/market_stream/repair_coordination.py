@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -263,6 +263,16 @@ def rebalance_rest_budget(
         rest_budget.set_owner_limits(repair=0, canonical=available - parity, parity=parity, replay=replay)
 
 
+def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:
+    """Series whose backfill failed only because the requested window starts
+    before any stored candle and no prior close exists (young coins with no
+    history yet). There is nothing to fetch until the coin ages, so these
+    wait out the quiet backoff like proven-quiet series instead of retrying
+    every cycle. A later success clears the marker through the normal
+    completed path."""
+    return {key for key, error in errors.items() if "prior close" in str(error)}
+
+
 def select_due_repairs(
     pending: dict[tuple[str, str], int],
     *,
@@ -417,10 +427,12 @@ class StreamCandleRepairMixin:
                         authoritative_empty_starts=result.authoritative_empty_starts,
                     )
                     log_repair_result(result, logger=logger)
-                    # Remember proven-quiet series across cycles; drop the
-                    # marker as soon as a series produces data or its
-                    # requirement clears (e.g. a real trade closes the gap).
-                    self._repair_quiet_keys |= set(result.quiet_windows)
+                    # Remember proven-quiet and not-yet-fillable series across
+                    # cycles; drop the marker as soon as a series produces
+                    # data or its requirement clears (e.g. a real trade
+                    # closes the gap, or a young coin ages into history).
+                    unfillable = prior_close_unfillable_keys(result.errors)
+                    self._repair_quiet_keys |= set(result.quiet_windows) | unfillable
                     self._repair_quiet_keys -= set(result.completed)
                     self._repair_quiet_keys &= requested
                     update_repair_backoff(
@@ -429,7 +441,7 @@ class StreamCandleRepairMixin:
                         interval_seconds=self.config.repair_interval_seconds,
                         checked_at=checked_at,
                         live_gap_keys=active_recovery_gap_keys | (gap_keys & set(result.completed)),
-                        quiet_keys=set(result.quiet_windows) | stuck,
+                        quiet_keys=set(result.quiet_windows) | unfillable | stuck,
                     )
                     update_unhealed_live_gaps(
                         self._live_gap_unhealed, live_gap_keys=live_gap_keys,

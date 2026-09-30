@@ -1,5 +1,41 @@
 # Changelog
 
+## [v3.57.16] - 2026-09-30
+
+### Fixed
+
+- A buy that fails before any fill can no longer leave an empty ghost
+  row sitting in the Positions list. Failed entries are now always
+  marked failed, even if the cleanup around the failure trips too.
+
+## [v3.57.15] - 2026-09-30
+
+### Fixed
+
+- Listening to the news through a dead zone no longer skips through
+  every article like they were broken. The player now waits for your
+  connection to come back (with a spinner) and picks up the same
+  article where it left off.
+
+## [v3.57.14] - 2026-09-30
+
+### Fixed
+
+- The subscribed-sources list now always comes back in the same stable
+  order (grouped by kind, then alphabetically) instead of an order that
+  could shuffle as sources were added. Your groups and permissions list
+  is stable too.
+
+## [v3.57.13] - 2026-09-30
+
+### Fixed
+
+- Price-history warmup no longer retries coins with no history yet every
+  few minutes. They wait quietly and fill in on their own as history
+  becomes available.
+- Fixed a rare database clash when live prices and history repair saved
+  the same price candle at the same instant.
+
 ## [v3.57.12] - 2026-09-29
 
 ### Fixed
