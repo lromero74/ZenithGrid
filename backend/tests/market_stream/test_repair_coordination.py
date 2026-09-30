@@ -126,3 +126,14 @@ async def test_repair_loop_backs_off_a_live_gap_repairs_cannot_heal():
 
     assert backfill.backfill_requirements.await_count == LIVE_GAP_STUCK_ATTEMPTS
     assert stuck_live_gaps(supervisor._live_gap_unhealed) == {STUCK}
+
+
+class TestPriorCloseUnfillable:
+    def test_prior_close_errors_are_parked_for_now(self):
+        from app.market_stream.repair_coordination import prior_close_unfillable_keys
+        errors = {
+            ("ALIGN-USD", "ONE_DAY"): "authoritative leading candle fill requires a prior close",
+            ("BTC-USD", "ONE_DAY"): "boom",
+        }
+        assert prior_close_unfillable_keys(errors) == {("ALIGN-USD", "ONE_DAY")}
+        assert prior_close_unfillable_keys({}) == set()
