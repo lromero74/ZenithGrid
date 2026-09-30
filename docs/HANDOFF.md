@@ -97,6 +97,15 @@ If this file and reality disagree, fix the file.
   settings key routes; GET /api/settings, POST /api/settings,
   POST /api/test-connection, GET /api/friends/online held python-side).
   Full parity 1619 passed zero warnings; fmt/clippy/flake8/registry clean.
+- **rust-0.9.12 SHIPPED 2026-09-29 (smoke 100/100, bench clean, 264/394)**:
+  first 0.9.11 ship caught a live-only divergence (GET /api/admin/roles:
+  Python selectinload returned physical row order, Rust id order; sandbox
+  seed had masked it). Fixed with sorted-by-id in Python list_roles +
+  list_groups, regression tests, out-of-order parity seed. Shipped as
+  v3.57.12 (web-only restart, trader untouched, warmup survives) then
+  rust-0.9.12 shadow. Lesson: any nested collection needs explicit order
+  on both sides; seed many-to-many rows out of id order. No CHANGELOG for
+  Rust shadow tags (user-invisible); v3.57.12 entry is plain-language.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
   rust-0.9.9 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
