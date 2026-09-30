@@ -634,10 +634,13 @@ async fn get_fee_summary(
             FEE_CACHE.put(account.id, data.clone());
             Ok(Json(data))
         }
-        Err(_) => Ok(Json(json!({
-            "available": false,
-            "reason": "Fee summary temporarily unavailable",
-        }))),
+        Err(e) => {
+            tracing::warn!("fee-summary live fetch failed for account {account_id}: {e}");
+            Ok(Json(json!({
+                "available": false,
+                "reason": "Fee summary temporarily unavailable",
+            })))
+        }
     }
 }
 
