@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.57.13] - 2026-09-30
+
+### Fixed
+
+- Price-history warmup no longer retries coins with no history yet every
+  few minutes. They wait quietly and fill in on their own as history
+  becomes available.
+- Fixed a rare database clash when live prices and history repair saved
+  the same price candle at the same instant.
+
 ## [v3.57.12] - 2026-09-29
 
 ### Fixed

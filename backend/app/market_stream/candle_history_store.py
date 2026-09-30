@@ -17,10 +17,12 @@ from collections.abc import Callable, Iterable, Mapping
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, desc, select
+from sqlalchemy import delete, desc, func, select
 
 from app.market_stream.models import ClosedCandle
 from app.models.trading import StreamCandleHistory
+
+_PK_COLUMNS = ("product_id", "timeframe", "start")
 
 
 def history_window_limit(lookback: int) -> int:
@@ -75,6 +77,33 @@ def _series_of(candles: Iterable[ClosedCandle]) -> dict[tuple[str, str], list[Cl
     return grouped
 
 
+def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
+    """Single-statement upsert for one candle row.
+
+    The live close writer and the repair backfill can persist the same
+    (product, timeframe, start) concurrently; SELECT-then-INSERT (merge)
+    loses that race with a primary-key violation. ON CONFLICT DO UPDATE
+    resolves it atomically on both Postgres and sqlite.
+    """
+    table = StreamCandleHistory.__table__
+    values = {
+        column.name: getattr(record, column.name)
+        for column in table.columns
+        if column.name != "updated_at"
+    }
+    if dialect_name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as dialect_insert
+    else:
+        from sqlalchemy.dialects.postgresql import insert as dialect_insert
+    update = {key: value for key, value in values.items() if key not in _PK_COLUMNS}
+    update["updated_at"] = func.now()
+    return (
+        dialect_insert(StreamCandleHistory)
+        .values(**values)
+        .on_conflict_do_update(index_elements=list(_PK_COLUMNS), set_=update)
+    )
+
+
 async def persist_closed_candles(
     session_factory: Callable[[], Any],
     candles: Iterable[ClosedCandle],
@@ -90,11 +119,12 @@ async def persist_closed_candles(
     written = 0
     async with session_factory() as session:
         async with session.begin():
+            dialect_name = session.get_bind().dialect.name
             for key, series_candles in grouped.items():
                 if key not in lookbacks:
                     continue
                 for candle in series_candles:
-                    await session.merge(_to_record(candle))
+                    await session.execute(_upsert_statement(dialect_name, _to_record(candle)))
                     written += 1
                 await _trim_series(session, *key, lookbacks[key])
     return written
