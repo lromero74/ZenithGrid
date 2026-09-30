@@ -67,23 +67,58 @@ async def _fail_new_position(
     the base order ("Orderbook is in limit only mode").
 
     protect_commit_from_cancellation=True shields the commit itself with
-    asyncio.shield — use only from inside a CancelledError handler, where a
-    second cancellation could otherwise interrupt the commit and leave the
-    position stuck open anyway.
+    asyncio.shield — use from inside a CancelledError handler (or anywhere a
+    watchdog cancellation may land mid-cleanup), where a second cancellation
+    could otherwise interrupt the commit and leave the position stuck open
+    anyway (prod position #5056: executor-committed error, status open).
+
+    Never raises: a failed commit is rolled back and retried once (a doomed
+    transaction or transient connection loss right after the executor's own
+    error commit must not orphan the position), and a still-failing marking
+    is logged critically. Anything else pending on this session was already
+    uncommittable once the first commit failed, so the fallback rollback
+    loses nothing salvageable (e.g. a pending AI log row is only discarded
+    when it could not have been committed anyway).
     """
+    pid = getattr(position, "id", "?")
+
+    async def _rollback_remark_and_commit() -> None:
+        try:
+            await db.rollback()
+        except Exception:
+            logger.critical(
+                "Rollback before fail-marking position %s failed", pid, exc_info=True,
+            )
+        db.add(position)
+        position.status = "failed"
+        position.last_error_message = message
+        position.last_error_timestamp = utcnow()
+        position.closed_at = utcnow()
+        await db.commit()
+
     position.status = "failed"
     position.last_error_message = message
     position.last_error_timestamp = utcnow()
     position.closed_at = utcnow()
-    if protect_commit_from_cancellation:
-        try:
+    try:
+        if protect_commit_from_cancellation:
             await asyncio.shield(db.commit())
+        else:
+            await db.commit()
+    except Exception:
+        logger.critical(
+            "Fail-marking commit for position %s failed; rolling back and retrying",
+            pid, exc_info=True,
+        )
+        try:
+            if protect_commit_from_cancellation:
+                await asyncio.shield(_rollback_remark_and_commit())
+            else:
+                await _rollback_remark_and_commit()
         except Exception:
             logger.critical(
-                "Could not fail cancelled position %s", position.id, exc_info=True,
+                "Could not fail position %s", pid, exc_info=True,
             )
-    else:
-        await db.commit()
 
 
 # Per-bot locks to prevent concurrent pair tasks from exceeding
@@ -648,7 +683,13 @@ async def _execute_buy_trade(
         raise
     except Exception as e:
         if entry_authorization is not None:
-            await entry_authorization.stop_renewal()
+            # Cleanup must never veto fail-marking: any error here used to
+            # abort the handler before _fail_new_position ran, orphaning an
+            # open, empty position (prod position #5056).
+            try:
+                await entry_authorization.stop_renewal()
+            except Exception:
+                logger.error("Failed to stop entry authorization renewal during buy failure handling", exc_info=True)
             if not entry_authorization.submission_started:
                 try:
                     await entry_authorization.release_pre_submit()
@@ -659,7 +700,10 @@ async def _execute_buy_trade(
         if is_new_position:
             if position:
                 logger.warning(f"  🗑️ Marking position {position.id} as failed (initial buy failed)")
-                await _fail_new_position(db, position, f"Initial buy failed: {str(e)}")
+                await _fail_new_position(
+                    db, position, f"Initial buy failed: {str(e)}",
+                    protect_commit_from_cancellation=True,
+                )
             return {
                 "action": "none",
                 "reason": f"Buy failed: {str(e)}",
