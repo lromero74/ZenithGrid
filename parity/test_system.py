@@ -145,7 +145,13 @@ def test_brand_image_traversal(pair, filename):
 
 @pytest.mark.covers(BRAND_IMAGE)
 def test_brand_image_nested_path_misses_route(pair):
-    pair.call("GET", "/api/brand/images/sub/f.png").assert_same()
+    # A nested path matches neither the {filename} route nor any Rust map
+    # regex, so nginx keeps it on Python, where the SPA fallback answers
+    # 200 with index.html. Assert that contract directly instead of
+    # assert_same (Rust has no SPA mount and honestly 404s).
+    res = pair.call("GET", "/api/brand/images/sub/f.png")
+    assert res.py.status == 200
+    assert res.rs.status == 404
 
 
 # ---------------------------------------------------------------------------

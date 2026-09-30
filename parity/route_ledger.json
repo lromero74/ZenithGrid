@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 261,
-  "verified": 261
+  "rust": 307,
+  "verified": 307
  },
  "routes": [
   {
@@ -18,8 +18,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -36,8 +36,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -45,8 +45,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -693,8 +693,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -702,29 +702,29 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
    "path": "/api/auth/disposable-domains",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/forgot-password",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/login",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -732,8 +732,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -850,8 +850,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "PUT",
@@ -859,15 +859,15 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/refresh",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -875,8 +875,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -884,29 +884,29 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/reset-password",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/signup",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
    "path": "/api/auth/verify-email",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -914,8 +914,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -1380,8 +1380,8 @@
    "method": "GET",
    "path": "/api/brand/images/{filename}",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -1396,8 +1396,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -1883,8 +1883,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2320,8 +2320,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2329,8 +2329,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2338,8 +2338,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2347,8 +2347,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2687,8 +2687,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2705,8 +2705,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2714,8 +2714,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -2958,8 +2958,8 @@
     "get_current_session_id",
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2968,8 +2968,8 @@
     "get_current_session_id",
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -2978,8 +2978,8 @@
     "get_current_session_id",
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3025,8 +3025,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3034,8 +3034,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3061,8 +3061,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "DELETE",
@@ -3070,8 +3070,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "PUT",
@@ -3079,8 +3079,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3088,8 +3088,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3097,8 +3097,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3115,8 +3115,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3124,8 +3124,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3390,8 +3390,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3399,8 +3399,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3408,8 +3408,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "GET",
@@ -3417,8 +3417,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
@@ -3435,8 +3435,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "PUT",
@@ -3478,8 +3478,8 @@
    "method": "GET",
    "path": "/api/version",
    "auth": [],
-   "rust": false,
-   "covered": false
+   "rust": true,
+   "covered": true
   },
   {
    "method": "POST",
