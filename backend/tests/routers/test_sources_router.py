@@ -117,6 +117,36 @@ class TestListSources:
         assert result.sources[0].is_subscribed is False
 
 
+class TestListSubscribedSources:
+    """Tests for list_subscribed_sources endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_subscribed_order_is_deterministic(
+        self, db_session, test_user,
+    ):
+        """Sources come back ordered by (type, name) regardless of insert
+        order (the Rust port relies on this ordering)."""
+        from app.models import ContentSource
+        from app.routers.sources_router import list_subscribed_sources
+        for kwargs in (
+            dict(id=3, source_key="z", name="Zulu", type="news"),
+            dict(id=1, source_key="a", name="Alpha", type="video"),
+            dict(id=2, source_key="m", name="Mike", type="news"),
+        ):
+            db_session.add(ContentSource(
+                url="https://x.test/feed", website="https://x.test",
+                is_system=True, is_enabled=True, category="Test",
+                **kwargs,
+            ))
+        await db_session.flush()
+        result = await list_subscribed_sources(
+            type=None, current_user=test_user, db=db_session,
+        )
+        assert [(s.type, s.name) for s in result.sources] == [
+            ("news", "Mike"), ("news", "Zulu"), ("video", "Alpha"),
+        ]
+
+
 # =============================================================================
 # subscribe / unsubscribe
 # =============================================================================
