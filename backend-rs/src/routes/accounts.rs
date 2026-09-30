@@ -15,8 +15,9 @@
 //! `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
 //! Also out of scope: `/api/account/*` trade execution (`/balances`,
 //! `/aggregate-value`, `/portfolio`, `/sell-portfolio-to-base`), the
-//! snapshot readers/writers under `/api/account-value` (`/history`,
-//! `/latest`, `/capture`, `/activity`, `/reservations`), and the
+//! snapshot writers/readers under `/api/account-value` that need a live
+//! client (`/capture`, `/reservations`) — `/history`, `/latest` and
+//! `/activity` are pure-SQL readers ported in system.rs — and the
 //! user-scoped `/api/invitations/*` routes (ported in invitations.rs).
 
 use axum::body::Bytes;

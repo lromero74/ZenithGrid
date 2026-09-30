@@ -37,6 +37,30 @@ UNROUTED_HEADER = "x-zenith-unrouted"
 # after every update. Re-porting requires the state readable from Rust AND
 # removing the key from this set.
 PYTHON_ONLY = {
+    # System batch (2026-09-29): routes needing a live signed exchange client
+    # stay python-side even when the sandbox answers them deterministically
+    # offline (503/empty/zero are coincidental, not the prod contract).
+    # Shutdown/pair-monitor routes read in-process singletons (shutdown
+    # manager, trading pair monitor) with no Rust counterpart; the portfolio
+    # conversion task registry is likewise process-local. PropGuard kill
+    # performs a best-effort live liquidation whose result string cannot be
+    # reproduced without a client. Re-porting one requires a working Rust
+    # exchange client (or shared state) AND removing it from this set.
+    "POST /api/account-value/capture",
+    "GET /api/account-value/reservations",
+    "GET /api/account/aggregate-value",
+    "GET /api/account/balances",
+    "GET /api/account/portfolio",
+    "POST /api/account/sell-portfolio-to-base",
+    "POST /api/transfers/sync",
+    "POST /api/propguard/{account_id}/kill",
+    "GET /api/status",
+    "GET /api/dashboard",
+    "GET /api/system/shutdown-status",
+    "POST /api/system/prepare-shutdown",
+    "POST /api/system/cancel-shutdown",
+    "GET /api/system/pair-monitor/status",
+    "POST /api/system/pair-monitor/sync",
     "GET /api/positions/page-summary",
     "GET /api/accounts/{account_id}/account-value-summary",
     "POST /api/accounts/{account_id}/dust-sweep",
