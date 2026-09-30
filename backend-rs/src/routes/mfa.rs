@@ -37,7 +37,7 @@ use crate::pytime::{isoformat, opt_iso, utcnow};
 /// Handler-raised 401 (an `HTTPException` from route code, e.g. a bad TOTP
 /// code or a dead MFA token). Unlike the auth extractor, FastAPI sends no
 /// `WWW-Authenticate: Bearer` challenge on these.
-fn auth_failed(detail: impl Into<String>) -> ApiError {
+pub(crate) fn auth_failed(detail: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, detail)
 }
 
@@ -293,7 +293,7 @@ fn jwt_times(expire: chrono::NaiveDateTime, issued: chrono::NaiveDateTime) -> (i
     (expire.and_utc().timestamp(), issued.and_utc().timestamp())
 }
 
-fn create_access_token(
+pub(crate) fn create_access_token(
     user_id: i64,
     email: &str,
     session_id: Option<&str>,
@@ -315,7 +315,7 @@ fn create_access_token(
     encode_jwt(&claims, secret)
 }
 
-fn create_refresh_token(
+pub(crate) fn create_refresh_token(
     user_id: i64,
     session_id: Option<&str>,
     secret: &str,
@@ -397,7 +397,7 @@ pub(crate) fn decrypt_value(ciphertext: &str, encryption_key: &str) -> ApiResult
 
 /// `auth_helpers.verify_password` (`bcrypt.checkpw`). A wrong password is
 /// `false`; an undecodable stored hash raised in Python (a 500).
-fn verify_password(plain: &str, hashed: &str) -> ApiResult<bool> {
+pub(crate) fn verify_password(plain: &str, hashed: &str) -> ApiResult<bool> {
     bcrypt::verify(plain, hashed).map_err(|_| ApiError::internal("password verify failed"))
 }
 
@@ -406,32 +406,32 @@ fn verify_password(plain: &str, hashed: &str) -> ApiResult<bool> {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, sqlx::FromRow)]
-struct MfaUser {
-    id: i32,
-    email: String,
-    display_name: Option<String>,
-    is_active: Option<bool>,
-    is_superuser: Option<bool>,
-    mfa_enabled: Option<bool>,
-    totp_secret: Option<String>,
-    mfa_email_enabled: Option<bool>,
-    email_verified: Option<bool>,
-    email_verified_at: Option<NaiveDateTime>,
-    created_at: Option<NaiveDateTime>,
-    last_login_at: Option<NaiveDateTime>,
-    terms_accepted_at: Option<NaiveDateTime>,
-    last_seen_history_count: Option<i32>,
-    last_seen_failed_count: Option<i32>,
-    hashed_password: String,
-    session_policy_override: Option<Value>,
+pub(crate) struct MfaUser {
+    pub(crate) id: i32,
+    pub(crate) email: String,
+    pub(crate) display_name: Option<String>,
+    pub(crate) is_active: Option<bool>,
+    pub(crate) is_superuser: Option<bool>,
+    pub(crate) mfa_enabled: Option<bool>,
+    pub(crate) totp_secret: Option<String>,
+    pub(crate) mfa_email_enabled: Option<bool>,
+    pub(crate) email_verified: Option<bool>,
+    pub(crate) email_verified_at: Option<NaiveDateTime>,
+    pub(crate) created_at: Option<NaiveDateTime>,
+    pub(crate) last_login_at: Option<NaiveDateTime>,
+    pub(crate) terms_accepted_at: Option<NaiveDateTime>,
+    pub(crate) last_seen_history_count: Option<i32>,
+    pub(crate) last_seen_failed_count: Option<i32>,
+    pub(crate) hashed_password: String,
+    pub(crate) session_policy_override: Option<Value>,
 }
 
-const MFA_USER_COLUMNS: &str = "id, email, display_name, is_active, is_superuser, mfa_enabled, \
+pub(crate) const MFA_USER_COLUMNS: &str = "id, email, display_name, is_active, is_superuser, mfa_enabled, \
      totp_secret, mfa_email_enabled, email_verified, email_verified_at, created_at, \
      last_login_at, terms_accepted_at, last_seen_history_count, last_seen_failed_count, \
      hashed_password, session_policy_override";
 
-async fn load_mfa_user(db: &PgPool, user_id: i32) -> ApiResult<Option<MfaUser>> {
+pub(crate) async fn load_mfa_user(db: &PgPool, user_id: i32) -> ApiResult<Option<MfaUser>> {
     Ok(sqlx::query_as::<_, MfaUser>(&format!(
         "SELECT {MFA_USER_COLUMNS} FROM auth.users WHERE id = $1"
     ))
@@ -440,7 +440,11 @@ async fn load_mfa_user(db: &PgPool, user_id: i32) -> ApiResult<Option<MfaUser>> 
     .await?)
 }
 
-fn user_json(u: &MfaUser, groups: &[crate::auth::GroupRow], permissions: &[String]) -> Value {
+pub(crate) fn user_json(
+    u: &MfaUser,
+    groups: &[crate::auth::GroupRow],
+    permissions: &[String],
+) -> Value {
     json!({
         "id": u.id,
         "email": u.email,
@@ -463,7 +467,7 @@ fn user_json(u: &MfaUser, groups: &[crate::auth::GroupRow], permissions: &[Strin
     })
 }
 
-async fn user_json_for(db: &PgPool, u: &MfaUser) -> ApiResult<Value> {
+pub(crate) async fn user_json_for(db: &PgPool, u: &MfaUser) -> ApiResult<Value> {
     let (groups, permissions) = load_rbac(db, u.id).await?;
     Ok(user_json(u, &groups, &permissions))
 }
@@ -695,7 +699,7 @@ fn parse_body(raw: &[u8]) -> Result<Map<String, Value>, ApiError> {
 
 /// Socket peer address when the server was built with connect info (it is
 /// in `main.rs`); `None` in unit tests that call the router directly.
-struct PeerAddr(Option<SocketAddr>);
+pub(crate) struct PeerAddr(pub(crate) Option<SocketAddr>);
 
 impl axum::extract::FromRequestParts<AppState> for PeerAddr {
     type Rejection = std::convert::Infallible;
@@ -719,7 +723,7 @@ fn is_loopback(host: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     if let Some(cf) = headers
         .get("cf-connecting-ip")
         .and_then(|v| v.to_str().ok())
@@ -752,7 +756,7 @@ fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
 /// `session_timeout_minutes` shapes the MFA response (session expiry);
 /// every limit is enforced best-effort and never blocks login —
 /// `_complete_mfa_login` swallows all session errors.
-fn resolve_session_policy(
+pub(crate) fn resolve_session_policy(
     group_policies: &[Value],
     override_policy: Option<&Value>,
 ) -> Map<String, Value> {
@@ -842,7 +846,7 @@ fn json_or(a: &Value, b: &Value) -> Value {
 
 /// Minute-valued policy field as `timedelta(minutes=v)` seconds, rounded.
 /// Python truthiness applies: 0/None disable, negatives count.
-fn policy_minutes_seconds(policy: &Map<String, Value>, field: &str) -> Option<i64> {
+pub(crate) fn policy_minutes_seconds(policy: &Map<String, Value>, field: &str) -> Option<i64> {
     let v = policy
         .get(field)
         .and_then(Value::as_f64)
@@ -851,14 +855,14 @@ fn policy_minutes_seconds(policy: &Map<String, Value>, field: &str) -> Option<i6
 }
 
 /// Count-valued policy field (`if max_simultaneous:` — 0/None disable).
-fn policy_count(policy: &Map<String, Value>, field: &str) -> Option<i64> {
+pub(crate) fn policy_count(policy: &Map<String, Value>, field: &str) -> Option<i64> {
     policy
         .get(field)
         .and_then(Value::as_i64)
         .filter(|v| *v != 0)
 }
 
-fn has_any_limits(policy: &Map<String, Value>) -> bool {
+pub(crate) fn has_any_limits(policy: &Map<String, Value>) -> bool {
     [
         "session_timeout_minutes",
         "max_simultaneous_sessions",
@@ -971,7 +975,7 @@ async fn try_create_session(
     Some((session_id, expires_at))
 }
 
-async fn load_group_policies(db: &PgPool, user_id: i32) -> ApiResult<Vec<Value>> {
+pub(crate) async fn load_group_policies(db: &PgPool, user_id: i32) -> ApiResult<Vec<Value>> {
     let rows: Vec<(Option<Value>,)> = sqlx::query_as(
         "SELECT g.session_policy FROM auth.groups g \
          JOIN auth.user_groups ug ON ug.group_id = g.id WHERE ug.user_id = $1 ORDER BY g.id",
