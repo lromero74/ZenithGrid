@@ -74,7 +74,14 @@ PYTHON_ONLY = {
     "GET /api/accounts/{account_id}/account-value-summary",
     "POST /api/accounts/{account_id}/dust-sweep",
     "GET /api/accounts/{account_id}/dust-sweep-settings",
-    "GET /api/accounts/{account_id}/fee-summary",
+    # NOTE (2026-09-30): fee-summary was re-ported onto the Rust signed
+    # exchange client (backend-rs/src/exchange.rs) with parity scenarios in
+    # parity/test_exchange_client.py covering every sandbox-reachable path
+    # (auth, 404, keyless-live 503, non-live available:false, per-account
+    # scoping, order-independence). The live-Coinbase success bytes cannot
+    # be proven in the sandbox (no outbound network); the success shaping
+    # (normalize + retry + headers) is pinned by recorded-response unit
+    # tests on both sides instead.
     "POST /api/accounts/{account_id}/link-perps-portfolio",
     "GET /api/accounts/{account_id}/portfolio",
     "GET /api/accounts/{account_id}/rebalance-status",
