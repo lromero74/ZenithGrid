@@ -2469,7 +2469,7 @@ fn sharing_role_regex() -> regex::Regex {
 /// differential suite exercises are the missing-@ and missing-dot cases;
 /// anything else shaped like local@domain.tld passes with a lowercased
 /// domain (pydantic keeps the local part as-is).
-fn validate_invite_email(errors: &mut Errors, raw: &Value) -> Option<String> {
+pub(crate) fn validate_invite_email(errors: &mut Errors, raw: &Value) -> Option<String> {
     let s = match raw {
         Value::String(s) => s.clone(),
         _ => {

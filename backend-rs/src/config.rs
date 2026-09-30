@@ -15,6 +15,9 @@ pub struct Settings {
     pub jwt_access_token_expire_minutes: i64,
     pub jwt_refresh_token_expire_days: i64,
     pub encryption_key: String,
+    /// `public_signup_enabled` (backend/app/config.py, default true).
+    /// Only POST /api/auth/signup reads it.
+    pub public_signup_enabled: bool,
     pub mfa_email_code_lifetime_minutes: i64,
     pub environment: String,
     /// AI provider API keys (empty = unconfigured). Order matches
@@ -107,6 +110,9 @@ impl Settings {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(7),
             encryption_key: var("encryption_key").unwrap_or_default(),
+            public_signup_enabled: var("public_signup_enabled")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(true),
             mfa_email_code_lifetime_minutes: var("mfa_email_code_lifetime_minutes")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(5),
