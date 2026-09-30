@@ -15,6 +15,11 @@ PASSWORD = "Parity-Passw0rd!"
 ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
 BLOCKED_TARGET_ID = 7
 USER_ACCOUNT, ADMIN_ACCOUNT, INACTIVE_ACCOUNT = 1, 2, 3
+# System-batch PropGuard scenarios: admin-owned prop firm accounts. PROP_ACCOUNT
+# has kill-switch state + equity snapshots; PROP_NOSTATE_ACCOUNT has neither
+# (not-initialized + state-not-found paths); PROP_CALM_ACCOUNT has an unkilled
+# state (kill-switch-not-active path).
+PROP_ACCOUNT, PROP_NOSTATE_ACCOUNT, PROP_CALM_ACCOUNT = 4, 5, 6
 USER_BOT, ADMIN_BOT, USER_BOT_NO_ACCOUNT = 10, 11, 12
 # Bots-stats scenarios: fully populated rows (BotResponse-valid) on the admin's
 # paper account, so the bots list takes the full-enrichment path offline.
@@ -143,7 +148,33 @@ async def _populate(url: str) -> None:
             f"created_at, updated_at, is_paper_trading) VALUES "
             f"({USER_ACCOUNT}, {USER_ID}, 'User CB', 'cex', true, true, 'coinbase', '{T0}', '{T0}', false), "
             f"({ADMIN_ACCOUNT}, {ADMIN_ID}, 'Admin Paper', 'cex', true, true, 'paper', '{T0}', '{T0}', true), "
-            f"({INACTIVE_ACCOUNT}, {USER_ID}, 'Old DEX', 'dex', false, false, NULL, '{T0}', '{T0}', false)",
+            f"({INACTIVE_ACCOUNT}, {USER_ID}, 'Old DEX', 'dex', false, false, NULL, '{T0}', '{T0}', false), "
+            f"({PROP_ACCOUNT}, {ADMIN_ID}, 'Admin Prop', 'cex', false, true, 'coinbase', "
+            f"'{T0}', '{T0}', false), "
+            f"({PROP_NOSTATE_ACCOUNT}, {ADMIN_ID}, 'Admin Prop 2', 'cex', false, true, 'coinbase', "
+            f"'{T0}', '{T0}', false), "
+            f"({PROP_CALM_ACCOUNT}, {ADMIN_ID}, 'Admin Prop 3', 'cex', false, true, 'coinbase', "
+            f"'{T0}', '{T0}', false)",
+            f"UPDATE trading.accounts SET prop_firm = 'hyrotrader', prop_daily_drawdown_pct = 5.0, "
+            f"prop_total_drawdown_pct = 10.0, prop_initial_deposit = 100000 "
+            f"WHERE id IN ({PROP_ACCOUNT}, {PROP_NOSTATE_ACCOUNT}, {PROP_CALM_ACCOUNT})",
+            # PropGuard state for PROP_ACCOUNT (live kill switch + drawdown math)
+            # and PROP_CALM_ACCOUNT (unkilled: kill-switch-not-active path).
+            "INSERT INTO reporting.prop_firm_state (id, account_id, initial_deposit, "
+            "daily_start_equity, daily_start_timestamp, current_equity, "
+            "current_equity_timestamp, is_killed, kill_reason, daily_pnl, total_pnl, "
+            "created_at, updated_at) VALUES "
+            f"(1, {PROP_ACCOUNT}, 100000, 99000, '2026-09-02 10:00:00', 98000, "
+            f"'2026-09-02 12:00:00', true, 'test kill', -1000, -2000, '{T0}', '{T0}'), "
+            f"(2, {PROP_CALM_ACCOUNT}, 50000, 50000, '2026-09-02 10:00:00', 51000, "
+            f"'2026-09-02 12:00:00', false, NULL, 1000, 1000, '{T0}', '{T0}')",
+            "SELECT setval('reporting.prop_firm_state_id_seq', 100)",
+            # Equity snapshots for PROP_ACCOUNT (history charting).
+            "INSERT INTO reporting.prop_firm_equity_snapshots (id, account_id, equity, "
+            "daily_drawdown_pct, total_drawdown_pct, daily_pnl, is_killed, \"timestamp\") VALUES "
+            f"(1, {PROP_ACCOUNT}, 98500, 0.51, 1.5, -500, false, '2026-09-02 10:00:00'), "
+            f"(2, {PROP_ACCOUNT}, 98000, 1.01, 2.0, -1000, true, '2026-09-02 12:00:00')",
+            "SELECT setval('reporting.prop_firm_equity_snapshots_id_seq', 100)",
             f"UPDATE trading.accounts SET wallet_address = '0x1234567890abcdef1234567890abcdef12345678', "
             f"chain_id = 1, wallet_type = 'metamask' WHERE id = {INACTIVE_ACCOUNT}",
             f"INSERT INTO auth.account_memberships (id, account_id, user_id, role, invited_by_user_id, "
@@ -576,6 +607,15 @@ async def _populate(url: str) -> None:
             f"(1, {USER_ACCOUNT}, {USER_ID}, '2026-09-01 00:00:00', 0.5, 40000, '{T0}'), "
             f"(2, {USER_ACCOUNT}, {USER_ID}, '2026-09-02 00:00:00', 0.51, 41000, '{T0}')",
             "SELECT setval('reporting.account_value_snapshots_id_seq', 100)",
+            # Transfers for system-batch scenarios: one deposit + one withdrawal
+            # on the user's account (nonzero list/summary/delete paths).
+            "INSERT INTO reporting.account_transfers (id, user_id, account_id, transfer_type, "
+            "amount, currency, amount_usd, occurred_at, source, created_at) VALUES "
+            f"(1, {USER_ID}, {USER_ACCOUNT}, 'deposit', 100.0, 'USD', 100.0, "
+            f"'2026-09-01 12:00:00', 'manual', '{T0}'), "
+            f"(2, {USER_ID}, {USER_ACCOUNT}, 'withdrawal', 50.0, 'USD', 50.0, "
+            f"'2026-09-02 12:00:00', 'manual', '{T0}')",
+            "SELECT setval('reporting.account_transfers_id_seq', 100)",
             # AI provider credential: user 2 has claude configured.
             "INSERT INTO content.ai_provider_credentials (id, user_id, provider, api_key, "
             "is_active, created_at, updated_at, last_used_at) VALUES "
