@@ -294,6 +294,7 @@ async def list_subscribed_sources(
     query = select(ContentSource).where(ContentSource.is_enabled.is_(True))
     if type:
         query = query.where(ContentSource.type == type)
+    query = query.order_by(ContentSource.type, ContentSource.name)
 
     result = await db.execute(query)
     sources = result.scalars().all()

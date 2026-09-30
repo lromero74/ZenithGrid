@@ -169,9 +169,13 @@ async def _geolocate_ip(ip: str) -> Optional[str]:
 
 def _build_user_response(user: User) -> UserResponse:
     """Build a UserResponse from a User model instance."""
-    # Flatten permissions from groups -> roles -> permissions chain
-    groups = getattr(user, 'groups', None) or []
-    permissions = list({
+    # Flatten permissions from groups -> roles -> permissions chain.
+    # Both collections are sorted (groups by id, permissions by name) so the
+    # response order is deterministic: the ORM selectin load order and the
+    # set iteration order are not part of the contract, and the Rust port
+    # returns them in this same order (ORDER BY g.id / p.name).
+    groups = sorted(getattr(user, 'groups', None) or [], key=lambda g: g.id)
+    permissions = sorted({
         p.name
         for g in groups
         for r in g.roles
