@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.14] - 2026-09-30
+
+### Fixed
+
+- The subscribed-sources list now always comes back in the same stable
+  order (grouped by kind, then alphabetically) instead of an order that
+  could shuffle as sources were added. Your groups and permissions list
+  is stable too.
+
 ## [v3.57.13] - 2026-09-30
 
 ### Fixed
