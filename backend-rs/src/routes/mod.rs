@@ -9,6 +9,7 @@ use crate::AppState;
 
 pub mod accounts;
 pub mod admin;
+pub mod ai;
 pub mod alert_rules;
 pub mod analytics;
 pub mod auth;
@@ -39,6 +40,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
         .merge(accounts::router())
+        .merge(ai::router())
         .merge(admin::router())
         .merge(analytics::router())
         .merge(auth::router())
