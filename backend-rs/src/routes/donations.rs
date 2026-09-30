@@ -1,18 +1,44 @@
-//! Port of app/routers/donations_router.py — GET /api/donations (admin list)
-//! and GET /api/donations/goal only. The report/create/confirm/reject/update
-//! endpoints in that router are not ported yet.
+//! Port of app/routers/donations_router.py — the full donations surface:
+//! GET /api/donations (admin list), GET/PUT /api/donations/goal,
+//! POST /api/donations/report (self-report, social:chat + 5/day limit),
+//! POST /api/donations (admin create), and PUT
+//! /api/donations/{donation_id}/confirm|reject (admin).
+//!
+//! Fidelity notes (checked against the Python source):
+//! - The report limiter mirrors the module-level `_report_timestamps` dict:
+//!   process-local sliding window, monotonic clock, 5 per 86400 s per user,
+//!   429 `"Too many donation reports. Please try again later."` with no
+//!   `Retry-After` header (plain `HTTPException`, unlike the MFA limiter).
+//! - Like the admin routes, the gate runs after path validation but before
+//!   body validation; body validation runs before the report rate check
+//!   (FastAPI validates the body before the endpoint function executes).
+//! - `donor_name` falls back with Python `or` semantics: an empty string
+//!   falls back to the reporter's display name, not just a missing key.
+//! - `updated_at` has `onupdate=utcnow` on both models, so confirm/reject/
+//!   goal-update stamp it exactly like the ORM does.
+//! - Body ints bound for INTEGER columns: Python stores the unbounded int and
+//!   PostgreSQL rejects out-of-range values (500) — huge path ids 500 at the
+//!   integer-column bind, exactly like asyncpg's int4 overflow (reports.rs
+//!   `i32col` convention).
 
-use axum::extract::{RawQuery, State};
-use axum::routing::get;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{Datelike, NaiveDate, NaiveDateTime};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
-use crate::params::Params;
-use crate::pyfmt::py_round;
+use crate::jbody::{self, Errors};
+use crate::params::{Params, parse_py_datetime};
+use crate::pyfmt::{py_repr_float, py_round};
 use crate::pytime::{opt_iso, utcnow};
 use crate::routes::chat::SOCIAL_CHAT;
 
@@ -20,8 +46,183 @@ pub const ADMIN_USERS: &str = "admin:users";
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/donations", get(list_donations))
-        .route("/api/donations/goal", get(get_donation_goal))
+        .route("/api/donations", get(list_donations).post(add_donation))
+        .route(
+            "/api/donations/goal",
+            get(get_donation_goal).put(update_goal),
+        )
+        .route("/api/donations/report", post(report_donation))
+        .route(
+            "/api/donations/{donation_id}/confirm",
+            put(confirm_donation),
+        )
+        .route("/api/donations/{donation_id}/reject", put(reject_donation))
+}
+
+// ── Report rate limiting ─────────────────────────────────────────────
+
+/// Mirrors `_report_timestamps: dict[int, list[float]]` with
+/// `_REPORT_RATE_MAX = 5` per `_REPORT_RATE_WINDOW = 86400` s, measured on
+/// the monotonic clock (`time.monotonic`).
+static REPORT_BUCKETS: LazyLock<Mutex<HashMap<i32, Vec<Instant>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const REPORT_RATE_MAX: usize = 5;
+const REPORT_RATE_WINDOW: Duration = Duration::from_secs(86400);
+
+fn check_report_rate(user_id: i32) -> ApiResult<()> {
+    let now = Instant::now();
+    let mut buckets = REPORT_BUCKETS.lock().expect("report-rate buckets");
+    let attempts = buckets.entry(user_id).or_default();
+    attempts.retain(|t| now.duration_since(*t) < REPORT_RATE_WINDOW);
+    if attempts.len() >= REPORT_RATE_MAX {
+        return Err(ApiError::too_many_requests(
+            "Too many donation reports. Please try again later.",
+        ));
+    }
+    attempts.push(now);
+    Ok(())
+}
+
+// ── Shared body validation ───────────────────────────────────────────
+
+/// Required float with an exclusive lower bound (`amount`/`target`: `gt=0`
+/// renders `{"gt": 0.0}` in ctx, `"greater than 0"` in msg — the same shape
+/// system.rs uses for `ManualTransferCreate.amount`, probed against pydantic).
+fn req_float_gt(errors: &mut Errors, obj: &Map<String, Value>, name: &str) -> Option<f64> {
+    let v = match obj.get(name) {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", name],
+                "msg": "Field required", "input": obj}));
+            return None;
+        }
+        Some(v) => v,
+    };
+    let f = match jbody::parse_lax_float(v) {
+        Err("float_type") => {
+            errors.push(json!({"type": "float_type", "loc": ["body", name],
+                "msg": "Input should be a valid number", "input": v}));
+            return None;
+        }
+        Err(_) => {
+            errors.push(json!({"type": "float_parsing", "loc": ["body", name],
+                "msg": "Input should be a valid number, unable to parse string as a number",
+                "input": v}));
+            return None;
+        }
+        Ok(f) => f,
+    };
+    if f <= 0.0 {
+        errors.push(json!({"type": "greater_than", "loc": ["body", name],
+            "msg": "Input should be greater than 0",
+            "input": v, "ctx": {"gt": 0.0}}));
+        return None;
+    }
+    Some(f)
+}
+
+/// Numeric Unix timestamp the way pydantic reads one: values past ±2e10 are
+/// milliseconds, and out-of-range values fail with the `datetime_parsing`
+/// "after 9999 / before 0000" errors (probed against `DonationCreate`).
+fn number_ts_to_naive(mut v: f64) -> Result<NaiveDateTime, &'static str> {
+    if v.abs() > 2e10 {
+        v /= 1000.0;
+    }
+    let floor = v.floor();
+    let mut secs = floor.clamp(i64::MIN as f64, i64::MAX as f64) as i64;
+    let mut micros = ((v - floor) * 1_000_000.0).round() as i64;
+    if micros >= 1_000_000 {
+        secs = secs.saturating_add(1);
+        micros -= 1_000_000;
+    }
+    let err = if v >= 0.0 {
+        "dates after 9999 are not supported as unix timestamps"
+    } else {
+        "dates before 0000 are not supported as unix timestamps"
+    };
+    let Some(dt) = chrono::DateTime::from_timestamp(secs, micros as u32 * 1000) else {
+        return Err(err);
+    };
+    let naive = dt.naive_utc();
+    if naive.year() > 9999 || naive.year() < 1 {
+        return Err(err);
+    }
+    Ok(naive)
+}
+
+/// Optional body datetime (`donation_date: datetime | None`): absent-or-null
+/// is None. Strings parse like pydantic's date parser
+/// (`datetime_from_date_parsing`); numbers parse as Unix timestamps with the
+/// `datetime_parsing` shape; bools, lists, and dicts are `datetime_type`
+/// (all three probed against `DonationCreate`).
+fn opt_datetime(
+    errors: &mut Errors,
+    obj: &Map<String, Value>,
+    name: &str,
+) -> Option<Option<NaiveDateTime>> {
+    match obj.get(name) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => match parse_py_datetime(s) {
+            Ok(dt) => Some(Some(dt)),
+            Err(e) => {
+                errors.push(json!({"type": "datetime_from_date_parsing",
+                    "loc": ["body", name],
+                    "msg": format!("Input should be a valid datetime or date, {e}"),
+                    "input": s, "ctx": {"error": e}}));
+                None
+            }
+        },
+        Some(Value::Number(n)) => {
+            let f = n.as_f64().unwrap_or(f64::NAN);
+            match number_ts_to_naive(f) {
+                Ok(dt) => Some(Some(dt)),
+                Err(e) => {
+                    errors.push(json!({"type": "datetime_parsing",
+                        "loc": ["body", name],
+                        "msg": format!("Input should be a valid datetime, {e}"),
+                        "input": n, "ctx": {"error": e}}));
+                    None
+                }
+            }
+        }
+        Some(v) => {
+            errors.push(json!({"type": "datetime_type", "loc": ["body", name],
+                "msg": "Input should be a valid datetime",
+                "input": v}));
+            None
+        }
+    }
+}
+
+/// Path errors collected up front (admin.rs convention).
+fn take_param_errors(p: Params) -> Vec<Value> {
+    match p.finish() {
+        Ok(()) => Vec::new(),
+        Err(e) => match e.detail {
+            Value::Array(a) => a,
+            other => vec![other],
+        },
+    }
+}
+
+/// Combined 422 from pre-collected path items plus body errors (path first).
+fn finish_merged(path_items: Vec<Value>, errors: Errors) -> ApiResult<()> {
+    let mut items = path_items;
+    if let Err(e) = errors.finish()
+        && let Value::Array(mut a) = e.detail
+    {
+        items.append(&mut a);
+    }
+    if items.is_empty() {
+        Ok(())
+    } else {
+        Err(ApiError {
+            status: StatusCode::UNPROCESSABLE_ENTITY,
+            detail: Value::Array(items),
+            bearer_challenge: false,
+            retry_after: None,
+        })
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -182,4 +383,260 @@ async fn get_donation_goal(
         "quarter": format!("{year} Q{quarter}"),
         "donation_count": count,
     })))
+}
+
+/// POST /api/donations/report (report_donation, social:chat): user
+/// self-reports a donation (status=pending until an admin confirms).
+async fn report_donation(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, SOCIAL_CHAT)?;
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    // A missing/unparseable body short-circuits to its single error —
+    // FastAPI never validates fields against it.
+    let Some(ref o) = obj else {
+        return match errors.finish() {
+            Err(e) => Err(e),
+            Ok(()) => Err(ApiError::internal("body error")),
+        };
+    };
+    let amount = req_float_gt(&mut errors, o, "amount");
+    let currency = jbody::default_str(&mut errors, o, "currency", "USD", Some(10));
+    let payment_method =
+        jbody::req_str_constrained(&mut errors, o, o, "payment_method", None, Some(50), None);
+    let tx_reference = jbody::opt_str(&mut errors, o, "tx_reference");
+    let donor_name = jbody::opt_str(&mut errors, o, "donor_name");
+    errors.finish()?;
+    let (amount, currency, payment_method, tx_reference, donor_name) = (
+        amount.expect("validated"),
+        currency.expect("validated"),
+        payment_method.expect("validated"),
+        tx_reference.expect("validated"),
+        donor_name.expect("validated"),
+    );
+    check_report_rate(user.user.id)?;
+
+    // Python: `data.donor_name or current_user.display_name` — an empty
+    // string falls back too, not just a missing key.
+    let donor = donor_name
+        .filter(|s| !s.is_empty())
+        .or(user.user.display_name.clone());
+    let now = utcnow();
+    let id: (i32,) = sqlx::query_as(
+        "INSERT INTO reporting.donations \
+         (user_id, amount, currency, payment_method, tx_reference, donor_name, status, donation_date) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7) RETURNING id",
+    )
+    .bind(user.user.id)
+    .bind(amount)
+    .bind(&currency)
+    .bind(&payment_method)
+    .bind(&tx_reference)
+    .bind(&donor)
+    .bind(now)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(json!({
+        "id": id.0,
+        "status": "pending",
+        "message": "Thank you! Your donation will be confirmed by an admin.",
+    })))
+}
+
+/// POST /api/donations (add_donation, admin:users): admin manually adds a
+/// confirmed donation.
+async fn add_donation(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ADMIN_USERS)?;
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let Some(ref o) = obj else {
+        return match errors.finish() {
+            Err(e) => Err(e),
+            Ok(()) => Err(ApiError::internal("body error")),
+        };
+    };
+    let amount = req_float_gt(&mut errors, o, "amount");
+    let currency = jbody::default_str(&mut errors, o, "currency", "USD", Some(10));
+    let payment_method =
+        jbody::req_str_constrained(&mut errors, o, o, "payment_method", None, Some(50), None);
+    let tx_reference = jbody::opt_str(&mut errors, o, "tx_reference");
+    let donor_name = jbody::opt_str(&mut errors, o, "donor_name");
+    let notes = jbody::opt_str(&mut errors, o, "notes");
+    let donation_date = opt_datetime(&mut errors, o, "donation_date");
+    errors.finish()?;
+    let (amount, currency, payment_method, tx_reference, donor_name, notes, donation_date) = (
+        amount.expect("validated"),
+        currency.expect("validated"),
+        payment_method.expect("validated"),
+        tx_reference.expect("validated"),
+        donor_name.expect("validated"),
+        notes.expect("validated"),
+        donation_date.expect("validated"),
+    );
+
+    let id: (i32,) = sqlx::query_as(
+        "INSERT INTO reporting.donations \
+         (amount, currency, payment_method, tx_reference, donor_name, notes, \
+          status, confirmed_by, donation_date) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'confirmed', $7, $8) RETURNING id",
+    )
+    .bind(amount)
+    .bind(&currency)
+    .bind(&payment_method)
+    .bind(&tx_reference)
+    .bind(&donor_name)
+    .bind(&notes)
+    .bind(user.user.id)
+    .bind(donation_date.unwrap_or_else(utcnow))
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(json!({"id": id.0, "status": "confirmed"})))
+}
+
+/// PUT /api/donations/{donation_id}/confirm (admin:users).
+async fn confirm_donation(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(None);
+    let id = p.path_int("donation_id", &raw_id);
+    let path_items = take_param_errors(p);
+    if path_items.is_empty() {
+        require_permission(&user, ADMIN_USERS)?;
+    }
+    finish_merged(path_items, Errors::default())?;
+    // Out-of-i32 ids 500 at the integer-column bind (asyncpg int4 overflow
+    // in Python) — never saturate (reports.rs `i32col` convention).
+    let donation_id = i32::try_from(id.expect("validated"))
+        .map_err(|_| ApiError::internal("integer out of range"))?;
+
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM reporting.donations WHERE id = $1")
+            .bind(donation_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((status,)) = row else {
+        return Err(ApiError::not_found("Donation not found"));
+    };
+    if status != "pending" {
+        return Err(ApiError::bad_request(format!(
+            "Cannot confirm a donation with status '{status}'"
+        )));
+    }
+
+    sqlx::query(
+        "UPDATE reporting.donations SET status = 'confirmed', confirmed_by = $1, updated_at = $2 \
+         WHERE id = $3",
+    )
+    .bind(user.user.id)
+    .bind(utcnow())
+    .bind(donation_id)
+    .execute(&state.db)
+    .await?;
+
+    Ok(Json(json!({"id": donation_id, "status": "confirmed"})))
+}
+
+/// PUT /api/donations/{donation_id}/reject (admin:users): only confirmed
+/// donations block rejection, so re-rejecting a rejected row succeeds.
+async fn reject_donation(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(None);
+    let id = p.path_int("donation_id", &raw_id);
+    let path_items = take_param_errors(p);
+    if path_items.is_empty() {
+        require_permission(&user, ADMIN_USERS)?;
+    }
+    finish_merged(path_items, Errors::default())?;
+    // Out-of-i32 ids 500 at the integer-column bind (asyncpg int4 overflow
+    // in Python) — never saturate (reports.rs `i32col` convention).
+    let donation_id = i32::try_from(id.expect("validated"))
+        .map_err(|_| ApiError::internal("integer out of range"))?;
+
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT status FROM reporting.donations WHERE id = $1")
+            .bind(donation_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let Some((status,)) = row else {
+        return Err(ApiError::not_found("Donation not found"));
+    };
+    if status == "confirmed" {
+        return Err(ApiError::bad_request(
+            "Cannot reject an already confirmed donation",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE reporting.donations SET status = 'rejected', updated_at = $1 WHERE id = $2",
+    )
+    .bind(utcnow())
+    .bind(donation_id)
+    .execute(&state.db)
+    .await?;
+
+    Ok(Json(json!({"id": donation_id, "status": "rejected"})))
+}
+
+/// PUT /api/donations/goal (update_goal, admin:users — unlike GET, which is
+/// only social:chat): upsert the quarterly target.
+async fn update_goal(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ADMIN_USERS)?;
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let Some(ref o) = obj else {
+        return match errors.finish() {
+            Err(e) => Err(e),
+            Ok(()) => Err(ApiError::internal("body error")),
+        };
+    };
+    let target = req_float_gt(&mut errors, o, "target");
+    errors.finish()?;
+    let target = target.expect("validated");
+
+    // Python stores `str(data.target)` — the float repr, not a cast.
+    let value = py_repr_float(target);
+    let now = utcnow();
+    let existing: Option<(i32,)> =
+        sqlx::query_as("SELECT id FROM system.settings WHERE key = 'donation_goal_quarterly'")
+            .fetch_optional(&state.db)
+            .await?;
+    match existing {
+        Some((id,)) => {
+            sqlx::query("UPDATE system.settings SET value = $1, updated_at = $2 WHERE id = $3")
+                .bind(&value)
+                .bind(now)
+                .bind(id)
+                .execute(&state.db)
+                .await?;
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO system.settings (key, value, value_type, description) \
+                 VALUES ('donation_goal_quarterly', $1, 'float', 'Monthly donation goal in USD')",
+            )
+            .bind(&value)
+            .execute(&state.db)
+            .await?;
+        }
+    }
+
+    Ok(Json(json!({"target": target})))
 }
