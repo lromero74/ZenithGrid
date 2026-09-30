@@ -133,6 +133,8 @@ export function ArticleReaderMiniPlayer() {
     setVoiceSubscription,
     continuousPlay,
     setContinuousPlay,
+    isWaitingForConnection,
+    offlineWaitMessage,
     pendingResume,
     resumeSession,
     dismissResume,
@@ -680,6 +682,20 @@ export function ArticleReaderMiniPlayer() {
               </div>
             )}
 
+            {/* Offline wait / expiry notice — same themed row in mini + expanded */}
+            {(isWaitingForConnection || offlineWaitMessage) && (
+              <div className="flex items-center gap-2 px-1 text-xs">
+                {isWaitingForConnection ? (
+                  <>
+                    <div className="animate-spin w-3.5 h-3.5 border-2 border-amber-400 border-t-transparent rounded-full flex-shrink-0" />
+                    <span className="text-amber-400">Waiting for connection…</span>
+                  </>
+                ) : (
+                  <span className="text-amber-400">{offlineWaitMessage}</span>
+                )}
+              </div>
+            )}
+
             {/* Progress and controls */}
             <div className={`flex gap-1 sm:gap-2 w-full sm:w-auto ${isExpanded ? 'flex-col sm:flex-row items-center flex-1' : 'flex-col sm:flex-row items-center'}`}>
               {/* Progress bar and time */}
@@ -810,8 +826,8 @@ export function ArticleReaderMiniPlayer() {
 
                 {/* Play/Pause/Retry */}
                 {(() => {
-                  // Show spinner during content fetch OR TTS generation
-                  const showSpinner = isLoading || articleContentLoading
+                  // Show spinner during content fetch, TTS generation, or offline wait
+                  const showSpinner = isLoading || articleContentLoading || isWaitingForConnection
                   return (
                     <div className="flex flex-col items-center gap-0.5">
                       <button
@@ -840,7 +856,7 @@ export function ArticleReaderMiniPlayer() {
                       </button>
                       {showSpinner && (
                         <span className="text-[10px] text-slate-400 whitespace-nowrap">
-                          {articleContentLoading ? 'Loading...' : 'Generating...'}
+                          {isWaitingForConnection ? 'Waiting for connection…' : articleContentLoading ? 'Loading...' : 'Generating...'}
                         </span>
                       )}
                     </div>
