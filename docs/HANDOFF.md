@@ -141,8 +141,16 @@ If this file and reality disagree, fix the file.
   preview, trading market-sell, webhooks tradingview — each needs a
   careful look before porting since some move money or start loops).
   GET /{full_path:path} (SPA fallback) and WS /ws are special.
+- **rust-0.9.15 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 320/394)**:
+  AI batch (8: Fernet interop proven both ways with test-only probe keys,
+  previews match, no secrets in tree) + donations writes (5: limiter 5/24h
+  matches, admin auth proven). Full parity 2035 green, ledger regen from
+  reality, perf committed. NOTE: parity/test_ledger.py only passes inside
+  a FULL parity session (it needs session-wide covers() markers) — never
+  run it standalone or mixed with backend/tests; a 3-failure standalone
+  run is an artifact, not a regression.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
-  rust-0.9.14 + perf reports), `feature/rust-stream` (active Rust work,
+  rust-0.9.15 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
   Nothing else should exist on origin.
 - **Standing policies** (Louis): trader restarts only for trader code
