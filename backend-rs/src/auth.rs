@@ -227,7 +227,7 @@ fn session_expired() -> ApiError {
 }
 
 /// `utils.timeutil.utcfromtimestamp(iat)` for a numeric iat claim.
-fn from_timestamp(v: &Value) -> Option<NaiveDateTime> {
+pub(crate) fn from_timestamp(v: &Value) -> Option<NaiveDateTime> {
     let f = v.as_f64()?;
     let secs = f.floor() as i64;
     let micros = ((f - f.floor()) * 1_000_000.0).round() as u32;

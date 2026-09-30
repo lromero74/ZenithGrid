@@ -11,6 +11,7 @@ pub mod accounts;
 pub mod admin;
 pub mod alert_rules;
 pub mod auth;
+pub mod auth_ext;
 pub mod automation;
 pub mod blacklist;
 pub mod bots;
@@ -38,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .merge(accounts::router())
         .merge(admin::router())
         .merge(auth::router())
+        .merge(auth_ext::router())
         .merge(alert_rules::router())
         .merge(automation::router())
         .merge(blacklist::router())

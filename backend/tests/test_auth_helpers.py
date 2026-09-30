@@ -408,6 +408,32 @@ class TestBuildUserResponse:
         response = _build_user_response(user)
         assert response.permissions == []
 
+    def test_build_user_response_order_is_deterministic(self):
+        """Groups come back by id and permissions by name regardless of
+        attach order (the Rust port relies on this ordering)."""
+        def _perm(name):
+            perm = MagicMock()
+            perm.name = name
+            return perm
+
+        def _group(gid, perm_names):
+            role = MagicMock()
+            role.permissions = [_perm(n) for n in perm_names]
+            group = MagicMock()
+            group.id = gid
+            group.name = f"G{gid}"
+            group.description = ""
+            group.roles = [role]
+            return group
+
+        user = self._make_user(groups=[
+            _group(3, ["zebra", "apple"]),
+            _group(1, ["mango"]),
+        ])
+        response = _build_user_response(user)
+        assert [g.id for g in response.groups] == [1, 3]
+        assert response.permissions == ["apple", "mango", "zebra"]
+
     def test_build_user_response_null_last_seen_count(self):
         """Edge case: None last_seen_history_count defaults to 0."""
         user = self._make_user(last_seen_history_count=None)
