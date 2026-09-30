@@ -36,6 +36,15 @@ UNROUTED_HEADER = "x-zenith-unrouted"
 # object that POST /api/settings mutates, so a Rust copy would go stale
 # after every update. Re-porting requires the state readable from Rust AND
 # removing the key from this set.
+#
+# Routes that generate content from live upstream by definition stay
+# python-side too. GET /api/news/article-content scrapes the article URL
+# (trafilatura), POST /api/news/tts-sync synthesizes speech (edge-tts),
+# and POST /api/news/tts/prepare prefetches it. The parity sandbox blocks
+# that network, so green can never prove the miss path — and the Rust
+# stubs (503 / 500 / 429 on miss) broke read-aloud in prod on 2026-09-30:
+# every uncached article failed instead of scraping/synthesizing.
+# Re-porting requires real Rust fetch+generation AND removing the key.
 PYTHON_ONLY = {
     "GET /api/positions/page-summary",
     "GET /api/accounts/{account_id}/account-value-summary",
@@ -51,6 +60,9 @@ PYTHON_ONLY = {
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    "GET /api/news/article-content",
+    "POST /api/news/tts-sync",
+    "POST /api/news/tts/prepare",
 }
 
 

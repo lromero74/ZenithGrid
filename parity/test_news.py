@@ -6,17 +6,21 @@ Volatile timestamps (`cached_at`, `seen_at`, ...) are ignored/masked.
 
 Known gaps (documented, not covered):
 - metric live-fetch fallback (both sides 503/stale under blocked network),
-- `article-content` live-scrape miss path (client-specific error text),
-- TTS audio generation itself (`edge-tts`): a cache miss is a 500 here
-  (`TTS generation failed` / `TTS preparation failed`) because the blocked
-  connection error is non-retryable upstream too; success paths need network,
 - `image` re-download fallback (both sides 404 under blocked network),
 - `cleanup` filesystem deletion (shared fs: py deletes before rs runs).
+
+NOT covered here (python-only, see ledger.PYTHON_ONLY): article-content
+live scrape, tts-sync generation, and tts/prepare prefetch. These need
+live network/upstream by definition, so the sandbox can never prove them,
+and the Rust stubs (503/500/429 on the miss path) broke read-aloud in
+production on 2026-09-30 — every uncached article failed instead of
+scraping/synthesizing. Re-porting requires real Rust fetch+generation AND
+removing the keys from PYTHON_ONLY (enforced by
+test_live_generation_routes_stay_python_side below).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -292,18 +296,25 @@ def test_video_sources(pair):
 
 
 # ---------------------------------------------------------------------------
-# Article content
+# ---------------------------------------------------------------------------
+# Live-generation hold guard (article-content, tts-sync, tts/prepare)
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.covers(CONTENT)
-def test_article_content(pair):
-    get(pair, "/api/news/article-content", params={"url": "https://cointelegraph.com/a2"}).assert_same()
-    get(pair, "/api/news/article-content", params={"url": "https://decrypt.co/a5"}).assert_same()
-    get(pair, "/api/news/article-content").assert_same()
-    get(pair, "/api/news/article-content", params={"url": "notaurl"}).assert_same()
-    get(pair, "/api/news/article-content", params={"url": "https://example.com/x"}).assert_same()
-    pair.call("GET", "/api/news/article-content").assert_same()
+def test_live_generation_routes_stay_python_side():
+    """These routes need live network/upstream by definition. A stub port
+    (503/500/429 on the miss path) broke read-aloud in prod on 2026-09-30,
+    so they stay python-side until Rust can really fetch and synthesize.
+    """
+    import ledger
+    held = {CONTENT, TTS_SYNC, TTS_PREPARE}
+    assert held <= set(ledger.PYTHON_ONLY), (
+        "live-generation routes must be listed in ledger.PYTHON_ONLY"
+    )
+    committed = ledger.load()
+    flags = {r["method"] + " " + r["path"]: r["rust"] for r in committed["routes"]}
+    for key in held:
+        assert flags.get(key) is False, f"{key} is marked Rust-served without live generation"
 
 
 # ---------------------------------------------------------------------------
@@ -515,62 +526,6 @@ def test_us_debt_fresh_cache(pair):
 def test_tts_voices(pair):
     get(pair, "/api/news/tts/voices").assert_same()
     pair.call("GET", "/api/news/tts/voices").assert_same()
-
-
-@pytest.mark.covers(TTS_SYNC)
-def test_tts_sync_cached(pair):
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "hello world", "voice": "aria", "article_id": 9002},
-        tables=HIST_TABLES, ignore_columns=HIST_TS,
-    ).assert_same()
-    # Cache-buster hash is deterministic; words come from the DB row.
-    r = pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "hello world", "voice": "aria", "article_id": 9002},
-    ).assert_same()
-    assert r.py.json["audio_url"].endswith("?v=" + hashlib.md5(b"hello world").hexdigest()[:8])
-
-
-@pytest.mark.covers(TTS_SYNC)
-def test_tts_sync_busy_and_validation(pair):
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "hello world", "voice": "aria", "article_id": 9001},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "hello world", "voice": "aria"},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "x", "voice": "nope", "article_id": 9002},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"voice": "aria"},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts-sync", token=seed.token(seed.USER_ID),
-        json_body={"text": "", "voice": "aria"},
-    ).assert_same()
-    pair.call("POST", "/api/news/tts-sync").assert_same()
-
-
-@pytest.mark.covers(TTS_PREPARE)
-def test_tts_prepare(pair):
-    pair.call(
-        "POST", "/api/news/tts/prepare", token=seed.token(seed.USER_ID),
-        json_body={"text": "prefetch me", "voice": "aria", "article_id": 9002},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts/prepare", token=seed.token(seed.USER_ID),
-        json_body={"text": "prefetch me", "voice": "aria", "article_id": 9001},
-    ).assert_same()
-    pair.call(
-        "POST", "/api/news/tts/prepare", token=seed.token(seed.USER_ID),
-        json_body={"text": "prefetch me", "voice": "aria"},
-    ).assert_same()
 
 
 @pytest.mark.covers(TTS_AVOICES)
