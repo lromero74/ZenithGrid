@@ -24,13 +24,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
@@ -51,7 +49,6 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/news/", get(get_news))
         .route("/api/news/altseason-index", get(metric_altseason))
-        .route("/api/news/article-content", get(get_article_content))
         .route("/api/news/article-page", get(get_article_page))
         .route("/api/news/ath", get(metric_ath))
         .route("/api/news/btc-block-height", get(metric_block_height))
@@ -81,7 +78,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/news/total-market-cap", get(metric_total_market_cap))
         .route("/api/news/cleanup", post(cleanup_cache))
         .route("/api/news/article-issue", post(mark_article_issue))
-        .route("/api/news/tts-sync", post(tts_sync))
         .route(
             "/api/news/tts/article/{article_id}/voices",
             get(tts_article_voices),
@@ -91,7 +87,6 @@ pub fn router() -> Router<AppState> {
             get(tts_audio),
         )
         .route("/api/news/tts/history/{article_id}", get(tts_history))
-        .route("/api/news/tts/prepare", post(tts_prepare))
         .route(
             "/api/news/tts/voice-subscriptions",
             get(tts_voice_subs).put(update_tts_voice_subs),
@@ -1626,210 +1621,6 @@ fn serve_image_file(fp: &PathBuf, id: i32) -> ApiResult<Response> {
     Ok(resp)
 }
 
-// ---------------------------------------------------------------------------
-// Article content extraction (DB-cache shapes only; no live scrape here)
-// ---------------------------------------------------------------------------
-
-#[derive(sqlx::FromRow)]
-struct ArticleCacheRow {
-    title: Option<String>,
-    content: Option<String>,
-    author: Option<String>,
-    content_fetch_failed: Option<bool>,
-}
-
-fn content_response(
-    url: &str,
-    title: Option<String>,
-    content: Option<String>,
-    author: Option<String>,
-    success: bool,
-    error: Option<&str>,
-) -> Value {
-    json!({
-        "url": url,
-        "title": title,
-        "content": content,
-        "author": author,
-        "date": Value::Null,
-        "success": success,
-        "error": error,
-    })
-}
-
-/// GET /api/news/article-content — `url` is a required query param.
-async fn get_article_content(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    RawQuery(query): RawQuery,
-) -> ApiResult<Json<Value>> {
-    let mut p = Params::new(query.as_deref());
-    let url = p.query_opt_str("url");
-    p.finish()?;
-    // `url: str` is required: FastAPI's missing shape (no other query params
-    // exist on this route, so ordering is trivially correct).
-    let Some(url) = url else {
-        return Err(ApiError {
-            status: StatusCode::UNPROCESSABLE_ENTITY,
-            detail: json!([{ "type": "missing", "loc": ["query", "url"],
-                             "msg": "Field required", "input": Value::Null }]),
-            bearer_challenge: false,
-            retry_after: None,
-        });
-    };
-
-    // L2 DB cache (the L1 in-memory cache is per-process on both sides and
-    // only warms after a successful fetch, which never happens here).
-    let row: Option<ArticleCacheRow> = sqlx::query_as(
-        "SELECT title, content, author, content_fetch_failed FROM content.news_articles WHERE url = $1",
-    )
-    .bind(&url)
-    .fetch_optional(&state.db)
-    .await?;
-    if let Some(r) = row {
-        if r.content.as_deref().is_some_and(|c| !c.is_empty()) {
-            return Ok(Json(content_response(
-                &url, r.title, r.content, r.author, true, None,
-            )));
-        }
-        if r.content_fetch_failed.unwrap_or(false) {
-            return Ok(Json(content_response(
-                &url,
-                None,
-                None,
-                None,
-                false,
-                Some("Content extraction previously failed for this article."),
-            )));
-        }
-    }
-
-    // Scrape policy defaults to (True, 0) when the source is unknown.
-    // Per-user fetch rate limit: 30/hour (mirrors the Python in-memory map).
-    check_article_rate_limit(user.user.id)?;
-    if !looks_like_url(&url) {
-        return Ok(Json(content_response(
-            &url,
-            None,
-            None,
-            None,
-            false,
-            Some("Invalid URL format"),
-        )));
-    }
-    if !domain_allowed(&state.db, &url).await? {
-        return Ok(Json(content_response(
-            &url,
-            None,
-            None,
-            None,
-            false,
-            Some("Domain not allowed."),
-        )));
-    }
-    if is_paywalled(&url) {
-        return Ok(Json(content_response(
-            &url,
-            None,
-            None,
-            None,
-            false,
-            Some(
-                "This source requires a subscription. Open on the website to read the full article.",
-            ),
-        )));
-    }
-    // A live download would run here on the Python side; its failure text
-    // comes from the HTTP client and cannot be reproduced byte-identically,
-    // so the miss path stays a 503 here (documented gap; hit/failed/
-    // validation shapes above are exact).
-    Err(ApiError::new(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Article content temporarily unavailable",
-    ))
-}
-
-fn looks_like_url(url: &str) -> bool {
-    // `urlparse`: scheme + netloc both present.
-    let (scheme, rest) = match url.split_once("://") {
-        Some((s, r)) => (s, r),
-        None => return false,
-    };
-    if scheme.is_empty() || rest.is_empty() {
-        return false;
-    }
-    !rest.split('/').next().unwrap_or("").is_empty()
-}
-
-fn host_of(url: &str) -> String {
-    url.split_once("://")
-        .map(|(_, r)| r.split('/').next().unwrap_or("").to_lowercase())
-        .unwrap_or_default()
-        .split('@')
-        .next_back()
-        .unwrap_or("")
-        .split(':')
-        .next()
-        .unwrap_or("")
-        .to_string()
-}
-
-async fn domain_allowed(db: &sqlx::PgPool, url: &str) -> ApiResult<bool> {
-    let domain = host_of(url);
-    let websites: Vec<(Option<String>,)> = sqlx::query_as(
-        "SELECT website FROM content.content_sources WHERE is_enabled IS TRUE AND website IS NOT NULL",
-    )
-    .fetch_all(db)
-    .await?;
-    let mut allowed = std::collections::HashSet::new();
-    for (site,) in websites {
-        let Some(site) = site else { continue };
-        let d = site
-            .split_once("://")
-            .map(|(_, r)| r.split('/').next().unwrap_or(""))
-            .unwrap_or("")
-            .to_lowercase();
-        if d.is_empty() {
-            continue;
-        }
-        let bare = d.strip_prefix("www.").unwrap_or(&d);
-        allowed.insert(d.clone());
-        allowed.insert(bare.to_string());
-        allowed.insert(format!("www.{bare}"));
-    }
-    Ok(allowed.contains(&domain))
-}
-
-fn is_paywalled(url: &str) -> bool {
-    matches!(
-        host_of(url).as_str(),
-        "www.ft.com" | "ft.com" | "www.wsj.com" | "wsj.com" | "www.barrons.com" | "barrons.com"
-    )
-}
-
-static ARTICLE_FETCHES: LazyLock<Mutex<HashMap<i32, Vec<Instant>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// 30 fetches per 3600 s per user, like `_check_user_fetch_rate_limit`.
-/// (The 429-shaped `ArticleContentResponse` it returns on Python is only
-/// reachable after 30 fetches; normal scenarios never get there.)
-fn check_article_rate_limit(user_id: i32) -> ApiResult<()> {
-    let mut map = ARTICLE_FETCHES
-        .lock()
-        .map_err(|_| ApiError::internal("article limiter"))?;
-    let now = Instant::now();
-    let entry = map.entry(user_id).or_default();
-    entry.retain(|t| now.duration_since(*t).as_secs() < 3_600);
-    if entry.len() >= 30 {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "article fetch rate limited",
-        ));
-    }
-    entry.push(now);
-    Ok(())
-}
-
 /// GET /api/news/video-sources
 async fn get_video_sources(
     State(state): State<AppState>,
@@ -1913,337 +1704,10 @@ async fn tts_voices(user: CurrentUser) -> ApiResult<Json<Value>> {
 #[derive(sqlx::FromRow)]
 struct TtsRow {
     audio_path: String,
-    word_timings: Option<String>,
 }
 
 fn tts_dir() -> PathBuf {
     backend_dir().join("tts_cache")
-}
-
-/// Cached TTS words for an article+voice, or `None` on cache miss.
-async fn cached_tts_words(
-    db: &sqlx::PgPool,
-    article_id: i32,
-    voice: &str,
-) -> ApiResult<Option<Vec<Value>>> {
-    let row: Option<TtsRow> = sqlx::query_as(
-        "SELECT audio_path, word_timings FROM content.article_tts \
-         WHERE article_id = $1 AND voice_id = $2",
-    )
-    .bind(article_id)
-    .bind(voice)
-    .fetch_optional(db)
-    .await?;
-    let Some(r) = row else { return Ok(None) };
-    if !tts_dir().join(&r.audio_path).is_file() {
-        return Ok(None);
-    }
-    let words = match r.word_timings {
-        None => Vec::new(),
-        Some(t) if t.is_empty() => Vec::new(),
-        Some(t) => serde_json::from_str(&t).map_err(ApiError::internal)?,
-    };
-    Ok(Some(words))
-}
-
-async fn record_tts_history(
-    db: &sqlx::PgPool,
-    user_id: i32,
-    article_id: i32,
-    voice: &str,
-) -> ApiResult<()> {
-    let existing: Option<(i32,)> = sqlx::query_as(
-        "SELECT id FROM content.user_article_tts_history WHERE user_id = $1 AND article_id = $2",
-    )
-    .bind(user_id)
-    .bind(article_id)
-    .fetch_optional(db)
-    .await?;
-    let now = utcnow();
-    if existing.is_some() {
-        sqlx::query(
-            "UPDATE content.user_article_tts_history SET last_voice_id = $1, last_played_at = $2 \
-             WHERE user_id = $3 AND article_id = $4",
-        )
-        .bind(voice)
-        .bind(now)
-        .bind(user_id)
-        .bind(article_id)
-        .execute(db)
-        .await?;
-    } else {
-        sqlx::query(
-            "INSERT INTO content.user_article_tts_history (user_id, article_id, last_voice_id, last_played_at) \
-             VALUES ($1, $2, $3, $4)",
-        )
-        .bind(user_id)
-        .bind(article_id)
-        .bind(voice)
-        .bind(now)
-        .execute(db)
-        .await?;
-    }
-    Ok(())
-}
-
-/// Compact MD5 (RFC 1321) for the TTS `?v=` cache-buster
-/// (`hashlib.md5(text[:200]).hexdigest()[:8]`). No new dependency.
-fn md5_hex(data: &[u8]) -> String {
-    const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
-        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    const K: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
-        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
-        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
-        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
-        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
-        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
-        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
-        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
-        0xeb86d391,
-    ];
-    let mut msg = data.to_vec();
-    let bit_len = (msg.len() as u64).wrapping_mul(8);
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_le_bytes());
-    let (mut a0, mut b0, mut c0, mut d0): (u32, u32, u32, u32) =
-        (0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476);
-    for chunk in msg.as_chunks::<64>().0 {
-        let mut m = [0u32; 16];
-        for (i, w) in m.iter_mut().enumerate() {
-            *w = u32::from_le_bytes([
-                chunk[4 * i],
-                chunk[4 * i + 1],
-                chunk[4 * i + 2],
-                chunk[4 * i + 3],
-            ]);
-        }
-        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
-        for i in 0..64 {
-            let (f, g) = match i {
-                0..16 => ((b & c) | ((!b) & d), i),
-                16..32 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
-                32..48 => (b ^ c ^ d, (3 * i + 5) % 16),
-                _ => (c ^ (b | (!d)), (7 * i) % 16),
-            };
-            let sum = a
-                .wrapping_add(f)
-                .wrapping_add(K[i])
-                .wrapping_add(m[g])
-                .rotate_left(S[i])
-                .wrapping_add(b);
-            a = d;
-            d = c;
-            c = b;
-            b = sum;
-        }
-        a0 = a0.wrapping_add(a);
-        b0 = b0.wrapping_add(b);
-        c0 = c0.wrapping_add(c);
-        d0 = d0.wrapping_add(d);
-    }
-    [
-        a0.to_le_bytes(),
-        b0.to_le_bytes(),
-        c0.to_le_bytes(),
-        d0.to_le_bytes(),
-    ]
-    .concat()
-    .iter()
-    .fold(String::with_capacity(32), |mut s, b| {
-        s.push_str(&format!("{b:02x}"));
-        s
-    })
-}
-
-fn text_hash8(text: &str) -> String {
-    let head: String = text.chars().take(200).collect();
-    md5_hex(head.as_bytes())[..8].to_string()
-}
-
-/// Shared TTSSync/TTSPrepare body validation (`TTSSyncRequest` shape).
-/// Returns `(text, voice, rate, article_id)`; `need_article_id` selects the
-/// prepare shape (required int) over the sync shape (optional int).
-fn validate_tts_body(
-    errors: &mut Errors,
-    obj: &Map<String, Value>,
-    whole: &Map<String, Value>,
-    need_article_id: bool,
-) -> Option<(String, String, String, Option<i64>)> {
-    // Field order follows the pydantic schema: text, voice, rate, article_id.
-    let text = match obj.get("text") {
-        None => {
-            errors.push(json!({"type": "missing", "loc": ["body", "text"],
-                "msg": "Field required", "input": whole}));
-            None
-        }
-        Some(Value::String(s)) => {
-            let n = s.chars().count();
-            if n < 1 {
-                errors.push(json!({"type": "string_too_short", "loc": ["body", "text"],
-                    "msg": "String should have at least 1 character",
-                    "input": s, "ctx": {"min_length": 1}}));
-                None
-            } else if n > 50_000 {
-                errors.push(json!({"type": "string_too_long", "loc": ["body", "text"],
-                    "msg": "String should have at most 50000 characters",
-                    "input": s, "ctx": {"max_length": 50000}}));
-                None
-            } else {
-                Some(s.clone())
-            }
-        }
-        Some(v) => {
-            errors.push(json!({"type": "string_type", "loc": ["body", "text"],
-                "msg": "Input should be a valid string", "input": v}));
-            None
-        }
-    };
-    let voice = match obj.get("voice") {
-        None => Some("aria".to_string()),
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(v) => {
-            errors.push(json!({"type": "string_type", "loc": ["body", "voice"],
-                "msg": "Input should be a valid string", "input": v}));
-            None
-        }
-    };
-    let rate = match obj.get("rate") {
-        None => Some("+0%".to_string()),
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(v) => {
-            errors.push(json!({"type": "string_type", "loc": ["body", "rate"],
-                "msg": "Input should be a valid string", "input": v}));
-            None
-        }
-    };
-    let article_id = if need_article_id {
-        jbody::req_int(errors, obj, whole, "article_id", None, None).map(Some)
-    } else {
-        jbody::opt_int_present(errors, obj, "article_id", None, None)
-    };
-    match (text, voice, rate, article_id) {
-        (Some(text), Some(voice), Some(rate), Some(article_id)) => {
-            Some((text, voice, rate, article_id))
-        }
-        _ => None,
-    }
-}
-
-/// Normalize voice/rate like the Python handlers; 400 on unknown voice.
-fn normalize_voice_rate(
-    voices: &HashMap<String, String>,
-    voice: &str,
-    rate: &str,
-) -> ApiResult<(String, String)> {
-    let voice = voice.to_lowercase();
-    if !voices.contains_key(&voice) {
-        return Err(ApiError::bad_request("Unknown voice"));
-    }
-    // `^[+-]\d{1,3}%$` (Python `re.match`); anything else falls back.
-    let rate = match rate.strip_suffix('%') {
-        Some(core) => {
-            let digits = core.strip_prefix(['+', '-']).unwrap_or("");
-            if !digits.is_empty() && digits.len() <= 3 && digits.bytes().all(|b| b.is_ascii_digit())
-            {
-                rate.to_string()
-            } else {
-                "+0%".to_string()
-            }
-        }
-        None => "+0%".to_string(),
-    };
-    Ok((voice, rate))
-}
-
-/// POST /api/news/tts-sync
-async fn tts_sync(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: Bytes,
-) -> ApiResult<Response> {
-    let mut errors = Errors::default();
-    let obj = jbody::parse_object(&body, &mut errors);
-    let validated = obj
-        .as_ref()
-        .and_then(|o| validate_tts_body(&mut errors, o, o, false));
-    errors.finish()?;
-    let Some((text, voice, rate, article_id)) = validated else {
-        return Err(ApiError::internal("tts validation failed"));
-    };
-    let voices = tts_voices_map();
-    let (voice, rate) = normalize_voice_rate(&voices, &voice, &rate)?;
-    if let Some(article_id) = article_id {
-        let article_id = id32(article_id)?;
-        if let Some(words) = cached_tts_words(&state.db, article_id, &voice).await? {
-            record_tts_history(&state.db, user.user.id, article_id, &voice).await?;
-            return Ok((
-                StatusCode::OK,
-                Json(json!({
-                    "audio_url": format!(
-                        "/api/news/tts/audio/{article_id}/{voice}?v={}",
-                        text_hash8(&text)
-                    ),
-                    "words": words,
-                    "voice": voice,
-                    "rate": rate,
-                })),
-            )
-                .into_response());
-        }
-        // Generation is unported: under blocked upstream the Python
-        // `edge-tts` connect error is non-retryable, hence this 500.
-        return Err(ApiError::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "TTS generation failed",
-        ));
-    }
-    // No article_id: Python synthesizes live audio; unreachable here.
-    Err(ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "TTS generation failed",
-    ))
-}
-
-/// POST /api/news/tts/prepare — prefetch without returning audio.
-async fn tts_prepare(
-    State(state): State<AppState>,
-    user: CurrentUser,
-    body: Bytes,
-) -> ApiResult<Response> {
-    let _ = user;
-    let mut errors = Errors::default();
-    let obj = jbody::parse_object(&body, &mut errors);
-    let validated = obj
-        .as_ref()
-        .and_then(|o| validate_tts_body(&mut errors, o, o, true));
-    errors.finish()?;
-    let Some((_text, voice, rate, article_id)) = validated else {
-        return Err(ApiError::internal("tts validation failed"));
-    };
-    let voices = tts_voices_map();
-    let (voice, _) = normalize_voice_rate(&voices, &voice, &rate)?;
-    let Some(article_id) = article_id else {
-        return Err(ApiError::internal("tts validation failed"));
-    };
-    let article_id = id32(article_id)?;
-    if cached_tts_words(&state.db, article_id, &voice)
-        .await?
-        .is_some()
-    {
-        return Ok((StatusCode::OK, Json(json!({ "ok": true }))).into_response());
-    }
-    Err(ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "TTS preparation failed",
-    ))
 }
 
 /// GET /api/news/tts/article/{article_id}/voices
@@ -2310,7 +1774,7 @@ async fn tts_audio(
     p.finish()?;
     let id = id32(id.unwrap_or(0))?;
     let row: Option<TtsRow> = sqlx::query_as(
-        "SELECT audio_path, word_timings FROM content.article_tts \
+        "SELECT audio_path FROM content.article_tts \
          WHERE article_id = $1 AND voice_id = $2",
     )
     .bind(id)
@@ -2440,16 +1904,6 @@ async fn update_tts_voice_subs(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn md5_vectors() {
-        assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
-        assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
-        assert_eq!(
-            md5_hex(b"The quick brown fox jumps over the lazy dog"),
-            "9e107d9d372bb6826bd81d3542a419d6"
-        );
-    }
 
     #[test]
     fn btc_supply_genesis_block() {
