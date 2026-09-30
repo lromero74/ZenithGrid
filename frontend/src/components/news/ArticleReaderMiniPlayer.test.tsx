@@ -1,4 +1,4 @@
-import { describe, test, expect, vi } from 'vitest'
+import { describe, test, expect, vi, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
@@ -16,8 +16,13 @@ const article = {
   category: 'CryptoCurrency',
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let mockReaderOverrides: Record<string, any> = {}
+
 vi.mock('../../contexts/ArticleReaderContext', () => ({
   useArticleReader: () => ({
+    isWaitingForConnection: false,
+    offlineWaitMessage: null,
     playlist: [article],
     currentIndex: 0,
     isPlaying: true,
@@ -64,8 +69,45 @@ vi.mock('../../contexts/ArticleReaderContext', () => ({
     volume: 1,
     setVolume: vi.fn(),
     setVolumeImmediate: vi.fn(),
+    ...mockReaderOverrides,
   }),
 }))
+
+export function setReaderOverrides(overrides: Record<string, unknown>) {
+  mockReaderOverrides = overrides as Record<string, never>
+}
+
+describe('ArticleReaderMiniPlayer offline wait', () => {
+  beforeEach(() => {
+    setReaderOverrides({})
+  })
+
+  test('shows a waiting state instead of an error retry while offline', () => {
+    setReaderOverrides({
+      isWaitingForConnection: true,
+      error: 'Network unavailable. Waiting for connection.',
+    })
+    render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+    expect(screen.getAllByText(/waiting for connection/i).length).toBeGreaterThan(0)
+  })
+
+  test('shows the expiry message after the wait is bounded', () => {
+    setReaderOverrides({
+      isWaitingForConnection: false,
+      offlineWaitMessage: 'No connection for 10 minutes — playlist paused. Press play to retry.',
+    })
+    render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/no connection for 10 minutes/i)).toBeTruthy()
+  })
+})
 
 describe('ArticleReaderMiniPlayer queue menu', () => {
   test('keeps the reading queue inside a phone viewport', async () => {

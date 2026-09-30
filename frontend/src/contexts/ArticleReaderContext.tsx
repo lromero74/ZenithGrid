@@ -7,7 +7,7 @@ import { createContext, useContext, useState, useCallback, useRef, useEffect, us
 import { authFetch } from '../services/api'
 import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
-import { isTransientTtsError } from '../utils/ttsRetry'
+import { isNetworkTtsError, isOffline, isTransientTtsError } from '../utils/ttsRetry'
 import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
 import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
 import { devLog } from '../utils/devLog'
@@ -75,6 +75,12 @@ interface ArticleReaderContextType {
   // Continuous play
   continuousPlay: boolean
   setContinuousPlay: (enabled: boolean) => void
+
+  // Offline wait (dead-zone guard): network errors freeze the playlist
+  // instead of skipping. True while waiting for reconnection.
+  isWaitingForConnection: boolean
+  // Set when the wait expires (playlist paused) — cleared on next play/stop.
+  offlineWaitMessage: string | null
 
   // Resume prompt
   pendingResume: TTSSession | null
@@ -144,6 +150,14 @@ interface TTSSession {
   playbackRate?: number   // Playback speed
 }
 
+// Offline wait bounds: a dead zone freezes the playlist (same article retried
+// with backoff) but never loops forever — after OFFLINE_WAIT_MAX_MS the
+// playlist pauses with a clear message. Poll delays: 5s, 10s, 20s, 40s, then
+// 60s up to the cap (~13 attempts over 10 minutes).
+const OFFLINE_WAIT_MAX_MS = 10 * 60 * 1000
+const OFFLINE_POLL_BASE_MS = 5000
+const OFFLINE_POLL_MAX_MS = 60000
+
 export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) {
   const [playlist, setPlaylist] = useState<ArticleItem[]>([])
   const [currentIndex, setCurrentIndex] = useState(0)
@@ -173,9 +187,62 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const retriedArticlesRef = useRef<Set<string>>(new Set())  // Track articles that already got a retry
   const retryBrokenRef = useRef(false)  // When true, don't skip has_issue articles during auto-advance
   const autoAdvanceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Offline wait (dead-zone guard) state + refs
+  const [isWaitingForConnection, setIsWaitingForConnection] = useState(false)
+  const [offlineWaitMessage, setOfflineWaitMessage] = useState<string | null>(null)
+  const waitingRef = useRef(false)  // Mirror of isWaitingForConnection for callbacks
+  const offlineArticleRef = useRef<{ article: ArticleItem; index: number } | null>(null)
+  const offlineStartedAtRef = useRef(0)
+  const offlineAttemptsRef = useRef(0)
+  const ttsStatusRef = useRef({ isLoading: false, isPlaying: false })
 
   // Use TTS hook
   const tts = useTTSSync()
+
+  // Snapshot of TTS status for the offline-wait poll timer (avoids stale closures)
+  useEffect(() => {
+    ttsStatusRef.current = { isLoading: tts.isLoading, isPlaying: tts.isPlaying }
+  })
+
+  // Enter the offline wait: the playlist position freezes — never advance,
+  // never flag has_issue. Re-entry keeps the original expiry deadline.
+  const enterOfflineWait = useCallback((article: ArticleItem, index: number) => {
+    offlineArticleRef.current = { article, index }
+    if (waitingRef.current) return
+    waitingRef.current = true
+    offlineStartedAtRef.current = Date.now()
+    offlineAttemptsRef.current = 0
+    setOfflineWaitMessage(null)
+    setIsWaitingForConnection(true)
+    devLog(`[TTS] Offline — waiting for connection on "${article.title}" (no skip, no flag)`)
+  }, [])
+
+  const exitOfflineWait = useCallback(() => {
+    waitingRef.current = false
+    offlineArticleRef.current = null
+    setIsWaitingForConnection(false)
+  }, [])
+
+  // Retry THE SAME article (never the next one) after a reconnect signal.
+  const retryWaitingArticle = useCallback(() => {
+    const entry = offlineArticleRef.current
+    if (!entry || !loadAndPlayRef.current) return
+    tts.stop()
+    loadAndPlayRef.current(entry.article, entry.index)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tts.stop])
+
+  // Bound the wait: pause the playlist with a clear message instead of
+  // retrying forever. The player stays visible so the user can press play.
+  const expireOfflineWait = useCallback(() => {
+    waitingRef.current = false
+    offlineArticleRef.current = null
+    tts.stop()
+    setIsPlaying(false)
+    setIsWaitingForConnection(false)
+    setOfflineWaitMessage('No connection for 10 minutes — playlist paused. Press play to retry.')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tts.stop])
 
   // Keep refs in sync
   useEffect(() => {
@@ -354,7 +421,17 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Single fetch — backend persists failures so we never re-fetch a failed URL
     let content = article.content
     if (!content) {
+      // Dead-zone guard: while offline a null fetch proves nothing — wait for
+      // reconnection instead of falling into the flag-and-skip paths below.
+      if (isOffline()) {
+        enterOfflineWait(article, articleIndex)
+        return
+      }
       content = await fetchArticleContent(article.url) || undefined
+      if (!content && isOffline()) {
+        enterOfflineWait(article, articleIndex)
+        return
+      }
     }
 
     // Mark article as seen when opened in reader mode (fire-and-forget)
@@ -368,6 +445,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     // If no content AND no summary, flag as issue and skip
     if (!content && !article.summary) {
+      // Dead-zone guard: don't flag an article just because the fetch failed offline.
+      if (isOffline()) {
+        enterOfflineWait(article, articleIndex)
+        return
+      }
       devLog(`[TTS] No content or summary for article: ${article.title}`)
       flagArticleIssue(article.id)
       article.has_issue = true
@@ -451,11 +533,17 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       console.warn(`[TTS] Content extraction failed for "${article.title}", using summary`)
       setIsSummaryOnly(true)
       setArticleContent(article.summary)
-      flagArticleIssue(article.id)
-      article.has_issue = true
+      if (isOffline()) {
+        // Dead-zone guard: the extraction failure may just be no connection —
+        // try playback (its network error enters the wait) without flagging.
+        enterOfflineWait(article, articleIndex)
+      } else {
+        flagArticleIssue(article.id)
+        article.has_issue = true
+      }
       await tts.loadAndPlay(article.summary, voiceToUse, article.id)
     }
-  }, [voiceCycleEnabled, activeCycleIds, voiceCache, saveVoiceCache, fetchArticleContent, tts, flagArticleIssue])
+  }, [voiceCycleEnabled, activeCycleIds, voiceCache, saveVoiceCache, fetchArticleContent, tts, flagArticleIssue, enterOfflineWait])
 
   // Keep loadAndPlayRef in sync so timeout callbacks always get the latest version
   useEffect(() => {
@@ -644,6 +732,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     const clampedIndex = Math.min(Math.max(0, startIndex), articles.length - 1)
     retryBrokenRef.current = retryBroken
+    exitOfflineWait()
+    setOfflineWaitMessage(null)
     setPlaylist(articles)
     setCurrentIndex(clampedIndex)
     setIsPlaying(true)
@@ -653,7 +743,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     // Load and play the first article (pass index for voice cycling)
     loadAndPlayArticle(articles[clampedIndex], clampedIndex, undefined, userInitiated || retryBroken)
-  }, [loadAndPlayArticle, tts])
+  }, [loadAndPlayArticle, tts, exitOfflineWait])
 
   // Open a single article (expanded view) - optionally with surrounding articles for navigation
   // Single article click → continuous play OFF by default
@@ -692,11 +782,13 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     setIsPlaying(false)
     setShowMiniPlayer(false)
     setArticleContent(null)
+    exitOfflineWait()
+    setOfflineWaitMessage(null)
     retriedArticlesRef.current.clear()
     retryBrokenRef.current = false
     // Clear saved session so auto-resume doesn't trigger after intentional stop
     try { localStorage.removeItem(TTS_SESSION_KEY) } catch { /* ignore */ }
-  }, [tts])
+  }, [tts, exitOfflineWait])
 
   // Register with media coordinator for mutual exclusion with video player
   useEffect(() => {
@@ -707,10 +799,12 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const playArticle = useCallback((index: number) => {
     if (index >= 0 && index < playlistRef.current.length) {
       tts.stop()
+      exitOfflineWait()
+      setOfflineWaitMessage(null)
       setCurrentIndex(index)
       loadAndPlayArticle(playlistRef.current[index], index, undefined, true)
     }
-  }, [tts, loadAndPlayArticle])
+  }, [tts, loadAndPlayArticle, exitOfflineWait])
 
   // Go to next article
   const nextArticle = useCallback(() => {
@@ -724,10 +818,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     } else {
       // Continuous play OFF: stop playback but keep mini-player visible
       tts.stop()
+      exitOfflineWait()
       setIsPlaying(false)
       // showMiniPlayer stays true so user can toggle continuous play or manually advance
     }
-  }, [currentIndex, playArticle, stopPlaylist, tts])
+  }, [currentIndex, playArticle, stopPlaylist, tts, exitOfflineWait])
 
   // Go to previous article
   const previousArticle = useCallback(() => {
@@ -828,6 +923,13 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     const article = playlistRef.current[currentIndex]
     if (!article) return
 
+    // Dead-zone guard (checked FIRST): network errors freeze the playlist and
+    // wait for reconnection — never advance currentIndex, never flag has_issue.
+    if (isNetworkTtsError(tts.error) || isOffline()) {
+      enterOfflineWait(article, currentIndex)
+      return
+    }
+
     const articleKey = article.url
     const transient = isTransientTtsError(tts.error)
 
@@ -875,7 +977,54 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     return () => clearTimeout(timer)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, tts.error, currentIndex])
+  }, [isPlaying, tts.error, currentIndex, enterOfflineWait])
+
+  // Offline wait: retry THE SAME article on `online` events plus poll retries
+  // with backoff. Bounded by OFFLINE_WAIT_MAX_MS (then the playlist pauses
+  // with a message). Timers/listeners are cleaned up when waiting ends, on
+  // stop, or on unmount.
+  useEffect(() => {
+    if (!isWaitingForConnection) return
+
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const tick = () => {
+      timer = null
+      if (Date.now() - offlineStartedAtRef.current >= OFFLINE_WAIT_MAX_MS) {
+        expireOfflineWait()
+        return
+      }
+      const n = offlineAttemptsRef.current
+      offlineAttemptsRef.current = n + 1
+      const status = ttsStatusRef.current
+      if (!isOffline() && !status.isLoading && !status.isPlaying) {
+        retryWaitingArticle()
+      }
+      const delay = Math.min(OFFLINE_POLL_BASE_MS * 2 ** Math.min(n, 3), OFFLINE_POLL_MAX_MS)
+      timer = setTimeout(tick, delay)
+    }
+    const onOnline = () => {
+      retryWaitingArticle()
+    }
+
+    window.addEventListener('online', onOnline)
+    timer = setTimeout(tick, OFFLINE_POLL_BASE_MS)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      if (timer) clearTimeout(timer)
+    }
+  }, [isWaitingForConnection, retryWaitingArticle, expireOfflineWait])
+
+  // Leave the waiting state when a retry resolves: success (playing again),
+  // or a non-network error (back to the normal retry/skip handling — a retry
+  // always clears tts.error first, so this sees a fresh error value).
+  useEffect(() => {
+    if (!isWaitingForConnection) return
+    if (tts.isPlaying) {
+      exitOfflineWait()
+    } else if (tts.error && !isNetworkTtsError(tts.error) && !isOffline()) {
+      exitOfflineWait()
+    }
+  }, [isWaitingForConnection, tts.isPlaying, tts.error, exitOfflineWait])
 
   // P1: Prefetch next article's TTS while current article is playing
   useEffect(() => {
@@ -1017,6 +1166,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     const text = article.content || articleContent || article.summary
     if (!text) return
 
+    exitOfflineWait()
+    setOfflineWaitMessage(null)
     setIsPlaying(true)
 
     const voiceToUse = resolveEnglishArticleVoice(
@@ -1025,7 +1176,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
     const plainText = markdownToPlainText(text)
     tts.loadAndPlay(plainText, voiceToUse, article.id)
-  }, [currentIndex, articleContent, voiceCycleEnabled, activeCycleIds, tts])
+  }, [currentIndex, articleContent, voiceCycleEnabled, activeCycleIds, tts, exitOfflineWait])
 
   const value: ArticleReaderContextType = useMemo(() => ({
     // Playlist state
@@ -1063,6 +1214,10 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // Continuous play
     continuousPlay,
     setContinuousPlay,
+
+    // Offline wait (dead-zone guard)
+    isWaitingForConnection,
+    offlineWaitMessage,
 
     // Resume prompt
     pendingResume,
@@ -1114,7 +1269,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // playback. Consumers needing real-time playback state should use tts.getPlaybackState() instead.
     articleContent, articleContentLoading, isSummaryOnly, voiceCycleEnabled, toggleVoiceCycle,
     voiceEnabled, setVoiceSubscription,
-    continuousPlay, pendingResume, resumeSession, dismissResume,
+    continuousPlay, isWaitingForConnection, offlineWaitMessage,
+    pendingResume, resumeSession, dismissResume,
     openArticle, startPlaylist, stopPlaylist, playArticle, nextArticle, previousArticle, retryArticle,
     toggleExpanded, closeMiniPlayer,
     tts.play, tts.pause, tts.resume, tts.stop, tts.replay,
