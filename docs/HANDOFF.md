@@ -131,16 +131,9 @@ If this file and reality disagree, fix the file.
   ship. Shipped the two batch Python fixes as v3.57.14, restarted web
   only, re-shipped 0.9.14 clean. Trading live throughout (106
   trades/30min at deploy).
-- **Remaining: 87 unported = 55 held python-side + 32 portable.** Held
-  need the Rust signed exchange client (accounts routes), live
-  generation, or in-process state. Portable form natural batches:
-  ai-credentials (6: list/create/get/put/delete/status) + ai-providers +
-  ai/cost-summary (~8); donations (5); perps (5: portfolio/positions/
-  products/close/modify-tp-sl); game-history (4); scattered writes
-  (automation test, blacklist ai-review, monitor start/stop, reports
-  preview, trading market-sell, webhooks tradingview — each needs a
-  careful look before porting since some move money or start loops).
-  GET /{full_path:path} (SPA fallback) and WS /ws are special.
+- **Remaining (superseded — see 0.9.17 entries below for current
+  73 = 54 held + 19 portable):** AI batch + donations writes done in
+  0.9.15; signed exchange client + fee-summary done in 0.9.16.
 - **rust-0.9.15 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 320/394)**:
   AI batch (8: Fernet interop proven both ways with test-only probe keys,
   previews match, no secrets in tree) + donations writes (5: limiter 5/24h
@@ -149,10 +142,43 @@ If this file and reality disagree, fix the file.
   a FULL parity session (it needs session-wide covers() markers) — never
   run it standalone or mixed with backend/tests; a 3-failure standalone
   run is an artifact, not a regression.
-- **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
-  rust-0.9.15 + perf reports), `feature/rust-stream` (active Rust work,
-  merges into `main`), `archive/python-backend-v3.54.1` (frozen).
-  Nothing else should exist on origin.
+- **rust-0.9.16 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 321/394)**:
+  Rust signed exchange client (backend-rs/src/exchange.rs: JWT ES256,
+  SEC1+PKCS#8 keys, signed GET + fee-cache) + fee-summary re-ported onto
+  it. Ledger regen 320→321. First 0.9.16 ship failed on a stream e2e
+  contention flake (passes alone 3/3); re-ship clean.
+- **v3.57.15 SHIPPED 2026-09-30 (frontend-only, news offline-wait)** +
+  **v3.57.16 SHIPPED 2026-09-30 (Deal #5056 empty-open regression)**:
+  news player now freezes on network dead zones with a waiting display
+  and retries the same article instead of skipping; empty-open positions
+  are fail-marked even when buy-failure cleanup trips
+  (backend/tests/trading_engine/test_empty_open_position_regression.py).
+  Both fixes verified with their guard tests; #5056 row also repaired
+  live via guarded SQL. Lesson: this exact #5056 bug was fixed before —
+  the guard test is what keeps it fixed.
+- **rust-0.9.17 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 321/394)**:
+  SEC1 key fix (Coinbase EC keys in SEC1 form are prefix-wrapped to
+  PKCS#8, no new crates; test_auth_signature_vectors.py) + stream e2e
+  wait hardening (60s→120s tail with early break after a dump showed
+  26/26 repaired but healthy:0 under contention). Live-verified on the
+  real account: Rust fee-summary now returns available:true, Intro tier,
+  matching Python (volume/fees differ by live movement between calls);
+  zero fee-fetch warns in the shadow log. Prod v3.57.16 trading live
+  throughout (71 trades/10min).
+- **Remaining: 73 unported = 54 held python-side + 19 portable.** Portable:
+  perps (5), game-history (4), monitor start/stop, automation test,
+  blacklist ai-review, reports preview, trades, trading market-sell,
+  webhooks tradingview (each needs a careful look — some move money or
+  start loops), WS /ws, SPA fallback. Held need the signed-client
+  rollout, live generation, or in-process state.
+- **Forward-merge debt:** `release/v3.x` is AHEAD of `main` (v3.57.13–16
+  Python fixes: candle atomic upsert, subscribed ordering, news offline
+  frontend, empty-open guard test). Per Release Lines, forward-merge
+  release/v3.x into main before the next Rust batch that touches those
+  areas. (News frontend files already identical on both sides.)
+- **Branches:** `release/v3.x` (prod line, v3.57.16), `main` (v4/Rust
+  trunk, at rust-0.9.17 + perf reports), `archive/python-backend-v3.54.1`
+  (frozen). Nothing else should exist on origin.
 - **Standing policies** (Louis): trader restarts only for trader code
   changes, dependency order, or confirmed-stuck recovery (watchdog
   briefed, last resort); persisted candle history is required work
@@ -272,9 +298,13 @@ If this file and reality disagree, fix the file.
    See docs/RUST_MIGRATION_PLAN.md "Execution status".
 7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
    `git fetch` in `build_changelog_cache()` at startup.
-8. Rust signed exchange client (tracked debt): live budget aggregates on
-   bots routes + 8 python-side accounts routes need one. Until it exists,
-   the live smoke carves out the three budget fields (math proven by
+8. Rust signed exchange client (LANDED 0.9.16/0.9.17,
+   backend-rs/src/exchange.rs; fee-summary live-verified on the real
+   account): next step is rolling it out to the remaining held accounts
+   routes (portfolio, rebalance-status, speculative-bucket, dust-sweep,
+   link-perps-portfolio) + live budget aggregates on bots routes, one
+   batch at a time with live verification each. Until a route is rolled
+   out, the live smoke carves out the three budget fields (math proven by
    parity on paper accounts) — see deployment/rust/live_parity.py.
    HARD RULE (2026-09-29, after the page-summary outage): routes needing
    a live exchange client stay python-side (`parity/ledger.py`
