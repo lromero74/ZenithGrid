@@ -204,3 +204,18 @@ class TestRestartResume:
         assert [candle.start for candle in loaded[("BTC-USD", "FIVE_MINUTE")]] == [
             BASE_START + 300 * index for index in range(6, 12)
         ]
+
+
+class TestConcurrentPersist:
+    @pytest.mark.asyncio
+    async def test_concurrent_duplicate_persist_writes_one_row(self, async_engine):
+        import asyncio
+        factory = _session_factory(async_engine)
+        lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
+        candle = _candle(BASE_START)
+        await asyncio.gather(
+            persist_closed_candles(factory, [candle], lookbacks),
+            persist_closed_candles(factory, [candle], lookbacks),
+        )
+        loaded = await load_history_windows(factory, lookbacks)
+        assert len(loaded[("BTC-USD", "FIVE_MINUTE")]) == 1
