@@ -27,6 +27,7 @@ pub mod order_history;
 pub mod positions;
 pub mod reports;
 pub mod settings;
+pub mod sources;
 pub mod system;
 pub mod telegram;
 pub mod templates;
@@ -55,6 +56,7 @@ pub fn router() -> Router<AppState> {
         .merge(order_history::router())
         .merge(reports::router())
         .merge(settings::router())
+        .merge(sources::router())
         .merge(telegram::router())
         .merge(users::router())
         .merge(templates::router())
