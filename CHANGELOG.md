@@ -1,5 +1,22 @@
 # Changelog
 
+## [v3.57.16] - 2026-09-30
+
+### Fixed
+
+- A buy that fails before any fill can no longer leave an empty ghost
+  row sitting in the Positions list. Failed entries are now always
+  marked failed, even if the cleanup around the failure trips too.
+
+## [v3.57.15] - 2026-09-30
+
+### Fixed
+
+- Listening to the news through a dead zone no longer skips through
+  every article like they were broken. The player now waits for your
+  connection to come back (with a spinner) and picks up the same
+  article where it left off.
+
 ## [v3.57.14] - 2026-09-30
 
 ### Fixed
