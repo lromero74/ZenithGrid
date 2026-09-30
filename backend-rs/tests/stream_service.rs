@@ -267,10 +267,14 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
 
     // Wait for reconnects (each shard's first socket is dropped after replay) and checkpoints.
     let mut health = Value::Null;
-    // 60s real-time budget: the REST rate limiter paces on the wall clock
+    // 120s real-time budget: the REST rate limiter paces on the wall clock
     // (not the accelerated sim clock), and under full-suite CPU contention
     // repair needs more real seconds than it does running in isolation.
-    for _ in 0..600 {
+    // Observed 2026-09-30: a contended run completed all 26 repair series
+    // with zero errors yet still showed healthy:0 at 60s (repair in flight),
+    // failing the healthy assertion below. The loop breaks early on success
+    // so the common case stays fast; only stuck runs pay the longer tail.
+    for _ in 0..1200 {
         tokio::time::sleep(Duration::from_millis(100)).await;
         let raw: Option<String> = redis::cmd("GET")
             .arg(SHADOW_HEALTH_KEY)
