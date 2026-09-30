@@ -51,6 +51,20 @@ PYTHON_ONLY = {
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    # Analytics batch (2026-09-29): backtesting needs a live signed
+    # exchange client for candles; performance reads in-process Python
+    # aggregates/pool state; seasonality needs live Fear & Greed /
+    # CoinGecko data plus the shared season cache. None has a Rust
+    # counterpart parity could prove.
+    "POST /api/backtesting/run",
+    "POST /api/backtesting/run-bull-flag-perps",
+    "POST /api/backtesting/optimize",
+    "POST /api/performance/client",
+    "GET /api/performance/summary",
+    "GET /api/performance/capacity",
+    "GET /api/seasonality",
+    "POST /api/seasonality",
+    "GET /api/seasonality/check-bot",
 }
 
 
