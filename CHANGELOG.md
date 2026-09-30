@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.15] - 2026-09-30
+
+### Fixed
+
+- Listening to the news through a dead zone no longer skips through
+  every article like they were broken. The player now waits for your
+  connection to come back (with a spinner) and picks up the same
+  article where it left off.
+
 ## [v3.57.14] - 2026-09-30
 
 ### Fixed
