@@ -106,6 +106,13 @@ If this file and reality disagree, fix the file.
   rust-0.9.12 shadow. Lesson: any nested collection needs explicit order
   on both sides; seed many-to-many rows out of id order. No CHANGELOG for
   Rust shadow tags (user-invisible); v3.57.12 entry is plain-language.
+- **rust-0.9.13 SHIPPED 2026-09-30 (smoke 99/99, 261/394)**: read-aloud
+  broke in prod — Rust stubs for article-content/tts-sync/tts-prepare
+  (503/500/429 on miss) failed every uncached article. Unported all three
+  to Python (stubs + dead helpers deleted), PYTHON_ONLY + guard test
+  test_live_generation_routes_stay_python_side. Verified live via nginx.
+  Lesson: routes needing live upstream can never be proven in the sandbox;
+  hold python-side until Rust can really do the work.
 - **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk, at
   rust-0.9.9 + perf reports), `feature/rust-stream` (active Rust work,
   merges into `main`), `archive/python-backend-v3.54.1` (frozen).
