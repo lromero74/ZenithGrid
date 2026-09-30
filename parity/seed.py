@@ -309,6 +309,17 @@ async def _populate(url: str) -> None:
             "(4, 103, '2026-08-20 10:00:00', 'buy', 50.0, 0.3, 166.0, 'initial', 'o4', 1, 0.1), "
             "(5, 103, '2026-08-25 12:00:00', 'sell', 51.15, 0.3, 170.5, 'sell', 'o5', 1, 0.1), "
             "(6, 105, '2026-09-01 09:00:00', 'buy', 100.0, 0.0016, 62000.0, 'initial', 'o6', 1, 0.0)",
+            # Signals: user (positions 101/102/104, account 1), admin-only
+            # (105, account 2), and a NULL-position orphan visible to nobody.
+            # Mixed microseconds, NULL action/reason, and zero floats.
+            "INSERT INTO trading.signals (id, position_id, \"timestamp\", signal_type, macd_value, "
+            "macd_signal, macd_histogram, price, action_taken, reason) VALUES "
+            "(1, 101, '2026-09-01 10:00:00', 'macd_bullish', 1.5, 1.2, 0.3, 2500.0, 'buy', 'fresh cross'), "
+            "(2, 101, '2026-09-01 11:30:00.123456', 'macd_bearish', -0.5, -0.2, -0.3, 2450.0, NULL, NULL), "
+            "(3, 102, '2026-09-02 10:00:00', 'macd_bullish', 2.0, 1.8, 0.2, 66000.0, 'hold', NULL), "
+            "(4, 105, '2026-09-01 09:00:00', 'macd_bullish', 5.0, 4.5, 0.5, 62000.0, 'buy', 'admin signal'), "
+            "(5, 104, '2026-09-03 10:00:00', 'rsi_oversold', 0.0, 0.0, 0.0, 0.15, NULL, 'botless'), "
+            "(6, NULL, '2026-09-03 11:00:00', 'macd_bullish', 1.0, 1.0, 0.0, 1.0, NULL, 'orphan')",
             "INSERT INTO trading.pending_orders (id, position_id, bot_id, order_id, product_id, side, order_type, "
             "limit_price, quote_amount, base_amount, trade_type, status, created_at, filled_base_amount, "
             "remaining_base_amount, reserved_amount_quote, reserved_amount_base, time_in_force, is_manual, "
