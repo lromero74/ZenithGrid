@@ -700,7 +700,11 @@ async def test_canonical_finalizer_uses_its_dedicated_budget_not_the_parity_lane
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         rest_budget=budget,
     )
     finalizer = MagicMock()
@@ -1048,7 +1052,11 @@ async def test_start_and_stop_load_once_and_close_socket_cleanly():
 async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeline():
     trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     socket = BlockingSocket([trade])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -1088,7 +1096,11 @@ async def test_supervisor_restores_and_forwards_messages_to_single_candle_pipeli
 async def test_supervisor_sweeps_quiet_rollups_on_heartbeat_only():
     heartbeat = (FIXTURE_DIR / "heartbeat.json").read_text()
     socket = BlockingSocket([heartbeat])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -1129,7 +1141,11 @@ async def test_supervisor_quarantines_product_when_heartbeat_reports_unseen_trad
         "time": "2026-08-09T11:23:02.123456Z",
     })
     socket = BlockingSocket([match, heartbeat])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -1178,7 +1194,11 @@ def test_supervisor_holds_watermark_for_raw_exchange_trade_id_gap_until_replay_p
 @pytest.mark.asyncio
 async def test_fresh_evidence_baseline_collects_until_every_initial_socket_is_active():
     acceptance = MagicMock()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.get_restart_quarantine_state_for.return_value = ({}, True)
     pipeline.get_initial_evidence_gap_baseline_for.return_value = {("GNO-USD", "ONE_MINUTE")}
     supervisor = CoinbaseStreamSupervisor(
@@ -1267,7 +1287,11 @@ def test_supervisor_ignores_snapshot_trade_id_until_heartbeat_proves_a_live_wate
 
 @pytest.mark.asyncio
 async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_message():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.process_trades.return_value = (_closed_candle(),)
     pipeline.drain_parity_invalidations.return_value = ()
     parity = MagicMock()
@@ -1299,7 +1323,11 @@ async def test_supervisor_close_sweep_publishes_due_candle_without_websocket_mes
 async def test_supervisor_records_stream_close_latency_before_canonical_finalization():
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     raw = _closed_candle()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     parity = MagicMock()
     acceptance = MagicMock()
@@ -1326,7 +1354,11 @@ async def test_supervisor_records_stream_close_latency_before_canonical_finaliza
 async def test_execution_captures_raw_closes_without_waiting_for_canonical_rest():
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     raw = _closed_candle()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     writer = MagicMock()
     writer.queue_closes.return_value = 1
@@ -1379,7 +1411,11 @@ async def test_supervisor_dispatches_only_canonical_close_after_recording_raw_la
         errors={},
         request_count=1,
     ))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     pipeline.apply_canonical_backfill.return_value = (canonical,)
     parity = MagicMock()
@@ -1422,7 +1458,11 @@ async def test_supervisor_does_not_accrue_canonical_evidence_before_history_is_r
         errors={},
         request_count=1,
     ))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     pipeline.apply_canonical_backfill.return_value = (canonical,)
     parity = MagicMock()
@@ -1468,7 +1508,11 @@ async def test_supervisor_records_provisional_preview_once_then_dispatches_settl
         errors={},
         request_count=1,
     ))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     parity = MagicMock()
     parity.canonical_reference_backfill = reference_backfill
@@ -1503,7 +1547,11 @@ async def test_supervisor_does_not_double_count_preview_when_canonicalization_is
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         backfill=None,
         parity_service=None,
         acceptance_tracker=acceptance,
@@ -1517,7 +1565,11 @@ async def test_supervisor_does_not_double_count_preview_when_canonicalization_is
 
 @pytest.mark.asyncio
 async def test_repaired_parity_sample_resets_the_shared_evidence_generation():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = (("BTC-USD", "ONE_MINUTE", 60),)
     parity = MagicMock()
     parity.invalidate_candles.return_value = 1
@@ -1545,7 +1597,11 @@ async def test_repaired_parity_sample_resets_the_shared_evidence_generation():
 
 @pytest.mark.asyncio
 async def test_startup_parity_repair_does_not_reset_unarmed_acceptance_evidence():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = (("BTC-USD", "ONE_MINUTE", 60),)
     parity = MagicMock()
     parity.invalidate_candles.return_value = 1
@@ -1573,7 +1629,11 @@ async def test_supervisor_routes_forward_sequence_gap_into_candle_repair_health(
     update = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
     update["sequence_num"] = 103
     socket = BlockingSocket([snapshot, json.dumps(update)])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.process_trades.return_value = ()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, market_trade_sources=1, subscribe_delay_seconds=0.125),
@@ -1600,7 +1660,11 @@ async def test_supervisor_routes_forward_sequence_gap_into_candle_repair_health(
 async def test_supervisor_enqueues_every_published_candle_for_shared_parity_service():
     trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     socket = BlockingSocket([trade])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
@@ -1673,7 +1737,11 @@ async def test_supervisor_enqueues_every_published_candle_for_shared_parity_serv
 async def test_supervisor_durably_captures_published_closes_for_shadow_evaluation():
     trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     socket = BlockingSocket([trade])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_gap_requirements = MagicMock(return_value={})
     pipeline.get_warming_requirements = MagicMock(return_value={})
@@ -2138,7 +2206,11 @@ async def test_parity_loop_applies_quarantine_transitions_to_pipeline_health():
 @pytest.mark.asyncio
 async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
     socket = BlockingSocket([])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     requirements = {("BTC-USD", "ONE_MINUTE"): 2}
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
@@ -2198,7 +2270,11 @@ async def test_supervisor_uses_one_requirement_loader_and_repair_coordinator():
 async def test_start_does_not_block_on_history_only_warmup():
     socket = BlockingSocket([])
     requirements = {("BTC-USD", "ONE_HOUR"): 100}
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value=requirements)
     pipeline.get_gap_requirements = MagicMock(return_value={})
@@ -2233,7 +2309,11 @@ async def test_reconciliation_adds_and_removes_products_without_coinbase_reload(
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [expanded, initial]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.side_effect = [expanded.requirements, initial.requirements]
     acceptance = MagicMock()
     websocket = AsyncMock()
@@ -2443,7 +2523,11 @@ async def test_reconciliation_updates_identity_without_resetting_unchanged_publi
     ),))
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = moved
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -2503,7 +2587,11 @@ async def test_execution_reconciliation_keeps_live_canary_scope_and_drops_other_
     loaded = StreamSubscriptionIndex((canary, other))
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = loaded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = StreamSubscriptionIndex((canary,)).requirements
     coordinator = MagicMock()
     coordinator.replace_subscription_index = AsyncMock()
@@ -2573,7 +2661,11 @@ async def test_execution_reconciliation_shrinks_expanded_index_back_to_live_cana
     scoped = StreamSubscriptionIndex((canary,))
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = loaded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = scoped.requirements
     coordinator = MagicMock()
     coordinator.replace_subscription_index = AsyncMock()
@@ -2628,7 +2720,11 @@ async def test_reconciliation_updates_lookback_without_resetting_same_series_evi
     ),))
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = updated
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = updated.requirements
     parity = MagicMock()
     acceptance = MagicMock()
@@ -2859,7 +2955,11 @@ async def test_reconciliation_retries_activation_before_committing_subscription_
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = expanded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = expanded.requirements
     acceptance = MagicMock()
     acceptance.retain_series.side_effect = [RuntimeError("telemetry unavailable"), None]
@@ -2901,7 +3001,11 @@ async def test_reconciliation_retries_each_awaited_safety_stage(failure_stage):
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = expanded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = expanded.requirements
     parity = MagicMock()
     if failure_stage == "parity":
@@ -2939,7 +3043,11 @@ async def test_reconciliation_accepts_empty_index_and_unsubscribes_without_disco
     empty = StreamSubscriptionIndex(())
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = empty
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = {}
     acceptance = MagicMock()
     websocket = AsyncMock()
@@ -2977,7 +3085,11 @@ async def test_unchanged_reconciliation_does_not_reset_pipeline_or_acceptance():
     index = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = index
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     acceptance = MagicMock()
     websocket = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
@@ -3009,7 +3121,11 @@ async def test_reconciliation_retries_partial_delta_send_without_reloading_coinb
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = expanded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = expanded.requirements
     websocket = AsyncMock()
     websocket.send.side_effect = [ConnectionError("lost socket")]
@@ -3049,7 +3165,11 @@ async def test_periodic_reconciliation_contains_failure_until_next_interval():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscription_reconcile_seconds=45),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         wait_for=wait_for,
@@ -3077,7 +3197,11 @@ async def test_redis_invalidation_listener_coalesces_tenant_free_wakeups():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         sleep=sleep,
@@ -3114,7 +3238,11 @@ async def test_redis_listener_routes_recovery_exercise_without_subscription_inva
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
     )
@@ -3432,7 +3560,11 @@ async def test_redis_invalidation_failure_retries_without_terminating_supervisor
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         sleep=sleep,
@@ -3457,7 +3589,11 @@ async def test_redis_subscribe_failure_closes_pubsub_before_retry():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
     )
@@ -3473,7 +3609,11 @@ async def test_invalidation_during_reconciliation_runs_one_immediate_followup_pa
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
     )
@@ -3506,7 +3646,11 @@ async def test_product_refresh_uses_shared_loader_once_and_reconciles_new_listin
         {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
         {"product_id": "ETH-USD", "status": "online", "trading_disabled": False},
     ])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = expanded.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -3538,7 +3682,11 @@ async def test_failed_product_refresh_preserves_last_known_universe():
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
         product_loader=product_loader,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=requirement_loader,
         backfill=AsyncMock(),
     )
@@ -3562,7 +3710,11 @@ async def test_product_refresh_reconciliation_failure_arms_deterministic_retry()
         ConnectionError("requirement read failed"),
         expanded,
     ]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = expanded.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -3615,7 +3767,11 @@ async def test_failed_product_removal_retains_alias_rest_transport_until_require
         max_requests_per_run=1,
         request_owner="parity",
     )
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
         redis=AsyncMock(),
@@ -3683,7 +3839,11 @@ async def test_successful_refresh_prunes_alias_after_older_reconciliation_finish
         max_requests_per_run=1,
         request_owner="parity",
     )
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = {}
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -3742,7 +3902,11 @@ async def test_product_refresh_pins_existing_alias_transport_until_restart():
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = index
     websocket = AsyncMock()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     repair = BoundedCandleBackfill(fetch_candles=AsyncMock(), max_requests_per_run=1)
     parity_backfill = BoundedCandleBackfill(
         fetch_candles=AsyncMock(),
@@ -3830,7 +3994,11 @@ async def test_product_refresh_failure_is_contained_until_hourly_fallback_tick()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, product_reconcile_seconds=1800),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         sleep=sleep,
@@ -3851,7 +4019,11 @@ async def test_status_events_remove_restore_known_product_without_rest_and_ignor
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [reduced, initial]
     product_loader = AsyncMock()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.side_effect = [reduced.requirements, initial.requirements]
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -3905,7 +4077,11 @@ async def test_restart_restores_disabled_product_before_loading_bot_requirements
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = reduced
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value=reduced.requirements)
     pipeline.get_repair_fences = MagicMock(return_value={})
     pipeline.get_repair_gap_windows = MagicMock(return_value={})
@@ -3954,7 +4130,11 @@ async def test_newer_online_status_checkpoint_prevents_permanent_product_suppres
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = initial
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = initial.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -4056,7 +4236,11 @@ async def test_unchanged_live_status_refreshes_checkpoint_ttl_without_requiremen
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=requirement_loader,
         backfill=AsyncMock(),
     )
@@ -4128,7 +4312,11 @@ async def test_offline_status_arriving_during_product_refresh_wins_after_refresh
 
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [initial, reduced]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = reduced.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -4165,7 +4353,11 @@ async def test_product_refresh_preserves_newer_offline_status():
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [reduced, reduced]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = reduced.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -4200,7 +4392,11 @@ async def test_failed_status_reconciliation_remains_fail_closed_for_periodic_ret
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [ConnectionError("database unavailable"), reduced]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = reduced.requirements
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1),
@@ -4233,7 +4429,11 @@ async def test_status_message_does_not_run_reconciliation_in_shard_receive_loop(
     status = (FIXTURE_DIR / "status_update.json").read_text()
     trade = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     socket = BlockingSocket([status, trade])
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, connection_shards=1, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -4263,7 +4463,11 @@ async def test_status_worker_retries_failure_without_terminating():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         sleep=sleep,
@@ -4299,7 +4503,11 @@ async def test_status_worker_persists_newer_event_that_overtakes_inflight_write(
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
     )
@@ -4342,7 +4550,11 @@ async def test_status_worker_retries_failed_checkpoint_persistence():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=redis,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
         requirement_loader=AsyncMock(),
         backfill=AsyncMock(),
         sleep=sleep,
@@ -4375,7 +4587,11 @@ async def test_offline_product_keeps_bounded_socket_watch_until_online_recovery(
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [reduced, initial]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.side_effect = [reduced.requirements, initial.requirements]
     websocket = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
@@ -4422,7 +4638,11 @@ async def test_product_universe_removal_prunes_offline_socket_watch():
     reduced = _subscription_index("BTC-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = reduced
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.replace_requirements.return_value = reduced.requirements
     websocket = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(
@@ -4462,7 +4682,11 @@ async def test_running_reconciliation_activates_empty_shard_without_restarting_e
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.side_effect = [initial, expanded]
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value=initial.requirements)
     pipeline.replace_requirements.return_value = expanded.requirements
     pipeline.get_repair_fences = MagicMock(return_value={
@@ -4524,7 +4748,11 @@ async def test_reconciliation_rejects_route_capacity_before_mutating_pipeline():
     updated.route_count = 5_001
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = updated
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -4546,7 +4774,11 @@ async def test_reconciliation_rejects_reconnect_plan_before_mutating_runtime_sta
     expanded = _subscription_index("BTC-USD", "ETH-USD")
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = expanded
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(
             enabled=True,
@@ -4577,7 +4809,11 @@ async def test_reconciliation_rejects_reconnect_plan_before_mutating_runtime_sta
 async def test_supervisor_fails_closed_and_restarts_acceptance_window_when_telemetry_restore_fails():
     socket = BlockingSocket([])
     requirements = {("BTC-USD", "ONE_MINUTE"): 2}
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value=requirements)
     pipeline.get_repair_requirements = MagicMock(return_value={})
     pipeline.get_gap_requirements = MagicMock(return_value={})
@@ -5480,7 +5716,11 @@ async def test_start_waits_for_future_bot_requirements_when_index_is_initially_e
     empty = StreamSubscriptionIndex(())
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = empty
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value={})
     acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
@@ -5513,7 +5753,11 @@ async def test_start_configures_repair_from_the_pinned_alias_plan():
     empty = StreamSubscriptionIndex(())
     requirement_loader = AsyncMock()
     requirement_loader.load_subscription_index.return_value = empty
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.configure_requirements = MagicMock(return_value={})
     # latest_one_minute_closes is sync on the real pipeline; keep the mock faithful
     # so the canonical-prior seeding in start() gets an iterable, not a coroutine.
@@ -5575,7 +5819,11 @@ async def test_start_rejects_subscription_plan_over_five_seconds():
 
 @pytest.mark.asyncio
 async def test_alias_pairs_share_one_transport_subscription_and_keep_logical_health():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.process_trades.return_value = ()
     snapshot = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     socket = BlockingSocket([snapshot])
@@ -5699,7 +5947,11 @@ async def test_connection_handshakes_are_serialized_before_message_consumption()
         ),
         redis=AsyncMock(),
         connect=connect,
-        candle_pipeline=AsyncMock(configure_product_transports=MagicMock()),
+        candle_pipeline=AsyncMock(
+            configure_product_transports=MagicMock(),
+            history_buffer_depth=None,
+            history_last_flush_age_seconds=None,
+        ),
     )
     first = asyncio.create_task(supervisor._run_shard(0, ("BTC-USD",), source_id=0))
     await first_send_started.wait()
@@ -5763,7 +6015,11 @@ async def test_shard_reconnects_with_bounded_backoff_after_connection_failure():
         delays.append(delay)
 
     acceptance = MagicMock()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -5801,7 +6057,11 @@ async def test_reconnect_recovery_requires_prior_live_connection_in_same_generat
     second = BlockingSocket([(FIXTURE_DIR / "subscriptions.json").read_text()])
     contexts = iter([SocketContext(first), SocketContext(second)])
     acceptance = MagicMock()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     acceptance.window_started_at = datetime(2026, 7, 13, tzinfo=timezone.utc)
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
@@ -5943,7 +6203,11 @@ async def test_recovery_exercise_completion_retries_after_redis_failure():
 
 @pytest.mark.asyncio
 async def test_unconfirmed_source_disconnect_does_not_create_false_gap():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125, reconnect_max_seconds=5),
         redis=AsyncMock(),
@@ -5961,7 +6225,11 @@ async def test_unconfirmed_source_disconnect_does_not_create_false_gap():
 
 @pytest.mark.asyncio
 async def test_one_source_disconnect_does_not_quarantine_when_alternate_is_confirmed():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     acknowledgement_raw = (FIXTURE_DIR / "subscriptions.json").read_text()
 
     async def cancel_reconnect(delay):
@@ -6000,7 +6268,11 @@ async def test_one_source_disconnect_does_not_quarantine_when_alternate_is_confi
 
 @pytest.mark.asyncio
 async def test_last_confirmed_source_disconnect_quarantines_exactly_once():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
 
     async def cancel_reconnect(delay):
         if delay > 0.2:
@@ -6027,7 +6299,11 @@ async def test_last_confirmed_source_disconnect_quarantines_exactly_once():
 
 @pytest.mark.asyncio
 async def test_source_sequence_gap_uses_confirmed_alternate_without_marking_product_gap():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.process_trades.return_value = ()
     snapshot = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     gap_payload = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
@@ -6061,7 +6337,11 @@ async def test_source_sequence_gap_uses_confirmed_alternate_without_marking_prod
 
 @pytest.mark.asyncio
 async def test_last_source_sequence_gap_quarantines_partial_bucket_exactly_once():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.process_trades.return_value = ()
     snapshot = (FIXTURE_DIR / "market_trades_snapshot.json").read_text()
     gap_payload = json.loads((FIXTURE_DIR / "market_trades_update_multiple.json").read_text())
@@ -6089,7 +6369,11 @@ async def test_last_source_sequence_gap_quarantines_partial_bucket_exactly_once(
 
 @pytest.mark.asyncio
 async def test_uncovered_exchange_snapshot_quarantines_its_own_partial_minute_once():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6125,7 +6409,11 @@ async def test_uncovered_exchange_snapshot_quarantines_its_own_partial_minute_on
 
 @pytest.mark.asyncio
 async def test_startup_first_live_trade_quarantines_its_partial_minute():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6176,7 +6464,11 @@ async def test_startup_first_live_trade_quarantines_its_partial_minute():
 
 @pytest.mark.asyncio
 async def test_startup_first_live_trade_quarantines_its_event_minute_after_delivery_delay():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     acceptance = MagicMock()
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
@@ -6223,7 +6515,11 @@ async def test_startup_first_live_trade_quarantines_its_event_minute_after_deliv
 
 @pytest.mark.asyncio
 async def test_startup_first_live_trade_keeps_bucket_when_alternate_was_live_before_it():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6277,7 +6573,11 @@ async def test_startup_first_live_trade_keeps_bucket_when_alternate_was_live_bef
 
 @pytest.mark.asyncio
 async def test_exchange_snapshot_history_does_not_quarantine_a_stale_bucket():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6311,7 +6611,11 @@ async def test_exchange_snapshot_history_does_not_quarantine_a_stale_bucket():
 
 @pytest.mark.asyncio
 async def test_exchange_snapshot_quarantines_when_alternate_only_observed_current_bucket():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6344,7 +6648,11 @@ async def test_exchange_snapshot_quarantines_when_alternate_only_observed_curren
 
 @pytest.mark.asyncio
 async def test_exchange_snapshot_keeps_bucket_when_alternate_was_live_before_it_started():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6377,7 +6685,11 @@ async def test_exchange_snapshot_keeps_bucket_when_alternate_was_live_before_it_
 
 @pytest.mark.asyncio
 async def test_exchange_snapshot_quarantines_when_alternate_has_only_subscription_confirmation():
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6652,7 +6964,11 @@ async def test_supervisor_replays_heartbeat_gap_before_advancing_source_watermar
     )
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(return_value=recovered)
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -6704,7 +7020,11 @@ async def test_supervisor_replays_raw_trade_gap_before_processing_later_trade():
     )
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(return_value=recovered)
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -6753,7 +7073,11 @@ async def test_supervisor_quarantines_and_retains_watermark_when_heartbeat_repla
     })
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(side_effect=ExchangeTradeReplayUnavailable("coverage"))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, subscribe_delay_seconds=0.125),
         redis=AsyncMock(),
@@ -6788,7 +7112,11 @@ async def test_supervisor_does_not_start_a_second_replay_for_repeated_heartbeat_
 
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(side_effect=recover_once)
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6837,7 +7165,11 @@ async def test_gap_replay_does_not_block_the_receive_loop():
 
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(side_effect=gated_replay)
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6867,7 +7199,11 @@ async def test_gap_replay_does_not_block_the_receive_loop():
 async def test_supervisor_does_not_retry_failed_raw_gap_replay_until_source_reconnects():
     replay = MagicMock()
     replay.replay_missing_exchange_trades = AsyncMock(side_effect=ExchangeTradeReplayUnavailable("coverage"))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True),
         redis=AsyncMock(),
@@ -6938,7 +7274,11 @@ async def test_hot_opt_in_above_canonical_capacity_preserves_previous_cohort():
     )
     loader = AsyncMock()
     loader.load_subscription_index.return_value = StreamSubscriptionIndex((subscription,))
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     controller = MagicMock(replace_subscription_index=AsyncMock())
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True, shadow_mode=False, execution_enabled=True),
@@ -6957,7 +7297,11 @@ async def test_verified_quiet_canonical_close_is_not_requeued_or_counted_as_raw(
     from app.market_stream.close_finalizer import CanonicalCloseFinalization
     published_at = datetime(2026, 8, 9, 13, 20, tzinfo=timezone.utc)
     reference = _closed_candle()
-    pipeline = AsyncMock(configure_product_transports=MagicMock())
+    pipeline = AsyncMock(
+        configure_product_transports=MagicMock(),
+        history_buffer_depth=None,
+        history_last_flush_age_seconds=None,
+    )
     pipeline.drain_parity_invalidations.return_value = ()
     pipeline.apply_canonical_backfill.return_value = (reference,)
     supervisor = CoinbaseStreamSupervisor(

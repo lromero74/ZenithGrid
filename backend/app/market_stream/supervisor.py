@@ -302,6 +302,10 @@ class CoinbaseStreamSupervisor(
         started_at = datetime.now(timezone.utc)
         if self.history_session_factory is not None:
             self.candle_pipeline.configure_history_persistence(self.history_session_factory)
+            # The single history writer task runs on the trader only: the
+            # factory above is set solely by the trader-role lifecycle, and
+            # start_history_flusher itself no-ops without one (web safe).
+            self.candle_pipeline.start_history_flusher()
         await self.candle_pipeline.restore(products, started_at=started_at)
         if self.canonical_close_finalizer is not None:
             self.canonical_close_finalizer.seed_canonical_priors(
@@ -488,6 +492,9 @@ class CoinbaseStreamSupervisor(
         except Exception as exc:
             logger.warning("Coinbase stream pre-shutdown health publish failed: %s", exc)
         await self.candle_pipeline.stop_checkpoint_writer()
+        # Drain buffered history inside the named shutdown cap before the
+        # final health publish reflects the drained state.
+        await self.candle_pipeline.stop_history_flusher()
         self._record_candle_health()
         try:
             await self.wait_for(

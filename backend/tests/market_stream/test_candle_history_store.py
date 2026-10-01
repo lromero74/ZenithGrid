@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 from app.market_stream.candle_history_store import (
     history_window_limit,
     load_history_windows,
-    persist_closed_candles,
+    persist_one_series,
 )
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
@@ -100,7 +100,7 @@ class TestPersistAndLoad:
         ) + [_candle(BASE_START + 300 * 6, synthetic=True)]
         lookbacks = {("BTC-USD", "FIVE_MINUTE"): 6}
 
-        await persist_closed_candles(factory, candles, lookbacks)
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", candles, lookbacks[("BTC-USD", "FIVE_MINUTE")])
         loaded = await load_history_windows(factory, lookbacks)
 
         assert loaded[("BTC-USD", "FIVE_MINUTE")] == tuple(candles)
@@ -115,8 +115,8 @@ class TestPersistAndLoad:
             close="101.0",
         )
 
-        await persist_closed_candles(factory, first_batch, lookbacks)
-        await persist_closed_candles(factory, second_batch, lookbacks)
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", first_batch, lookbacks[("BTC-USD", "FIVE_MINUTE")])
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", second_batch, lookbacks[("BTC-USD", "FIVE_MINUTE")])
         loaded = await load_history_windows(factory, lookbacks)
 
         assert [candle.start for candle in loaded[("BTC-USD", "FIVE_MINUTE")]] == [
@@ -127,10 +127,15 @@ class TestPersistAndLoad:
     async def test_republished_candle_overwrites_stored_row(self, async_engine):
         factory = _session_factory(async_engine)
         lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
-        await persist_closed_candles(factory, _series([BASE_START]), lookbacks)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE",
+            _series([BASE_START]), lookbacks[("BTC-USD", "FIVE_MINUTE")],
+        )
 
-        await persist_closed_candles(
-            factory, [_candle(BASE_START, close="99.95")], lookbacks
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE",
+            [_candle(BASE_START, close="99.95")],
+            lookbacks[("BTC-USD", "FIVE_MINUTE")],
         )
         loaded = await load_history_windows(factory, lookbacks)
 
@@ -149,7 +154,10 @@ class TestRestartResume:
         original.configure_requirements(requirements)
         for candle in candles:
             original.store.append(candle, recorded_at=NOW)
-        await persist_closed_candles(factory, candles, original.history_lookbacks)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE",
+            candles, original.history_lookbacks[("BTC-USD", "FIVE_MINUTE")],
+        )
 
         restarted = StreamCandlePipeline(redis=_mock_redis())
         restarted.configure_requirements(requirements)
@@ -179,8 +187,8 @@ class TestRestartResume:
                 _series([BASE_START + 300 * index for index in range(11)])
             ) if index != 5
         ]
-        await persist_closed_candles(
-            factory, stored, {("BTC-USD", "FIVE_MINUTE"): 11}
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", stored, 11
         )
 
         restarted = StreamCandlePipeline(redis=_mock_redis())
@@ -190,7 +198,7 @@ class TestRestartResume:
         assert ("BTC-USD", "FIVE_MINUTE") in restarted.get_warming_requirements()
 
     @pytest.mark.asyncio
-    async def test_pipeline_close_path_persists_and_trims(self, async_engine):
+    async def test_pipeline_close_path_enqueues_and_flush_persists_and_trims(self, async_engine):
         factory = _session_factory(async_engine)
         requirements = {("BTC-USD", "FIVE_MINUTE"): 5}
         pipeline = StreamCandlePipeline(redis=_mock_redis())
@@ -198,12 +206,14 @@ class TestRestartResume:
         pipeline.configure_history_persistence(factory)
         candles = _series([BASE_START + 300 * index for index in range(12)])
 
-        await pipeline.persist_closed_history(candles)
+        assert pipeline.persist_closed_history(candles) == 12
+        assert await pipeline.flush_history_buffer() == 12
         loaded = await load_history_windows(factory, pipeline.history_lookbacks)
 
         assert [candle.start for candle in loaded[("BTC-USD", "FIVE_MINUTE")]] == [
             BASE_START + 300 * index for index in range(6, 12)
         ]
+        await pipeline.stop_history_flusher()
 
 
 class TestConcurrentPersist:
@@ -214,8 +224,8 @@ class TestConcurrentPersist:
         lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
         candle = _candle(BASE_START)
         await asyncio.gather(
-            persist_closed_candles(factory, [candle], lookbacks),
-            persist_closed_candles(factory, [candle], lookbacks),
+            persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", [candle], 5),
+            persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", [candle], 5),
         )
         loaded = await load_history_windows(factory, lookbacks)
         assert len(loaded[("BTC-USD", "FIVE_MINUTE")]) == 1
