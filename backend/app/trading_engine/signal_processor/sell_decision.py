@@ -17,7 +17,6 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.trading_engine.book_depth_guard import check_sell_slippage
-from app.product_precision import floor_to_precision, get_base_precision
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
@@ -240,52 +239,17 @@ async def _execute_position_close(
 
 
 async def _is_dust_remnant(exchange, product_id: str, position: Position, current_price: float) -> bool:
-    """True when an open long's remainder can never be sold on-exchange.
+    """Auto dust-close is DISABLED — always False (v3.57.22 protective lock).
 
-    Catches the post-partial-TP remnant (Deal #1589): the leftover base either
-    floors to zero at the product precision or its quote notional sits below
-    the exchange minimum. Long spot positions only; a resting limit close may
-    still fill the remainder, so those are left alone. Operates on the
-    already-scoped position — no cross-account queries. Fails closed: any
-    validation error means hold, never dust.
+    v3.57.21 closed five full ~$1 positions at a loss hours after deploy:
+    with ~$1 base orders on a ~$1-minimum exchange, any dip below the
+    minimum looked like "dust". It is not: any amount covered by base or
+    DCA buy orders is a real position, and TP-only configs forbid selling
+    at a loss. The wrongly closed deals were reopened; this stays False
+    until an explicitly approved rule replaces it. Pinned by
+    test_dust_autoclose_locked_off — do not re-enable without one.
     """
-    if getattr(position, "direction", "long") != "long":
-        return False
-    if getattr(position, "product_type", "spot") != "spot":
-        return False
-    if getattr(position, "status", "open") != "open":
-        return False
-    if getattr(position, "closing_via_limit", False):
-        return False
-    try:
-        remaining = float(position.total_base_acquired or 0.0)
-    except (TypeError, ValueError):
-        return False
-    if remaining <= 0:
-        return False
-    if not current_price or current_price <= 0:
-        return False
-    try:
-        precision = get_base_precision(product_id)
-    except Exception:
-        logger.warning("Dust check: no precision for %s, holding position #%s", product_id, position.id)
-        return False
-    if floor_to_precision(remaining, precision) <= 0:
-        return True
-    # local import: breaks cycle with app.services.order_validation — do NOT lift to top-level
-    from app.services.order_validation import validate_order_size
-    try:
-        is_valid, _ = await validate_order_size(
-            exchange, product_id,
-            quote_amount=remaining * current_price,
-            base_amount=remaining,
-        )
-    except Exception:
-        logger.warning(
-            "Dust check: order-size validation failed for %s, holding position #%s", product_id, position.id,
-        )
-        return False
-    return not is_valid
+    return False
 
 
 async def _decide_and_execute_sell(

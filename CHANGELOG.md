@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.57.22] - 2026-10-01
+
+### Fixed
+
+- Automatic dust closing is switched off. It mistook full ~$1
+  deals dipped just under the $1 order minimum for dust and closed
+  them at small losses. Any amount covered by base or DCA buy orders
+  is a real position and is never closed on its own again. The deals
+  it closed wrongly were reopened with their history restored, and
+  the dust note on cards no longer promises an auto-close.
+
 ## [v3.57.21] - 2026-10-01
 
 ### Fixed
