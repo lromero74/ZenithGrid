@@ -84,8 +84,9 @@ def format_sample(health: dict) -> str:
     timestamp = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M")
     capture_pending = e.get("capture_pending", 0)
     pending = e.get("pending", 0)
+    parked = w.get("series_parked_exempt", 0)
     return (
-        f"{timestamp} pct={w['progress_pct']} ready={w['series_ready']}/{w['series_total']} "
+        f"{timestamp} pct={w['progress_pct']} ready={w['series_ready']}/{w['series_total']} parked={parked} "
         f"warming={w['series_warming']} gap={w['series_gap']} "
         f"have={w['candles_have']}/{w['candles_needed']} "
         f"rate={w['rate_candles_per_minute']} eta={w['eta_seconds']} "
@@ -99,9 +100,10 @@ def format_sample(health: dict) -> str:
 def parse_sample(line: str) -> tuple or None:
     """
     Parse a formatted sample line into a tuple of (time, pct, ready, total, gap, 429s,
-    live_gaps, complete_bool, eval_done, capture_pending, pending).
+    live_gaps, complete_bool, eval_done, capture_pending, pending, parked).
 
-    capture_pending and pending may be None if the line is in old format without these fields.
+    capture_pending, pending, and parked may be None if the line is in old
+    format without these fields.
     Returns None if the line doesn't match (e.g., it's a restart marker or failed sample).
     """
     m = re.search(
@@ -122,6 +124,10 @@ def parse_sample(line: str) -> tuple or None:
     p_match = re.search(r"\bpending=(\d+)", line)
     if p_match:
         pending = int(p_match.group(1))
+    parked = None
+    parked_match = re.search(r"\bparked=(\d+)", line)
+    if parked_match:
+        parked = int(parked_match.group(1))
 
     return (
         m[1],
@@ -135,6 +141,7 @@ def parse_sample(line: str) -> tuple or None:
         int(m[9]),
         capture_pending,
         pending,
+        parked,
     )
 
 
@@ -145,7 +152,7 @@ def decide_exit(samples: list) -> int or None:
 
     Args:
         samples: list of parsed sample tuples (time, pct, ready, total, gap, 429s,
-                 live_gaps, complete, eval_done, capture_pending, pending)
+                 live_gaps, complete, eval_done, capture_pending, pending, parked)
                  collected since the last restart.
 
     Returns:

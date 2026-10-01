@@ -10,6 +10,9 @@ from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.gap_repair import RequirementBackfillResult
 from app.market_stream.repair_coordination import (
     LIVE_GAP_STUCK_ATTEMPTS,
+    PARKED_EXEMPT,
+    PARKED_TRANSIENT,
+    fillability_verdict,
     rebalance_rest_budget,
     stuck_live_gaps,
     update_unhealed_live_gaps,
@@ -126,6 +129,24 @@ async def test_repair_loop_backs_off_a_live_gap_repairs_cannot_heal():
 
     assert backfill.backfill_requirements.await_count == LIVE_GAP_STUCK_ATTEMPTS
     assert stuck_live_gaps(supervisor._live_gap_unhealed) == {STUCK}
+
+
+class TestParkedFillabilityVerdict:
+    """A parked series is exempt only when the cached listing has no history
+    behind it (delisted); a listed series keeps bounded repair."""
+
+    LISTING = ("BTC-USD", "ETH-USD")
+
+    def test_delisted_parked_series_is_exempt(self):
+        assert fillability_verdict(("DEAD-USD", "ONE_HOUR"), eligible_products=self.LISTING) == PARKED_EXEMPT
+
+    def test_listed_parked_series_stays_transient(self):
+        assert (
+            fillability_verdict(("BTC-USD", "ONE_HOUR"), eligible_products=self.LISTING) == PARKED_TRANSIENT
+        )
+
+    def test_empty_listing_never_exempts(self):
+        assert fillability_verdict(("DEAD-USD", "ONE_HOUR"), eligible_products=()) == PARKED_TRANSIENT
 
 
 class TestPriorCloseUnfillable:

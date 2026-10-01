@@ -5,7 +5,9 @@ Each health tick the supervisor passes one row per required series:
 (product, timeframe, required lookback, contiguous candles held, health
 state). Progress counts held candles up to each lookback, so extra history
 never inflates it; a series is ready only when healthy (a gap blocks it even
-with full history). The completion estimate extrapolates the least-squares
+with full history). Series the repair verdict marks parked-exempt (delisted,
+no exchange history behind them) are excluded from every count, so they
+cannot block completion; their count is reported separately. The completion estimate extrapolates the least-squares
 fill trend over a recent window: held candles routinely dip while repairs
 replace history, so dips must not reset it. Only a changed requirement set
 (candles needed) restarts the estimate.
@@ -50,13 +52,23 @@ class WarmupProgressTracker:
         self._started_at: datetime | None = None
         self._completed_at: datetime | None = None
 
-    def observe(self, series: Iterable[tuple[str, str, int, int, str]], *, now: datetime) -> dict[str, Any]:
+    def observe(
+        self,
+        series: Iterable[tuple[str, str, int, int, str]],
+        *,
+        now: datetime,
+        parked_exempt: Iterable[tuple[str, str]] = frozenset(),
+    ) -> dict[str, Any]:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("warmup observation time must be timezone-aware")
         if self._started_at is None:
             self._started_at = now
-        total = ready = gap = needed = have = 0
+        exempt = set(parked_exempt or ())
+        total = ready = gap = parked = needed = have = 0
         for _product, _timeframe, required, held, state in series:
+            if (_product, _timeframe) in exempt:
+                parked += 1
+                continue
             total += 1
             needed += required
             have += min(held, required)
@@ -87,6 +99,7 @@ class WarmupProgressTracker:
             "series_ready": ready,
             "series_warming": total - ready - gap,
             "series_gap": gap,
+            "series_parked_exempt": parked,
             "candles_needed": needed,
             "candles_have": have,
             "progress_pct": round(100.0 * have / needed, 1) if needed else 100.0,
