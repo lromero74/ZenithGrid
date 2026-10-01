@@ -2119,6 +2119,7 @@
         "record_disconnected",
         "record_execution",
         "record_execution_failure",
+        "record_history_telemetry",
         "record_message",
         "record_parse_failure",
         "record_raw_message",
@@ -2140,6 +2141,7 @@
       ]
     },
     "functions": [
+      "pipeline_history_telemetry",
       "read_published_stream_health"
     ]
   },
@@ -2315,6 +2317,7 @@
   "backend/app/market_stream/pipeline_history.py": {
     "classes": {
       "StreamHistoryPersistenceMixin": [
+        "_persist_batch_locked",
         "configure_history_persistence",
         "history_lookbacks",
         "persist_closed_history",

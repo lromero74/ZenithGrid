@@ -120,7 +120,9 @@ async def persist_closed_candles(
     async with session_factory() as session:
         async with session.begin():
             dialect_name = session.get_bind().dialect.name
-            for key, series_candles in grouped.items():
+            # Series in sorted key order for the same reason as the
+            # per-candle sort below: every writer locks series identically.
+            for key, series_candles in sorted(grouped.items()):
                 if key not in lookbacks:
                     continue
                 # Deterministic row order: two writers persisting the same

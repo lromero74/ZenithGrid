@@ -2260,7 +2260,7 @@
     },
     {
       "file": "market_stream/pipeline_history.py",
-      "purpose": "StreamHistoryPersistenceMixin wiring the durable candle window into StreamCandlePipeline: configure_history_persistence plus persist_closed_history (called on live publish, repair, and canonical rollups) and restore_history_windows (called first in restore, before checkpoint restore). v3.57.28 serializes persists behind a per-pipeline lock acquired before the session opens (waiting writers hold no connection, so storms cannot exhaust the pool), bounds each write with HISTORY_WRITE_TIMEOUT_SECONDS (30s), and never raises into the close path: failures log and count into history_write_failures and return 0."
+      "purpose": "StreamHistoryPersistenceMixin wiring the durable candle window into StreamCandlePipeline: configure_history_persistence plus persist_closed_history (called on live publish, repair, and canonical rollups) and restore_history_windows (called first in restore, before checkpoint restore). v3.57.28 serializes persists behind a per-pipeline lock acquired before the session opens (waiting writers hold no connection, so storms cannot exhaust the pool), drops immediately when the lock is already held (counted as write_dropped), bounds the whole acquire-and-write with HISTORY_WRITE_TIMEOUT_SECONDS (2s, counted as write_failures on expiry), and never raises into the close path: failures log and return 0. Both counters surface in the stream health document."
     },
     {
       "file": "market_stream/coinbase_protocol.py",
