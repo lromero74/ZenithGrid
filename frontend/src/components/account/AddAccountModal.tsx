@@ -299,6 +299,18 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
                     </div>
                   </div>
 
+                  {/* Trade-only key warning (Coinbase only) */}
+                  {formData.exchange === 'coinbase' && (
+                    <div className="flex items-start gap-2 border border-amber-700/50 rounded-lg p-3 bg-amber-900/10">
+                      <Shield className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                      <p className="text-xs text-amber-300/90">
+                        Generate a trade-only API key in Coinbase (View + Trade permissions, without
+                        Transfer). Keys with withdrawal permission are rejected — withdrawals are
+                        never enabled here, this app only trades.
+                      </p>
+                    </div>
+                  )}
+
                   {/* ByBit testnet toggle */}
                   {formData.exchange === 'bybit' && (
                     <>

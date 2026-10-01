@@ -8,7 +8,7 @@ Includes support for paper trading accounts.
 
 import logging
 import threading
-from typing import Optional
+from typing import Literal, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,44 @@ from app.models import Account
 from app.constants import PROP_DEFAULT_INITIAL_DEPOSIT, PROP_DEFAULT_DAILY_DRAWDOWN_PCT, PROP_DEFAULT_TOTAL_DRAWDOWN_PCT
 
 logger = logging.getLogger(__name__)
+
+# Coinbase Advanced Trade "Get API Key Permissions" endpoint (Data API, view scope).
+# Response shape per docs.cdp.coinbase.com: {can_view, can_trade, can_transfer, ...}
+# where can_transfer covers deposit/withdrawal permission. Read-only GET — the probe
+# never places orders or moves funds.
+COINBASE_KEY_PERMISSIONS_ENDPOINT = "/api/v3/brokerage/key_permissions"
+
+# Key-scope tri-state returned by validate_key_scope().
+KeyScope = Literal["trade_only", "withdraw_capable", "invalid"]
+
+
+async def validate_key_scope(client) -> KeyScope:
+    """Classify a Coinbase API key as trade-only, withdraw-capable, or invalid.
+
+    Calls the key-permissions endpoint over the client's existing authenticated
+    request hook. Fail-closed: auth errors, network/probe failures, and
+    unexpected response shapes all resolve to "invalid" (never "trade_only"),
+    so live-account gates reject keys whose scope cannot be proven safe.
+    Never logs key material.
+    """
+    try:
+        perms = await client._request("GET", COINBASE_KEY_PERMISSIONS_ENDPOINT)
+    except Exception as e:
+        logger.warning(f"Key-scope probe failed: {type(e).__name__}")
+        return "invalid"
+    if not isinstance(perms, dict):
+        logger.warning("Key-scope probe returned non-object payload")
+        return "invalid"
+    can_transfer = perms.get("can_transfer")
+    if can_transfer is True:
+        return "withdraw_capable"
+    # Trade-only means View + Trade without Transfer: a view-only key
+    # (can_trade False) cannot trade, so it must not read as trade-only —
+    # otherwise a friend connects a key that silently fails every order.
+    if can_transfer is False and perms.get("can_trade") is True:
+        return "trade_only"
+    logger.warning("Key-scope probe missing can_transfer/can_trade flags")
+    return "invalid"
 
 # Cache for exchange clients (key: account_id)
 # This avoids recreating clients on every request
