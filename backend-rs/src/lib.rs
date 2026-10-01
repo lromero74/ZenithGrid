@@ -17,6 +17,7 @@ pub mod exchange;
 pub mod friend_limiter;
 pub mod jbody;
 pub mod params;
+pub mod performance;
 pub mod pyfmt;
 pub mod pytime;
 pub mod ratelimit;

@@ -85,6 +85,9 @@ pub fn router() -> Router<AppState> {
             "/api/propguard/{account_id}/history",
             get(get_propguard_history),
         )
+        .route("/api/performance/summary", get(get_performance_summary))
+        .route("/api/performance/capacity", get(get_performance_capacity))
+        .route("/api/performance/client", post(submit_client_performance))
 }
 
 /// GET /api/health, /api/health/version
@@ -1888,4 +1891,126 @@ async fn get_propguard_history(
             "is_killed": s.is_killed,
         })).collect::<Vec<_>>(),
     })))
+}
+
+/// GET /api/performance/summary — port of system_router.get_performance_summary.
+///
+/// Each backend reports its OWN timing rings (this process's middleware and
+/// browser-beacon samples); parity asserts shape/keys, never values.
+async fn get_performance_summary(_user: crate::auth::Superuser) -> Json<Value> {
+    Json(crate::performance::shared().snapshot())
+}
+
+/// GET /api/performance/capacity — port of system_router.get_pool_capacity.
+///
+/// Same document shape as Python; every value is this process's own: the
+/// resource plan is computed from this database's max_connections with the
+/// same formula, the pool snapshot is the single sqlx pool (`read` is None
+/// — Rust runs one pool where Python splits write/read), host counters come
+/// from sysinfo instead of psutil.
+async fn get_performance_capacity(
+    _user: crate::auth::Superuser,
+    State(state): State<AppState>,
+) -> Json<Value> {
+    let size = state.db.size() as i64;
+    let idle = state.db.num_idle() as i64;
+    let checked_out = size.saturating_sub(idle);
+    let capacity = crate::db::DB_POOL_MAX_CONNECTIONS as i64;
+    let utilization_pct = (checked_out as f64 / capacity as f64 * 100.0 * 100.0).round() / 100.0;
+
+    let mut sys = sysinfo::System::new();
+    sys.refresh_cpu_all();
+    sys.refresh_memory();
+    let total_memory = sys.total_memory();
+    let available_memory = sys.available_memory();
+    let load = sysinfo::System::load_average();
+
+    Json(json!({
+        "process_role": state.settings.process_role,
+        "resource_plan": state.resource_plan.as_json(),
+        "host": {
+            "cpu": {
+                "percent": sys.global_cpu_usage() as f64,
+                "count": sys.cpus().len(),
+                "load_avg": [load.one, load.five, load.fifteen],
+            },
+            "memory": {
+                "available_mb": (available_memory / 1024 / 1024) as i64,
+                "percent": if total_memory == 0 { 0.0 } else {
+                    (total_memory - available_memory) as f64 / total_memory as f64 * 100.0
+                },
+            },
+        },
+        "write": {
+            "label": "write",
+            "pool_class": "Pool<Postgres>",
+            "size": size,
+            "checked_in": idle,
+            "checked_out": checked_out,
+            "overflow": 0,
+            "max_overflow": Value::Null,
+            "capacity": capacity,
+            "utilization_pct": utilization_pct,
+        },
+        "read": Value::Null,
+    }))
+}
+
+/// POST /api/performance/client — port of system_router.record_client_performance.
+///
+/// Same contract: pydantic field limits 422 (route ≤ 80 chars, timings ≤ 20
+/// entries, values numeric); out-of-contract metric NAMES/values are
+/// sanitized away by the shared recorder while the call still answers 204.
+async fn submit_client_performance(
+    user: crate::auth::CurrentUser,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let _ = user;
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let Some(ref o) = obj else {
+        return match errors.finish() {
+            Err(e) => Err(e),
+            Ok(()) => Err(ApiError::internal("body error")),
+        };
+    };
+    let route = jbody::req_str_constrained(&mut errors, o, o, "route", None, Some(80), None);
+    let timings: Option<Map<String, Value>> = match o.get("timings") {
+        None => {
+            errors.push(json!({"type": "missing", "loc": ["body", "timings"],
+                "msg": "Field required", "input": o}));
+            None
+        }
+        Some(Value::Object(map)) => {
+            if map.len() > 20 {
+                errors.push(json!({"type": "too_long", "loc": ["body", "timings"],
+                    "msg": "Data should have at most 20 items", "input": map,
+                    "ctx": {"field_type": "Dictionary", "max_length": 20,
+                            "actual_length": map.len()}}));
+            }
+            for (key, value) in map {
+                if jbody::parse_lax_float(value).is_err() {
+                    errors.push(
+                        json!({"type": "float_parsing", "loc": ["body", "timings", key],
+                        "msg": "Input should be a valid number, unable to parse value as a number",
+                        "input": value}),
+                    );
+                }
+            }
+            Some(map.clone())
+        }
+        Some(other) => {
+            errors.push(json!({"type": "dict_type", "loc": ["body", "timings"],
+                "msg": "Input should be a valid dictionary", "input": other}));
+            None
+        }
+    };
+    errors.finish()?;
+    let (route, timings) = (route.expect("validated"), timings.expect("validated"));
+    crate::performance::shared().record_client(&route, &timings);
+    Ok(Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::empty())
+        .expect("204 response"))
 }

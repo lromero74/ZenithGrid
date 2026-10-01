@@ -4,14 +4,11 @@ Status (2026-10-01): subagent draft reviewed; doubt resolutions + rollout
 order below are the orchestrator's recommendations (Claude's C-023 order
 adopted verbatim; SPA-denominator rule specified, implementation deferred
 to the performance-trio branch because it needs a full parity regen).
-Base: `origin/main` @ `234db0fc`. Ledger split verified: 394 routes /
-329 rust / 329 verified; 65 not-yet-ported (61 unpinned + 4 pinned).
-
 Base: `origin/main` @ `234db0fc` (worktree `.claude/worktrees/p1b-burndown`, detached HEAD).
 Ledger: `parity/route_ledger.json` summary = 394 routes / 329 rust / 329 verified;
 recounted from the `routes` array: 394 rows, 329 `rust:true`, **65 not-yet-ported** (61 unpinned + 4 `pinned:true`). Split is accurate on this base.
 Rule context: Phase 0 forbids permanent pins/stubs at 394/394 — the 4 current pins are staged-rollout pins (bucket iii), each with a removal plan below.
-Method: imported the worktree app (`backend/app/main.py`) with `backend/.venv`, mapped 64/65 keys to endpoints
+Method: imported the worktree app (`backend/app/main.py`) with the backend venv, mapped 64/65 keys to endpoints
 (SPA catch-all is registered conditionally in `main.py:837-853` only when `frontend/dist` exists, so it has no endpoint row),
 then grepped each handler + one callee level for live-client markers (`get_exchange_client_for_account`, `get_coinbase_for_account`,
 `CoinbaseClient`, `httpx`/`requests`/`urllib`, `ws_manager`, singletons, `trafilatura`/`edge-tts`/AI providers, Valkey/redis) — never guessed from the path name.
@@ -148,12 +145,9 @@ Unpin plan:
 2. Recorded-response unit tests both sides; parity scenarios for validation/auth/DB-observable paths.
 3. LIVE-MUTATING: verify bracket replace on a paper perps position (confirm resting orders actually move), then remove key from PYTHON_ROUTED + nginx pin.
 
-## Open doubts (for the orchestrator)
+## Open doubts — resolved (see Doubt resolutions above)
 
-- `GET/POST /api/settings` as (ii-d): GET alone reads a process-global singleton and could look portable, but POST writes `.env` + mutates live client creds in-process — kept as a pair in (ii-d). If the orchestrator wants GET split out to (i), say so.
-- `POST /api/reports/preview` as (ii-d): body is DB + local PDF (portable) but the default path (`generate_ai_summary is not False`) calls a live AI provider — kept in (ii-d); an AI-off variant could move to (i).
-- `GET /api/performance/*` + `POST /api/performance/client` as (i): pure in-process compute, but server-timing aggregates are wall-clock — parity scenarios must assert shape/keys, not values, and ledger.py currently keeps them PYTHON_ONLY ('no Rust counterpart parity could prove'). Moving them needs that stance revisited.
-- `GET /{full_path:path}` (SPA catch-all) sits in (ii-d) as by-design python-side (Rust is API-only); it is in neither PYTHON_ONLY (deliberately, per ledger comment) nor PYTHON_ROUTED. Confirm it stays out of the burn-down denominator or gets an explicit design pin.
+The four doubts raised here (settings pair, reports/preview, performance trio stance, SPA denominator) are answered under Doubt resolutions; this section is kept as the original record.
 
 ## Recommended rollout order (dependencies first)
 

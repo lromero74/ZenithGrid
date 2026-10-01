@@ -6,6 +6,7 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use zenith::config::Settings;
+use zenith::performance::ResourcePlan;
 use zenith::version::GitVersion;
 use zenith::{AppState, app, pytime};
 
@@ -20,6 +21,7 @@ fn state() -> AppState {
         brand: Arc::new(serde_json::json!({})),
         version: Arc::new(GitVersion::new(PathBuf::from("."))),
         started_at: pytime::utcnow(),
+        resource_plan: Arc::new(ResourcePlan::compute(25, "web")),
     }
 }
 
