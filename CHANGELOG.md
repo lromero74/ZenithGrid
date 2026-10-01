@@ -1,5 +1,23 @@
 # Changelog
 
+## [v3.57.21] - 2026-10-01
+
+### Fixed
+
+- A deal left with a crumb too small to sell (like the 0.1 SXT stub
+  from two partial take-profits) no longer sits in Positions forever.
+  It is closed automatically, and its history now shows the leftover
+  as a "Dust Close" line so bought, sold, and dust add up.
+- A deal closed in several steps now books the profit from every
+  step, not just the last one. Partial take-profit gains used to
+  vanish when the final crumb closed, leaving histories showing
+  pennies on dollars of real gains.
+- A deal with its closing sell already sent now shows a pulsing
+  "Closing" strip instead of the normal price bar, and its
+  Cancel/Close buttons are switched off until the close finishes.
+  Tiny leftover values show the real amount (for example $0.0012)
+  with a dust note instead of a confusing 0.00.
+
 ## [v3.57.20] - 2026-10-01
 
 ### Fixed
