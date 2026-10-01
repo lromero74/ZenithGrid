@@ -748,20 +748,47 @@ def test_health_exposes_history_write_counters():
     tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
     assert tracker.snapshot(now=BASE_TIME)["history"] is None
 
-    tracker.record_history_telemetry({"write_failures": 3, "write_dropped": 12})
+    tracker.record_history_telemetry({
+        "write_failures": 3,
+        "write_dropped": 12,
+        "chunks_written": 1200,
+        "last_chunk_seconds": 0.042,
+        "max_chunk_seconds": 1.31,
+        "last_call_seconds": 6.02,
+    })
 
     assert tracker.snapshot(now=BASE_TIME)["history"] == {
         "write_failures": 3,
         "write_dropped": 12,
+        "chunks_written": 1200,
+        "last_chunk_seconds": 0.042,
+        "max_chunk_seconds": 1.31,
+        "last_call_seconds": 6.02,
     }
 
 
+def _valid_history_telemetry(**overrides):
+    telemetry = {
+        "write_failures": 0,
+        "write_dropped": 0,
+        "chunks_written": 0,
+        "last_chunk_seconds": 0.0,
+        "max_chunk_seconds": 0.0,
+        "last_call_seconds": 0.0,
+    }
+    telemetry.update(overrides)
+    return telemetry
+
+
 @pytest.mark.parametrize("telemetry", (
+    _valid_history_telemetry(extra=1),
+    _valid_history_telemetry(write_failures=-1),
+    _valid_history_telemetry(write_failures=True),
+    _valid_history_telemetry(write_failures=1.5),
+    _valid_history_telemetry(last_chunk_seconds=-0.1),
+    _valid_history_telemetry(max_chunk_seconds=True),
+    _valid_history_telemetry(last_call_seconds=float("inf")),
     {"write_failures": 0},
-    {"write_failures": 0, "write_dropped": 0, "extra": 1},
-    {"write_failures": -1, "write_dropped": 0},
-    {"write_failures": True, "write_dropped": 0},
-    {"write_failures": 1.5, "write_dropped": 0},
 ))
 def test_health_rejects_malformed_history_telemetry(telemetry):
     from app.market_stream.health import StreamHealthTracker
@@ -781,10 +808,18 @@ def test_pipeline_history_telemetry_extracts_counters_or_none():
     pipeline = StreamCandlePipeline(redis=MagicMock())
     pipeline.history_write_failures = 2
     pipeline.history_write_dropped = 5
+    pipeline.history_chunks_written = 7
+    pipeline.history_last_chunk_seconds = 0.042
+    pipeline.history_max_chunk_seconds = 1.31
+    pipeline.history_last_call_seconds = 0.09
 
     assert pipeline_history_telemetry(pipeline) == {
         "write_failures": 2,
         "write_dropped": 5,
+        "chunks_written": 7,
+        "last_chunk_seconds": 0.042,
+        "max_chunk_seconds": 1.31,
+        "last_call_seconds": 0.09,
     }
     assert pipeline_history_telemetry(MagicMock()) is None
     assert pipeline_history_telemetry(None) is None

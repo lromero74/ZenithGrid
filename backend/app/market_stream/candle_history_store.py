@@ -70,7 +70,10 @@ def _to_candle(row: StreamCandleHistory) -> ClosedCandle:
     )
 
 
-def _series_of(candles: Iterable[ClosedCandle]) -> dict[tuple[str, str], list[ClosedCandle]]:
+def group_closed_candles(
+    candles: Iterable[ClosedCandle],
+) -> dict[tuple[str, str], list[ClosedCandle]]:
+    """Group closes by (product_id, timeframe) series for per-chunk writes."""
     grouped: dict[tuple[str, str], list[ClosedCandle]] = {}
     for candle in candles:
         grouped.setdefault((candle.product_id, candle.timeframe), []).append(candle)
@@ -112,26 +115,50 @@ async def persist_closed_candles(
     """Upsert closed candles, then trim every touched series to its window.
 
     Series without a lookback entry are skipped; returns the rows written.
+    Commits per series (one transaction each): a failure raises after the
+    earlier series stay committed.
     """
-    grouped = _series_of(candles)
+    grouped = group_closed_candles(candles)
     if not grouped:
         return 0
+    written = 0
+    # Series in sorted key order for the same lock-ordering reason as the
+    # per-candle sort: every writer touches series identically.
+    for (product_id, timeframe), series_candles in sorted(grouped.items()):
+        if (product_id, timeframe) not in lookbacks:
+            continue
+        written += await persist_one_series(
+            session_factory, product_id, timeframe, series_candles,
+            lookbacks[(product_id, timeframe)],
+        )
+    return written
+
+
+async def persist_one_series(
+    session_factory: Callable[[], Any],
+    product_id: str,
+    timeframe: str,
+    candles: Iterable[ClosedCandle],
+    lookback: int,
+) -> int:
+    """Upsert one series' closes plus its trim in a single transaction.
+
+    One transaction per chunk (v3.57.29): a big-batch timeout loses the
+    in-flight chunk, not the batch — earlier chunks stay committed and the
+    repair path re-fills the rest. Strict: failures raise (the caller
+    decides whether to swallow or abort).
+    """
     written = 0
     async with session_factory() as session:
         async with session.begin():
             dialect_name = session.get_bind().dialect.name
-            # Series in sorted key order for the same reason as the
-            # per-candle sort below: every writer locks series identically.
-            for key, series_candles in sorted(grouped.items()):
-                if key not in lookbacks:
-                    continue
-                # Deterministic row order: two writers persisting the same
-                # series must acquire row locks in the same order, or their
-                # upserts can deadlock (2026-10-01 incident).
-                for candle in sorted(series_candles, key=lambda c: c.start):
-                    await session.execute(_upsert_statement(dialect_name, _to_record(candle)))
-                    written += 1
-                await _trim_series(session, *key, lookbacks[key])
+            # Deterministic row order: two writers persisting the same
+            # series must acquire row locks in the same order, or their
+            # upserts can deadlock (2026-10-01 incident).
+            for candle in sorted(candles, key=lambda c: c.start):
+                await session.execute(_upsert_statement(dialect_name, _to_record(candle)))
+                written += 1
+            await _trim_series(session, product_id, timeframe, lookback)
     return written
 
 
