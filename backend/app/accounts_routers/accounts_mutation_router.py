@@ -19,7 +19,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions import AppError
 from app.database import get_db
-from app.encryption import encrypt_value, mask_api_key
+from app.encryption import decrypt_value, encrypt_value, is_encrypted, mask_api_key
+from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.models import Account, Bot, User
 from app.auth.dependencies import require_permission, Perm
 from app.services.account.account_access import manager_account_ids
@@ -32,6 +33,7 @@ from app.services.exchange_service import (
     clear_exchange_client_cache,
     get_coinbase_for_account,
     get_exchange_client_for_account,
+    validate_key_scope,
 )
 from app.auth.mfa_verification import verify_mfa
 
@@ -52,6 +54,43 @@ from app.services.rebalance import rebalancer_gates
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
+
+# Live-account key-scope gate: friends trading live must connect trade-only keys.
+# The scope probe is Coinbase CDP-specific (key-permissions endpoint), so only
+# coinbase CEX accounts are gated; other exchanges keep current behavior.
+WITHDRAW_SCOPE_ERROR = (
+    "This API key has withdrawal permission. For your safety, please generate a trade-only "
+    "API key in Coinbase (View + Trade permissions, without Transfer) and connect that instead. "
+    "Withdrawals are never enabled here — this app only trades."
+)
+UNVERIFIED_SCOPE_ERROR = (
+    "Could not verify this API key's permissions. Please check the key and try again."
+)
+
+
+def _decrypted(value: Optional[str]) -> Optional[str]:
+    """Return stored credential plaintext (decrypting Fernet tokens); None stays None."""
+    if not value:
+        return None
+    return decrypt_value(value) if is_encrypted(value) else value
+
+
+async def _reject_unless_trade_only(key_name: Optional[str], private_key: Optional[str]) -> None:
+    """Reject live coinbase credentials unless the key proves trade-only.
+
+    Builds a transient (uncached) client from the supplied plaintext credentials —
+    nothing is persisted before the gate passes. Raises HTTPException 400 for
+    withdraw-capable keys and for keys whose scope cannot be verified (fail-closed).
+    Never logs key material.
+    """
+    if not key_name or not private_key:
+        raise HTTPException(status_code=400, detail=UNVERIFIED_SCOPE_ERROR)
+    probe = CoinbaseClient(key_name=key_name, private_key=private_key)
+    scope = await validate_key_scope(probe)
+    if scope == "withdraw_capable":
+        raise HTTPException(status_code=400, detail=WITHDRAW_SCOPE_ERROR)
+    if scope != "trade_only":
+        raise HTTPException(status_code=400, detail=UNVERIFIED_SCOPE_ERROR)
 
 
 # =============================================================================
@@ -80,6 +119,17 @@ async def create_account(
                 status_code=403,
                 detail="live_accounts_restricted",
             )
+
+    # Key-scope gate: accounts created here are live (paper accounts are created
+    # via the signup flow, not this endpoint). Coinbase CEX keys must prove
+    # trade-only before anything is persisted.
+    if (
+        account_data.type == "cex"
+        and (account_data.exchange or "coinbase") == "coinbase"
+        and account_data.api_key_name
+        and account_data.api_private_key
+    ):
+        await _reject_unless_trade_only(account_data.api_key_name, account_data.api_private_key)
 
     try:
         account = await create_exchange_account(db, current_user, account_data)
@@ -153,6 +203,22 @@ async def update_account(
                 update_data['prop_firm_config'],
                 update_data.get('exchange') or account.exchange or "",
             )
+
+        # Key-scope gate on key rotation: live coinbase CEX accounts must prove
+        # trade-only with the merged (incoming-overrides-stored) credentials
+        # before anything is written.
+        # Paper accounts are skipped: paper keys are low-stakes and often
+        # restricted test keys that fail scope probes, so gating them would
+        # break paper trading without any safety benefit.
+        if (
+            not account.is_paper_trading
+            and account.type == "cex"
+            and (update_data.get('exchange') or account.exchange or "coinbase") == "coinbase"
+            and ('api_key_name' in update_data or 'api_private_key' in update_data)
+        ):
+            merged_key_name = update_data.get('api_key_name') or _decrypted(account.api_key_name)
+            merged_private_key = update_data.get('api_private_key') or _decrypted(account.api_private_key)
+            await _reject_unless_trade_only(merged_key_name, merged_private_key)
 
         # Encrypt sensitive fields before storing
         sensitive_fields = {'api_private_key', 'wallet_private_key'}
