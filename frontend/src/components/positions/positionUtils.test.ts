@@ -713,7 +713,11 @@ describe('dust remainder', () => {
   })
 
   test('dust chip shows the real sub-cent value', () => {
-    expect(formatDustLabel(0.0012, 'ETH-USDC')).toBe('Dust • $0.0012 — auto-closing')
+    expect(formatDustLabel(0.0012, 'ETH-USDC')).toBe('Dust • $0.0012 — below minimum')
+  })
+
+  test('dust chip never promises an auto-close', () => {
+    expect(formatDustLabel(0.0012, 'ETH-USDC')).not.toMatch(/auto-clos/i)
   })
 
   test('remaining base prefers the unfilled exit amount', () => {
