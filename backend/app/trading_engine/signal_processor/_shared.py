@@ -472,6 +472,21 @@ async def calculate_soft_ceiling(
     user_max = get_configured_max_concurrent_deals(strategy.config)
     effective_max = soft_ceiling_max(total_budget, required_per_deal, user_max)
 
+    # 7. Dynamic decay (single choke point): min() the trailing-peak cap when
+    # the per-bot dynamic_soft_ceiling toggle is on (default off; grid skips).
+    try:
+        from app.trading_engine.dynamic_ceiling import (
+            DYNAMIC_GRID_SKIP_STRATEGY,
+            is_dynamic_ceiling_enabled,
+            maybe_recompute_dynamic_cap,
+        )
+        if is_dynamic_ceiling_enabled(bot) and getattr(bot, "strategy_type", None) != DYNAMIC_GRID_SKIP_STRATEGY:
+            dynamic_cap = await maybe_recompute_dynamic_cap(ctx.db, bot, user_max)
+            if dynamic_cap is not None:
+                effective_max = min(effective_max, max(1, int(dynamic_cap)))
+    except Exception as exc:
+        logger.warning("Dynamic ceiling decay skipped for bot %s: %s", getattr(bot, "id", None), exc)
+
     logger.info(
         f"  🏠 Soft Ceiling: budget={total_budget:.2f}, "
         f"min_req={max_min_quote:.2f}, mult={multiplier:.1f}, "
