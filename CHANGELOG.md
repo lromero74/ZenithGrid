@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.30] - 2026-10-01
+
+### Fixed
+
+- Candle-history saving no longer runs inside trade finalization: closing prices are queued in memory (newest update wins per candle, 20,000 cap with oldest-first overflow counting) and a single background task saves them about every 30 seconds, so a slow database can't stall finalizing trades or warming-up price feeds anymore — that stall is what had frozen trading. If saving falls behind you'll see queue depth, overflow count, and time-since-last-save in stream health; failed batches stay queued for the next round instead of being lost. New safety switch: setting CANDLE_HISTORY_WRITES=OFF in .env (plus a restart) turns the writer off entirely while already-saved history stays readable.
+
 ## [v3.57.29] - 2026-10-01
 
 ### Fixed

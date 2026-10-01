@@ -70,16 +70,6 @@ def _to_candle(row: StreamCandleHistory) -> ClosedCandle:
     )
 
 
-def group_closed_candles(
-    candles: Iterable[ClosedCandle],
-) -> dict[tuple[str, str], list[ClosedCandle]]:
-    """Group closes by (product_id, timeframe) series for per-chunk writes."""
-    grouped: dict[tuple[str, str], list[ClosedCandle]] = {}
-    for candle in candles:
-        grouped.setdefault((candle.product_id, candle.timeframe), []).append(candle)
-    return grouped
-
-
 def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
     """Single-statement upsert for one candle row.
 
@@ -105,33 +95,6 @@ def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
         .values(**values)
         .on_conflict_do_update(index_elements=list(_PK_COLUMNS), set_=update)
     )
-
-
-async def persist_closed_candles(
-    session_factory: Callable[[], Any],
-    candles: Iterable[ClosedCandle],
-    lookbacks: Mapping[tuple[str, str], int],
-) -> int:
-    """Upsert closed candles, then trim every touched series to its window.
-
-    Series without a lookback entry are skipped; returns the rows written.
-    Commits per series (one transaction each): a failure raises after the
-    earlier series stay committed.
-    """
-    grouped = group_closed_candles(candles)
-    if not grouped:
-        return 0
-    written = 0
-    # Series in sorted key order for the same lock-ordering reason as the
-    # per-candle sort: every writer touches series identically.
-    for (product_id, timeframe), series_candles in sorted(grouped.items()):
-        if (product_id, timeframe) not in lookbacks:
-            continue
-        written += await persist_one_series(
-            session_factory, product_id, timeframe, series_candles,
-            lookbacks[(product_id, timeframe)],
-        )
-    return written
 
 
 async def persist_one_series(

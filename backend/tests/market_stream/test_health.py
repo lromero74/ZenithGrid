@@ -755,6 +755,11 @@ def test_health_exposes_history_write_counters():
         "last_chunk_seconds": 0.042,
         "max_chunk_seconds": 1.31,
         "last_call_seconds": 6.02,
+        "buffer_depth": 17,
+        "buffer_evicted": 2,
+        "flush_cycles": 44,
+        "last_flush_rows": 120,
+        "last_flush_age_seconds": 3.5,
     })
 
     assert tracker.snapshot(now=BASE_TIME)["history"] == {
@@ -764,6 +769,11 @@ def test_health_exposes_history_write_counters():
         "last_chunk_seconds": 0.042,
         "max_chunk_seconds": 1.31,
         "last_call_seconds": 6.02,
+        "buffer_depth": 17,
+        "buffer_evicted": 2,
+        "flush_cycles": 44,
+        "last_flush_rows": 120,
+        "last_flush_age_seconds": 3.5,
     }
 
 
@@ -775,6 +785,11 @@ def _valid_history_telemetry(**overrides):
         "last_chunk_seconds": 0.0,
         "max_chunk_seconds": 0.0,
         "last_call_seconds": 0.0,
+        "buffer_depth": 0,
+        "buffer_evicted": 0,
+        "flush_cycles": 0,
+        "last_flush_rows": 0,
+        "last_flush_age_seconds": 0.0,
     }
     telemetry.update(overrides)
     return telemetry
@@ -788,6 +803,11 @@ def _valid_history_telemetry(**overrides):
     _valid_history_telemetry(last_chunk_seconds=-0.1),
     _valid_history_telemetry(max_chunk_seconds=True),
     _valid_history_telemetry(last_call_seconds=float("inf")),
+    _valid_history_telemetry(buffer_depth=-1),
+    _valid_history_telemetry(buffer_evicted=1.5),
+    _valid_history_telemetry(flush_cycles=True),
+    _valid_history_telemetry(last_flush_rows=-2),
+    _valid_history_telemetry(last_flush_age_seconds=float("inf")),
     {"write_failures": 0},
 ))
 def test_health_rejects_malformed_history_telemetry(telemetry):
@@ -812,14 +832,23 @@ def test_pipeline_history_telemetry_extracts_counters_or_none():
     pipeline.history_last_chunk_seconds = 0.042
     pipeline.history_max_chunk_seconds = 1.31
     pipeline.history_last_call_seconds = 0.09
+    pipeline.history_buffer_evicted = 1
+    pipeline.history_flush_cycles = 9
+    pipeline.history_last_flush_rows = 21
 
-    assert pipeline_history_telemetry(pipeline) == {
-        "write_failures": 2,
-        "write_dropped": 5,
-        "chunks_written": 7,
-        "last_chunk_seconds": 0.042,
-        "max_chunk_seconds": 1.31,
-        "last_call_seconds": 0.09,
-    }
+    extracted = pipeline_history_telemetry(pipeline)
+    assert extracted is not None
+    assert extracted["write_failures"] == 2
+    assert extracted["write_dropped"] == 5
+    assert extracted["chunks_written"] == 7
+    assert extracted["last_chunk_seconds"] == 0.042
+    assert extracted["max_chunk_seconds"] == 1.31
+    assert extracted["last_call_seconds"] == 0.09
+    assert extracted["buffer_depth"] == 0
+    assert extracted["buffer_evicted"] == 1
+    assert extracted["flush_cycles"] == 9
+    assert extracted["last_flush_rows"] == 21
+    assert extracted["last_flush_age_seconds"] == 0.0
     assert pipeline_history_telemetry(MagicMock()) is None
     assert pipeline_history_telemetry(None) is None
+

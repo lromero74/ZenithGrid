@@ -1739,10 +1739,8 @@
       "_trim_series",
       "_trim_statement",
       "_upsert_statement",
-      "group_closed_candles",
       "history_window_limit",
       "load_history_windows",
-      "persist_closed_candles",
       "persist_one_series"
     ]
   },
@@ -2320,14 +2318,24 @@
   "backend/app/market_stream/pipeline_history.py": {
     "classes": {
       "StreamHistoryPersistenceMixin": [
+        "_ensure_history_flusher",
+        "_history_flush_loop",
+        "_init_history_state",
         "_persist_one_chunk",
         "configure_history_persistence",
+        "flush_history_buffer",
+        "history_buffer_depth",
+        "history_last_flush_age_seconds",
         "history_lookbacks",
         "persist_closed_history",
-        "restore_history_windows"
+        "restore_history_windows",
+        "start_history_flusher",
+        "stop_history_flusher"
       ]
     },
-    "functions": []
+    "functions": [
+      "history_writes_enabled"
+    ]
   },
   "backend/app/market_stream/pipeline_narrowing.py": {
     "classes": {
