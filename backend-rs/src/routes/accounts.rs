@@ -3746,7 +3746,8 @@ async fn reset_trade_history(
     sqlx::query(
         "UPDATE trading.bots SET reserved_btc_balance = 0.0, reserved_usd_balance = 0.0, \
          reserved_usd_for_longs = 0.0, reserved_btc_for_shorts = 0.0, \
-         soft_ceiling_effective_max = NULL, is_active = false, total_running_seconds = 0.0, \
+         soft_ceiling_effective_max = NULL, soft_ceiling_dynamic_max = NULL, \
+         dynamic_ceiling_recomputed_at = NULL, is_active = false, total_running_seconds = 0.0, \
          last_signal_check = NULL, last_ai_check = NULL, last_started_at = NULL, \
          updated_at = (now() AT TIME ZONE 'utc') WHERE account_id = $1",
     )

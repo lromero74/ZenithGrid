@@ -97,6 +97,8 @@ async def purge_account_history(
         "reserved_usd_for_longs": 0.0,
         "reserved_btc_for_shorts": 0.0,
         "soft_ceiling_effective_max": None,
+        "soft_ceiling_dynamic_max": None,
+        "dynamic_ceiling_recomputed_at": None,
     }
     if reset_bot_runtime:
         bot_values.update({

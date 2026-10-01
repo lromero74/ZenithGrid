@@ -200,6 +200,12 @@ class Bot(Base):
     # Soft Ceiling — last computed effective max deals (written by signal_processor on each cycle)
     soft_ceiling_effective_max = Column(Integer, nullable=True)
 
+    # Dynamic soft ceiling — UNCLAMPED trailing-peak value for display decay
+    # (NULL = disabled or not yet computed; clamp to 1..user_max applies at read).
+    soft_ceiling_dynamic_max = Column(Integer, nullable=True)
+    # Last time the dynamic cap was recomputed (24h downward cooldown, restart-proof).
+    dynamic_ceiling_recomputed_at = Column(DateTime, nullable=True)
+
     # Bidirectional DCA Grid Bot - Budget Reservations
     # These track RESERVED amounts for bidirectional bots (even with 0 open positions)
     # DCA bots wait for signals, so capital must be reserved upfront
