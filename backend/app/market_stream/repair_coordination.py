@@ -263,6 +263,25 @@ def rebalance_rest_budget(
         rest_budget.set_owner_limits(repair=0, canonical=available - parity, parity=parity, replay=replay)
 
 
+# Fillability verdicts for parked series, from local data only (repair
+# history plus the cached product listing — never a new network call). A
+# parked series whose product is missing from the cached exchange listing
+# is delisted (or never had exchange history), so repair can never fill
+# it: parked-exempt. A still-listed series may heal on its own: transient,
+# keep bounded repair. An unknown or empty listing never exempts — without
+# a listing there is no evidence of delisting, so repair continues.
+PARKED_EXEMPT = "exempt"
+PARKED_TRANSIENT = "transient"
+
+
+def fillability_verdict(key: tuple[str, str], *, eligible_products: Any) -> str:
+    """Classify one parked series from the cached product listing only."""
+    listed = set(eligible_products or ())
+    if listed and key[0] not in listed:
+        return PARKED_EXEMPT
+    return PARKED_TRANSIENT
+
+
 def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:
     """Series whose backfill failed only because the requested window starts
     before any stored candle and no prior close exists (young coins with no
