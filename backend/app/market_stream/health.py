@@ -26,6 +26,24 @@ async def read_published_stream_health(redis: Any) -> dict[str, Any] | None:
     return decoded
 
 
+def pipeline_history_telemetry(pipeline: Any) -> dict[str, int] | None:
+    """Extract durable-window write counters from a candle pipeline, if present.
+
+    Returns None for anything without integer counters (test doubles,
+    partially constructed pipelines): the caller simply leaves the health
+    section empty that cycle. No type checks against doubles live here — a
+    MagicMock's attributes are not ints, so they are naturally excluded.
+    """
+    failures = getattr(pipeline, "history_write_failures", None)
+    dropped = getattr(pipeline, "history_write_dropped", None)
+    if (
+        isinstance(failures, int) and not isinstance(failures, bool) and failures >= 0
+        and isinstance(dropped, int) and not isinstance(dropped, bool) and dropped >= 0
+    ):
+        return {"write_failures": failures, "write_dropped": dropped}
+    return None
+
+
 class StreamHealthTracker:
     def __init__(
         self,
@@ -66,6 +84,7 @@ class StreamHealthTracker:
         }
         self._rest_budget: dict[str, Any] | None = None
         self._canonical_finalizer: dict[str, int] | None = None
+        self._history: dict[str, int] | None = None
         self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
         self._warmup: dict[str, Any] | None = None
@@ -155,6 +174,17 @@ class StreamHealthTracker:
         ):
             raise ValueError("canonical finalizer telemetry is invalid")
         self._canonical_finalizer = dict(telemetry)
+
+    def record_history_telemetry(self, telemetry: dict[str, int]) -> None:
+        """Record durable-candle-window write outcomes for stream health."""
+        if (
+            not isinstance(telemetry, dict)
+            or set(telemetry) != {"write_failures", "write_dropped"}
+            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
+                   for value in telemetry.values())
+        ):
+            raise ValueError("history telemetry is invalid")
+        self._history = dict(telemetry)
 
     def record_trade_replay(self, telemetry: dict[str, int]) -> None:
         """Record bounded Exchange trade-replay outcomes for operational acceptance."""
@@ -668,6 +698,7 @@ class StreamHealthTracker:
             "canonical_finalizer": (
                 dict(self._canonical_finalizer) if self._canonical_finalizer is not None else None
             ),
+            "history": dict(self._history) if self._history is not None else None,
             "repair": dict(self._repair) if self._repair is not None else None,
             "trade_replay": dict(self._trade_replay),
             "warmup": dict(self._warmup) if self._warmup is not None else None,

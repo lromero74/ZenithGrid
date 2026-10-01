@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Fixed the streaming candle-history writer deadlocking the database: two writers trimming the same series could lock rows in opposite order (~80 deadlocks in 12 hours, stalling finalization and repair). Trims are now a single oldest-first range delete, writes run one at a time in start order, and a stuck database slows the close path instead of failing it.
+- Fixed the streaming candle-history writer deadlocking the database: two writers trimming the same series could lock rows in opposite order (~80 deadlocks in 12 hours, stalling finalization and repair). Trims are now a single oldest-first range delete, writes run one at a time in start order, and the close path stays bounded: if the database stalls, one write waits at most ~2 seconds while the rest skip immediately (counted in stream health), and gaps refill from repair. A dead database is logged, never fatal.
 
 ## [v3.57.27] - 2026-10-01
 
