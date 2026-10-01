@@ -206,6 +206,7 @@ struct BotRow {
     reserved_usd_for_longs: Option<f64>,
     reserved_btc_for_shorts: Option<f64>,
     soft_ceiling_effective_max: Option<i32>,
+    soft_ceiling_dynamic_max: Option<i32>,
     webhook_token: Option<String>,
     total_running_seconds: Option<f64>,
     last_started_at: Option<NaiveDateTime>,
@@ -216,7 +217,7 @@ const BOT_COLUMNS: &str = "id, user_id, name, description, account_id, exchange_
      split_budget_across_pairs, is_active, check_interval_seconds, reserved_btc_balance, \
      reserved_usd_balance, budget_percentage, created_at, updated_at, last_signal_check, \
      bot_rebalancer_enabled, bot_rebalancer_target_pct, reserved_usd_for_longs, \
-     reserved_btc_for_shorts, soft_ceiling_effective_max, webhook_token, \
+     reserved_btc_for_shorts, soft_ceiling_effective_max, soft_ceiling_dynamic_max, webhook_token, \
      total_running_seconds, last_started_at";
 
 /// Integer ids bind to int4 columns: out-of-range values make asyncpg raise,
@@ -453,6 +454,7 @@ fn bot_response(
         "bot_rebalancer_target_pct": reb_target,
         "rebalancer_bot_overweight": false,
         "soft_ceiling_effective_max": row.soft_ceiling_effective_max,
+        "soft_ceiling_dynamic_max": row.soft_ceiling_dynamic_max,
         "webhook_token": if reveal_secret { row.webhook_token.clone().map(Value::String).unwrap_or(Value::Null) } else { Value::Null },
         "webhook_configured": configured,
         "check_interval_seconds": row.check_interval_seconds,
