@@ -546,8 +546,8 @@ export default function Positions() {
                   {sortBy === 'invested' && <span>{sortOrder === 'asc' ? '↑' : '↓'}</span>}
                   {sortBy !== 'invested' && <span className="opacity-30">↕</span>}
                 </div>
-                <div className="col-span-1 flex items-center gap-1 text-slate-500">
-                  <span>Safety Orders</span>
+                <div className="col-span-1 flex items-center gap-1 text-slate-500 min-w-0">
+                  <span className="truncate" title="Safety Orders">Safety Orders</span>
                 </div>
                 <div
                   className="col-span-1 flex items-center gap-1 cursor-pointer hover:text-slate-300"
