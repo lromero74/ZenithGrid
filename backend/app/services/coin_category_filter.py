@@ -1,6 +1,5 @@
 """Authoritative per-user coin-category filtering for trading pairs."""
 
-import inspect
 import logging
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -40,16 +39,7 @@ async def get_account_exchange(db: AsyncSession, account_id: Optional[int]) -> s
         from app.models import Account
 
         result = await db.execute(select(Account.exchange).where(Account.id == account_id))
-        scalars = result.scalars()
-        if inspect.isawaitable(scalars):
-            # Test doubles (AsyncMock sessions) hand back coroutines for the
-            # result chain — await them so no coroutine is left unawaited to
-            # trip -W error in an unrelated test at GC time. Real sessions
-            # return sync objects here, so this is a no-op in production.
-            scalars = await scalars
-        name = scalars.first()
-        if inspect.isawaitable(name):
-            name = await name
+        name = result.scalars().first()
         exchange = str(name).strip().lower() if name else "coinbase"
         if not exchange:
             exchange = "coinbase"

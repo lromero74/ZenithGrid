@@ -475,6 +475,10 @@ async def _submit_buy_market_order(
         # the signal stops retrying every cycle — even with a stale catalog.
         error_text = exchange_error_text(e)
         if is_limit_only_rejection(e):
+            # Deliberate: the venue lookup runs on a session that just saw a
+            # failed submit. If the session is unusable it falls back to the
+            # coinbase venue (the only fully-wired one) — a park under the
+            # wrong venue key only delays backoff, never blocks trading.
             park_pair(
                 product_id,
                 f"limit-only rejection: {error_text[:200]}",
