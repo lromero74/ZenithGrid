@@ -97,6 +97,13 @@ PYTHON_ONLY = {
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    # POST /api/webhooks/tradingview is live-mutating: it feeds the alert
+    # through process_signal(), which can place real orders. That needs a
+    # live signed exchange client plus in-process engine/evaluation state,
+    # and its token-in-body auth + in-process rate limiter have no Rust
+    # counterpart. The sandbox has no network so a green run can never
+    # prove paper-safe + signed-client scoping — when in doubt pin.
+    "POST /api/webhooks/tradingview",
     "GET /api/news/article-content",
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
@@ -153,6 +160,25 @@ PYTHON_ONLY = {
     # mutated at runtime by ensure_product_precision(); a Rust copy goes stale
     # after every update (same reason GET/POST /api/settings stay here).
     "GET /api/product-precision/{product_id}",
+    # System batch (2026-10-01): remainder that stays python-side.
+    # POST /api/automation/rules/{rule_id}/test evaluates the rule against a
+    # live signed exchange client (get_exchange_client_for_account) and may
+    # execute its trade action — load-bearing, sandbox cannot prove it.
+    "POST /api/automation/rules/{rule_id}/test",
+    # POST /api/blacklist/ai-review runs the weekly coin review through a
+    # live AI provider (Anthropic/OpenAI); sandbox has no network and Rust
+    # has no AI client (same class as the news scrape/tts pins above).
+    "POST /api/blacklist/ai-review",
+    # WS /ws terminates in the in-process websocket manager (presence,
+    # game-room state, live push); backend-rs has no WebSocket counterpart
+    # (rust_serves() always reports False for WS).
+    "WS /ws",
+    # NOTE: GET /{full_path:path} (SPA catch-all) also stays python-side by
+    # design — it serves the frontend/dist bundle with safe-path resolution
+    # and Rust is API-only — but it is NOT listed here: main.py registers it
+    # only when frontend/dist exists, so the key breaks the PYTHON_ONLY-stale
+    # check in dist-less checkouts. Re-add the key if registration ever
+    # becomes unconditional or Rust grows a static counterpart.
 }
 
 
