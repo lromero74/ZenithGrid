@@ -1,8 +1,8 @@
-"""Parity: analytics batch (routers/strategies_router.py + signals feed in
-routers/system_router.py).
+"""Parity: analytics batch (routers/strategies_router.py + signals/trades feeds
+in routers/system_router.py).
 
-Covers 3 routes: GET /api/strategies/, GET /api/strategies/{strategy_id},
-GET /api/signals.
+Covers 4 routes: GET /api/strategies/, GET /api/strategies/{strategy_id},
+GET /api/signals, GET /api/trades.
 
 The strategy catalog is a generated snapshot of the Python
 StrategyRegistry (backend-rs/src/routes/strategy_definitions.json) — these
@@ -101,3 +101,36 @@ def test_signals(pair, token, params):
 @pytest.mark.covers(SIGNALS)
 def test_signals_requires_auth(pair):
     pair.call("GET", "/api/signals").assert_same()
+
+
+# ---------------------------------------------------------------------------
+# GET /api/trades
+# ---------------------------------------------------------------------------
+# Same scoping shape as signals (accessible accounts -> positions in those
+# accounts, timestamp DESC, limit 1..=1000 default 100). Seed trades: ids
+# 1,2 (pos 101), 3 (pos 102), 4,5 (pos 103) on account 1; id 6 on account 2.
+# USER/OTHER see [3,2,1,5,4] newest-first, ADMIN sees [6], INACTIVE sees [].
+
+TRADES = "GET /api/trades"
+
+
+@pytest.mark.covers(TRADES)
+@pytest.mark.parametrize("token,params", [
+    (USER, None),  # account 1: ids 3,2,1,5,4 newest-first
+    (ADMIN, None),  # account 2 only: id 6
+    (OTHER, None),  # shadow on account 1: same as USER
+    (INACTIVE, None),  # account 3: []
+    (USER, {"limit": 2}),  # newest two: ids 3,2
+    (USER, {"limit": 1}),
+    (USER, {"limit": 1000}),
+    (USER, {"limit": 0}),
+    (USER, {"limit": 1001}),
+    (USER, {"limit": "x"}),
+])
+def test_trades(pair, token, params):
+    pair.call("GET", "/api/trades", token=token, params=params).assert_same()
+
+
+@pytest.mark.covers(TRADES)
+def test_trades_requires_auth(pair):
+    pair.call("GET", "/api/trades").assert_same()
