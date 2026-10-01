@@ -342,7 +342,6 @@ export const PositionCard = memo(function PositionCard({
               currentPrice={currentPrice || position.average_buy_price}
               pnl={pnl}
               strategyConfig={strategyConfig}
-              fundsUsedPercent={fundsUsedPercent}
               soDisplayLimit={soDisplayLimit}
             />
             {showDustChip && (
@@ -375,7 +374,7 @@ export const PositionCard = memo(function PositionCard({
           {/* Column 5: Avg. O (Averaging Orders) (1 col) - hidden on mobile / in card layout */}
           <div className={cl('hidden', 'hidden sm:block col-span-1')}>
             <div className="text-[10px] space-y-0.5">
-              <div className="text-slate-400">
+              <div className="text-slate-400" title="Safety order levels filled (manual ones shown as +N)">
                 Completed: {(() => {
                   // Auto safety orders = SO LEVELS deployed. Prefer the backend's
                   // authoritative count (sums cascade levels, where one trade fills
@@ -397,8 +396,10 @@ export const PositionCard = memo(function PositionCard({
                   return manualSO > 0 ? `${autoSO} (+${manualSO})` : autoSO
                 })()}
               </div>
-              <div className="text-slate-400">Active: {position.pending_orders_count || 0}</div>
-              <div className="text-slate-400">
+              <div className="text-slate-400" title="Safety orders currently resting on the exchange">
+                Open: {position.pending_orders_count || 0}
+              </div>
+              <div className="text-slate-400" title="Configured max safety orders (grace orders not included)">
                 Max: {position.strategy_config_snapshot?.max_safety_orders ?? bot?.strategy_config?.max_safety_orders ?? 0}
               </div>
             </div>

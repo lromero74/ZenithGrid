@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.27] - 2026-10-01
+
+### Changed
+
+- Deal cards: removed the duplicate Filled % label (the Budget Used line already shows it); '+4 more' now reads '+4 more SOs'; the 'Status' column is now 'Safety Orders' with Completed / Open / Max and hover explanations.
+
 ## [v3.57.26] - 2026-10-01
 
 ### Fixed
@@ -17,6 +23,7 @@
   back to 2 decimals like USD, and a buy is refused up front when the
   product's precision cannot be fetched, instead of failing at the
   exchange.
+
 
 ## [v3.57.25] - 2026-10-01
 
