@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.31] - 2026-10-01
+
+### Fixed
+
+- The background candle-history queue itself could briefly stall trade finalization when completely full during a database outage (finding the oldest queued item scanned the whole queue — about 10 seconds on a big boundary batch). Overflow now drops the oldest item instantly with no scan, so the close path stays instant no matter how full the queue gets.
+
 ## [v3.57.30] - 2026-10-01
 
 ### Fixed
