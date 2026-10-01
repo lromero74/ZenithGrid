@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.57.18] - 2026-10-01
+
+### Fixed
+
+- Connecting a live exchange account now requires a trade-only API key.
+  Keys that can withdraw funds, keys that cannot trade, and keys whose
+  permissions cannot be verified are all refused before anything is
+  saved, so a connected key can never move funds off the exchange.
+- A leftover network connection that was never closed could warn during
+  shutdown; it is now closed cleanly every time.
+
 ## [v3.57.17] - 2026-10-01
 
 ### Fixed
