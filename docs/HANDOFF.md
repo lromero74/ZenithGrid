@@ -366,6 +366,26 @@ If this file and reality disagree, fix the file.
   tracked debt, see Next #8). Stream parity at 0.9.7
   (docs/rust_perf/stream-rust-0.9.7.json): ONE_MINUTE 95%, slow TFs lag
   (ONE_HOUR 45%, FOUR_HOUR 34%) — rollup gap still open.
+- **Dynamic soft ceiling parity contract (2026-10-01, enforced at landing)**:
+  verified no Rust engine mirror for `calculate_soft_ceiling` exists —
+  Python (`signal_processor/_shared.py`) is authoritative; Rust `bots.rs`
+  carries only `soft_ceiling_effective_max` read-through + strategy JSON
+  passthrough. So the backend agent must NOT re-derive the calc in Rust:
+  Python gains `dynamic_ceiling.py` wired into `calculate_soft_ceiling`
+  (default-off, account_id-scoped); Rust gains only passthrough of the new
+  `strategy_config` keys + any new display column, plus a parity test
+  proving Rust GET bot payload matches Python with the toggle on.
+  Frontend renders backend-computed values only, no local formula.
+  Status 2026-10-01: SHIPPED as v3.57.23 (both slices merged to
+  `release/v3.x`, forward-merged to `main`, pushed). Backend: 62 + 72
+  pytest green, flake8 clean, registry current; 21/21 focused differential
+  parity green (bot detail/create/update/clone, templates, strategies).
+  Rust carries the new column + regenerated snapshots only — no re-derived
+  math. Both agent worktrees were cleaned by the runtime before commit, so
+  the orchestrator replayed their exact file ops from session logs into
+  fresh worktrees and re-ran every gate itself. Lesson: agent work must be
+  committed (by the orchestrator at landing) before the runtime cleans it —
+  never assume a finished agent's worktree survives.
 
 ## Next (in priority order)
 
