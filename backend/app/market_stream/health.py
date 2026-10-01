@@ -26,21 +26,41 @@ async def read_published_stream_health(redis: Any) -> dict[str, Any] | None:
     return decoded
 
 
-def pipeline_history_telemetry(pipeline: Any) -> dict[str, int] | None:
+def _is_counter(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_seconds(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def pipeline_history_telemetry(pipeline: Any) -> dict[str, int | float] | None:
     """Extract durable-window write counters from a candle pipeline, if present.
 
-    Returns None for anything without integer counters (test doubles,
+    Returns None for anything without well-shaped counters (test doubles,
     partially constructed pipelines): the caller simply leaves the health
     section empty that cycle. No type checks against doubles live here — a
-    MagicMock's attributes are not ints, so they are naturally excluded.
+    MagicMock's attributes are not numbers, so they are naturally excluded.
     """
-    failures = getattr(pipeline, "history_write_failures", None)
-    dropped = getattr(pipeline, "history_write_dropped", None)
-    if (
-        isinstance(failures, int) and not isinstance(failures, bool) and failures >= 0
-        and isinstance(dropped, int) and not isinstance(dropped, bool) and dropped >= 0
+    telemetry = {
+        "write_failures": getattr(pipeline, "history_write_failures", None),
+        "write_dropped": getattr(pipeline, "history_write_dropped", None),
+        "chunks_written": getattr(pipeline, "history_chunks_written", None),
+        "last_chunk_seconds": getattr(pipeline, "history_last_chunk_seconds", None),
+        "max_chunk_seconds": getattr(pipeline, "history_max_chunk_seconds", None),
+        "last_call_seconds": getattr(pipeline, "history_last_call_seconds", None),
+    }
+    counters = ("write_failures", "write_dropped", "chunks_written")
+    durations = ("last_chunk_seconds", "max_chunk_seconds", "last_call_seconds")
+    if all(_is_counter(telemetry[key]) for key in counters) and all(
+        _is_seconds(telemetry[key]) for key in durations
     ):
-        return {"write_failures": failures, "write_dropped": dropped}
+        return telemetry
     return None
 
 
@@ -175,13 +195,15 @@ class StreamHealthTracker:
             raise ValueError("canonical finalizer telemetry is invalid")
         self._canonical_finalizer = dict(telemetry)
 
-    def record_history_telemetry(self, telemetry: dict[str, int]) -> None:
+    def record_history_telemetry(self, telemetry: dict[str, int | float]) -> None:
         """Record durable-candle-window write outcomes for stream health."""
+        counters = ("write_failures", "write_dropped", "chunks_written")
+        durations = ("last_chunk_seconds", "max_chunk_seconds", "last_call_seconds")
         if (
             not isinstance(telemetry, dict)
-            or set(telemetry) != {"write_failures", "write_dropped"}
-            or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
-                   for value in telemetry.values())
+            or set(telemetry) != set(counters) | set(durations)
+            or any(not _is_counter(telemetry[key]) for key in counters)
+            or any(not _is_seconds(telemetry[key]) for key in durations)
         ):
             raise ValueError("history telemetry is invalid")
         self._history = dict(telemetry)
