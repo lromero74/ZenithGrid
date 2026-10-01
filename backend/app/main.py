@@ -18,6 +18,8 @@ from starlette.responses import Response
 
 from app.middleware.public_rate_limit import PublicEndpointRateLimiter
 from app.middleware.intrusion_detect import IntrusionDetector
+from app.middleware.request_id import RequestIdMiddleware
+from app.logging_config import configure_logging
 from app.config import settings
 from app.utils.resource_paths import get_backend_root, get_frontend_dist_path
 from app.database import init_db
@@ -97,6 +99,10 @@ from app.services.brand_service import get_brand
 from app.services.websocket_manager import ws_manager
 
 logger = logging.getLogger(__name__)
+
+# P2b logging slice 1: LOG_LEVEL/LOG_FORMAT env knobs (INFO/text defaults).
+# Runs at import so laptop, tests, and uvicorn workers all share the setup.
+configure_logging()
 
 _brand = get_brand()
 
@@ -199,6 +205,9 @@ app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(ServerTimingMiddleware)
 app.add_middleware(PublicEndpointRateLimiter)
 app.add_middleware(IntrusionDetector)
+# Request-id/trace scope sits outside the inspecting middleware so their
+# logs carry the trace, but inside GZip (added last) which only compresses.
+app.add_middleware(RequestIdMiddleware)
 # Outermost middleware (added last) so it compresses the final response body,
 # including headers set by everything above. 1KB floor skips compressing
 # tiny responses where gzip's own overhead isn't worth it.
