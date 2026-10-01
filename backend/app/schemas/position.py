@@ -46,6 +46,9 @@ class PositionResponse(BaseModel):
     exit_hostname: Optional[str] = None
     exit_order_id: Optional[str] = None
     closing_via_limit: bool = False  # Whether position is closing via limit order
+    # Minimum-mode exit conditions currently met, waiting only on the profit floor
+    # (drives the UI take-profit glow; null/False otherwise).
+    tp_condition_armed: Optional[bool] = None
     limit_close_order_id: Optional[str] = None  # Coinbase order ID for limit close
     limit_order_details: Optional["LimitOrderDetails"] = None  # Details of limit close order
     execution_override: Optional[str] = None  # Per-deal execution mode (None = bot default)
