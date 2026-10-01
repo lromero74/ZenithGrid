@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.28] - 2026-10-01
+
+### Fixed
+
+- Fixed the streaming candle-history writer deadlocking the database: two writers trimming the same series could lock rows in opposite order (~80 deadlocks in 12 hours, stalling finalization and repair). Trims are now a single oldest-first range delete, writes run one at a time in start order, and a stuck database slows the close path instead of failing it.
+
 ## [v3.57.27] - 2026-10-01
 
 ### Changed

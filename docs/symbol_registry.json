@@ -1738,6 +1738,7 @@
       "_to_candle",
       "_to_record",
       "_trim_series",
+      "_trim_statement",
       "_upsert_statement",
       "history_window_limit",
       "load_history_windows",
