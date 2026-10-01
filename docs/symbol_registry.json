@@ -4455,6 +4455,7 @@
     "functions": [
       "_fire_and_forget_metric",
       "calculate_btc_supply",
+      "close_shared_session",
       "fetch_altseason_index",
       "fetch_ath_data",
       "fetch_btc_block_height",
