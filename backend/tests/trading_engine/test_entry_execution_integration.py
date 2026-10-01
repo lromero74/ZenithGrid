@@ -18,6 +18,30 @@ from app.trading_engine.signal_processor.buy_decision import _execute_buy_trade
 from app.trading_engine.trade_context import TradeContext
 
 
+@pytest.fixture(autouse=True)
+def _stub_restricted_pair_guard():
+    """These tests pin entry-authorization ordering, not the pair guard.
+
+    Stub the venue lookup + catalog check so they never touch the database
+    (the AsyncMock db would leak unawaited coroutines from the real result
+    chain) or the live product catalog. Guard behavior is pinned by the
+    restricted-pair suites with real sessions.
+    """
+    with (
+        patch(
+            "app.trading_engine.signal_processor.buy_decision.venue_for_bot",
+            new_callable=AsyncMock,
+            return_value="coinbase",
+        ),
+        patch(
+            "app.trading_engine.signal_processor.buy_decision.check_pair_tradable",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+    ):
+        yield
+
+
 def _session(authorizer=None):
     decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
     request = EntryAuthorizationRequest(

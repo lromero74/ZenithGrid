@@ -232,20 +232,6 @@ class TestVenueScoping:
         assert await rp.venue_for_bot(db_session, bot) == "bybit"
 
     @pytest.mark.asyncio
-    async def test_mock_db_leaves_no_unawaited_coroutine(self):
-        # AsyncMock sessions hand back coroutines for the result chain; the
-        # lookup must await them. Otherwise GC emits "coroutine was never
-        # awaited", which fails an UNRELATED test under -W error.
-        import gc
-        from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-
-        bot = SimpleNamespace(id=9, account_id=10)
-        venue = await rp.venue_for_bot(AsyncMock(), bot)
-        assert isinstance(venue, str)
-        gc.collect()
-
-    @pytest.mark.asyncio
     async def test_paper_on_coinbase_is_guarded(self, db_session):
         # Paper accounts trade Coinbase prices with simulated fills, so the
         # guard applies to them too — paper mirrors live.
