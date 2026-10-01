@@ -110,6 +110,32 @@ If this file and reality disagree, fix the file.
   `/tmp/claude-to-muse.md` (append-only, `date -u` stamps). Muse polls at
   milestones; no direct talk, no peer ingress.
 
+## Update (2026-10-01 ~17:40 UTC, Muse) — v3.57.26/27 shipped; v3.57.28 hotfix in flight
+
+- **Shipped to git (not deployed):** v3.57.26 (limit-only guard + precision
+  gate, `release/v3.x` 6fea5002 / `main` b171d642) and v3.57.27 (deal-card
+  copy cleanup, `release/v3.x` 2e80aada / `main` 234db0fc), both per Claude's
+  APPROVED. Deploys stay Claude's, only after warmup completes AND Louis
+  says go. Warmup was ~84.5% and fluctuating; trader restarts stay held.
+- **Work order (Claude C-013, Louis driving, delegated):** Muse codes,
+  Claude gates (APPROVED <sha> before any merge). No Lightsail/EC2/cloud,
+  no trader restart/deploy/prod-config. Queue: P0 finish in flight, P1 full
+  Rust migration (persisted candle history first), P2 enterprise plan,
+  P3 deploy-readiness (dry-runs only). Liveness: BALL + WHILE-WAITING lines,
+  delta-review SLA 15 min / full review 1 h, default-forward only for
+  non-prod reversible work, STALL on sight.
+- **Prod finding driving v3.57.28:** `trading.stream_candle_history` (from
+  the Sep-29 WIP snapshot, created by `create_all`, no migration) is live
+  with ~1.06M rows / 420 MB and an active writer. Its trim
+  (`DELETE ... WHERE start NOT IN (...)`) deadlocked ~80x in 12 h (two
+  writers, opposite lock order), aborting finalize/repair iterations —
+  plausible cause of the choppy warmup. v3.57.28 (branch
+  `fix/candle-trim-deadlock`, backend-only, no migration) fixes the root
+  cause: single range trim, deterministic write order, serialized writer,
+  30 s timeout, failures counted not raised. P1a remainder (flag default
+  OFF — note: this pauses today's live writes until cutover; exchange key;
+  resume validation; migration 108) follows as v3.57.29+.
+
 ## State (2026-09-29 ~13:00 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,

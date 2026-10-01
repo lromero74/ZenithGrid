@@ -125,6 +125,7 @@ class StreamCandlePipeline(
         self._provisional_closes: dict[tuple[str, str, int], ClosedCandle] = {}
         self._product_transports: dict[str, str] = {}
         self._history_session_factory: Any = None
+        self._history_write_lock = asyncio.Lock()
 
     async def set_close_source_active(
         self,
