@@ -59,6 +59,47 @@ or p95/order-volume breach)
   lawyer clearance before any pooled/margined product for others.
 - [ ] Tamper-evident record store; tax-report export with disclaimer.
 
+## Zero-downtime patching (phased)
+
+Context: patches today restart services; a trader restart resets quote
+warmup (MODULAR_SERVICES.md: stream lives in the trader until stage B).
+Per-service units + `zgctl` (v3.57.0, `deployment/services.toml`) already
+limit blast radius. Method, cheapest first:
+
+- [ ] Phase A — minimal restarts (built; keep enforcing). Router-only
+  releases restart only web; frontend activates via atomic symlink swap
+  (`activate-frontend-release.sh`, no restart); trader restarts drain via
+  SIGTERM → `shutdown_manager.prepare_shutdown(60s)` → lease release, with
+  `TimeoutStopSec=90` on the unit and `/api/health` (status + process_role)
+  readiness gates between steps. Trader-code releases still cost warmup.
+- [ ] Phase B — lease-aware trader handoff (build). Today `acquire()` raises
+  when the lease is held and `Restart=always` crash-retries until free; add a
+  wait-for-lease acquire mode with timeout and a `zgctl` stop-drain-then-start
+  sequence (old drains in-flight orders, releases `zenith:trading-leader`,
+  new acquires). Overlap-then-handoff does NOT work with current semantics.
+- [ ] Phase C — cheap trader restarts (build; the real enabler). Persist what
+  a new trader needs to resume near-full instead of rebuilding: closed-candle
+  history windows per (product, timeframe) incl. the ONE_DAY ATR lookback
+  (DB-backed `candle_history_store` + 24h-Valkey checkpoints exist, but
+  restarts still pay gap-repair + route-ownership re-establishment), warm
+  flags/stream health, route ownership; exchange-client cache rebuilds freely.
+  Structural fix is MODULAR_SERVICES stage B (stream as its own service: only
+  stream releases cost warmup). Scheduler single-owner locks (Phase 2 item)
+  are prerequisite so a restarted trader cannot double-run jobs.
+- [ ] Phase D — expand-contract migrations (new discipline). Today: stop all
+  consumers, migrate alone, `zgctl` refuses migration releases
+  (docs/DEPLOYMENT.md). Zero-downtime schema changes need additive-migrate →
+  backfill → contract-removal conventions plus a CI check.
+- [ ] Phase E — multi-host (later). 2nd host warm standby + DNS/tunnel
+  cutover; true rolling web restarts need a 2nd web replica behind an nginx
+  upstream pool (Phase 2 item) — today web restarts are brief API gaps, not
+  zero-downtime.
+
+What NOT to do: never two live traders (lease is fail-closed,
+`os._exit(70)` on loss); never restart the trader for web-only changes
+(enforced by the import-graph test); never migrate against running processes
+until Phase D lands; never overlap old/new trader and assume handoff.
+
 ## Explicitly NOT building (trigger in brackets)
 
 - k8s [deploy/team pain] · service splits [measured scaling need] ·
