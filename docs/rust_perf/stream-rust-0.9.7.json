@@ -1,0 +1,980 @@
+{
+ "requirements_version": "34e8635a5fca075b",
+ "rust_health": {
+  "service": "zenith-stream",
+  "version": "rust-0.9.7",
+  "namespace": "zenith:market-stream-rs:candle",
+  "started_at": "2026-09-29T10:00:50.880940561+00:00",
+  "updated_at": "2026-09-29T10:19:03.614720407+00:00",
+  "requirements_version": "34e8635a5fca075b",
+  "series": 3205,
+  "series_health": {
+   "gap": 498,
+   "healthy": 287,
+   "warming": 2420
+  },
+  "messages": 259627,
+  "parse_failures": 0,
+  "trades": 147393,
+  "published": {
+   "FIFTEEN_MINUTE": 1535,
+   "FIVE_MINUTE": 1255,
+   "FOUR_HOUR": 311,
+   "ONE_DAY": 37,
+   "ONE_HOUR": 1007,
+   "ONE_MINUTE": 9180,
+   "THREE_MINUTE": 1460
+  },
+  "pipeline_errors": 0,
+  "quarantined_trades": 2068,
+  "checkpoint_writes": 972,
+  "checkpoint_failures": 236655,
+  "restored_series": 839,
+  "restore_failures": 0,
+  "sequence_gaps": 0,
+  "out_of_order_messages": 0,
+  "dropped_after_gap": 0,
+  "guard_actions": {
+   "begin_observation_planned": 12,
+   "quarantine_buckets_snapshot": 135,
+   "quarantine_buckets_startup": 250
+  },
+  "canonical": {
+   "enabled": true,
+   "passes": 32,
+   "finalized": 5438,
+   "published": 7102,
+   "errors": 0,
+   "pending": 1890,
+   "ready": 158,
+   "attempted": 23590,
+   "deferred": 21154,
+   "capacity_deferred": 20974,
+   "rest_errors": 180,
+   "exact_candle_missing": 0,
+   "requests": 768,
+   "recent_errors": [
+    "RED-USDC/ONE_MINUTE: authoritative leading candle fill requires a prior close",
+    "RED-USDC/ONE_MINUTE: authoritative leading candle fill requires a prior close",
+    "RSR-USDC/ONE_MINUTE: REST backfill returned no candles for RSR-USDC ONE_MINUTE",
+    "RSR-USDC/ONE_MINUTE: REST backfill returned no candles for RSR-USDC ONE_MINUTE",
+    "RSR-USDC/ONE_MINUTE: REST backfill returned no candles for RSR-USDC ONE_MINUTE"
+   ],
+   "budget": {
+    "max_requests_per_minute": 48,
+    "effective_max_requests_per_minute": 48,
+    "min_interval_seconds": 1.25,
+    "window_requests": 44,
+    "owner_limits": {
+     "repair": 1,
+     "canonical": 43,
+     "parity": 1,
+     "replay": 3
+    },
+    "total_requests": 762,
+    "requests_by_owner": {
+     "repair": 18,
+     "canonical": 744,
+     "parity": 0,
+     "replay": 0
+    },
+    "rate_limit_events": 0,
+    "cooldown_remaining_seconds": 0.0
+   }
+  },
+  "repair": {
+   "jobs": 19,
+   "series_completed": 35,
+   "series_errors": 0,
+   "series_deferred": 59994,
+   "recent_errors": [],
+   "telemetry": {
+    "live_gap_attempts": 0,
+    "live_gap_completed": 0,
+    "live_gap_repaired": 0,
+    "live_gap_still_degraded": 0,
+    "live_gap_errors": 0,
+    "live_gap_deferred": 0,
+    "iteration_failures": 0,
+    "telemetry_failures": 0,
+    "active_live_gap_count": 0,
+    "active_live_gaps": {}
+   },
+   "enabled": true,
+   "in_flight": true
+  },
+  "last_error": "checkpoint pipeline failed: timed out",
+  "rss_bytes": 282157056,
+  "shards": [
+   {
+    "shard": 0,
+    "connected": true,
+    "products": 44,
+    "reconnects": 0,
+    "messages": 20375
+   },
+   {
+    "shard": 1,
+    "connected": true,
+    "products": 41,
+    "reconnects": 0,
+    "messages": 17282
+   },
+   {
+    "shard": 2,
+    "connected": true,
+    "products": 41,
+    "reconnects": 0,
+    "messages": 23433
+   },
+   {
+    "shard": 3,
+    "connected": true,
+    "products": 42,
+    "reconnects": 0,
+    "messages": 24853
+   },
+   {
+    "shard": 4,
+    "connected": true,
+    "products": 43,
+    "reconnects": 0,
+    "messages": 23208
+   },
+   {
+    "shard": 5,
+    "connected": true,
+    "products": 42,
+    "reconnects": 0,
+    "messages": 16451
+   },
+   {
+    "shard": 6,
+    "connected": true,
+    "products": 41,
+    "reconnects": 0,
+    "messages": 21510
+   },
+   {
+    "shard": 7,
+    "connected": true,
+    "products": 42,
+    "reconnects": 0,
+    "messages": 24711
+   },
+   {
+    "shard": 8,
+    "connected": true,
+    "products": 41,
+    "reconnects": 0,
+    "messages": 20941
+   },
+   {
+    "shard": 9,
+    "connected": true,
+    "products": 40,
+    "reconnects": 0,
+    "messages": 21234
+   },
+   {
+    "shard": 10,
+    "connected": true,
+    "products": 39,
+    "reconnects": 0,
+    "messages": 20869
+   },
+   {
+    "shard": 11,
+    "connected": true,
+    "products": 41,
+    "reconnects": 0,
+    "messages": 24760
+   }
+  ]
+ },
+ "by_timeframe": {
+  "FIFTEEN_MINUTE": {
+   "series": 495,
+   "series_with_overlap": 212,
+   "overlap": 8228,
+   "match": 5361,
+   "ohlcv_match": 5520,
+   "mismatch": {
+    "volume": 1707,
+    "price": 611,
+    "trade_count": 429,
+    "synthetic_vs_real": 120
+   },
+   "python_only_in_overlap": 8157,
+   "rust_only_in_overlap": 0,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790614800,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790614800,
+      "o": "0.10024",
+      "h": "0.101",
+      "l": "0.10007",
+      "c": "0.101",
+      "q": "37569.98",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790614800,
+      "o": "0.10022",
+      "h": "0.10117",
+      "l": "0.10007",
+      "c": "0.10117",
+      "q": "37638.23",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790659800,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790659800,
+      "o": "0.10027",
+      "h": "0.10027",
+      "l": "0.09975",
+      "c": "0.09987",
+      "q": "4099.41",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790659800,
+      "o": "0.10027",
+      "h": "0.10104",
+      "l": "0.09975",
+      "c": "0.10104",
+      "q": "11997.8",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790660700,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790660700,
+      "o": "0.09987",
+      "h": "0.10104",
+      "l": "0.09987",
+      "c": "0.10103",
+      "q": "13322.12",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790660700,
+      "o": "0.10103",
+      "h": "0.10122",
+      "l": "0.10103",
+      "c": "0.10122",
+      "q": "9488.11",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 65.156,
+   "ohlcv_match_pct": 67.088
+  },
+  "FIVE_MINUTE": {
+   "series": 494,
+   "series_with_overlap": 131,
+   "overlap": 3985,
+   "match": 2851,
+   "ohlcv_match": 2976,
+   "mismatch": {
+    "price": 273,
+    "trade_count": 306,
+    "synthetic_vs_real": 124,
+    "volume": 431
+   },
+   "python_only_in_overlap": 540,
+   "rust_only_in_overlap": 18,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790671800,
+     "reason": "price",
+     "python": {
+      "v": 2,
+      "s": 1790671800,
+      "o": "0.1033",
+      "h": "0.10338",
+      "l": "0.1033",
+      "c": "0.10338",
+      "q": "0",
+      "n": 0,
+      "x": true,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790671800,
+      "o": "0.1033",
+      "h": "0.1033",
+      "l": "0.1033",
+      "c": "0.1033",
+      "q": "0",
+      "n": 0,
+      "x": true,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790672100,
+     "reason": "price",
+     "python": {
+      "v": 2,
+      "s": 1790672100,
+      "o": "0.10338",
+      "h": "0.10338",
+      "l": "0.10338",
+      "c": "0.10338",
+      "q": "0",
+      "n": 0,
+      "x": true,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790672100,
+      "o": "0.1033",
+      "h": "0.1033",
+      "l": "0.1033",
+      "c": "0.1033",
+      "q": "0",
+      "n": 0,
+      "x": true,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790672400,
+     "reason": "price",
+     "python": {
+      "v": 2,
+      "s": 1790672400,
+      "o": "0.10338",
+      "h": "0.10365",
+      "l": "0.10318",
+      "c": "0.10365",
+      "q": "36991.35",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790672400,
+      "o": "0.10318",
+      "h": "0.10365",
+      "l": "0.10318",
+      "c": "0.10365",
+      "q": "36991.35",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 71.543,
+   "ohlcv_match_pct": 74.68
+  },
+  "FOUR_HOUR": {
+   "series": 228,
+   "series_with_overlap": 58,
+   "overlap": 2574,
+   "match": 878,
+   "ohlcv_match": 954,
+   "mismatch": {
+    "volume": 900,
+    "trade_count": 734,
+    "price": 40,
+    "metadata": 22
+   },
+   "python_only_in_overlap": 3,
+   "rust_only_in_overlap": 0,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1789603200,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1789603200,
+      "o": "0.08905",
+      "h": "0.09",
+      "l": "0.08905",
+      "c": "0.08932",
+      "q": "74752.55",
+      "n": 0,
+      "x": false,
+      "xn": 2,
+      "xt": 4
+     },
+     "rust": {
+      "v": 2,
+      "s": 1789603200,
+      "o": "0.08905",
+      "h": "0.09",
+      "l": "0.08897",
+      "c": "0.08914",
+      "q": "90223.88",
+      "n": 0,
+      "x": false,
+      "xn": 1,
+      "xt": 4
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1789617600,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1789617600,
+      "o": "0.08914",
+      "h": "0.08956",
+      "l": "0.08892",
+      "c": "0.08954",
+      "q": "19544.10",
+      "n": 0,
+      "x": false,
+      "xn": 2,
+      "xt": 4
+     },
+     "rust": {
+      "v": 2,
+      "s": 1789617600,
+      "o": "0.08892",
+      "h": "0.08974",
+      "l": "0.08892",
+      "c": "0.08961",
+      "q": "82132.24",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1789632000,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1789632000,
+      "o": "0.08961",
+      "h": "0.08989",
+      "l": "0.0895",
+      "c": "0.0896",
+      "q": "59044.48",
+      "n": 0,
+      "x": false,
+      "xn": 1,
+      "xt": 4
+     },
+     "rust": {
+      "v": 2,
+      "s": 1789632000,
+      "o": "0.08972",
+      "h": "0.08989",
+      "l": "0.08948",
+      "c": "0.08982",
+      "q": "80955.44",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 34.11,
+   "ohlcv_match_pct": 37.063
+  },
+  "ONE_DAY": {
+   "series": 497,
+   "series_with_overlap": 32,
+   "overlap": 330,
+   "match": 289,
+   "ohlcv_match": 289,
+   "mismatch": {
+    "volume": 20,
+    "price": 2,
+    "trade_count": 19
+   },
+   "python_only_in_overlap": 0,
+   "rust_only_in_overlap": 0,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790208000,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790208000,
+      "o": "0.09823",
+      "h": "0.10212",
+      "l": "0.09585",
+      "c": "0.10033",
+      "q": "1669785.82",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790208000,
+      "o": "0.09823",
+      "h": "0.10212",
+      "l": "0.09585",
+      "c": "0.10037",
+      "q": "1669985.47",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790294400,
+     "reason": "price",
+     "python": {
+      "v": 2,
+      "s": 1790294400,
+      "o": "0.10037",
+      "h": "0.10383",
+      "l": "0.099",
+      "c": "0.10336",
+      "q": "952162.26",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790294400,
+      "o": "0.10056",
+      "h": "0.10383",
+      "l": "0.099",
+      "c": "0.10336",
+      "q": "952162.26",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790380800,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790380800,
+      "o": "0.10334",
+      "h": "0.10404",
+      "l": "0.10088",
+      "c": "0.10262",
+      "q": "1094869.55",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790380800,
+      "o": "0.10334",
+      "h": "0.10404",
+      "l": "0.10088",
+      "c": "0.10248",
+      "q": "1104758.29",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 87.576,
+   "ohlcv_match_pct": 87.576
+  },
+  "ONE_HOUR": {
+   "series": 497,
+   "series_with_overlap": 172,
+   "overlap": 8876,
+   "match": 3998,
+   "ohlcv_match": 4202,
+   "mismatch": {
+    "volume": 3316,
+    "synthetic_vs_real": 56,
+    "trade_count": 864,
+    "price": 642
+   },
+   "python_only_in_overlap": 1731,
+   "rust_only_in_overlap": 0,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790460000,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790460000,
+      "o": "0.10204",
+      "h": "0.10221",
+      "l": "0.10191",
+      "c": "0.10211",
+      "q": "25088.82",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790460000,
+      "o": "0.10204",
+      "h": "0.10249",
+      "l": "0.10191",
+      "c": "0.10249",
+      "q": "53342.66",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790463600,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790463600,
+      "o": "0.10211",
+      "h": "0.10262",
+      "l": "0.10211",
+      "c": "0.10262",
+      "q": "1186.51",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790463600,
+      "o": "0.10249",
+      "h": "0.10262",
+      "l": "0.10248",
+      "c": "0.10248",
+      "q": "1328.71",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790474400,
+     "reason": "volume",
+     "python": {
+      "v": 2,
+      "s": 1790474400,
+      "o": "0.10225",
+      "h": "0.10264",
+      "l": "0.10219",
+      "c": "0.10219",
+      "q": "4097.90",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790474400,
+      "o": "0.10225",
+      "h": "0.10264",
+      "l": "0.10219",
+      "c": "0.10219",
+      "q": "4107.59",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 45.043,
+   "ohlcv_match_pct": 47.341
+  },
+  "ONE_MINUTE": {
+   "series": 497,
+   "series_with_overlap": 420,
+   "overlap": 42656,
+   "match": 40597,
+   "ohlcv_match": 41390,
+   "mismatch": {
+    "trade_count": 1667,
+    "synthetic_vs_real": 277,
+    "price": 99,
+    "volume": 16
+   },
+   "python_only_in_overlap": 69351,
+   "rust_only_in_overlap": 664,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790676540,
+     "reason": "trade_count",
+     "python": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10447",
+      "h": "0.10447",
+      "l": "0.10437",
+      "c": "0.10437",
+      "q": "1005.03",
+      "n": 3,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10437",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "41787.17",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USD",
+     "start": 1790676660,
+     "reason": "synthetic_vs_real",
+     "python": {
+      "v": 2,
+      "s": 1790676660,
+      "o": "0.10444",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "41401.82",
+      "n": 11,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676660,
+      "o": "0.10408",
+      "h": "0.10408",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "0",
+      "n": 0,
+      "x": true,
+      "xn": 0,
+      "xt": 0
+     }
+    },
+    {
+     "product": "1INCH-USDC",
+     "start": 1790676540,
+     "reason": "trade_count",
+     "python": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10447",
+      "h": "0.10447",
+      "l": "0.10437",
+      "c": "0.10437",
+      "q": "1005.03",
+      "n": 3,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10437",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "41787.17",
+      "n": 0,
+      "x": false,
+      "xn": 0,
+      "xt": 0
+     }
+    }
+   ],
+   "match_pct": 95.173,
+   "ohlcv_match_pct": 97.032
+  },
+  "THREE_MINUTE": {
+   "series": 497,
+   "series_with_overlap": 112,
+   "overlap": 1376,
+   "match": 985,
+   "ohlcv_match": 1125,
+   "mismatch": {
+    "trade_count": 350,
+    "synthetic_vs_real": 22,
+    "price": 14,
+    "volume": 5
+   },
+   "python_only_in_overlap": 4,
+   "rust_only_in_overlap": 17,
+   "examples": [
+    {
+     "product": "1INCH-USD",
+     "start": 1790676540,
+     "reason": "trade_count",
+     "python": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10447",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "42406.85",
+      "n": 14,
+      "x": false,
+      "xn": 1,
+      "xt": 3
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10437",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "41787.17",
+      "n": 0,
+      "x": false,
+      "xn": 2,
+      "xt": 3
+     }
+    },
+    {
+     "product": "1INCH-USDC",
+     "start": 1790676540,
+     "reason": "trade_count",
+     "python": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10447",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "42406.85",
+      "n": 14,
+      "x": false,
+      "xn": 1,
+      "xt": 3
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676540,
+      "o": "0.10437",
+      "h": "0.10456",
+      "l": "0.10408",
+      "c": "0.10408",
+      "q": "41787.17",
+      "n": 0,
+      "x": false,
+      "xn": 2,
+      "xt": 3
+     }
+    },
+    {
+     "product": "AAVE-BTC",
+     "start": 1790676000,
+     "reason": "trade_count",
+     "python": {
+      "v": 2,
+      "s": 1790676000,
+      "o": "0.0019612",
+      "h": "0.0019634",
+      "l": "0.0019612",
+      "c": "0.0019634",
+      "q": "1.240",
+      "n": 2,
+      "x": false,
+      "xn": 1,
+      "xt": 3
+     },
+     "rust": {
+      "v": 2,
+      "s": 1790676000,
+      "o": "0.0019612",
+      "h": "0.0019634",
+      "l": "0.0019612",
+      "c": "0.0019634",
+      "q": "1.24",
+      "n": 0,
+      "x": false,
+      "xn": 2,
+      "xt": 3
+     }
+    }
+   ],
+   "match_pct": 71.584,
+   "ohlcv_match_pct": 81.759
+  }
+ }
+}

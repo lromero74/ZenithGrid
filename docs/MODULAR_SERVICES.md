@@ -184,10 +184,16 @@ into its own (Rust) service rather than tuning the Python loop further.
 4. **Readiness contract.** Stream publishes per-route warm status; trader and
    web read it instead of inferring warmth from their own in-memory state.
 
-## Decision needed
+## Decision (Louis, 2026-09-25): D — the stream is built directly in Rust
 
 Stream extraction in Python first (sooner, then ported later) or directly as
 the first large Rust service (one implementation, bigger first step)?
-Recommendation: **Rust directly**, after steps 1–2 land. Steps 1–2 already
+Chosen: **Rust directly**, no interim REST handback. Rollout: a shadow Rust
+service writes its own Valkey namespace (`zenith:market-stream-rs:*`) and a
+comparator measures agreement with Python's histories; then Python gains an
+"external stream source" mode (paper first); then cutover. The trader
+publishes the series it keeps warm at `zenith:market-stream:requirements`
+(v3.55.0) so the Rust service needs no strategy code to know what to warm.
+The original recommendation was to land steps 1–2 first. Steps 1–2 already
 remove most restart churn (web-only releases stop restarting the stream), and
 v3.54.4 removed the CPU amplifier that made warmup fail.

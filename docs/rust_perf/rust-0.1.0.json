@@ -1,0 +1,59 @@
+{
+ "tag": "rust-0.1.0",
+ "measured_at": "2026-09-25T06:39:24Z",
+ "ledger": {
+  "routes": 393,
+  "rust": 2,
+  "verified": 2
+ },
+ "load": {
+  "requests": 400,
+  "concurrency": 8
+ },
+ "routes": {
+  "/api/health": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 7.078,
+    "p95_ms": 9.042,
+    "p99_ms": 10.232,
+    "mean_ms": 7.26,
+    "rps": 1093.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.269,
+    "p95_ms": 3.532,
+    "p99_ms": 4.517,
+    "mean_ms": 1.49,
+    "rps": 5068.5
+   }
+  },
+  "/api/health/version": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 8.027,
+    "p95_ms": 10.715,
+    "p99_ms": 11.463,
+    "mean_ms": 8.193,
+    "rps": 969.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.328,
+    "p95_ms": 3.452,
+    "p99_ms": 4.732,
+    "mean_ms": 1.521,
+    "rps": 4998.4
+   }
+  }
+ },
+ "rss_kb": {
+  "python_web": 424572,
+  "rust": 3456
+ }
+}

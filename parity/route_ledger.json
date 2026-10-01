@@ -1,0 +1,3902 @@
+{
+ "summary": {
+  "routes": 394,
+  "rust": 328,
+  "verified": 328
+ },
+ "routes": [
+  {
+   "method": "GET",
+   "path": "/api/",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account-value/activity",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/account-value/capture",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account-value/history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account-value/latest",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account-value/reservations",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/aggregate-value",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/balances",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/conversion-status/{task_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/account/portfolio",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/account/sell-portfolio-to-base",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/default",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/accounts/{account_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/account-value-summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/auto-buy-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}/auto-buy-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/bots",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/dust-sweep",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/dust-sweep-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}/dust-sweep-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/fee-summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/link-perps-portfolio",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/perps-portfolio",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/portfolio",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/rebalance-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}/rebalance-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/rebalance-status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/reset-trade-history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/set-default",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/sharing/invitations",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/accounts/{account_id}/sharing/invitations/{invitation_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/sharing/invite",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/sharing/members",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/accounts/{account_id}/sharing/members/{target_user_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}/sharing/members/{target_user_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/speculative-bucket",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/speculative-calibration/dismiss",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/accounts/{account_id}/speculative-weights/apply-proposal",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/speculative-weights/proposals",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/bans",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/admin/bans/refresh",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/admin/bans/unban",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/bans/{ip}/details",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/groups",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/admin/groups",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/admin/groups/{group_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/groups/{group_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/groups/{group_id}/session-policy",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/permissions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/roles",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/admin/roles",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/admin/roles/{role_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/roles/{role_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/users",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/users/{user_id}/effective-session-policy",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/users/{user_id}/groups",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/users/{user_id}/session-policy",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/admin/users/{user_id}/sessions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/admin/users/{user_id}/sessions/{session_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/admin/users/{user_id}/status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ai-credentials",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/ai-credentials",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ai-credentials/status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/ai-credentials/{provider}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ai-credentials/{provider}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/ai-credentials/{provider}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ai-providers",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ai/cost-summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/alert-rules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/alert-rules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/alert-rules/{rule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/alert-rules/{rule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/accept-terms",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/change-password",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/auth/disposable-domains",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/forgot-password",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/login",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/logout",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/auth/me",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/auth/mfa/devices",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/auth/mfa/devices",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/auth/mfa/devices/{device_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/disable",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/email/disable",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/email/enable",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/resend-email",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/setup",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/verify",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/verify-email-code",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/verify-email-link",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/mfa/verify-setup",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/auth/preferences/last-seen-history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/auth/preferences/last-seen-history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/refresh",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/register",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/resend-verification",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/reset-password",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/signup",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/verify-email",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/auth/verify-email-code",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/automation/rules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/automation/rules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/automation/rules/{rule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/automation/rules/{rule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/automation/rules/{rule_id}/test",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/backtesting/optimize",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/backtesting/run",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/backtesting/run-bull-flag-perps",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/blacklist/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/blacklist/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/blacklist/ai-provider",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/blacklist/ai-provider",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/blacklist/ai-review",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/blacklist/categories",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/blacklist/categories",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/blacklist/check/{symbol}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/blacklist/overrides/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/blacklist/overrides/{symbol}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/blacklist/overrides/{symbol}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/blacklist/single",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/blacklist/{symbol}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/blacklist/{symbol}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/",
+   "auth": [
+    "get_current_user_cached"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/get-worst-case-minimum",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/rebalancer",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/bots/rebalancer",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/validate-config",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/bots/{bot_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/bots/{bot_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/cancel-all-positions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/clone",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/decision-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/force-run",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/indicator-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/indicator-logs/scan-telemetry",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/indicator-logs/summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/bots/{bot_id}/scanner-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/scanner-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/scanner-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/sell-all-positions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/start",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/stats",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/stop",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/bots/{bot_id}/webhook-token",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/webhook-token",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/brand",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/brand/images/{filename}",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/candles",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/changelog",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/channels",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/channels",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/chat/channels/{channel_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/chat/channels/{channel_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/channels/{channel_id}/members",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/channels/{channel_id}/members",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/chat/channels/{channel_id}/members/{user_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/channels/{channel_id}/messages",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/channels/{channel_id}/messages",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/channels/{channel_id}/pinned",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/channels/{channel_id}/read",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/chat/channels/{channel_id}/roles",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/giphy/search",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/giphy/trending",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/chat/messages/{message_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/chat/messages/{message_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/messages/{message_id}/pin",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/chat/messages/{message_id}/reactions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/search",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/chat/unread",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/coin-icons/{symbol}",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/coins",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/dashboard",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/donations",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/donations",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/donations/goal",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/donations/goal",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/donations/report",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/donations/{donation_id}/confirm",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/donations/{donation_id}/reject",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/friends",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/friends/block",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/friends/block/{user_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/friends/blocked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/friends/online",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/friends/request",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/friends/requests",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/friends/requests/sent",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/friends/requests/sent/{request_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/friends/requests/{request_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/friends/requests/{request_id}/accept",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/friends/{friend_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/game-history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/game-history/scores",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/game-history/scores/{game_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/game-history/user/{user_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/game-history/visibility",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/game-history/{game_result_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/health",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/health/version",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/invitations/pending",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/invitations/preview/{token}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/invitations/{token}/accept",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/invitations/{token}/decline",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market-data",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market-stream/health",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market-stream/warmup",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market/btc-usd-price",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/market/eth-usd-price",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/monitor/start",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/monitor/stop",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/altseason-index",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/article-content",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/article-issue",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/article-page",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/ath",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/btc-block-height",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/btc-dominance",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/btc-rsi",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/btc-supply",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/cache-stats",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/categories",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/cleanup",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/debt-ceiling-history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/fear-greed",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/hash-rate",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/image/{article_id}",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/lightning",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/matching-ids",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/mempool",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/metric-history/{metric_name}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/seen",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/seen/bulk",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/sources",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/stablecoin-mcap",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/total-market-cap",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/tts-sync",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/tts/article/{article_id}/voices",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/tts/audio/{article_id}/{voice_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/tts/history/{article_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/news/tts/prepare",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/tts/voice-subscriptions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/news/tts/voice-subscriptions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/tts/voices",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/us-debt",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/video-sources",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/news/videos",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/order-history/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/order-history/failed",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/order-history/failed/paginated",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/order-history/stats",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/orderbook/{product_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/paper-trading/balance",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/paper-trading/deposit",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/paper-trading/reset",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/paper-trading/withdraw",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/performance/capacity",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/performance/client",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/performance/summary",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/perps/portfolio",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": true,
+   "pinned": true
+  },
+  {
+   "method": "GET",
+   "path": "/api/perps/positions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/perps/positions/{position_id}/close",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": true,
+   "pinned": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/perps/positions/{position_id}/modify-tp-sl",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": true,
+   "pinned": true
+  },
+  {
+   "method": "GET",
+   "path": "/api/perps/products",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": true,
+   "pinned": true
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/",
+   "auth": [
+    "get_current_user_cached"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/ai-opinions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/completed/stats",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/page-summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/panic-sell",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/panic-sell-send-mfa",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/panic-sell-status/{task_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/pnl-timeseries",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/realized-pnl",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/resize-all-budgets",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/add-funds",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}/ai-logs",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}/ai-opinion",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/cancel",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/cancel-limit-close",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/execution-mode",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/force-close",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/limit-close",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/positions/{position_id}/notes",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/resize-budget",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/positions/{position_id}/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}/slippage-check",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}/ticker",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/{position_id}/trades",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/positions/{position_id}/update-limit-close",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/prices/batch",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/product-precision/{product_id}",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/products",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/propguard/{account_id}/history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/propguard/{account_id}/kill",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/propguard/{account_id}/reset",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/propguard/{account_id}/status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/ai-providers",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/bulk-delete",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/expense-categories",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/generate",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/goals",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/reports/goals/{goal_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/reports/goals/{goal_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/goals/{goal_id}/expenses",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/expenses",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/reports/goals/{goal_id}/expenses/reorder",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/reports/goals/{goal_id}/expenses/{item_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/reports/goals/{goal_id}/expenses/{item_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/goals/{goal_id}/trend",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/history",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/preview",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/schedules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/reports/schedules/{schedule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/reports/schedules/{schedule_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/reports/{report_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/{report_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/{report_id}/pdf",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/seasonality",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/seasonality",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/seasonality/check-bot",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/sessions/active",
+   "auth": [
+    "get_current_session_id",
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sessions/terminate",
+   "auth": [
+    "get_current_session_id",
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sessions/terminate-others",
+   "auth": [
+    "get_current_session_id",
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/settings",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/settings/{key}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/settings/{key}",
+   "auth": [
+    "get_current_user",
+    "require_superuser"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/signals",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/sources/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sources/add",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sources/check-robots",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/sources/subscribed",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/sources/{source_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/sources/{source_id}/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sources/{source_id}/subscribe",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/sources/{source_id}/unsubscribe",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/strategies/",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/strategies/{strategy_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/system/cancel-shutdown",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/system/pair-monitor/status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/system/pair-monitor/sync",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/system/prepare-shutdown",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/system/shutdown-status",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/telegram/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/telegram/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/telegram/settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/telegram/test",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/telegram/webhook/{secret}",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/templates",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/templates",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/templates/seed-defaults",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/templates/{template_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/templates/{template_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/templates/{template_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/test-connection",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/ticker/{product_id}",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/tournaments",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/tournaments/{tournament_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments/{tournament_id}/archive",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments/{tournament_id}/join",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments/{tournament_id}/leave",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/tournaments/{tournament_id}/standings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments/{tournament_id}/start",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/tournaments/{tournament_id}/vote-delete",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/trades",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/trading/market-sell",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/transfers",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/transfers",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/transfers/recent-summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/transfers/summary",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/transfers/sync",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "DELETE",
+   "path": "/api/transfers/{transfer_id}",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/users/admin-display-name",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/users/display-name",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/users/display-name/check",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/users/search",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/version",
+   "auth": [],
+   "rust": true,
+   "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/webhooks/tradingview",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "WS",
+   "path": "/ws",
+   "auth": [
+    "token_query"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/{full_path:path}",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  }
+ ]
+}

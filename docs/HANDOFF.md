@@ -45,33 +45,246 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
-## State (2026-09-28 18:35 UTC)
+## State (2026-09-29 ~13:00 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,
-  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.7**
-  holding since 17:01 UTC (~1.5 h): both `/api/health` roles report the
-  tag, trading continuous (100+/10 min at peak), trader CPU ~63% with no
-  stall signature, zero 429s, `capture_pending` near 0, no
-  blocked-snapshot flood. The release did its job.
-- **Warmup is NOT complete and may stay that way a while**: it oscillates
-  76–94% (ready ~2.6–3.0k/3224) on feed reconnect churn — roughly one
-  source reconnect every ~90 s spread evenly across all 12 shards
-  (telemetry `reconnects` 27→41 in 20 min; all shards stay connected).
-  Each burst opens hundreds of live gaps; repair defers/parks ~300 and
-  drains slowly. `watch_warmup.py` attention-exited 5x on live_gaps; the
-  tight restart loop was stopped — re-run it any time for the safety net
-  (its exit-4 backlog alert is the real stall detector and has stayed
-  quiet). Completion is gated on feed stability, not on v3.57.7.
-  Rust: **rust-0.9.0** (16/394 routes on Rust behind nginx; shadow market
-  stream `zenithgrid-stream-rs` with canonical finalization + repair loop,
-  writing `zenith:market-stream-rs:*` only).
-- **Branches:** `release/v3.x` (prod line), `main` (v4/Rust trunk),
-  `feature/rust-stream` (active Rust stream work, merges into `main`),
-  `archive/python-backend-v3.54.1` (frozen). Nothing else should exist on
-  origin.
+  deploy with `deployment/zgctl.py deploy vX.Y.Z --yes`): **v3.57.8**,
+  trading live (28 trades/10min), warmup rebuilding (day-long on this link).
+  Rust shadow: **rust-0.9.9** (**226/394** routes on Rust behind nginx,
+  smoke **93/93**, bench 0 Rust errors, median ~20x vs Python; shadow
+  stream healthy, writing `zenith:market-stream-rs:*` only).
+  Python trader/web untouched.
+  **Balances fix verified live**: `GET /api/positions/page-summary`
+  pinned to Python via exact nginx map entry — authenticated live check
+  on the real Coinbase account returns 200 with all three panels
+  (completed_stats, realized_pnl, balances incl. USDC row).
+- **Layer-2 root cause (2026-09-29 ~14:00 UTC, Louis-confirmed prod-wide)**:
+  checkpoint history Lua rewrites the FULL window per close per series on
+  BOTH writers → 17.3B RPUSH/2.4d (~83k/s), valkey saturated, loop starved,
+  846 pair-task 120s timeouts/24h → missed sells. **Relief applied**:
+  `zenithgrid-stream-rs` STOPPED (Louis-approved, diagnostic-only,
+  reversible; stream-parity paused) — valkey 117k→~0 ops/s, timeouts 0/10min.
+  Python writer still spirals (174 delayed/10min) — durable incremental-Lua
+  fix in flight (luafix-v3 + luafix-main worktrees, Sonnet agent).
+- **v3.57.9 SHIPPED 2026-09-29 ~14:20 UTC**: incremental checkpoint Lua
+  (O(changed) writes; 3 amp tests red→green, 82 checkpoint tests, selector
+  exit 0/1112, golden 13 green) + plain-language CHANGELOG entry. Both
+  roles healthy, no orphans, trading live, valkey ~0 ops/s. Rust mirror on
+  main (a9486534); rust-0.9.10 shipping → restart shadow after. Warmup
+  rebuilding from the trader restart (day-long).
+- **v3.57.10 SHIPPED 2026-09-29 ~14:47 UTC** (candle-store landing):
+  selector exit 0/7325, S3 backup BACKUP-OK first. Both roles healthy, no
+  orphans, trading live, `trading.stream_candle_history` created via
+  create_all and filling (228 rows in ~2min). Resume-equivalence proof
+  pending: next restart should come back near-full. Warmup rebuilding
+  (valkey elevated post-restart — watch trend).
+- **rust-0.9.10 DONE 2026-09-29 ~15:15 UTC** (Lua mirror): ship activated
+  (smoke 93/93; bench re-run clean after first attempt raced the v3.57.10
+  deploy), perf committed (4d9de2a2), **shadow stream RESTARTED** —
+  both writers on incremental Lua, valkey 117k→2-4k ops/s (~30x down),
+  pair timeouts 0. Stream parity resumes. HANDOFF edits uncommitted in
+  root worktree (review + commit with next release).
+- **v3.57.11 SHIPPED 2026-09-29 (frontend only, no restarts, warmup
+  survives)**: stable display precision — dollar amounts capped at 2
+  decimals, stable prices >10 → 2dp, 1–10 → tick-trimmed (max 4dp),
+  sub-dollar → 4 significant digits (never 0.00 for a nonzero price).
+  Shared positionUtils helpers + PositionCard/ClosedPositions call sites;
+  70 frontend tests + tsc + selector green.
+- **Admin + social batches MERGED 2026-09-29 (feature/rust-stream, ledger
+  264/394)**: admin 20/21 Rust (GET /api/admin/users PYTHON_ONLY,
+  in-process presence) + new 400s for unknown role/permission ids (Python
+  aligned + tested); social 19 Rust (friends 7, telegram 5, users 4,
+  settings key routes; GET /api/settings, POST /api/settings,
+  POST /api/test-connection, GET /api/friends/online held python-side).
+  Full parity 1619 passed zero warnings; fmt/clippy/flake8/registry clean.
+- **rust-0.9.12 SHIPPED 2026-09-29 (smoke 100/100, bench clean, 264/394)**:
+  first 0.9.11 ship caught a live-only divergence (GET /api/admin/roles:
+  Python selectinload returned physical row order, Rust id order; sandbox
+  seed had masked it). Fixed with sorted-by-id in Python list_roles +
+  list_groups, regression tests, out-of-order parity seed. Shipped as
+  v3.57.12 (web-only restart, trader untouched, warmup survives) then
+  rust-0.9.12 shadow. Lesson: any nested collection needs explicit order
+  on both sides; seed many-to-many rows out of id order. No CHANGELOG for
+  Rust shadow tags (user-invisible); v3.57.12 entry is plain-language.
+- **rust-0.9.13 SHIPPED 2026-09-30 (smoke 99/99, 261/394)**: read-aloud
+  broke in prod — Rust stubs for article-content/tts-sync/tts-prepare
+  (503/500/429 on miss) failed every uncached article. Unported all three
+  to Python (stubs + dead helpers deleted), PYTHON_ONLY + guard test
+  test_live_generation_routes_stay_python_side. Verified live via nginx.
+  Lesson: routes needing live upstream can never be proven in the sandbox;
+  hold python-side until Rust can really do the work.
+- **4 batches MERGED 2026-09-30 (auth 117 + sources/market-data 41 +
+  analytics 29 + system 120 parity scenarios, ledger 307/394)**: batch
+  agents in isolated worktrees with per-agent parity PG clusters; union
+  PYTHON_ONLY on merge conflicts. Two Python determinism fixes came out
+  of the ports (auth groups sorted by id / permissions by name;
+  subscribed-sources ORDER BY type,name) with regression tests.
+- **v3.57.13 SHIPPED 2026-09-30** (atomic candle upsert, park unfillable
+  repair gaps — web+trader per zgctl; warmup rebuilding day-long).
+- **v3.57.14 SHIPPED 2026-09-30 (web-only, trader untouched) + rust-0.9.14
+  SHIPPED (smoke 116/116, bench clean, 307/394)**: first 0.9.14 ship
+  caught a live-only divergence (GET /api/sources/subscribed: prod
+  Python had no ORDER BY → id order, Rust (type,name) order; sandbox
+  seed masked it because both sides already matched on main). Same
+  lesson as admin/roles in 0.9.11: any listed collection needs explicit
+  order on both sides AND the Python fix must reach prod before the Rust
+  ship. Shipped the two batch Python fixes as v3.57.14, restarted web
+  only, re-shipped 0.9.14 clean. Trading live throughout (106
+  trades/30min at deploy).
+- **Remaining (superseded — see 0.9.17 entries below for current
+  73 = 54 held + 19 portable):** AI batch + donations writes done in
+  0.9.15; signed exchange client + fee-summary done in 0.9.16.
+- **rust-0.9.15 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 320/394)**:
+  AI batch (8: Fernet interop proven both ways with test-only probe keys,
+  previews match, no secrets in tree) + donations writes (5: limiter 5/24h
+  matches, admin auth proven). Full parity 2035 green, ledger regen from
+  reality, perf committed. NOTE: parity/test_ledger.py only passes inside
+  a FULL parity session (it needs session-wide covers() markers) — never
+  run it standalone or mixed with backend/tests; a 3-failure standalone
+  run is an artifact, not a regression.
+- **rust-0.9.16 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 321/394)**:
+  Rust signed exchange client (backend-rs/src/exchange.rs: JWT ES256,
+  SEC1+PKCS#8 keys, signed GET + fee-cache) + fee-summary re-ported onto
+  it. Ledger regen 320→321. First 0.9.16 ship failed on a stream e2e
+  contention flake (passes alone 3/3); re-ship clean.
+- **v3.57.15 SHIPPED 2026-09-30 (frontend-only, news offline-wait)** +
+  **v3.57.16 SHIPPED 2026-09-30 (Deal #5056 empty-open regression)**:
+  news player now freezes on network dead zones with a waiting display
+  and retries the same article instead of skipping; empty-open positions
+  are fail-marked even when buy-failure cleanup trips
+  (backend/tests/trading_engine/test_empty_open_position_regression.py).
+  Both fixes verified with their guard tests; #5056 row also repaired
+  live via guarded SQL. Lesson: this exact #5056 bug was fixed before —
+  the guard test is what keeps it fixed.
+- **rust-0.9.17 SHIPPED 2026-09-30 (smoke 120/120, bench clean, 321/394)**:
+  SEC1 key fix (Coinbase EC keys in SEC1 form are prefix-wrapped to
+  PKCS#8, no new crates; test_auth_signature_vectors.py) + stream e2e
+  wait hardening (60s→120s tail with early break after a dump showed
+  26/26 repaired but healthy:0 under contention). Live-verified on the
+  real account: Rust fee-summary now returns available:true, Intro tier,
+  matching Python (volume/fees differ by live movement between calls);
+  zero fee-fetch warns in the shadow log. Prod v3.57.16 trading live
+  throughout (71 trades/10min).
+- **Remaining: 73 unported = 54 held python-side + 19 portable.** Portable:
+  perps (5), game-history (4), monitor start/stop, automation test,
+  blacklist ai-review, reports preview, trades, trading market-sell,
+  webhooks tradingview (each needs a careful look — some move money or
+  start loops), WS /ws, SPA fallback. Held need the signed-client
+  rollout, live generation, or in-process state.
+- **Forward-merge debt:** `release/v3.x` is AHEAD of `main` (v3.57.13–16
+  Python fixes: candle atomic upsert, subscribed ordering, news offline
+  frontend, empty-open guard test). Per Release Lines, forward-merge
+  release/v3.x into main before the next Rust batch that touches those
+  areas. (News frontend files already identical on both sides.)
+- **Ledger 326/394 + full parity 2154 green (2026-10-01)**: perps
+  (5) + game-history (4) merged to main; only perps positions-list is
+  live-routable — the other 4 perps routes entered the new `PYTHON_ROUTED`
+  set (Rust serves for sandbox parity, nginx pins to Python with exact
+  entries, guard test fails if a pin is missing). Positions list, game
+  scores/detail/visibility ride Rust live at next ship (rust-0.9.18).
+  Note: one post-pass aiohttp ResourceWarning at interpreter shutdown
+  (teardown noise after exit 0, not a test warning) — leak source not yet
+  identified, not blocking.
+- **v3.57.17 SHIPPED 2026-10-01 (parked-gaps options 1+2, trader+web
+  restarted)**: delisted parked series are verdict-exempt from the warmup
+  denominator (cached listing only, no new network; empty listing never
+  exempts); watch line shows ready% + parked count. Live check 1 min
+  post-restart: 33%, parked_exempt 0 (nothing parked yet — exemptions
+  accrue as gaps go parked). Warmup rebuilding day-long, now able to
+  complete. Louis declined the allow-unready threshold (opt 3) and repair
+  escalation (opt 4).
+- **Target restated (Louis, 2026-10-01): full Rust, no shortcuts.**
+  PYTHON_ROUTED/PYTHON_ONLY are scaffolding, not the end state: each
+  pinned/held route rolls onto the signed exchange client (or real Rust
+  state) with live verification, then the pin comes out. Sequence:
+  signed-client rollout to held accounts routes + perps live execution
+  first. 68 unported remain: 58 held/pinned (54 PYTHON_ONLY +
+  4 PYTHON_ROUTED) + 10 portable scattered (automation test, blacklist
+  ai-review, monitor start/stop, reports preview, trades, market-sell,
+  webhook tradingview, WS, SPA fallback).
+- **No-bug-left-behind sweep (Louis, 2026-10-01, standing)**: noticed
+  issues get fixed or assigned, never shelved. From this session: shared
+  session fixed; forward-merge done; valkey eval baseline below.
+- **Valkey load baseline (2026-10-01, rebuild in progress)**: 384 eval/s @
+  1.76ms avg = ~0.7 core sustained, plus ~8k cheap RPUSH/s (7.9MB/s in).
+  Per-call cost stable, ops falling (14k→1.3k instantaneous) as rebuild
+  progresses — rebuild churn, not a new spiral. RE-CHECK TRIGGER: if eval
+  rate is still ~400/s after warmup completes, that is the next bug.
+  Also: valkey maxmemory is unset (unbounded) — needs a cap + eviction
+  policy before any host move.
+- **Valkey cap APPLIED 2026-10-01**: `maxmemory 1gb` + `volatile-lru`,
+  live via CONFIG SET and durable in `~/zenithgrid-redis-data/valkey.conf`
+  (backup `valkey.conf.bak-20261001`). Key audit: TTL-less fencing/
+  ownership records are immune under volatile-*; bulk candle windows are
+  TTL'd + rebuildable; allkeys-lru disqualified (would eat ownership).
+  evicted_keys 0 at apply. Watch stays: sustained evicted_keys > 0 = page
+  (fence erosion).
+- **Old-process QueuePool exhaustion (2026-10-01, pre-restart)**: the
+  pre-3.57.17 trader logged SQLAlchemy pool timeouts (12+7 exhausted) in
+  its final rebuild minutes; new process shows 0 in 12 min post-restart.
+  RE-CHECK TRIGGER: pool timeouts recurring on the new process during
+  rebuild = pool-sizing bug. Blocked evaluation snapshots post-restart
+  are warming-only (11/12min), normal.
+- **Branches:** `release/v3.x` (prod line, v3.57.18), `main` (v4/Rust
+  trunk, ledger 328/394), `feature/rust-scattered` (agent porting last
+  10 routes), `archive/python-backend-v3.54.1` (frozen).
+- **v3.57.18 SHIPPED 2026-10-01 (web+trader+frontend)**: trade-only key
+  gate + session close + 30 isolation tests. Both roles verified on the
+  tag, no orphans. Trader restarted → warmup rebuilding (2nd reset in
+  ~2h; both were trader-code releases). Standing order from Louis:
+  always cut + deploy when tested and ready.
+- **v3.57.19 SHIPPED 2026-10-01 (frontend-only, no restarts)**: deal-chart
+  RSI/MACD/Stochastic render fix (branches were missing; extracted to
+  `oscillatorSeries.ts`, DealChart back under the size ratchet) + primed
+  TP glow on the deal price line (fee-adjusted execution, 0.5% band,
+  toggleable, reduced-motion safe). Published bundle verified serving.
+  Pre-existing ratchet offender `ArticleReaderContext.tsx` (1286 lines,
+  untouched by this work) queued as its own refactor.
+- **Ledger 328/394 + full parity 2176 green (2026-10-01)**: exchange batch
+  1 merged (balances + aggregate-value off PYTHON_ONLY, live verification
+  still owed at ship); hand-edit of the ledger JSON by the agent reverted,
+  regen from reality. Teardown ResourceWarning killed at both ends (prod
+  shutdown close + parity session fixture; subset re-verified 0 warnings).
+  Mixed parity/+backend-tests invocation picks parity/pytest.ini (no
+  asyncio auto) — pre-existing quirk, never mix dirs in one run.
+- **Friends-live self-directed posture (Louis, 2026-10-01)**: friends run
+  their OWN bots on their OWN keys — tool, not advice; no pooling, no
+  performance comp. Adviser/custody/MSB tripwires mostly fall away; what
+  stays: isolation proof, key-scope gate, disclaimers/ToS, privacy basics.
+  Lawyer conversation narrows to confirming self-directed posture.
+- **Friends-live gates LANDED on release/v3.x (unreleased)**: 30 isolation
+  proof tests (no leaks) + live key-scope gate (trade-only enforced at
+  create/rotate, fail-closed, view-only rejected; endpoint verified against
+  official CDP schema). NOTE 2026-10-01: two merges accidentally landed on
+  main first (branch switch aborted on the regen-modified tree); same
+  content merged to release/v3.x after, lines agree — no action needed.
+- **Standing policies** (Louis): trader restarts only for trader code
+  changes, dependency order, or confirmed-stuck recovery (watchdog
+  briefed, last resort); persisted candle history is required work
+  (Postgres window store, FINAL in docs/RUST_MIGRATION_PLAN.md);
+  restart approvals: Louis pre-approved the one backup + planned trader
+  restart that ships the candle store.
 
 ## Done recently
 
+- 2026-10-01 v3.57.22 (protective): auto dust-close LOCKED OFF —
+  v3.57.21's re-trigger mistook full ~$1 deals dipped under the $1 order
+  minimum for dust and closed 20 deals at small losses (worst -$0.43)
+  across three waves (it re-fired on reopened deals while old code was
+  live). All 20 reopened with histories restored; zero dust-closed rows
+  remain; `_is_dust_remnant` always False, pinned by parametrized lock
+  tests over every misfire shape + a decision-level hold-untouched test.
+  Full-ledger audit after: all 3,475 closed deals (paper+live) reprice
+  from trade rows to within $0.01 — 61 partial→dust under-bookings
+  repaired, 4 unconfirmed fills got reconstructed sell rows, EIGEN
+  partial proceeds restored, #1589 dust line written. Both roles
+  healthy, trading live, warmup rebuilding after the restarts.
+- 2026-10-01 v3.57.21: dust-remnant re-trigger (later locked off, see
+  above) + lifetime deal-profit accumulation (partial gains survive the
+  final close; exit-fee double count fixed — kept, all green) + Closing
+  strip for exits in flight + sub-cent values with dust note + Dust
+  Close history label. Frontend releases v3.57.21/v3.57.22 built
+  off-host and activated.
 - 2026-09-28 v3.57.7: capture CPU round 2 — one shared validated window
   per (product, as-of end) from the union of subscriptions' lookbacks,
   sliced per subscription via `StreamCandlePipeline.narrow_snapshot`
@@ -114,12 +327,56 @@ If this file and reality disagree, fix the file.
 - Stopgap if trading stalls: capture evidence first (`py-spy dump` of the
   trader into a throwaway install, several samples, plus CPU), then restart
   the trader (`zgctl.py restart trader --yes`).
+- **Prod v3.57.8 holding** (deployed 2026-09-28 ~23:39 UTC via
+  `zgctl.py deploy v3.57.8`; web restarted, trader untouched, warmup
+  survived; 51 trades/10min after). Header changelog now serves
+  plain-language CHANGELOG.md bullets instead of raw git subjects
+  (verified live; retroactive, no history rewrite). Trading continuous,
+  trader CPU ~63-67%, zero 429s, `capture_pending` ~0. Warmup oscillates
+  76-94% on feed reconnect churn (~1/90s across 12 shards; environmental,
+  not release-gating). Prior: v3.57.7 capture-CPU round 2
+  (`StreamCandlePipeline.narrow_snapshot`).
+- **Rust route ports, reports + tournaments/templates merged** (on
+  `feature/rust-stream`, pushed d8ca311e): reports (a592b360: 23 handlers,
+  110 scenarios; `POST /api/reports/preview` stays python-only) merged
+  clean; tournaments/templates (534cf9f6: 15 handlers, 115 scenarios;
+  new jbody `req_list_of_str_min`/`opt_list_of_str`) merged with one
+  trivial mod.rs conflict (adjacent `.merge()` lines). Two reports.rs
+  `ApiError` literals needed `retry_after: None` (same as news fix).
+  Full merged-tree parity **820 passed, zero failures**; ledger at
+  **161/394**, fmt/clippy/cargo/flake8 clean. Both agent worktrees
+  removed after integration. Flake lesson: two pytest runs sharing one
+  parity cluster corrupt each other's DROP/CREATE clones — one cluster
+  per runner, always. Next: cut rust-0.9.x shadow release
+  (checkpoint-isolation fix already merged), re-measure
+  `compare_stream.py` OHLCV parity.
+- **Rust route ports: accounts + positions + bots-stats landed, 0.9.7
+  live** (2026-09-29): accounts-remainder3 (14 routes, 123 scenarios),
+  positions-detail3 (25 routes, 155 scenarios) and bots-stats2 (real PnL,
+  budget utilization, Redis scan-telemetry, -0.0 fix, 8 new scenarios)
+  all verified by orchestrator (parity + fmt/clippy/cargo/flake8),
+  merged to `feature/rust-stream`, ledger **227/394**, pushed; agent
+  worktrees/branches removed. Redo work went to parent-owned worktrees
+  after the v1 workspace-cleanup loss — no repeat. `rust-0.9.7` tagged,
+  shipped, smoke **94/94**, nginx serving Rust (`x-zenith-backend:
+  rust`). Ship lesson: never pipe ship to `tail` (masks the exit code);
+  log to a file and read `SHIP-EXIT`. Smoke lesson: sequential
+  Python-then-Rust fetches need float epsilon (clock skew) + carve-outs
+  for live-only inputs (budget fields need a signed exchange client —
+  tracked debt, see Next #8). Stream parity at 0.9.7
+  (docs/rust_perf/stream-rust-0.9.7.json): ONE_MINUTE 95%, slow TFs lag
+  (ONE_HOUR 45%, FOUR_HOUR 34%) — rollup gap still open.
 
 ## Next (in priority order)
 
 1. If trading stalls again: capture evidence first (`py-spy dump` of the
    trader into a throwaway install, several samples, plus CPU), then restart
    the trader (`zgctl.py restart trader --yes`) and fix the cause.
+   Restart discipline (Louis, 2026-09-29): only the services a release
+   requires, in dependency order — a trader restart resets the day-long
+   quote warmup. Persisted candle history is required work (see
+   docs/RUST_MIGRATION_PLAN.md "Post-v4 roadmap"): warmed candles go to
+   durable storage so restarts resume instead of re-downloading.
 2. Set `ENVIRONMENT=production` in prod `backend/.env` (currently unset, so
    the app runs its "development" defaults; the CORS guard only enforces in
    production). Low risk; do it with a quiet deploy.
@@ -130,14 +387,29 @@ If this file and reality disagree, fix the file.
 5. Security follow-ups: refresh-token rotation with reuse detection (needs a
    design); replace python-jose (pulls unfixable `ecdsa`); WebSocket
    connections-per-IP cap; app-level request body limit.
-6. Rust: resume route ports in parallel batches (order history, accounts,
-   blacklist + alert/automation rules, MFA devices/preferences/invitations/
-   chat channels were briefed and interrupted); then measure shadow-stream
-   OHLCV parity with `compare_stream.py`; then Python's external-stream-source
-   mode (paper first) and the stream cutover. See docs/RUST_MIGRATION_PLAN.md
-   "Execution status".
+6. Rust: order history + accounts + blacklist/alerts/automation + MFA +
+   invitations/chat + news + reports + tournaments/templates merged
+   (ledger 161/394, pushed d8ca311e; full parity 820 green).
+   Then measure shadow-stream OHLCV parity with `compare_stream.py`; then
+   Python's external-stream-source mode (paper first) and the stream cutover.
+   See docs/RUST_MIGRATION_PLAN.md "Execution status".
 7. Hygiene: remove unused `reports_crud_router._get_user_goal`; the blocking
    `git fetch` in `build_changelog_cache()` at startup.
+8. Rust signed exchange client (LANDED 0.9.16/0.9.17,
+   backend-rs/src/exchange.rs; fee-summary live-verified on the real
+   account): next step is rolling it out to the remaining held accounts
+   routes (portfolio, rebalance-status, speculative-bucket, dust-sweep,
+   link-perps-portfolio) + live budget aggregates on bots routes, one
+   batch at a time with live verification each. Until a route is rolled
+   out, the live smoke carves out the three budget fields (math proven by
+   parity on paper accounts) — see deployment/rust/live_parity.py.
+   HARD RULE (2026-09-29, after the page-summary outage): routes needing
+   a live exchange client stay python-side (`parity/ledger.py`
+   PYTHON_ONLY, enforced by
+   `test_client_dependent_routes_stay_python_side`). The parity sandbox
+   has no network and seeds carry no keys, so green parity can NEVER
+   prove live behavior for such routes — a 500-on-live-accounts port
+   passed parity and emptied the Positions Balances box in production.
 
 ## Known facts (don't re-investigate)
 
