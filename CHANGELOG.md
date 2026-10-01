@@ -1,5 +1,35 @@
 # Changelog
 
+## [v3.57.20] - 2026-10-01
+
+### Fixed
+
+- The RSI panel now shows its 30-70 band, and one broken indicator can
+  no longer blank the other panels on a chart.
+- The take-profit glow switch moved to Settings (one switch for all
+  cards). Tapping it no longer opens or closes the card by accident.
+
+## [v3.57.19] - 2026-10-01
+
+### Fixed
+
+- Deal charts again draw RSI, MACD, and Stochastic lines in their own
+  panels instead of showing an empty box.
+- Deal cards can now glow green on the price line when take-profit is
+  close enough that a small price move could close the deal (fees taken
+  into account). The glow can be switched off on the card.
+
+## [v3.57.18] - 2026-10-01
+
+### Fixed
+
+- Connecting a live exchange account now requires a trade-only API key.
+  Keys that can withdraw funds, keys that cannot trade, and keys whose
+  permissions cannot be verified are all refused before anything is
+  saved, so a connected key can never move funds off the exchange.
+- A leftover network connection that was never closed could warn during
+  shutdown; it is now closed cleanly every time.
+
 ## [v3.57.17] - 2026-10-01
 
 ### Fixed
