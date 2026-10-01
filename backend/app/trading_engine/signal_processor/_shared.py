@@ -16,6 +16,7 @@ from app.indicators.indicator_calculator import IndicatorCalculator
 from app.models import OrderHistory, Position, Signal
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.sell_executor import execute_sell
+from app.trading_engine.dynamic_ceiling import apply_dynamic_ceiling
 from app.trading_engine.trade_context import TradeContext
 from app.trading_engine.soft_ceiling_config import (
     get_configured_max_concurrent_deals,
@@ -472,18 +473,10 @@ async def calculate_soft_ceiling(
     user_max = get_configured_max_concurrent_deals(strategy.config)
     effective_max = soft_ceiling_max(total_budget, required_per_deal, user_max)
 
-    # 7. Dynamic decay (single choke point): min() the trailing-peak cap when
-    # the per-bot dynamic_soft_ceiling toggle is on (default off; grid skips).
+    # 7. Dynamic decay (single choke point; default off, grid skips). A failure
+    # keeps the budget-derived cap (the looser, never-surprising direction).
     try:
-        from app.trading_engine.dynamic_ceiling import (
-            DYNAMIC_GRID_SKIP_STRATEGY,
-            is_dynamic_ceiling_enabled,
-            maybe_recompute_dynamic_cap,
-        )
-        if is_dynamic_ceiling_enabled(bot) and getattr(bot, "strategy_type", None) != DYNAMIC_GRID_SKIP_STRATEGY:
-            dynamic_cap = await maybe_recompute_dynamic_cap(ctx.db, bot, user_max)
-            if dynamic_cap is not None:
-                effective_max = min(effective_max, max(1, int(dynamic_cap)))
+        effective_max = await apply_dynamic_ceiling(ctx.db, bot, effective_max, user_max)
     except Exception as exc:
         logger.warning("Dynamic ceiling decay skipped for bot %s: %s", getattr(bot, "id", None), exc)
 

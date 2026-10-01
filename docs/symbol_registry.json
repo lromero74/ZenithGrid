@@ -40,7 +40,6 @@
   "backend/app/accounts_routers/accounts_mutation_router.py": {
     "classes": {},
     "functions": [
-      "_decrypted",
       "_reject_unless_trade_only",
       "apply_speculative_weights_proposal",
       "create_account",
@@ -549,6 +548,7 @@
       "get_btc_balance",
       "get_currency_balance",
       "get_eth_balance",
+      "get_key_permissions",
       "get_portfolio_breakdown",
       "get_portfolios",
       "get_usd_balance",
@@ -701,6 +701,7 @@
     "classes": {},
     "functions": [
       "_get_fernet",
+      "decrypt_if_encrypted",
       "decrypt_value",
       "encrypt_value",
       "is_encrypted",
@@ -979,6 +980,7 @@
         "get_deposit_withdrawals",
         "get_eth_balance",
         "get_eth_usd_price",
+        "get_key_permissions",
         "get_order",
         "get_perps_balances",
         "get_perps_portfolio_summary",
@@ -3292,6 +3294,7 @@
     "classes": {},
     "functions": [
       "_format_ban_snapshot",
+      "_require_existing_ids",
       "create_group",
       "create_role",
       "delete_group",
@@ -5714,9 +5717,13 @@
   "backend/app/trading_engine/dynamic_ceiling.py": {
     "classes": {},
     "functions": [
+      "_config_dict",
       "_live_open_count",
-      "_to_naive_utc",
+      "_persist_cap",
+      "_stored_int",
       "active_days",
+      "apply_dynamic_ceiling",
+      "apply_stored_dynamic_cap",
       "clamp_dynamic_cap",
       "compute_dynamic_cap",
       "get_dynamic_window_days",
@@ -5878,7 +5885,6 @@
       "_check_sell_gates",
       "_decide_and_execute_sell",
       "_execute_position_close",
-      "_is_dust_remnant",
       "_is_protective_exit",
       "_prepare_market_context_with_previous",
       "_resolve_sell_decision",
