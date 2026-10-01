@@ -26,7 +26,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::params::PyInt;
 use crate::params::{Params, form_urlencoded_pairs, parse_py_datetime, parse_py_int};
-use crate::pyfmt::{py_repr_float, py_round, py_str, py_title};
+use crate::pyfmt::{py_repr_float, py_round, py_str, py_title, trade_type_display};
 use crate::pytime::{isoformat, opt_iso, utcnow};
 
 pub const POSITIONS_WRITE: &str = "positions:write";
@@ -163,26 +163,6 @@ const POSITION_COLUMNS: &str = "p.id, p.bot_id, p.account_id, p.user_attempt_num
         ORDER BY t.timestamp ASC, t.id ASC LIMIT 1) AS first_buy_quote_amount, \
      (SELECT count(po.id) FROM trading.pending_orders po WHERE po.position_id = p.id \
         AND po.status IN ('pending', 'partially_filled')) AS pending_order_count";
-
-/// `TradeResponse.trade_type_display`.
-fn trade_type_display(side: &str, trade_type: &str) -> String {
-    if side.to_uppercase() == "SELL" {
-        if trade_type.to_lowercase().contains("limit") {
-            return "Take Profit (Limit)".to_string();
-        }
-        return "Take Profit".to_string();
-    }
-    if trade_type == "initial" {
-        return "Base Order".to_string();
-    }
-    if trade_type == "dca" {
-        return "Safety Order".to_string();
-    }
-    if let Some(num) = trade_type.strip_prefix("safety_order_") {
-        return format!("Safety Order {num}");
-    }
-    py_title(&trade_type.replace('_', " "))
-}
 
 const LIST_SAFE_STRATEGY_CONFIG_KEYS: [&str; 13] = [
     "take_profit_percentage",
