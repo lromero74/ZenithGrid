@@ -238,20 +238,6 @@ async def _execute_position_close(
     )
 
 
-async def _is_dust_remnant(exchange, product_id: str, position: Position, current_price: float) -> bool:
-    """Auto dust-close is DISABLED — always False (v3.57.22 protective lock).
-
-    v3.57.21 closed five full ~$1 positions at a loss hours after deploy:
-    with ~$1 base orders on a ~$1-minimum exchange, any dip below the
-    minimum looked like "dust". It is not: any amount covered by base or
-    DCA buy orders is a real position, and TP-only configs forbid selling
-    at a loss. The wrongly closed deals were reopened; this stays False
-    until an explicitly approved rule replaces it. Pinned by
-    test_dust_autoclose_locked_off — do not re-enable without one.
-    """
-    return False
-
-
 async def _decide_and_execute_sell(
     ctx: TradeContext, position: Position,
     signal_data: Dict[str, Any],
@@ -274,31 +260,12 @@ async def _decide_and_execute_sell(
         strategy, signal_data, position, current_price, market_context,
     )
 
-    # Dust-remnant re-trigger: partial TPs can leave a remainder below the
-    # exchange minimum (Deal #1589: 0.1 SXT of 219.6). No future sell signal
-    # will fire for it, so route it to execute_sell/dust-close now instead of
-    # holding forever. Skips gates below and force-markets: a remnant that can
-    # never meet a profit target or pass a limit gate must still close.
-    dust_sweep = False
     if not should_sell:
-        if await _is_dust_remnant(exchange, product_id, position, current_price):
-            dust_sweep = True
-            sell_reason = "Dust remnant below exchange minimum - auto-close"
-            signal_data["exit_trigger_reason"] = sell_reason
-            signal_data["_dust_sweep"] = True
-            signal_data.setdefault("exit_kind", "dust")
-            if not position.exit_reason:
-                position.exit_reason = sell_reason
-            logger.warning(
-                "  Position #%s %s remnant %.8f below exchange minimum - auto-closing as dust",
-                position.id, product_id, float(position.total_base_acquired or 0.0),
-            )
-        else:
-            await _record_signal(
-                db, position, signal_data.get("signal_type", "hold"), "hold",
-                sell_reason, current_price, signal_data,
-            )
-            return {"action": "hold", "reason": sell_reason, "signal": signal_data, "position": position}
+        await _record_signal(
+            db, position, signal_data.get("signal_type", "hold"), "hold",
+            sell_reason, current_price, signal_data,
+        )
+        return {"action": "hold", "reason": sell_reason, "signal": signal_data, "position": position}
 
     config = position.strategy_config_snapshot or {}
     # Resolve/record tp mode for clarity (used implicitly by downstream gates)
@@ -311,11 +278,8 @@ async def _decide_and_execute_sell(
     if is_protective and not signal_data.get("exit_kind"):
         signal_data["exit_kind"] = "protective" if not force_webhook else "webhook"
 
-    # Gates: mark-price, slippage guard, pending-limit dedupe (dust sweeps skip:
-    # an unsellable remnant can never satisfy them, and holding is strictly worse)
-    hold_result = None
-    if not dust_sweep:
-        hold_result = await _check_sell_gates(ctx, position, signal_data, config, is_protective)
+    # Gates: mark-price, slippage guard, pending-limit dedupe
+    hold_result = await _check_sell_gates(ctx, position, signal_data, config, is_protective)
     if hold_result is not None:
         return hold_result
 
@@ -323,7 +287,7 @@ async def _decide_and_execute_sell(
         await _cancel_limit_close_for_protective(db, exchange, position)
 
     trade, profit_quote, profit_pct = await _execute_position_close(
-        ctx, position, signal_data, is_protective or dust_sweep,
+        ctx, position, signal_data, is_protective,
     )
 
     if trade is None:

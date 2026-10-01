@@ -15,7 +15,8 @@ import logging
 import math
 from datetime import datetime, timedelta
 from typing import Any, Optional
-from unittest.mock import Mock
+
+from app.utils.timeutil import to_naive_utc, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -39,69 +40,48 @@ def is_dynamic_ceiling_enabled(bot: Any) -> bool:
     if getattr(bot, "strategy_type", None) == DYNAMIC_GRID_SKIP_STRATEGY:
         return False
     column_value = getattr(bot, "dynamic_soft_ceiling", None)
-    if column_value is not None and not isinstance(column_value, Mock):
-        return bool(column_value)
-    strategy_config = getattr(bot, "strategy_config", None) or {}
-    return bool(strategy_config.get("dynamic_soft_ceiling", False))
+    if isinstance(column_value, bool):
+        return column_value
+    return bool(_config_dict(bot).get("dynamic_soft_ceiling", False))
 
 
 def get_dynamic_window_days(bot: Any) -> int:
     """Trailing-history window in days (frontend contract: 7–90, default 30)."""
-    strategy_config = getattr(bot, "strategy_config", None) or {}
     try:
-        days = int(strategy_config.get(
+        days = int(_config_dict(bot).get(
             "dynamic_soft_ceiling_window_days", DYNAMIC_WINDOW_DAYS))
     except (TypeError, ValueError):
         return DYNAMIC_WINDOW_DAYS
     return max(DYNAMIC_WINDOW_DAYS_MIN, min(DYNAMIC_WINDOW_DAYS_MAX, days))
 
 
-def _to_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
-    """Normalize aware datetimes to naive UTC; naive values pass through."""
-    if value is None:
+def _config_dict(bot: Any) -> dict:
+    """``strategy_config`` when it is a real dict, else empty (never a duck)."""
+    config = getattr(bot, "strategy_config", None)
+    return config if isinstance(config, dict) else {}
+
+
+def _stored_int(value: Any) -> Optional[int]:
+    """A stored cap as int, or None when unset/not a real integer."""
+    if isinstance(value, bool) or not isinstance(value, int):
         return None
-    try:
-        from app.utils.timeutil import to_naive_utc
-        return to_naive_utc(value)
-    except Exception:
-        if value.tzinfo is not None:
-            from datetime import timezone
-            return value.astimezone(timezone.utc).replace(tzinfo=None)
-        return value
-
-
-def compute_dynamic_cap(peak: int, user_max: int) -> int:
-    """Clamped dynamic cap: ``peak + max(2, ceil(peak * 0.5))`` in ``1..user_max``."""
-    try:
-        user_max = int(user_max)
-    except (TypeError, ValueError):
-        user_max = 1
-    if user_max <= 1:
-        return 1
-    try:
-        peak = int(peak)
-    except (TypeError, ValueError):
-        peak = 0
-    if peak < 0:
-        peak = 0
-    headroom = max(2, math.ceil(peak * 0.5))
-    return max(1, min(peak + headroom, user_max))
+    return value
 
 
 def raw_dynamic_cap(peak: int) -> int:
-    """Unclamped ``D = peak + H`` for storage (clamp applies at read)."""
+    """Unclamped ``D = peak + max(2, ceil(peak * 0.5))`` — THE headroom formula."""
     try:
         peak = int(peak)
     except (TypeError, ValueError):
         peak = 0
-    if peak < 0:
-        peak = 0
+    peak = max(0, peak)
     return peak + max(2, math.ceil(peak * 0.5))
 
 
 def clamp_dynamic_cap(stored: Any, user_max: int) -> Optional[int]:
     """Clamp a stored UNCLAMPED value to ``1..user_max``; None stays None."""
-    if stored is None or isinstance(stored, Mock):
+    value = _stored_int(stored)
+    if value is None:
         return None
     try:
         user_max = int(user_max)
@@ -109,11 +89,34 @@ def clamp_dynamic_cap(stored: Any, user_max: int) -> Optional[int]:
         user_max = 1
     if user_max <= 1:
         return 1
-    try:
-        value = int(stored)
-    except (TypeError, ValueError):
-        return None
     return max(1, min(value, user_max))
+
+
+def compute_dynamic_cap(peak: int, user_max: int) -> int:
+    """Clamped dynamic cap: ``raw_dynamic_cap(peak)`` limited to ``1..user_max``."""
+    return clamp_dynamic_cap(raw_dynamic_cap(peak), user_max) or 1
+
+
+def apply_stored_dynamic_cap(bot: Any, effective_max: int, user_max: int) -> int:
+    """Lower ``effective_max`` by the bot's stored dynamic cap (never raises it).
+
+    The single authoritative read-side application; callers must not repeat
+    the toggle/grid checks (``is_dynamic_ceiling_enabled`` owns both).
+    """
+    if not is_dynamic_ceiling_enabled(bot):
+        return effective_max
+    dynamic = clamp_dynamic_cap(getattr(bot, "soft_ceiling_dynamic_max", None), user_max)
+    if dynamic is None:
+        return effective_max
+    return min(int(effective_max), dynamic)
+
+
+async def apply_dynamic_ceiling(db: Any, bot: Any, effective_max: int, user_max: int) -> int:
+    """Recompute (throttled, persisted) then lower ``effective_max`` by the cap."""
+    dynamic = await maybe_recompute_dynamic_cap(db, bot, user_max)
+    if dynamic is None:
+        return effective_max
+    return min(int(effective_max), max(1, int(dynamic)))
 
 
 def active_days(bot: Any, now: Optional[datetime] = None) -> float:
@@ -123,14 +126,13 @@ def active_days(bot: Any, now: Optional[datetime] = None) -> float:
     ``now - last_started_at`` counts only while ``is_active``. Aware
     datetimes are normalized to naive UTC.
     """
-    from app.utils.timeutil import utcnow
-    checked_at = _to_naive_utc(now) or utcnow()
+    checked_at = to_naive_utc(now) or utcnow()
     try:
         total = float(getattr(bot, "total_running_seconds", 0) or 0)
     except (TypeError, ValueError):
         total = 0.0
     if getattr(bot, "is_active", False):
-        started = _to_naive_utc(getattr(bot, "last_started_at", None))
+        started = to_naive_utc(getattr(bot, "last_started_at", None))
         if started is not None and checked_at is not None and checked_at >= started:
             total += (checked_at - started).total_seconds()
     return total / 86400.0
@@ -157,9 +159,7 @@ async def peak_concurrency(
     from sqlalchemy import select
 
     from app.models import Position
-    from app.utils.timeutil import utcnow
-
-    checked_at = _to_naive_utc(now) or utcnow()
+    checked_at = to_naive_utc(now) or utcnow()
     try:
         window_days = int(window_days)
     except (TypeError, ValueError):
@@ -175,13 +175,13 @@ async def peak_concurrency(
     rows = result.all()
     events: list = []
     for opened_at, closed_at, status in rows:
-        start = _to_naive_utc(opened_at)
+        start = to_naive_utc(opened_at)
         if start is None:
             continue
         if status == "open" or closed_at is None:
             end = checked_at
         else:
-            end = _to_naive_utc(closed_at)
+            end = to_naive_utc(closed_at)
         if end is None:
             end = checked_at
         if end < window_start or start > checked_at:
@@ -219,6 +219,23 @@ async def _live_open_count(db: Any, bot: Any) -> int:
     return int(result.scalar() or 0)
 
 
+async def _persist_cap(db: Any, bot: Any, value: int, at: datetime) -> None:
+    """Write the cap + recompute time and flush; restore the old state on failure.
+
+    A failed flush must not leave the in-memory bot ahead of the database (the
+    24h cooldown is only restart-proof if the timestamp really persisted), so
+    the previous values are put back and the error propagates.
+    """
+    previous = (bot.soft_ceiling_dynamic_max, bot.dynamic_ceiling_recomputed_at)
+    bot.soft_ceiling_dynamic_max = value
+    bot.dynamic_ceiling_recomputed_at = at
+    try:
+        await db.flush()
+    except Exception:
+        bot.soft_ceiling_dynamic_max, bot.dynamic_ceiling_recomputed_at = previous
+        raise
+
+
 async def maybe_recompute_dynamic_cap(
     db: Any, bot: Any, user_max: int, *, now: Optional[datetime] = None,
     open_count: Optional[int] = None,
@@ -230,18 +247,13 @@ async def maybe_recompute_dynamic_cap(
     the live open count or inside the 24h cooldown; otherwise the downward
     step halves the gap. Upward moves apply immediately.
     """
-    from app.utils.timeutil import utcnow
-
-    if getattr(bot, "strategy_type", None) == DYNAMIC_GRID_SKIP_STRATEGY:
-        logger.debug("Dynamic ceiling grid-skip for bot %s", getattr(bot, "id", None))
-        return None
-    if not is_dynamic_ceiling_enabled(bot):
+    if not is_dynamic_ceiling_enabled(bot):  # also covers the grid named skip
         return None
     try:
         user_max = int(user_max)
     except (TypeError, ValueError):
         user_max = 1
-    checked_at = _to_naive_utc(now) or utcnow()
+    checked_at = to_naive_utc(now) or utcnow()
     if not has_sufficient_history(bot, checked_at):
         return None
     try:
@@ -251,15 +263,7 @@ async def maybe_recompute_dynamic_cap(
         logger.warning("Dynamic ceiling peak lookup skipped for bot %s: %s", getattr(bot, "id", None), exc)
         return None
     raw = raw_dynamic_cap(peak)
-    stored = getattr(bot, "soft_ceiling_dynamic_max", None)
-    if isinstance(stored, Mock):
-        stored = None
-    old: Optional[int] = None
-    if stored is not None:
-        try:
-            old = int(stored)
-        except (TypeError, ValueError):
-            old = None
+    old = _stored_int(getattr(bot, "soft_ceiling_dynamic_max", None))
     if open_count is None:
         try:
             open_count = await _live_open_count(db, bot)
@@ -274,24 +278,14 @@ async def maybe_recompute_dynamic_cap(
         if raw < live:
             logger.info("Dynamic ceiling skip for bot %s: new %s below live %s", getattr(bot, "id", None), raw, live)
             return None
-        bot.soft_ceiling_dynamic_max = raw
-        bot.dynamic_ceiling_recomputed_at = checked_at
-        try:
-            await db.flush()
-        except Exception:
-            pass
+        await _persist_cap(db, bot, raw, checked_at)
         return clamp_dynamic_cap(raw, user_max)
     if raw == old:
         return clamp_dynamic_cap(old, user_max)
     if raw > old:
-        bot.soft_ceiling_dynamic_max = raw
-        bot.dynamic_ceiling_recomputed_at = checked_at
-        try:
-            await db.flush()
-        except Exception:
-            pass
+        await _persist_cap(db, bot, raw, checked_at)
         return clamp_dynamic_cap(raw, user_max)
-    last = _to_naive_utc(getattr(bot, "dynamic_ceiling_recomputed_at", None))
+    last = to_naive_utc(getattr(bot, "dynamic_ceiling_recomputed_at", None))
     if last is not None and checked_at is not None:
         try:
             elapsed = (checked_at - last).total_seconds()
@@ -308,10 +302,5 @@ async def maybe_recompute_dynamic_cap(
         return clamp_dynamic_cap(old, user_max)
     gap = old - raw
     stepped = old - math.ceil(gap / 2)
-    bot.soft_ceiling_dynamic_max = stepped
-    bot.dynamic_ceiling_recomputed_at = checked_at
-    try:
-        await db.flush()
-    except Exception:
-        pass
+    await _persist_cap(db, bot, stepped, checked_at)
     return clamp_dynamic_cap(stepped, user_max)
