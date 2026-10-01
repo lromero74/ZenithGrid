@@ -1,21 +1,31 @@
-"""Dust-remnant auto-close (Deal #1589 SXT-USDC regression).
+"""Dust auto-close LOCKED OFF (v3.57.22 protective tests).
 
-Two partial Take Profits sold 219.5 of 219.6 SXT, leaving 0.1 SXT (~$0.001,
-below the exchange minimum notional). The dust-close path only ran inside
-``execute_sell`` on a fresh sell signal — TP already fired and price fell
-back below target, so the remnant sat open forever with no re-trigger.
+v3.57.21 auto-closed five full ~$1 positions at a loss hours after deploy:
+with ~$1 base orders on a ~$1-minimum exchange, any dip below the minimum
+looked like "dust". It is not — any amount covered by base or DCA buy
+orders is a real position, and TP-only configs forbid selling at a loss.
+The wrongly closed deals were reopened and ``_is_dust_remnant`` now always
+returns False.
 
-These tests pin the re-trigger: a sub-minimum remnant with NO fresh sell
-signal is auto-closed as dust (status closed, profit booked, Trade row
-recorded so bought = sold + dust reconciles).
+These tests pin the lock with strict ``SimpleNamespace`` positions (never
+``MagicMock`` — a mock invents any attribute read, which would mask a
+broken guard). Every shape below must hold untouched: no close, no order,
+no dust Trade row, no position mutation. If a future approved rule
+re-enables auto-close, THESE tests are the ones that must change first.
 """
 
+import types
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from app.models import Trade
 from app.schemas.position import TradeResponse
 from app.trading_engine.sell_bookkeeping import _close_sell_position_as_dust
-from app.trading_engine.signal_processor.sell_decision import _decide_and_execute_sell
+from app.trading_engine.signal_processor.sell_decision import (
+    _decide_and_execute_sell,
+    _is_dust_remnant,
+)
 from app.trading_engine.trade_context import TradeContext
 
 
@@ -84,46 +94,94 @@ def _make_ctx(db, exchange, strategy, price=0.009):
     )
 
 
-async def test_no_signal_dust_remnant_auto_closes():
-    """No fresh sell signal + sub-minimum remnant -> auto dust-close."""
+def _strict_position(**overrides):
+    """Real-attribute position: SimpleNamespace raises on anything unexpected.
+
+    A MagicMock position would invent whatever the code reads, masking a
+    broken guard. Every shape below uses this.
+    """
+    fields = {
+        "id": 1711,
+        "user_id": 10,
+        "account_id": 42,
+        "bot_id": 1,
+        "product_id": "ALGO-USDC",
+        "direction": "long",
+        "product_type": "spot",
+        "status": "open",
+        "total_base_acquired": 7.8,
+        "total_quote_spent": 1.0033,
+        "total_quote_received": 0.0,
+        "average_buy_price": 0.12863,
+        "entry_fees_quote": 0.0,
+        "exit_fees_quote": 0.0,
+        "strategy_config_snapshot": {},
+        "closing_via_limit": False,
+        "limit_close_order_id": None,
+        "exit_reason": None,
+        "closed_at": None,
+        "sell_price": None,
+        "profit_quote": None,
+        "profit_percentage": None,
+        "profit_usd": None,
+    }
+    fields.update(overrides)
+    return types.SimpleNamespace(**fields)
+
+
+# Every shape that must NEVER auto-close: full ~$1 deals dipped below the
+# minimum (the v3.57.21 misfires), sub-dime crumbs, underwater crumbs.
+# (id, position overrides, price)
+NEVER_DUST_SHAPES = [
+    ("full_dollar_deal_dipped", {}, 0.12809),
+    ("profitable_subdime_crumb", {
+        "total_base_acquired": 0.1, "total_quote_spent": 0.001,
+        "total_quote_received": 2.0, "average_buy_price": 0.01,
+    }, 0.011),
+    ("underwater_crumb", {
+        "total_base_acquired": 0.1, "total_quote_spent": 0.001,
+        "total_quote_received": 2.0, "average_buy_price": 0.01,
+    }, 0.009),
+    ("half_buck_stub", {
+        "total_base_acquired": 11.05, "total_quote_spent": 0.495,
+        "total_quote_received": 4.0, "average_buy_price": 0.0448,
+    }, 0.0448),
+]
+
+
+@pytest.mark.parametrize(
+    "shape,overrides,price",
+    [pytest.param(s, o, p, id=s) for s, o, p in NEVER_DUST_SHAPES],
+)
+async def test_dust_autoclose_locked_off(shape, overrides, price):
+    """The lock itself: _is_dust_remnant is False for every shape, and the
+    exchange object is never even touched (object() has no methods — any
+    use of it raises)."""
+    position = _strict_position(**overrides)
+    assert await _is_dust_remnant(object(), position.product_id, position, price) is False
+
+
+async def test_no_signal_never_closes_without_signal():
+    """Decision level: no sell signal means hold with the position byte-for-byte
+    untouched — no close, no order, no dust Trade row. Covers the full $1
+    deal shape from the v3.57.21 misfires."""
     db = _make_db()
     exchange = _make_exchange()
     strategy = MagicMock()
     strategy.should_sell = AsyncMock(return_value=(False, "price below TP target - holding"))
     ctx = _make_ctx(db, exchange, strategy)
-    position = _make_position()
+    position = _strict_position()
+    before = vars(position).copy()
     signal_data = {"signal_type": "hold", "indicators": {}}
 
-    sm = MagicMock()
-    sm.is_shutting_down = False
-    sm.increment_in_flight = AsyncMock()
-    sm.decrement_in_flight = AsyncMock()
+    result = await _decide_and_execute_sell(ctx, position, signal_data, [], None)
 
-    with (
-        patch("app.trading_engine.sell_executor.shutdown_manager", sm),
-        patch("app.trading_engine.sell_executor.ensure_product_precision", new_callable=AsyncMock),
-        patch("app.trading_engine.sell_executor.get_base_precision", return_value=1),
-        patch("app.services.order_validation.validate_order_size",
-              AsyncMock(return_value=(False, "Order size 0.0009 USDC is below minimum"))),
-        patch("app.trading_engine.sell_bookkeeping.broadcast_backend", AsyncMock()),
-    ):
-        result = await _decide_and_execute_sell(ctx, position, signal_data, [], None)
-
-    assert result["action"] == "sell"
-    assert position.status == "closed"
-    assert position.sell_price == 0.009
-    assert position.profit_quote is not None
-    assert position.profit_percentage is not None
-    # No exchange order may be submitted for an unsellable remnant.
+    assert result["action"] == "hold"
+    assert position.status == "open"
+    # Untouched: any mutation (status, profit, exit reason, totals) fails here.
+    assert vars(position) == before
     ctx.trading_client.sell.assert_not_awaited()
-    # Dust close records a Trade row so per-deal history reconciles.
-    dust_trades = [
-        o for o in db.added
-        if isinstance(o, Trade) and getattr(o, "trade_type", None) == "dust"
-    ]
-    assert len(dust_trades) == 1
-    assert dust_trades[0].side == "sell"
-    assert dust_trades[0].base_amount == 0.1
+    assert [o for o in db.added if isinstance(o, Trade)] == []
 
 
 async def test_dust_close_records_trade_row():
