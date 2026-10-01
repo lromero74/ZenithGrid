@@ -115,3 +115,18 @@ class TestIsEncrypted:
 
     def test_gAAAAA_prefix_detected(self):
         assert is_encrypted("gAAAAAB_fake_token_here") is True
+
+
+class TestDecryptIfEncrypted:
+    def test_plaintext_passes_through(self):
+        from app.encryption import decrypt_if_encrypted
+        assert decrypt_if_encrypted("plain-value") == "plain-value"
+
+    def test_fernet_token_is_decrypted(self, mock_settings):
+        from app.encryption import decrypt_if_encrypted, encrypt_value
+        assert decrypt_if_encrypted(encrypt_value("secret-value")) == "secret-value"
+
+    @pytest.mark.parametrize("empty", [None, ""])
+    def test_empty_is_none(self, empty):
+        from app.encryption import decrypt_if_encrypted
+        assert decrypt_if_encrypted(empty) is None

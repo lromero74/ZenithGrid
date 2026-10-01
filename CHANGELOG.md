@@ -1,5 +1,26 @@
 # Changelog
 
+## [v3.57.24] - 2026-10-01
+
+### Fixed
+
+- Dynamic Deal Ceiling: if saving a new ceiling fails, the previous
+  ceiling and its 24-hour cooldown timer are kept instead of being
+  silently lost, so a restart can no longer skip the wait.
+- Admin: assigning the same role or permission twice in one request
+  was wrongly rejected or crashed; duplicates are now ignored.
+
+### Changed
+
+- Connecting a live Coinbase key now gives up cleanly after 15
+  seconds if Coinbase does not answer the permissions check (the key
+  is rejected, never accepted unchecked).
+- Internal cleanup with no behavior change: one shared formula and
+  one helper for the dynamic ceiling, one shared credential-decrypt
+  helper, one shared ID-validation helper for admin roles, and the
+  disabled auto dust-close code was removed so it cannot be switched
+  back on by accident.
+
 ## [v3.57.23] - 2026-10-01
 
 ### Added

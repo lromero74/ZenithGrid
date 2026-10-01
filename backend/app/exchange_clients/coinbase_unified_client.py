@@ -217,6 +217,10 @@ class CoinbaseClient:
         """Get specific account details"""
         return await account_balance_api.get_account(self._request, account_id)
 
+    async def get_key_permissions(self) -> Dict[str, Any]:
+        """Get this API key's permission flags (can_view / can_trade / can_transfer)"""
+        return await account_balance_api.get_key_permissions(self._request)
+
     async def get_portfolios(self) -> List[Dict[str, Any]]:
         """Get list of all portfolios"""
         return await account_balance_api.get_portfolios(self._request)

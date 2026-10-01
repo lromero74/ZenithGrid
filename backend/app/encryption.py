@@ -88,11 +88,19 @@ def is_encrypted(value: str) -> bool:
     return value.startswith("gAAAAA")
 
 
+def decrypt_if_encrypted(value: str | None) -> str | None:
+    """Plaintext of a stored credential: Fernet tokens are decrypted, legacy
+    plaintext passes through, empty values become None."""
+    if not value:
+        return None
+    return decrypt_value(value) if is_encrypted(value) else value
+
+
 def mask_api_key(val: str | None) -> str | None:
     """Mask an encrypted or plaintext API key for safe API responses."""
     if not val:
         return None
-    plain = decrypt_value(val) if is_encrypted(val) else val
+    plain = decrypt_if_encrypted(val)
     if len(plain) <= 8:
         return "****"
     return plain[:4] + "****" + plain[-4:]
