@@ -137,6 +137,22 @@ def pytest_addoption(parser):
     parser.addoption("--write-ledger", action="store_true", help="regenerate parity/route_ledger.json")
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _close_shared_http_sessions():
+    """Close the market-metrics shared aiohttp session at session teardown.
+
+    The py_app runs with no lifespan, so app shutdown (which now closes the
+    session in prod) never fires here — without this the session outlives
+    the process and warns "Unclosed client session" at teardown.
+    """
+    yield
+    import asyncio
+
+    from app.services.market_metrics_service import close_shared_session
+
+    asyncio.run(close_shared_session())
+
+
 def covered_routes(session_items) -> set[str]:
     covered: set[str] = set()
     for item in session_items:
