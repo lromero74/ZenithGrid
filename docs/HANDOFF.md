@@ -212,6 +212,13 @@ If this file and reality disagree, fix the file.
   rate is still ~400/s after warmup completes, that is the next bug.
   Also: valkey maxmemory is unset (unbounded) — needs a cap + eviction
   policy before any host move.
+- **Valkey cap APPLIED 2026-10-01**: `maxmemory 1gb` + `volatile-lru`,
+  live via CONFIG SET and durable in `~/zenithgrid-redis-data/valkey.conf`
+  (backup `valkey.conf.bak-20261001`). Key audit: TTL-less fencing/
+  ownership records are immune under volatile-*; bulk candle windows are
+  TTL'd + rebuildable; allkeys-lru disqualified (would eat ownership).
+  evicted_keys 0 at apply. Watch stays: sustained evicted_keys > 0 = page
+  (fence erosion).
 - **Old-process QueuePool exhaustion (2026-10-01, pre-restart)**: the
   pre-3.57.17 trader logged SQLAlchemy pool timeouts (12+7 exhausted) in
   its final rebuild minutes; new process shows 0 in 12 min post-restart.
