@@ -547,7 +547,7 @@ export default function Positions() {
                   {sortBy !== 'invested' && <span className="opacity-30">↕</span>}
                 </div>
                 <div className="col-span-1 flex items-center gap-1 text-slate-500">
-                  <span>Status</span>
+                  <span>Safety Orders</span>
                 </div>
                 <div
                   className="col-span-1 flex items-center gap-1 cursor-pointer hover:text-slate-300"
