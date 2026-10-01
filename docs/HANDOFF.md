@@ -267,6 +267,24 @@ If this file and reality disagree, fix the file.
 
 ## Done recently
 
+- 2026-10-01 v3.57.22 (protective): auto dust-close LOCKED OFF —
+  v3.57.21's re-trigger mistook full ~$1 deals dipped under the $1 order
+  minimum for dust and closed 20 deals at small losses (worst -$0.43)
+  across three waves (it re-fired on reopened deals while old code was
+  live). All 20 reopened with histories restored; zero dust-closed rows
+  remain; `_is_dust_remnant` always False, pinned by parametrized lock
+  tests over every misfire shape + a decision-level hold-untouched test.
+  Full-ledger audit after: all 3,475 closed deals (paper+live) reprice
+  from trade rows to within $0.01 — 61 partial→dust under-bookings
+  repaired, 4 unconfirmed fills got reconstructed sell rows, EIGEN
+  partial proceeds restored, #1589 dust line written. Both roles
+  healthy, trading live, warmup rebuilding after the restarts.
+- 2026-10-01 v3.57.21: dust-remnant re-trigger (later locked off, see
+  above) + lifetime deal-profit accumulation (partial gains survive the
+  final close; exit-fee double count fixed — kept, all green) + Closing
+  strip for exits in flight + sub-cent values with dust note + Dust
+  Close history label. Frontend releases v3.57.21/v3.57.22 built
+  off-host and activated.
 - 2026-09-28 v3.57.7: capture CPU round 2 — one shared validated window
   per (product, as-of end) from the union of subscriptions' lookbacks,
   sliced per subscription via `StreamCandlePipeline.narrow_snapshot`
