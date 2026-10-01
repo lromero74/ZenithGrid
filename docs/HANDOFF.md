@@ -369,6 +369,11 @@ If this file and reality disagree, fix the file.
 
 ## Next (in priority order)
 
+0. Pinned (Louis, 2026-10-01): setup-time *warning* (never a block) when a
+   bot's base order sits within a few percent of the exchange minimum —
+   our version of 3Commas' front-door minimums, since ~$1 base orders on
+   a ~$1 minimum go temporarily unsellable on any dip. Spec on request.
+
 1. If trading stalls again: capture evidence first (`py-spy dump` of the
    trader into a throwaway install, several samples, plus CPU), then restart
    the trader (`zgctl.py restart trader --yes`) and fix the cause.
