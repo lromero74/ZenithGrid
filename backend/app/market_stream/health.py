@@ -54,9 +54,22 @@ def pipeline_history_telemetry(pipeline: Any) -> dict[str, int | float] | None:
         "last_chunk_seconds": getattr(pipeline, "history_last_chunk_seconds", None),
         "max_chunk_seconds": getattr(pipeline, "history_max_chunk_seconds", None),
         "last_call_seconds": getattr(pipeline, "history_last_call_seconds", None),
+        "buffer_evicted": getattr(pipeline, "history_buffer_evicted", None),
+        "flush_cycles": getattr(pipeline, "history_flush_cycles", None),
+        "last_flush_rows": getattr(pipeline, "history_last_flush_rows", None),
     }
-    counters = ("write_failures", "write_dropped", "chunks_written")
-    durations = ("last_chunk_seconds", "max_chunk_seconds", "last_call_seconds")
+    depth_fn = getattr(pipeline, "history_buffer_depth", None)
+    age_fn = getattr(pipeline, "history_last_flush_age_seconds", None)
+    telemetry["buffer_depth"] = depth_fn() if callable(depth_fn) else None
+    telemetry["last_flush_age_seconds"] = age_fn() if callable(age_fn) else None
+    counters = (
+        "write_failures", "write_dropped", "chunks_written",
+        "buffer_depth", "buffer_evicted", "flush_cycles", "last_flush_rows",
+    )
+    durations = (
+        "last_chunk_seconds", "max_chunk_seconds", "last_call_seconds",
+        "last_flush_age_seconds",
+    )
     if all(_is_counter(telemetry[key]) for key in counters) and all(
         _is_seconds(telemetry[key]) for key in durations
     ):
@@ -197,8 +210,14 @@ class StreamHealthTracker:
 
     def record_history_telemetry(self, telemetry: dict[str, int | float]) -> None:
         """Record durable-candle-window write outcomes for stream health."""
-        counters = ("write_failures", "write_dropped", "chunks_written")
-        durations = ("last_chunk_seconds", "max_chunk_seconds", "last_call_seconds")
+        counters = (
+            "write_failures", "write_dropped", "chunks_written",
+            "buffer_depth", "buffer_evicted", "flush_cycles", "last_flush_rows",
+        )
+        durations = (
+            "last_chunk_seconds", "max_chunk_seconds", "last_call_seconds",
+            "last_flush_age_seconds",
+        )
         if (
             not isinstance(telemetry, dict)
             or set(telemetry) != set(counters) | set(durations)
