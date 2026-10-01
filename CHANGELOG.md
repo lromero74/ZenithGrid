@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.29] - 2026-10-01
+
+### Fixed
+
+- Candle-history writes now commit one series at a time: a big boundary batch (hundreds of series, ~6 seconds on a million-row table) no longer risks one 2-second timeout wiping out the whole batch — a stuck series costs only its own chunk, earlier chunks stay saved, and the rest refill from repair. Small live batches also slip through between chunks instead of waiting out a whole boundary. Write durations (last/longest chunk, last call, chunks saved) now show in stream health.
+
 ## [v3.57.28] - 2026-10-01
 
 ### Fixed
