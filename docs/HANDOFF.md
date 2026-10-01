@@ -131,10 +131,16 @@ If this file and reality disagree, fix the file.
   writers, opposite lock order), aborting finalize/repair iterations —
   plausible cause of the choppy warmup. v3.57.28 (branch
   `fix/candle-trim-deadlock`, backend-only, no migration) fixes the root
-  cause: single range trim, deterministic write order, serialized writer,
-  30 s timeout, failures counted not raised. P1a remainder (flag default
+  cause: single range trim, deterministic write order, serialized writer
+  with a 2 s bound, failures/drops counted not raised. v3.57.28 shipped
+  to git
+  (not deployed — HOLD with .29 for one restart). v3.57.29 in flight
+  (branch fix/candle-write-chunking): per-series transactions, per-chunk
+  2 s + whole-call 15 s bounds, duration telemetry — because a
+  whole-universe boundary measures p50 5.7 s on a 1M-row table (probe in
+  /tmp/candle-bench, scratch only). P1a remainder (flag default
   OFF — note: this pauses today's live writes until cutover; exchange key;
-  resume validation; migration 108) follows as v3.57.29+.
+  resume validation; migration 108) follows after.
 
 ## State (2026-09-29 ~13:00 UTC)
 

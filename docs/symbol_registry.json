@@ -1734,15 +1734,16 @@
     "classes": {},
     "functions": [
       "_decimal",
-      "_series_of",
       "_to_candle",
       "_to_record",
       "_trim_series",
       "_trim_statement",
       "_upsert_statement",
+      "group_closed_candles",
       "history_window_limit",
       "load_history_windows",
-      "persist_closed_candles"
+      "persist_closed_candles",
+      "persist_one_series"
     ]
   },
   "backend/app/market_stream/candle_store.py": {
@@ -2141,6 +2142,8 @@
       ]
     },
     "functions": [
+      "_is_counter",
+      "_is_seconds",
       "pipeline_history_telemetry",
       "read_published_stream_health"
     ]
@@ -2317,7 +2320,7 @@
   "backend/app/market_stream/pipeline_history.py": {
     "classes": {
       "StreamHistoryPersistenceMixin": [
-        "_persist_batch_locked",
+        "_persist_one_chunk",
         "configure_history_persistence",
         "history_lookbacks",
         "persist_closed_history",

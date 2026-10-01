@@ -133,12 +133,12 @@ class TestWriterFailureIsolation:
         pipeline.configure_history_persistence(factory)
         pipeline.history_write_timeout_seconds = 0.2
 
-        async def _slow(*args, **kwargs):
+        async def _slow(factory_arg, product_id, timeframe, series_candles, lookback):
             await asyncio.sleep(5)
             return 99
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(history_mixin, "persist_closed_candles", _slow)
+        monkeypatch.setattr(history_mixin, "persist_one_series", _slow)
         try:
             started = time.monotonic()
             result = await pipeline.persist_closed_history(_series([BASE_START]))
@@ -167,9 +167,9 @@ class TestWriterSerialization:
         max_entered = 0
         overlap_seen = False
 
-        real_persist = history_mixin.persist_closed_candles
+        real_one = history_mixin.persist_one_series
 
-        async def _tracking(factory_arg, candles, lookbacks_arg):
+        async def _tracking(factory_arg, product_id, timeframe, series_candles, lookback):
             nonlocal entered, max_entered, overlap_seen
             entered += 1
             max_entered = max(max_entered, entered)
@@ -177,12 +177,14 @@ class TestWriterSerialization:
                 overlap_seen = True
             try:
                 await asyncio.sleep(0.05)
-                return await real_persist(factory_arg, candles, lookbacks_arg)
+                return await real_one(
+                    factory_arg, product_id, timeframe, series_candles, lookback
+                )
             finally:
                 entered -= 1
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(history_mixin, "persist_closed_candles", _tracking)
+        monkeypatch.setattr(history_mixin, "persist_one_series", _tracking)
         try:
             batch_a = _series([BASE_START + 300 * i for i in range(8)])
             batch_b = _series([BASE_START + 300 * i for i in range(4, 12)])
@@ -223,11 +225,11 @@ class TestBoundedClosePath:
         pipeline.configure_history_persistence(factory)
         pipeline.history_write_timeout_seconds = 0.5
 
-        async def _hang_forever(*args, **kwargs):
+        async def _hang_forever(factory_arg, product_id, timeframe, series_candles, lookback):
             await asyncio.Event().wait()
 
         monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(history_mixin, "persist_closed_candles", _hang_forever)
+        monkeypatch.setattr(history_mixin, "persist_one_series", _hang_forever)
         try:
             started = time.monotonic()
             results = await asyncio.gather(
@@ -345,6 +347,204 @@ class TestTrimDeadlock:
         ]
 
 
+class TestChunkedWrites:
+    @pytest.mark.asyncio
+    async def test_slow_chunk_aborts_batch_keeps_earlier_chunks(
+        self, async_engine, monkeypatch
+    ):
+        """A stuck series costs one chunk timeout, not the batch.
+
+        Series are committed one at a time; when the second chunk hangs past
+        the bound, the batch stops (failure counted) with the first chunk's
+        rows already durable.
+        """
+        import app.market_stream.pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        lookbacks = {
+            ("AAA-USD", "FIVE_MINUTE"): 5,
+            ("ZZZ-USD", "FIVE_MINUTE"): 5,
+        }
+        pipeline.configure_requirements(lookbacks)
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        pipeline.history_write_timeout_seconds = 0.2
+
+        real_one = history_module.persist_one_series
+        calls = 0
+
+        async def _hang_second(factory_arg, product_id, timeframe, series_candles, lookback):
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                await asyncio.Event().wait()
+            return await real_one(
+                factory_arg, product_id, timeframe, series_candles, lookback
+            )
+
+        monkeypatch.setattr(history_module, "persist_one_series", _hang_second)
+
+        written = await pipeline.persist_closed_history(
+            _series([BASE_START], product_id="AAA-USD")
+            + _series([BASE_START], product_id="ZZZ-USD")
+        )
+
+        assert written == 1
+        assert pipeline.history_write_failures == 1
+        assert pipeline.history_write_dropped == 0
+        async with _session_factory(async_engine)() as session:
+            remaining = (
+                (await session.execute(select(func.count()).select_from(StreamCandleHistory)))
+                .scalar_one()
+            )
+        assert remaining == 1
+
+    @pytest.mark.asyncio
+    async def test_boundary_sized_call_finishes_all_chunks(self, async_engine, monkeypatch):
+        """1200 stubbed-5ms chunks complete: no whole-call cancellation.
+
+        A prod-scale boundary must land every chunk inside the call deadline
+        (per-chunk bound only bites the stuck one).
+        """
+        import app.market_stream.pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        lookbacks = {
+            (f"P{p:04d}-USD", "FIVE_MINUTE"): 5 for p in range(1200)
+        }
+        pipeline.configure_requirements(lookbacks)
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+
+        async def _five_ms(factory_arg, product_id, timeframe, series_candles, lookback):
+            await asyncio.sleep(0.005)
+            return len(series_candles)
+
+        monkeypatch.setattr(history_module, "persist_one_series", _five_ms)
+
+        batch = [
+            candle
+            for p in range(1200)
+            for candle in _series([BASE_START], product_id=f"P{p:04d}-USD")
+        ]
+        started = time.monotonic()
+        written = await pipeline.persist_closed_history(batch)
+        elapsed = time.monotonic() - started
+
+        assert written == 1200
+        assert pipeline.history_chunks_written == 1200
+        assert pipeline.history_write_failures == 0
+        assert pipeline.history_write_dropped == 0
+        assert elapsed < pipeline.history_call_deadline_seconds
+        assert pipeline.history_last_call_seconds > 0.0
+
+    @pytest.mark.asyncio
+    async def test_call_deadline_aborts_huge_batch(self, async_engine, monkeypatch):
+        import app.market_stream.pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        lookbacks = {
+            (f"P{p:04d}-USD", "FIVE_MINUTE"): 5 for p in range(200)
+        }
+        pipeline.configure_requirements(lookbacks)
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        pipeline.history_call_deadline_seconds = 0.5
+
+        async def _five_ms(factory_arg, product_id, timeframe, series_candles, lookback):
+            await asyncio.sleep(0.005)
+            return len(series_candles)
+
+        monkeypatch.setattr(history_module, "persist_one_series", _five_ms)
+
+        batch = [
+            candle
+            for p in range(200)
+            for candle in _series([BASE_START], product_id=f"P{p:04d}-USD")
+        ]
+        written = await pipeline.persist_closed_history(batch)
+
+        assert 0 < written < 200
+        assert pipeline.history_write_failures == 1
+        assert pipeline.history_last_call_seconds >= 0.5
+
+    @pytest.mark.asyncio
+    async def test_small_batch_proceeds_around_boundary_chunks(
+        self, async_engine, monkeypatch
+    ):
+        """Per-chunk locks let small batches through mid-boundary.
+
+        A boundary chunk in flight sheds an arriving small batch (dropped,
+        not queued); once released, the boundary finishes and the small
+        batch lands on retry. Deterministic via gate events, no timing.
+        """
+        import app.market_stream.pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        lookbacks = {
+            (product, "FIVE_MINUTE"): 5
+            for product in ("AAA-USD", "MMM-USD", "ZZZ-USD", "QQQ-USD")
+        }
+        pipeline.configure_requirements(lookbacks)
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        real_one = history_module.persist_one_series
+
+        async def _gate_first(factory_arg, product_id, timeframe, series_candles, lookback):
+            if product_id == "AAA-USD":
+                entered.set()
+                await release.wait()
+            return await real_one(
+                factory_arg, product_id, timeframe, series_candles, lookback
+            )
+
+        monkeypatch.setattr(history_module, "persist_one_series", _gate_first)
+
+        boundary = asyncio.ensure_future(
+            pipeline.persist_closed_history(
+                _series([BASE_START], product_id="AAA-USD")
+                + _series([BASE_START], product_id="MMM-USD")
+                + _series([BASE_START], product_id="ZZZ-USD")
+            )
+        )
+        await entered.wait()
+        shed = await pipeline.persist_closed_history(
+            _series([BASE_START], product_id="QQQ-USD")
+        )
+        release.set()
+        assert await boundary == 3
+
+        landed = await pipeline.persist_closed_history(
+            _series([BASE_START], product_id="QQQ-USD")
+        )
+
+        assert shed == 0
+        assert landed == 1
+        assert pipeline.history_write_dropped == 1
+        assert pipeline.history_write_failures == 0
+        assert pipeline.history_chunks_written == 4
+
+    @pytest.mark.asyncio
+    async def test_chunk_durations_recorded(self, async_engine):
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({("BTC-USD", "FIVE_MINUTE"): 5})
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+
+        assert pipeline.history_last_chunk_seconds == 0.0
+        assert pipeline.history_max_chunk_seconds == 0.0
+
+        written = await pipeline.persist_closed_history(_series([BASE_START]))
+
+        assert written == 1
+        assert pipeline.history_last_chunk_seconds > 0.0
+        assert pipeline.history_max_chunk_seconds >= pipeline.history_last_chunk_seconds
+
+
 class TestTrimStatementShape:
     def test_trim_is_a_single_range_delete_without_not_in(self):
         """Pin the prod-hurting statement shape: no NOT IN list trim.
@@ -404,7 +604,9 @@ class TestDeterministicSeriesOrder:
 
 class TestBatchAtomicity:
     @pytest.mark.asyncio
-    async def test_crash_mid_batch_leaves_consistent_table(self, async_engine, monkeypatch):
+    async def test_crash_mid_batch_keeps_earlier_series_rolls_back_failed_one(
+        self, async_engine, monkeypatch
+    ):
         """A failure halfway through must roll back the whole batch."""
         import app.market_stream.candle_history_store as store
 
@@ -419,12 +621,16 @@ class TestBatchAtomicity:
         def _fail_on_second(dialect_name, record):
             nonlocal calls
             calls += 1
-            if calls >= 2:
+            if calls >= 3:
                 raise RuntimeError("crash mid-batch")
             return real_upsert(dialect_name, record)
 
         monkeypatch.setattr(store, "_upsert_statement", _fail_on_second)
 
+        # v3.57.29 chunks per series (one transaction each) so a big-batch
+        # timeout loses a chunk, not the batch: the store stays strict (the
+        # failed series raises) while earlier series stay committed; the
+        # pipeline mixin is what swallows and aborts.
         with pytest.raises(RuntimeError, match="crash mid-batch"):
             await persist_closed_candles(
                 factory,
@@ -433,9 +639,15 @@ class TestBatchAtomicity:
                 lookbacks,
             )
 
+        loaded = await load_history_windows(
+            factory, {("BTC-USD", "FIVE_MINUTE"): 5}
+        )
+        assert [c.start for c in loaded[("BTC-USD", "FIVE_MINUTE")]] == [
+            BASE_START, BASE_START + 300
+        ]
         async with factory() as session:
             remaining = (
                 (await session.execute(select(func.count()).select_from(StreamCandleHistory)))
                 .scalar_one()
             )
-        assert remaining == 0
+        assert remaining == 2
