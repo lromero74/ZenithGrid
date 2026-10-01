@@ -141,6 +141,12 @@ If this file and reality disagree, fix the file.
   /tmp/candle-bench, scratch only). P1a remainder (flag default
   OFF — note: this pauses today's live writes until cutover; exchange key;
   resume validation; migration 108) follows after.
+- **Follow-ups for the next candle PR (Claude C-027, non-blocking):**
+  F1 — `persist_closed_candles` has no production callers left (17 test
+  references only): remove it and point tests at `persist_one_series` /
+  the mixin, or justify it as a public batch API. F2 — at a boundary the
+  repair/finalize path still awaits ~6 s of sequential chunk writes
+  inline; the P1a background flusher should move that off the close path.
 
 ## State (2026-09-29 ~13:00 UTC)
 
