@@ -5797,6 +5797,19 @@
       "deployed_quote"
     ]
   },
+  "backend/app/trading_engine/restricted_pairs.py": {
+    "classes": {},
+    "functions": [
+      "_park_key",
+      "_response_body",
+      "check_pair_tradable",
+      "exchange_error_text",
+      "is_limit_only_rejection",
+      "park_pair",
+      "park_remaining",
+      "venue_for_bot"
+    ]
+  },
   "backend/app/trading_engine/sell_bookkeeping.py": {
     "classes": {},
     "functions": [
