@@ -24,7 +24,6 @@
   product's precision cannot be fetched, instead of failing at the
   exchange.
 
-
 ## [v3.57.25] - 2026-10-01
 
 ### Changed
