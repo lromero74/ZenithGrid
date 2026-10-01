@@ -119,6 +119,26 @@ def _isolate_rate_limit_db(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Account-exchange cache isolation
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _isolate_account_exchange_cache():
+    """Clear the account-exchange cache around every test.
+
+    get_account_exchange() caches by account_id in-process, but each test
+    gets a fresh (rolled-back or in-memory) database where ids are reused —
+    a stale entry would scope one test's bot to another test's venue.
+    """
+    from app.services.coin_category_filter import reset_account_exchange_cache
+
+    reset_account_exchange_cache()
+    yield
+    reset_account_exchange_cache()
+
+
+# ---------------------------------------------------------------------------
 # Database fixtures
 # ---------------------------------------------------------------------------
 

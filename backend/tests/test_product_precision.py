@@ -395,3 +395,57 @@ class TestFloorToPrecision:
     def test_exact_value_unchanged(self):
         from app.product_precision import floor_to_precision
         assert floor_to_precision(0.5, 8) == pytest.approx(0.5)
+
+
+class TestStablecoinQuoteFallback:
+    """Unknown stablecoin quotes must fall back to 2 decimals, not 8.
+
+    Prod 2026-09-16..10-01: 125 failed deals with
+    PREVIEW_INVALID_QUOTE_SIZE_PRECISION, all on USDC-quoted pairs whose
+    quote_size was formatted at the 8-decimal fallback.
+    """
+
+    def test_unknown_usdc_pair_defaults_to_two(self):
+        pp._PRECISION_CACHE = {}
+        assert pp.get_quote_precision("SOME-NEW-COIN-USDC") == 2
+
+    def test_unknown_usdt_eurc_pairs_default_to_two(self):
+        pp._PRECISION_CACHE = {}
+        assert pp.get_quote_precision("SOME-NEW-COIN-USDT") == 2
+        assert pp.get_quote_precision("SOME-NEW-COIN-EURC") == 2
+
+    def test_btc_and_exotic_fallbacks_unchanged(self):
+        pp._PRECISION_CACHE = {}
+        assert pp.get_quote_precision("SOME-NEW-COIN-BTC") == 6
+        assert pp.get_quote_precision("SOME-NEW-COIN-ETH") == 8
+
+
+class TestEnsureReturnsKnown:
+    """ensure_product_precision reports whether precision is known after."""
+
+    @pytest.mark.asyncio
+    async def test_true_when_already_known(self):
+        pp._PRECISION_CACHE = dict(SAMPLE_PRECISION_DATA)
+        assert await pp.ensure_product_precision("DASH-BTC") is True
+
+    @pytest.mark.asyncio
+    async def test_true_after_fetch(self):
+        from unittest.mock import AsyncMock
+        pp._PRECISION_CACHE = {}
+        api_response = {"base_increment": "1", "quote_increment": "0.01"}
+        with patch(
+            "app.coinbase_api.public_market_data.get_product",
+            AsyncMock(return_value=api_response),
+        ):
+            with patch("builtins.open", mock_open()):
+                assert await pp.ensure_product_precision("NEW2-USD") is True
+
+    @pytest.mark.asyncio
+    async def test_false_when_fetch_fails(self):
+        from unittest.mock import AsyncMock
+        pp._PRECISION_CACHE = {}
+        with patch(
+            "app.coinbase_api.public_market_data.get_product",
+            AsyncMock(side_effect=Exception("network error")),
+        ):
+            assert await pp.ensure_product_precision("FAIL2-USD") is False

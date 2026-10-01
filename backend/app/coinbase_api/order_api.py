@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
 from app.precision import format_base_amount_for_api
+from app import product_precision as _product_precision
 from app.product_precision import format_quote_amount_for_product, format_base_amount_for_product
 from app.exchange_clients.order_identity import validate_client_order_id
 
@@ -49,6 +50,13 @@ async def create_market_order(
         formatted_size = format_base_amount_for_product(float(size), product_id)
         order_config["market_market_ioc"]["base_size"] = formatted_size
     elif funds:
+        # Fail closed: fetch real precision first so quote_size never goes
+        # out with a guessed fallback (prod: PREVIEW_INVALID_QUOTE_SIZE_PRECISION
+        # on USDC pairs formatted at the 8-decimal fallback).
+        if not await _product_precision.ensure_product_precision(product_id):
+            raise ValueError(
+                f"Unknown precision for {product_id}: refusing to submit funds order"
+            )
         # Format quote amount with product-specific precision
         # Uses precision lookup table from Coinbase API to ensure exact requirements
         formatted_funds = format_quote_amount_for_product(float(funds), product_id)
