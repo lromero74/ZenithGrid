@@ -535,7 +535,9 @@ start_backend() {
         fi
 
         cd "$BACKEND_DIR"
-        nohup ./venv/bin/python -m uvicorn app.main:app \
+        # Laptop gets INFO logs via the env knob (prod sets nothing, so its
+        # logging behavior is unchanged until ops sets the knob explicitly).
+        LOG_LEVEL=INFO nohup ./venv/bin/python -m uvicorn app.main:app \
             --host 127.0.0.1 --port $BACKEND_PORT --reload \
             > "$BACKEND_LOG" 2>&1 &
         local backend_pid=$!
