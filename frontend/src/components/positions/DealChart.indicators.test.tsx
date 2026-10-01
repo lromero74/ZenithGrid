@@ -33,12 +33,13 @@ vi.mock('lightweight-charts', () => ({
     }
   },
   ColorType: { Solid: 'solid' },
+  LineStyle: { Solid: 0, Dotted: 1, Dashed: 2, LargeDashed: 3, SparseDotted: 4 },
 }))
 
 const candles = Array.from({ length: 60 }, (_, i) => {
   const close = 100 + i * 0.5 + (i % 3)
   return {
-    time: `2026-09-${String((i % 28) + 1).padStart(2, '0')}`,
+    time: 1700000000 + i * 300,
     open: close - 0.2,
     high: close + 0.4,
     low: close - 0.4,
@@ -128,6 +129,23 @@ describe('DealChart oscillators', () => {
       expect(plotted('rsi-1').length).toBeGreaterThan(0)
     )
     inRange(plotted('rsi-1'), 0, 100)
+  })
+
+  test('RSI shows the 30-70 band', async () => {
+    await mount()
+    await waitFor(() =>
+      expect(plotted('rsi-1').length).toBeGreaterThan(0)
+    )
+    // Band lines span every candle (an RSI point may land on a band level
+    // too, so assert full-span coverage, not an exact count).
+    for (const level of [30, 70]) {
+      const times = new Set(
+        plotted('rsi-1')
+          .filter((p) => p.value === level)
+          .map((p) => String(p.time))
+      )
+      expect(times.size).toBeGreaterThanOrEqual(60)
+    }
   })
 
   test('MACD draws macd, signal and histogram', async () => {
