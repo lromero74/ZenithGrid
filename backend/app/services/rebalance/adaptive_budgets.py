@@ -267,6 +267,23 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
                 )
             else:
                 effective_max = user_max
+            # Dynamic decay: min() the trailing-peak cap (stored UNCLAMPED,
+            # clamp applies at read). Default off; grid bots skip.
+            try:
+                from unittest.mock import Mock as _Mock
+                from app.trading_engine.dynamic_ceiling import (
+                    DYNAMIC_GRID_SKIP_STRATEGY as _GRID_SKIP,
+                    clamp_dynamic_cap as _clamp_dyn,
+                    is_dynamic_ceiling_enabled as _dyn_enabled,
+                )
+                if _dyn_enabled(bot) and getattr(bot, "strategy_type", None) != _GRID_SKIP:
+                    _stored = getattr(bot, "soft_ceiling_dynamic_max", None)
+                    if _stored is not None and not isinstance(_stored, _Mock):
+                        _dyn = _clamp_dyn(_stored, user_max)
+                        if _dyn is not None:
+                            effective_max = min(int(effective_max), int(_dyn))
+            except Exception as exc:
+                logger.warning("Dynamic ceiling borrower-cap skipped: %s", exc)
             # Utilization comes back as % of the LIVE budget; the engine
             # contract is a fraction of the TARGET budget.
             utilization = await compute_budget_utilization(exchange, bot, open_positions)

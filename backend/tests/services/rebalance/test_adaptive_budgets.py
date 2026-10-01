@@ -729,3 +729,36 @@ async def test_soft_ceiling_uses_the_shared_deal_cost(_clean_adaptive_state):
     assert ceiling == soft_ceiling_max(5000.0, min_quote * 2.0, 30) == 25
     assert soft_ceiling_max(0.0, 200.0, 30) == 1
     assert soft_ceiling_max(1e9, 200.0, 30) == 30
+
+
+@pytest.mark.asyncio
+async def test_borrower_at_dynamic_cap_borrows_despite_soft_headroom(db_session, _clean_adaptive_state):
+    """Dynamic decay is min()'d into the borrower capacity.
+
+    Soft ceiling at target allows 25 deals but the stored UNCLAMPED dynamic
+    value clamps to 3; holding 3 deals the borrower is full and must borrow.
+    Without the min() it would sit below capacity and the pass would no-op.
+    """
+    user = await _make_user(db_session, "adaptive-dyncap@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_soft_ceiling_bot(db_session, user, account, "Lender", 50.0, 50.0, 24, ["ETH-USDC"])
+    borrower = await _make_soft_ceiling_bot(db_session, user, account, "Borrower", 50.0, 50.0, 26, ["ETH-USDC"])
+    for bot in (lender, borrower):
+        bot.strategy_config = {**bot.strategy_config, "dynamic_soft_ceiling": True}
+        bot.soft_ceiling_dynamic_max = 3 if bot.name == "Borrower" else 25
+    await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
+
+    p1, p2, p3 = _patch_position_deps(
+        {lender_id: [], borrower_id: [object()] * 3},
+        {lender_id: 0.0, borrower_id: 95.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+
+    assert rewritten == 2
+    await db_session.refresh(lender)
+    await db_session.refresh(borrower)
+    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(48.0)

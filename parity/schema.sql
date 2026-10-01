@@ -2550,6 +2550,8 @@ CREATE TABLE trading.bots (
     bot_rebalancer_enabled boolean DEFAULT false NOT NULL,
     bot_rebalancer_target_pct double precision DEFAULT 0.0 NOT NULL,
     soft_ceiling_effective_max integer,
+    soft_ceiling_dynamic_max integer,
+    dynamic_ceiling_recomputed_at timestamp without time zone,
     webhook_token character varying,
     seasonality_paused boolean DEFAULT false NOT NULL
 );

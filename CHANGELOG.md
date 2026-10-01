@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.57.23] - 2026-10-01
+
+### Added
+
+- New optional Dynamic Deal Ceiling on each bot. When switched on,
+  the deal cap slowly settles toward the number of deals the bot
+  actually runs (plus a little headroom for growth) so idle deal
+  slots stop soaking up budget, and snaps back up the moment demand
+  returns. Off by default; needs a week of history before it kicks
+  in. The toggle lives next to the soft-ceiling setting.
+
 ## [v3.57.22] - 2026-10-01
 
 ### Fixed

@@ -5711,6 +5711,22 @@
       "run_order_finalize"
     ]
   },
+  "backend/app/trading_engine/dynamic_ceiling.py": {
+    "classes": {},
+    "functions": [
+      "_live_open_count",
+      "_to_naive_utc",
+      "active_days",
+      "clamp_dynamic_cap",
+      "compute_dynamic_cap",
+      "get_dynamic_window_days",
+      "has_sufficient_history",
+      "is_dynamic_ceiling_enabled",
+      "maybe_recompute_dynamic_cap",
+      "peak_concurrency",
+      "raw_dynamic_cap"
+    ]
+  },
   "backend/app/trading_engine/execution_mode.py": {
     "classes": {},
     "functions": [
