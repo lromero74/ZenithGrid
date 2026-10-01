@@ -399,6 +399,48 @@ describe('PriceBar primed TP glow', () => {
     expect(container.querySelector('.primed-glow')).toBeNull()
   })
 
+  describe('minimum mode needs the exit criteria met', () => {
+    const minimumProps = (armed: boolean | null | undefined) => ({
+      ...primedProps(102.4),
+      position: { ...makePosition(), tp_condition_armed: armed } as never,
+      strategyConfig: { ...strategyConfig, take_profit_mode: 'minimum' },
+    })
+
+    test('dark when the conditions have not fired, even right at the target', () => {
+      localStorage.setItem('pricebar-primed-glow', 'on')
+      for (const armed of [false, null, undefined]) {
+        const { container, unmount } = render(<PriceBar {...minimumProps(armed)} />)
+        expect(container.querySelector('.primed-glow')).toBeNull()
+        unmount()
+      }
+    })
+
+    test('glows once the conditions are met and price is close to the net target', () => {
+      localStorage.setItem('pricebar-primed-glow', 'on')
+      const { container } = render(<PriceBar {...minimumProps(true)} />)
+      expect(container.querySelector('.primed-glow')).toBeTruthy()
+    })
+
+    test('met criteria alone do not glow when price is still far from the target', () => {
+      localStorage.setItem('pricebar-primed-glow', 'on')
+      const props = { ...minimumProps(true), ...primedProps(101), position: minimumProps(true).position }
+      const { container } = render(<PriceBar {...props} strategyConfig={minimumProps(true).strategyConfig} />)
+      expect(container.querySelector('.primed-glow')).toBeNull()
+    })
+  })
+
+  test('fixed mode ignores the flag (price is the only criterion)', () => {
+    localStorage.setItem('pricebar-primed-glow', 'on')
+    const { container } = render(
+      <PriceBar
+        {...primedProps(102.4)}
+        position={{ ...makePosition(), tp_condition_armed: false } as never}
+        strategyConfig={{ ...strategyConfig, take_profit_mode: 'fixed' }}
+      />
+    )
+    expect(container.querySelector('.primed-glow')).toBeTruthy()
+  })
+
   test('toggle off kills the glow even when primed', () => {
     localStorage.setItem('pricebar-primed-glow', 'off')
     const { container } = render(<PriceBar {...primedProps(102.4)} />)

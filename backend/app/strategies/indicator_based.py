@@ -278,7 +278,8 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             )
 
         # Armed TP: if a previous crossing fired but profit was below the floor, the
-        # position is flagged tp_condition_armed=True.  On subsequent cycles the
+        # position is flagged tp_condition_armed=True (cleared again when the indicator
+        # leaves the crossed side).  On subsequent cycles the
         # crossing requirement is dropped — we only need the indicator to still be
         # on the same side of the threshold.  If profit has now cleared the floor,
         # _compute_tp_exit will sell; if not, we continue holding.
@@ -292,6 +293,12 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             if armed_signal:
                 take_profit_signal = True
                 take_profit_details = armed_details
+            else:
+                # Indicator left the crossed side: the exit criteria are no longer
+                # met, so drop the arm (the UI "primed" glow reads this flag). A
+                # later re-cross fires a fresh crossing signal on its own, so
+                # selling behavior is unchanged.
+                position.tp_condition_armed = False
 
         return (
             base_order_signal, base_order_details,

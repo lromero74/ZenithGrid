@@ -1,5 +1,24 @@
 # Changelog
 
+## [v3.57.25] - 2026-10-01
+
+### Changed
+
+- The take-profit "primed" glow on deal cards now means what it
+  says: for bots that sell on exit conditions once profit clears the
+  minimum, the glow only appears when those conditions are actually
+  met AND the price is within a modest move of the net-of-fees
+  target. Before, price proximity alone lit it, even when the bot
+  was still waiting for its indicators. Bots that sell at a fixed
+  or trailing target are unchanged (price is their only criterion).
+
+### Fixed
+
+- The "exit conditions met, waiting for profit" state now clears
+  when the indicator moves back off the exit side instead of staying
+  flagged for the life of the deal. Selling behavior is unchanged: a
+  fresh crossing still triggers on its own.
+
 ## [v3.57.24] - 2026-10-01
 
 ### Fixed
