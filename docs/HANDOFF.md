@@ -421,6 +421,10 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
+- **v3.57.30 SUPERSEDED — deploy v3.57.31, never .30** (2026-10-01): .30 was
+  tagged before review and contains O(N) buffer eviction (~10 s stall while
+  full); .31 (O(1) eviction) is the deploy candidate. Both on origin with
+  forward-merge to main. Flusher agent's work fully landed; worktree removed.
 - **Rust performance-trio delta (C-042 review round 2, Muse)**: B1 fixed with
   option (a) — route_layer + MatchedPath template keying, fallback 404/405s
   recorded under "/unmatched" via the response's x-zenith-unrouted header
