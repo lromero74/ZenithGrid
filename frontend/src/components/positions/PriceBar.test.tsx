@@ -404,4 +404,20 @@ describe('PriceBar primed TP glow', () => {
     const { container } = render(<PriceBar {...primedProps(102.4)} />)
     expect(container.querySelector('.primed-glow')).toBeNull()
   })
+
+  test('settings toggle updates a mounted card without reload', async () => {
+    const { setPrimedGlowEnabled } = await import('./primedGlow')
+    localStorage.setItem('pricebar-primed-glow', 'on')
+    const { container } = render(<PriceBar {...primedProps(102.4)} />)
+    expect(container.querySelector('.primed-glow')).toBeTruthy()
+    const { act } = await import('@testing-library/react')
+    act(() => {
+      setPrimedGlowEnabled(false)
+    })
+    expect(container.querySelector('.primed-glow')).toBeNull()
+    act(() => {
+      setPrimedGlowEnabled(true)
+    })
+    expect(container.querySelector('.primed-glow')).toBeTruthy()
+  })
 })
