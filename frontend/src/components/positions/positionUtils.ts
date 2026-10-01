@@ -77,6 +77,33 @@ export interface PrimedInput {
   executionPrice: number
   /** Max fractional distance below/above execution that still reads as primed. */
   band?: number
+  /**
+   * Whether the bot's non-price exit criteria are currently met (default true).
+   * Pass false to keep the glow dark: a price near the target only means
+   * "likely profitable if it closes" when everything else already agrees.
+   */
+  criteriaMet?: boolean
+}
+
+/**
+ * Whether the bot's take-profit also waits on exit conditions (not just price).
+ * Mirrors the backend mode inference in IndicatorBasedStrategy: an explicit
+ * ``take_profit_mode``, else trailing flag, else ``min_profit_for_conditions``
+ * (minimum mode), else fixed. Only minimum mode needs conditions.
+ */
+export const takeProfitNeedsCriteria = (config: {
+  take_profit_mode?: string | null
+  trailing_take_profit?: boolean | null
+  min_profit_for_conditions?: number | null
+}): boolean => {
+  const mode =
+    config.take_profit_mode ??
+    (config.trailing_take_profit
+      ? 'trailing'
+      : config.min_profit_for_conditions != null
+        ? 'minimum'
+        : 'fixed')
+  return mode === 'minimum'
 }
 
 /**
@@ -93,7 +120,9 @@ export const isTakeProfitPrimed = ({
   currentPrice,
   executionPrice,
   band = 0.005,
+  criteriaMet = true,
 }: PrimedInput): boolean => {
+  if (!criteriaMet) return false
   if (
     !Number.isFinite(entryPrice) ||
     !Number.isFinite(currentPrice) ||

@@ -169,6 +169,7 @@ export interface Position {
   last_error_timestamp?: string | null;  // When the error occurred
   notes?: string | null;  // User notes for position
   closing_via_limit?: boolean;  // Whether position is closing via limit order
+  tp_condition_armed?: boolean | null;  // Minimum-mode exit conditions currently met, waiting on the profit floor
   limit_close_order_id?: string | null;  // Coinbase order ID for limit close
   limit_order_details?: LimitOrderDetails | null;  // Details of the limit close order
   execution_override?: string | null;  // Per-deal execution mode ("market" | "post_only_limit" | null=bot default)
