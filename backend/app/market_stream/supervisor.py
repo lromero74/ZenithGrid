@@ -33,7 +33,7 @@ from app.market_stream.connection import (
 )
 from app.market_stream.evidence_cohort import restore_evidence_cohort
 from app.market_stream.exchange_trade_replay import ExchangeTradeReplay
-from app.market_stream.health import StreamHealthTracker
+from app.market_stream.health import StreamHealthTracker, pipeline_history_telemetry
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.parity import CandleParityService
 from app.market_stream.pipeline import StreamCandlePipeline
@@ -527,6 +527,9 @@ class CoinbaseStreamSupervisor(
                 now=now,
                 parked_exempt=exempt,
             ))
+        history_telemetry = pipeline_history_telemetry(self.candle_pipeline)
+        if history_telemetry is not None:
+            self.health.record_history_telemetry(history_telemetry)
 
     @staticmethod
     def _warmup_row(store: CandleStore, product_id: str, timeframe: str, lookback: int, now: datetime):
