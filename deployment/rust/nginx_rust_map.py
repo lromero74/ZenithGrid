@@ -52,7 +52,10 @@ def shadows(template: str, static: str) -> bool:
 def shadowed_python_routes(ledger: dict) -> list[dict]:
     """Python-side static routes a mapped capture pattern would swallow.
     nginx picks the first matching regex, so without an explicit entry these
-    would be served by Rust despite the ledger saying python-side."""
+    would be served by Rust despite the ledger saying python-side. Also
+    includes every `pinned` route (parity/ledger.py PYTHON_ROUTED): Rust
+    serves those for sandbox parity only, so they get exact Python pins
+    even when no capture pattern shadows them."""
     rust_templates = [
         (r["method"], r["path"])
         for r in ledger["routes"]
@@ -60,7 +63,16 @@ def shadowed_python_routes(ledger: dict) -> list[dict]:
     ]
     out = []
     for r in ledger["routes"]:
-        if r["rust"] or r["method"] == "WS" or "{" in r["path"]:
+        if r["method"] == "WS":
+            continue
+        if r.get("pinned"):
+            # Pinned templates (e.g. .../close) cannot be exact entries;
+            # they are safe by the absence of any matching zg_rust regex,
+            # which test_ledger.py asserts on the rendered map.
+            if "{" not in r["path"]:
+                out.append(r)
+            continue
+        if r["rust"] or "{" in r["path"]:
             continue
         if any(m == r["method"] and shadows(t, r["path"]) for m, t in rust_templates):
             out.append(r)

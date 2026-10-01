@@ -77,6 +77,28 @@ def test_client_dependent_routes_stay_python_side(generated, rust_server):
     rendered = rust_map.render(generated)
     unpinned = [k for k in shadowed if f'"{k}" zg_python;' not in rendered]
     assert not unpinned, f"shadowed python-only routes without an nginx exact pin: {unpinned}"
+    # PYTHON_ROUTED (pinned) routes: Rust serves them for sandbox parity
+    # only, never for live traffic. Static ones need exact zg_python pins
+    # like the shadowed routes above; templated ones cannot be exact
+    # entries, so instead no rendered zg_rust regex may match their
+    # concrete probe path (else nginx would deliver live traffic to Rust).
+    import re as _re
+
+    rust_regexes = [
+        line.split(None, 1)[0][2:]
+        for line in rendered.splitlines()
+        if line.strip().startswith("~^") and line.rstrip().endswith("zg_rust;")
+    ]
+    for r in generated["routes"]:
+        if not r.get("pinned"):
+            continue
+        key = f"{r['method']} {r['path']}"
+        if "{" not in r["path"]:
+            assert f'"{key}" zg_python;' in rendered, f"pinned route without an nginx exact pin: {key}"
+            continue
+        concrete = f"{r['method']} {ledger.probe_path(r['path'])}"
+        hitting = [rx for rx in rust_regexes if _re.match(rx, concrete)]
+        assert not hitting, f"pinned template reachable on Rust via nginx: {key} matched {hitting}"
 
 
 def test_committed_ledger_is_current(generated, request):
