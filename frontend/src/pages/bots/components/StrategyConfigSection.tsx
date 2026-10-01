@@ -1,5 +1,5 @@
 import React from 'react'
-import type { StrategyParameter, AggregateValue, StrategyDefinition } from '../../../types'
+import type { StrategyParameter, AggregateValue, StrategyDefinition, StrategyConfig } from '../../../types'
 import DCABudgetConfigForm from '../../../components/trading/DCABudgetConfigForm'
 import PhaseConditionSelector, { type PhaseCondition } from '../../../components/trading/PhaseConditionSelector'
 import { isParameterVisible, computeEffectiveAggregateValues } from '../../../components/bots'
@@ -244,6 +244,182 @@ function ParameterInput({
   )
 }
 
+// ─── Dynamic soft ceiling ────────────────────────────────────────────────
+// Frontend is display + inputs only: the `dynamic_soft_ceiling` /
+// `dynamic_soft_ceiling_window_days` strategy_config keys and the computed
+// cap are backend-authoritative. The cap is read through the existing
+// `soft_ceiling_effective_max` path (`backendEffectiveCeiling`) — the same
+// pattern as the static ceiling. Dynamic without `enable_soft_ceiling` is a
+// backend no-op, hence the hint below.
+export const DYNAMIC_SOFT_CEILING = {
+  enabledKey: 'dynamic_soft_ceiling',
+  windowKey: 'dynamic_soft_ceiling_window_days',
+  defaultWindowDays: 30,
+  minWindowDays: 7,
+  maxWindowDays: 90,
+} as const
+
+export function resolveDynamicWindowDays(
+  config: StrategyConfig
+): number {
+  const raw = Number(
+    config[DYNAMIC_SOFT_CEILING.windowKey]
+  )
+  if (!Number.isFinite(raw))
+    return DYNAMIC_SOFT_CEILING.defaultWindowDays
+  const days = Math.floor(raw)
+  return Math.min(
+    DYNAMIC_SOFT_CEILING.maxWindowDays,
+    Math.max(DYNAMIC_SOFT_CEILING.minWindowDays, days)
+  )
+}
+
+export interface DynamicCeilingStatus {
+  enabled: boolean
+  windowDays: number
+  showNoopHint: boolean
+  showCap: boolean
+  cap: number | null
+}
+
+export function getDynamicCeilingStatus(
+  config: StrategyConfig,
+  backendEffectiveCeiling?: number | null
+): DynamicCeilingStatus {
+  const enabled =
+    config[DYNAMIC_SOFT_CEILING.enabledKey] === true
+  const softCeilingEnabled =
+    config.enable_soft_ceiling === true
+  const showNoopHint = enabled && !softCeilingEnabled
+  const showCap = enabled && softCeilingEnabled
+  return {
+    enabled,
+    windowDays: resolveDynamicWindowDays(config),
+    showNoopHint,
+    showCap,
+    cap: showCap ? (backendEffectiveCeiling ?? null) : null,
+  }
+}
+
+/**
+ * Dynamic soft-ceiling toggle + lookback window, rendered beside the
+ * existing soft-ceiling controls. A null cap (new bot, no review yet)
+ * shows a learning state — never 0.
+ */
+export function DynamicSoftCeilingControls({
+  config,
+  backendEffectiveCeiling,
+  onParamChange,
+}: {
+  config: StrategyConfig
+  backendEffectiveCeiling?: number | null
+  onParamChange: (name: string, value: unknown) => void
+}) {
+  const status = getDynamicCeilingStatus(
+    config,
+    backendEffectiveCeiling
+  )
+
+  return (
+    <div className="bg-slate-800 rounded-lg p-4 border border-slate-700">
+      <label className="flex items-center gap-2 text-sm font-medium text-slate-300 cursor-pointer group">
+        <input
+          type="checkbox"
+          checked={status.enabled}
+          onChange={(e) => {
+            const checked = e.target.checked
+            onParamChange(
+              DYNAMIC_SOFT_CEILING.enabledKey,
+              checked
+            )
+            if (
+              checked &&
+              config[DYNAMIC_SOFT_CEILING.windowKey] ==
+                null
+            ) {
+              onParamChange(
+                DYNAMIC_SOFT_CEILING.windowKey,
+                DYNAMIC_SOFT_CEILING.defaultWindowDays
+              )
+            }
+          }}
+          className="rounded border-slate-600 bg-slate-700 text-blue-500"
+        />
+        <span className="group-hover:text-white transition-colors">
+          Dynamic soft ceiling
+        </span>
+      </label>
+      <p className="text-xs text-slate-400 mt-1 ml-6">
+        Let the deal cap follow recent trading over a
+        rolling window. The backend sets the cap — this
+        only turns tracking on.
+      </p>
+
+      {status.enabled && (
+        <div className="mt-3 ml-6">
+          <label
+            htmlFor="dynamic-soft-ceiling-window"
+            className="block text-sm font-medium text-slate-300 mb-1"
+          >
+            Trading history window{' '}
+            <span className="text-slate-400 text-xs ml-1">
+              (7 - 90 days)
+            </span>
+          </label>
+          <input
+            id="dynamic-soft-ceiling-window"
+            type="number"
+            min={DYNAMIC_SOFT_CEILING.minWindowDays}
+            max={DYNAMIC_SOFT_CEILING.maxWindowDays}
+            step={1}
+            value={status.windowDays}
+            onChange={(e) => {
+              if (e.target.value === '') return
+              const v = parseInt(e.target.value, 10)
+              if (!isNaN(v)) {
+                onParamChange(
+                  DYNAMIC_SOFT_CEILING.windowKey,
+                  v
+                )
+              }
+            }}
+            onBlur={(e) => {
+              const raw =
+                e.target.value === ''
+                  ? NaN
+                  : parseInt(e.target.value, 10)
+              onParamChange(
+                DYNAMIC_SOFT_CEILING.windowKey,
+                resolveDynamicWindowDays({
+                  ...config,
+                  [DYNAMIC_SOFT_CEILING.windowKey]: raw,
+                })
+              )
+            }}
+            className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+          />
+        </div>
+      )}
+
+      {status.showNoopHint && (
+        <p className="text-xs text-amber-400 mt-2 ml-6">
+          Turn on the soft ceiling for this to take
+          effect — dynamic mode does nothing until the
+          soft ceiling is on.
+        </p>
+      )}
+
+      {status.showCap && (
+        <p className="text-xs mt-2 ml-6 text-blue-400 font-medium">
+          {status.cap != null
+            ? `Current dynamic cap: ${status.cap} deals`
+            : 'Learning from recent trading — the dynamic cap shows up after the first review.'}
+        </p>
+      )}
+    </div>
+  )
+}
+
 /**
  * Renders strategy configuration section with
  * dynamic parameters, grouped by category.
@@ -303,29 +479,38 @@ export function StrategyConfigSection({
 
       {formData.strategy_type === 'conditional_dca' ||
       formData.strategy_type === 'indicator_based' ? (
-        <DCABudgetConfigForm
-          config={formData.strategy_config}
-          onChange={(newConfig) =>
-            setFormData({
-              ...formData,
-              strategy_config: newConfig,
-            })
-          }
-          quoteCurrency={quoteCurrency}
-          aggregateBtcValue={effectiveBtcValue}
-          aggregateUsdValue={effectiveUsdValue}
-          aggregateEthValue={effectiveEthValue}
-          aggregateQuoteValue={effectiveQuoteValue}
-          budgetPercentage={formData.budget_percentage}
-          productIds={formData.product_ids}
-          numPairs={formData.product_ids.length}
-          splitBudget={formData.split_budget_across_pairs}
-          maxConcurrentDeals={
-            getConfiguredMaxConcurrentDeals(formData.strategy_config)
-          }
-          effectiveMaxDeals={effectiveMaxDeals}
-          backendEffectiveCeiling={backendEffectiveCeiling}
-        />
+        <>
+          <DCABudgetConfigForm
+            config={formData.strategy_config}
+            onChange={(newConfig) =>
+              setFormData({
+                ...formData,
+                strategy_config: newConfig,
+              })
+            }
+            quoteCurrency={quoteCurrency}
+            aggregateBtcValue={effectiveBtcValue}
+            aggregateUsdValue={effectiveUsdValue}
+            aggregateEthValue={effectiveEthValue}
+            aggregateQuoteValue={effectiveQuoteValue}
+            budgetPercentage={formData.budget_percentage}
+            productIds={formData.product_ids}
+            numPairs={formData.product_ids.length}
+            splitBudget={formData.split_budget_across_pairs}
+            maxConcurrentDeals={
+              getConfiguredMaxConcurrentDeals(formData.strategy_config)
+            }
+            effectiveMaxDeals={effectiveMaxDeals}
+            backendEffectiveCeiling={backendEffectiveCeiling}
+          />
+          <div className="mt-4">
+            <DynamicSoftCeilingControls
+              config={formData.strategy_config}
+              backendEffectiveCeiling={backendEffectiveCeiling}
+              onParamChange={handleParamChange}
+            />
+          </div>
+        </>
       ) : selectedStrategy.parameters.length > 0 ? (
         <StrategyParameterGroups
           formData={formData}
