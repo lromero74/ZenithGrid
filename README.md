@@ -260,6 +260,26 @@ All configuration is done through the web interface - no manual JSON editing req
 ./bot.sh logs                        # View logs
 ```
 
+### Logs
+
+```bash
+./bot.sh logs                        # Laptop: tail backend + frontend logs
+journalctl --user -u zenithgrid-local -f              # Laptop systemd unit
+sudo journalctl -u zenithgrid-web.service -f          # Prod web logs (trader: -u zenithgrid-trader.service)
+docker logs -f <container>           # Containerized runs (name from `docker ps`)
+```
+
+Log verbosity and format are env knobs. With neither set, logging behaves exactly as before (no handler/level changes — that is the prod default). Laptop `./bot.sh start` sets `LOG_LEVEL=INFO`:
+
+```bash
+LOG_LEVEL=DEBUG ./bot.sh start       # DEBUG on laptop
+LOG_FORMAT=json ./bot.sh start       # One JSON object per line (same knob prod uses)
+```
+
+Every response carries an `X-Request-ID` (incoming value kept only if it matches
+`[A-Za-z0-9._-]{1,64}`, otherwise a UUID is generated); app log lines carry the
+same id as `trace=...` (text) or `"trace_id"` (JSON) for correlation.
+
 ### Updating Zenith Grid
 
 The `update.py` script automates the entire update process:
