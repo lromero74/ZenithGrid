@@ -1,0 +1,199 @@
+# Rust route burn-down (P1b classification — accepted with resolutions)
+
+Status (2026-10-01): subagent draft reviewed; doubt resolutions + rollout
+order below are the orchestrator's recommendations (Claude's C-023 order
+adopted verbatim; SPA-denominator rule specified, implementation deferred
+to the performance-trio branch because it needs a full parity regen).
+Base: `origin/main` @ `234db0fc`. Ledger split verified: 394 routes /
+329 rust / 329 verified; 65 not-yet-ported (61 unpinned + 4 pinned).
+
+Base: `origin/main` @ `234db0fc` (worktree `.claude/worktrees/p1b-burndown`, detached HEAD).
+Ledger: `parity/route_ledger.json` summary = 394 routes / 329 rust / 329 verified;
+recounted from the `routes` array: 394 rows, 329 `rust:true`, **65 not-yet-ported** (61 unpinned + 4 `pinned:true`). Split is accurate on this base.
+Rule context: Phase 0 forbids permanent pins/stubs at 394/394 — the 4 current pins are staged-rollout pins (bucket iii), each with a removal plan below.
+Method: imported the worktree app (`backend/app/main.py`) with `backend/.venv`, mapped 64/65 keys to endpoints
+(SPA catch-all is registered conditionally in `main.py:837-853` only when `frontend/dist` exists, so it has no endpoint row),
+then grepped each handler + one callee level for live-client markers (`get_exchange_client_for_account`, `get_coinbase_for_account`,
+`CoinbaseClient`, `httpx`/`requests`/`urllib`, `ws_manager`, singletons, `trafilatura`/`edge-tts`/AI providers, Valkey/redis) — never guessed from the path name.
+
+## Counts
+
+- (i) portable now (pure DB/compute, no live exchange data): **3**
+- (ii) client/state-dependent (needs a Rust live counterpart + live verification, stays python-side per HANDOFF hard rule): **58** (signed-client reads 19 / signed-client live-mutating 6 / public market REST 6 / other live-or-stateful 27)
+- (iii) currently pinned (`PYTHON_ROUTED`, nginx exact-entry) with unpin plan: **4**
+- Total not-yet-ported: **65** (329 + 65 = 394)
+
+## (i) Portable now (3)
+
+- `GET /api/performance/summary` — In-process p50/p95 aggregates only (performance_metrics.py, thread-locked deques); no live data — Rust reports its own process state.
+- `GET /api/performance/capacity` — SQLAlchemy pool + resource-plan snapshot (database.py get_pool_capacity_snapshot); no live data — Rust reports its own pool.
+- `POST /api/performance/client` — Appends browser-reported timings to in-process ring, returns 204 (record_client_timings); write+read roundtrip is parity-provable.
+
+## (ii-a) Signed-client reads — verify read-only on live, one batch at a time (19)
+
+- `GET /api/account/portfolio` — get_account_portfolio_data merges owned live CEX accounts via get_coinbase_for_account (+per-account clients); HANDOFF-8 rollout list.
+- `GET /api/accounts/{account_id}/portfolio` — Handler calls per-account Coinbase client directly; HANDOFF-8 rollout list.
+- `GET /api/accounts/{account_id}/account-value-summary` — get_account_value_summary uses get_coinbase_for_account for live CEX legs (paper legs from DB).
+- `GET /api/positions/page-summary` — Balances leg is get_account_balances = live exchange fetch; 2026-09-30 outage route (500-on-live emptied Balances box).
+- `GET /api/accounts/{account_id}/rebalance-status` — Handler reads live balances via per-account Coinbase client (+paper leg); HANDOFF-8 rollout list.
+- `GET /api/accounts/{account_id}/speculative-bucket` — Handler resolves holdings via per-account Coinbase client; HANDOFF-8 rollout list.
+- `GET /api/accounts/{account_id}/dust-sweep-settings` — 124-line handler evaluates dust against live Coinbase balances (+paper leg); read path, no orders.
+- `POST /api/accounts/{account_id}/link-perps-portfolio` — Links spot account to INTX perps portfolio (coinbase/INTX markers); HANDOFF-8 rollout list.
+- `GET /api/account-value/reservations` — Handler calls get_exchange_client_for_account directly (bidirectional reservation calc over live balances).
+- `POST /api/account-value/capture` — Thin wrapper over account_snapshot_service.capture_all_account_snapshots, which builds per-account clients (get_coinbase_for_account / get_exchange_client_for_account); writes DB snapshots.
+- `GET /api/orderbook/{product_id}` — Handler calls get_exchange_client_for_account (per-account depth); account-scoped leg needs signed client.
+- `GET /api/products` — Account-scoped leg uses get_exchange_client_for_account.list_products; system leg uses shared client (market_data_router.py:310-325).
+- `POST /api/backtesting/run` — Docstring: 'Fetches historical candles from the exchange'; _prepare_backtest_inputs builds account client + get_candles.
+- `POST /api/backtesting/optimize` — Same live-candle input path as /run (Cartesian sweep over fetched candles); compute itself is pure.
+- `POST /api/backtesting/run-bull-flag-perps` — Same live-candle input path (BTC-USD proxy candles via account client); detector math itself is pure.
+- `POST /api/test-connection` — Constructs a throwaway CoinbaseClient from caller-supplied creds; needs Rust client constructor, no stored keys.
+- `POST /api/transfers/sync` — Thin wrapper over transfer_sync_service.sync_all_user_transfers: get_coinbase_for_account + get_accounts/get_deposit_withdrawals per account.
+- `GET /api/dashboard` — Handler mixes live Coinbase reads with MultiBotMonitor singleton state; needs signed client AND monitor counterpart.
+- `GET /api/status` — Handler mixes live Coinbase reads with MultiBotMonitor singleton state (same file as dashboard); needs both.
+
+Live-verification note (group): after porting, compare each route's bytes vs Python on a **real account with live keys** (paper first where flagged in HANDOFF-8: balances + aggregate-value already re-ported onto `backend-rs/src/exchange.rs` batch 1; fee-summary landed 0.9.16/0.9.17 via `parity/test_exchange_reads.py` + `test_exchange_client.py` sandbox paths and recorded-response unit tests for success shaping). Until rolled out, `deployment/rust/live_parity.py` carves out the three budget fields. Exception: `page-summary` must additionally reproduce the Balances box after the 2026-09-30 outage (a 500-on-live port passed parity and emptied it) — sandbox-green is never sufficient.
+
+## (ii-b) Signed-client writes — LIVE-MUTATING, verify on paper accounts only (6)
+
+- `POST /api/account/sell-portfolio-to-base` — Background pcs.run_portfolio_conversion places conversion orders; task registry is process-local (init_task/add_task in handler).
+- `POST /api/accounts/{account_id}/dust-sweep` — sweep_dust builds per-account client (get_coinbase_for_account) and runs execute_dust_sweep = live conversions.
+- `POST /api/trading/market-sell` — Thin wrapper over execute_market_sell: clamps to live balance then submits a real market order (manual_trade_service.py).
+- `POST /api/propguard/{account_id}/kill` — manual_kill builds account client (get_exchange_client_for_account) for best-effort live liquidation; result string unreproducible offline.
+- `POST /api/automation/rules/{rule_id}/test` — Handler builds account client and runs evaluate_rule, which may EXECUTE the rule's trade action — evaluation is not side-effect-free.
+- `POST /api/webhooks/tradingview` — Feeds alert through process_signal(), which can place real orders; token-in-body auth + in-process rate limiter have no Rust counterpart.
+
+Live-verification note (group): no read-only check exists — exercise each on a **paper account** (place/cancel, kill, rule-fire, webhook with paper scope) and confirm exchange-side effects + response shaping vs Python before any real-account rollout.
+
+## (ii-c) Public market REST — verify against live public endpoints (6)
+
+- `GET /api/ticker/{product_id}` — Depends(get_coinbase): system creds, else PublicMarketDataClient — live public REST either way.
+- `GET /api/prices/batch` — Same shared-client dep; bulk live quotes (bulk_prices_for_products).
+- `GET /api/candles` — Same shared-client dep; 112-line handler over live public candles.
+- `GET /api/coins` — Same shared-client dep; live product-universe read.
+- `GET /api/market/btc-usd-price` — Same shared-client dep; single live quote.
+- `GET /api/market/eth-usd-price` — Same shared-client dep; single live quote.
+
+Live-verification note (group): diff vs live public Coinbase REST (or the Python route, which is a thin pass-through over the same shared client); sandbox parity can only prove validation/auth shaping.
+
+## (ii-d) Other live/stateful counterparts — verify per route (27)
+
+- `POST /api/sources/add` — 204-line handler gates on a live robots.txt fetch; a Rust copy skipping it would silently allow blocked sources.
+- `POST /api/sources/check-robots` — Pure live-network robots.txt probe; no DB/compute half to port.
+- `GET /api/coin-icons/{symbol}` — Live CoinCap fetch (httpx) + on-disk icon cache; needs Rust fetch+cache counterpart.
+- `GET /api/news/article-content` — Thin wrapper over fetch_article_content (trafilatura live scrape); 2026-09-30 stub outage class — needs real Rust fetch.
+- `POST /api/news/tts-sync` — edge-tts live synthesis (_generate_tts/_get_or_create_tts) + local cache; 2026-09-30 stub outage class.
+- `POST /api/news/tts/prepare` — Same edge-tts prefetch path as tts-sync (audio_needed=False); same counterpart needed.
+- `POST /api/blacklist/ai-review` — Thin wrapper over run_weekly_review → live AI provider (Claude/Gemini/OpenAI/Grok); Rust has no AI client.
+- `POST /api/reports/preview` — Body is DB snapshots + local HTML/PDF (portable), but the default path calls generate_report_summary = live AI; port with AI counterpart or AI-off parity.
+- `GET /api/seasonality` — get_seasonality_status → get_current_season → concurrent live fetch_fear_greed/fetch_ath_data/fetch_btc_dominance + shared season cache.
+- `POST /api/seasonality` — Toggle writes DB settings + auto_manage_bots (DB), but enabling reads the same live season source; port with the source.
+- `GET /api/seasonality/check-bot` — check_bot_allowed path performs live HTTP (requests.* marker in handler module); bot-gate answers depend on it.
+- `GET /api/admin/users` — DB user list + ws_manager presence (is_online) + LIVE ip-api.com geo batch for Observer session IPs (_lookup_ip_geo_batch).
+- `GET /api/friends/online` — DB friendships joined to ws_manager.get_connected_user_ids() presence; Rust has no WS/presence counterpart (phase 6).
+- `GET /api/settings` — Reads the process-global settings singleton (+masked creds); the read half of the settings pair — port with POST.
+- `POST /api/settings` — Superuser-only; Depends(get_coinbase) + update_env_file (.env write) + live-mutates in-process client creds; port with GET as a pair.
+- `POST /api/monitor/start` — 10-line wrapper mutating the in-process MultiBotMonitor singleton; no Rust monitor counterpart.
+- `POST /api/monitor/stop` — Same singleton mutation as start; same counterpart needed.
+- `GET /api/system/shutdown-status` — Reads the in-process shutdown manager singleton; no Rust counterpart.
+- `POST /api/system/prepare-shutdown` — Mutates the shutdown manager singleton (prepare_shutdown, 25 lines); same counterpart needed.
+- `POST /api/system/cancel-shutdown` — Mutates the shutdown manager singleton (cancel_shutdown); same counterpart needed.
+- `GET /api/system/pair-monitor/status` — Reads the in-process trading-pair-monitor singleton; no Rust counterpart.
+- `POST /api/system/pair-monitor/sync` — Triggers pair sync over live Coinbase reads into the pair-monitor singleton (coinbase + pair_monitor markers).
+- `GET /api/market-stream/health` — Returns trader-published health from Valkey (read_published_stream_health(await get_redis())); backend-rs has no Redis client.
+- `GET /api/market-stream/warmup` — Same Valkey-published source as health (warmup quote); same client counterpart needed.
+- `WS /ws` — 186-line websocket_endpoint terminating in ws_manager (presence, game rooms, live push); rust_serves() is always False for WS (phase 6).
+- `GET /{full_path:path}` — SPA catch-all serving frontend/dist with safe-path resolution (main.py:837-853, registered only when dist exists); Rust is API-only by design.
+- `GET /api/product-precision/{product_id}` — Reads product_precision.json, mutated at runtime by ensure_product_precision(); a Rust copy goes stale after every update.
+
+Live-verification note (group): each needs its named Rust counterpart (live fetch, AI/synth client, Valkey client, WS/presence in phase 6, settings/credential ownership) AND a live check of the named behavior (rendered article/TTS audio, AI summary content, geo-enriched admin list, warmup numbers from a publishing trader); sandbox-green proves only the miss/empty path.
+
+## (iii) Pinned routes with unpin plans (4)
+
+All four are `PYTHON_ROUTED` (`parity/ledger.py`) + nginx exact-entry pins (`nginx_rust_map.shadowed_python_routes`, enforced by `test_ledger.py::test_client_dependent_routes_stay_python_side`-adjacent pin test). General rule per HANDOFF-8: roll out the signed client to one route at a time with live verification each (the fee-summary 0.9.16/0.9.17 trajectory), never just delete the key.
+
+### `GET /api/perps/products`
+
+Why pinned: Rust handler resolves-then-500s without a live INTX fetch (list_perps_products: coinbase/INTX markers, 27 lines).
+
+Unpin plan:
+1. Implement INTX products fetch in the Rust exchange stack (same path fee-summary took in 0.9.16/0.9.17: backend-rs/src/exchange.rs).
+2. Pin success shaping with recorded-response unit tests on both sides (sandbox has no network).
+3. Add parity scenarios (auth, keyless 503, per-account scoping, order-independence) mirroring test_exchange_client.py.
+4. Roll out one batch at a time with live verification: diff product list vs Python on a live account, then remove the key from PYTHON_ROUTED + the nginx exact-entry pin (test_ledger.py enforces pin presence while listed).
+
+### `GET /api/perps/portfolio`
+
+Why pinned: Rust handler resolves-then-500s without live INTX balances (get_perps_portfolio: coinbase marker, 24 lines).
+
+Unpin plan:
+1. Same trajectory as products: INTX balances fetch in Rust exchange stack + recorded-response unit tests both sides.
+2. Parity scenarios for auth/keyless/scope; then live-verify portfolio values vs Python on paper first, then a real account (read-only).
+3. Remove key from PYTHON_ROUTED + nginx pin only after the live read matches.
+
+### `POST /api/perps/positions/{position_id}/close`
+
+Why pinned: Rust always-500s: success would be invented — Python resolves the broker from the position account (_client_for_position), prices via client.get_current_price, and settles through perps_executor.execute_perps_close (49-line handler).
+
+Unpin plan:
+1. Implement INTX close + confirmed-fill path in Rust (place order, confirm market fill, compute profit_usdc/pct exactly like the executor).
+2. Recorded-response unit tests both sides for shaping; parity scenarios for 404/auth/keyless-500 paths.
+3. LIVE-MUTATING: verify end-to-end on a paper perps position only — open + close via Rust, confirm fill + PnL math vs Python — then remove key from PYTHON_ROUTED + nginx pin.
+
+### `POST /api/perps/positions/{position_id}/modify-tp-sl`
+
+Why pinned: Rust commits only the DB half (bracket cancel/replace skipped — modify_tp_sl: coinbase marker, 96 lines); unpinning needs the exchange half.
+
+Unpin plan:
+1. Implement INTX bracket cancel/replace in the Rust exchange stack, keeping the DB write + exchange ops in the same order Python uses.
+2. Recorded-response unit tests both sides; parity scenarios for validation/auth/DB-observable paths.
+3. LIVE-MUTATING: verify bracket replace on a paper perps position (confirm resting orders actually move), then remove key from PYTHON_ROUTED + nginx pin.
+
+## Open doubts (for the orchestrator)
+
+- `GET/POST /api/settings` as (ii-d): GET alone reads a process-global singleton and could look portable, but POST writes `.env` + mutates live client creds in-process — kept as a pair in (ii-d). If the orchestrator wants GET split out to (i), say so.
+- `POST /api/reports/preview` as (ii-d): body is DB + local PDF (portable) but the default path (`generate_ai_summary is not False`) calls a live AI provider — kept in (ii-d); an AI-off variant could move to (i).
+- `GET /api/performance/*` + `POST /api/performance/client` as (i): pure in-process compute, but server-timing aggregates are wall-clock — parity scenarios must assert shape/keys, not values, and ledger.py currently keeps them PYTHON_ONLY ('no Rust counterpart parity could prove'). Moving them needs that stance revisited.
+- `GET /{full_path:path}` (SPA catch-all) sits in (ii-d) as by-design python-side (Rust is API-only); it is in neither PYTHON_ONLY (deliberately, per ledger comment) nor PYTHON_ROUTED. Confirm it stays out of the burn-down denominator or gets an explicit design pin.
+
+## Recommended rollout order (dependencies first)
+
+1. **Performance trio (i)** — pure in-process compute; port as Rust
+   self-report endpoints (each reports its OWN process state). Parity
+   asserts shape/keys + wall-clock sanity bounds, never values. Needs the
+   ledger.py PYTHON_ONLY stance revisited (remove the three keys when
+   ported with parity scenarios) — that stance change rides with the trio
+   branch + full parity regen.
+2. **Public-REST six (ii-c)** — a Rust public candle/ticker client already
+   exists in the stream; add recorded-response unit tests both sides, then
+   verify against live public Coinbase REST (sandbox proves only
+   validation/auth shaping).
+3. **Signed reads (ii-a) in HANDOFF-8 batches** — one batch at a time, each
+   with read-only live verification via deployment/rust/live_parity.py
+   (the fee-summary 0.9.16/0.9.17 trajectory). Until rolled out, the three
+   budget fields stay carved out there.
+4. **Signed writes (ii-b) on paper accounts only** — place/cancel, kill,
+   rule-fire, paper-scoped webhook; confirm exchange-side effects +
+   response shaping vs Python before any real-account rollout.
+5. **Dashboard/status last** — explicitly blocked on the monitor-singleton
+   / engine port (trading-engine phases 7-8); not schedulable until then.
+6. **Perps pins (iii)** unpin per their plans as the signed/INTX client
+   lands, one route at a time with live verification each.
+
+## Doubt resolutions (recommendations, not open questions)
+
+- **Settings pair stays together in (ii-d).** GET alone reads a singleton
+  and looks portable, but splitting the pair invites drift while POST
+  writes .env + live-mutates client creds. Port as a pair or not at all.
+- **reports/preview stays in (ii-d).** Default path calls a live AI
+  provider; an AI-off variant could move to (i) later with a no-AI parity
+  scenario. Not now.
+- **Performance trio moves to (i) with a ledger-stance change** (see order
+  step 1). Parity asserts shape/keys, not values.
+- **SPA catch-all: keep the row, mark it nginx.** Denominator becomes
+  393 API + 1 nginx-served. Rule lives in parity/ledger.py `build()` (mark
+  the `/{full_path:path}` row `served_by: "nginx"`, exclude it from the
+  API denominator in `summary`), NOT hand-adjusted in the JSON.
+  Implementation deferred to the trio branch: it changes `build()` output
+  shape, which needs a full `pytest parity --write-ledger` regen, and no
+  full parity run starts mid deploy-window while other suites are in
+  flight.
