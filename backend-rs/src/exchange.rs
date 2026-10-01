@@ -250,6 +250,99 @@ pub fn normalize_fee_summary(res: &Value) -> Value {
     })
 }
 
+/// Scan an accounts-list payload for one currency's available balance
+/// (mirrors `get_currency_balance`'s loop: exact match, first hit, 0.0 miss).
+pub fn balance_for_currency(accounts: &[Value], currency: &str) -> f64 {
+    for a in accounts {
+        if a.get("currency").and_then(|c| c.as_str()) == Some(currency) {
+            return f64_or_zero(a.get("available_balance").and_then(|b| b.get("value")));
+        }
+    }
+    0.0
+}
+
+/// True when a portfolio breakdown holds a spot position for `asset`
+/// (mirrors the `pos.get("asset") == ...` scan in the CDP balance reads).
+pub fn breakdown_has_asset(breakdown: &Value, asset: &str) -> bool {
+    breakdown
+        .get("spot_positions")
+        .and_then(|p| p.as_array())
+        .map(|positions| {
+            positions
+                .iter()
+                .any(|pos| pos.get("asset").and_then(|a| a.as_str()) == Some(asset))
+        })
+        .unwrap_or(false)
+}
+
+/// Scan a breakdown's spot positions for one asset's tradable balance
+/// (mirrors the CDP branch of `get_btc_balance` / `get_eth_balance`).
+pub fn breakdown_balance(breakdown: &Value, asset: &str) -> f64 {
+    if let Some(positions) = breakdown.get("spot_positions").and_then(|p| p.as_array()) {
+        for pos in positions {
+            if pos.get("asset").and_then(|a| a.as_str()) == Some(asset) {
+                return f64_or_zero(pos.get("available_to_trade_crypto"));
+            }
+        }
+    }
+    0.0
+}
+
+/// HMAC ticker read: last-trade `price` field, `None` when missing or
+/// non-positive (mirrors `_hmac_current_price`'s refuse-zero guard).
+pub fn ticker_last_price(ticker: &Value) -> Option<f64> {
+    let p = f64_or_zero(ticker.get("price"));
+    if p > 0.0 { Some(p) } else { None }
+}
+
+/// Most-recent-trade fallback (mirrors `get_current_price`'s `trades[0]`
+/// fallback when bid/ask are unavailable).
+pub fn ticker_trade_price(ticker: &Value) -> Option<f64> {
+    let p = f64_or_zero(
+        ticker
+            .get("trades")
+            .and_then(|t| t.as_array())
+            .and_then(|t| t.first())
+            .and_then(|t| t.get("price")),
+    );
+    if p > 0.0 { Some(p) } else { None }
+}
+
+/// USD-equivalent stable pairs that never need a ticker (mirrors
+/// `app.constants.get_usd_equivalent_pair_price`: 1.0 when both legs are
+/// USD-equivalent).
+pub fn stable_pair_price(product_id: &str) -> Option<f64> {
+    const STABLES: &[&str] = &[
+        "USD", "USDC", "USDT", "DAI", "GUSD", "PAX", "BUSD", "USDP", "PYUSD", "USDS", "USD1",
+    ];
+    let mut parts = product_id.splitn(2, '-');
+    match (parts.next(), parts.next()) {
+        (Some(base), Some(quote))
+            if STABLES.contains(&base.to_uppercase().as_str())
+                && STABLES.contains(&quote.to_uppercase().as_str()) =>
+        {
+            Some(1.0)
+        }
+        _ => None,
+    }
+}
+
+/// CDP/public ticker read: mid-price of best bid/ask (mirrors
+/// `public_market_data.get_current_price`).
+pub fn ticker_mid_price(ticker: &Value) -> Option<f64> {
+    let bid = f64_or_zero(ticker.get("best_bid"));
+    let ask = f64_or_zero(ticker.get("best_ask"));
+    if bid > 0.0 && ask > 0.0 {
+        Some((bid + ask) / 2.0)
+    } else {
+        None
+    }
+}
+
+/// Dust floor for BTC value in the aggregate-USD scan (mirrors
+/// `app.constants.MIN_USD_BALANCE_FOR_AGGREGATE`).
+pub const MIN_USD_FOR_AGGREGATE: f64 = 0.10;
+
 /// Cache key for per-account fee state. Always scoped to `account_id`
 /// (never just user_id, never unscoped).
 pub fn fee_cache_key(account_id: i32) -> String {
@@ -568,6 +661,180 @@ impl<T: Transport> CoinbaseClient<T> {
         self.request("GET", "/api/v3/brokerage/transaction_summary", None)
             .await
     }
+
+    /// `GET /api/v3/brokerage/accounts?limit=250` with cursor pagination
+    /// (mirrors `account_balance_api.get_accounts`: up to 10 pages, stops on
+    /// an empty page or a missing cursor). Query is stripped from the signed
+    /// JWT `uri` by `jwt_uri`, like Python's `request_path.split("?")[0]`.
+    pub async fn list_accounts(&self) -> Result<Vec<Value>, ExchangeError> {
+        let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..10 {
+            let mut endpoint = "/api/v3/brokerage/accounts?limit=250".to_string();
+            if let Some(c) = &cursor {
+                endpoint.push_str("&cursor=");
+                endpoint.push_str(c);
+            }
+            let res = self.request("GET", &endpoint, None).await?;
+            let page_empty = res
+                .get("accounts")
+                .and_then(|a| a.as_array())
+                .map(|a| a.is_empty())
+                .unwrap_or(true);
+            if let Some(arr) = res.get("accounts").and_then(|a| a.as_array()) {
+                out.extend(arr.iter().cloned());
+            }
+            if page_empty {
+                break;
+            }
+            cursor = res
+                .get("cursor")
+                .and_then(|c| c.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// `GET /api/v3/brokerage/market/products` (mirrors
+    /// `public_market_data.list_products` without the 1-hour cache: the
+    /// caller owns caching, like the fee-summary `FeeCache`).
+    pub async fn list_products(&self) -> Result<Vec<Value>, ExchangeError> {
+        let res = self
+            .request("GET", "/api/v3/brokerage/market/products", None)
+            .await?;
+        Ok(res
+            .get("products")
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// `GET /api/v3/brokerage/market/products/{product_id}` (mirrors
+    /// `public_market_data.get_product`).
+    pub async fn get_product(&self, product_id: &str) -> Result<Value, ExchangeError> {
+        self.request(
+            "GET",
+            &format!("/api/v3/brokerage/market/products/{product_id}"),
+            None,
+        )
+        .await
+    }
+
+    /// `GET /api/v3/brokerage/market/products/{product_id}/ticker` (mirrors
+    /// `public_market_data.get_ticker`).
+    pub async fn get_ticker(&self, product_id: &str) -> Result<Value, ExchangeError> {
+        self.request(
+            "GET",
+            &format!("/api/v3/brokerage/market/products/{product_id}/ticker"),
+            None,
+        )
+        .await
+    }
+
+    /// `GET /api/v3/brokerage/portfolios` (mirrors
+    /// `account_balance_api.get_portfolios`).
+    pub async fn get_portfolios(&self) -> Result<Vec<Value>, ExchangeError> {
+        let res = self
+            .request("GET", "/api/v3/brokerage/portfolios", None)
+            .await?;
+        Ok(res
+            .get("portfolios")
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// `GET /api/v3/brokerage/portfolios/{uuid}` returning the `breakdown`
+    /// (mirrors `account_balance_api.get_portfolio_breakdown`, including the
+    /// first-portfolio default when no uuid is given).
+    pub async fn get_portfolio_breakdown(
+        &self,
+        portfolio_uuid: Option<&str>,
+    ) -> Result<Value, ExchangeError> {
+        let uuid = match portfolio_uuid {
+            Some(u) => u.to_string(),
+            None => {
+                let portfolios = self.get_portfolios().await?;
+                let first = portfolios.into_iter().next().ok_or_else(|| {
+                    ExchangeError::Local("No portfolios found for this API key".to_string())
+                })?;
+                first
+                    .get("uuid")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            }
+        };
+        let res = self
+            .request("GET", &format!("/api/v3/brokerage/portfolios/{uuid}"), None)
+            .await?;
+        Ok(res.get("breakdown").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Available balance of one currency via the accounts list (mirrors
+    /// `get_currency_balance`: exact-currency scan, no stablecoin grouping).
+    pub async fn currency_balance(&self, currency: &str) -> Result<f64, ExchangeError> {
+        Ok(balance_for_currency(&self.list_accounts().await?, currency))
+    }
+
+    /// Mirrors `get_btc_balance`: CDP reads the portfolio breakdown first
+    /// (falling back to the accounts list), HMAC reads the accounts list.
+    pub async fn btc_balance(&self) -> Result<f64, ExchangeError> {
+        if self.auth_type() == AuthType::Cdp {
+            if let Ok(bd) = self.get_portfolio_breakdown(None).await
+                && breakdown_has_asset(&bd, "BTC")
+            {
+                return Ok(breakdown_balance(&bd, "BTC"));
+            }
+            if let Ok(accounts) = self.list_accounts().await {
+                return Ok(balance_for_currency(&accounts, "BTC"));
+            }
+            return Ok(0.0);
+        }
+        self.currency_balance("BTC").await
+    }
+
+    /// Mirrors `get_eth_balance`: CDP reads the breakdown (0.0 on any miss),
+    /// HMAC reads the accounts list.
+    pub async fn eth_balance(&self) -> Result<f64, ExchangeError> {
+        if self.auth_type() == AuthType::Cdp {
+            return Ok(self
+                .get_portfolio_breakdown(None)
+                .await
+                .map(|bd| breakdown_balance(&bd, "ETH"))
+                .unwrap_or(0.0));
+        }
+        self.currency_balance("ETH").await
+    }
+
+    /// Mirrors `get_current_price` / `_hmac_current_price`: stable pairs
+    /// resolve to 1.0 without a ticker; HMAC keeps the legacy last-trade
+    /// `price` field (refusing 0.0); CDP uses the mid-price with the
+    /// most-recent-trade fallback.
+    pub async fn current_price(&self, product_id: &str) -> Result<f64, ExchangeError> {
+        if let Some(p) = stable_pair_price(product_id) {
+            return Ok(p);
+        }
+        let ticker = self.get_ticker(product_id).await?;
+        if self.auth_type() == AuthType::Hmac {
+            return ticker_last_price(&ticker).ok_or_else(|| {
+                ExchangeError::Local(format!(
+                    "Invalid/missing price for {product_id}; refusing to return 0.0"
+                ))
+            });
+        }
+        ticker_mid_price(&ticker)
+            .or_else(|| ticker_trade_price(&ticker))
+            .ok_or_else(|| {
+                ExchangeError::Local(format!(
+                    "Invalid/missing price for {product_id}; refusing to return 0.0"
+                ))
+            })
+    }
 }
 
 /// One-hour per-account fee cache (mirrors `fee_summary_service._CACHE_TTL`
@@ -828,6 +1095,7 @@ mod tests {
         script: Mutex<Vec<(u16, Value)>>,
         calls: AtomicUsize,
         seen_auth: Mutex<Vec<Option<String>>>,
+        seen: Mutex<Vec<(String, String)>>,
     }
 
     impl MockTransport {
@@ -836,19 +1104,33 @@ mod tests {
                 script: Mutex::new(script),
                 calls: AtomicUsize::new(0),
                 seen_auth: Mutex::new(Vec::new()),
+                seen: Mutex::new(Vec::new()),
             }
+        }
+
+        fn urls(&self) -> Vec<String> {
+            self.seen
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(m, u)| format!("{m} {u}"))
+                .collect()
         }
     }
 
     impl Transport for MockTransport {
         async fn send(
             &self,
-            _method: &str,
-            _url: &str,
+            method: &str,
+            url: &str,
             headers: &HashMap<String, String>,
             _body: Option<&str>,
         ) -> Result<(u16, Value), ExchangeError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            self.seen
+                .lock()
+                .unwrap()
+                .push((method.to_string(), url.to_string()));
             let auth_val = headers
                 .get("Authorization")
                 .cloned()
@@ -948,6 +1230,212 @@ mod tests {
         assert!(cache.get(2).is_none());
         cache.clear(Some(1));
         assert!(cache.get(1).is_none());
+    }
+
+    fn hmac_client(script: Vec<(u16, Value)>) -> CoinbaseClient<MockTransport> {
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        CoinbaseClient::new(creds, Some(7), MockTransport::new(script))
+    }
+
+    fn cdp_client(script: Vec<(u16, Value)>) -> CoinbaseClient<MockTransport> {
+        // Test-only probe key (same pair as the JWT tests above): signs
+        // offline, never a live secret.
+        let creds = Credentials::Cdp {
+            key_name: TEST_KEY_NAME.to_string(),
+            private_key: TEST_PRIVATE_PEM.to_string(),
+        };
+        CoinbaseClient::new(creds, Some(7), MockTransport::new(script))
+    }
+
+    #[tokio::test]
+    async fn list_accounts_single_page_shape() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({
+                "accounts": [
+                    {"currency": "BTC", "available_balance": {"value": "1.5"}},
+                    {"currency": "USD", "available_balance": {"value": 1000.0}},
+                ],
+                "cursor": "",
+            }),
+        )]);
+        let out = client.list_accounts().await.unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(balance_for_currency(&out, "BTC"), 1.5);
+        assert_eq!(balance_for_currency(&out, "USD"), 1000.0);
+        assert_eq!(balance_for_currency(&out, "ETH"), 0.0);
+        assert_eq!(
+            client.transport.urls(),
+            vec!["GET https://api.coinbase.com/api/v3/brokerage/accounts?limit=250".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_accounts_paginates_on_cursor() {
+        let client = hmac_client(vec![
+            (
+                200,
+                serde_json::json!({"accounts": [{"currency": "BTC"}], "cursor": "page2-cursor"}),
+            ),
+            (
+                200,
+                serde_json::json!({"accounts": [{"currency": "ETH"}], "cursor": ""}),
+            ),
+        ]);
+        let out = client.list_accounts().await.unwrap();
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1]["currency"], "ETH");
+        let urls = client.transport.urls();
+        assert_eq!(urls.len(), 2);
+        assert!(urls[1].ends_with("accounts?limit=250&cursor=page2-cursor"));
+    }
+
+    #[tokio::test]
+    async fn list_products_extracts_array() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"products": [{"product_id": "BTC-USD", "price": "50000"}]}),
+        )]);
+        let out = client.list_products().await.unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["product_id"], "BTC-USD");
+        assert_eq!(
+            client.transport.urls(),
+            vec!["GET https://api.coinbase.com/api/v3/brokerage/market/products".to_string()]
+        );
+        let empty = hmac_client(vec![(200, serde_json::json!({}))]);
+        assert!(empty.list_products().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ticker_and_product_hit_shaped_endpoints() {
+        let client = hmac_client(vec![
+            (
+                200,
+                serde_json::json!({"best_bid": "100", "best_ask": "102", "price": "101"}),
+            ),
+            (200, serde_json::json!({"product_id": "ETH-BTC"})),
+        ]);
+        let ticker = client.get_ticker("ETH-BTC").await.unwrap();
+        assert_eq!(ticker_mid_price(&ticker), Some(101.0));
+        assert_eq!(ticker_last_price(&ticker), Some(101.0));
+        client.get_product("ETH-BTC").await.unwrap();
+        assert_eq!(
+            client.transport.urls(),
+            vec![
+                "GET https://api.coinbase.com/api/v3/brokerage/market/products/ETH-BTC/ticker"
+                    .to_string(),
+                "GET https://api.coinbase.com/api/v3/brokerage/market/products/ETH-BTC".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn ticker_price_guards_match_python() {
+        assert_eq!(ticker_last_price(&serde_json::json!({})), None);
+        assert_eq!(ticker_last_price(&serde_json::json!({"price": "0"})), None);
+        assert_eq!(ticker_last_price(&serde_json::json!({"price": "-5"})), None);
+        assert_eq!(ticker_mid_price(&serde_json::json!({})), None);
+        assert_eq!(
+            ticker_mid_price(&serde_json::json!({"best_bid": "0", "best_ask": "5"})),
+            None
+        );
+        assert_eq!(balance_for_currency(&[], "BTC"), 0.0);
+        assert_eq!(
+            balance_for_currency(&[serde_json::json!({"currency": "BTC"})], "BTC"),
+            0.0
+        );
+        assert!(!breakdown_has_asset(&serde_json::json!({}), "BTC"));
+        assert_eq!(breakdown_balance(&serde_json::json!({}), "BTC"), 0.0);
+    }
+
+    #[tokio::test]
+    async fn btc_balance_cdp_prefers_breakdown() {
+        let client = cdp_client(vec![
+            (
+                200,
+                serde_json::json!({"portfolios": [{"uuid": "u1", "name": "dflt"}]}),
+            ),
+            (
+                200,
+                serde_json::json!({"breakdown": {"spot_positions": [
+                    {"asset": "BTC", "available_to_trade_crypto": "0.5"},
+                ]}}),
+            ),
+        ]);
+        assert_eq!(client.btc_balance().await.unwrap(), 0.5);
+        let urls = client.transport.urls();
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].ends_with("/api/v3/brokerage/portfolios"));
+        assert!(urls[1].ends_with("/api/v3/brokerage/portfolios/u1"));
+        // Same script, ETH read: breakdown holds no ETH position → 0.0.
+        let eth_only = cdp_client(vec![
+            (200, serde_json::json!({"portfolios": [{"uuid": "u1"}]})),
+            (
+                200,
+                serde_json::json!({"breakdown": {"spot_positions": [
+                    {"asset": "BTC", "available_to_trade_crypto": "0.5"},
+                ]}}),
+            ),
+        ]);
+        assert_eq!(eth_only.eth_balance().await.unwrap(), 0.0);
+    }
+
+    #[tokio::test]
+    async fn btc_balance_cdp_falls_back_to_accounts() {
+        let client = cdp_client(vec![
+            (500, serde_json::json!({"message": "boom"})),
+            (
+                200,
+                serde_json::json!({"accounts": [
+                    {"currency": "BTC", "available_balance": {"value": "2.0"}},
+                ]}),
+            ),
+        ]);
+        assert_eq!(client.btc_balance().await.unwrap(), 2.0);
+    }
+
+    #[tokio::test]
+    async fn current_price_hmac_refuses_zero() {
+        let client = hmac_client(vec![(200, serde_json::json!({"price": "50000.5"}))]);
+        assert_eq!(client.current_price("BTC-USD").await.unwrap(), 50000.5);
+        let zero = hmac_client(vec![(200, serde_json::json!({}))]);
+        let err = zero.current_price("BTC-USD").await.unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+    }
+
+    #[tokio::test]
+    async fn current_price_cdp_uses_mid() {
+        let client = cdp_client(vec![(
+            200,
+            serde_json::json!({"best_bid": "100", "best_ask": "102"}),
+        )]);
+        assert_eq!(client.current_price("ETH-BTC").await.unwrap(), 101.0);
+        // Most-recent-trade fallback when bid/ask are missing.
+        let trades = cdp_client(vec![(
+            200,
+            serde_json::json!({"trades": [{"price": "99.5"}]}),
+        )]);
+        assert_eq!(trades.current_price("ETH-BTC").await.unwrap(), 99.5);
+    }
+
+    #[test]
+    fn stable_pair_shortcut_matches_python() {
+        assert_eq!(stable_pair_price("USDC-USD"), Some(1.0));
+        assert_eq!(stable_pair_price("usdt-usd"), Some(1.0));
+        assert_eq!(stable_pair_price("BTC-USD"), None);
+        assert_eq!(stable_pair_price("ETH-BTC"), None);
+        assert_eq!(stable_pair_price("BTCUSD"), None);
+    }
+
+    #[tokio::test]
+    async fn stable_pair_skips_ticker() {
+        let client = cdp_client(vec![]);
+        assert_eq!(client.current_price("USDC-USD").await.unwrap(), 1.0);
+        assert!(client.transport.urls().is_empty());
     }
 
     #[test]
