@@ -27,7 +27,10 @@ DELIST_RISK_THRESHOLDS = {
 }
 
 # Product flags that mean "this book is being wound down" short of delisting.
-_RESTRICTED_MODE_KEYS = ("cancel_only", "limit_only", "post_only", "auction_mode", "view_only")
+# Single source of truth for "market orders will be rejected" book flags —
+# shared by the delist-risk classifier and the pre-trade restricted-pair
+# guard (app.trading_engine.restricted_pairs). Extend here, not at call sites.
+RESTRICTED_BOOK_FLAGS = ("cancel_only", "limit_only", "post_only", "auction_mode", "view_only")
 
 _SECONDS_PER_DAY = 86_400
 
@@ -120,7 +123,7 @@ async def fetch_book_context(symbols: List[str]) -> Dict[str, BookContext]:
             ctx.book_status = str(book.get("status") or "").lower() or None
             ctx.trading_disabled = bool(book.get("trading_disabled"))
             ctx.restricted_modes = [
-                k for k in _RESTRICTED_MODE_KEYS if book.get(k) is True
+                k for k in RESTRICTED_BOOK_FLAGS if book.get(k) is True
             ]
             others = online_counts.get(sym, 0)
             if ctx.book_status == "online":
