@@ -19,14 +19,14 @@ class TestParseSample:
     def test_parse_valid_sample(self):
         """Parse a valid formatted sample."""
         line = (
-            "12:34 pct=45.5 ready=10/100 warming=30 gap=60 "
+            "12:34 pct=45.5 ready=10/100 parked=7 warming=30 gap=60 "
             "have=500/1000 rate=10 eta=300 "
             "limits=60 eff=50 429s=0 live_gaps=0 "
             "complete=False eval_done=42 stale=3 blocked/min=0 capture_pending=100 pending=50"
         )
         parsed = watch_warmup.parse_sample(line)
         assert parsed is not None
-        time, pct, ready, total, gap, limit_429s, live_gaps, complete, eval_done, cp, p = parsed
+        time, pct, ready, total, gap, limit_429s, live_gaps, complete, eval_done, cp, p, parked = parsed
         assert time == "12:34"
         assert pct == 45.5
         assert ready == 10
@@ -38,6 +38,7 @@ class TestParseSample:
         assert eval_done == 42
         assert cp == 100
         assert p == 50
+        assert parked == 7
 
     def test_parse_complete_true(self):
         """Parse a sample with complete=True."""
@@ -365,6 +366,55 @@ class TestDecideExitPlateau:
         for i in range(30):
             samples.append(("12:00", 50.0, 5 + i, 100, 10, 0, 0, False, 42 + i))
         assert watch_warmup.decide_exit(samples) is None
+
+
+class TestParkedDisplay:
+    """The watch line shows ready% and the parked-exempt count side by side."""
+
+    def _health(self, parked):
+        return {
+            "health": {
+                "warmup": {
+                    "progress_pct": 99.9, "series_ready": 2900, "series_total": 2900,
+                    "series_warming": 0, "series_gap": 0, "series_parked_exempt": parked,
+                    "candles_have": 100, "candles_needed": 100,
+                    "rate_candles_per_minute": 1.0, "eta_seconds": 0,
+                    "complete": True,
+                },
+                "rest_budget": {
+                    "owner_limits": 60, "effective_max_requests_per_minute": 50,
+                    "rate_limit_events": 0,
+                },
+                "repair": {"active_live_gap_count": 0},
+                "shadow_evaluation": {
+                    "completed": 42, "stale": 0, "capture_pending": 100, "pending": 50,
+                },
+            },
+            "blocked": 0,
+        }
+
+    def test_format_shows_ready_pct_and_parked_count(self):
+        line = watch_warmup.format_sample(self._health(300))
+        assert "pct=99.9" in line
+        assert "parked=300" in line
+
+    def test_format_defaults_parked_to_zero_for_old_health(self):
+        health = self._health(0)
+        del health["health"]["warmup"]["series_parked_exempt"]
+        assert "parked=0" in watch_warmup.format_sample(health)
+
+    def test_parse_round_trips_parked(self):
+        line = watch_warmup.format_sample(self._health(300))
+        assert watch_warmup.parse_sample(line)[-1] == 300
+
+    def test_parse_old_line_without_parked(self):
+        line = (
+            "12:34 pct=45.5 ready=10/100 warming=30 gap=60 "
+            "have=500/1000 rate=10 eta=300 "
+            "limits=60 eff=50 429s=0 live_gaps=0 "
+            "complete=False eval_done=42 stale=3 blocked/min=0 capture_pending=100 pending=50"
+        )
+        assert watch_warmup.parse_sample(line)[-1] is None
 
 
 class TestDecideExitEmpty:

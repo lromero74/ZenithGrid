@@ -150,6 +150,28 @@ class TestWarmupEstimate:
             WarmupProgressTracker().observe([], now=datetime(2026, 9, 26))
 
 
+class TestParkedExempt:
+    """Parked-exempt (delisted) series leave the completion math entirely."""
+
+    def test_exempt_series_is_excluded_from_completion(self):
+        tracker = WarmupProgressTracker()
+        snap = tracker.observe(series(100, 10), now=T0, parked_exempt={("BTC-USD", "ONE_HOUR")})
+
+        assert snap["series_total"] == 1
+        assert snap["series_ready"] == 1
+        assert snap["series_parked_exempt"] == 1
+        assert snap["candles_needed"] == 100
+        assert snap["candles_have"] == 100
+        assert snap["progress_pct"] == 100.0
+        assert snap["complete"] is True
+
+    def test_no_exempt_series_by_default(self):
+        snap = WarmupProgressTracker().observe(series(100, 10), now=T0)
+
+        assert snap["series_parked_exempt"] == 0
+        assert snap["complete"] is False
+
+
 class TestConfirmableContiguousCount:
     """Quiet minutes are confirmed only after Coinbase publishes REST candles,
     so a hole still inside that window is not missing history yet."""
@@ -189,6 +211,43 @@ def _minute(start):
     from app.market_stream.models import ClosedCandle
     return ClosedCandle(product_id="AERO-USD", timeframe="ONE_MINUTE", start=start, open=Decimal(1), high=Decimal(1),
                         low=Decimal(1), close=Decimal(1), volume=Decimal(1), trade_count=1)
+
+
+def test_supervisor_excludes_a_delisted_stuck_series_from_warmup_completion():
+    """A stuck live gap for a product missing from the cached listing is
+    parked-exempt: it leaves the denominator so the bar can complete."""
+    from decimal import Decimal
+    from unittest.mock import AsyncMock
+
+    from app.market_stream.config import StreamMarketDataConfig
+    from app.market_stream.models import ClosedCandle
+    from app.market_stream.pipeline import StreamCandlePipeline
+    from app.market_stream.repair_coordination import LIVE_GAP_STUCK_ATTEMPTS
+    from app.market_stream.supervisor import CoinbaseStreamSupervisor
+
+    def candle(product_id, start):
+        return ClosedCandle(product_id=product_id, timeframe="ONE_MINUTE", start=start, open=Decimal(1),
+                            high=Decimal(1), low=Decimal(1), close=Decimal(1), volume=Decimal(1), trade_count=1)
+
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    dead, live = ("DEAD-USD", "ONE_MINUTE"), ("BTC-USD", "ONE_MINUTE")
+    pipeline.configure_requirements({dead: 10, live: 10})
+    now_minute = int(datetime.now(timezone.utc).timestamp()) // 60 * 60
+    for age in range(30, 0, -1):
+        pipeline.store.append(candle("BTC-USD", now_minute - age * 60))
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock(),
+                                          candle_pipeline=pipeline)
+    supervisor._requirements = {dead: 10, live: 10}
+    supervisor._eligible_products = ("BTC-USD",)
+    supervisor._desired_eligible_products = ("BTC-USD",)
+    supervisor._live_gap_unhealed = {dead: LIVE_GAP_STUCK_ATTEMPTS}
+
+    supervisor._record_candle_health()
+
+    warmup = supervisor.health.snapshot()["warmup"]
+    assert warmup["series_parked_exempt"] == 1
+    assert warmup["series_total"] == 1
+    assert warmup["complete"] is True
 
 
 @pytest.mark.parametrize("hole_minutes_ago,ready", [(2, True), (8, False)])
