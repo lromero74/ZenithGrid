@@ -8,14 +8,17 @@
 //! role / remove / revoke), and `account_router.get_conversion_status`.
 //!
 //! `GET /{id}/fee-summary` is ported here on the new signed client
-//! (`crate::exchange`); the remaining live-client routes are deliberately
-//! NOT ported (named, not dropped):
+//! (`crate::exchange`); batch 1 of the rollout adds the two simplest
+//! account reads on the same client: `GET /api/account/balances` and
+//! `GET /api/account/aggregate-value`.
+//! The remaining live-client routes are deliberately NOT ported
+//! (named, not dropped):
 //! `GET /{id}/portfolio`, `GET /{id}/account-value-summary`,
 //! `GET /{id}/rebalance-status`,
 //! `GET /{id}/dust-sweep-settings`, `GET /{id}/speculative-bucket`,
 //! `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
-//! Also out of scope: `/api/account/*` trade execution (`/balances`,
-//! `/aggregate-value`, `/portfolio`, `/sell-portfolio-to-base`), the
+//! Also out of scope: `/api/account/*` trade execution (`/portfolio`,
+//! `/sell-portfolio-to-base`), the
 //! snapshot writers/readers under `/api/account-value` that need a live
 //! client (`/capture`, `/reservations`) — `/history`, `/latest` and
 //! `/activity` are pure-SQL readers ported in system.rs — and the
@@ -38,6 +41,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::exchange;
 use crate::jbody::{self, Errors};
 use crate::params::Params;
+use crate::pyfmt::no_neg_zero;
 use crate::pytime::{opt_iso, utcnow};
 
 pub const ACCOUNTS_READ: &str = "accounts:read";
@@ -56,6 +60,8 @@ pub fn router() -> Router<AppState> {
             "/api/accounts/{account_id}/fee-summary",
             get(get_fee_summary),
         )
+        .route("/api/account/balances", get(get_balances))
+        .route("/api/account/aggregate-value", get(get_aggregate_value))
         .route(
             "/api/accounts/{account_id}/auto-buy-settings",
             get(get_auto_buy_settings).put(update_auto_buy_settings),
@@ -642,6 +648,634 @@ async fn get_fee_summary(
             })))
         }
     }
+}
+
+/// Wallet currencies in `get_account_balances` order.
+const WALLET_CURRENCIES: [&str; 5] = ["BTC", "ETH", "USD", "USDC", "USDT"];
+
+/// Map a signed-client failure onto the API surface. 429/401 exhaustion and
+/// circuit-open surface like Python's `ExchangeUnavailableError` (503);
+/// anything else is an unhandled failure (500), like Python's generic
+/// `except` in the account endpoints.
+fn client_err(e: exchange::ExchangeError) -> ApiError {
+    match e {
+        exchange::ExchangeError::Unavailable(m) => ApiError::service_unavailable(m),
+        e => ApiError::internal(e),
+    }
+}
+
+/// Signed client for one account, or `None` when the account holds no
+/// credentials (mirrors `get_exchange_client_for_account` returning `None`).
+async fn account_client(
+    state: &AppState,
+    account_id: i32,
+) -> ApiResult<Option<exchange::CoinbaseClient<exchange::ReqwestTransport>>> {
+    let creds: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT api_key_name, api_private_key FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let (key_name, private_key) = creds.unwrap_or((None, None));
+    let credentials = exchange::Credentials::detect(
+        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
+        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
+        None,
+        None,
+    );
+    let Some(credentials) = credentials else {
+        return Ok(None);
+    };
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    Ok(Some(exchange::CoinbaseClient::new(
+        credentials,
+        Some(account_id),
+        exchange::ReqwestTransport { client: http },
+    )))
+}
+
+/// Parse a paper account's `paper_balances` JSON (`{"BTC": 1.0, ...}`,
+/// numbers or numeric strings) into wallet order, defaulting to the
+/// all-zero map Python uses when the column is empty.
+fn paper_wallet(raw: Option<&str>) -> [f64; 5] {
+    let mut out = [0.0; 5];
+    let Some(raw) = raw else { return out };
+    let Ok(Value::Object(map)) = serde_json::from_str(raw) else {
+        return out;
+    };
+    for (i, cur) in WALLET_CURRENCIES.iter().enumerate() {
+        out[i] = match map.get(*cur) {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(Value::String(s)) => s.parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+    }
+    out
+}
+
+/// Unauthenticated public ticker mid-price (mirrors the
+/// `public_market_data.get_current_price` calls on the paper path of
+/// `get_account_balances`: any failure is an unhandled 500, like Python).
+async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    let url = format!(
+        "{}/api/v3/brokerage/market/products/{product_id}/ticker",
+        exchange::BASE_URL
+    );
+    let resp = http.get(&url).send().await.map_err(ApiError::internal)?;
+    if !resp.status().is_success() {
+        return Err(ApiError::internal(format!(
+            "public ticker {product_id} HTTP {}",
+            resp.status()
+        )));
+    }
+    let ticker: Value = resp.json().await.map_err(ApiError::internal)?;
+    exchange::ticker_mid_price(&ticker)
+        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))
+}
+
+/// Open-position rows for the reserved-capital math.
+#[derive(sqlx::FromRow)]
+struct OpenPositionRow {
+    product_id: Option<String>,
+    total_quote_spent: Option<f64>,
+}
+
+/// Pending-order rows for the reserved-capital math.
+#[derive(sqlx::FromRow)]
+struct PendingOrderRow {
+    side: Option<String>,
+    product_id: Option<String>,
+    reserved_amount_quote: Option<f64>,
+    reserved_amount_base: Option<f64>,
+}
+
+/// Reserved capital in open positions and pending orders, keyed by wallet
+/// currency (mirrors the two loops in `get_account_balances`: quote bucket
+/// from `product_id.split("-")[1]`, pending BUYs to the quote bucket and
+/// pending SELLs to the base bucket).
+async fn reserved_capital(db: &sqlx::PgPool, account_id: i32) -> ApiResult<([f64; 5], [f64; 5])> {
+    let positions: Vec<OpenPositionRow> =
+        sqlx::query_as("SELECT product_id, total_quote_spent FROM trading.positions WHERE status = 'open' AND account_id = $1")
+            .bind(account_id)
+            .fetch_all(db)
+            .await?;
+    let pendings: Vec<PendingOrderRow> =
+        sqlx::query_as("SELECT o.side, o.product_id, o.reserved_amount_quote, o.reserved_amount_base FROM trading.pending_orders o JOIN trading.bots b ON o.bot_id = b.id WHERE o.status = 'pending' AND b.account_id = $1")
+            .bind(account_id)
+            .fetch_all(db)
+            .await?;
+    let mut in_positions = [0.0; 5];
+    for pos in &positions {
+        let Some(pid) = pos.product_id.as_deref() else {
+            continue;
+        };
+        let Some(quote) = pid.rsplit('-').next() else {
+            continue;
+        };
+        if let Some(i) = WALLET_CURRENCIES.iter().position(|c| *c == quote)
+            && let Some(spent) = pos.total_quote_spent
+        {
+            in_positions[i] += spent;
+        }
+    }
+    let mut in_pending = [0.0; 5];
+    for order in &pendings {
+        let Some(pid) = order.product_id.as_deref() else {
+            continue;
+        };
+        if order.side.as_deref() == Some("BUY") {
+            let Some(quote) = pid.rsplit('-').next() else {
+                continue;
+            };
+            if let Some(i) = WALLET_CURRENCIES.iter().position(|c| *c == quote)
+                && let Some(reserved) = order.reserved_amount_quote
+            {
+                in_pending[i] += reserved;
+            }
+        } else if order.side.as_deref() == Some("SELL") {
+            let Some(base) = pid.split('-').next() else {
+                continue;
+            };
+            if let Some(i) = WALLET_CURRENCIES.iter().position(|c| *c == base)
+                && let Some(reserved) = order.reserved_amount_base
+            {
+                in_pending[i] += reserved;
+            }
+        }
+    }
+    Ok((in_positions, in_pending))
+}
+
+/// GET /api/account/balances — port of `account_router.get_balances` /
+/// `portfolio_aggregate_service.get_account_balances`: explicit `account_id`
+/// must be accessible (owner or active member); the default is the owned
+/// first active CEX (never membership-shared); paper accounts read the
+/// stored JSON wallet with public prices; live accounts read the signed
+/// client scoped to that account.
+async fn get_balances(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_opt_int("account_id");
+    p.finish()?;
+    let (id, paper, paper_balances): (i32, bool, Option<String>) = match account_id {
+        Some(raw) => {
+            let id = account_id_i32(Some(raw))?;
+            let row: Option<(i32, Option<bool>, Option<String>)> = sqlx::query_as(&format!(
+                "SELECT a.id, a.is_paper_trading, a.paper_balances FROM trading.accounts a \
+                 WHERE a.id = $1 AND {}",
+                accessible_filter("$2")
+            ))
+            .bind(id)
+            .bind(user.user.id)
+            .fetch_optional(&state.db)
+            .await?;
+            let Some((id, paper, balances)) = row else {
+                return Err(ApiError::not_found("Account not found"));
+            };
+            (id, paper.unwrap_or(false), balances)
+        }
+        None => {
+            let row: Option<(i32, Option<bool>, Option<String>)> = sqlx::query_as(
+                "SELECT a.id, a.is_paper_trading, a.paper_balances FROM trading.accounts a \
+                 WHERE a.user_id = $1 AND a.type = 'cex' AND a.is_active \
+                 ORDER BY a.is_default DESC, a.created_at LIMIT 1",
+            )
+            .bind(user.user.id)
+            .fetch_optional(&state.db)
+            .await?;
+            let Some((id, paper, balances)) = row else {
+                return Err(ApiError::not_found("No active account found"));
+            };
+            (id, paper.unwrap_or(false), balances)
+        }
+    };
+
+    let wallet: [f64; 5];
+    let current_price: f64;
+    let btc_usd_price: f64;
+    if paper {
+        wallet = paper_wallet(paper_balances.as_deref());
+        current_price = public_mid_price("ETH-BTC").await?;
+        btc_usd_price = public_mid_price("BTC-USD").await?;
+    } else {
+        // MUST use THIS account's client — never the user's default CEX
+        // (mirrors the `get_exchange_client_for_account(db, account.id)`
+        // call in `get_account_balances`).
+        let Some(client) = account_client(&state, id).await? else {
+            return Err(ApiError::service_unavailable(format!(
+                "No exchange client for account {id}"
+            )));
+        };
+        let mut w = [0.0; 5];
+        w[0] = client.btc_balance().await.map_err(client_err)?;
+        w[1] = client.eth_balance().await.map_err(client_err)?;
+        w[2] = client.currency_balance("USD").await.map_err(client_err)?;
+        w[3] = client.currency_balance("USDC").await.map_err(client_err)?;
+        w[4] = client.currency_balance("USDT").await.map_err(client_err)?;
+        wallet = w;
+        current_price = client.current_price("ETH-BTC").await.map_err(client_err)?;
+        btc_usd_price = client.current_price("BTC-USD").await.map_err(client_err)?;
+    }
+
+    let (in_positions, in_pending) = reserved_capital(&state.db, id).await?;
+    // `available_from_wallet`: wallet minus pending earmarks only, floored
+    // at zero (open positions already spent out of the wallet).
+    let available: [f64; 5] = std::array::from_fn(|i| (wallet[i] - in_pending[i]).max(0.0));
+    let eth_value_in_btc = wallet[1] * current_price;
+    let total_btc_value = wallet[0] + eth_value_in_btc;
+    let total_usd_value = total_btc_value * btc_usd_price + wallet[2] + wallet[3] + wallet[4];
+    let nz = no_neg_zero;
+    Ok(Json(json!({
+        "btc": nz(wallet[0]), "eth": nz(wallet[1]), "usd": nz(wallet[2]),
+        "usdc": nz(wallet[3]), "usdt": nz(wallet[4]),
+        "reserved_in_positions": {
+            "BTC": nz(in_positions[0]), "ETH": nz(in_positions[1]), "USD": nz(in_positions[2]),
+            "USDC": nz(in_positions[3]), "USDT": nz(in_positions[4]),
+        },
+        "reserved_in_pending_orders": {
+            "BTC": nz(in_pending[0]), "ETH": nz(in_pending[1]), "USD": nz(in_pending[2]),
+            "USDC": nz(in_pending[3]), "USDT": nz(in_pending[4]),
+        },
+        "available_btc": nz(available[0]), "available_eth": nz(available[1]),
+        "available_usd": nz(available[2]), "available_usdc": nz(available[3]),
+        "available_usdt": nz(available[4]),
+        "eth_value_in_btc": nz(eth_value_in_btc),
+        "total_btc_value": nz(total_btc_value),
+        "current_eth_btc_price": nz(current_price),
+        "btc_usd_price": nz(btc_usd_price),
+        "total_usd_value": nz(total_usd_value),
+        // Cache-only in Python (`portfolio_acct_` / `acct_` entries); the
+        // Rust side holds no portfolio cache, so always the missing-cache
+        // value (sandbox never reaches the live path to observe this).
+        "untracked_usd": 0.0,
+        "untracked_usd_available": false,
+    })))
+}
+
+/// Zeroed aggregate-value payload for accounts without a client (mirrors
+/// `account_router._empty_aggregate_response`).
+fn empty_aggregate_response() -> Value {
+    json!({
+        "aggregate_btc_value": 0.0,
+        "aggregate_usd_value": 0.0,
+        "aggregate_eth_value": 0.0,
+        "market_values": {},
+        "market_btc_value": 0.0,
+        "market_usd_value": 0.0,
+        "market_usdc_value": 0.0,
+        "market_eth_value": 0.0,
+        "btc_usd_price": 0.0,
+        "eth_usd_price": 0.0,
+    })
+}
+
+/// Open-position valuation rows for the aggregate math.
+#[derive(sqlx::FromRow)]
+struct PositionValueRow {
+    product_id: Option<String>,
+    total_base_acquired: Option<f64>,
+    average_buy_price: Option<f64>,
+}
+
+/// Open `%-QUOTE` positions for one account (mirrors the
+/// `positions ... JOIN bots ... b.account_id` queries in
+/// `account_balance_api`, always account-scoped).
+async fn quote_positions(db: &sqlx::PgPool, account_id: i32, quote: &str) -> Vec<PositionValueRow> {
+    sqlx::query_as(
+        "SELECT p.product_id, p.total_base_acquired, p.average_buy_price \
+         FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id \
+         WHERE p.status = 'open' AND p.product_id LIKE $1 AND b.account_id = $2",
+    )
+    .bind(format!("%-{quote}"))
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+}
+
+/// Price of one product: bulk product-list map first, per-product ticker on
+/// miss, average buy price as the last resort (mirrors the
+/// `bulk_prices_for_products` + fallback + `avg_price` chain).
+async fn position_price(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    price_map: &std::collections::HashMap<String, f64>,
+    product_id: &str,
+    average_buy_price: Option<f64>,
+) -> f64 {
+    if let Some(p) = price_map.get(product_id) {
+        return *p;
+    }
+    if let Ok(p) = client.current_price(product_id).await {
+        return p;
+    }
+    average_buy_price.unwrap_or(0.0)
+}
+
+/// Bulk product-list price map (mirrors `bulk_prices_for_products`:
+/// missing/zero/empty prices are "no price available").
+fn bulk_price_map(products: &[Value]) -> std::collections::HashMap<String, f64> {
+    let mut map = std::collections::HashMap::new();
+    for pr in products {
+        let Some(pid) = pr.get("product_id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let raw = pr.get("price");
+        let price = match raw {
+            Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
+            Some(Value::String(s)) => s.parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        if price > 0.0 {
+            map.insert(pid.to_string(), price);
+        }
+    }
+    map
+}
+
+/// Per-quote market budget: raw wallet balance plus liquidation value of
+/// open `%-QUOTE` positions, minus base assets held in `QUOTE-%` positions
+/// (mirrors `calculate_market_budget`, including the double-count guard).
+async fn market_budget(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    db: &sqlx::PgPool,
+    account_id: i32,
+    quote: &str,
+    price_map: &std::collections::HashMap<String, f64>,
+) -> Result<f64, exchange::ExchangeError> {
+    let mut total = client.currency_balance(quote).await?;
+    let positions = quote_positions(db, account_id, quote);
+    let mut positions_value = 0.0;
+    for pos in positions.await {
+        let Some(pid) = pos.product_id.as_deref() else {
+            continue;
+        };
+        let amount = pos.total_base_acquired.unwrap_or(0.0);
+        if amount == 0.0 {
+            continue;
+        }
+        positions_value +=
+            amount * position_price(client, price_map, pid, pos.average_buy_price).await;
+    }
+    total += positions_value;
+    let base_held: f64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(p.total_base_acquired), 0) \
+         FROM trading.positions p JOIN trading.bots b ON p.bot_id = b.id \
+         WHERE p.status = 'open' AND p.product_id LIKE $1 AND b.account_id = $2",
+    )
+    .bind(format!("{quote}-%"))
+    .bind(account_id)
+    .fetch_one(db)
+    .await
+    .unwrap_or(0.0);
+    if base_held > 0.0 {
+        total = (total - base_held).max(0.0);
+    }
+    Ok(total)
+}
+
+/// Aggregate BTC value: available BTC plus current value of open `%-BTC`
+/// positions (mirrors `calculate_aggregate_btc_value`).
+async fn aggregate_btc_value(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    db: &sqlx::PgPool,
+    account_id: i32,
+    price_map: &std::collections::HashMap<String, f64>,
+) -> Result<f64, exchange::ExchangeError> {
+    let mut total = client.btc_balance().await?;
+    for pos in quote_positions(db, account_id, "BTC").await {
+        let Some(pid) = pos.product_id.as_deref() else {
+            continue;
+        };
+        let amount = pos.total_base_acquired.unwrap_or(0.0);
+        if amount == 0.0 {
+            continue;
+        }
+        total += amount * position_price(client, price_map, pid, pos.average_buy_price).await;
+    }
+    Ok(total)
+}
+
+/// Aggregate USD value over the accounts list with dust guards (mirrors
+/// `calculate_aggregate_usd_value`: USD/USDC at face, BTC via BTC-USD with
+/// the $0.10 floor, other currencies via `{CUR}-USD` for listed products
+/// only, sub-cent quantities skipped).
+async fn aggregate_usd_value(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    products: Option<&[Value]>,
+    price_map: &std::collections::HashMap<String, f64>,
+) -> Result<f64, exchange::ExchangeError> {
+    let accounts = client.list_accounts().await?;
+    let btc_usd_price = client.current_price("BTC-USD").await?;
+    let mut total = 0.0;
+    let mut to_price: Vec<(String, f64)> = Vec::new();
+    for account in &accounts {
+        let currency = account
+            .get("currency")
+            .and_then(|c| c.as_str())
+            .unwrap_or("");
+        let available = account
+            .get("available_balance")
+            .and_then(|b| b.get("value"))
+            .map(|v| match v {
+                Value::Number(n) => n.as_f64().unwrap_or(0.0),
+                Value::String(s) => s.parse::<f64>().unwrap_or(0.0),
+                _ => 0.0,
+            })
+            .unwrap_or(0.0);
+        if available == 0.0 {
+            continue;
+        }
+        if currency == "USD" || currency == "USDC" {
+            total += available;
+        } else if currency == "BTC" {
+            let v = available * btc_usd_price;
+            if v >= exchange::MIN_USD_FOR_AGGREGATE {
+                total += v;
+            }
+        } else {
+            if available < 0.00001 {
+                continue;
+            }
+            to_price.push((currency.to_string(), available));
+        }
+    }
+    for (currency, available) in to_price {
+        let product_id = format!("{currency}-USD");
+        // Delisted products are skipped — but when the bulk list itself
+        // failed, every product stays eligible and the ticker is tried
+        // directly (mirrors the `listed_products = set(product_ids)`
+        // fallback).
+        if let Some(listed) = products
+            && !listed
+                .iter()
+                .any(|pr| pr.get("product_id").and_then(|v| v.as_str()) == Some(&product_id))
+        {
+            continue;
+        }
+        let price = match price_map.get(&product_id).copied() {
+            Some(p) => Some(p),
+            None => client.current_price(&product_id).await.ok(),
+        };
+        if let Some(p) = price {
+            total += available * p;
+        }
+    }
+    Ok(total)
+}
+
+/// Build the aggregate-value payload (mirrors
+/// `account_router._build_aggregate_response`: quote discovery from the
+/// product list over the base quote set, every sub-call degrading to 0.0
+/// like `_safe_call`).
+async fn build_aggregate_response(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    db: &sqlx::PgPool,
+    account_id: i32,
+) -> Value {
+    let products: Option<Vec<Value>> = client.list_products().await.ok();
+    let mut quotes = std::collections::BTreeSet::from(
+        ["USD", "BTC", "ETH", "USDC", "USDT", "EUR"].map(str::to_string),
+    );
+    for product in products.as_deref().unwrap_or(&[]) {
+        let pid = product
+            .get("product_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let quote = product
+            .get("quote_currency_id")
+            .or_else(|| product.get("quote_currency"))
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| pid.rsplit('-').next().unwrap_or("").to_string());
+        if !quote.is_empty() {
+            quotes.insert(quote.to_uppercase());
+        }
+    }
+    let price_map = bulk_price_map(products.as_deref().unwrap_or(&[]));
+    let mut market_values = Map::new();
+    for quote in &quotes {
+        // Every sub-call degrades to 0.0 like `_safe_call`.
+        let v = market_budget(client, db, account_id, quote, &price_map)
+            .await
+            .unwrap_or(0.0);
+        market_values.insert(quote.clone(), json!(no_neg_zero(v)));
+    }
+    let aggregate_btc = aggregate_btc_value(client, db, account_id, &price_map)
+        .await
+        .unwrap_or(0.0);
+    let aggregate_usd = aggregate_usd_value(client, products.as_deref(), &price_map)
+        .await
+        .unwrap_or(0.0);
+    let btc_usd_price = client.current_price("BTC-USD").await.unwrap_or(0.0);
+    let eth_usd_price = client.current_price("ETH-USD").await.unwrap_or(0.0);
+    let at = |k: &str| market_values.get(k).cloned().unwrap_or(Value::from(0.0));
+    json!({
+        "aggregate_btc_value": no_neg_zero(aggregate_btc),
+        "aggregate_usd_value": no_neg_zero(aggregate_usd),
+        "aggregate_eth_value": at("ETH"),
+        "market_values": market_values,
+        "market_btc_value": at("BTC"),
+        "market_usd_value": at("USD"),
+        "market_usdc_value": at("USDC"),
+        "market_eth_value": at("ETH"),
+        "btc_usd_price": no_neg_zero(btc_usd_price),
+        "eth_usd_price": no_neg_zero(eth_usd_price),
+    })
+}
+
+/// GET /api/account/aggregate-value — port of
+/// `account_router.get_aggregate_value`: explicit `account_id` is scoped to
+/// accessible accounts (clientless accounts yield the zeroed payload);
+/// without it, the owned paper account (only when no live CEX exists) or
+/// the owned primary CEX is valued.
+async fn get_aggregate_value(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_opt_int("account_id");
+    p.finish()?;
+    if let Some(raw) = account_id {
+        let id = account_id_i32(Some(raw))?;
+        let row: Option<(i32,)> = sqlx::query_as(&format!(
+            "SELECT a.id FROM trading.accounts a WHERE a.id = $1 AND {}",
+            accessible_filter("$2")
+        ))
+        .bind(id)
+        .bind(user.user.id)
+        .fetch_optional(&state.db)
+        .await?;
+        if row.is_none() {
+            return Err(ApiError::not_found("Account not found"));
+        }
+        return match account_client(&state, id).await? {
+            Some(client) => Ok(Json(build_aggregate_response(&client, &state.db, id).await)),
+            None => Ok(Json(empty_aggregate_response())),
+        };
+    }
+    // `get_user_paper_account`: owned paper only when no owned live CEX.
+    let live: Option<(i32,)> = sqlx::query_as(
+        "SELECT id FROM trading.accounts WHERE user_id = $1 AND type = 'cex' \
+         AND is_active AND is_paper_trading IS NOT TRUE LIMIT 1",
+    )
+    .bind(user.user.id)
+    .fetch_optional(&state.db)
+    .await?;
+    if live.is_none() {
+        let paper: Option<(i32,)> = sqlx::query_as(
+            "SELECT id FROM trading.accounts WHERE user_id = $1 \
+             AND is_paper_trading IS TRUE AND is_active LIMIT 1",
+        )
+        .bind(user.user.id)
+        .fetch_optional(&state.db)
+        .await?;
+        if let Some((pid,)) = paper {
+            return match account_client(&state, pid).await? {
+                Some(client) => Ok(Json(
+                    build_aggregate_response(&client, &state.db, pid).await,
+                )),
+                None => Ok(Json(empty_aggregate_response())),
+            };
+        }
+    }
+    // `get_coinbase_from_db`: owned primary/default live CEX only.
+    let primary: Option<(i32, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, api_key_name, api_private_key FROM trading.accounts \
+         WHERE user_id = $1 AND type = 'cex' AND is_active AND is_paper_trading IS NOT TRUE \
+         ORDER BY is_default DESC, created_at LIMIT 1",
+    )
+    .bind(user.user.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((pid, key_name, private_key)) = primary else {
+        return Err(ApiError::service_unavailable(
+            "No Coinbase account configured. Please add your API credentials in Settings.",
+        ));
+    };
+    let credentials = exchange::Credentials::detect(
+        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
+        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
+        None,
+        None,
+    );
+    let Some(credentials) = credentials else {
+        return Err(ApiError::service_unavailable(
+            "Coinbase account missing API credentials. Please update in Settings.",
+        ));
+    };
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    let client = exchange::CoinbaseClient::new(
+        credentials,
+        Some(pid),
+        exchange::ReqwestTransport { client: http },
+    );
+    Ok(Json(
+        build_aggregate_response(&client, &state.db, pid).await,
+    ))
 }
 
 #[derive(sqlx::FromRow)]
@@ -3132,4 +3766,60 @@ async fn reset_trade_history(
         },
         "bots_preserved": bot_ids.len(),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paper_wallet_parses_numbers_and_strings() {
+        let w = paper_wallet(Some(
+            r#"{"BTC": 1.5, "ETH": "10", "USD": 100, "USDC": 0.0, "USDT": 5}"#,
+        ));
+        assert_eq!(w, [1.5, 10.0, 100.0, 0.0, 5.0]);
+    }
+
+    #[test]
+    fn paper_wallet_defaults_to_zeros() {
+        assert_eq!(paper_wallet(None), [0.0; 5]);
+        assert_eq!(paper_wallet(Some("not-json")), [0.0; 5]);
+        assert_eq!(paper_wallet(Some("{}")), [0.0; 5]);
+        // Unknown keys ignored, missing currencies stay zero.
+        assert_eq!(paper_wallet(Some(r#"{"SOL": 3.0}"#)), [0.0; 5]);
+    }
+
+    #[test]
+    fn empty_aggregate_matches_python_shape() {
+        let v = empty_aggregate_response();
+        for key in [
+            "aggregate_btc_value",
+            "aggregate_usd_value",
+            "aggregate_eth_value",
+            "market_btc_value",
+            "market_usd_value",
+            "market_usdc_value",
+            "market_eth_value",
+            "btc_usd_price",
+            "eth_usd_price",
+        ] {
+            assert_eq!(v[key], 0.0, "{key}");
+        }
+        assert_eq!(v["market_values"], json!({}));
+    }
+
+    #[test]
+    fn bulk_price_map_skips_zero_and_missing() {
+        let products = vec![
+            json!({"product_id": "BTC-USD", "price": "50000"}),
+            json!({"product_id": "ETH-USD", "price": 3000.0}),
+            json!({"product_id": "ZERO-USD", "price": "0"}),
+            json!({"product_id": "EMPTY-USD", "price": ""}),
+            json!({"product_id": "MISSING-USD"}),
+        ];
+        let map = bulk_price_map(&products);
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["BTC-USD"], 50000.0);
+        assert_eq!(map["ETH-USD"], 3000.0);
+    }
 }

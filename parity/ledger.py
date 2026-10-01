@@ -57,8 +57,14 @@ PYTHON_ONLY = {
     # exchange client (or shared state) AND removing it from this set.
     "POST /api/account-value/capture",
     "GET /api/account-value/reservations",
-    "GET /api/account/aggregate-value",
-    "GET /api/account/balances",
+    # NOTE (2026-10-01): balances + aggregate-value were re-ported onto the
+    # Rust signed exchange client (backend-rs/src/exchange.rs, batch 1 of
+    # the signed-client rollout) with parity scenarios in
+    # parity/test_exchange_reads.py covering every sandbox-reachable path
+    # (auth, 404, keyless 503 / zeroed aggregate, per-account scoping,
+    # order-independence). Live-Coinbase success bytes cannot be proven in
+    # the sandbox (no outbound network); success shaping is pinned by
+    # recorded-response unit tests on both sides instead.
     "GET /api/account/portfolio",
     "POST /api/account/sell-portfolio-to-base",
     "POST /api/transfers/sync",
