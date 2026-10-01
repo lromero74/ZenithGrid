@@ -116,12 +116,18 @@ const SECURITY_HEADERS: [(&str, &str); 3] = [
     ("referrer-policy", "strict-origin-when-cross-origin"),
 ];
 
-/// main.py SecurityHeadersMiddleware + ServerTimingMiddleware.
+/// main.py SecurityHeadersMiddleware + ServerTimingMiddleware. Also feeds
+/// performance_metrics.py's server timing rings. Fidelity note: Python keys
+/// samples by route TEMPLATE (`request.scope["route"].path`); an axum outer
+/// middleware runs before routing, so only the raw path is visible here.
+/// Keys are process-local on both sides (parity asserts shape, never keys).
 async fn security_headers(
     req: axum::extract::Request,
     next: middleware::Next,
 ) -> axum::response::Response {
     let started = std::time::Instant::now();
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
     for (k, v) in SECURITY_HEADERS {
@@ -136,5 +142,6 @@ async fn security_headers(
     if let Ok(v) = HeaderValue::from_str(&format!("app;dur={dur:.1}")) {
         headers.insert(HeaderName::from_static("server-timing"), v);
     }
+    crate::performance::shared().record_server(method.as_str(), &path, dur);
     resp
 }

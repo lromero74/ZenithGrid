@@ -108,16 +108,14 @@ PYTHON_ONLY = {
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
     # Analytics batch (2026-09-29): backtesting needs a live signed
-    # exchange client for candles; performance reads in-process Python
-    # aggregates/pool state; seasonality needs live Fear & Greed /
-    # CoinGecko data plus the shared season cache. None has a Rust
-    # counterpart parity could prove.
+    # exchange client for candles; seasonality needs live Fear & Greed /
+    # CoinGecko data plus the shared season cache.
+    # The performance trio LEFT this set on 2026-10-01: each backend reports
+    # its OWN process state (own timing rings, own pool, own host counters),
+    # so Rust self-report endpoints port them with shape-parity tests.
     "POST /api/backtesting/run",
     "POST /api/backtesting/run-bull-flag-perps",
     "POST /api/backtesting/optimize",
-    "POST /api/performance/client",
-    "GET /api/performance/summary",
-    "GET /api/performance/capacity",
     "GET /api/seasonality",
     "POST /api/seasonality",
     "GET /api/seasonality/check-bot",
@@ -237,23 +235,39 @@ def rust_serves(client, method: str, path: str) -> bool:
     return r.headers.get(UNROUTED_HEADER) != "1"
 
 
+# The SPA catch-all is served by nginx in production (static frontend), not
+# by either backend; it stays in the ledger as a row so the count is honest,
+# but the API denominator excludes it (see summary api_routes/nginx_served).
+NGINX_SERVED = {"GET /{full_path:path}"}
+
+
 def build(app, client, covered: set[str]) -> dict:
     routes = []
     for row in python_routes(app):
         key = f"{row['method']} {row['path']}"
         probed = rust_serves(client, row["method"], row["path"])
-        routes.append({
+        entry = {
             **row,
             "rust": (probed or key in covered and row["method"] == "WS")
             and key not in PYTHON_ONLY
             and key not in PYTHON_ROUTED,
             "covered": key in covered,
             "pinned": key in PYTHON_ROUTED,
-        })
+        }
+        if key in NGINX_SERVED:
+            entry["served_by"] = "nginx"
+        routes.append(entry)
     ported = sum(1 for r in routes if r["rust"])
     verified = sum(1 for r in routes if r["rust"] and r["covered"])
+    nginx_served = sum(1 for r in routes if r.get("served_by") == "nginx")
     return {
-        "summary": {"routes": len(routes), "rust": ported, "verified": verified},
+        "summary": {
+            "routes": len(routes),
+            "rust": ported,
+            "verified": verified,
+            "api_routes": len(routes) - nginx_served,
+            "nginx_served": nginx_served,
+        },
         "routes": routes,
     }
 

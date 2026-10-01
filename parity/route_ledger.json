@@ -1,8 +1,10 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 329,
-  "verified": 329
+  "rust": 332,
+  "verified": 332,
+  "api_routes": 393,
+  "nginx_served": 1
  },
  "routes": [
   {
@@ -2622,8 +2624,8 @@
     "get_current_user",
     "require_superuser"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2632,8 +2634,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2643,8 +2645,8 @@
     "get_current_user",
     "require_superuser"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3896,7 +3898,8 @@
    "auth": [],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "served_by": "nginx"
   }
  ]
 }
