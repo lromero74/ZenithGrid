@@ -97,6 +97,13 @@ PYTHON_ONLY = {
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    # POST /api/webhooks/tradingview is live-mutating: it feeds the alert
+    # through process_signal(), which can place real orders. That needs a
+    # live signed exchange client plus in-process engine/evaluation state,
+    # and its token-in-body auth + in-process rate limiter have no Rust
+    # counterpart. The sandbox has no network so a green run can never
+    # prove paper-safe + signed-client scoping — when in doubt pin.
+    "POST /api/webhooks/tradingview",
     "GET /api/news/article-content",
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
