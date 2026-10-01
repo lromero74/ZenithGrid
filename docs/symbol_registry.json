@@ -1538,6 +1538,32 @@
       "verify_license_locally"
     ]
   },
+  "backend/app/logging_config.py": {
+    "classes": {
+      "JsonFormatter": [
+        "format"
+      ],
+      "TextFormatter": [
+        "__init__",
+        "format"
+      ],
+      "TraceIdFilter": [
+        "filter"
+      ],
+      "_TraceIdSafeMixin": [
+        "_ensure_trace_id"
+      ]
+    },
+    "functions": [
+      "configure_logging",
+      "get_trace_id",
+      "is_valid_request_id",
+      "new_trace_id",
+      "reset_trace_id",
+      "resolve_request_id",
+      "set_trace_id"
+    ]
+  },
   "backend/app/main.py": {
     "classes": {
       "SecurityHeadersMiddleware": [
@@ -2786,6 +2812,15 @@
         "__call__",
         "__init__",
         "prune_stale"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/middleware/request_id.py": {
+    "classes": {
+      "RequestIdMiddleware": [
+        "__call__",
+        "__init__"
       ]
     },
     "functions": []

@@ -55,14 +55,26 @@ Evidence paths below are relative to repo root. No prod changes in this doc — 
 
 ### (a) Laptop clone-and-run
 - [x] stdout-readable defaults (already true: uvicorn text format)
-- [ ] `LOG_LEVEL` env honored by `backend/app/main.py` (`DEBUG` local, `INFO` default) — 5-line change
-- [ ] Document `journalctl --user -u <unit>` / `docker logs` tail commands in README
+- [x] `LOG_LEVEL` env honored by `backend/app/main.py` (`DEBUG` local, `INFO` laptop) — 5-line change
+  - Evidence: `backend/app/logging_config.py::configure_logging` (LOG_LEVEL/LOG_FORMAT knobs; bare
+    default leaves the root logger untouched so prod behavior is unchanged; `bot.sh` laptop start sets
+    `LOG_LEVEL=INFO`; invalid values fall back with one warning); wired at `backend/app/main.py` import;
+    covered by `backend/tests/test_logging_config.py` (28 passed, incl. TestConfigureLogging).
+- [x] Document `journalctl --user -u <unit>` / `docker logs` tail commands in README
+  - Evidence: `README.md` "### Logs" (laptop `./bot.sh logs`, `journalctl --user -u zenithgrid-local -f`,
+    prod `journalctl -u zenithgrid-web.service`, generic `docker logs -f`, LOG_LEVEL/LOG_FORMAT knobs).
 
 ### (b) Single prod host (do first — fixes the "actively wrong" list)
 - [ ] `journald.conf` drop-in: `SystemMaxUse=2G`, `MaxRetentionSec=30day` (+ alert at 80%)
 - [ ] Ship `backend/logs/*.log` to S3 (extend `prod-db-backup.sh` or a daily timer; e.g. `aws s3 sync backend/logs s3://<bucket>/logs/%Y-%m-%d/`)
-- [ ] Add `X-Request-ID` middleware (generate → propagate → include in access + error logs)
-- [ ] Switch app + Rust logs to JSON with `trace_id` (keep human-readable for laptop via `LOG_FORMAT=text`)
+- [x] Add `X-Request-ID` middleware (generate → propagate → include in access + error logs)
+  - Evidence: `backend/app/middleware/request_id.py` (pure ASGI, untrusted header gated to
+    `[A-Za-z0-9._-]{1,64}` else UUID4, raw never logged, final id echoed, trace_id via contextvar);
+    covered by `backend/tests/middleware/test_request_id.py` (valid/malicious/secret-leak/
+    concurrency/WS-passthrough tests).
+- [x] Switch app + Rust logs to JSON with `trace_id` (keep human-readable for laptop via `LOG_FORMAT=text`)
+  - Evidence (Python side only): `JsonFormatter`/`TextFormatter` + `TraceIdFilter` in
+    `backend/app/logging_config.py`, `LOG_FORMAT=text|json`; Rust JSON explicitly a later slice.
 - [ ] Set `RUST_LOG` per unit file; cap stream-module verbosity
 
 ### (c) Multi-tenant
