@@ -6,6 +6,7 @@ Supports per-user, per-account exchange client instantiation.
 Includes support for paper trading accounts.
 """
 
+import asyncio
 import logging
 import threading
 from typing import Literal, Optional
@@ -28,11 +29,9 @@ from app.constants import PROP_DEFAULT_INITIAL_DEPOSIT, PROP_DEFAULT_DAILY_DRAWD
 
 logger = logging.getLogger(__name__)
 
-# Coinbase Advanced Trade "Get API Key Permissions" endpoint (Data API, view scope).
-# Response shape per docs.cdp.coinbase.com: {can_view, can_trade, can_transfer, ...}
-# where can_transfer covers deposit/withdrawal permission. Read-only GET — the probe
-# never places orders or moves funds.
-COINBASE_KEY_PERMISSIONS_ENDPOINT = "/api/v3/brokerage/key_permissions"
+# Upper bound for the whole probe (the client retries 401/429 with backoff, so
+# a stuck probe could otherwise hold the account-create request for ~40s).
+KEY_SCOPE_PROBE_TIMEOUT_SECONDS = 15.0
 
 # Key-scope tri-state returned by validate_key_scope().
 KeyScope = Literal["trade_only", "withdraw_capable", "invalid"]
@@ -41,14 +40,15 @@ KeyScope = Literal["trade_only", "withdraw_capable", "invalid"]
 async def validate_key_scope(client) -> KeyScope:
     """Classify a Coinbase API key as trade-only, withdraw-capable, or invalid.
 
-    Calls the key-permissions endpoint over the client's existing authenticated
-    request hook. Fail-closed: auth errors, network/probe failures, and
+    Calls the client's public ``get_key_permissions`` under a hard timeout.
+    Fail-closed: auth errors, network/probe failures, and
     unexpected response shapes all resolve to "invalid" (never "trade_only"),
     so live-account gates reject keys whose scope cannot be proven safe.
     Never logs key material.
     """
     try:
-        perms = await client._request("GET", COINBASE_KEY_PERMISSIONS_ENDPOINT)
+        perms = await asyncio.wait_for(
+            client.get_key_permissions(), timeout=KEY_SCOPE_PROBE_TIMEOUT_SECONDS)
     except Exception as e:
         logger.warning(f"Key-scope probe failed: {type(e).__name__}")
         return "invalid"

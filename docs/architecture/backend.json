@@ -23,7 +23,7 @@
     {
       "file": "routers/admin_router.py",
       "prefix": "/api/admin",
-      "purpose": "RBAC administration: user management, group CRUD with role assignments, role CRUD with permission assignments, permission listing, session policy management, user session management"
+      "purpose": "RBAC administration: user management, group CRUD with role assignments, role CRUD with permission assignments, permission listing, session policy management, user session management; _require_existing_ids dedupes requested ids and rejects any that do not exist"
     },
     {
       "file": "routers/ai_credentials_router.py",
@@ -1523,7 +1523,7 @@
     },
     {
       "file": "services/exchange_service.py",
-      "purpose": "Per-user, per-account exchange client instantiation with thread-safe double-checked caching. get_exchange_client_for_account orchestrates per-exchange builders (_build_paper_client, _build_coinbase_client, _build_bybit_client, _build_mt5_client, _build_dex_client) and _wrap_prop_guard; credential decryption stays inside each builder.",
+      "purpose": "Per-user, per-account exchange client instantiation with thread-safe double-checked caching. get_exchange_client_for_account orchestrates per-exchange builders (_build_paper_client, _build_coinbase_client, _build_bybit_client, _build_mt5_client, _build_dex_client) and _wrap_prop_guard; credential decryption stays inside each builder. validate_key_scope probes key permissions via CoinbaseClient.get_key_permissions (bounded by KEY_SCOPE_PROBE_TIMEOUT_SECONDS).",
       "type": "exchange"
     },
     {
@@ -1874,7 +1874,11 @@
       },
       {
         "file": "trading_engine/sell_executor.py",
-        "purpose": "Market-close sell order execution. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback. v3.27.0: honors POST_ONLY_LIMIT resolved via execution_mode.resolve_execution_type. v3.33.30: limit-close placement + the market-fallback profit gate extracted to trading_engine/sell_executor_limit.py, and sell trade booking / dust closes / unconfirmed-fill handling / post-sell notifications extracted to trading_engine/sell_bookkeeping.py; sell_executor.py now holds only the market-close execution path and imports both new modules (one-way: sell_executor depends on them, never the reverse)."
+        "purpose": "Market-close sell order execution. v2.168.0 adds execute_limit_sell_safety(...): places a limit SELL order tagged as a safety order and records a SELL PendingOrder without using the limit-close path (closing_via_limit is not set). execute_sell_short now routes dca_execution_type==\"limit\" safety orders to execute_limit_sell_safety instead of the former market fallback. v3.27.0: honors POST_ONLY_LIMIT resolved via execution_mode.resolve_execution_type. v3.33.30: limit-close placement + the market-fallback profit gate extracted to trading_engine/sell_executor_limit.py, and sell trade booking / dust closes / unconfirmed-fill handling / post-sell notifications extracted to trading_engine/sell_bookkeeping.py; sell_executor.py now holds only the market-close execution path and imports both new modules (one-way: sell_executor depends on them, never the reverse). Dead auto-dust code removed (the _is_dust_remnant / _dust_sweep paths in sell_decision.py and sell_executor.py are gone)."
+      },
+      {
+        "file": "trading_engine/dynamic_ceiling.py",
+        "purpose": "Dynamic soft ceiling (default off). A single raw_dynamic_cap(peak) headroom formula is shared by compute_dynamic_cap and clamp_dynamic_cap. apply_stored_dynamic_cap(bot, effective_max, user_max) is the sync read of the stored cap; apply_dynamic_ceiling(db, bot, effective_max, user_max) is the async entry point that recomputes via maybe_recompute_dynamic_cap and applies it. _persist_cap(db, bot, value, at) flushes the new cap and rolls back on flush failure. Other helpers: peak_concurrency, active_days, has_sufficient_history."
       },
       {
         "file": "trading_engine/sell_executor_limit.py",
@@ -2022,7 +2026,7 @@
       },
       {
         "file": "coinbase_api/account_balance_api.py",
-        "purpose": "Account balance and portfolio queries. v2.167.9: calculate_market_budget and calculate_aggregate_btc_value emit logger.warning when called with account_id=None, flagging the unscoped path that sums positions across all accounts/users."
+        "purpose": "Account balance and portfolio queries. get_key_permissions (KEY_PERMISSIONS_ENDPOINT) fetches API-key permissions and is exposed as CoinbaseClient.get_key_permissions in coinbase_unified_client.py. v2.167.9: calculate_market_budget and calculate_aggregate_btc_value emit logger.warning when called with account_id=None, flagging the unscoped path that sums positions across all accounts/users."
       },
       {
         "file": "coinbase_api/market_data_api.py",
@@ -2501,7 +2505,7 @@
     },
     {
       "file": "encryption.py",
-      "purpose": "MultiFernet encryption for API keys and credentials at rest; supports comma-separated keys for key rotation (first key encrypts, all keys decrypt)"
+      "purpose": "MultiFernet encryption for API keys and credentials at rest; supports comma-separated keys for key rotation (first key encrypts, all keys decrypt); decrypt_if_encrypted returns plaintext values unchanged and decrypts encrypted ones"
     },
     {
       "file": "licensing.py",

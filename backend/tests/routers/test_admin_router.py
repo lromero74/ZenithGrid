@@ -335,3 +335,43 @@ class TestListPermissions:
         result = await list_permissions(db=db_session, current_user=admin_user)
         names = [p["name"] for p in result]
         assert "bots:read" in names
+
+
+class TestRequireExistingIds:
+    """Shared id validation: one helper for role/permission id lists."""
+
+    @pytest.mark.asyncio
+    async def test_duplicate_ids_are_not_invalid(self, db_session, test_role):
+        from app.models import Role
+        from app.routers.admin_router import _require_existing_ids
+        await _require_existing_ids(db_session, Role, [test_role.id, test_role.id], "role")
+
+    @pytest.mark.asyncio
+    async def test_unknown_id_among_valid_fails(self, db_session, test_role):
+        from app.models import Role
+        from app.routers.admin_router import _require_existing_ids
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            await _require_existing_ids(db_session, Role, [test_role.id, 99999], "role")
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "One or more role IDs are invalid"
+
+    @pytest.mark.asyncio
+    async def test_empty_or_none_passes_without_query(self, db_session):
+        from app.models import Role
+        from app.routers.admin_router import _require_existing_ids
+        await _require_existing_ids(db_session, Role, [], "role")
+        await _require_existing_ids(db_session, Role, None, "role")
+
+
+class TestDuplicateIdsInRequest:
+    @pytest.mark.asyncio
+    async def test_update_group_duplicate_role_ids_attach_once(self, db_session, admin_user, test_group, test_role):
+        from app.routers.admin_router import update_group, GroupUpdateRequest
+        from app.models import group_roles
+        from sqlalchemy import select
+        request = GroupUpdateRequest(role_ids=[test_role.id, test_role.id])
+        await update_group(group_id=test_group.id, request=request, db=db_session, current_user=admin_user)
+        rows = (await db_session.execute(
+            select(group_roles).where(group_roles.c.group_id == test_group.id))).all()
+        assert len(rows) == 1
