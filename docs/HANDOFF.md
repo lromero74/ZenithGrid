@@ -40,10 +40,53 @@ If this file and reality disagree, fix the file.
   (docs/CRITICAL_PATH_TESTING.md). Full suite on demand (`--full --run`).
 - Deploy success = prod is trading + warmup completes + the change is seen
   working. After any restart that resets warmup, run
-  `python3 scripts/watch_warmup.py` in the background until it exits 0.
+  `python3 scripts/watch_warmup.py --log /tmp/warmup.log` (`--log` is
+  required) in the background until it exits 0.
 - Bugs found while porting are fixed in v3 first, then Rust matches.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
+
+## Release hold and coordination (2026-10-01 ~13:50 UTC) — read before deploying
+
+- **Prod runs v3.57.24** (trading; a new trade was seen after its restart).
+  Its trader restart at 08:12 UTC reset the quote warmup (v3.57.23's deploy
+  had started one at 07:41). Warmup was **87.5% (2875/3212 ready), not
+  complete** at 13:50 UTC; it fluctuates, and `watch_warmup.py` exited 2
+  (PLATEAU) once. **Do not restart the trader until warmup completes.**
+- **v3.57.25 is merged and tagged but NOT deployed** (`release/v3.x`, forward-
+  merged into `main` as `01ee6010`). It restarts trader + web (the stale
+  `tp_condition_armed` clear is trader-side). Deploy it after warmup with
+  `deployment/zgctl.py deploy v3.57.25 --yes`; no migrations.
+- **Rust half of v3.57.25 is also undeployed**: `positions.rs` now passes
+  `tp_condition_armed` through. It needs a `rust-X.Y.Z` tag cut from `main`
+  and `deployment/rust/ship-rust.sh`. No rust tag has been created: `main`
+  has other unshipped Rust work, so the tag number and who ships is an open
+  decision between the agents. Until the Rust build ships the field is
+  absent, so the minimum-mode glow stays dark (safe default).
+- **Glow rule (Louis, 2026-10-01):** the take-profit glow means "this deal
+  fits all my criteria and a move toward the close target will likely be
+  profitable after fees/slippage". In minimum mode it needs
+  `tp_condition_armed` (exit conditions currently met) AND price within the
+  band below the net-of-fees target; fixed/trailing modes are price-only. It
+  does NOT glow past the execution price. `tp_condition_armed` now clears
+  when the indicator leaves the crossed side. Not yet done: scale the 0.5%
+  band by the bot's slippage setting (it is a flat constant today).
+- **Parity harness notes:** `seed.token()` now mints 24 h tokens (slow full
+  runs outlast 30 min and produced `Expired token` failures in test_social).
+  A worktree needs `frontend/dist` symlinked from the main checkout or the
+  ledger test sees a different route set (never commit the symlink).
+  `test_ledger.py` only passes in a full-suite run. Use a unique
+  `PARITY_PG_PORT`/`PARITY_PG_DIR` per agent and do not run two full parity
+  suites at once (load flakes and 40+ minute runs).
+- **Coordination between agents (Claude + Muse and his subagents):** own
+  worktrees only, never edit the main checkout; one announced prod deploy at
+  a time; only the orchestrator pushes to `release/v3.x`/`main`; announce
+  before touching `positions.rs`, `parity/seed.py`, `parity/harness.py` or
+  the route ledger; forward-merge `release/v3.x` into `main` after every v3
+  release. Open items: choose the rust tag number; the uncommitted
+  PriceBar/positionUtils "glow past execution" diff in the main checkout is
+  superseded and should be discarded; `feature/rust-sources-batch` has no
+  worktree (delete if merged).
 
 ## State (2026-09-29 ~13:00 UTC)
 
