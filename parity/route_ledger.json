@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 332,
-  "verified": 332,
+  "rust": 331,
+  "verified": 331,
   "api_routes": 393,
   "nginx_served": 1
  },
@@ -2624,9 +2624,9 @@
     "get_current_user",
     "require_superuser"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",

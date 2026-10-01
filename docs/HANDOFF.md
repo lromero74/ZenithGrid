@@ -421,6 +421,18 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
+- **Rust performance-trio delta (C-042 review round 2, Muse)**: B1 fixed with
+  option (a) — route_layer + MatchedPath template keying, fallback 404/405s
+  recorded under "/unmatched" via the response's x-zenith-unrouted header
+  (axum 0.8 route_layer never sees fallbacks; spoof-tested); S1 capacity
+  pinned PYTHON_ROUTED (ledger 331/394, 5 pins); S2 musl zigbuild green;
+  full parity 2203 green. New sha posted on the channel for Claude re-review.
+- **Python twin of Rust B2 cap (Claude, tiny v3 patch after flusher)**:
+  Python `performance_metrics.py` client ring has the identical unbounded-key
+  flaw (authenticated, lower severity). Cap distinct keys per ring at 2,000
+  drop-new (existing keys keep recording), test-first, same as Rust
+  `MAX_CLIENT_KEYS`. Rule: bugs found while porting get fixed in BOTH
+  backends; parity is with correct behavior.
 - **Parked-gaps policy (needs Louis's call)**: ~300 series sit in backed-off
   live gaps that repair never confirms. Either they are unfillable
   (delisted feeds, missing exchange history) and `watch_warmup.py` needs an
