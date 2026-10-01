@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.32] - 2026-10-01
+
+### Added
+
+- Logs are now tunable without code changes: LOG_LEVEL and LOG_FORMAT env knobs (leave both unset and logging behaves exactly as before; laptop `./bot.sh start` turns on INFO). Every response carries an X-Request-ID (kept only if it looks safe, otherwise generated) that also tags its log lines for tracing, and JSON log mode emits one object per line.
+
 ## [v3.57.31] - 2026-10-01
 
 ### Fixed
