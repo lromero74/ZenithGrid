@@ -1,0 +1,116 @@
+"""The route ledger is generated from reality and must be committed current."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import httpx
+import pytest
+
+import ledger
+from conftest import covered_routes
+
+_ROOT = Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "nginx_rust_map", _ROOT / "deployment" / "rust" / "nginx_rust_map.py"
+)
+rust_map = importlib.util.module_from_spec(_spec)
+sys.modules["nginx_rust_map"] = rust_map
+_spec.loader.exec_module(rust_map)
+
+
+@pytest.fixture(scope="module")
+def generated(py_app, rust_server, all_items):
+    with httpx.Client(base_url=rust_server, timeout=30) as client:
+        return ledger.build(py_app, client, covered_routes(all_items))
+
+
+def test_every_marker_names_a_real_python_route(generated, all_items):
+    known = {f"{r['method']} {r['path']}" for r in generated["routes"]}
+    unknown = covered_routes(all_items) - known
+    assert not unknown, f"covers() markers for routes Python does not have: {sorted(unknown)}"
+
+
+def test_every_ported_route_has_a_parity_scenario(generated):
+    untested = [f"{r['method']} {r['path']}" for r in generated["routes"] if r["rust"] and not r["covered"]]
+    assert not untested, f"Rust serves routes with no parity scenario: {untested}"
+
+
+# Routes that need a live signed exchange client stay python-side: the
+# parity sandbox has no network, so a green parity run can NEVER prove live
+# behavior for them (2026-09-29: GET /api/positions/page-summary passed
+# parity on paper/unavailable paths but 500d on every live account,
+# emptying the Positions page Balances box in production). The set lives in
+# ledger.PYTHON_ONLY (single source); re-porting one of these requires a
+# working Rust exchange client AND removing it there.
+def test_client_dependent_routes_stay_python_side(generated, rust_server):
+    known = {f"{r['method']} {r['path']}" for r in generated["routes"]}
+    stale = sorted(set(ledger.PYTHON_ONLY) - known)
+    assert not stale, f"PYTHON_ONLY names routes Python no longer has: {stale}"
+    # Probe the Rust server directly: ledger.build() masks PYTHON_ONLY keys
+    # to rust=False, so reading the ledger back can never catch a
+    # re-ported route — only a live probe can. A served probe is a
+    # violation unless a Rust capture template shadows the static path
+    # (e.g. /api/positions/{position_id} answers for page-summary); then
+    # the nginx exact pin (asserted below) is the production enforcement.
+    rust_templates = [
+        (r["method"], r["path"])
+        for r in generated["routes"]
+        if r["rust"] and r["method"] != "WS" and "{" in r["path"]
+    ]
+    with httpx.Client(base_url=rust_server, timeout=30) as client:
+        served, shadowed = [], []
+        for key in sorted(ledger.PYTHON_ONLY):
+            if key not in known:
+                continue
+            method, path = key.split(" ", 1)
+            if not ledger.rust_serves(client, method, path):
+                continue
+            if any(m == method and rust_map.shadows(t, path) for m, t in rust_templates):
+                shadowed.append(key)
+            else:
+                served.append(key)
+    assert not served, f"Rust serves python-only routes (live client or process-local state): {served}"
+    # Every shadowed python-only route needs an exact zg_python pin or
+    # nginx delivers it to Rust despite the ledger (2026-09-29 Balances
+    # box outage).
+    rendered = rust_map.render(generated)
+    unpinned = [k for k in shadowed if f'"{k}" zg_python;' not in rendered]
+    assert not unpinned, f"shadowed python-only routes without an nginx exact pin: {unpinned}"
+    # PYTHON_ROUTED (pinned) routes: Rust serves them for sandbox parity
+    # only, never for live traffic. Static ones need exact zg_python pins
+    # like the shadowed routes above; templated ones cannot be exact
+    # entries, so instead no rendered zg_rust regex may match their
+    # concrete probe path (else nginx would deliver live traffic to Rust).
+    import re as _re
+
+    rust_regexes = [
+        line.split(None, 1)[0][2:]
+        for line in rendered.splitlines()
+        if line.strip().startswith("~^") and line.rstrip().endswith("zg_rust;")
+    ]
+    for r in generated["routes"]:
+        if not r.get("pinned"):
+            continue
+        key = f"{r['method']} {r['path']}"
+        if "{" not in r["path"]:
+            assert f'"{key}" zg_python;' in rendered, f"pinned route without an nginx exact pin: {key}"
+            continue
+        concrete = f"{r['method']} {ledger.probe_path(r['path'])}"
+        hitting = [rx for rx in rust_regexes if _re.match(rx, concrete)]
+        assert not hitting, f"pinned template reachable on Rust via nginx: {key} matched {hitting}"
+
+
+def test_committed_ledger_is_current(generated, request):
+    if request.config.getoption("--write-ledger"):
+        ledger.write(generated)
+    committed = ledger.load()
+    assert committed == generated, (
+        "parity/route_ledger.json is stale; regenerate with `pytest parity --write-ledger`"
+    )
+
+
+def test_no_python_route_disappears(generated):
+    committed = {f"{r['method']} {r['path']}" for r in ledger.load().get("routes", [])}
+    current = {f"{r['method']} {r['path']}" for r in generated["routes"]}
+    assert committed <= current, f"routes vanished from Python: {sorted(committed - current)}"

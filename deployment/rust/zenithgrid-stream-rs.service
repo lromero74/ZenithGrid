@@ -1,0 +1,25 @@
+# ZenithGrid Rust market stream (decision D), SHADOW stage: ingests Coinbase
+# public market data and writes candles only to zenith:market-stream-rs:* in
+# Valkey for comparison with the Python stream. It never trades and never
+# writes Python's keys (that needs ZENITH_STREAM_ALLOW_PRIMARY=1, cutover only).
+# Resource limits keep it from competing with the trader on this workstation.
+# Install: activate-rust-release.sh copies it to ~/.config/systemd/user/.
+[Unit]
+Description=ZenithGrid Rust market stream (shadow)
+After=zenithgrid-local.service zenithgrid-redis.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ZenithGrid/backend
+Environment=ZENITH_STREAM_NAMESPACE=shadow
+Environment=RUST_LOG=info
+ExecStart=%h/ZenithGrid-rs/current/zenith-stream
+Restart=always
+RestartSec=5
+Nice=5
+MemoryHigh=800M
+MemoryMax=1500M
+CPUQuota=150%
+
+[Install]
+WantedBy=default.target

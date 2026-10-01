@@ -281,9 +281,12 @@ def _goal_to_dict(goal: ReportGoal) -> dict:
             # and percent_of_income items are excluded from this total.
             from app.services.expense_service import normalize_to_monthly, normalize_monthly_to_period
             period = goal.expense_period or "monthly"
+            # Sum in id order: float addition is order-sensitive and the Rust
+            # port sums in id order, so both sides must agree deterministically
+            # (a 1-ulp difference flips the rounded cent at .xx5 boundaries).
             total_monthly = sum(
                 normalize_to_monthly(i.amount, i.frequency, getattr(i, "frequency_n", None))
-                for i in active_items
+                for i in sorted(active_items, key=lambda i: getattr(i, "id", 0) or 0)
                 if (getattr(i, "amount_mode", "fixed") or "fixed") == "fixed"
                 and (getattr(i, "item_type", "expense") or "expense") == "expense"
                 and i.amount > 0

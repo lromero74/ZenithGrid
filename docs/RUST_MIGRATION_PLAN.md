@@ -1,0 +1,356 @@
+# Rust Backend Migration Plan
+
+Status: **planning**. v4 work happens on `main` (the v4 trunk); prod keeps
+shipping v3 tags from `release/v3.x` (see CLAUDE.md "Release Lines").
+The Python backend as of this cut is preserved on `archive/python-backend-v3.54.1`.
+The first release served by the Rust backend is tagged **v4.0.0**.
+
+## Goal and non-negotiables
+
+Replace the FastAPI/SQLAlchemy backend with Rust with **zero loss of backend
+feature set**. "Feature set" is defined mechanically, not by memory:
+
+1. **Every HTTP/WebSocket route** in the Python app (398 route decorators at the
+   cut; the committed `/openapi.json` snapshot is the list) exists in Rust with
+   the same path, method, auth requirement, request shape, response shape, and
+   error shape (`{"detail": ...}`, same status codes).
+2. **Every scheduled job** (24 APScheduler jobs, plus the Tier-1 monitors in
+   `main.py`) has a Rust equivalent with the same cadence and role ownership
+   (`web` / `trader` / `combined`).
+3. **Every trading decision** (strategies, indicators, sizing, soft ceiling,
+   DCA/safety orders, grace SOs, adaptive rebalancer, TP/SL/TSL, slippage
+   guard) produces the same output for the same inputs: parity is proven
+   against golden files and a live shadow run, not asserted.
+4. **Same data, no migration of state**: Rust reads/writes the existing
+   PostgreSQL schemas (`auth`, `trading`, `reporting`, `social`, `content`,
+   `system`) and the same Valkey keys. Existing sessions, JWTs (HS256),
+   bcrypt password hashes, and Fernet-encrypted exchange credentials keep
+   working with no user action.
+5. **Frontend unchanged**: the React app must not be able to tell which
+   backend answered. It is the final acceptance test.
+6. **Never two traders**: the Rust trader honors the same token-checked
+   `zenith:trading-leader` lease, so Python and Rust traders can never trade
+   at once, on one host or during cutover.
+
+## Inventory at the cut (v3.54.1)
+
+| Area | Python LOC | Notes / Rust counterpart |
+|---|---:|---|
+| `services/` | 39.0k | Business logic; ported per domain alongside its routes |
+| `market_stream/` | 20.2k | Coinbase WS, candle repair, shadow journal, route ownership leases. Largest single subsystem; `tokio-tungstenite` |
+| `routers/` + `*_routers/` | 27.3k | `axum` handlers |
+| `trading_engine/` | 7.8k | Order execution, position management |
+| `strategies/` | 7.6k | 15 strategy families incl. DSL interpreter, arbitrage, grid |
+| `exchange_clients/` + `coinbase_api/` | 9.6k | Coinbase Advanced (ES256 JWT, hand-rolled on `reqwest`), Bybit (hand-rolled, replaces `pybit`), DEX (`alloy`, replaces `web3`), MT5 bridge, paper trading, prop guard |
+| `indicators/` | 5.4k | Ported by hand (not a generic TA crate) so math and warm-up match exactly |
+| `monitor/` | 4.4k | Multi-bot monitor, scheduler, batch analyzer |
+| `models/` | 2.8k | 70 tables → `sqlx` row structs (compile-time checked queries) |
+| news, ai_team, backtesting, automation, price_feeds, seeds, utils | ~11k | See library table below |
+| **Total** | **137k** in 448 files | 449 test files, ~10.3k tests |
+
+### Library mapping
+
+| Python | Rust | Risk |
+|---|---|---|
+| FastAPI / uvicorn / pydantic | `axum`, `tokio`, `serde`, `validator` | Low. JSON float and datetime formatting must match (naive-UTC ISO strings, no `Z`) |
+| SQLAlchemy async + asyncpg | `sqlx` (Postgres) | Medium. SQLite dev mode dropped: Postgres everywhere (decision 2) |
+| redis.asyncio | `fred` or `redis-rs` | Low |
+| APScheduler | Own `tokio` interval tasks, UTC-only | Low. The v3.54.1 timezone bug is designed out |
+| python-jose (HS256), passlib/bcrypt, Fernet, pyotp, qrcode | `jsonwebtoken`, `bcrypt`, `fernet`, `totp-rs`, `qrcode` | Low. All formats compatible |
+| pandas / numpy / ta | Plain `Vec<f64>` or `polars`; hand-ported indicators | **High for parity**: rolling-window order of operations must match |
+| anthropic / openai / google-generativeai | `reqwest` clients against the HTTP APIs | Low–medium |
+| boto3 (SES, S3) | `aws-sdk-sesv2`, `aws-sdk-s3` | Low |
+| httpx / aiohttp / websockets | `reqwest`, `tokio-tungstenite` | Low |
+| feedparser | `feed-rs` | Low |
+| **trafilatura** (article extraction) | Python sidecar at v4.0.0 → native Rust extractor post-v4 | Medium (extraction quality) |
+| **edge-tts** | Python sidecar at v4.0.0 → native Rust WS client post-v4 | Low–medium |
+| **fpdf2** (PDF reports) | `printpdf` / `typst` | Medium. Report layout parity needs a visual check |
+| Pillow | `image` | Low |
+| psutil | `sysinfo` | Low |
+
+## Strategy: strangler, not big-bang
+
+Both backends run side by side against the same Postgres and Valkey. nginx
+(`/etc/nginx/conf.d/zenithgrid.conf`) routes each path prefix to Python
+(`:8100`) or Rust (`:8200`), so every step is a one-line routing change that
+can be reversed. Python stays the owner of anything not yet proven in Rust.
+
+```
+Cloudflare Tunnel → nginx :80 ─┬─ /api/<ported prefixes>  → rust-web  :8200
+                               ├─ /api/* (everything else) → py-web    :8100
+                               └─ /ws                      → owner of the WS phase
+trader role: exactly one of { py-trader :8101, rust-trader :8201 } holds zenith:trading-leader
+```
+
+### Parity harness (built first, used by every phase)
+
+- **Route ledger**: a generated table of all 398 routes with status
+  `python-only` / `both-verified` / `rust-only`. CI fails if a route
+  disappears. It must reach 100% `both-verified` before v4.0.0.
+- **Black-box contract suite**: the Python test suite's HTTP-level tests are
+  re-pointed at a base URL, and a new pytest suite runs against *either*
+  backend. The same tests pass on both, so the tests are the spec.
+- **Response differ**: in staging, mirror real (read-only) requests to both
+  backends and diff the JSON bodies. Every diff is a bug or a documented
+  divergence.
+- **Engine golden files**: record inputs and outputs (candles, config,
+  positions → signal, sizing, orders) from the Python engine for every
+  strategy and indicator across historical data. The Rust engine must
+  reproduce them bit-for-bit, or within a documented epsilon where float
+  summation order legitimately differs.
+- **Shadow trading**: the Rust engine evaluates the same live closes as
+  Python and logs its would-be decisions; diffs are alerts. It places no
+  orders.
+
+## Phases
+
+Each phase ends with its routes/jobs at `both-verified`, nginx pointed at
+Rust, and a one-line rollback.
+
+0. **Foundations**: Cargo workspace in `backend-rs/`: config from the same
+   `.env` (including the multi-line EC key), `sqlx` pool against the
+   existing schemas, Valkey client, auth middleware (JWT, sessions, revoked
+   tokens, rate limits), `/api/health` with `version` from git tags and
+   `process_role`. Also: a Postgres dev/test fixture replacing SQLite for
+   both backends, the Mac cross-compile plus release activate script, CI (fmt, clippy `-D warnings`, tests), the route
+   ledger, the contract suite skeleton, and an `openapi.json` snapshot
+   committed from the Python app.
+1. **Read-only web routes**: system/changelog, news reading, prices,
+   account/position/bot *views*. Lowest risk; builds out the shared JSON and
+   serialization conventions.
+2. **Non-trading writes**: auth flows (login, 2FA, sessions, password reset
+   via SES), users/friends/social, settings, reports (incl. PDF), alerts,
+   blacklist/categories, admin.
+3. **Web-role and cleanup jobs**: content jobs, cleanup jobs, account
+   snapshots, report scheduler, ban monitor, coin review, delist-risk
+   classifier. Move them one job at a time, with the Python copy disabled
+   in the same change.
+4. **Exchange clients**: Coinbase, Bybit, DEX, MT5 bridge, paper, and prop
+   guard, verified against recorded HTTP fixtures plus paper-account smoke
+   runs. Bot/position CRUD routes move here too, since they call the
+   clients.
+5. **Indicators → strategies → trading engine** in shadow mode: golden files
+   first, then a live shadow on all accounts with daily diff reports.
+   Includes rebalancer, adaptive budgets, soft ceiling, and order
+   validation/precision.
+6. **Market stream**: WS ingestion, candle repair, route ownership, and the
+   shadow work journal, first in shadow behind the existing Valkey fences.
+7. **Trader cutover**: paper demo accounts (7/8/9) first, then the stream
+   canary, then real account 1. Rollback is stopping the Rust trader and
+   starting the Python trader (the lease guarantees exclusivity).
+8. **Decommission**: remove the Python services from
+   `run-zenithgrid-local.sh`, hand schema ownership to `sqlx` migrations
+   (baseline = the live schema at that point), update
+   CLAUDE.md/DEPLOYMENT.md/architecture docs, then tag **v4.0.0**.
+
+## Rules while the migration runs
+
+- **Schema ownership stays with Python migrations** (`backend/migrations/`,
+  `update.py`) until phase 8, so there is a single migration authority.
+- **New backend features during the migration**: dual-implemented with a
+  parity test wherever both backends own the path (decision 3).
+- **Python stays deployable** from `main` throughout. Releases continue as
+  v3.x; nothing on this branch is tagged until v4.0.0.
+- **Do not push the `v4.0.0` tag early.** Prod reads the highest tag from
+  `git tag --sort=-version:refname` after fetching origin, so a stray v4.0.0
+  would show as "latest" on the live v3 app.
+- Money math keeps `f64` for parity. Moving to `rust_decimal` is a separate,
+  deliberate post-v4 change.
+
+## Decisions (Louis, 2026-09-24)
+
+1. **Python sidecars are allowed as a bridge, not a destination.**
+   trafilatura (article extraction) and edge-tts ship as a small internal
+   Python worker behind an HTTP call, so v4.0.0 keeps the feature set
+   exact. Each sidecar is tracked debt with its own **native-Rust
+   replacement** (see "Post-v4 roadmap"). A sidecar is retired only when
+   the Rust version passes the same parity corpus.
+2. **SQLite dev mode is dropped.** Dev and tests use PostgreSQL 16 on both
+   backends; `sqlx` compile-time query checks target that single dialect.
+   The Python side keeps SQLite only until phase 0 lands a Postgres dev
+   and test fixture, then removes it.
+3. **Dual implementation with parity tests; no freeze.** While a route,
+   job, or engine path exists in both backends, every new feature or
+   behavior change lands in **both**, in the same release, with a parity
+   test (contract test for routes, golden file for engine math). A path
+   only Python owns lands in Python and joins the port backlog. After
+   v4.0.0, **v3.x is abandoned except for security fixes**; all feature
+   work moves to v4.x+.
+4. **Build on the Mac, ship the artifact.** Cross-compile
+   `x86_64-unknown-linux-gnu` release binaries on the Mac (`cargo zigbuild`
+   or `cross`), then rsync to `~/ZenithGrid/backend-rs/releases/vX.Y.Z/` on
+   fedora and activate with a symlink swap. This mirrors the existing
+   off-host frontend release (`activate-frontend-release.sh`), and rollback
+   is swapping back. This may move to on-host or CI builds later; keep the
+   build script host-agnostic.
+
+## Post-v4 roadmap
+
+- **Native Rust helpers** (replace the sidecars, each parity-gated):
+  - Article extraction: a readability-style extractor (e.g. building on
+    `readability`/`scraper`), validated against a stored corpus of real
+    news pages whose trafilatura output is the expected result.
+  - TTS: native client for the Edge read-aloud WebSocket protocol
+    (`tokio-tungstenite`), validated by byte-comparing audio for a fixed
+    phrase set and voice list.
+  - Remove the sidecar process and its Python runtime from the host.
+- **Money math**: evaluate `rust_decimal` for balances/sizing as a
+  deliberate, separately-released behavior change.
+- **Persisted candle history** (Louis, 2026-09-29 — FINAL, accepted):
+  - Store: Postgres, one table keyed on (product, timeframe, start).
+  - Window: the existing per-timeframe lookback plus the forming candle,
+    derived from the same requirements builder warmup uses (no second
+    copy of the numbers). Older rows trimmed on write; ~1M rows steady.
+  - Resume: load the stored window, then fetch only the live edge since
+    the newest stored candle plus in-window holes (existing repair path).
+    Stored-but-out-of-window rows are skipped. Synthetic candles stored
+    with their flag so resume reproduces identical state.
+  - Writer/reader: trader is the sole writer; web never writes; the Rust
+    trader reads the same tables on boot under parity.
+  - Until phase 8 the schema is Python-owned, so the store's tables are
+    designed Python-side with a Rust reader added under parity.
+
+## Refinements from execution
+
+Decisions made while building phase 0 (2026-09-24/25), with reasons.
+
+- **Parity is differential, not hand-written.** `parity/` runs each scenario
+  against BOTH backends on fresh clones of one seeded database and asserts
+  identical status, key headers (`content-type`, `www-authenticate`, security
+  headers, `retry-after`, `content-disposition`), JSON body, and optionally the
+  resulting table contents. Python runs in-process through httpx's ASGI
+  transport (no lifespan, so no monitors/jobs/network); Rust runs as a
+  subprocess. A mutation check confirmed a one-character Rust change turns the
+  suite red.
+- **Prod schema, not model schema.** The template DB is built from
+  `parity/schema.sql`, a schema-only `pg_dump` of the live database, so both
+  backends meet the exact prod schema (74 tables). Refresh it after any v3
+  migration: `pg_dump --schema-only --no-owner --no-privileges`.
+- **Route ledger is generated, never edited.** `parity/route_ledger.json`
+  lists all 393 Python method+path routes. "rust" comes from probing the Rust
+  server (its fallback marks unrouted requests with `x-zenith-unrouted`;
+  bodies stay Starlette-identical), "covered" from `@pytest.mark.covers(...)`.
+  The suite fails on a stale ledger, a ported route without a scenario, or a
+  vanished Python route. Regenerate: `pytest parity --write-ledger`.
+- **No-live-trading guard (Louis, 2026-09-25): tests in dev must never trade
+  against a live account.** Enforced in `parity/safety.py`: credential
+  variables are scrubbed and asserted absent, the database must be the
+  throwaway parity cluster, and all non-loopback network is blocked
+  in-process (tested). The seed holds no exchange keys (tested). When the
+  engine is ported, Rust exchange clients take an injected transport and
+  tests use fakes only.
+- **`.env` parsing mirrors python-dotenv and never echoes values.** The prod
+  `.env` has a multi-line EC key; `dotenvy` rejected it and printed the line.
+  The replacement (`src/dotenv.rs`) was verified against the real prod file
+  (identical 39 keys and value lengths vs python-dotenv, compared by
+  length only). Errors report line numbers only.
+- **Static musl binary.** Cross-built on the Mac with `cargo zigbuild
+  --target x86_64-unknown-linux-musl` (rustls, no OpenSSL/glibc coupling), so
+  it runs on the fedora host outside `zenith-box` and reaches Postgres at
+  127.0.0.1:5433 over the shared host network.
+- **Deploy topology.** `zenithgrid-rs.service` (user unit, `:8200`, reads the
+  same `backend/.env`, `PROCESS_ROLE=web`). nginx `map "$request_method
+  $uri"` generated from the ledger sends only verified routes to upstream
+  `zg_rust`, whose backup server is Python `:8100`: if Rust is down, those
+  requests fall back to Python. Rust responses carry `X-Zenith-Backend:
+  rust`; activation verifies routing through nginx with it.
+- **Rust releases are tagged `rust-X.Y.Z`** on the v4 line (`main`).
+  `git tag --sort=-version:refname` ranks `v3.*` above `rust-*` (verified), so
+  these tags never show as "latest" on the live v3 app. `v4.0.0` remains
+  reserved for the release that makes Rust the backend. Lesson: the v3
+  changelog took the lowest-sorting tag as its oldest boundary, so
+  `rust-0.1.0` emptied it; v3.54.3 made every tag consumer filter to
+  `vX.Y.Z` (`system_router.release_tags`). Any tool reading tags must do the
+  same.
+- **Live prod parity smoke gates every activation.** On the host,
+  `live_parity.py` mints a short-lived token from prod's own `.env` (never
+  leaves the host), replays every verified parameter-free GET against Python
+  and Rust on real prod data, and fails the activation on any difference.
+  The benchmark reuses it so authenticated routes are measured too.
+- **Ship/activate/rollback.** `deployment/rust/ship-rust.sh rust-X.Y.Z` (Mac:
+  clean tree at the tag; gates fmt, clippy `-D warnings`, cargo tests, the
+  full parity suite; builds; uploads to `~/ZenithGrid-rs/releases/<tag>/`)
+  then runs `activate-rust-release.sh` on the host: symlink swap
+  (`current`/`previous`), restart only `zenithgrid-rs`, check the Rust
+  version matches Python's, install the nginx map, `nginx -t` (restore on
+  failure), reload, and verify routing. `--rollback` reactivates `previous`.
+
+- **Bugs are fixed, never mirrored (Louis, 2026-09-25).** When a
+  differential scenario exposes a v3 defect, fix it test-first in v3 on
+  `release/v3.x`, then make Rust match the corrected behavior. Found so far:
+  aware datetimes -> 500 (v3.54.7), negative pagination offsets -> 500
+  (v3.54.8, with an app-wide guard test), a rejected candle-history
+  replacement proving gap buckets through its repair window (fail-open,
+  v3.55.1; found by the CandleStore differential golden), and a
+  subscriptions frame that reveals a sequence gap re-confirming coverage
+  (v3.55.2; found by the SourceGuard golden), and a repair batch failing
+  outright when a live close landed during its REST fetch over a minute
+  REST had filled as empty (v3.57.1; found by replaying stale repair fences
+  in the pipeline golden).
+- **The live comparator earns its keep (rust-0.6.0 shadow).** Its first run
+  on prod found every mismatch in one minute: the minute the shadow started
+  in, which Rust published from partial data. Python has four independent
+  guards against exactly this (restart quarantine on restore, first
+  observation on connect, subscribe-snapshot quarantine, startup first-live
+  quarantine); all four plus sequence-gap reconnects are now ported
+  (stream/source_guard.rs, pipeline restore) and golden-pinned.
+- **Python's histories are canonical, not live (rust-0.7.0 comparison).**
+  Scored on OHLCV only, raw live Rust candles agree with Python's stored
+  candles ~34% of the time (1m/3m/5m); the rest differ in price/volume, and
+  Python's carry trade_count 0. Python's CanonicalCloseFinalizer replaces
+  each live close with Coinbase's REST candle (and fills REST-empty minutes
+  synthetically), so live aggregation is only provisional. Parity therefore
+  needs the REST side ported next: BoundedCandleBackfill (paged planning,
+  tiered fair selection, coarse seeds, coverage proofs), the canonical close
+  finalizer, repair coordination, and a REST budget shared politely with
+  Python on the same IP (public candles are per-IP rate limited).
+- **Canonical finalization in the shadow (rust-0.8.0).** The backfill
+  planner, REST budget and finalizer ports are wired into `zenith-stream`:
+  the finalizer runs in its own task (REST waits never stall frame
+  handling), with the lifecycle owner split of a 48/min budget, so the
+  shadow adds at most ~48 public-candle requests per minute beside
+  Python's (Coinbase's public limit is per IP, far above both).
+  `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` turns it off.
+  Canonical rollups only combine REST-proven minutes (the pipeline keeps
+  Python's per-minute proof), which is what makes the shadow histories
+  comparable with Python's; `compare_stream.py` measures it.
+
+- **Live parity runs before routing (2026-09-25).** `rust-0.5.0` passed all
+  seeded scenarios but the live smoke found 1-ULP float differences in
+  prod JSONB (`safety_order_plan`): serde_json's default float parser is not
+  correctly rounded. Fix: `float_roundtrip` feature + a seed row with the
+  exact prod values. The smoke had run after the nginx switch, so the
+  route served Rust for ~1 minute before rollback; activation now runs the
+  smoke on :8100/:8200 directly *before* touching nginx and restores the
+  previous binary on failure.
+- **Decision D (Louis, 2026-09-25): the market stream becomes its own service,
+  built directly in Rust** — no interim REST handback. Motivation, measured:
+  after v3.54.4/5/9 removed the CPU pathologies, one Python event loop still
+  cannot evaluate ~1,990 stream routes per candle close; evaluation fell
+  ~1h40m behind real time. The Rust stream service is pulled ahead of the
+  remaining route ports (see docs/MODULAR_SERVICES.md).
+
+- **Memory (rust-0.5.2).** Static musl's allocator retained freed memory
+  (RSS stayed ~458 MiB after a burst of 2.6 MB `/api/positions/` responses);
+  mimalloc as the global allocator brings idle back to ~110 MiB. Measured on
+  the prod host: peak 123 MiB at concurrency 1, 280 MiB at concurrency 8.
+  Typed `Serialize` output replaced the per-request `Value` tree (did not
+  change the peak: the tree was not the main cost). Follow-up: heap-profile
+  why one 2.6 MB response needs ~100 MiB of working memory.
+
+## Execution status
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 0 Foundations | **in progress** | server, config, dotenv, errors, security headers, `/api/health` + `/health/version`; harness, ledger, safety guards; musl build; deploy scripts; rust-0.1.0 live in prod |
+| 0 Auth | **done** | `get_current_user` / `require_superuser` / `require_permission` ported; 26 differential scenarios cover every branch (mutation-checked); `GET /api/auth/me` |
+| 6 Stream (pulled forward, decision D) | **in progress** on `feature/rust-stream` | Golden-pinned ports, each generated by the authoritative Python and mutation-checked: protocol (16,943 recorded live frames + 76 crafted), 1-minute candle builder, rollups (700 cases), Valkey checkpoint store (178 ops replayed on a real redis-server; shared Lua drift-guarded), connection planning (400 alias universes, 300 subscription plans), CandleStore (7,676 ops). Pipeline live path + restore (26k ops, 19 sessions), per-source coverage guards (21.5k ops), and the `zenith-stream` shadow service (fake-Coinbase e2e on a 60x clock) are done; the shadow runs on prod (rust-0.6.0+) with `compare_stream.py`. REST side: backfill planner, REST budget and canonical close finalizer (golden-pinned), pipeline backfill/canonical application and repair queries (golden-pinned with interleaved repair ops + crafted edge cases), finalizer wired into the shadow (rust-0.8.0); repair coordination ported (golden-pinned, incl. v3.57.2/.3 budget rules) and the repair loop (warmup backfill + gap repair) wired into the shadow (rust-0.9.0). `compare_stream.py` measured 2026-09-28 (rust-0.9.0 vs prod v3.57.7): ONE_MINUTE 97.6% / THREE_MINUTE 95.5% OHLCV match, but FIVE_MINUTE 71.9 %, FIFTEEN_MINUTE 57.2 %, ONE_HOUR 45.5 %, FOUR_HOUR 23.8 %, ONE_DAY no overlap. Mismatches are volume-led with `rust_only_in_overlap: 0` and large `python_only_in_overlap` (13k on ONE_MINUTE) — coverage/lag divergence, not yet proven logic divergence; shadow shows 77k checkpoint_failures vs 39k writes and 213k capacity-deferred finalizations. Cutover blocked until slow-TF parity is diagnosed (coverage vs logic) and closed. Diagnosed 2026-09-28 (file:line-backed): coverage — starved canonical finalizer (24 req/pass, 213k capacity-deferred) + skipped unproven windows + all-or-nothing checkpoint flush in retry storm (prod `last_error`: "checkpoint pipeline failed with 2033 candles remaining"). Fix landed 2026-09-28 on `feature/rust-stream`: fault-isolated `flush_checkpoints` (per-series save, re-dirty only failures, 250-series/tick bound), proven by 3 isolation tests (poisoned series, retry scope, timeout-closed) with full suite green. Next: cut a rust-0.9.x shadow release to observe `checkpoint_failures`/`last_error` on prod, re-measure `compare_stream.py`, then Python's external-stream-source mode (paper first) and the stream cutover. |
+| Routes (phases 1–5) | **in progress** | 161/394 routes served by Rust (auth, system, chat, invitations, bot logs, positions list, friends lists, game history, donations, order history, accounts, blacklist, alert rules, automation, MFA, user rate limiting, news, reports, tournaments, bot templates), each by differential parity scenarios (820 scenarios green on the merged tree); ports are delegated to Sonnet agents in isolated worktrees with per-agent parity clusters (`PARITY_PG_PORT`/`PARITY_PG_DIR`), verified and integrated by the orchestrator. Flake lesson 2026-09-28: two pytest runs sharing one parity cluster corrupt each other's DROP/CREATE clones — one cluster per runner, always. |
+| 7–8 | not started | |
+
+## Sizing (relative, not dates)
+
+Roughly: phase 0 ≈ 5%, phases 1–3 ≈ 30%, phase 4 ≈ 10%, phase 5 ≈ 25%,
+phase 6 ≈ 20%, phases 7–8 ≈ 10% of total effort. The trading engine and
+market stream are ~45% of the risk and effort combined and are where the
+parity harness pays for itself.

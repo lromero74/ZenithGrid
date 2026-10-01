@@ -757,10 +757,15 @@ async def recalculate_goal_target(db: AsyncSession, goal) -> float:
     from app.models import ExpenseItem
 
     result = await db.execute(
-        select(ExpenseItem).where(
+        select(ExpenseItem)
+        .where(
             ExpenseItem.goal_id == goal.id,
             ExpenseItem.is_active.is_(True),
         )
+        # Id order: float addition is order-sensitive; the Rust port sums in
+        # id order, so both sides must agree deterministically (see the
+        # recompute in reports_crud_router._goal_to_dict).
+        .order_by(ExpenseItem.id)
     )
     items = result.scalars().all()
 

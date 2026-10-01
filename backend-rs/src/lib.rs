@@ -1,0 +1,33 @@
+#![recursion_limit = "256"]
+//! ZenithGrid v4 backend (Rust). Mirrors the Python FastAPI backend route for
+//! route; see docs/RUST_MIGRATION_PLAN.md. Parity with Python is proven by the
+//! differential suite in `parity/`.
+
+pub mod access;
+pub mod auth;
+pub mod blacklist;
+pub mod bot_telemetry;
+pub mod brand;
+pub mod config;
+pub mod db;
+pub mod dotenv;
+pub mod engine;
+pub mod error;
+pub mod exchange;
+pub mod friend_limiter;
+pub mod jbody;
+pub mod params;
+pub mod pyfmt;
+pub mod pytime;
+pub mod ratelimit;
+pub mod routes;
+pub mod state;
+pub mod stream;
+pub mod version;
+
+pub use state::AppState;
+
+/// Build the full HTTP router (used by the binary and by tests).
+pub fn app(state: AppState) -> axum::Router {
+    routes::router().with_state(state)
+}

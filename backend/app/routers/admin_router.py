@@ -298,6 +298,11 @@ async def create_group(
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail=f"Group '{request.name}' already exists")
 
+    if request.role_ids:
+        roles_result = await db.execute(select(Role).where(Role.id.in_(request.role_ids)))
+        if len(roles_result.scalars().all()) != len(request.role_ids):
+            raise HTTPException(status_code=400, detail="One or more role IDs are invalid")
+
     group = Group(name=request.name, description=request.description, is_system=False)
     db.add(group)
     await db.commit()
@@ -346,6 +351,10 @@ async def update_group(
         group.description = request.description
 
     if request.role_ids is not None:
+        if request.role_ids:
+            roles_result = await db.execute(select(Role).where(Role.id.in_(request.role_ids)))
+            if len(roles_result.scalars().all()) != len(request.role_ids):
+                raise HTTPException(status_code=400, detail="One or more role IDs are invalid")
         await db.execute(group_roles.delete().where(group_roles.c.group_id == group_id))
         if request.role_ids:
             await db.execute(
@@ -434,6 +443,13 @@ async def create_role(
     if existing.scalars().first():
         raise HTTPException(status_code=400, detail=f"Role '{request.name}' already exists")
 
+    if request.permission_ids:
+        perms_result = await db.execute(
+            select(Permission).where(Permission.id.in_(request.permission_ids))
+        )
+        if len(perms_result.scalars().all()) != len(request.permission_ids):
+            raise HTTPException(status_code=400, detail="One or more permission IDs are invalid")
+
     role = Role(
         name=request.name,
         description=request.description,
@@ -489,6 +505,12 @@ async def update_role(
         role.requires_mfa = request.requires_mfa
 
     if request.permission_ids is not None:
+        if request.permission_ids:
+            perms_result = await db.execute(
+                select(Permission).where(Permission.id.in_(request.permission_ids))
+            )
+            if len(perms_result.scalars().all()) != len(request.permission_ids):
+                raise HTTPException(status_code=400, detail="One or more permission IDs are invalid")
         await db.execute(role_permissions.delete().where(role_permissions.c.role_id == role_id))
         if request.permission_ids:
             await db.execute(
