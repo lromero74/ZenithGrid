@@ -740,3 +740,51 @@ def test_recorded_warmup_is_copied_not_aliased():
     progress["progress_pct"] = 99.0
 
     assert tracker.snapshot(now=BASE_TIME)["warmup"]["progress_pct"] == 10.0
+
+
+def test_health_exposes_history_write_counters():
+    from app.market_stream.health import StreamHealthTracker
+
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+    assert tracker.snapshot(now=BASE_TIME)["history"] is None
+
+    tracker.record_history_telemetry({"write_failures": 3, "write_dropped": 12})
+
+    assert tracker.snapshot(now=BASE_TIME)["history"] == {
+        "write_failures": 3,
+        "write_dropped": 12,
+    }
+
+
+@pytest.mark.parametrize("telemetry", (
+    {"write_failures": 0},
+    {"write_failures": 0, "write_dropped": 0, "extra": 1},
+    {"write_failures": -1, "write_dropped": 0},
+    {"write_failures": True, "write_dropped": 0},
+    {"write_failures": 1.5, "write_dropped": 0},
+))
+def test_health_rejects_malformed_history_telemetry(telemetry):
+    from app.market_stream.health import StreamHealthTracker
+
+    tracker = StreamHealthTracker(stale_after_seconds=10, shadow_mode=True)
+
+    with pytest.raises(ValueError, match="history telemetry"):
+        tracker.record_history_telemetry(telemetry)
+
+
+def test_pipeline_history_telemetry_extracts_counters_or_none():
+    from unittest.mock import MagicMock
+
+    from app.market_stream.health import pipeline_history_telemetry
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    pipeline = StreamCandlePipeline(redis=MagicMock())
+    pipeline.history_write_failures = 2
+    pipeline.history_write_dropped = 5
+
+    assert pipeline_history_telemetry(pipeline) == {
+        "write_failures": 2,
+        "write_dropped": 5,
+    }
+    assert pipeline_history_telemetry(MagicMock()) is None
+    assert pipeline_history_telemetry(None) is None

@@ -120,41 +120,51 @@ async def persist_closed_candles(
     async with session_factory() as session:
         async with session.begin():
             dialect_name = session.get_bind().dialect.name
-            for key, series_candles in grouped.items():
+            # Series in sorted key order for the same reason as the
+            # per-candle sort below: every writer locks series identically.
+            for key, series_candles in sorted(grouped.items()):
                 if key not in lookbacks:
                     continue
-                for candle in series_candles:
+                # Deterministic row order: two writers persisting the same
+                # series must acquire row locks in the same order, or their
+                # upserts can deadlock (2026-10-01 incident).
+                for candle in sorted(series_candles, key=lambda c: c.start):
                     await session.execute(_upsert_statement(dialect_name, _to_record(candle)))
                     written += 1
                 await _trim_series(session, *key, lookbacks[key])
     return written
 
 
-async def _trim_series(session: Any, product_id: str, timeframe: str, lookback: int) -> None:
+def _trim_statement(product_id: str, timeframe: str, lookback: int) -> Any:
+    """One range DELETE keeping the newest window of a series.
+
+    The previous ``NOT IN (kept...)`` form locked the trimmed rows in scan
+    order, which differs per writer, so two concurrent persists on one series
+    deadlocked (~80 asyncpg DeadlockDetected in 12h on prod, 2026-10-01).
+    A single ``start < cutoff`` predicate over an ordered subquery takes row
+    locks in index order on every writer, so concurrent trims cannot cycle.
+    """
     window = history_window_limit(lookback)
     kept = (
-        (
-            await session.execute(
-                select(StreamCandleHistory.start)
-                .where(
-                    StreamCandleHistory.product_id == product_id,
-                    StreamCandleHistory.timeframe == timeframe,
-                )
-                .order_by(desc(StreamCandleHistory.start))
-                .limit(window)
-            )
+        select(StreamCandleHistory.start)
+        .where(
+            StreamCandleHistory.product_id == product_id,
+            StreamCandleHistory.timeframe == timeframe,
         )
-        .scalars()
-        .all()
+        .order_by(desc(StreamCandleHistory.start))
+        .limit(window)
+        .subquery()
     )
-    if kept:
-        await session.execute(
-            delete(StreamCandleHistory).where(
-                StreamCandleHistory.product_id == product_id,
-                StreamCandleHistory.timeframe == timeframe,
-                StreamCandleHistory.start.notin_(kept),
-            )
-        )
+    cutoff = select(func.min(kept.c.start)).scalar_subquery()
+    return delete(StreamCandleHistory).where(
+        StreamCandleHistory.product_id == product_id,
+        StreamCandleHistory.timeframe == timeframe,
+        StreamCandleHistory.start < cutoff,
+    )
+
+
+async def _trim_series(session: Any, product_id: str, timeframe: str, lookback: int) -> None:
+    await session.execute(_trim_statement(product_id, timeframe, lookback))
 
 
 async def load_history_windows(
