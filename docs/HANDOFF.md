@@ -233,6 +233,13 @@ If this file and reality disagree, fix the file.
   tag, no orphans. Trader restarted → warmup rebuilding (2nd reset in
   ~2h; both were trader-code releases). Standing order from Louis:
   always cut + deploy when tested and ready.
+- **v3.57.19 SHIPPED 2026-10-01 (frontend-only, no restarts)**: deal-chart
+  RSI/MACD/Stochastic render fix (branches were missing; extracted to
+  `oscillatorSeries.ts`, DealChart back under the size ratchet) + primed
+  TP glow on the deal price line (fee-adjusted execution, 0.5% band,
+  toggleable, reduced-motion safe). Published bundle verified serving.
+  Pre-existing ratchet offender `ArticleReaderContext.tsx` (1286 lines,
+  untouched by this work) queued as its own refactor.
 - **Ledger 328/394 + full parity 2176 green (2026-10-01)**: exchange batch
   1 merged (balances + aggregate-value off PYTHON_ONLY, live verification
   still owed at ship); hand-edit of the ledger JSON by the agent reverted,
