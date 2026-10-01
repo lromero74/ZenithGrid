@@ -39,6 +39,7 @@ use crate::access::{accessible_account_ids, manager_account_ids};
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
+use crate::params::i32col;
 use crate::pyfmt::py_round;
 use crate::pytime::{isoformat, local_today, opt_iso, utcnow};
 
@@ -2543,12 +2544,6 @@ fn v_opt_recipients(
 // ---------------------------------------------------------------------------
 // Access helpers (report_access.py + _resolve_report_user_id)
 // ---------------------------------------------------------------------------
-
-/// Body ints bound for INTEGER columns: Python stores the unbounded int and
-/// PostgreSQL rejects out-of-range values (500) — never saturate.
-fn i32col(n: i64) -> Result<i32, ApiError> {
-    i32::try_from(n).map_err(|_| ApiError::internal("integer out of range"))
-}
 
 /// Lax path int (pydantic v2 lax: "5.0" parses, underscores ok). Huge ids
 /// become i64::MAX and 500 at the integer-column bind, exactly like asyncpg's

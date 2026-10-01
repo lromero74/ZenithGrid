@@ -456,6 +456,13 @@ impl Params {
     }
 }
 
+/// Body ints bound for INTEGER columns: Python stores the unbounded int and
+/// PostgreSQL rejects out-of-range values (500) — never saturate.
+/// Single authoritative copy (was duplicated in reports.rs, game_history.rs).
+pub(crate) fn i32col(n: i64) -> Result<i32, ApiError> {
+    i32::try_from(n).map_err(|_| ApiError::internal("integer out of range"))
+}
+
 /// application/x-www-form-urlencoded pairs (`+` is space, %-decoding).
 /// `pub(crate)` so route handlers can read an optional query fallback like
 /// Starlette (widened for the blacklist ports; MFA uses it directly).
