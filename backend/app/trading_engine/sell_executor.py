@@ -554,11 +554,22 @@ async def _prepare_market_sell_amount(
 
     # If the wallet balance forced a clamp, the remaining base may now sit below
     # the exchange minimum — close as dust rather than submit a doomed order.
-    if clamped:
+    # A flagged dust sweep (sell-decision re-trigger with no fresh signal) takes
+    # the same path even unclamped: the remnant was already verified unsellable,
+    # re-checked here so a recovered price still sells normally instead.
+    dust_sweep = bool((signal_data or {}).get("_dust_sweep"))
+    if clamped or dust_sweep:
         from app.services.order_validation import validate_order_size
-        is_valid, _vmsg = await validate_order_size(
-            exchange, product_id, base_amount=base_amount
-        )
+        if dust_sweep:
+            is_valid, _vmsg = await validate_order_size(
+                exchange, product_id,
+                quote_amount=base_amount * current_price,
+                base_amount=base_amount,
+            )
+        else:
+            is_valid, _vmsg = await validate_order_size(
+                exchange, product_id, base_amount=base_amount
+            )
         if not is_valid:
             logger.warning(
                 f"  Clamped sell {base_amount:.8f} {product_id} is below the "
