@@ -31,7 +31,6 @@ describe('PriceBar safety-order labels', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={strategyConfig}
-        fundsUsedPercent={0}
       />
     )
     for (const n of [1, 2, 3, 4]) {
@@ -58,7 +57,6 @@ describe('PriceBar locked ATR plan', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={strategyConfig}
-        fundsUsedPercent={0}
       />
     )
     expect(screen.getByText('SO1')).toBeTruthy()
@@ -85,7 +83,6 @@ describe('PriceBar grace safety orders', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={graceConfig}
-        fundsUsedPercent={0}
       />
     )
     for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
@@ -99,7 +96,6 @@ describe('PriceBar grace safety orders', () => {
         currentPrice={90}
         pnl={{ currentPrice: 90, percent: -10 } as never}
         strategyConfig={graceConfig}
-        fundsUsedPercent={100}
       />
     )
     // Configured SOs all filled — none of SO1..SO3 remain on the bar.
@@ -115,7 +111,6 @@ describe('PriceBar grace safety orders', () => {
         currentPrice={90}
         pnl={{ currentPrice: 90, percent: -10 } as never}
         strategyConfig={graceConfig}
-        fundsUsedPercent={100}
       />
     )
     const graceLabel = screen.getByText('G1')
@@ -130,7 +125,6 @@ describe('PriceBar grace safety orders', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={{ ...graceConfig, grace_safety_orders: 0 }}
-        fundsUsedPercent={0}
       />
     )
     expect(screen.queryByText('G1')).toBeNull()
@@ -153,7 +147,6 @@ describe('PriceBar soDisplayLimit', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={wideConfig}
-        fundsUsedPercent={0}
       />
     )
     for (const n of [1, 2, 3, 4, 5]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
@@ -166,14 +159,13 @@ describe('PriceBar soDisplayLimit', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={wideConfig}
-        fundsUsedPercent={0}
         soDisplayLimit={2}
       />
     )
     expect(screen.getByText('SO1')).toBeTruthy()
     expect(screen.getByText('SO2')).toBeTruthy()
     for (const n of [3, 4, 5]) expect(screen.queryByText(`SO${n}`)).toBeNull()
-    expect(screen.getByText('+3 more')).toBeTruthy()
+    expect(screen.getByText('+3 more SOs')).toBeTruthy()
   })
 
   describe('label overlap detection', () => {
@@ -224,7 +216,6 @@ describe('PriceBar soDisplayLimit', () => {
           currentPrice={150}
           pnl={wideMovePnl}
           strategyConfig={wideMoveConfig}
-          fundsUsedPercent={0}
         />
       )
 
@@ -244,7 +235,6 @@ describe('PriceBar soDisplayLimit', () => {
           currentPrice={150}
           pnl={wideMovePnl}
           strategyConfig={wideMoveConfig}
-          fundsUsedPercent={0}
         />
       )
 
@@ -275,7 +265,6 @@ describe('PriceBar soDisplayLimit', () => {
             safety_order_step_scale: 1.0,
             take_profit_percentage: 2,
           }}
-          fundsUsedPercent={0}
         />
       )
 
@@ -308,7 +297,6 @@ describe('PriceBar soDisplayLimit', () => {
             safety_order_step_scale: 1.0,
             take_profit_percentage: 2,
           }}
-          fundsUsedPercent={0}
         />
       )
 
@@ -333,14 +321,13 @@ describe('PriceBar soDisplayLimit', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={config}
-        fundsUsedPercent={0}
         soDisplayLimit={4}
       />
     )
     for (const n of [1, 2, 3]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
     expect(screen.getByText('G1')).toBeTruthy()
     expect(screen.queryByText('G2')).toBeNull()
-    expect(screen.getByText('+1 more')).toBeTruthy()
+    expect(screen.getByText('+1 more SO')).toBeTruthy()
   })
 
   test('breached levels stay visible plus the next N below them', () => {
@@ -353,13 +340,12 @@ describe('PriceBar soDisplayLimit', () => {
         currentPrice={91}
         pnl={{ currentPrice: 91, percent: -9 } as never}
         strategyConfig={wideConfig}
-        fundsUsedPercent={0}
         soDisplayLimit={1}
       />
     )
     for (const n of [1, 2, 3, 4]) expect(screen.getByText(`SO${n}`)).toBeTruthy()
     expect(screen.queryByText('SO5')).toBeNull()
-    expect(screen.getByText('+1 more')).toBeTruthy()
+    expect(screen.getByText('+1 more SO')).toBeTruthy()
   })
 
   test("'all' renders every level with no overflow hint", () => {
@@ -369,7 +355,6 @@ describe('PriceBar soDisplayLimit', () => {
         currentPrice={99}
         pnl={{ currentPrice: 99, percent: -1 } as never}
         strategyConfig={wideConfig}
-        fundsUsedPercent={0}
         soDisplayLimit="all"
       />
     )
@@ -510,5 +495,47 @@ describe('PriceBar closing strip', () => {
     render(<PriceBar position={makePosition()} {...barProps} />)
     expect(screen.queryByText(/Closing/)).toBeNull()
     expect(screen.getByText('SO1')).toBeTruthy()
+  })
+})
+
+describe('PriceBar header copy (v3.57.27)', () => {
+  test('no Filled label anywhere near the bar', () => {
+    const { container } = render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={strategyConfig}
+        soDisplayLimit={1}
+      />
+    )
+    expect(screen.queryByText(/Filled/)).toBeNull()
+    expect(container.textContent).not.toMatch(/Filled/)
+  })
+
+  test('no header row when nothing is hidden', () => {
+    const { container } = render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={strategyConfig}
+        soDisplayLimit="all"
+      />
+    )
+    expect(container.querySelector('.mb-1.flex')).toBeNull()
+  })
+
+  test('header row present when levels are hidden', () => {
+    const { container } = render(
+      <PriceBar
+        position={makePosition()}
+        currentPrice={99}
+        pnl={{ currentPrice: 99, percent: -1 } as never}
+        strategyConfig={strategyConfig}
+        soDisplayLimit={1}
+      />
+    )
+    expect(container.querySelector('.mb-1.flex')).toBeTruthy()
   })
 })

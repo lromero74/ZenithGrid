@@ -22,7 +22,6 @@ interface PriceBarProps {
   currentPrice: number
   pnl: CachedPnL | null | undefined
   strategyConfig: StrategyConfig
-  fundsUsedPercent: number
   /**
    * Page-wide cap on how many upcoming safety/grace levels the bar draws.
    * 'all' (default) keeps the full ladder; a number keeps breached levels
@@ -32,7 +31,7 @@ interface PriceBarProps {
   soDisplayLimit?: number | 'all'
 }
 
-export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, strategyConfig, fundsUsedPercent, soDisplayLimit = 'all' }: PriceBarProps) => {
+export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, strategyConfig, soDisplayLimit = 'all' }: PriceBarProps) => {
   // Memoize all price calculations to avoid recalculating on every render
   const priceData = useMemo(() => {
     if (!pnl) return null
@@ -311,17 +310,16 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1">
-        <span className="text-[10px] text-blue-400">Filled {fundsUsedPercent.toFixed(2)}%</span>
-        {priceData.hiddenDcaCount > 0 && (
+      {priceData.hiddenDcaCount > 0 && (
+        <div className="mb-1 flex items-center gap-1">
           <span
             className="text-[10px] text-slate-500"
             title={`${priceData.hiddenDcaCount} farther safety/grace order${priceData.hiddenDcaCount > 1 ? 's' : ''} hidden — set SO to All to show the full ladder`}
           >
-            · <span className="text-purple-400/80">+{priceData.hiddenDcaCount} more</span>
+            <span className="text-purple-400/80">+{priceData.hiddenDcaCount} more SO{priceData.hiddenDcaCount > 1 ? 's' : ''}</span>
           </span>
-        )}
-      </div>
+        </div>
+      )}
       {/* Price Bar */}
       <div className="relative w-full pt-6 pb-6">
         <div className="relative w-full h-2 bg-slate-700 rounded-full">

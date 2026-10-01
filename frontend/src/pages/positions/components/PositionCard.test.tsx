@@ -164,3 +164,21 @@ describe('PositionCard dust chip', () => {
     expect(screen.queryByText(/Dust/)).toBeNull()
   })
 })
+
+describe('PositionCard safety-orders column (v3.57.27)', () => {
+  test('rows read Completed / Open / Max with tooltips', () => {
+    renderCard(makePosition({ pending_orders_count: 2 }))
+    expect(screen.getByText(/Completed:/)).toBeTruthy()
+    expect(screen.getByText(/Open:/)).toBeTruthy()
+    expect(screen.queryByText(/Active:/)).toBeNull()
+    const openRow = screen.getByText(/Open:/).closest('div')
+    expect(openRow?.getAttribute('title')).toMatch(/resting/i)
+    expect(screen.getByText(/Max:/)).toBeTruthy()
+  })
+
+  test('Budget Used line still shows used/total and percent', () => {
+    renderCard(makePosition())
+    expect(screen.getByText(/Budget Used/)).toBeTruthy()
+    expect(screen.getByText(/\(60%\)/)).toBeTruthy()
+  })
+})
