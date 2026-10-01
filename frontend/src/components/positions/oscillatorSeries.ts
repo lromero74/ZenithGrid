@@ -1,4 +1,5 @@
 import type { IChartApi, ISeriesApi, LineData, SeriesType, Time } from 'lightweight-charts'
+import { LineStyle } from 'lightweight-charts'
 import {
   calculateATR,
   calculateMACD,
@@ -45,7 +46,21 @@ export function renderOscillatorSeries(
       title: `RSI(${period})`,
     })
     series.setData(toLineData(candles, calculateRSI(closes, period)))
-    return [series]
+    const band = (value: number, title: string) => {
+      const line = indicatorChart.addLineSeries({
+        color: '#787B86',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        title,
+      })
+      line.setData(
+        candles.map((c) => ({ time: c.time as Time, value }))
+      )
+      return line
+    }
+    const overbought = band(num('overbought', 70), 'Overbought')
+    const oversold = band(num('oversold', 30), 'Oversold')
+    return [series, overbought, oversold]
   }
 
   if (indicator.type === 'macd') {

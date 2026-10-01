@@ -24,6 +24,11 @@ import { isPasswordValid } from '../components/auth/passwordValidation'
 import { useCapsLock } from '../hooks/useCapsLock'
 import { formatShortDate } from '../utils/dateFormat'
 import { ThemeToggle } from '../components/settings/ThemeToggle'
+import {
+  PRIMED_GLOW_EVENT,
+  isPrimedGlowEnabled,
+  setPrimedGlowEnabled,
+} from '../components/positions/primedGlow'
 
 
 export default function Settings() {
@@ -33,6 +38,12 @@ export default function Settings() {
   const { theme, toggleTheme } = useTheme()
   const { addToast, suppressPaperWhenReal, setSuppressPaperWhenReal, tradeSoundSettings, setTradeSoundEnabled } = useNotifications()
   const isAdmin = useIsAdmin()
+  const [primedGlowOn, setPrimedGlowOn] = useState<boolean>(isPrimedGlowEnabled)
+  useEffect(() => {
+    const sync = () => setPrimedGlowOn(isPrimedGlowEnabled())
+    window.addEventListener(PRIMED_GLOW_EVENT, sync)
+    return () => window.removeEventListener(PRIMED_GLOW_EVENT, sync)
+  }, [])
 
   // Speculative calibration link handlers — runs once on mount.
   //
@@ -447,6 +458,32 @@ export default function Settings() {
         </div>
 
         <ThemeToggle theme={theme} onToggle={toggleTheme} />
+
+        <div className="flex items-center justify-between mt-6">
+          <div className="pr-4">
+            <p className="text-sm font-medium text-white">Take-profit primed glow</p>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Pulse the deal price line green when the price is close enough
+              that a small move could close the deal.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={primedGlowOn}
+            aria-label="Take-profit primed glow"
+            onClick={() => setPrimedGlowEnabled(!primedGlowOn)}
+            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+              primedGlowOn ? 'bg-green-600' : 'bg-slate-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                primedGlowOn ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
       </div>
 
       {/* Notifications Section */}

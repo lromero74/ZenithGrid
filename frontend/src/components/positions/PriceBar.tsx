@@ -5,9 +5,10 @@
  * Memoized to avoid recalculating complex price positions on every render.
  */
 
-import { memo, useMemo, useRef, useState, useLayoutEffect } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
 import { getFeeAdjustedProfitMultiplier, isTakeProfitPrimed } from './positionUtils'
+import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -186,23 +187,12 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const buyLabelRef = useRef<HTMLDivElement>(null)
   const currentLabelRef = useRef<HTMLDivElement>(null)
   const targetLabelRef = useRef<HTMLDivElement>(null)
-  const [primedGlow, setPrimedGlow] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('pricebar-primed-glow') !== 'off'
-    } catch {
-      return true
-    }
-  })
-  const togglePrimedGlow = () => {
-    setPrimedGlow((prev) => {
-      try {
-        localStorage.setItem('pricebar-primed-glow', prev ? 'off' : 'on')
-      } catch {
-        /* storage unavailable — session-only toggle */
-      }
-      return !prev
-    })
-  }
+  const [primedGlow, setPrimedGlow] = useState<boolean>(isPrimedGlowEnabled)
+  useEffect(() => {
+    const sync = () => setPrimedGlow(isPrimedGlowEnabled())
+    window.addEventListener(PRIMED_GLOW_EVENT, sync)
+    return () => window.removeEventListener(PRIMED_GLOW_EVENT, sync)
+  }, [])
   const takeProfitPrimed =
     primedGlow &&
     !!priceData &&
@@ -301,15 +291,6 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     <div>
       <div className="mb-1 flex items-center gap-1">
         <span className="text-[10px] text-blue-400">Filled {fundsUsedPercent.toFixed(2)}%</span>
-        <button
-          type="button"
-          onClick={togglePrimedGlow}
-          aria-pressed={primedGlow}
-          title="Toggle the take-profit primed glow"
-          className={`text-[10px] rounded px-1 ${primedGlow ? 'text-green-400' : 'text-slate-500'}`}
-        >
-          Glow
-        </button>
         {priceData.hiddenDcaCount > 0 && (
           <span
             className="text-[10px] text-slate-500"

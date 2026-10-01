@@ -492,9 +492,14 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       if (isOscillatorIndicator(indicator.type)) {
         const indicatorChart = indicatorChartsRef.current.get(indicator.id)
         if (indicatorChart) {
-          newSeries.push(
-            ...renderOscillatorSeries(indicatorChart, candles, closes, indicator)
-          )
+          try {
+            newSeries.push(
+              ...renderOscillatorSeries(indicatorChart, candles, closes, indicator)
+            )
+          } catch (err) {
+            // One bad indicator must not blank every other panel.
+            console.error(`Indicator ${indicator.id} failed to render`, err)
+          }
         }
       }
       // Save series to ref
