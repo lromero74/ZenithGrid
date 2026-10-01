@@ -5777,6 +5777,7 @@
   "backend/app/trading_engine/sell_bookkeeping.py": {
     "classes": {},
     "functions": [
+      "_accumulate_close_totals",
       "_close_sell_position_as_dust",
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
@@ -5861,6 +5862,7 @@
       "_check_sell_gates",
       "_decide_and_execute_sell",
       "_execute_position_close",
+      "_is_dust_remnant",
       "_is_protective_exit",
       "_prepare_market_context_with_previous",
       "_resolve_sell_decision",

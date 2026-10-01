@@ -28,6 +28,27 @@ from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 logger = logging.getLogger(__name__)
 
 
+def _accumulate_close_totals(position: Any, quote_received: float, profit_quote: float) -> float:
+    """Fold one closing step into the deal's lifetime totals (single source of truth).
+
+    Partial sells used to leave their gains off the position record, so the
+    final close booked only its own step (Deal #1589 showed the dust
+    remnant's 3.69% instead of the deal's real profit). Every close path —
+    partial, full, dust — funnels its step through here: proceeds and
+    fee-net profit accumulate, and the percentage is recomputed over the
+    lifetime cost basis (lifetime received minus lifetime exit fees minus
+    lifetime profit), which reduces to spent + entry fees. Call only after
+    the step's exit fee is already on ``position.exit_fees_quote``.
+    """
+    total_received = float(getattr(position, "total_quote_received", None) or 0.0) + quote_received
+    position.total_quote_received = total_received
+    total_profit = float(getattr(position, "profit_quote", None) or 0.0) + profit_quote
+    position.profit_quote = total_profit
+    cost_basis = total_received - float(getattr(position, "exit_fees_quote", None) or 0.0) - total_profit
+    position.profit_percentage = (total_profit / cost_basis * 100.0) if cost_basis > 0 else 0.0
+    return total_profit
+
+
 async def _create_sell_trade_record(
     db: AsyncSession,
     exchange: ExchangeClient,
@@ -78,7 +99,10 @@ async def _create_sell_trade_record(
             exit_fees_quote,
         )
     else:
-        exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
+        # This step's fee only — the position total is updated at close below.
+        # Adding the running total here double-counted prior partials' exit
+        # fees (Deal #1589 follow-up: the final step ate $0.50 twice).
+        exit_fees_quote = fee_quote
         profit_quote, profit_percentage = calculate_realized_spot_profit(
             position.total_quote_spent,
             quote_received,
@@ -151,6 +175,12 @@ async def _create_sell_trade_record(
         position.total_quote_received = (
             float(position.total_quote_received or 0.0) + quote_received
         )
+        # Lifetime realized gains accumulate per step — otherwise the final
+        # close books only its own step (Deal #1589). USD follows the same
+        # rule when this step's conversion is known.
+        position.profit_quote = float(getattr(position, "profit_quote", None) or 0.0) + profit_quote
+        if profit_usd is not None:
+            position.profit_usd = float(getattr(position, "profit_usd", None) or 0.0) + profit_usd
         # Keep open — do not set closed_at / status
         logger.info(
             "  Partial sell on position #%s: sold %.8f of %.8f, remaining %.8f "
@@ -164,12 +194,13 @@ async def _create_sell_trade_record(
         position.status = "closed"
         position.closed_at = utcnow()
         position.sell_price = actual_price
-        position.total_quote_received = quote_received
-        position.exit_fees_quote = exit_fees_quote
-        position.profit_quote = profit_quote
-        position.profit_percentage = profit_percentage
+        position.exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
+        _accumulate_close_totals(position, quote_received, profit_quote)
         position.btc_usd_price_at_close = btc_usd_price_at_close
-        position.profit_usd = profit_usd
+        if profit_usd is not None:
+            # A failed final conversion keeps the partial-step sum (best known),
+            # matching the partial branch which never poisons it with None.
+            position.profit_usd = float(getattr(position, "profit_usd", None) or 0.0) + profit_usd
         record_exit_provenance(position, trigger_reason, order_id)
 
     # CRITICAL: Commit trade and position update IMMEDIATELY
@@ -326,26 +357,49 @@ async def _close_sell_position_as_dust(
     effective_base = available_base if available_base is not None else position.total_base_acquired
     quote_value = effective_base * current_price
     spent = position.total_quote_spent or 0
-    dust_profit = quote_value - spent
-    dust_pct = (dust_profit / spent * 100) if spent > 0 else -100.0
+    # Fee-net like a normal close: the remnant carries all remaining entry fees
+    # (partials already took their pro-rata share), so the lifetime cost basis
+    # reconciles through _accumulate_close_totals.
+    dust_entry_fees = float(position.entry_fees_quote or 0.0)
+    dust_profit = quote_value - spent - dust_entry_fees
+    dust_cost = spent + dust_entry_fees
+    dust_pct = (dust_profit / dust_cost * 100) if dust_cost > 0 else -100.0
     position.status = "closed"
     position.closed_at = utcnow()
     position.sell_price = current_price
-    position.profit_quote = dust_profit
-    position.profit_percentage = dust_pct
-    position.total_quote_received = quote_value
+    _accumulate_close_totals(position, quote_value, dust_profit)
 
     # Convert profit to USD using the quote currency (matches _create_sell_trade_record).
     if get_quote_currency(product_id) == "BTC":
         try:
             btc_usd_price_at_close = await exchange.get_btc_usd_price()
             position.btc_usd_price_at_close = btc_usd_price_at_close
-            position.profit_usd = dust_profit * btc_usd_price_at_close
+            position.profit_usd = (
+                float(getattr(position, "profit_usd", None) or 0.0) + dust_profit * btc_usd_price_at_close
+            )
         except Exception:
             logger.warning("Dust close: failed to fetch BTC/USD for profit_usd", exc_info=True)
-            position.profit_usd = None
     else:  # USD/USDC/USDT-quoted
-        position.profit_usd = dust_profit
+        position.profit_usd = float(getattr(position, "profit_usd", None) or 0.0) + dust_profit
+
+    # Record a Trade row so per-deal history reconciles (bought = sold + dust)
+    # and derived counts (trade_count = Trade rows per position) stay consistent.
+    # No exchange order exists: order_id stays None and fees are zero — the dust
+    # is retained, not sold. The return stays (None, ...) — callers treat a None
+    # trade with a closed position as "dust-close completed".
+    trade = Trade(
+        position_id=position.id,
+        timestamp=utcnow(),
+        side="sell",
+        quote_amount=quote_value,
+        base_amount=float(effective_base or 0.0),
+        price=current_price,
+        trade_type="dust",
+        order_id=None,
+        fee_quote=0.0,
+    )
+    trade.trigger_reason = position.exit_reason or "Dust position close"
+    db.add(trade)
 
     record_exit_provenance(position, position.exit_reason or "Dust position close", None)
     await db.commit()

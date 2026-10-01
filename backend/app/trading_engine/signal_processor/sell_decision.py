@@ -17,6 +17,7 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.trading_engine.book_depth_guard import check_sell_slippage
+from app.product_precision import floor_to_precision, get_base_precision
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
@@ -238,6 +239,55 @@ async def _execute_position_close(
     )
 
 
+async def _is_dust_remnant(exchange, product_id: str, position: Position, current_price: float) -> bool:
+    """True when an open long's remainder can never be sold on-exchange.
+
+    Catches the post-partial-TP remnant (Deal #1589): the leftover base either
+    floors to zero at the product precision or its quote notional sits below
+    the exchange minimum. Long spot positions only; a resting limit close may
+    still fill the remainder, so those are left alone. Operates on the
+    already-scoped position — no cross-account queries. Fails closed: any
+    validation error means hold, never dust.
+    """
+    if getattr(position, "direction", "long") != "long":
+        return False
+    if getattr(position, "product_type", "spot") != "spot":
+        return False
+    if getattr(position, "status", "open") != "open":
+        return False
+    if getattr(position, "closing_via_limit", False):
+        return False
+    try:
+        remaining = float(position.total_base_acquired or 0.0)
+    except (TypeError, ValueError):
+        return False
+    if remaining <= 0:
+        return False
+    if not current_price or current_price <= 0:
+        return False
+    try:
+        precision = get_base_precision(product_id)
+    except Exception:
+        logger.warning("Dust check: no precision for %s, holding position #%s", product_id, position.id)
+        return False
+    if floor_to_precision(remaining, precision) <= 0:
+        return True
+    # local import: breaks cycle with app.services.order_validation — do NOT lift to top-level
+    from app.services.order_validation import validate_order_size
+    try:
+        is_valid, _ = await validate_order_size(
+            exchange, product_id,
+            quote_amount=remaining * current_price,
+            base_amount=remaining,
+        )
+    except Exception:
+        logger.warning(
+            "Dust check: order-size validation failed for %s, holding position #%s", product_id, position.id,
+        )
+        return False
+    return not is_valid
+
+
 async def _decide_and_execute_sell(
     ctx: TradeContext, position: Position,
     signal_data: Dict[str, Any],
@@ -260,12 +310,31 @@ async def _decide_and_execute_sell(
         strategy, signal_data, position, current_price, market_context,
     )
 
+    # Dust-remnant re-trigger: partial TPs can leave a remainder below the
+    # exchange minimum (Deal #1589: 0.1 SXT of 219.6). No future sell signal
+    # will fire for it, so route it to execute_sell/dust-close now instead of
+    # holding forever. Skips gates below and force-markets: a remnant that can
+    # never meet a profit target or pass a limit gate must still close.
+    dust_sweep = False
     if not should_sell:
-        await _record_signal(
-            db, position, signal_data.get("signal_type", "hold"), "hold",
-            sell_reason, current_price, signal_data,
-        )
-        return {"action": "hold", "reason": sell_reason, "signal": signal_data, "position": position}
+        if await _is_dust_remnant(exchange, product_id, position, current_price):
+            dust_sweep = True
+            sell_reason = "Dust remnant below exchange minimum - auto-close"
+            signal_data["exit_trigger_reason"] = sell_reason
+            signal_data["_dust_sweep"] = True
+            signal_data.setdefault("exit_kind", "dust")
+            if not position.exit_reason:
+                position.exit_reason = sell_reason
+            logger.warning(
+                "  Position #%s %s remnant %.8f below exchange minimum - auto-closing as dust",
+                position.id, product_id, float(position.total_base_acquired or 0.0),
+            )
+        else:
+            await _record_signal(
+                db, position, signal_data.get("signal_type", "hold"), "hold",
+                sell_reason, current_price, signal_data,
+            )
+            return {"action": "hold", "reason": sell_reason, "signal": signal_data, "position": position}
 
     config = position.strategy_config_snapshot or {}
     # Resolve/record tp mode for clarity (used implicitly by downstream gates)
@@ -278,8 +347,11 @@ async def _decide_and_execute_sell(
     if is_protective and not signal_data.get("exit_kind"):
         signal_data["exit_kind"] = "protective" if not force_webhook else "webhook"
 
-    # Gates: mark-price, slippage guard, pending-limit dedupe
-    hold_result = await _check_sell_gates(ctx, position, signal_data, config, is_protective)
+    # Gates: mark-price, slippage guard, pending-limit dedupe (dust sweeps skip:
+    # an unsellable remnant can never satisfy them, and holding is strictly worse)
+    hold_result = None
+    if not dust_sweep:
+        hold_result = await _check_sell_gates(ctx, position, signal_data, config, is_protective)
     if hold_result is not None:
         return hold_result
 
@@ -287,7 +359,7 @@ async def _decide_and_execute_sell(
         await _cancel_limit_close_for_protective(db, exchange, position)
 
     trade, profit_quote, profit_pct = await _execute_position_close(
-        ctx, position, signal_data, is_protective,
+        ctx, position, signal_data, is_protective or dust_sweep,
     )
 
     if trade is None:

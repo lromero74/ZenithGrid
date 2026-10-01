@@ -421,3 +421,52 @@ describe('PriceBar primed TP glow', () => {
     expect(container.querySelector('.primed-glow')).toBeTruthy()
   })
 })
+
+describe('PriceBar closing strip', () => {
+  const closingViaLimit = {
+    ...makePosition(),
+    closing_via_limit: true,
+  } as never
+  const liveExit = {
+    ...makePosition(),
+    live_orders: [
+      {
+        order_kind: 'Exit',
+        side: 'SELL',
+        resting_side: 'ask',
+        status: 'pending',
+        is_post_only: false,
+        limit_price: 102,
+        filled_base: 0,
+        remaining_base: 1,
+        fill_pct: 0,
+      },
+    ],
+  } as never
+
+  const barProps = {
+    currentPrice: 99,
+    pnl: { currentPrice: 99, percent: -1 } as never,
+    strategyConfig,
+    fundsUsedPercent: 0,
+  }
+
+  test('replaces the bar with a pulsing Closing strip when closing via limit', () => {
+    const { container } = render(<PriceBar position={closingViaLimit} {...barProps} />)
+    expect(screen.getByText(/Closing/)).toBeTruthy()
+    expect(container.querySelector('.animate-pulse')).toBeTruthy()
+    expect(screen.queryByText('SO1')).toBeNull()
+  })
+
+  test('replaces the bar when a live exit order is resting', () => {
+    render(<PriceBar position={liveExit} {...barProps} />)
+    expect(screen.getByText(/Closing/)).toBeTruthy()
+    expect(screen.queryByText('SO1')).toBeNull()
+  })
+
+  test('open position without an exit keeps the full bar', () => {
+    render(<PriceBar position={makePosition()} {...barProps} />)
+    expect(screen.queryByText(/Closing/)).toBeNull()
+    expect(screen.getByText('SO1')).toBeTruthy()
+  })
+})
