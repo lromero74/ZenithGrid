@@ -585,6 +585,29 @@ async def _execute_buy_trade(
         if hold_result is not None:
             return hold_result
 
+    if (
+        is_new_position
+        and not is_short
+        and getattr(ctx.bot, "market_type", "spot") != "perps"
+        and (ctx.bot.strategy_config or {}).get("base_execution_type", "market") == "market"
+    ):
+        # Restricted-pair guard: a wound-down book rejects market orders with
+        # a 400 every cycle. Hold BEFORE creating the position row so no failed
+        # deal row accrues — and BEFORE entry authorization so a hold never
+        # takes (and leaks) a stream entry lease. Limit-execution bots skip
+        # this: limit orders still fill on limit-only books. Paper accounts
+        # are guarded too (they trade Coinbase prices, so paper mirrors live).
+        hold_reason = await check_pair_tradable(
+            product_id, exchange=await venue_for_bot(ctx.db, ctx.bot),
+        )
+        if hold_reason is not None:
+            logger.warning(f"  🛡️ Restricted pair hold: {hold_reason}")
+            return {
+                "action": "hold",
+                "reason": hold_reason,
+                "signal": signal_data,
+            }
+
     if entry_authorization is not None:
         if not entry_authorization.matches_scope(
             ctx.bot.account_id,
@@ -619,26 +642,6 @@ async def _execute_buy_trade(
                 "retryable": authorization_outcome.value == "busy",
             }
         entry_authorization.start_renewal()
-
-    if (
-        is_new_position
-        and not is_short
-        and getattr(ctx.bot, "market_type", "spot") != "perps"
-        and (ctx.bot.strategy_config or {}).get("base_execution_type", "market") == "market"
-    ):
-        # Restricted-pair guard: a wound-down book rejects market orders with
-        # a 400 every cycle. Hold BEFORE creating the position row so no failed
-        # deal row accrues. Limit-execution bots skip this: limit orders still
-        # fill on limit-only books. Paper accounts are guarded too (they trade
-        # Coinbase prices, so paper mirrors live).
-        hold_reason = await check_pair_tradable(product_id, exchange=venue_for_bot(ctx.bot))
-        if hold_reason is not None:
-            logger.warning(f"  🛡️ Restricted pair hold: {hold_reason}")
-            return {
-                "action": "hold",
-                "reason": hold_reason,
-                "signal": signal_data,
-            }
 
     if is_new_position:
         action_verb = "SELL" if is_short else "BUY"
@@ -904,8 +907,9 @@ async def _dispatch_buy_order(
 ):
     """Route the order to the right executor: perps, short (sell-to-open), or long buy.
 
-    Returns (trade, early_result). early_result is a non-None "hold" dict only
-    when the slippage guard blocked the buy — the caller returns it as-is.
+    Returns (trade, position, early_result). early_result is a non-None "hold"
+    dict only when the slippage guard or the restricted-pair (DCA) guard blocked
+    the buy — the caller returns it as-is.
     """
     db, exchange, trading_client = ctx.db, ctx.exchange, ctx.trading_client
     bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
@@ -977,6 +981,27 @@ async def _dispatch_buy_order(
         # Slippage guard for market buy orders
         buy_config = bot.strategy_config or {}
         exec_key = "base_execution_type" if trade_type == "initial" else "dca_execution_type"
+        if (
+            not is_new_position
+            and not is_short
+            and buy_config.get(exec_key, "market") == "market"
+        ):
+            # Restricted-pair guard for safety-order (DCA) buys: the new-
+            # position check upstream never runs for an existing position,
+            # so a limit-only book would reject the market DCA every cycle.
+            # Hold with no order and no failed history row. (The in-memory
+            # park set by buy_executor on rejection is read here too, so a
+            # stale catalog cannot retry either.)
+            hold_reason = await check_pair_tradable(
+                product_id, exchange=await venue_for_bot(db, bot),
+            )
+            if hold_reason is not None:
+                logger.warning(f"  🛡️ Restricted pair hold (DCA): {hold_reason}")
+                return None, position, {
+                    "action": "hold",
+                    "reason": hold_reason,
+                    "signal": signal_data,
+                }
         if (
             not is_new_position
             and buy_config.get(exec_key, "market") == "market"

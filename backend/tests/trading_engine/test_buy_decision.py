@@ -104,6 +104,7 @@ def _quiet_prevalidates(monkeypatch):
     monkeypatch.setattr(
         buy_decision, "_prevalidate_new_entry_slippage", AsyncMock(return_value=None)
     )
+    monkeypatch.setattr(buy_decision, "venue_for_bot", AsyncMock(return_value="coinbase"))
 
 
 class TestRestrictedPairHold:
@@ -155,6 +156,33 @@ class TestRestrictedPairHold:
         assert result["action"] == "buy"
 
     @pytest.mark.asyncio
+    async def test_hold_takes_no_entry_lease(self, monkeypatch):
+        # The guard runs BEFORE entry authorization: a hold must never take
+        # (and leak) a stream entry lease. Regression: the first placement
+        # held AFTER authorize()/start_renewal() with no release.
+        _quiet_prevalidates(monkeypatch)
+        monkeypatch.setattr(
+            buy_decision,
+            "check_pair_tradable",
+            AsyncMock(return_value="Pair XSGD-USDC is limit_only on Coinbase (no market orders)"),
+        )
+        create_position = AsyncMock()
+        monkeypatch.setattr(buy_decision, "_create_position_for_buy", create_position)
+        entry_authorization = AsyncMock()
+
+        ctx = _restricted_hold_ctx()
+        ctx.entry_authorization = entry_authorization
+        result = await buy_decision._execute_buy_trade(
+            ctx, None, 1.0, 100.0, {"direction": "long"},
+            None, "test signal",
+        )
+
+        assert result["action"] == "hold"
+        entry_authorization.authorize.assert_not_awaited()
+        entry_authorization.start_renewal.assert_not_called()
+        create_position.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_limit_execution_bots_skip_the_guard(self, monkeypatch):
         # Limit orders still fill on limit-only books — never hold them.
         _quiet_prevalidates(monkeypatch)
@@ -178,3 +206,57 @@ class TestRestrictedPairHold:
             ctx, None, 1.0, 100.0, {"direction": "long"}, None, "test signal",
         )
         check.assert_not_awaited()
+
+
+class TestDcaRestrictedPairHold:
+    """Safety-order (DCA) market buys on a wound-down book hold too.
+
+    The pre-trade guard only sees new positions; an existing position in a
+    limit-only pair would otherwise retry a rejected market DCA every cycle.
+    """
+
+    @pytest.mark.asyncio
+    async def test_restricted_book_holds_dca_without_order(self, monkeypatch):
+        monkeypatch.setattr(buy_decision, "venue_for_bot", AsyncMock(return_value="coinbase"))
+        monkeypatch.setattr(
+            buy_decision,
+            "check_pair_tradable",
+            AsyncMock(return_value="Pair XSGD-USDC is limit_only on Coinbase (no market orders)"),
+        )
+        submit = AsyncMock()
+        monkeypatch.setattr(buy_decision, "execute_buy", submit)
+
+        ctx = _restricted_hold_ctx()
+        ctx.bot.strategy_config = {"dca_execution_type": "market"}
+        position = MagicMock(id=77)
+        trade, kept_position, early_result = await buy_decision._dispatch_buy_order(
+            ctx, position, 1.0, {"direction": "long"}, "dca reason",
+            trade_type="dca", is_new_position=False, is_short=False,
+        )
+
+        assert trade is None
+        assert kept_position is position
+        assert early_result is not None
+        assert early_result["action"] == "hold"
+        assert "limit_only" in early_result["reason"]
+        submit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_healthy_book_submits_dca(self, monkeypatch):
+        monkeypatch.setattr(buy_decision, "venue_for_bot", AsyncMock(return_value="coinbase"))
+        monkeypatch.setattr(buy_decision, "check_pair_tradable", AsyncMock(return_value=None))
+        trade = MagicMock(id=8)
+        submit = AsyncMock(return_value=trade)
+        monkeypatch.setattr(buy_decision, "execute_buy", submit)
+
+        ctx = _restricted_hold_ctx()
+        ctx.bot.strategy_config = {"dca_execution_type": "market"}
+        position = MagicMock(id=77)
+        trade_out, _, early_result = await buy_decision._dispatch_buy_order(
+            ctx, position, 1.0, {"direction": "long"}, "dca reason",
+            trade_type="dca", is_new_position=False, is_short=False,
+        )
+
+        assert early_result is None
+        assert trade_out is trade
+        submit.assert_awaited_once()
