@@ -16,7 +16,6 @@ import {
   calculateEMA,
   calculateBollingerBands,
   calculateHeikinAshi,
-  calculateATR,
   AVAILABLE_INDICATORS,
   isOscillatorIndicator,
   TIME_INTERVALS,
@@ -31,6 +30,7 @@ import {
   type IndicatorConfig
 } from './positionUtils'
 import { AddIndicatorModal, IndicatorSettingsModal } from './IndicatorModals'
+import { renderOscillatorSeries } from './oscillatorSeries'
 
 type LineData = {
   time: Time
@@ -489,29 +489,14 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         newSeries.push(upperLineSeries, middleLineSeries, lowerLineSeries)
       }
 
-      if (indicator.type === 'atr') {
+      if (isOscillatorIndicator(indicator.type)) {
         const indicatorChart = indicatorChartsRef.current.get(indicator.id)
-        if (!indicatorChart) return
-
-        const period = indicator.settings.period as number || 14
-        const highs = candles.map(c => c.high)
-        const lows = candles.map(c => c.low)
-        const atrValues = calculateATR(highs, lows, closes, period)
-        const atrData: LineData[] = []
-        candles.forEach((c, i) => {
-          if (atrValues[i] !== null) {
-            atrData.push({ time: c.time as Time, value: atrValues[i]! })
-          }
-        })
-        const series = indicatorChart.addLineSeries({
-          color: (indicator.settings.color as string) || '#F59E0B',
-          lineWidth: 2,
-          title: `ATR(${period})`,
-        })
-        series.setData(atrData)
-        newSeries.push(series)
+        if (indicatorChart) {
+          newSeries.push(
+            ...renderOscillatorSeries(indicatorChart, candles, closes, indicator)
+          )
+        }
       }
-
       // Save series to ref
       if (newSeries.length > 0) {
         indicatorSeriesRef.current.set(indicator.id, newSeries)

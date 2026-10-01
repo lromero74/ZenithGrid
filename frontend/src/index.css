@@ -100,3 +100,23 @@ body {
     @apply bg-gradient-to-br from-slate-800 to-slate-900 rounded-lg p-4 border border-slate-700;
   }
 }
+
+/* Take-profit primed glow: green pulse on the deal price-line fill when the
+   price is within a modest move of the fee-adjusted TP execution price. */
+@keyframes primed-glow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 4px 1px rgba(34, 197, 94, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 12px 3px rgba(34, 197, 94, 0.9);
+  }
+}
+.primed-glow {
+  animation: primed-glow-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .primed-glow {
+    animation: none;
+    box-shadow: 0 0 6px 2px rgba(34, 197, 94, 0.7);
+  }
+}
