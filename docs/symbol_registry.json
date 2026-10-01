@@ -1734,6 +1734,7 @@
       "_to_candle",
       "_to_record",
       "_trim_series",
+      "_upsert_statement",
       "history_window_limit",
       "load_history_windows",
       "persist_closed_candles"
@@ -2394,6 +2395,7 @@
     },
     "functions": [
       "log_repair_result",
+      "prior_close_unfillable_keys",
       "publish_parity_forever",
       "rebalance_rest_budget",
       "select_due_repairs",

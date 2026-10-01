@@ -26,6 +26,7 @@ pub mod mfa;
 pub mod news;
 pub(crate) mod news_static;
 pub mod order_history;
+pub mod perps;
 pub mod positions;
 pub mod reports;
 pub mod settings;
@@ -51,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .merge(chat::router())
         .merge(friends::router())
         .merge(bots::router())
+        .merge(perps::router())
         .merge(positions::router())
         .merge(donations::router())
         .merge(game_history::router())
