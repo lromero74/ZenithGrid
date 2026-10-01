@@ -170,14 +170,15 @@ const formatStablePriceValue = (price: number): string => {
 const trimTrailingZeros = (fixed: string): string =>
   fixed.includes('.') ? fixed.replace(/0+$/, '').replace(/\.$/, '') : fixed
 
-// Four significant digits in plain notation (never exponential).
+// Four significant digits in plain notation (never exponential, no trailing
+// zeros — so a value like 0.0012 never renders as '0.001200').
 const fourSignificantDigits = (value: number): string => {
   const precise = value.toPrecision(4)
-  if (!/[eE]/.test(precise)) return precise
+  if (!/[eE]/.test(precise)) return trimTrailingZeros(precise)
   const parts = precise.split(/[eE]/)
   const exp = parseInt(parts[1], 10)
   const digits = parts[0].replace('.', '')
-  if (exp < 0) return `0.${'0'.repeat(-exp - 1)}${digits}`
+  if (exp < 0) return trimTrailingZeros(`0.${'0'.repeat(-exp - 1)}${digits}`)
   return `${digits}${'0'.repeat(exp - digits.length + 1)}`
 }
 
@@ -197,7 +198,70 @@ export const formatBaseAmount = (amount: number, productId: string = 'ETH-BTC') 
 
 export const formatQuoteAmount = (amount: number, productId: string) => {
   const { symbol, decimals } = getQuoteCurrency(productId)
+  // A nonzero stable remainder below a cent (dust) must never collapse to
+  // '0.00' — extend the stable-price approach so the real value shows.
+  if (STABLE_QUOTE_CURRENCIES.includes(symbol) && amount !== 0 && Math.abs(amount) < 0.01) {
+    return `${formatStablePriceValue(amount)} ${symbol}`
+  }
   return `${amount.toFixed(decimals)} ${symbol}`
+}
+
+// Exchange minimum notional (USD) below which a remainder can't be placed as
+// its own order. Mirrors the backend floor EXCHANGE_MIN_USD
+// (backend/app/services/rebalance/rebalance_planning.py).
+export const EXCHANGE_MIN_NOTIONAL_USD = 1.0
+
+// True when a live exit order (backend order_kind 'Exit') is resting —
+// i.e. a limit close is in flight even without the closing_via_limit flag
+// (market closes are synchronous and never set that flag).
+export const hasLiveExitOrder = (position: Pick<Position, 'live_orders'>): boolean =>
+  (position.live_orders ?? []).some((o) => o.order_kind?.toLowerCase() === 'exit')
+
+// True when an exit is pending: limit close in flight (closing_via_limit) or
+// a live exit order resting in live_orders. The 3Commas-style transitional
+// state — the deal is neither normally open nor closed.
+export const isExitPending = (
+  position: Pick<Position, 'closing_via_limit' | 'live_orders'>
+): boolean => !!position.closing_via_limit || hasLiveExitOrder(position)
+
+// Remaining base still held: the unfilled exit amount when a limit close is
+// in flight, otherwise everything acquired.
+export const getRemainingBaseAmount = (
+  position: Pick<Position, 'limit_order_details' | 'total_base_acquired'>
+): number => position.limit_order_details?.remaining_amount ?? position.total_base_acquired ?? 0
+
+// Quote value converted to a USD notional for minimum-size comparison:
+// USD-pegged quotes are 1:1, BTC converts via btcUsdPrice. Anything else
+// has no reliable conversion here — returns null so callers never flag it.
+export const toUsdNotional = (
+  quoteValue: number,
+  quoteCurrency: string,
+  btcUsdPrice?: number | null
+): number | null => {
+  if (!Number.isFinite(quoteValue)) return null
+  if (STABLE_QUOTE_CURRENCIES.includes(quoteCurrency)) return quoteValue
+  if (quoteCurrency === 'BTC' && typeof btcUsdPrice === 'number' && btcUsdPrice > 0) {
+    return quoteValue * btcUsdPrice
+  }
+  return null
+}
+
+// True when a remaining value is dust: positive but below the exchange
+// minimum notional, so it can never fill as its own order.
+export const isDustQuoteValue = (
+  quoteValueUsd: number,
+  minNotionalUsd: number = EXCHANGE_MIN_NOTIONAL_USD
+): boolean =>
+  Number.isFinite(quoteValueUsd) && quoteValueUsd > 0 && quoteValueUsd < minNotionalUsd
+
+// Dust chip label with the real sub-cent value, e.g.
+// 'Dust • $0.0012 — auto-closing'.
+export const formatDustLabel = (quoteValue: number, productId: string): string => {
+  const { symbol } = getQuoteCurrency(productId)
+  const rendered = STABLE_QUOTE_CURRENCIES.includes(symbol)
+    ? `$${formatPriceForQuote(quoteValue, symbol)}`
+    : formatQuoteAmount(quoteValue, productId)
+  return `Dust • ${rendered} — auto-closing`
 }
 
 // Quote currencies pegged 1:1 to USD. Amounts in these display with
