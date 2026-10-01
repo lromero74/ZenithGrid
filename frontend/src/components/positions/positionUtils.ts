@@ -254,14 +254,14 @@ export const isDustQuoteValue = (
 ): boolean =>
   Number.isFinite(quoteValueUsd) && quoteValueUsd > 0 && quoteValueUsd < minNotionalUsd
 
-// Dust chip label with the real sub-cent value, e.g.
-// 'Dust • $0.0012 — auto-closing'.
+// Dust chip label with the real sub-cent value, e.g. 'Dust • $0.0012'.
+// Never promises an auto-close: nothing closes positions on its own.
 export const formatDustLabel = (quoteValue: number, productId: string): string => {
   const { symbol } = getQuoteCurrency(productId)
   const rendered = STABLE_QUOTE_CURRENCIES.includes(symbol)
     ? `$${formatPriceForQuote(quoteValue, symbol)}`
     : formatQuoteAmount(quoteValue, productId)
-  return `Dust • ${rendered} — auto-closing`
+  return `Dust • ${rendered} — below minimum`
 }
 
 // Quote currencies pegged 1:1 to USD. Amounts in these display with
