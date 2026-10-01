@@ -57,7 +57,7 @@ globs = ["scripts/select_tests.py", "scripts/test_paths.toml"]
 suites = { backend = ["tests/test_select_tests.py"] }
 
 [[rule]]
-globs = ["scripts/**", "bot.sh", "setup.py"]
+globs = ["scripts/**", "bot.sh", "service.sh", "setup.py"]
 suites = { backend = "referencing" }
 
 [[rule]]

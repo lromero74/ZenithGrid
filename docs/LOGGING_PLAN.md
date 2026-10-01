@@ -55,9 +55,10 @@ Evidence paths below are relative to repo root. No prod changes in this doc — 
 
 ### (a) Laptop clone-and-run
 - [x] stdout-readable defaults (already true: uvicorn text format)
-- [x] `LOG_LEVEL` env honored by `backend/app/main.py` (`DEBUG` local, `INFO` default) — 5-line change
-  - Evidence: `backend/app/logging_config.py::configure_logging` (LOG_LEVEL/LOG_FORMAT knobs, INFO/text
-    defaults, invalid values fall back with one warning); wired at `backend/app/main.py` import;
+- [x] `LOG_LEVEL` env honored by `backend/app/main.py` (`DEBUG` local, `INFO` laptop) — 5-line change
+  - Evidence: `backend/app/logging_config.py::configure_logging` (LOG_LEVEL/LOG_FORMAT knobs; bare
+    default leaves the root logger untouched so prod behavior is unchanged; `bot.sh` laptop start sets
+    `LOG_LEVEL=INFO`; invalid values fall back with one warning); wired at `backend/app/main.py` import;
     covered by `backend/tests/test_logging_config.py` (28 passed, incl. TestConfigureLogging).
 - [x] Document `journalctl --user -u <unit>` / `docker logs` tail commands in README
   - Evidence: `README.md` "### Logs" (laptop `./bot.sh logs`, `journalctl --user -u zenithgrid-local -f`,

@@ -27,14 +27,29 @@ _VALID_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 @pytest.fixture(autouse=True)
 def _clean_logging(monkeypatch):
-    """Each test starts from default env and re-applies laptop defaults after."""
+    """Each test starts from default env with a snapshot root logger; the
+    root handlers and level are restored after (a bare configure_logging()
+    is a no-op, so there is nothing to re-apply)."""
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.delenv("LOG_FORMAT", raising=False)
-    configure_logging()
+    root = logging.getLogger()
+    saved_level = root.level
+    saved_managed = {
+        id(h) for h in root.handlers if getattr(h, "_zenith_logging_managed", False)
+    }
     yield
+    # Remove only managed handlers this test added; pytest's own handlers
+    # (caplog) are left for their owners.
+    for handler in list(root.handlers):
+        if (
+            getattr(handler, "_zenith_logging_managed", False)
+            and id(handler) not in saved_managed
+        ):
+            root.removeHandler(handler)
+            handler.close()
+    root.setLevel(saved_level)
     monkeypatch.delenv("LOG_LEVEL", raising=False)
     monkeypatch.delenv("LOG_FORMAT", raising=False)
-    configure_logging()
 
 
 class TestRequestIdValidation:
@@ -67,9 +82,8 @@ class TestRequestIdValidation:
 
 
 class TestConfigureLogging:
-    def test_laptop_defaults_are_text_info(self):
-        level, fmt = configure_logging()
-        assert (level, fmt) == ("INFO", "text")
+    def test_explicit_args_apply(self):
+        assert configure_logging(level="debug", format="JSON") == ("DEBUG", "json")
 
     def test_log_level_env_honored(self, monkeypatch):
         monkeypatch.setenv("LOG_LEVEL", "debug")
@@ -100,6 +114,11 @@ class TestConfigureLogging:
 
 
 class TestTraceId:
+    @pytest.fixture(autouse=True)
+    def _apply_config(self):
+        # Trace stamping needs an applied config (bare call is a no-op now).
+        configure_logging(level="INFO")
+
     def test_no_request_logs_dash(self, caplog):
         with caplog.at_level(logging.INFO):
             logging.getLogger("zenith.test").info("background hello")
@@ -158,3 +177,92 @@ class TestJsonFormatter:
 
     def test_trace_id_present(self):
         assert json.loads(self._format("m", trace="abc"))["trace_id"] == "abc"
+
+
+class TestUntouchedByDefault:
+    """C-055 B1: with neither knob set (and no explicit args),
+    configure_logging() must leave the root logger exactly as it is today
+    (no handler, no level change) so prod's effective logging is unchanged.
+    Configuration applies only when at least one knob is set."""
+
+    def test_bare_call_changes_nothing(self):
+        root = logging.getLogger()
+        before_handlers = list(root.handlers)
+        before_level = root.level
+        assert configure_logging() is None
+        assert list(root.handlers) == before_handlers
+        assert root.level == before_level
+
+    def test_level_alone_applies_handler_and_level(self, monkeypatch):
+        monkeypatch.setenv("LOG_LEVEL", "INFO")
+        assert configure_logging() == ("INFO", "text")
+        assert logging.getLogger().level == logging.INFO
+        assert logging.getLogger().handlers
+
+    def test_format_alone_preserves_root_level(self, monkeypatch):
+        """Stated choice: a format-only knob never changes verbosity — the
+        current root level is preserved, only the handler/format is added."""
+        root = logging.getLogger()
+        root.setLevel(logging.WARNING)
+        monkeypatch.setenv("LOG_FORMAT", "json")
+        level, fmt = configure_logging()
+        assert fmt == "json"
+        assert level == "WARNING"
+        assert root.level == logging.WARNING
+
+    def test_trace_context_needs_no_root_config(self):
+        assert get_trace_id() == "-"
+        from app.logging_config import reset_trace_id
+
+        token = set_trace_id("abc")
+        assert get_trace_id() == "abc"
+        reset_trace_id(token)
+        assert get_trace_id() == "-"
+
+
+class TestUvicornInterop:
+    """C-055 S1: with knobs set (root gains our handler), uvicorn.* lines
+    must still print exactly once. uvicorn's default dictConfig (what
+    `python -m uvicorn` applies — nothing passes --log-config and
+    backend/log_config.json is unwired) sets propagate:false on its
+    loggers, so root never sees them; app loggers deliver exactly once."""
+
+    def test_no_double_delivery_with_uvicorn_defaults(self):
+        import copy
+        from logging.config import dictConfig
+
+        from uvicorn.config import LOGGING_CONFIG
+
+        root = logging.getLogger()
+        saved_level = root.level
+        uvicorn_loggers = [
+            logging.getLogger(name)
+            for name in ("uvicorn", "uvicorn.error", "uvicorn.access")
+        ]
+        saved_uv = [
+            (lg, list(lg.handlers), lg.level, lg.propagate)
+            for lg in uvicorn_loggers
+        ]
+        try:
+            dictConfig(copy.deepcopy(LOGGING_CONFIG))
+            configure_logging(level="INFO")
+            seen = []
+
+            class Cap(logging.Handler):
+                def emit(self, record):
+                    seen.append((record.name, record.getMessage()))
+
+            cap = Cap()
+            root.addHandler(cap)
+            try:
+                logging.getLogger("uvicorn").warning("uvicorn-line")
+                logging.getLogger("zenith.app").warning("app-line")
+            finally:
+                root.removeHandler(cap)
+            assert [message for _, message in seen] == ["app-line"]
+        finally:
+            for lg, handlers, level, propagate in saved_uv:
+                lg.handlers = handlers
+                lg.level = level
+                lg.propagate = propagate
+            root.setLevel(saved_level)

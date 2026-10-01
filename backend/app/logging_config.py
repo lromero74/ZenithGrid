@@ -6,6 +6,11 @@ there is no request), and text/JSON formatters. JSON output uses stdlib
 json (one object per line) so newlines/quotes in messages cannot forge
 extra records. Never logs request bodies or sensitive headers — this
 module logs nothing about requests at all.
+
+Caveat (P1a/TECH_DEBT): contextvars are COPIED into tasks created during a
+request, so a long-lived task first created inside a request keeps logging
+that request's trace_id until it resets the token or exits. Long-lived
+tasks must reset to "-" when they outlive the request that spawned them.
 """
 
 from __future__ import annotations
@@ -105,26 +110,43 @@ class JsonFormatter(_TraceIdSafeMixin, logging.Formatter):
         return json.dumps(payload, ensure_ascii=True)
 
 
-def configure_logging(level: str | None = None, format: str | None = None) -> tuple[str, str]:
+def configure_logging(
+    level: str | None = None, format: str | None = None
+) -> tuple[str, str] | None:
     """Apply LOG_LEVEL/LOG_FORMAT (explicit args win over env), idempotently.
 
-    Laptop defaults: INFO + text, no .env needed. Invalid values fall back
-    (INFO/text) with exactly one warning per bad knob — startup never crashes.
-    Returns the effective (level, format) so callers/tests can assert them.
+    C-055 B1: with neither knob set (and no explicit args) this is a no-op
+    returning None — the root logger is left exactly as-is, so importing the
+    app never changes production's effective logging. Configuration applies
+    only when at least one knob is set. A level-only knob keeps the text
+    format; a format-only knob preserves the current root verbosity (it never
+    changes the level). Invalid values fall back (INFO/text) with exactly one
+    warning per bad knob — startup never crashes. Returns the effective
+    (level, format) when applied so callers/tests can assert them.
     """
-    raw_level = level if level is not None else os.environ.get("LOG_LEVEL", "INFO")
-    raw_format = format if format is not None else os.environ.get("LOG_FORMAT", "text")
-    problems: list[str] = []
-    effective_level = raw_level.upper()
-    if effective_level not in _LEVELS:
-        problems.append(f"Ignoring invalid LOG_LEVEL={raw_level!r}; using INFO")
-        effective_level = "INFO"
-    effective_format = raw_format.lower()
-    if effective_format not in _FORMATS:
-        problems.append(f"Ignoring invalid LOG_FORMAT={raw_format!r}; using text")
-        effective_format = "text"
+    want_level = level if level is not None else os.environ.get("LOG_LEVEL")
+    want_format = format if format is not None else os.environ.get("LOG_FORMAT")
+    if want_level is None and want_format is None:
+        return None
 
     root = logging.getLogger()
+    problems: list[str] = []
+    if want_level is None:
+        current_name = logging.getLevelName(root.level)
+        effective_level = current_name if current_name in _LEVELS else "INFO"
+    else:
+        effective_level = want_level.upper()
+        if effective_level not in _LEVELS:
+            problems.append(f"Ignoring invalid LOG_LEVEL={want_level!r}; using INFO")
+            effective_level = "INFO"
+    if want_format is None:
+        effective_format = "text"
+    else:
+        effective_format = want_format.lower()
+        if effective_format not in _FORMATS:
+            problems.append(f"Ignoring invalid LOG_FORMAT={want_format!r}; using text")
+            effective_format = "text"
+
     for handler in [h for h in root.handlers if getattr(h, _MANAGED_ATTR, False)]:
         root.removeHandler(handler)
         handler.close()
