@@ -126,6 +126,7 @@ class StreamCandlePipeline(
         self._product_transports: dict[str, str] = {}
         self._history_session_factory: Any = None
         self._history_write_lock = asyncio.Lock()
+        self._init_history_state()
 
     async def set_close_source_active(
         self,
@@ -613,7 +614,7 @@ class StreamCandlePipeline(
             self._settle_repaired_restart_gaps(set(completed) | set(repair_windows))
             degraded_after_apply = self.get_repair_requirements(now=recorded_at)
         self._queue_checkpoints(checkpoint_candles)
-        await self.persist_closed_history(repaired_candles)
+        self.persist_closed_history(repaired_candles)
         return degraded_after_apply
 
     async def apply_canonical_backfill(
@@ -655,7 +656,7 @@ class StreamCandlePipeline(
             for product_id, timeframe in sorted({(candle.product_id, candle.timeframe) for candle in rollups})
         ))
         if rollups:
-            await self.persist_closed_history(rollups)
+            self.persist_closed_history(rollups)
             await asyncio.sleep(0)
         return canonical + rollups
 
@@ -892,7 +893,7 @@ class StreamCandlePipeline(
         published = closed + rollups
         self._queue_checkpoints(published)
         if published:
-            await self.persist_closed_history(published)
+            self.persist_closed_history(published)
             await asyncio.sleep(0)
         return published
 
