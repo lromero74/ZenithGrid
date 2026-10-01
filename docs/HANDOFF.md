@@ -176,8 +176,34 @@ If this file and reality disagree, fix the file.
   frontend, empty-open guard test). Per Release Lines, forward-merge
   release/v3.x into main before the next Rust batch that touches those
   areas. (News frontend files already identical on both sides.)
-- **Branches:** `release/v3.x` (prod line, v3.57.16), `main` (v4/Rust
-  trunk, at rust-0.9.17 + perf reports), `archive/python-backend-v3.54.1`
+- **Ledger 326/394 + full parity 2154 green (2026-10-01)**: perps
+  (5) + game-history (4) merged to main; only perps positions-list is
+  live-routable — the other 4 perps routes entered the new `PYTHON_ROUTED`
+  set (Rust serves for sandbox parity, nginx pins to Python with exact
+  entries, guard test fails if a pin is missing). Positions list, game
+  scores/detail/visibility ride Rust live at next ship (rust-0.9.18).
+  Note: one post-pass aiohttp ResourceWarning at interpreter shutdown
+  (teardown noise after exit 0, not a test warning) — leak source not yet
+  identified, not blocking.
+- **v3.57.17 SHIPPED 2026-10-01 (parked-gaps options 1+2, trader+web
+  restarted)**: delisted parked series are verdict-exempt from the warmup
+  denominator (cached listing only, no new network; empty listing never
+  exempts); watch line shows ready% + parked count. Live check 1 min
+  post-restart: 33%, parked_exempt 0 (nothing parked yet — exemptions
+  accrue as gaps go parked). Warmup rebuilding day-long, now able to
+  complete. Louis declined the allow-unready threshold (opt 3) and repair
+  escalation (opt 4).
+- **Target restated (Louis, 2026-10-01): full Rust, no shortcuts.**
+  PYTHON_ROUTED/PYTHON_ONLY are scaffolding, not the end state: each
+  pinned/held route rolls onto the signed exchange client (or real Rust
+  state) with live verification, then the pin comes out. Sequence:
+  signed-client rollout to held accounts routes + perps live execution
+  first. 68 unported remain: 58 held/pinned (54 PYTHON_ONLY +
+  4 PYTHON_ROUTED) + 10 portable scattered (automation test, blacklist
+  ai-review, monitor start/stop, reports preview, trades, market-sell,
+  webhook tradingview, WS, SPA fallback).
+- **Branches:** `release/v3.x` (prod line, v3.57.17), `main` (v4/Rust
+  trunk, at ledger 326/394 post-perps/gamehist), `archive/python-backend-v3.54.1`
   (frozen). Nothing else should exist on origin.
 - **Standing policies** (Louis): trader restarts only for trader code
   changes, dependency order, or confirmed-stuck recovery (watchdog
