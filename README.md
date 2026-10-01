@@ -269,7 +269,7 @@ sudo journalctl -u zenithgrid-web.service -f          # Prod web logs (trader: -
 docker logs -f <container>           # Containerized runs (name from `docker ps`)
 ```
 
-Log verbosity and format are env knobs (defaults `INFO`/`text`, no `.env` needed):
+Log verbosity and format are env knobs. With neither set, logging behaves exactly as before (no handler/level changes — that is the prod default). Laptop `./bot.sh start` sets `LOG_LEVEL=INFO`:
 
 ```bash
 LOG_LEVEL=DEBUG ./bot.sh start       # DEBUG on laptop
