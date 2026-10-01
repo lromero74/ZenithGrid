@@ -229,6 +229,24 @@ If this file and reality disagree, fix the file.
   unreleased), `main` (v4/Rust trunk, forward-merged, ledger 326/394),
   `feature/rust-scattered` (agent porting last 10 routes),
   `archive/python-backend-v3.54.1` (frozen).
+- **Ledger 328/394 + full parity 2176 green (2026-10-01)**: exchange batch
+  1 merged (balances + aggregate-value off PYTHON_ONLY, live verification
+  still owed at ship); hand-edit of the ledger JSON by the agent reverted,
+  regen from reality. Teardown ResourceWarning killed at both ends (prod
+  shutdown close + parity session fixture; subset re-verified 0 warnings).
+  Mixed parity/+backend-tests invocation picks parity/pytest.ini (no
+  asyncio auto) — pre-existing quirk, never mix dirs in one run.
+- **Friends-live self-directed posture (Louis, 2026-10-01)**: friends run
+  their OWN bots on their OWN keys — tool, not advice; no pooling, no
+  performance comp. Adviser/custody/MSB tripwires mostly fall away; what
+  stays: isolation proof, key-scope gate, disclaimers/ToS, privacy basics.
+  Lawyer conversation narrows to confirming self-directed posture.
+- **Friends-live gates LANDED on release/v3.x (unreleased)**: 30 isolation
+  proof tests (no leaks) + live key-scope gate (trade-only enforced at
+  create/rotate, fail-closed, view-only rejected; endpoint verified against
+  official CDP schema). NOTE 2026-10-01: two merges accidentally landed on
+  main first (branch switch aborted on the regen-modified tree); same
+  content merged to release/v3.x after, lines agree — no action needed.
 - **Standing policies** (Louis): trader restarts only for trader code
   changes, dependency order, or confirmed-stuck recovery (watchdog
   briefed, last resort); persisted candle history is required work
