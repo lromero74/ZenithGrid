@@ -31,6 +31,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Optional, Tuple
 
 from app.coinbase_api.public_market_data import list_products
+from app.services.coin_category_filter import get_account_exchange
 from app.services.delist_risk.metrics import RESTRICTED_BOOK_FLAGS
 
 logger = logging.getLogger(__name__)
@@ -55,22 +56,20 @@ _PARKED_UNTIL: Dict[_ParkKey, datetime] = {}
 _PARK_REASON: Dict[_ParkKey, str] = {}
 
 
-def venue_for_bot(bot) -> str:
-    """Venue key for a bot, from its account's exchange.
+async def venue_for_bot(db, bot) -> str:
+    """Venue key for a bot, from its account ROW via ``account_id``.
 
-    Falls back to the Coinbase venue when the account (or its exchange
-    field) is unavailable — every current account is Coinbase-backed.
-    Normalized lowercase so ("Coinbase", "XSGD-USDC") and
-    ("coinbase", "XSGD-USDC") share one park entry.
+    Never touches ``bot.account``: that lazy relationship raises in async
+    code, and swallowing the error would silently scope every bot to
+    Coinbase — the cross-account contamination this guard prevents.
+    Unknown or missing accounts fail toward the Coinbase venue (today's
+    only fully-wired venue); see ``get_account_exchange`` (cached).
     """
     try:
-        account = getattr(bot, "account", None)
-        venue = getattr(account, "exchange", None) if account is not None else None
-        if venue:
-            return str(venue).strip().lower() or COINBASE_VENUE
+        account_id = getattr(bot, "account_id", None)
     except Exception:
-        pass
-    return COINBASE_VENUE
+        account_id = None
+    return await get_account_exchange(db, account_id)
 
 
 def _park_key(exchange: str, product_id: str) -> _ParkKey:

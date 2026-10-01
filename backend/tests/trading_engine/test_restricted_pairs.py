@@ -9,13 +9,16 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy import select
 
+from app.models import Account
 from app.trading_engine import restricted_pairs as rp
 from app.utils.timeutil import utcnow
 
 
 @pytest.fixture(autouse=True)
 def reset_park():
+    # Account-exchange cache is reset globally (root conftest autouse).
     rp._PARKED_UNTIL.clear()
     rp._PARK_REASON.clear()
     yield
@@ -185,22 +188,73 @@ class TestVenueScoping:
         ):
             assert await rp.check_pair_tradable("XSGD-USDC", exchange="kraken") is None
 
-    def test_venue_for_bot_reads_account_exchange(self):
+    @pytest.mark.asyncio
+    async def test_venue_for_bot_reads_account_row(self, db_session):
+        # Venue comes from the account ROW (async query by account_id),
+        # never from the bot.account relationship (lazy-load raises in
+        # async code and must not silently fall back to coinbase).
         from types import SimpleNamespace
 
-        bot = SimpleNamespace(account=SimpleNamespace(exchange="Coinbase"))
-        assert rp.venue_for_bot(bot) == "coinbase"
+        db_session.add(Account(name="bybit-live", type="cex", exchange="Bybit"))
+        await db_session.flush()
+        account_id = (
+            await db_session.execute(select(Account.id).where(Account.name == "bybit-live"))
+        ).scalars().one()
+        bot = SimpleNamespace(id=1, account_id=account_id)
+        assert await rp.venue_for_bot(db_session, bot) == "bybit"
 
-    def test_venue_for_bot_without_account_falls_back_to_coinbase(self):
+    @pytest.mark.asyncio
+    async def test_venue_for_bot_without_account_falls_back_to_coinbase(self, db_session):
         from types import SimpleNamespace
 
-        assert rp.venue_for_bot(SimpleNamespace(account=None)) == "coinbase"
-        assert rp.venue_for_bot(SimpleNamespace()) == "coinbase"
+        assert await rp.venue_for_bot(db_session, SimpleNamespace(account_id=None)) == "coinbase"
+        assert await rp.venue_for_bot(db_session, SimpleNamespace(account_id=999999)) == "coinbase"
 
-    def test_paper_on_coinbase_is_guarded(self):
+    @pytest.mark.asyncio
+    async def test_venue_for_bot_ignores_unloaded_relationship(self, db_session):
+        # A bot whose .account relationship raises (async lazy-load) must
+        # still resolve from the account ROW — never silently coinbase.
+        db_session.add(Account(name="bybit-2", type="cex", exchange="bybit"))
+        await db_session.flush()
+        account_id = (
+            await db_session.execute(select(Account.id).where(Account.name == "bybit-2"))
+        ).scalars().one()
+
+        class ExplodingBot:
+            account_id = None
+
+            @property
+            def account(self):
+                raise RuntimeError("MissingGreenlet: lazy load in async code")
+
+        bot = ExplodingBot()
+        bot.account_id = account_id
+        assert await rp.venue_for_bot(db_session, bot) == "bybit"
+
+    @pytest.mark.asyncio
+    async def test_mock_db_leaves_no_unawaited_coroutine(self):
+        # AsyncMock sessions hand back coroutines for the result chain; the
+        # lookup must await them. Otherwise GC emits "coroutine was never
+        # awaited", which fails an UNRELATED test under -W error.
+        import gc
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        bot = SimpleNamespace(id=9, account_id=10)
+        venue = await rp.venue_for_bot(AsyncMock(), bot)
+        assert isinstance(venue, str)
+        gc.collect()
+
+    @pytest.mark.asyncio
+    async def test_paper_on_coinbase_is_guarded(self, db_session):
         # Paper accounts trade Coinbase prices with simulated fills, so the
         # guard applies to them too — paper mirrors live.
         from types import SimpleNamespace
 
-        bot = SimpleNamespace(account=SimpleNamespace(exchange="coinbase"), is_paper=True)
-        assert rp.venue_for_bot(bot) == "coinbase"
+        db_session.add(Account(name="paper-cb", type="cex", exchange="coinbase"))
+        await db_session.flush()
+        account_id = (
+            await db_session.execute(select(Account.id).where(Account.name == "paper-cb"))
+        ).scalars().one()
+        bot = SimpleNamespace(id=2, account_id=account_id, is_paper=True)
+        assert await rp.venue_for_bot(db_session, bot) == "coinbase"

@@ -432,7 +432,7 @@ async def _submit_buy_market_order(
                 park_pair(
                     product_id,
                     f"limit-only rejection: {full_error[:200]}",
-                    exchange=venue_for_bot(bot),
+                    exchange=await venue_for_bot(db, bot),
                 )
 
             await log_order_to_history(
@@ -478,7 +478,7 @@ async def _submit_buy_market_order(
             park_pair(
                 product_id,
                 f"limit-only rejection: {error_text[:200]}",
-                exchange=venue_for_bot(bot),
+                exchange=await venue_for_bot(db, bot),
             )
 
         # ValueError paths above already logged to history — skip to avoid duplicates
