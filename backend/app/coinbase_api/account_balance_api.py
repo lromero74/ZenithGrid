@@ -13,6 +13,11 @@ from app.constants import BALANCE_CACHE_TTL, AGGREGATE_VALUE_CACHE_TTL, MIN_USD_
 
 logger = logging.getLogger(__name__)
 
+# "Get API Key Permissions" (Data API, view scope). Response per
+# docs.cdp.coinbase.com: {can_view, can_trade, can_transfer, ...}; can_transfer
+# covers deposit/withdrawal permission. Read-only GET — never moves funds.
+KEY_PERMISSIONS_ENDPOINT = "/api/v3/brokerage/key_permissions"
+
 
 async def test_connection(request_func: Callable) -> bool:
     """Test whether the authenticated API connection works.
@@ -87,6 +92,11 @@ async def get_account(request_func: Callable, account_id: str) -> Dict[str, Any]
     """Get specific account details"""
     result = await request_func("GET", f"/api/v3/brokerage/accounts/{account_id}")
     return result.get("account", {})
+
+
+async def get_key_permissions(request_func: Callable) -> Dict[str, Any]:
+    """Get the authenticated API key's permission flags."""
+    return await request_func("GET", KEY_PERMISSIONS_ENDPOINT)
 
 
 async def get_portfolios(request_func: Callable) -> List[Dict[str, Any]]:

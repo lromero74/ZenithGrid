@@ -14,6 +14,7 @@ no dust Trade row, no position mutation. If a future approved rule
 re-enables auto-close, THESE tests are the ones that must change first.
 """
 
+import inspect
 import types
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -22,10 +23,7 @@ import pytest
 from app.models import Trade
 from app.schemas.position import TradeResponse
 from app.trading_engine.sell_bookkeeping import _close_sell_position_as_dust
-from app.trading_engine.signal_processor.sell_decision import (
-    _decide_and_execute_sell,
-    _is_dust_remnant,
-)
+from app.trading_engine.signal_processor.sell_decision import _decide_and_execute_sell
 from app.trading_engine.trade_context import TradeContext
 
 
@@ -154,11 +152,33 @@ NEVER_DUST_SHAPES = [
     [pytest.param(s, o, p, id=s) for s, o, p in NEVER_DUST_SHAPES],
 )
 async def test_dust_autoclose_locked_off(shape, overrides, price):
-    """The lock itself: _is_dust_remnant is False for every shape, and the
-    exchange object is never even touched (object() has no methods — any
-    use of it raises)."""
+    """The lock, at decision level: no sell signal on a dust-shaped position
+    holds it byte-for-byte untouched — no close, no order, no dust Trade row."""
+    db = _make_db()
+    ctx = _make_ctx(db, _make_exchange(), MagicMock())
+    ctx.strategy.should_sell = AsyncMock(return_value=(False, "holding"))
     position = _strict_position(**overrides)
-    assert await _is_dust_remnant(object(), position.product_id, position, price) is False
+    before = vars(position).copy()
+
+    result = await _decide_and_execute_sell(
+        ctx, position, {"signal_type": "hold", "indicators": {}}, [], None)
+
+    assert result["action"] == "hold"
+    assert vars(position) == before
+    ctx.trading_client.sell.assert_not_awaited()
+    assert [o for o in db.added if isinstance(o, Trade)] == []
+
+
+def test_dead_auto_dust_plumbing_removed():
+    """The disabled auto-dust path (always-False predicate + _dust_sweep flag)
+    was one edit from re-enabling the v3.57.21 misfires; it must stay deleted
+    until an approved rule replaces it."""
+    from app.trading_engine import sell_executor
+    from app.trading_engine.signal_processor import sell_decision
+    for module in (sell_decision, sell_executor):
+        source = inspect.getsource(module)
+        assert "_dust_sweep" not in source
+        assert "_is_dust_remnant" not in source
 
 
 async def test_no_signal_never_closes_without_signal():

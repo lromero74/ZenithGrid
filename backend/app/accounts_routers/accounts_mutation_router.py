@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.exceptions import AppError
 from app.database import get_db
-from app.encryption import decrypt_value, encrypt_value, is_encrypted, mask_api_key
+from app.encryption import decrypt_if_encrypted, encrypt_value, mask_api_key
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.models import Account, Bot, User
 from app.auth.dependencies import require_permission, Perm
@@ -66,13 +66,6 @@ WITHDRAW_SCOPE_ERROR = (
 UNVERIFIED_SCOPE_ERROR = (
     "Could not verify this API key's permissions. Please check the key and try again."
 )
-
-
-def _decrypted(value: Optional[str]) -> Optional[str]:
-    """Return stored credential plaintext (decrypting Fernet tokens); None stays None."""
-    if not value:
-        return None
-    return decrypt_value(value) if is_encrypted(value) else value
 
 
 async def _reject_unless_trade_only(key_name: Optional[str], private_key: Optional[str]) -> None:
@@ -216,8 +209,8 @@ async def update_account(
             and (update_data.get('exchange') or account.exchange or "coinbase") == "coinbase"
             and ('api_key_name' in update_data or 'api_private_key' in update_data)
         ):
-            merged_key_name = update_data.get('api_key_name') or _decrypted(account.api_key_name)
-            merged_private_key = update_data.get('api_private_key') or _decrypted(account.api_private_key)
+            merged_key_name = update_data.get('api_key_name') or decrypt_if_encrypted(account.api_key_name)
+            merged_private_key = update_data.get('api_private_key') or decrypt_if_encrypted(account.api_private_key)
             await _reject_unless_trade_only(merged_key_name, merged_private_key)
 
         # Encrypt sensitive fields before storing
