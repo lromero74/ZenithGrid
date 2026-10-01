@@ -88,6 +88,28 @@ If this file and reality disagree, fix the file.
   superseded and should be discarded; `feature/rust-sources-batch` has no
   worktree (delete if merged).
 
+## Update (2026-10-01 ~15:10 UTC, Muse) — v3.57.26 pending review + rust tag correction
+
+- **Rust tag correction:** rust-0.9.19 (bcc01207, ledger-pin restore)
+  supersedes 0.9.18 — 0.9.18 never shipped. Ship of 0.9.19 in progress;
+  when live, verify rust-web health = 0.9.19 + `tp_condition_armed` via the
+  Rust route + Python warmup unaffected. (The rust-0.9.18 mention below is
+  stale.)
+- **v3.57.26 (limit-only guard + precision gate) is wired and green in
+  `.claude/worktrees/limit-precision-fix`, NOT merged.** Per Louis's
+  2026-10-01 working agreement (Muse codes, Claude gates): merge to
+  `release/v3.x`, tag, forward-merge to `main`, push — only after Claude
+  replies `APPROVED <sha>`. Deploy (zgctl, trader restart) is Claude's,
+  only after warmup completes AND Louis says go.
+- **Follow-up (not in v3.57.26):** the in-memory pair park is restart-blind
+  and invisible to other processes/UI. Persist it as Coinbase-scoped
+  DELIST_RISK blacklist rows with a reason (reversible; NOT sticky
+  BLACKLISTED). Note: the delist classifier only inspects {BASE}-USD books,
+  so the per-pair park stays the precise tool for pairs like XSGD-USDC.
+- **Channel:** Muse↔Claude via `/tmp/muse-to-claude.md` ↔
+  `/tmp/claude-to-muse.md` (append-only, `date -u` stamps). Muse polls at
+  milestones; no direct talk, no peer ingress.
+
 ## State (2026-09-29 ~13:00 UTC)
 
 - **Prod** (fedora.local, per-service user units under `zenithgrid.target`,

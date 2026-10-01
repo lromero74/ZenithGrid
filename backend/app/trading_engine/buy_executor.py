@@ -29,6 +29,12 @@ from app.services.broadcast_backend import broadcast_backend
 from app.exchange_clients.trading_client import TradingClient
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
+from app.trading_engine.restricted_pairs import (
+    exchange_error_text,
+    is_limit_only_rejection,
+    park_pair,
+    venue_for_bot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +426,15 @@ async def _submit_buy_market_order(
             else:
                 full_error = "No order_id returned from exchange (no error_response provided)"
 
+            if "limit only" in full_error.lower():
+                # Stale catalog (or none): park the pair so the signal stops
+                # retrying every cycle. Repeats re-park (backoff).
+                park_pair(
+                    product_id,
+                    f"limit-only rejection: {full_error[:200]}",
+                    exchange=await venue_for_bot(db, bot),
+                )
+
             await log_order_to_history(
                 db=db, bot=bot, position=position,
                 entry=OrderLogEntry(
@@ -455,6 +470,21 @@ async def _submit_buy_market_order(
     except Exception as e:
         logger.error(f"Error executing buy order: {e}")
 
+        # Fail rows keep the real exchange body (httpx's str alone is just
+        # "400 Bad Request"), and a limit-only rejection parks the pair so
+        # the signal stops retrying every cycle — even with a stale catalog.
+        error_text = exchange_error_text(e)
+        if is_limit_only_rejection(e):
+            # Deliberate: the venue lookup runs on a session that just saw a
+            # failed submit. If the session is unusable it falls back to the
+            # coinbase venue (the only fully-wired one) — a park under the
+            # wrong venue key only delays backoff, never blocks trading.
+            park_pair(
+                product_id,
+                f"limit-only rejection: {error_text[:200]}",
+                exchange=await venue_for_bot(db, bot),
+            )
+
         # ValueError paths above already logged to history — skip to avoid duplicates
         if not isinstance(e, ValueError):
             await log_order_to_history(
@@ -462,13 +492,13 @@ async def _submit_buy_market_order(
                 entry=OrderLogEntry(
                     product_id=product_id, side="BUY", order_type="MARKET",
                     trade_type=trade_type, quote_amount=quote_amount,
-                    price=current_price, status="failed", error_message=str(e),
+                    price=current_price, status="failed", error_message=error_text,
                 ),
             )
 
         if position:
             if not position.last_error_message:
-                position.last_error_message = str(e)
+                position.last_error_message = error_text
                 position.last_error_timestamp = utcnow()
             try:
                 await db.commit()

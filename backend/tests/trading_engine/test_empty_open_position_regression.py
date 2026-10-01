@@ -96,6 +96,14 @@ def _ctx(db, bot, exchange, trading_client, entry_authorization=None):
 
 def _preflight_patches():
     return (
+        # Clean catalog: these tests exercise the submit-failure path, so the
+        # restricted-pair guard must not hold (the live catalog really does
+        # list XSGD-USDC as limit-only while this regression is being fixed).
+        patch(
+            "app.trading_engine.restricted_pairs.list_products",
+            new_callable=AsyncMock,
+            return_value=[],
+        ),
         patch(
             "app.trading_engine.signal_processor.buy_decision._prevalidate_buy_order",
             new_callable=AsyncMock,
@@ -138,8 +146,8 @@ async def test_direct_market_buy_failure_marks_new_position_failed(db_session):
     no trades, totals zero.
     """
     ctx = _ctx(db_session, _bot(), _exchange(), _trading_client(_buy_400()))
-    pre1, pre2, pre3 = _preflight_patches()
-    with pre1, pre2, pre3:
+    pre1, pre2, pre3, pre4 = _preflight_patches()
+    with pre1, pre2, pre3, pre4:
         result = await _execute_buy_trade(
             ctx, None, 25.0, 100.0, {"direction": "long"}, 100.0, "entry matched",
         )
@@ -164,8 +172,8 @@ async def test_direct_market_buy_failure_stream_path_marks_new_position_failed(d
     authorizer = AsyncMock()
     session = _stream_session(authorizer)
     ctx = _ctx(db_session, _bot(), _exchange(), _trading_client(_buy_400()), session)
-    pre1, pre2, pre3 = _preflight_patches()
-    with pre1, pre2, pre3:
+    pre1, pre2, pre3, pre4 = _preflight_patches()
+    with pre1, pre2, pre3, pre4:
         result = await _execute_buy_trade(
             ctx, None, 25.0, 100.0, {"direction": "long"}, 100.0, "entry matched",
         )
@@ -186,8 +194,8 @@ async def test_cleanup_failure_must_not_skip_fail_marking(db_session):
     session = _stream_session(authorizer)
     session.stop_renewal = AsyncMock(side_effect=RuntimeError("renewal state corrupted"))
     ctx = _ctx(db_session, _bot(), _exchange(), _trading_client(_buy_400()), session)
-    pre1, pre2, pre3 = _preflight_patches()
-    with pre1, pre2, pre3:
+    pre1, pre2, pre3, pre4 = _preflight_patches()
+    with pre1, pre2, pre3, pre4:
         result = await _execute_buy_trade(
             ctx, None, 25.0, 100.0, {"direction": "long"}, 100.0, "entry matched",
         )
@@ -243,8 +251,8 @@ async def test_cancellation_during_fail_commit_still_lands_marking(db_session):
     db_session.commit = _slow_second_commit
     task = None
     try:
-        pre1, pre2, pre3 = _preflight_patches()
-        with pre1, pre2, pre3:
+        pre1, pre2, pre3, pre4 = _preflight_patches()
+        with pre1, pre2, pre3, pre4:
             task = asyncio.create_task(
                 _execute_buy_trade(
                     ctx, None, 25.0, 100.0, {"direction": "long"}, 100.0, "entry matched",
