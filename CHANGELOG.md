@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.57.19] - 2026-10-01
+
+### Fixed
+
+- Deal charts again draw RSI, MACD, and Stochastic lines in their own
+  panels instead of showing an empty box.
+- Deal cards can now glow green on the price line when take-profit is
+  close enough that a small price move could close the deal (fees taken
+  into account). The glow can be switched off on the card.
+
 ## [v3.57.18] - 2026-10-01
 
 ### Fixed
