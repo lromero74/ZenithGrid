@@ -597,3 +597,37 @@ describe('estimateNetClosePreview', () => {
     }
   })
 })
+
+describe('isTakeProfitPrimed', () => {
+  test('long glows within the band below the execution price', async () => {
+    const { isTakeProfitPrimed } = await import('./positionUtils')
+    expect(
+      isTakeProfitPrimed({ direction: 'long', entryPrice: 100, currentPrice: 101.8, executionPrice: 102 })
+    ).toBe(true)
+  })
+
+  test('long stays dark farther away or below entry', async () => {
+    const { isTakeProfitPrimed } = await import('./positionUtils')
+    const base = { direction: 'long' as const, entryPrice: 100, executionPrice: 102 }
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 100.5 })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 99 })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 102.5 })).toBe(false)
+  })
+
+  test('short mirrors long', async () => {
+    const { isTakeProfitPrimed } = await import('./positionUtils')
+    const base = { direction: 'short' as const, entryPrice: 100, executionPrice: 98 }
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 98.2 })).toBe(true)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 99.5 })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 101 })).toBe(false)
+  })
+
+  test('guards and custom band', async () => {
+    const { isTakeProfitPrimed } = await import('./positionUtils')
+    const base = { direction: 'long' as const, entryPrice: 100, executionPrice: 102 }
+    expect(isTakeProfitPrimed({ ...base, currentPrice: NaN })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, executionPrice: 0 })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, band: 0.001 })).toBe(false)
+    expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, band: 0.01 })).toBe(true)
+  })
+})
