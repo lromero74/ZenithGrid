@@ -76,8 +76,11 @@ class StreamHistoryPersistenceMixin:
 
     _history_session_factory: Any
     _history_write_lock: asyncio.Lock
-    _history_buffer: dict[tuple[str, str, int], tuple[int, ClosedCandle]]
-    _history_buffer_seq: int
+    # C-051 B1: plain dict keyed (product_id, timeframe, start). Insertion
+    # order IS the age order (assigning an existing key keeps its original
+    # position), so oldest-first eviction is O(1) via next(iter(...)) with no
+    # sequence-number state to maintain.
+    _history_buffer: dict[tuple[str, str, int], ClosedCandle]
     _history_flusher_task: asyncio.Task[None] | None
     _history_last_flush_at: float | None
     _history_last_loop_error_log_at: float
@@ -106,7 +109,6 @@ class StreamHistoryPersistenceMixin:
         owning pipeline's __init__ (kept here, next to the mixin that uses
         it, so the pipeline file stays under the size cap)."""
         self._history_buffer = {}
-        self._history_buffer_seq = 0
         self._history_flusher_task: asyncio.Task | None = None
         self._history_last_flush_at: float | None = None
         self._history_last_loop_error_log_at = 0.0
@@ -182,7 +184,9 @@ class StreamHistoryPersistenceMixin:
         ``(product_id, timeframe, start)`` with latest-wins per key, so
         redundant rewrites coalesce to one write and distinct data is never
         dropped — except oldest-inserted-first over ``HISTORY_BUFFER_CAPACITY``
-        (counted in ``history_buffer_evicted``). NOTE: failed chunks are never
+        (counted in ``history_buffer_evicted``; eviction is O(1) on dict
+        insertion order, so a full buffer never blocks the event loop).
+        NOTE: failed chunks are never
         evicted because of the failure; they stay buffered for the next
         flush. But the bound is the one evictor regardless of cause, so a
         days-long outage can still push the oldest entries out under the
@@ -200,18 +204,12 @@ class StreamHistoryPersistenceMixin:
                 if (candle.product_id, candle.timeframe) not in requirements:
                     continue
                 key = (candle.product_id, candle.timeframe, candle.start)
-                existing = self._history_buffer.get(key)
-                if existing is None:
-                    self._history_buffer_seq += 1
-                    self._history_buffer[key] = (self._history_buffer_seq, candle)
-                else:
-                    # Latest wins; the original insertion sequence is kept so
-                    # bound eviction stays oldest-inserted-first.
-                    self._history_buffer[key] = (existing[0], candle)
+                # Latest wins; re-assigning keeps the original insertion
+                # position, so age order is untouched by rewrites.
+                self._history_buffer[key] = candle
                 accepted += 1
             while len(self._history_buffer) > HISTORY_BUFFER_CAPACITY:
-                oldest = min(self._history_buffer, key=lambda k: self._history_buffer[k][0])
-                del self._history_buffer[oldest]
+                del self._history_buffer[next(iter(self._history_buffer))]
                 self.history_buffer_evicted += 1
             self._ensure_history_flusher()
         except Exception:
@@ -235,7 +233,7 @@ class StreamHistoryPersistenceMixin:
         if not history_writes_enabled():
             return 0
         grouped: dict[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]] = {}
-        for buffer_key, (_seq, candle) in self._history_buffer.items():
+        for buffer_key, candle in self._history_buffer.items():
             series_key = (candle.product_id, candle.timeframe)
             if series_key not in self._requirements:
                 continue
@@ -277,7 +275,7 @@ class StreamHistoryPersistenceMixin:
                     current = self._history_buffer.get(buffer_key)
                     # Identity-gated: a concurrent re-enqueue swaps in a newer
                     # object, so this only removes data this cycle wrote.
-                    if current is not None and current[1] is candle:
+                    if current is not None and current is candle:
                         del self._history_buffer[buffer_key]
         finally:
             self.history_last_call_seconds = time.monotonic() - call_started

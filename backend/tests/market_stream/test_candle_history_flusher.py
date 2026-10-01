@@ -430,3 +430,42 @@ class TestHistoryWritesKillSwitch:
         pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 10})
         assert pipeline.persist_closed_history(_series([BASE_START])) == 1
         assert pipeline.history_buffer_depth() == 1
+
+
+class TestBoundEvictionCost:
+    """C-051 B1: bound eviction must be O(1). A full buffer during a DB
+    outage must not block the event loop inside the close path — that stall
+    is exactly what the flusher exists to prevent."""
+
+    async def test_full_buffer_enqueue_stays_fast_and_evicts_oldest(self, pipeline_factory):
+        products = [f"P{i:03}-USD" for i in range(30)]
+        requirements = {(product, "FIVE_MINUTE"): 10 for product in products}
+        pipeline = pipeline_factory(requirements)
+        cap = history_module.HISTORY_BUFFER_CAPACITY
+
+        def batch(offset, count):
+            candles = []
+            for n in range(offset, offset + count):
+                product = products[n % len(products)]
+                start = BASE_START + (n // len(products)) * 300
+                candles.append(_candle(start, product_id=product))
+            return candles
+
+        assert pipeline.persist_closed_history(batch(0, cap)) == cap
+        assert pipeline.history_buffer_depth() == cap
+        oldest_key = ("P000-USD", "FIVE_MINUTE", BASE_START)
+
+        started = time.monotonic()
+        assert pipeline.persist_closed_history(batch(cap, 10_000)) == 10_000
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 0.1, f"eviction blocked the loop for {elapsed:.2f}s"
+        assert pipeline.history_buffer_depth() == cap
+        assert pipeline.history_buffer_evicted == 10_000
+        assert oldest_key not in pipeline._history_buffer
+        newest_key = (
+            products[(cap + 9_999) % len(products)],
+            "FIVE_MINUTE",
+            BASE_START + ((cap + 9_999) // len(products)) * 300,
+        )
+        assert newest_key in pipeline._history_buffer
