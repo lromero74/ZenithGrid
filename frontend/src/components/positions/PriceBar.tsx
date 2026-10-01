@@ -7,7 +7,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
-import { getFeeAdjustedProfitMultiplier, isTakeProfitPrimed } from './positionUtils'
+import { getFeeAdjustedProfitMultiplier, isExitPending, isTakeProfitPrimed } from './positionUtils'
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
@@ -268,6 +268,20 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       setTiers({ current: tiers.current, target: 'near' })
     }
   }, [priceData, revision, tiers])
+
+  // Exit in flight (limit close or live exit order): the deal is in a
+  // transitional pending state, so the bar is replaced by a slim pulsing
+  // strip instead of a normal open-deal visualization.
+  if (isExitPending(position)) {
+    return (
+      <div
+        role="status"
+        className="mb-1 flex items-center justify-center gap-2 rounded border border-blue-500/30 bg-blue-500/10 px-2 py-1 text-[11px] font-medium text-blue-300 animate-pulse"
+      >
+        Closing…
+      </div>
+    )
+  }
 
   if (!pnl || !priceData) {
     return null

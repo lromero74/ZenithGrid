@@ -11,7 +11,7 @@ import {
   AISentimentIcon,
   PriceBar,
 } from '../../../components/positions'
-import { getFeeAdjustedProfitMultiplier } from '../../../components/positions/positionUtils'
+import { getFeeAdjustedProfitMultiplier, isExitPending, isDustQuoteValue, toUsdNotional, formatDustLabel, getRemainingBaseAmount } from '../../../components/positions/positionUtils'
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
 import { ExecutionModeToggle } from './ExecutionModeToggle'
@@ -106,6 +106,22 @@ export const PositionCard = memo(function PositionCard({
 
   const bot = propBot || bots?.find(b => b.id === position.bot_id)
   const strategyConfig = position.strategy_config_snapshot || bot?.strategy_config || {}
+
+  // Exit in flight (limit close or live exit order): transitional pending
+  // state — PriceBar renders the Closing strip, and close/cancel actions
+  // below are disabled while history + refresh stay live.
+  const exitPending = isExitPending(position)
+  // Dust remnant: remaining quote value below the exchange minimum notional.
+  const remainingQuoteValue = getRemainingBaseAmount(position)
+    * (currentPrice ?? position.average_buy_price ?? 0)
+  const remainingUsdValue = toUsdNotional(
+    remainingQuoteValue,
+    getQuoteCurrency(position.product_id || 'ETH-BTC').symbol,
+    btcUsdPrice
+  )
+  // An exit already in flight owns the transitional state (Closing strip) —
+  // the backend dust path skips limit-close positions, so never show both.
+  const showDustChip = !exitPending && remainingUsdValue !== null && isDustQuoteValue(remainingUsdValue)
 
   // Close bot menu on outside click
   useEffect(() => {
@@ -329,6 +345,11 @@ export const PositionCard = memo(function PositionCard({
               fundsUsedPercent={fundsUsedPercent}
               soDisplayLimit={soDisplayLimit}
             />
+            {showDustChip && (
+              <div className="mt-1 inline-flex items-center rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                {formatDustLabel(remainingQuoteValue, position.product_id || 'ETH-BTC')}
+              </div>
+            )}
           </div>
 
           {/* Column 4: Volume (2 cols) - hidden on mobile / in card layout */}
@@ -477,7 +498,8 @@ export const PositionCard = memo(function PositionCard({
         <div className="mt-3 px-4 flex flex-wrap items-center gap-2 sm:gap-3">
           {canWrite && (
           <button
-            className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
+            className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={exitPending}
             onClick={(e) => {
               e.stopPropagation()
               onTogglePosition(position.id)
@@ -514,7 +536,8 @@ export const PositionCard = memo(function PositionCard({
             <>
               {canWrite && (
               <button
-                className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1"
+                className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={exitPending}
                 onClick={(e) => {
                   e.stopPropagation()
                   onCheckSlippage(position.id)
@@ -524,7 +547,8 @@ export const PositionCard = memo(function PositionCard({
               </button>
               )}
               <button
-                className="text-xs text-green-400 hover:text-green-300 flex items-center gap-1"
+                className="text-xs text-green-400 hover:text-green-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={exitPending}
                 onClick={(e) => {
                   e.stopPropagation()
                   onOpenLimitClose(position)
