@@ -225,10 +225,14 @@ If this file and reality disagree, fix the file.
   RE-CHECK TRIGGER: pool timeouts recurring on the new process during
   rebuild = pool-sizing bug. Blocked evaluation snapshots post-restart
   are warming-only (11/12min), normal.
-- **Branches:** `release/v3.x` (prod line, v3.57.17 + session-close fix,
-  unreleased), `main` (v4/Rust trunk, forward-merged, ledger 326/394),
-  `feature/rust-scattered` (agent porting last 10 routes),
-  `archive/python-backend-v3.54.1` (frozen).
+- **Branches:** `release/v3.x` (prod line, v3.57.18), `main` (v4/Rust
+  trunk, ledger 328/394), `feature/rust-scattered` (agent porting last
+  10 routes), `archive/python-backend-v3.54.1` (frozen).
+- **v3.57.18 SHIPPED 2026-10-01 (web+trader+frontend)**: trade-only key
+  gate + session close + 30 isolation tests. Both roles verified on the
+  tag, no orphans. Trader restarted → warmup rebuilding (2nd reset in
+  ~2h; both were trader-code releases). Standing order from Louis:
+  always cut + deploy when tested and ready.
 - **Ledger 328/394 + full parity 2176 green (2026-10-01)**: exchange batch
   1 merged (balances + aggregate-value off PYTHON_ONLY, live verification
   still owed at ship); hand-edit of the ledger JSON by the agent reverted,
