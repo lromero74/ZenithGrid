@@ -27,7 +27,13 @@ DELIST_RISK_THRESHOLDS = {
 }
 
 # Product flags that mean "this book is being wound down" short of delisting.
+# Single source of truth for "market orders will be rejected" book flags —
+# shared by the delist-risk classifier and the pre-trade restricted-pair
+# guard (app.trading_engine.restricted_pairs). Extend here, not at call sites.
 _RESTRICTED_MODE_KEYS = ("cancel_only", "limit_only", "post_only", "auction_mode", "view_only")
+
+# Public alias for the shared flag list above.
+RESTRICTED_BOOK_FLAGS = _RESTRICTED_MODE_KEYS
 
 _SECONDS_PER_DAY = 86_400
 

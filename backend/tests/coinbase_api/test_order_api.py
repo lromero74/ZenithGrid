@@ -528,3 +528,33 @@ class TestConvenienceTradingMethods:
         call_data = mock_request.call_args[1].get("data") or mock_request.call_args[0][2]
         assert call_data["side"] == "SELL"
         assert call_data["product_id"] == "ETH-USD"
+
+
+class TestCreateMarketOrderPrecisionGate:
+    """Buys must fetch real precision first and fail closed without it."""
+
+    @pytest.mark.asyncio
+    @patch("app.coinbase_api.order_api.time.time", return_value=1700000.000)
+    async def test_funds_branch_ensures_precision(self, mock_time):
+        from unittest.mock import AsyncMock
+        mock_request = AsyncMock(return_value={"success": True, "order_id": "ord-9"})
+        with patch(
+            "app.product_precision.ensure_product_precision",
+            AsyncMock(return_value=True),
+        ) as mock_ensure:
+            await create_market_order(mock_request, "NEW-USDC", "BUY", funds="5.0")
+        mock_ensure.assert_awaited_once_with("NEW-USDC")
+        assert mock_request.await_count == 1
+
+    @pytest.mark.asyncio
+    @patch("app.coinbase_api.order_api.time.time", return_value=1700000.000)
+    async def test_unknown_precision_blocks_buy(self, mock_time):
+        from unittest.mock import AsyncMock
+        mock_request = AsyncMock(return_value={"success": True, "order_id": "ord-9"})
+        with patch(
+            "app.product_precision.ensure_product_precision",
+            AsyncMock(return_value=False),
+        ):
+            with pytest.raises(Exception, match="[Pp]recision"):
+                await create_market_order(mock_request, "NEW-USDC", "BUY", funds="5.0")
+        mock_request.assert_not_awaited()

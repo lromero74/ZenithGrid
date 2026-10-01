@@ -21,6 +21,7 @@ from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
+from app.trading_engine.restricted_pairs import check_pair_tradable, venue_for_bot
 from app.trading_engine.cancel_safe import (
     OrderFinalizeFailedDuringCancellation,
     buy_budget_exhausted,
@@ -618,6 +619,26 @@ async def _execute_buy_trade(
                 "retryable": authorization_outcome.value == "busy",
             }
         entry_authorization.start_renewal()
+
+    if (
+        is_new_position
+        and not is_short
+        and getattr(ctx.bot, "market_type", "spot") != "perps"
+        and (ctx.bot.strategy_config or {}).get("base_execution_type", "market") == "market"
+    ):
+        # Restricted-pair guard: a wound-down book rejects market orders with
+        # a 400 every cycle. Hold BEFORE creating the position row so no failed
+        # deal row accrues. Limit-execution bots skip this: limit orders still
+        # fill on limit-only books. Paper accounts are guarded too (they trade
+        # Coinbase prices, so paper mirrors live).
+        hold_reason = await check_pair_tradable(product_id, exchange=venue_for_bot(ctx.bot))
+        if hold_reason is not None:
+            logger.warning(f"  🛡️ Restricted pair hold: {hold_reason}")
+            return {
+                "action": "hold",
+                "reason": hold_reason,
+                "signal": signal_data,
+            }
 
     if is_new_position:
         action_verb = "SELL" if is_short else "BUY"
