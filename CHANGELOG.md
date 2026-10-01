@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.57.20] - 2026-10-01
+
+### Fixed
+
+- The RSI panel now shows its 30-70 band, and one broken indicator can
+  no longer blank the other panels on a chart.
+- The take-profit glow switch moved to Settings (one switch for all
+  cards). Tapping it no longer opens or closes the card by accident.
+
 ## [v3.57.19] - 2026-10-01
 
 ### Fixed
