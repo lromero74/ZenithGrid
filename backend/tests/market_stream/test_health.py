@@ -851,4 +851,3 @@ def test_pipeline_history_telemetry_extracts_counters_or_none():
     assert extracted["last_flush_age_seconds"] == 0.0
     assert pipeline_history_telemetry(MagicMock()) is None
     assert pipeline_history_telemetry(None) is None
-
