@@ -715,3 +715,34 @@ class TestFetchLightningStats:
         assert result["channel_count"] == 55000
         assert result["node_count"] == 16000
         assert result["total_capacity_btc"] == 5000.0
+
+
+class TestCloseSharedSession:
+    @pytest.mark.asyncio
+    async def test_close_without_open_is_safe(self):
+        import app.services.market_metrics_service as mms
+
+        mms._shared_session = None
+        await mms.close_shared_session()
+        assert mms._shared_session is None
+
+    @pytest.mark.asyncio
+    async def test_open_close_marks_closed(self):
+        import app.services.market_metrics_service as mms
+
+        mms._shared_session = None
+        session = await mms.get_shared_session()
+        assert not session.closed
+        await mms.close_shared_session()
+        assert session.closed
+        assert mms._shared_session is None
+
+    @pytest.mark.asyncio
+    async def test_double_close_is_safe(self):
+        import app.services.market_metrics_service as mms
+
+        mms._shared_session = None
+        await mms.get_shared_session()
+        await mms.close_shared_session()
+        await mms.close_shared_session()
+        assert mms._shared_session is None

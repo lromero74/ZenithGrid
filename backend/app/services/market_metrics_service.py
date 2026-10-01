@@ -83,6 +83,15 @@ async def get_shared_session() -> aiohttp.ClientSession:
     return _shared_session
 
 
+async def close_shared_session() -> None:
+    """Close the shared session (app shutdown). Safe when never opened."""
+    global _shared_session
+    if _shared_session is not None:
+        if not _shared_session.closed:
+            await _shared_session.close()
+        _shared_session = None
+
+
 # =============================================================================
 # Metric Snapshot Helpers
 # =============================================================================

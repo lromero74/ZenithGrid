@@ -608,6 +608,11 @@ async def shutdown_event():
     from app.services.exchange_service import clear_exchange_client_cache
     clear_exchange_client_cache()
 
+    # Close the shared market-metrics aiohttp session (else it outlives the
+    # process and warns "Unclosed client session" at interpreter teardown).
+    from app.services.market_metrics_service import close_shared_session
+    await close_shared_session()
+
     # The stream is leader-owned and publishes through Redis, so stop it before
     # releasing the trading fence or closing the shared Redis pool.
     await stop_market_stream(app)
