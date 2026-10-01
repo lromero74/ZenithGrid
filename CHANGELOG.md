@@ -1,5 +1,23 @@
 # Changelog
 
+## [v3.57.26] - 2026-10-01
+
+### Fixed
+
+- Wound-down Coinbase books (limit-only, cancel-only, post-only, or
+  disabled trading) no longer flood deal history with a failed row every
+  bot cycle. The bot now holds the buy before any deal row is created
+  (limit-order bots are unaffected — limit orders still fill on those
+  books), and a rejection parks the pair for 6 hours so retries back off
+  even if the product catalog is stale. Failed rows now keep the real
+  exchange reason (e.g. "Orderbook is in limit only mode") instead of a
+  bare "400 Bad Request".
+- Stablecoin buys (USDC, USDT, EURC, DAI, PYUSD) no longer go out with an
+  8-decimal fallback size that Coinbase rejects. Unknown stable pairs fall
+  back to 2 decimals like USD, and a buy is refused up front when the
+  product's precision cannot be fetched, instead of failing at the
+  exchange.
+
 ## [v3.57.25] - 2026-10-01
 
 ### Changed

@@ -48,6 +48,10 @@ def get_precision_data() -> Dict:
     return _PRECISION_CACHE
 
 
+# Quote currencies pegged to fiat: unknown pairs fall back to 2 decimals.
+FIAT_PEGGED_QUOTES = frozenset({"USD", "USDC", "USDT", "EURC", "DAI", "PYUSD"})
+
+
 def get_quote_precision(product_id: str) -> int:
     """
     Get the required decimal precision for quote currency in a trading pair.
@@ -64,9 +68,9 @@ def get_quote_precision(product_id: str) -> int:
         >>> get_quote_precision("ETH-USD")
         2  # USD always uses 2 decimal places
     """
-    # Get quote currency from product_id
+    # Get quote currency from product_id (rsplit: bases may contain dashes).
     if "-" in product_id:
-        _, quote_currency = product_id.split("-")
+        _, quote_currency = product_id.rsplit("-", 1)
     else:
         quote_currency = "BTC"  # fallback
 
@@ -83,6 +87,12 @@ def get_quote_precision(product_id: str) -> int:
     # Default fallback for BTC pairs (conservative)
     if quote_currency == "BTC":
         return 6  # Most BTC pairs use 6 or fewer decimals
+
+    # Fiat-pegged quotes fall back to 2, never 8: 8-decimal stable sizes
+    # are rejected as PREVIEW_INVALID_QUOTE_SIZE_PRECISION (prod: 125
+    # failed USDC deals 2026-09-16..10-01).
+    if quote_currency in FIAT_PEGGED_QUOTES:
+        return 2
 
     # Default for other crypto
     return 8
@@ -158,16 +168,19 @@ def format_quote_amount_for_product(amount: float, product_id: str) -> str:
     return f"{rounded:.{precision}f}"
 
 
-async def ensure_product_precision(product_id: str) -> None:
+async def ensure_product_precision(product_id: str) -> bool:
     """
     If product_id is missing from product_precision.json, fetch its increment
     data from the Coinbase public API and persist it so future calls are fast.
 
     Safe to call from async sell/buy paths. No-op if already in the cache.
+
+    Returns True when precision is known afterwards, False when the fetch
+    failed — callers must fail closed on False, never submit with a guess.
     """
     precision_data = get_precision_data()
     if product_id in precision_data:
-        return  # Already known
+        return True  # Already known
 
     try:
         from app.coinbase_api.public_market_data import get_product as _fetch_product
@@ -176,7 +189,7 @@ async def ensure_product_precision(product_id: str) -> None:
         quote_inc = product.get("quote_increment", "")
         if not base_inc:
             logger.warning("ensure_product_precision: no base_increment for %s", product_id)
-            return
+            return False
 
         def _count_decimals(inc: str) -> int:
             if "." in inc:
@@ -201,9 +214,11 @@ async def ensure_product_precision(product_id: str) -> None:
                 json.dump(precision_data, f, indent=2)
         except OSError as e:
             logger.warning("ensure_product_precision: could not write JSON: %s", e)
+        return True
 
     except Exception as e:
         logger.warning("ensure_product_precision: failed for %s: %s", product_id, e)
+        return False
 
 
 def format_base_amount_for_product(amount: float, product_id: str) -> str:
