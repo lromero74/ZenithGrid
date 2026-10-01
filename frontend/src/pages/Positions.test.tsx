@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
@@ -64,6 +64,8 @@ vi.mock('./positions/hooks/usePositionFilters', () => ({
     filterCategory: 'all',
     setFilterCategory: vi.fn(),
     groupBy: 'none',
+    viewMode: 'table',
+    setViewMode: vi.fn(),
     setGroupBy: vi.fn(),
     sortBy: 'opened_at',
     setSortBy: vi.fn(),
@@ -75,10 +77,10 @@ vi.mock('./positions/hooks/usePositionFilters', () => ({
     setPageSize: vi.fn(),
     currentPage: 1,
     setCurrentPage: vi.fn(),
-    totalCount: 0,
+    totalCount: 1,
     totalPages: 1,
-    openPositions: [],
-    filteredPositions: [],
+    openPositions: [{ id: 1 }],
+    filteredPositions: [{ id: 1 }],
     uniqueMarkets: [],
     uniqueBots: [],
     uniquePairs: [],
@@ -195,5 +197,13 @@ describe('Positions polling policy', () => {
       expect(options.refetchIntervalInBackground).toBe(false)
       expect(options.refetchOnWindowFocus).toBe(false)
     })
+  })
+})
+
+describe('Positions Safety Orders header (v3.57.27)', () => {
+  test('table header reads Safety Orders, not Status', () => {
+    renderPage()
+    expect(screen.getByText('Safety Orders')).toBeTruthy()
+    expect(screen.queryByText('Status', { selector: 'span' })).toBeNull()
   })
 })
