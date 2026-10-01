@@ -138,6 +138,27 @@ PYTHON_ONLY = {
 }
 
 
+# Routes Rust serves ONLY for sandbox parity, never for live traffic: the
+# handler mirrors validation/auth/DB-observable behavior, but success needs
+# a live signed exchange client Rust does not have yet, so the live outcome
+# differs (always-500, or skipped exchange side-effects). The nginx map pins
+# these to Python with exact entries (see nginx_rust_map.shadowed_python_
+# routes), and test_ledger.py fails if a pin is missing. Rolling out the
+# signed client to one of these means removing it here AND live-verifying
+# (the fee-summary trajectory in 0.9.16/0.9.17), never just deleting.
+PYTHON_ROUTED = {
+    # Perps batch (2026-10-01): products/portfolio resolve-then-500 without
+    # a live INTX fetch; close always-500s without a confirmed market fill
+    # (success would be invented); modify-tp-sl commits only the DB half
+    # (bracket cancel/replace skipped). Positions list is fully DB-ported
+    # and stays live-routable, so it is NOT in this set.
+    "GET /api/perps/products",
+    "GET /api/perps/portfolio",
+    "POST /api/perps/positions/{position_id}/close",
+    "POST /api/perps/positions/{position_id}/modify-tp-sl",
+}
+
+
 def python_routes(app) -> list[dict]:
     from fastapi.routing import APIRoute, APIWebSocketRoute
 
@@ -179,8 +200,11 @@ def build(app, client, covered: set[str]) -> dict:
         probed = rust_serves(client, row["method"], row["path"])
         routes.append({
             **row,
-            "rust": (probed or key in covered and row["method"] == "WS") and key not in PYTHON_ONLY,
+            "rust": (probed or key in covered and row["method"] == "WS")
+            and key not in PYTHON_ONLY
+            and key not in PYTHON_ROUTED,
             "covered": key in covered,
+            "pinned": key in PYTHON_ROUTED,
         })
     ported = sum(1 for r in routes if r["rust"])
     verified = sum(1 for r in routes if r["rust"] and r["covered"])
