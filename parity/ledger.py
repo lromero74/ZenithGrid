@@ -198,6 +198,12 @@ PYTHON_ROUTED = {
     "GET /api/perps/portfolio",
     "POST /api/perps/positions/{position_id}/close",
     "POST /api/perps/positions/{position_id}/modify-tp-sl",
+    # Performance trio (C-042 S1): capacity reports the PYTHON web process's
+    # DB pool and host counters. Rust serves an identical shape from its own
+    # process state, but routing live traffic there would silently retire
+    # Python pool visibility while Python is still the trading engine.
+    # Unpin condition: retire when the Python web process is retired.
+    "GET /api/performance/capacity",
 }
 
 

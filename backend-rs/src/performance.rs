@@ -26,6 +26,11 @@ const CLIENT_PREFIX: &str = "zenith:bootstrap-to-";
 const MAX_ROUTE_LEN: usize = 80;
 const MAX_METRIC_LEN: usize = 120;
 const MAX_DURATION_MS: f64 = 120_000.0;
+/// B2 (C-042): bound on distinct client-ring keys. The client ring key set
+/// is caller-influenced (route x metric name), so without a cap a client
+/// could grow it without limit. New keys past the cap are dropped; existing
+/// keys keep recording.
+const MAX_CLIENT_KEYS: usize = 2000;
 
 #[derive(Default)]
 struct Rings {
@@ -42,6 +47,23 @@ impl Rings {
             ring.pop_front();
         }
         ring.push_back(value);
+    }
+
+    /// Push that refuses NEW keys once `cap` distinct keys exist (drop-new).
+    /// Existing keys keep recording. Returns true when the sample was kept.
+    fn push_capped(&mut self, key: String, value: f64, cap: usize) -> bool {
+        if !self.inner.contains_key(&key) && self.inner.len() >= cap {
+            return false;
+        }
+        let ring = self
+            .inner
+            .entry(key)
+            .or_insert_with(|| VecDeque::with_capacity(MAX_SAMPLES));
+        if ring.len() == MAX_SAMPLES {
+            ring.pop_front();
+        }
+        ring.push_back(value);
+        true
     }
 
     fn summarize(&self) -> Map<String, Value> {
@@ -64,6 +86,15 @@ impl Rings {
             );
         }
         out
+    }
+}
+
+/// Log the client-ring cap exactly once per process (drop-new after that is
+/// silent; the snapshot key count carries the truth).
+fn warn_client_cap_once() {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        tracing::warn!("client timing ring at cap ({MAX_CLIENT_KEYS} keys); dropping new keys");
     }
 }
 
@@ -126,8 +157,11 @@ impl PerformanceState {
                 if !(0.0..=MAX_DURATION_MS).contains(&duration) {
                     continue;
                 }
-                rings.push(format!("{safe_route} {name}"), duration);
-                kept = true;
+                if rings.push_capped(format!("{safe_route} {name}"), duration, MAX_CLIENT_KEYS) {
+                    kept = true;
+                } else {
+                    warn_client_cap_once();
+                }
             }
         }
         kept
@@ -305,6 +339,30 @@ mod tests {
                 plan.pair_concurrency_max
             ),
             (16, 9, 4, 3, 3, 2)
+        );
+    }
+
+    #[test]
+    fn client_ring_caps_distinct_keys() {
+        // B2 (C-042): the client ring key set must stay bounded no matter
+        // how many distinct (route, metric) pairs an authenticated user
+        // submits. New keys past the cap are dropped; existing keys keep
+        // recording and the endpoint still answers 204.
+        let state = PerformanceState::default();
+        for i in 0..5000 {
+            let mut timings = Map::new();
+            timings.insert(format!("zenith:bootstrap-to-{i:05}"), json!(12.5));
+            state.record_client(&format!("/route-{i:05}"), &timings);
+        }
+        let client = state.snapshot()["client"].as_object().unwrap().clone();
+        assert!(client.len() <= 2000, "client keys: {}", client.len());
+        // An existing key keeps recording after the cap is hit.
+        let mut timings = Map::new();
+        timings.insert("zenith:bootstrap-to-00000".into(), json!(12.5));
+        assert!(state.record_client("/route-00000", &timings));
+        assert_eq!(
+            state.snapshot()["client"]["/route-00000 zenith:bootstrap-to-00000"]["count"],
+            2
         );
     }
 
