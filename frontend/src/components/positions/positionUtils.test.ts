@@ -627,6 +627,15 @@ describe('isTakeProfitPrimed', () => {
     expect(isTakeProfitPrimed({ ...base, currentPrice: 101 })).toBe(false)
   })
 
+  test('stays dark when the exit criteria are not met, however close the price', async () => {
+    const { isTakeProfitPrimed } = await import('./positionUtils')
+    const long = { direction: 'long' as const, entryPrice: 100, currentPrice: 101.8, executionPrice: 102 }
+    expect(isTakeProfitPrimed({ ...long, criteriaMet: false })).toBe(false)
+    expect(isTakeProfitPrimed({ ...long, criteriaMet: true })).toBe(true)
+    const short = { direction: 'short' as const, entryPrice: 100, currentPrice: 98.2, executionPrice: 98 }
+    expect(isTakeProfitPrimed({ ...short, criteriaMet: false })).toBe(false)
+  })
+
   test('guards and custom band', async () => {
     const { isTakeProfitPrimed } = await import('./positionUtils')
     const base = { direction: 'long' as const, entryPrice: 100, executionPrice: 102 }
@@ -728,5 +737,21 @@ describe('dust remainder', () => {
         limit_order_details: { remaining_amount: 0.5 },
       } as unknown as Position)
     ).toBe(0.5)
+  })
+})
+
+describe('takeProfitNeedsCriteria (mirrors backend tp mode inference)', () => {
+  test('explicit modes', async () => {
+    const { takeProfitNeedsCriteria } = await import('./positionUtils')
+    expect(takeProfitNeedsCriteria({ take_profit_mode: 'minimum' })).toBe(true)
+    expect(takeProfitNeedsCriteria({ take_profit_mode: 'fixed' })).toBe(false)
+    expect(takeProfitNeedsCriteria({ take_profit_mode: 'trailing' })).toBe(false)
+  })
+
+  test('legacy inference: trailing flag wins, then min_profit_for_conditions, else fixed', async () => {
+    const { takeProfitNeedsCriteria } = await import('./positionUtils')
+    expect(takeProfitNeedsCriteria({ trailing_take_profit: true, min_profit_for_conditions: 2 })).toBe(false)
+    expect(takeProfitNeedsCriteria({ min_profit_for_conditions: 2 })).toBe(true)
+    expect(takeProfitNeedsCriteria({})).toBe(false)
   })
 })
