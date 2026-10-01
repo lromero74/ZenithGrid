@@ -389,6 +389,8 @@ async def _populate(url: str) -> None:
             # Move pending order 1's tuple to the end of the heap: without an
             # ORDER BY, live_orders came back as [2, 1].
             "UPDATE trading.pending_orders SET reprice_count = 1 WHERE id = 1",
+            # Minimum-mode exit conditions currently met (drives the UI TP glow).
+            "UPDATE trading.positions SET tp_condition_armed = true WHERE id = 101",
             "SELECT setval('trading.positions_id_seq', 1000)",
             "SELECT setval('trading.trades_id_seq', 1000)",
             "SELECT setval('trading.pending_orders_id_seq', 1000)",
@@ -784,11 +786,22 @@ def populate(url: str) -> None:
     asyncio.run(_populate(url))
 
 
-def token(user_id: int, email: str = "x@parity.test", session_id: str | None = None) -> str:
-    """Access token minted by the Python backend's own helper."""
-    from app.auth_routers.helpers import create_access_token
+SEED_TOKEN_MINUTES = 24 * 60
 
-    return create_access_token(user_id, email, session_id)
+
+def token(user_id: int, email: str = "x@parity.test", session_id: str | None = None) -> str:
+    """Access token minted by the Python backend's own helper.
+
+    Long-lived on purpose: some modules mint tokens at collection time and a
+    full run under load outlasts the 30-minute production lifetime.
+    """
+    from unittest.mock import patch
+
+    from app.auth_routers.helpers import create_access_token
+    from app.config import settings
+
+    with patch.object(settings, "jwt_access_token_expire_minutes", SEED_TOKEN_MINUTES):
+        return create_access_token(user_id, email, session_id)
 
 
 def raw_token(claims: dict, secret: str | None = None) -> str:

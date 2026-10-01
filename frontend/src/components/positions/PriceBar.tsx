@@ -7,7 +7,12 @@
 
 import { memo, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
-import { getFeeAdjustedProfitMultiplier, isExitPending, isTakeProfitPrimed } from './positionUtils'
+import {
+  getFeeAdjustedProfitMultiplier,
+  isExitPending,
+  isTakeProfitPrimed,
+  takeProfitNeedsCriteria,
+} from './positionUtils'
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
@@ -201,6 +206,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       entryPrice: priceData.entryPrice,
       currentPrice: priceData.currentPriceValue,
       executionPrice: priceData.executionPrice,
+      // Minimum mode also waits on the exit conditions: glow only once the
+      // engine reports them met (position.tp_condition_armed).
+      criteriaMet: !takeProfitNeedsCriteria(strategyConfig) || position.tp_condition_armed === true,
     })
 
   const [tiers, setTiers] = useState<{ current: 'near' | 'far'; target: 'near' | 'far' }>(

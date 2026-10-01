@@ -70,6 +70,16 @@ def test_detail_user(pair, pid):
 
 
 @pytest.mark.covers(GET_ONE)
+def test_detail_exposes_tp_condition_armed(pair):
+    """The UI take-profit glow reads this flag: armed (101) and unarmed (102)
+    must both match Python, and the armed one must actually surface as true."""
+    armed = pair.call("GET", "/api/positions/101", token=tok(seed.USER_ID))
+    armed.assert_same()
+    assert armed.rs.json["tp_condition_armed"] is True
+    pair.call("GET", "/api/positions/102", token=tok(seed.USER_ID)).assert_same()
+
+
+@pytest.mark.covers(GET_ONE)
 @pytest.mark.parametrize("uid,pid", [
     (seed.ADMIN_ID, 105),
     (seed.OTHER_ID, 101),     # shadow membership: readable

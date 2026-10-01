@@ -150,7 +150,7 @@ const POSITION_COLUMNS: &str = "p.id, p.bot_id, p.account_id, p.user_attempt_num
      p.average_buy_price, p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, \
      p.entry_fees_quote, p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, \
      p.profit_usd, p.last_error_message, p.last_error_timestamp, p.notes, p.exit_reason, p.exit_source, \
-     p.exit_trigger_reason, p.exit_process_role, p.exit_hostname, p.exit_order_id, p.closing_via_limit, \
+     p.exit_trigger_reason, p.exit_process_role, p.exit_hostname, p.exit_order_id, p.closing_via_limit, p.tp_condition_armed, \
      p.limit_close_order_id, p.execution_override, p.safety_order_plan::json AS safety_order_plan, \
      (SELECT count(t.id) FROM trading.trades t WHERE t.position_id = p.id) AS trade_count, \
      (SELECT coalesce(sum(t.dca_levels), 0) FROM trading.trades t \
@@ -216,6 +216,7 @@ struct PositionRow {
     exit_hostname: Option<String>,
     exit_order_id: Option<String>,
     closing_via_limit: Option<bool>,
+    tp_condition_armed: Option<bool>,
     limit_close_order_id: Option<String>,
     execution_override: Option<String>,
     safety_order_plan: Option<Value>,
@@ -338,7 +339,7 @@ async fn get_positions(
            p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, p.profit_usd, \
            p.last_error_message, p.last_error_timestamp, p.notes, p.exit_reason, p.exit_source, \
            p.exit_trigger_reason, p.exit_process_role, p.exit_hostname, p.exit_order_id, \
-           p.closing_via_limit, p.limit_close_order_id, p.execution_override, \
+           p.closing_via_limit, p.tp_condition_armed, p.limit_close_order_id, p.execution_override, \
            p.safety_order_plan::json AS safety_order_plan, \
            (SELECT count(t.id) FROM trading.trades t WHERE t.position_id = p.id) AS trade_count, \
            (SELECT coalesce(sum(t.dca_levels), 0) FROM trading.trades t \
@@ -567,6 +568,7 @@ async fn get_positions(
             exit_hostname: pos.exit_hostname,
             exit_order_id: pos.exit_order_id,
             closing_via_limit: required(pos.closing_via_limit, "closing_via_limit")?,
+            tp_condition_armed: pos.tp_condition_armed,
             limit_close_order_id: if open_list {
                 None
             } else {
@@ -642,6 +644,7 @@ struct PositionOut {
     exit_hostname: Option<String>,
     exit_order_id: Option<String>,
     closing_via_limit: bool,
+    tp_condition_armed: Option<bool>,
     limit_close_order_id: Option<String>,
     limit_order_details: Option<LimitOrderDetails>,
     execution_override: Option<String>,
@@ -717,6 +720,7 @@ async fn get_position(
         exit_hostname: pos.exit_hostname,
         exit_order_id: pos.exit_order_id,
         closing_via_limit: required(pos.closing_via_limit, "closing_via_limit")?,
+        tp_condition_armed: pos.tp_condition_armed,
         limit_close_order_id: pos.limit_close_order_id,
         limit_order_details: None,
         execution_override: pos.execution_override,
