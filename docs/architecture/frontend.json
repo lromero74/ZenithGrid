@@ -698,7 +698,7 @@
         },
         {
           "file": "components/positions/positionUtils.ts",
-          "purpose": "Position calculation and formatting utilities; exports calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice) using an O(d) closed-form formula. v2.168.13 adds three exports that are the single source of truth for quote-currency price precision: STABLE_QUOTE_CURRENCIES (string array: USD, USDT, USDC), getQuotePrecision(quoteCurrency) (2 for stables, 8 for crypto), and formatPriceForQuote(price, quoteCurrency) (bare decimal string at the correct precision). Consumed by SlippageWarningModal, LimitCloseModal, and DepthChart. v3.40.0: calculateSOLevels prefers a locked safety_order_plan over live price_deviation math."
+          "purpose": "Position calculation and formatting utilities; exports calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice) using an O(d) closed-form formula. v2.168.13 adds three exports that are the single source of truth for quote-currency price precision: STABLE_QUOTE_CURRENCIES (string array: USD, USDT, USDC), getQuotePrecision(quoteCurrency) (2 for stables, 8 for crypto), and formatPriceForQuote(price, quoteCurrency) (bare decimal string at the correct precision). Consumed by SlippageWarningModal, LimitCloseModal, and DepthChart. v3.40.0: calculateSOLevels prefers a locked safety_order_plan over live price_deviation math. Adds takeProfitNeedsCriteria(config); isTakeProfitPrimed accepts criteriaMet (PriceBar passes it; minimum mode requires position.tp_condition_armed)."
         }
       ],
       "shared": [
@@ -1202,7 +1202,7 @@
     "file": "types/index.ts",
     "categories": {
       "position": [
-        "Position (includes coin_category?: string | null populated from blacklist reason prefix; v3.27.0 gains execution_override?: 'market' | 'post_only_limit' | null and live_orders?: PendingOrderSummary[]; v3.40.0 adds safety_order_plan?: SafetyOrderPlan | null for ATR SO targets locked at fill)",
+        "Position (includes coin_category?: string | null populated from blacklist reason prefix; v3.27.0 gains execution_override?: 'market' | 'post_only_limit' | null and live_orders?: PendingOrderSummary[]; v3.40.0 adds safety_order_plan?: SafetyOrderPlan | null for ATR SO targets locked at fill; gains tp_condition_armed?: boolean | null)",
         "SafetyOrderPlan / SafetyOrderTarget (v3.40.0: locked ATR ladder: atr, atr_pct, base_deviation_pct, targets[])",
         "LimitOrderDetails",
         "LimitOrderFill",
