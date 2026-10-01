@@ -18,6 +18,8 @@
    "dca_execution_type": "market",
    "dca_target_reference": "average_price",
    "deal_cooldown_seconds": 0,
+   "dynamic_soft_ceiling": false,
+   "dynamic_soft_ceiling_window_days": 30,
    "enable_bidirectional": false,
    "enable_buy_prefilter": true,
    "enable_neutral_zone": true,
@@ -413,6 +415,22 @@
     "name": "enable_soft_ceiling",
     "options": null,
     "type": "bool"
+   },
+   {
+    "display_name": "Enable Dynamic Deal Ceiling",
+    "max_value": null,
+    "min_value": null,
+    "name": "dynamic_soft_ceiling",
+    "options": null,
+    "type": "bool"
+   },
+   {
+    "display_name": "Dynamic Ceiling History Window",
+    "max_value": 90.0,
+    "min_value": 7.0,
+    "name": "dynamic_soft_ceiling_window_days",
+    "options": null,
+    "type": "int"
    },
    {
     "display_name": "Max Simultaneous Deals (Same Pair)",

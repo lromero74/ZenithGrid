@@ -17,6 +17,15 @@ INDICATOR_PARAMS = [
                      "Ceiling grows as your balance increases."),
      "type": "bool", "default": False,
      "group": "Deal Management"},
+    {"name": "dynamic_soft_ceiling", "display_name": "Enable Dynamic Deal Ceiling",
+     "description": ("Decay the deal cap toward trailing peak concurrency plus headroom. "
+                     "Off by default; needs 7+ active days."),
+     "type": "bool", "default": False,
+     "group": "Deal Management"},
+    {"name": "dynamic_soft_ceiling_window_days", "display_name": "Dynamic Ceiling History Window",
+     "description": ("Trading-history days used for the trailing peak (7-90)."),
+     "type": "int", "default": 30, "min_value": 7, "max_value": 90,
+     "group": "Deal Management"},
     {"name": "max_simultaneous_same_pair", "display_name": "Max Simultaneous Deals (Same Pair)",
      "description": ("Maximum concurrent positions allowed on the same trading pair."
                      " New deals open only after all existing deals have used all"
