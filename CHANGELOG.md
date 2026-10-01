@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Price histories for coins that are no longer listed on the exchange no
+  longer hold the warmup bar open forever. They are set aside and counted
+  separately, so the bar can reach 100% while those coins simply wait.
+  The watch line now shows the ready percentage alongside that set-aside
+  count.
+
 ## [v3.57.16] - 2026-09-30
 
 ### Fixed

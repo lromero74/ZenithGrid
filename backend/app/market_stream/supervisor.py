@@ -41,7 +41,9 @@ from app.market_stream.product_universe import ProductUniverseCoordinatorMixin
 from app.market_stream.repair_coordination import (
     LiveRepairTelemetry, StreamCandleRepairMixin, log_repair_result, publish_parity_forever,
 )
-from app.market_stream.repair_coordination import rebalance_rest_budget, stuck_live_gaps, update_repair_backoff
+from app.market_stream.repair_coordination import (
+    PARKED_EXEMPT, fillability_verdict, rebalance_rest_budget, stuck_live_gaps, update_repair_backoff,
+)
 from app.market_stream.recovery_exercise import (
     RecoveryExerciseCommand,
     recovery_exercise_authority_matches,
@@ -506,12 +508,24 @@ class CoinbaseStreamSupervisor(
         store = getattr(self.candle_pipeline, "store", None)
         if isinstance(store, CandleStore):
             now = datetime.now(timezone.utc)
+            # Parked series (stuck live gaps, proven-quiet backoffs) whose
+            # product is missing from the cached exchange listing are
+            # delisted: repair can never fill them, so they leave the
+            # warmup denominator instead of holding the bar open.
+            parked = stuck_live_gaps(self._live_gap_unhealed) | self._repair_quiet_keys
+            eligible = set(self._desired_eligible_products) | set(self._eligible_products)
+            exempt = {
+                key for key in parked
+                if key in self._requirements
+                and fillability_verdict(key, eligible_products=eligible) == PARKED_EXEMPT
+            }
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
                     self._warmup_row(store, product_id, timeframe, lookback, now)
                     for (product_id, timeframe), lookback in self._requirements.items()
                 ),
                 now=now,
+                parked_exempt=exempt,
             ))
 
     @staticmethod
