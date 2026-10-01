@@ -39,7 +39,7 @@ use crate::access::accessible_account_ids;
 use crate::auth::CurrentUser;
 use crate::error::{ApiError, ApiResult};
 use crate::params::Params;
-use crate::pyfmt::py_title;
+use crate::pyfmt::trade_type_display;
 use crate::pytime::{isoformat, opt_iso};
 
 /// Generated snapshot of `StrategyRegistry.list_strategies()` (see module docs).
@@ -151,29 +151,6 @@ struct TradeRow {
 
 fn required<T>(v: Option<T>, what: &str) -> ApiResult<T> {
     v.ok_or_else(|| ApiError::internal(format!("TradeResponse validation: {what} is None")))
-}
-
-/// `TradeResponse.trade_type_display` (`schemas/position.py`).
-fn trade_type_display(side: &str, trade_type: &str) -> String {
-    if side.to_uppercase() == "SELL" {
-        if trade_type == "dust" {
-            return "Dust Close".to_string();
-        }
-        if trade_type.to_lowercase().contains("limit") {
-            return "Take Profit (Limit)".to_string();
-        }
-        return "Take Profit".to_string();
-    }
-    if trade_type == "initial" {
-        return "Base Order".to_string();
-    }
-    if trade_type == "dca" {
-        return "Safety Order".to_string();
-    }
-    if let Some(num) = trade_type.strip_prefix("safety_order_") {
-        return format!("Safety Order {num}");
-    }
-    py_title(&trade_type.replace('_', " "))
 }
 
 fn trade_json(t: TradeRow) -> ApiResult<Value> {

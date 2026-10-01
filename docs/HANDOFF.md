@@ -452,8 +452,7 @@ If this file and reality disagree, fix the file.
 - An uncommitted campaign banner (`frontend/src/App.tsx`,
   `frontend/src/config/campaign.ts`, flag off) sits in the Mac checkout; it is
   Louis's call, not ours — leave it alone.
-- Rust `positions.rs::trade_type_display` lacks Python's SELL+`dust` →
-  "Dust Close" branch (returns "Take Profit"); the new Rust `GET
-  /api/trades` implements the full logic, so the two Rust routes disagree
-  on dust rows (2026-10-01, analytics batch). Seed data has no dust rows
-  so parity can't catch it — needs a unit test + fix.
+- Rust dust-display divergence fixed (2026-10-01): `trade_type_display`
+  now lives once in `backend-rs/src/pyfmt.rs` with a unit test, shared by
+  the positions and trades routes — SELL+`dust` renders "Dust Close"
+  everywhere, matching Python.

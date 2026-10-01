@@ -46,6 +46,31 @@ pub fn py_title(s: &str) -> String {
     out
 }
 
+/// `TradeResponse.trade_type_display` (`schemas/position.py`): one
+/// authoritative implementation shared by every route that serializes
+/// trades, so dust closes can't render differently per endpoint.
+pub fn trade_type_display(side: &str, trade_type: &str) -> String {
+    if side.to_uppercase() == "SELL" {
+        if trade_type == "dust" {
+            return "Dust Close".to_string();
+        }
+        if trade_type.to_lowercase().contains("limit") {
+            return "Take Profit (Limit)".to_string();
+        }
+        return "Take Profit".to_string();
+    }
+    if trade_type == "initial" {
+        return "Base Order".to_string();
+    }
+    if trade_type == "dca" {
+        return "Safety Order".to_string();
+    }
+    if let Some(num) = trade_type.strip_prefix("safety_order_") {
+        return format!("Safety Order {num}");
+    }
+    py_title(&trade_type.replace('_', " "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +82,21 @@ mod tests {
         assert_eq!(py_round(0.125, 2), 0.12); // exact tie -> even
         assert_eq!(py_round(0.375, 2), 0.38);
         assert_eq!(py_round(100.0, 2), 100.0);
+    }
+
+    #[test]
+    fn trade_type_display_like_python() {
+        // Mirrors TradeResponse.trade_type_display (schemas/position.py):
+        // SELL+dust is "Dust Close", not "Take Profit".
+        assert_eq!(trade_type_display("SELL", "dust"), "Dust Close");
+        assert_eq!(trade_type_display("sell", "market"), "Take Profit");
+        assert_eq!(trade_type_display("SELL", "limit"), "Take Profit (Limit)");
+        assert_eq!(trade_type_display("BUY", "initial"), "Base Order");
+        assert_eq!(trade_type_display("BUY", "dca"), "Safety Order");
+        assert_eq!(
+            trade_type_display("BUY", "safety_order_2"),
+            "Safety Order 2"
+        );
     }
 
     #[test]
