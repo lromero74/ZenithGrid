@@ -145,6 +145,8 @@ class TradeResponse(BaseModel):
     def trade_type_display(self) -> str:
         """Convert trade_type to user-friendly display name"""
         if self.side.upper() == "SELL":
+            if self.trade_type == "dust":
+                return "Dust Close"
             if "limit" in self.trade_type.lower():
                 return "Take Profit (Limit)"
             return "Take Profit"

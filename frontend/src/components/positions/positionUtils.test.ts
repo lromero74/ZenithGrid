@@ -18,6 +18,11 @@ import {
   formatPriceForQuote,
   formatBaseAmount,
   formatQuoteAmount,
+  isExitPending,
+  isDustQuoteValue,
+  toUsdNotional,
+  formatDustLabel,
+  getRemainingBaseAmount,
   calculateSOLevels,
   calculateDCAPrices,
   formatSafetyOrderLabel,
@@ -629,5 +634,95 @@ describe('isTakeProfitPrimed', () => {
     expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, executionPrice: 0 })).toBe(false)
     expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, band: 0.001 })).toBe(false)
     expect(isTakeProfitPrimed({ ...base, currentPrice: 101.8, band: 0.01 })).toBe(true)
+  })
+})
+
+describe('formatQuoteAmount sub-cent stable amounts', () => {
+  test('nonzero stable amounts below $0.01 never render as 0.00', () => {
+    expect(formatQuoteAmount(0.0012, 'ETH-USDC')).toBe('0.0012 USDC')
+    expect(formatQuoteAmount(0.009, 'BTC-USDT')).toBe('0.009 USDT')
+    expect(formatQuoteAmount(0.000001, 'ETH-USDC')).toBe('0.000001 USDC')
+  })
+
+  test('zero still renders as 0.00 and normal amounts are unchanged', () => {
+    expect(formatQuoteAmount(0, 'ETH-USDC')).toBe('0.00 USDC')
+    expect(formatQuoteAmount(100.5678, 'BTC-USDC')).toBe('100.57 USDC')
+    expect(formatQuoteAmount(0.001, 'ETH-BTC')).toBe('0.00100000 BTC')
+  })
+
+  test('negative sub-cent stable amounts keep the sign', () => {
+    expect(formatQuoteAmount(-0.0012, 'ETH-USDC')).toBe('-0.0012 USDC')
+  })
+})
+
+describe('isExitPending', () => {
+  const exitOrder = {
+    order_kind: 'Exit',
+    side: 'SELL',
+    resting_side: 'ask',
+    status: 'pending',
+    is_post_only: false,
+    limit_price: 102,
+    filled_base: 0,
+    remaining_base: 1,
+    fill_pct: 0,
+  }
+
+  test('plain open position is not exit-pending', () => {
+    expect(isExitPending({} as Position)).toBe(false)
+    expect(isExitPending({ closing_via_limit: false, live_orders: [] } as Position)).toBe(false)
+  })
+
+  test('closing_via_limit marks the exit as pending', () => {
+    expect(isExitPending({ closing_via_limit: true } as Position)).toBe(true)
+  })
+
+  test('a live exit order marks the exit as pending', () => {
+    expect(isExitPending({ live_orders: [exitOrder] } as unknown as Position)).toBe(true)
+  })
+
+  test('exit match is case-insensitive', () => {
+    const lower = { ...exitOrder, order_kind: 'exit' }
+    expect(isExitPending({ live_orders: [lower] } as unknown as Position)).toBe(true)
+  })
+
+  test('entry/safety live orders alone are not an exit', () => {
+    const entry = { ...exitOrder, order_kind: 'Entry' }
+    const safety = { ...exitOrder, order_kind: 'Safety #1' }
+    expect(isExitPending({ live_orders: [entry, safety] } as unknown as Position)).toBe(false)
+  })
+})
+
+describe('dust remainder', () => {
+  test('positive sub-minimum USD value is dust', () => {
+    expect(isDustQuoteValue(0.0012)).toBe(true)
+    expect(isDustQuoteValue(0.99)).toBe(true)
+  })
+
+  test('zero, the minimum, and above-minimum are not dust', () => {
+    expect(isDustQuoteValue(0)).toBe(false)
+    expect(isDustQuoteValue(1)).toBe(false)
+    expect(isDustQuoteValue(50)).toBe(false)
+  })
+
+  test('toUsdNotional converts stable 1:1 and BTC via btcUsdPrice', () => {
+    expect(toUsdNotional(0.0012, 'USDC')).toBe(0.0012)
+    expect(toUsdNotional(0.001, 'BTC', 50000)).toBe(50)
+    expect(toUsdNotional(0.5, 'ETH')).toBeNull()
+    expect(toUsdNotional(0.5, 'BTC')).toBeNull()
+  })
+
+  test('dust chip shows the real sub-cent value', () => {
+    expect(formatDustLabel(0.0012, 'ETH-USDC')).toBe('Dust • $0.0012 — auto-closing')
+  })
+
+  test('remaining base prefers the unfilled exit amount', () => {
+    expect(getRemainingBaseAmount({ total_base_acquired: 2 } as Position)).toBe(2)
+    expect(
+      getRemainingBaseAmount({
+        total_base_acquired: 2,
+        limit_order_details: { remaining_amount: 0.5 },
+      } as unknown as Position)
+    ).toBe(0.5)
   })
 })

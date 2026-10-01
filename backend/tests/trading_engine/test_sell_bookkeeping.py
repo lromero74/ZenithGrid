@@ -77,3 +77,35 @@ async def test_full_sell_closes_and_books_profit():
     assert trade.trade_type == "sell"
     assert pos.status == "closed"
     assert pos.profit_quote == pytest.approx(23.0)
+
+
+@pytest.mark.asyncio
+async def test_partial_then_full_close_accumulates_deal_profit():
+    """Deal #1589 regression: partial TP profits must survive the final close.
+
+    Buys cost 200 + 6 fees. Partial sells half for 110 (fee 0.5) -> +6.5;
+    final sells the rest for 115 (fee 0.5) -> +11.5. The closed deal must
+    book the lifetime +18.0 on the full 206.0 cost basis — not just the
+    last step — and keep every dollar received.
+    """
+    pos = _position()
+    await _create_sell_trade_record(
+        _db(), _exchange(), pos, "OID-1", "ETH-USD",
+        actual_base_sold=1.0, quote_received=110.0,
+        actual_price=110.0, fee_quote=0.5, signal_data=None,
+    )
+    assert pos.status == "open"
+    assert pos.profit_quote == pytest.approx(6.5)
+    assert pos.profit_usd == pytest.approx(6.5)
+    trade, profit_quote, profit_pct = await _create_sell_trade_record(
+        _db(), _exchange(), pos, "OID-2", "ETH-USD",
+        actual_base_sold=1.0, quote_received=115.0,
+        actual_price=115.0, fee_quote=0.5, signal_data=None,
+    )
+    assert trade.trade_type == "sell"
+    assert pos.status == "closed"
+    # Lifetime: received 225, exit fees 1.0, profit 18.0 on 206.0 cost.
+    assert pos.total_quote_received == pytest.approx(225.0)
+    assert pos.profit_quote == pytest.approx(18.0)
+    assert pos.profit_usd == pytest.approx(18.0)
+    assert pos.profit_percentage == pytest.approx(18.0 / 206.0 * 100.0)

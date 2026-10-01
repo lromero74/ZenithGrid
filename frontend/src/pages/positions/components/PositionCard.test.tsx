@@ -1,0 +1,166 @@
+/**
+ * Tests for PositionCard closing UX: a pending exit (closing_via_limit or a
+ * live exit order) swaps the PriceBar for a "Closing…" strip and disables
+ * close/cancel actions, while dust remnants show their real sub-cent value.
+ */
+import { describe, test, expect } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ConfirmContext } from '../../../contexts/ConfirmContext'
+import { NotificationContext, type NotificationContextType } from '../../../contexts/NotificationContext'
+import { PositionCard } from './PositionCard'
+import type { PositionWithPnL } from '../helpers'
+
+const notifications: NotificationContextType = {
+  addToast: () => {},
+  dismissToast: () => {},
+  isConnected: false,
+  audioEnabled: false,
+  setAudioEnabled: () => {},
+  tradeSoundSettings: { base_order: true, dca_order: true, sell_order: true },
+  setTradeSoundEnabled: () => {},
+  suppressPaperWhenReal: false,
+  setSuppressPaperWhenReal: () => {},
+  setActiveAccountIsPaper: () => {},
+}
+
+const makePosition = (overrides: Record<string, unknown> = {}): PositionWithPnL =>
+  ({
+    id: 7,
+    status: 'open',
+    product_id: 'ETH-USDC',
+    direction: 'long',
+    max_quote_allowed: 100,
+    total_quote_spent: 60,
+    total_base_acquired: 0.02,
+    average_buy_price: 3000,
+    trade_count: 1,
+    opened_at: '2024-01-01T00:00:00Z',
+    strategy_config_snapshot: {
+      take_profit_percentage: 2,
+      max_safety_orders: 3,
+      price_deviation: 2.5,
+      safety_order_step_scale: 1.0,
+    },
+    _cachedPnL: { quote: 0, quoteCurrency: 'USDC', percent: 0, usd: 0, currentPrice: 3000 },
+    ...overrides,
+  }) as unknown as PositionWithPnL
+
+const exitOrder = {
+  order_kind: 'Exit',
+  side: 'SELL',
+  resting_side: 'ask',
+  status: 'pending',
+  is_post_only: false,
+  limit_price: 3060,
+  filled_base: 0,
+  remaining_base: 0.02,
+  fill_pct: 0,
+}
+
+function renderCard(position: PositionWithPnL, currentPrice = 3000) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const noop = () => {}
+  return render(
+    <QueryClientProvider client={client}>
+      <ConfirmContext.Provider value={async () => false}>
+        <NotificationContext.Provider value={notifications}>
+          <PositionCard
+            position={position}
+            currentPrice={currentPrice}
+            bots={[]}
+            btcUsdPrice={0}
+            trades={[]}
+            selectedPosition={null}
+            onTogglePosition={noop}
+            onOpenChart={noop}
+            onOpenLightweightChart={noop}
+            onOpenLimitClose={noop}
+            onOpenLogs={noop}
+            onOpenAddFunds={noop}
+            onOpenEditSettings={noop}
+            onOpenNotes={noop}
+            onOpenTradeHistory={noop}
+            onCheckSlippage={noop}
+            onRefetch={noop}
+          />
+        </NotificationContext.Provider>
+      </ConfirmContext.Provider>
+    </QueryClientProvider>
+  )
+}
+
+describe('PositionCard closing strip', () => {
+  test('closing via limit swaps the PriceBar for a Closing strip and disables Cancel', () => {
+    renderCard(
+      makePosition({
+        closing_via_limit: true,
+        limit_order_details: {
+          limit_price: 3060,
+          remaining_amount: 0.02,
+          filled_amount: 0,
+          fill_percentage: 0,
+          fills: [],
+          status: 'pending',
+        },
+      })
+    )
+    expect(screen.getByText(/Closing/)).toBeTruthy()
+    expect(screen.queryByText('SO1')).toBeNull()
+    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeDisabled()
+    // Escape hatches stay live: history + refresh.
+    expect(screen.getByRole('button', { name: /Decision History/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Refresh/ })).toBeEnabled()
+  })
+
+  test('live exit order disables market/limit close actions', () => {
+    renderCard(makePosition({ live_orders: [exitOrder] }))
+    expect(screen.getByText(/Closing/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '💱 Close at market' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '📊 Close at limit' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Decision History/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Refresh/ })).toBeEnabled()
+  })
+
+  test('open position keeps the bar and enabled actions', () => {
+    renderCard(makePosition())
+    expect(screen.queryByText(/Closing/)).toBeNull()
+    expect(screen.getByText('SO1')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '💱 Close at market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '📊 Close at limit' })).toBeEnabled()
+  })
+})
+
+describe('PositionCard dust chip', () => {
+  test('sub-minimum remainder shows the real sub-cent value, never 0.00', () => {
+    // 4e-7 ETH @ $3000 = $0.0012 remaining — below the $1 exchange minimum.
+    renderCard(
+      makePosition({ total_base_acquired: 0.0000004, total_quote_spent: 0.0012 }),
+      3000
+    )
+    const chip = screen.getByText(/Dust/)
+    expect(chip.textContent).toContain('0.0012')
+    expect(chip.textContent).not.toContain('0.00 USDC')
+    expect(screen.getByText('0.0012 USDC')).toBeTruthy()
+  })
+
+  test('normal-size position shows no dust chip', () => {
+    renderCard(makePosition())
+    expect(screen.queryByText(/Dust/)).toBeNull()
+  })
+
+  test('exit in flight owns the state: Closing strip, no dust chip', () => {
+    renderCard(
+      makePosition({
+        closing_via_limit: true,
+        total_base_acquired: 0.0000004,
+        total_quote_spent: 0.0012,
+      }),
+      3000
+    )
+    expect(screen.getByText(/Closing/)).toBeTruthy()
+    expect(screen.queryByText(/Dust/)).toBeNull()
+  })
+})
