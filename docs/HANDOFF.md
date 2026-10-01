@@ -413,6 +413,10 @@ If this file and reality disagree, fix the file.
 
 ## Known facts (don't re-investigate)
 
+- Sell-condition invariant (2026-10-01, Louis): the sell condition the user
+  specifies must be honored — TP-only configs never close at a loss,
+  stop-loss configs exit protectively, and no path may bypass the bot's
+  own sell decision. Full plan: `docs/FUND_SAFETY_PLAN.md`.
 - Internet exposure: IPv4 is carrier NAT; the T-Mobile gateway drops inbound
   IPv6 (verified 2026-09-27). Only the Cloudflare tunnel's routed hostnames are
   public. LAN exposure is not a concern for Louis now.
