@@ -7,6 +7,7 @@
 
 import { memo, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
+import { getFeeAdjustedProfitMultiplier, isTakeProfitPrimed } from './positionUtils'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -153,6 +154,8 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       entryPrice,
       currentPriceValue,
       targetPrice,
+      executionPrice: entryPrice * getFeeAdjustedProfitMultiplier(minProfitPercent),
+      direction: position.direction ?? 'long',
       dcaPrices,
       hiddenDcaCount,
       configuredMaxDCA,
@@ -183,6 +186,33 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const buyLabelRef = useRef<HTMLDivElement>(null)
   const currentLabelRef = useRef<HTMLDivElement>(null)
   const targetLabelRef = useRef<HTMLDivElement>(null)
+  const [primedGlow, setPrimedGlow] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('pricebar-primed-glow') !== 'off'
+    } catch {
+      return true
+    }
+  })
+  const togglePrimedGlow = () => {
+    setPrimedGlow((prev) => {
+      try {
+        localStorage.setItem('pricebar-primed-glow', prev ? 'off' : 'on')
+      } catch {
+        /* storage unavailable — session-only toggle */
+      }
+      return !prev
+    })
+  }
+  const takeProfitPrimed =
+    primedGlow &&
+    !!priceData &&
+    isTakeProfitPrimed({
+      direction: priceData.direction,
+      entryPrice: priceData.entryPrice,
+      currentPrice: priceData.currentPriceValue,
+      executionPrice: priceData.executionPrice,
+    })
+
   const [tiers, setTiers] = useState<{ current: 'near' | 'far'; target: 'near' | 'far' }>(
     { current: 'far', target: 'far' }
   )
@@ -271,6 +301,15 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     <div>
       <div className="mb-1 flex items-center gap-1">
         <span className="text-[10px] text-blue-400">Filled {fundsUsedPercent.toFixed(2)}%</span>
+        <button
+          type="button"
+          onClick={togglePrimedGlow}
+          aria-pressed={primedGlow}
+          title="Toggle the take-profit primed glow"
+          className={`text-[10px] rounded px-1 ${primedGlow ? 'text-green-400' : 'text-slate-500'}`}
+        >
+          Glow
+        </button>
         {priceData.hiddenDcaCount > 0 && (
           <span
             className="text-[10px] text-slate-500"
@@ -285,7 +324,8 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         <div className="relative w-full h-2 bg-slate-700 rounded-full">
           {/* Fill color between entry and current */}
           <div
-            className={`absolute h-full rounded-full ${priceData.isProfit ? 'bg-green-500' : 'bg-red-500'}`}
+            className={`absolute h-full rounded-full ${priceData.isProfit ? 'bg-green-500' : 'bg-red-500'}${takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''}`}
+            title={takeProfitPrimed ? 'Take profit primed — a modest move could close this (not a guarantee)' : undefined}
             style={{
               left: `${Math.max(0, Math.min(100, priceData.fillStart))}%`,
               width: `${Math.max(0, Math.min(100 - priceData.fillStart, priceData.fillWidth))}%`

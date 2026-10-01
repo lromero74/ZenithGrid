@@ -69,6 +69,50 @@ export const estimateNetClosePreview = ({
   return { grossProceeds, feeRate, exitFeeEstimate, costBasis, netProfit, netProfitPct }
 }
 
+export interface PrimedInput {
+  direction: 'long' | 'short' | string
+  entryPrice: number
+  currentPrice: number
+  /** Fee-adjusted gross price at which the bot would execute the TP sell. */
+  executionPrice: number
+  /** Max fractional distance below/above execution that still reads as primed. */
+  band?: number
+}
+
+/**
+ * Whether take-profit is "primed": the price is close enough to the
+ * fee-adjusted execution price that a modest move in the sell direction
+ * could close the position. Display-only — a flash move past it can still
+ * land below net profit after fees/slippage, so this is never a guarantee.
+ * Just above the raw target but below the fee-adjusted execution price
+ * stays dark, as do positions past execution or out of the profit zone.
+ */
+export const isTakeProfitPrimed = ({
+  direction,
+  entryPrice,
+  currentPrice,
+  executionPrice,
+  band = 0.005,
+}: PrimedInput): boolean => {
+  if (
+    !Number.isFinite(entryPrice) ||
+    !Number.isFinite(currentPrice) ||
+    !Number.isFinite(executionPrice) ||
+    !Number.isFinite(band) ||
+    entryPrice <= 0 ||
+    executionPrice <= 0 ||
+    band < 0
+  ) {
+    return false
+  }
+  if (direction === 'short') {
+    if (currentPrice >= entryPrice || currentPrice <= executionPrice) return false
+    return (currentPrice - executionPrice) / executionPrice <= band
+  }
+  if (currentPrice < entryPrice || currentPrice >= executionPrice) return false
+  return (executionPrice - currentPrice) / executionPrice <= band
+}
+
 // Get take profit percentage from position config (frozen at position open) or bot config
 export const getTakeProfitPercent = (
   position: Position,

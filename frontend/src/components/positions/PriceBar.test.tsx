@@ -377,3 +377,31 @@ describe('PriceBar soDisplayLimit', () => {
     expect(screen.queryByText(/more/)).toBeNull()
   })
 })
+
+describe('PriceBar primed TP glow', () => {
+  const primedProps = (currentPrice: number) => ({
+    position: makePosition(),
+    currentPrice,
+    pnl: { currentPrice, percent: 2 } as never,
+    strategyConfig,
+    fundsUsedPercent: 31,
+  })
+
+  test('glows within a modest move of the fee-adjusted execution price', () => {
+    localStorage.setItem('pricebar-primed-glow', 'on')
+    const { container } = render(<PriceBar {...primedProps(102.4)} />)
+    expect(container.querySelector('.primed-glow')).toBeTruthy()
+  })
+
+  test('stays dark farther away', () => {
+    localStorage.setItem('pricebar-primed-glow', 'on')
+    const { container } = render(<PriceBar {...primedProps(101)} />)
+    expect(container.querySelector('.primed-glow')).toBeNull()
+  })
+
+  test('toggle off kills the glow even when primed', () => {
+    localStorage.setItem('pricebar-primed-glow', 'off')
+    const { container } = render(<PriceBar {...primedProps(102.4)} />)
+    expect(container.querySelector('.primed-glow')).toBeNull()
+  })
+})
