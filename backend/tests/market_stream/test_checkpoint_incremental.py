@@ -7,6 +7,8 @@ end-state equality on a real redis.
 
 from pathlib import Path
 
+import pytest
+
 _RUST_LUA = (
     Path(__file__).resolve().parents[3]
     / "backend-rs"
@@ -17,9 +19,14 @@ _RUST_LUA = (
 
 
 def test_incremental_lua_matches_rust():
-    """The Python port must be byte-identical to the Rust script."""
+    """The Python port must be byte-identical to the Rust script. The
+    reference file lives on the main line only; on release/v3.x (which does
+    not carry it) the check skips — byte-identity is enforced where both
+    files live."""
     from app.market_stream.checkpoint import _SAVE_INCREMENTAL_LUA
 
+    if not _RUST_LUA.exists():
+        pytest.skip(f"SKIP lua drift check: no {_RUST_LUA} on this line")
     assert _RUST_LUA.read_text() == _SAVE_INCREMENTAL_LUA
 
 
