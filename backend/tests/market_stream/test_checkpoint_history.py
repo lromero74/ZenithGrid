@@ -58,7 +58,9 @@ def _mock_redis():
     redis.get = AsyncMock(return_value=None)
     redis.lrange = AsyncMock(return_value=[])
     pipeline = MagicMock()
-    pipeline.execute = AsyncMock()
+    # The store validates pipeline result arity (one result per queued op),
+    # so the mock must answer with a right-sized list.
+    pipeline.execute = AsyncMock(return_value=[1])
     redis.pipeline.return_value = pipeline
     return redis, pipeline
 
@@ -67,6 +69,9 @@ class TestHistoryWrites:
     @pytest.mark.asyncio
     async def test_save_appends_history_with_trim_and_expiry_when_capacity_known(self):
         redis, pipeline = _mock_redis()
+        # Batch EVAL answers the merged total; the adopt pass then reads an
+        # empty list (nothing to attest in this mock) and writes nothing.
+        pipeline.execute.side_effect = [[5], [[]], []]
         store = CandleCheckpointStore(redis, ttl_seconds=3600)
         store.set_history_capacities({("BTC-USD", "ONE_MINUTE"): 5})
 
@@ -76,7 +81,8 @@ class TestHistoryWrites:
         args = pipeline.eval.call_args.args
         assert args[1:6] == (2, store.checkpoint_key("BTC-USD", "ONE_MINUTE"), key, 5, 3600)
         assert json.loads(args[6])["s"] == BASE_START
-        pipeline.execute.assert_awaited_once()
+        # One batch pipeline plus the adopt read/write pipelines.
+        assert pipeline.execute.await_count == 3
 
     @pytest.mark.asyncio
     async def test_save_skips_history_without_registered_capacity(self):
