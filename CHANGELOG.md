@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.5] - 2026-10-02
+
+### Changed
+
+- Price-bar fire now varies per deal too: flame-tongue spacing, how tall the flames run, where the hot spots sit along the bar, and how many embers fly are all nudged per deal (within tight bounds), so profit bars no longer look alike.
+
 ## [v3.58.4] - 2026-10-02
 
 ### Changed

@@ -714,7 +714,7 @@
         },
         {
           "file": "components/positions/priceBarFx/personality.ts",
-          "purpose": "Stable per-deal seed and bounded 'personality' knobs (frost, icicle spacing/length, cold concentration, shimmer phase, cracks) so bars at the same depth differ (pure, unit-tested)."
+          "purpose": "Stable per-deal seed and bounded 'personality' knobs (frost, icicle spacing/length, cold concentration, shimmer phase, cracks; fire tongue spacing, flame height, hot spots, embers) so bars at the same depth differ (pure, unit-tested)."
         },
         {
           "file": "components/positions/priceBarFx/sim.ts",

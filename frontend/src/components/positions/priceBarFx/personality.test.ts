@@ -37,6 +37,21 @@ describe('personalityFor', () => {
       expect(p.crackAt).toHaveLength(p.crackCount)
       expect(p.crackLen).toBeGreaterThanOrEqual(4)
       expect(p.crackLen).toBeLessThanOrEqual(8)
+      expect(p.tongueScale).toBeGreaterThanOrEqual(0.25)
+      expect(p.tongueScale).toBeLessThanOrEqual(0.5)
+      expect(p.coolMul).toBeGreaterThanOrEqual(0.85)
+      expect(p.coolMul).toBeLessThanOrEqual(1.2)
+      expect(p.emberMul).toBeGreaterThanOrEqual(0.6)
+      expect(p.emberMul).toBeLessThanOrEqual(1.5)
+      expect(p.hotSpots).toHaveLength(2)
+      for (const h of p.hotSpots) {
+        expect(h.at).toBeGreaterThanOrEqual(0)
+        expect(h.at).toBeLessThanOrEqual(1)
+        expect(h.amp).toBeGreaterThanOrEqual(0.12)
+        expect(h.amp).toBeLessThanOrEqual(0.35)
+        expect(h.width).toBeGreaterThanOrEqual(0.08)
+        expect(h.width).toBeLessThanOrEqual(0.2)
+      }
     }
   })
 })
