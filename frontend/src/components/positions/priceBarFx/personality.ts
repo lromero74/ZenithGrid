@@ -41,6 +41,12 @@ export interface Personality {
   /** start of each crack as a 0..1 fraction of the left 40% of the fill */
   crackAt: number[]
   crackLen: number
+  /** fire: horizontal flame-tongue spacing (noise x-scale), how fast flames cool (height), ember rate */
+  tongueScale: number
+  coolMul: number
+  emberMul: number
+  /** fire: two hot spots along the bar (position 0..1 of the fill, extra heat, relative width) */
+  hotSpots: { at: number; amp: number; width: number }[]
 }
 
 const between = (r: () => number, lo: number, hi: number): number => lo + (hi - lo) * r()
@@ -62,6 +68,10 @@ export function personalityFor(seed: number): Personality {
     crackCount,
     crackAt: Array.from({ length: crackCount }, () => r()),
     crackLen: 4 + Math.floor(r() * 5),
+    tongueScale: between(r, 0.25, 0.5),
+    coolMul: between(r, 0.85, 1.2),
+    emberMul: between(r, 0.6, 1.5),
+    hotSpots: [0, 1].map(() => ({ at: r(), amp: between(r, 0.12, 0.35), width: between(r, 0.08, 0.2) })),
   }
   if (cache.size > 2000) cache.clear()
   cache.set(seed, p)

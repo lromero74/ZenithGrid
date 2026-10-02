@@ -171,13 +171,16 @@ export class FxSim {
     for (let y = top; y < top + barRows; y++) {
       for (let x = 0; x < cols; x++) {
         const base = x >= cx0 && x <= cx1 ? 1 : 0 // fire only burns where there is fill
-        const f = noise(x * 0.35 + t * 2.2 + this.pers.noiseOff, y * 0.9 + t * 4 + this.pers.noiseOff)
+        const f = noise(x * this.pers.tongueScale + t * 2.2 + this.pers.noiseOff, y * 0.9 + t * 4 + this.pers.noiseOff)
         const w = x <= cx0 ? 0 : x >= cx1 ? 1 : (x - cx0) / Math.max(1, cx1 - cx0)
         const tf = 1 - tip * (0.62 - 0.62 * Math.pow(w, 1.3))
-        heat[y * cols + x] = base * (0.62 + 0.38 * f) * (0.6 + 0.4 * H) * tf * F
+        // per-bar hot spots: bumps of extra heat along the fill (different on every deal)
+        let hot = 1
+        for (const hs of this.pers.hotSpots) hot += hs.amp * Math.exp(-(((w - hs.at) / hs.width) ** 2))
+        heat[y * cols + x] = base * (0.62 + 0.38 * f) * (0.6 + 0.4 * H) * tf * hot * F
       }
     }
-    const cool = (1.5 - H * 0.75) / 4
+    const cool = ((1.5 - H * 0.75) / 4) * this.pers.coolMul
     for (let y = top - 1; y >= 0; y--) {
       for (let x = 0; x < cols; x++) {
         const r = rng()
@@ -187,7 +190,7 @@ export class FxSim {
         heat[y * cols + x] = v > 0 ? v : 0
       }
     }
-    const want = Math.round((H * F * F * (cx1 - cx0)) / 9)
+    const want = Math.round(((H * F * F * (cx1 - cx0)) / 9) * this.pers.emberMul)
     while (this.embers.length < want && rng() < 0.6) {
       this.embers.push({
         x: cx0 + rng() * (cx1 - cx0),
