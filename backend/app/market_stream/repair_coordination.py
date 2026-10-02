@@ -288,6 +288,10 @@ def fillability_verdict(key: tuple[str, str], *, eligible_products: Any) -> str:
 # of unfillability — long enough that a transient outage never parks a live
 # pair, short enough that a delisting stops holding warmup open promptly.
 DEAD_PRODUCT_CONFIRM_CYCLES = 5
+# P1d round 3: high-rate price-path observations bucket into windows of this
+# length (one strike max per product per window). Five windows ≈ 25 minutes,
+# inside the ~30-minute acceptance for PARKED_EXEMPT after a trader start.
+DEAD_PRODUCT_OBSERVATION_WINDOW_SECONDS = 300
 
 
 _UNFILLABLE_404_RE = re.compile(r"\b404\b")
@@ -326,11 +330,25 @@ class DeadProductTracker:
     def __init__(self, confirm_cycles: int = DEAD_PRODUCT_CONFIRM_CYCLES) -> None:
         self._confirm_cycles = confirm_cycles
         self._strikes: dict[str, int] = {}
+        self._windows: dict[str, int] = {}
 
     def note_failure(self, product_id: str, message: Any) -> None:
         """Record one repair-cycle failure; counts only 404-class errors."""
         if is_unfillable_error(message):
             self._strikes[product_id] = self._strikes.get(product_id, 0) + 1
+
+    def note_observation(self, product_id: str, message: Any, *, now_timestamp: float) -> None:
+        """Fold one high-rate price-path observation (P1d round 3): at most
+        ONE strike per product per observation window, so a per-tick 404 storm
+        cannot fast-track confirmation. Same strikes, same threshold, same
+        clearing as the repair-cycle path — both signals share the count."""
+        if not is_unfillable_error(message):
+            return
+        window = int(now_timestamp // DEAD_PRODUCT_OBSERVATION_WINDOW_SECONDS)
+        if self._windows.get(product_id) == window:
+            return
+        self._windows[product_id] = window
+        self._strikes[product_id] = self._strikes.get(product_id, 0) + 1
 
     def note_cycle(
         self,
@@ -369,6 +387,14 @@ class DeadProductTracker:
     def confirmed_products(self) -> set[str]:
         """All currently confirmed-dead products."""
         return {product for product, strikes in self._strikes.items() if strikes >= self._confirm_cycles}
+
+
+# Stream-global shared instance (P1d round 3): the repair loop and the
+# high-rate price path feed the same counts. In-memory only, like the
+# listing it corroborates — a restart re-detects, so nothing can get stuck
+# parked by stale state. Tests use fresh instances; never touch this global
+# except through monkeypatching.
+dead_product_tracker = DeadProductTracker()
 
 
 def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:

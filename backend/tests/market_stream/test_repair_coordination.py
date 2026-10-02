@@ -227,6 +227,74 @@ class TestDeadProductTracker:
         assert not tracker.confirmed("IOTX-USD")
 
 
+class TestDeadProductObservationWindows:
+    """Round 3: high-rate price-path observations feed the SAME tracker with
+    time-window bucketing (one strike max per product per window) under the
+    same hysteresis. A tick storm in one window cannot fast-track."""
+
+    def _tracker(self, confirm=2):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        return DeadProductTracker(confirm_cycles=confirm)
+
+    def test_window_is_five_minutes(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_OBSERVATION_WINDOW_SECONDS
+        assert DEAD_PRODUCT_OBSERVATION_WINDOW_SECONDS == 300
+
+    def test_rapid_observations_in_one_window_strike_once(self):
+        tracker = self._tracker()
+        for _ in range(10):
+            tracker.note_observation("OMNI-USD", "ticker not found (negative cached)", now_timestamp=900.0)
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_next_window_strikes_again(self):
+        tracker = self._tracker()
+        tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=900.0)
+        tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=900.0 + 299.0)
+        assert not tracker.confirmed("OMNI-USD")
+        tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=900.0 + 301.0)
+        assert tracker.confirmed("OMNI-USD")
+
+    def test_success_clears_windowed_strikes(self):
+        tracker = self._tracker()
+        tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=900.0)
+        tracker.note_success("OMNI-USD")
+        tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=1200.0)
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_window_timestamp_digits_are_neutral(self):
+        tracker = self._tracker()
+        for window in range(5):
+            tracker.note_observation(
+                "OMNI-USD",
+                "empty candles response for window 1790404000-1790404001",
+                now_timestamp=900.0 + window * 300.0,
+            )
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_non_404_observations_never_strike(self):
+        tracker = self._tracker()
+        for window in range(5):
+            tracker.note_observation("OMNI-USD", "timed out after 5s", now_timestamp=900.0 + window * 300.0)
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_observation_and_repair_cycle_share_counts(self):
+        """A product struck by both signals confirms on the shared total."""
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker()
+        for window in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_observation("OMNI-USD", "404 NOT_FOUND", now_timestamp=900.0 + window * 300.0)
+        assert not tracker.confirmed("OMNI-USD")
+        tracker.note_cycle({("OMNI-USD", "ONE_HOUR"): "404 NOT_FOUND"})
+        assert tracker.confirmed("OMNI-USD")
+
+    def test_shared_global_singleton(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        from app.market_stream.repair_coordination import DeadProductTracker, dead_product_tracker
+        assert isinstance(dead_product_tracker, DeadProductTracker)
+        assert dead_product_tracker._confirm_cycles == DEAD_PRODUCT_CONFIRM_CYCLES
+
+
 DEAD = ("OMNI-USD", "ONE_MINUTE")
 
 
