@@ -122,7 +122,9 @@ _SAVE_INCREMENTAL_LUA = """\
 --   EXPECTATIONS computed over its own authoritative window, never data to
 --   be trusted: shape "1" clean append (len < cap), "2" resend
 --   (incoming == tail, list untouched), "3" append at capacity (len == cap),
---   "4" tail amendment (same start, newer version).
+--   "4" tail amendment (same start, newer version), "5" catch-up append
+--   of N closes (ARGV[7] is the count, then the N payloads oldest-first;
+--   new hash, capacity, ttl follow the payloads).
 --
 -- Server work per call is O(1): GET (side key) + LLEN + at most three
 -- single-candle LINDEX probes (head, tail, plus index 1 for shape 3) with
@@ -131,10 +133,11 @@ _SAVE_INCREMENTAL_LUA = """\
 -- of the stored list, no decode of more than one stored candle per probe,
 -- no byte loops, no hash recomputation. Anything unverifiable answers -1
 -- with zero writes. Accepted shapes return the legacy contract (shapes 1
--- and 3 answer len + 1, shapes 2 and 4 answer len) and leave exactly the
+-- and 3 answer len + 1, shapes 2 and 4 answer len, shape 5 answers
+-- len + N trimmed to capacity) and leave exactly the
 -- legacy end state for both the list and the checkpoint key.
 local shape = ARGV[1]
-if shape ~= '1' and shape ~= '2' and shape ~= '3' and shape ~= '4' then
+if shape ~= '1' and shape ~= '2' and shape ~= '3' and shape ~= '4' and shape ~= '5' then
     return -1
 end
 local prior_hash = ARGV[2]
@@ -142,9 +145,27 @@ local len = tonumber(ARGV[3])
 local head_start = tonumber(ARGV[4])
 local second_start = tonumber(ARGV[5])
 local tail_start = tonumber(ARGV[6])
-local capacity = tonumber(ARGV[9])
-local ttl = tonumber(ARGV[10])
-if not prior_hash or not ARGV[7] or not ARGV[8] then
+-- Shape 5 (catch-up) carries N payloads: positions 1-6 match the common
+-- layout (second is unused), ARGV[7] is the count, then the missed closes
+-- plus the incoming (oldest first), then new hash, capacity, ttl.
+local new_count = 1
+local first_payload_at, new_hash_at, capacity_at, ttl_at = 7, 8, 9, 10
+if shape == '5' then
+    new_count = tonumber(ARGV[7])
+    if not new_count or new_count % 1 ~= 0 or new_count < 2 then
+        return -1
+    end
+    first_payload_at = 8
+    new_hash_at = 7 + new_count + 1
+    capacity_at = 7 + new_count + 2
+    ttl_at = 7 + new_count + 3
+    if #ARGV ~= 7 + new_count + 3 then
+        return -1
+    end
+end
+local capacity = tonumber(ARGV[capacity_at])
+local ttl = tonumber(ARGV[ttl_at])
+if not prior_hash or not ARGV[first_payload_at] or not ARGV[new_hash_at] then
     return -1
 end
 if not len or not tail_start or not capacity or not ttl then
@@ -162,7 +183,10 @@ end
 if shape == '3' and len ~= capacity then
     return -1
 end
-local ok_incoming, incoming = pcall(cjson.decode, ARGV[7])
+-- Probes and guards read the last payload (the incoming); shape 5's
+-- missed closes are caller-verified against the descriptor tail.
+local last_payload_raw = ARGV[first_payload_at + new_count - 1]
+local ok_incoming, incoming = pcall(cjson.decode, last_payload_raw)
 if not ok_incoming or type(incoming) ~= 'table' or type(incoming.s) ~= 'number' then
     return -1
 end
@@ -224,25 +248,34 @@ end
 -- 5. Apply by shape id.
 local total = len
 if shape == '1' then
-    redis.call('RPUSH', KEYS[2], ARGV[7])
+    redis.call('RPUSH', KEYS[2], ARGV[first_payload_at])
     total = len + 1
     if total > capacity then
         redis.call('LTRIM', KEYS[2], total - capacity, -1)
         total = capacity
     end
 elseif shape == '3' then
-    redis.call('RPUSH', KEYS[2], ARGV[7])
+    redis.call('RPUSH', KEYS[2], ARGV[first_payload_at])
     redis.call('LTRIM', KEYS[2], 1, -1)
     total = len + 1
 elseif shape == '4' then
-    redis.call('LSET', KEYS[2], -1, ARGV[7])
+    redis.call('LSET', KEYS[2], -1, ARGV[first_payload_at])
+elseif shape == '5' then
+    for i = 0, new_count - 1 do
+        redis.call('RPUSH', KEYS[2], ARGV[first_payload_at + i])
+    end
+    total = len + new_count
+    if total > capacity then
+        redis.call('LTRIM', KEYS[2], total - capacity, -1)
+        total = capacity
+    end
 else
     -- shape 2 resend: NO-OP success, list untouched.
 end
 -- 6. Checkpoint + side key + TTLs on every accepted shape, exactly the
--- legacy end state.
-redis.call('SET', KEYS[1], ARGV[7], 'EX', ttl)
-redis.call('SET', side_key, ARGV[8], 'EX', ttl)
+-- legacy end state. Shape 5 settles the last payload and its own hash.
+redis.call('SET', KEYS[1], last_payload_raw, 'EX', ttl)
+redis.call('SET', side_key, ARGV[new_hash_at], 'EX', ttl)
 redis.call('EXPIRE', KEYS[2], ttl)
 redis.call('EXPIRE', side_key, ttl)
 return total
@@ -268,13 +301,18 @@ class FlushDescriptor:
 
     The digest is an OPAQUE token, caller-side only — the Lua compares the
     side key by string equality and never recomputes it, so Python
-    (blake2b-8) and Rust (FNV) need never agree. Crucially, the next flush
+    (blake2b-8) and Rust (FNV) need never agree. The digest covers only the
+    last _TOKEN_SUFFIX_LEN window-minus-head entries (all of them on short
+    windows) — the full-window token is unrecoverable from the mirror at
+    capacity, which starved catch-up in prod. Crucially, the next flush
     does NOT reuse this digest as its prior: it recomputes the prior from
     the retained window (plus tail_raw for same-start amends), so a retained
-    interior that changed since the last write — an authoritative correction
-    the store has not seen — mismatches the side key, declines once, and
-    heals through the legacy merge. Blindly reusing the stored token would
-    accept over corrected interiors forever. Probes (hlen/head/second/tail)
+    interior inside the token suffix that changed since the last write — an
+    authoritative correction the store has not seen — mismatches the side
+    key, declines once, and heals through the legacy merge. Divergence older
+    than the suffix is probe-invisible and converges via the forced heal.
+    Blindly reusing the stored token would accept over corrected interiors
+    forever. Probes (hlen/head/second/tail)
     likewise come from the descriptor, never from the retained window —
     mixing stored-hash with retained-geometry was the M-104 finding B,
     structurally impossible now."""
@@ -307,6 +345,27 @@ def window_digest(entries: Sequence[bytes | str]) -> str:
     return hasher.hexdigest()
 
 
+# Incremental token suffix (C-107 catch-up fix): the side-key token covers
+# only the last K entries of the window-minus-head. A full-window token is
+# unrecoverable from the mirror at capacity (the mirror holds cap items, so
+# the stored window-minus-head ending at the OLD tail needs cap - 1 + lag
+# items) — which is why every batched flush diverted in prod. The suffix is
+# always retained (K <= cap - 1 at steady state), so catch-up can prove.
+# Interior divergence older than K is probe-invisible (head/tail/LLEN probes
+# still hold) and converges through the jittered forced heal, the same
+# <=600 s bound as the C-103 TOCTOU. K = 16 also cuts caller hash CPU ~90x.
+_TOKEN_SUFFIX_LEN = 16
+
+
+def _suffix_token(entries: Sequence[bytes | str]) -> str:
+    """Window token: blake2b-8 over the last K window-minus-head entries (all
+    of them when the window is shorter). A pure function of the window, so
+    prime/adopt (descriptor_from_raws) and every shape agree by construction."""
+    if len(entries) > _TOKEN_SUFFIX_LEN:
+        entries = entries[-_TOKEN_SUFFIX_LEN:]
+    return window_digest(entries)
+
+
 def descriptor_from_raws(raws: list[Any]) -> FlushDescriptor | None:
     """Adopt the ACTUAL stored list: digest over the stored suffix bytes plus
     (len, head, second, tail) from three decodes. Empty or malformed stores
@@ -327,7 +386,7 @@ def descriptor_from_raws(raws: list[Any]) -> FlushDescriptor | None:
     except (ValueError, KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
         return None
     return FlushDescriptor(
-        digest=window_digest(texts[1:]), hlen=len(texts), head=head, second=second, tail=tail,
+        digest=_suffix_token(texts[1:]), hlen=len(texts), head=head, second=second, tail=tail,
         tail_raw=texts[-1],
     )
 
@@ -339,8 +398,10 @@ def advance_descriptor(
     """Post-write descriptor after an accepted incremental: shape 1 grows,
     shape 3 slides (new head is the old second; the new second is the first
     entry of the token slice — TRUE[2] — or the payload itself when the
-    slice is empty at hlen == 2), shape 4 keeps geometry. Every shape lands
-    the payload in the tail slot, so tail_raw is always the new payload."""
+    slice is empty at hlen == 2), shape 4 keeps geometry, shape 5 (catch-up)
+    takes the full new-window starts (oldest first, len == new hlen — caller
+    trims past capacity before passing). Every shape lands the payload in
+    the tail slot, so tail_raw is always the new payload."""
     if shape == 1:
         return FlushDescriptor(
             digest=new_digest,
@@ -364,7 +425,15 @@ def advance_descriptor(
             digest=new_digest, hlen=desc.hlen, head=desc.head, second=desc.second, tail=candle_start,
             tail_raw=tail_raw,
         )
-    raise ValueError("advance_descriptor shape must be 1, 3, or 4")
+    if shape == 5:
+        if not slice_starts or slice_starts[-1] != candle_start:
+            raise ValueError("advance_descriptor shape 5 needs the full new-window starts")
+        return FlushDescriptor(
+            digest=new_digest, hlen=len(slice_starts), head=slice_starts[0],
+            second=slice_starts[1] if len(slice_starts) > 1 else None,
+            tail=candle_start, tail_raw=tail_raw,
+        )
+    raise ValueError("advance_descriptor shape must be 1, 3, 4, or 5")
 
 
 _INCREMENTAL_ENV = "ZENITH_PY_INCREMENTAL_CHECKPOINT"
@@ -399,20 +468,29 @@ def decide_incremental_shape(
 
     Same-start always amends (shape 4): LSET is harmless over identical
     bytes and fixes changed ones, while a blind resend NO-OP could skip a
-    same-start correction the retained window already adopted."""
+    same-start correction the retained window already adopted. A multi-close
+    jump with an exact interval multiple is a catch-up append (shape 5),
+    bounded by capacity - K (the suffix token needs K entries ending at the
+    old tail, so the lag must leave them retained) so one flush never turns
+    the whole window over."""
     if desc is None or capacity < 1 or desc.hlen < 1 or desc.hlen > capacity:
         return None
     if candle_start == desc.tail:
         return 4
     if candle_start < desc.tail:
         return None
-    if candle_start != desc.tail + interval:
+    lag, remainder = divmod(candle_start - desc.tail, interval)
+    if remainder:
         return None
-    if desc.hlen < capacity:
-        return 1
-    if desc.second is None:
-        return None
-    return 3
+    if lag == 1:
+        if desc.hlen < capacity:
+            return 1
+        if desc.second is None:
+            return None
+        return 3
+    if lag <= capacity - _TOKEN_SUFFIX_LEN:
+        return 5
+    return None
 
 
 class CheckpointError(ValueError):
@@ -534,6 +612,16 @@ class CandleCheckpointStore:
             "full": 0, "set": 0, "eval_bytes": 0, "eval_batches": 0,
             "eval_usec_total": 0,
         }
+        # Per-reason divert counters (C-107): every diverted op lands in
+        # exactly one bucket. no_history_key observes fast-path flushes
+        # with no registered capacity (kind stays set/full); the rest are
+        # the diverted-kind decision points in order. prior_none fires when
+        # a decided shape cannot supply its token slice from the mirror
+        # (short-retained amends, true gaps under a catch-up jump).
+        self._divert_reasons = {
+            "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
+            "no_desc": 0, "shape_none": 0, "prior_none": 0,
+        }
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
@@ -562,11 +650,11 @@ class CandleCheckpointStore:
     def history_capacities(self) -> dict[tuple[str, str], int]:
         return dict(self._history_capacities)
 
-    def incremental_telemetry(self) -> dict[str, int]:
+    def incremental_telemetry(self) -> dict[str, Any]:
         """Fast-path counters snapshot (health surfacing). Named to not
         collide with the pipeline mixin checkpoint_telemetry (retained
         candles, merged into builder health separately)."""
-        return dict(self._incr)
+        return {**dict(self._incr), "divert_reasons": dict(self._divert_reasons)}
 
     def _forced_due(self, series: tuple[str, str], now: float) -> bool:
         """Jittered forced-heal cadence, twin of the Rust forced_due: first
@@ -598,9 +686,12 @@ class CandleCheckpointStore:
         if op["kind"] == "set":
             parts = [op["key"], op["payload"]]
         elif op["kind"] == "incr":
+            # Shape 5 (catch-up) replaces the single payload slot with
+            # [count, *missed_run_plus_incoming] (op["argv_mid"]).
+            mid: list[Any] = op.get("argv_mid") or [op["payload"]]
             parts = [
                 _SAVE_INCREMENTAL_LUA, op["key"], op["history_key"], op["shape"], op["prior"],
-                op["hlen"], op["head"], op["second"], op["tail"], op["payload"],
+                op["hlen"], op["head"], op["second"], op["tail"], *mid,
                 op["new_hash"], op["capacity"], op["ttl"],
             ]
         else:
@@ -626,10 +717,13 @@ class CandleCheckpointStore:
             if op["kind"] == "set":
                 pipeline.set(op["key"], op["payload"], ex=op["ttl"])
             elif op["kind"] == "incr":
+                # Shape 5 replaces the single payload slot with
+                # [count, *missed_run_plus_incoming] (op["argv_mid"]).
+                mid = op.get("argv_mid") or [op["payload"]]
                 pipeline.eval(
                     _SAVE_INCREMENTAL_LUA, 2, op["key"], op["history_key"], op["shape"],
                     op["prior"], op["hlen"], op["head"], op["second"], op["tail"],
-                    op["payload"], op["new_hash"], op["capacity"], op["ttl"],
+                    *mid, op["new_hash"], op["capacity"], op["ttl"],
                 )
             else:
                 pipeline.eval(
@@ -803,72 +897,130 @@ class CandleCheckpointStore:
             # one entry short of the window — demanding the whole window
             # would divert every at-cap flush). A short-but-aligned slice
             # that turns out wrong just declines once and heals; a missing
-            # slice diverts to the legacy full-send (which adopts).
-            if (
-                fast and history_key is not None and capacity is not None and len(encoded_history) >= 2
-                and encoded_history[-1] == payload
-            ):
+            # slice diverts to the legacy full-send (which adopts). Every
+            # divert lands in exactly one divert_reasons bucket (C-107).
+            if not fast:
+                pass
+            elif history_key is None or capacity is None:
+                self._divert_reasons["no_history_key"] += 1
+            elif len(encoded_history) < 2:
+                op["kind"] = "diverted"
+                self._divert_reasons["short_history"] += 1
+            elif encoded_history[-1] != payload:
+                op["kind"] = "diverted"
+                self._divert_reasons["tail_mismatch"] += 1
+            else:
                 desc = self._flush_desc.get(series)
                 pre = encoded_history[:-1]
                 pre_items = history[:-1]
                 if self._forced_due(series, now) and self._forced_used_this_call < _FORCED_HEAL_CAP_PER_CALL:
                     self._forced_used_this_call += 1
                     op["kind"] = "forced"
-                elif desc is not None:
+                elif desc is None:
+                    op["kind"] = "diverted"
+                    self._divert_reasons["no_desc"] += 1
+                else:
                     shape = decide_incremental_shape(
                         candle_start=candle.start, desc=desc,
                         capacity=capacity, interval=interval,
                     )
                     prior: str | None = None
-                    section: list[str] = []
+                    new_hash: str | None = None
                     slice_starts: list[int] = []
                     if shape == 1 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] recomputed from the retained
                         # tail (hlen-1 entries); the new token appends the
-                        # payload. A retained interior that changed since the
+                        # payload. Tokens are suffixes (C-115): a retained
+                        # interior inside the suffix that changed since the
                         # last write mismatches the side key and heals.
                         take = desc.hlen - 1
-                        section = list(pre[-take:]) if take > 0 else []
+                        old_full = list(pre[-take:]) if take > 0 else []
                         slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
-                        prior = window_digest(section)
+                        prior = _suffix_token(old_full)
+                        new_hash = _suffix_token(old_full + [payload])
                     elif shape == 3 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] (hlen-1 entries); the new
                         # token drops the head (TRUE[2..], empty at hlen 2).
                         take = desc.hlen - 1
-                        prior_section = list(pre[-take:]) if take > 0 else []
+                        prior_full = list(pre[-take:]) if take > 0 else []
                         take_new = desc.hlen - 2
-                        section = list(pre[-take_new:]) if take_new > 0 else []
+                        new_full = (list(pre[-take_new:]) if take_new > 0 else []) + [payload]
                         slice_starts = [item.start for item in pre_items[-take_new:]] if take_new > 0 else []
-                        prior = window_digest(prior_section)
+                        prior = _suffix_token(prior_full)
+                        new_hash = _suffix_token(new_full)
                     elif shape == 4 and (
                         desc.hlen <= 2
                         or (len(pre) >= desc.hlen - 2 and pre_items[-1].start == desc.tail - interval)
                     ):
                         # Prior over TRUE[1..]: the retained interior guess
                         # plus the ATTESTED old tail bytes (the mirror holds
-                        # the new ones). Interior corrections mismatch and
-                        # heal; the amend itself matches and LSETs.
+                        # the new ones). Interior corrections inside the
+                        # suffix mismatch and heal; the amend itself matches
+                        # and LSETs.
                         take = desc.hlen - 2
                         section = list(pre[-take:]) if take > 0 else []
                         slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
                         guess = section + ([desc.tail_raw] if desc.hlen >= 2 else [])
-                        prior = window_digest(guess)
-                    if shape is not None and prior is not None:
+                        prior = _suffix_token(guess)
+                        # The new window replaces the tail: minus-head is
+                        # hlen - 1 entries (empty on singletons — the shared
+                        # append would over-count the payload there).
+                        if desc.hlen > 1:
+                            new_hash = _suffix_token((section + [payload])[-(desc.hlen - 1):])
+                        else:
+                            new_hash = _suffix_token([])
+                    elif shape == 5:
+                        # Catch-up: the mirror holds the whole missed run
+                        # (the store is complete; a true gap diverts below).
+                        # lag is exact with 2 <= lag <= capacity - K
+                        # (decide). Suffix tokens (C-115): the prior needs
+                        # only the last K' entries ending at the old tail —
+                        # always retained — where the full-window token
+                        # needed hlen + lag - 2 and starved at capacity.
+                        # slice_starts is the full new-window starts computed
+                        # arithmetically (the run is verified contiguous, so
+                        # this matches the store on accept).
+                        lag = (candle.start - desc.tail) // interval
+                        missed: list[str] = []
+                        token_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
+                        j = len(pre) - lag
+                        if (
+                            len(pre) >= lag + token_len - 1 and j >= 0
+                            and pre_items[j].start == desc.tail
+                            and all(
+                                item.start == desc.tail + (k + 1) * interval
+                                for k, item in enumerate(pre_items[j + 1:])
+                            )
+                        ):
+                            prior = _suffix_token(list(pre[j - token_len + 1:j + 1]))
+                            missed = list(pre[j + 1:]) + [payload]
+                            width = min(desc.hlen + lag, capacity)
+                            tail_len = min(_TOKEN_SUFFIX_LEN, width - 1)
+                            new_hash = _suffix_token((list(pre) + [payload])[-tail_len:])
+                            slice_starts = [
+                                candle.start - (width - 1 - i) * interval for i in range(width)
+                            ]
+                        else:
+                            prior = None
+                            missed = []
+                        if prior is not None:
+                            op["argv_mid"] = [str(lag)] + missed
+                    if shape is None:
+                        op["kind"] = "diverted"
+                        self._divert_reasons["shape_none"] += 1
+                    elif prior is None or new_hash is None:
+                        op["kind"] = "diverted"
+                        self._divert_reasons["prior_none"] += 1
+                    else:
                         op.update({
                             "kind": "incr", "shape": shape,
                             "prior": prior,
                             "hlen": desc.hlen, "head": desc.head,
                             "second": desc.second if shape == 3 else "",
-                            "tail": desc.tail, "new_hash": window_digest(section + [payload]),
+                            "tail": desc.tail, "new_hash": new_hash,
                             "slice_starts": slice_starts,
                             "candle_start": candle.start,
                         })
-                    else:
-                        op["kind"] = "diverted"
-                else:
-                    op["kind"] = "diverted"
-            elif fast and history_key is not None and capacity is not None:
-                op["kind"] = "diverted"
             planned.append(op)
 
         for offset in range(0, len(planned), _CHECKPOINT_BATCH_SIZE):

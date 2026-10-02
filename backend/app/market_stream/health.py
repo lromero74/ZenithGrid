@@ -324,19 +324,34 @@ class StreamHealthTracker:
 
     def record_checkpoint_telemetry(self, telemetry: dict[str, Any]) -> None:
         """O(1) checkpoint fast-path counters (P1c): per-kind EVAL counts
-        plus wire bytes, batch counts, and client-side microseconds."""
+        plus wire bytes, batch counts, client-side microseconds, and the
+        per-reason divert breakdown (v3.57.36)."""
         counters = {
             "incremental", "diverted", "forced", "healed", "full", "set",
             "eval_bytes", "eval_batches", "eval_usec_total",
         }
-        if not isinstance(telemetry, dict) or set(telemetry) != counters:
+        reasons = {
+            "no_history_key", "short_history", "tail_mismatch",
+            "no_desc", "shape_none", "prior_none",
+        }
+        if not isinstance(telemetry, dict) or set(telemetry) != counters | {"divert_reasons"}:
             raise ValueError("stream checkpoint telemetry is invalid")
         if any(
             not isinstance(telemetry[field], int) or isinstance(telemetry[field], bool) or telemetry[field] < 0
             for field in counters
         ):
             raise ValueError("stream checkpoint telemetry counters are invalid")
-        self._checkpoint_incr = dict(telemetry)
+        breakdown = telemetry["divert_reasons"]
+        if (
+            not isinstance(breakdown, dict) or set(breakdown) != reasons
+            or any(
+                not isinstance(breakdown[reason], int) or isinstance(breakdown[reason], bool)
+                or breakdown[reason] < 0
+                for reason in reasons
+            )
+        ):
+            raise ValueError("stream checkpoint divert reasons are invalid")
+        self._checkpoint_incr = {**dict(telemetry), "divert_reasons": dict(breakdown)}
 
     def record_execution(self, telemetry: dict[str, Any]) -> None:
         required = {
