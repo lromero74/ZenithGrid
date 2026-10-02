@@ -1,0 +1,178 @@
+"""Production-path reproduction (C-107): steady closes through the REAL
+pipeline chunk path must engage the incremental fast path.
+
+Unlike the differential (which builds (candle, histories) pairs by hand),
+this drives StreamCandlePipeline._queue_checkpoints all the way down to
+CandleCheckpointStore.save_checkpoints with a real CandleStore, exactly how
+the supervisor flushes: closes appended to the store, then the pending
+latest flushed with the store's own window. At steady state the fast path
+must prove (incremental > 0) instead of diverting every flush.
+"""
+
+import shutil
+import socket
+import subprocess
+import time
+
+import pytest
+
+BASE = 1_750_000_000 // 60 * 60
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def redis_server():
+    binary = shutil.which("redis-server")
+    if binary is None:
+        pytest.skip("SKIP production-path repro: no redis-server on PATH")
+    port = _free_port()
+    proc = subprocess.Popen(
+        [binary, "--port", str(port), "--save", "", "--appendonly", "no"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        import redis as redis_lib
+
+        client = redis_lib.Redis(host="127.0.0.1", port=port, decode_responses=True)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                if client.ping():
+                    break
+            except Exception:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError("redis-server did not answer PING")
+        yield port
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def _candle(start, close="100.0", product="PROD-USD"):
+    from decimal import Decimal
+
+    from app.market_stream.models import ClosedCandle
+
+    close_d = Decimal(close)
+    return ClosedCandle(
+        product_id=product,
+        timeframe="ONE_MINUTE",
+        start=start,
+        open=close_d,
+        high=close_d * Decimal("1.01"),
+        low=close_d * Decimal("0.99"),
+        close=close_d,
+        volume=Decimal("7.0"),
+        trade_count=3,
+    )
+
+
+async def test_steady_closes_engage_incremental_through_pipeline(redis_server, monkeypatch):
+    """Prod publication pattern: a 1m close per tick, queued and flushed
+    through the real chunk path. After warmup the fast path must take the
+    steady appends (incremental > 0, zero heals)."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        pipeline = StreamCandlePipeline(redis=client, checkpoint_store=store)
+        series = ("PROD-USD", "ONE_MINUTE")
+        pipeline.store.set_requirement(*series, 1460)
+        capacity = pipeline.store.capacity(*series)
+        assert capacity >= 1460
+        store.set_history_capacities({series: capacity})
+        for tick in range(30):
+            candle = _candle(BASE + tick * 60, f"{100 + (tick % 5)}.0")
+            assert pipeline.store.append(candle) is not None
+            pipeline._queue_checkpoints([candle])
+            await pipeline.flush_checkpoints()
+        telemetry = store.incremental_telemetry()
+        assert telemetry["incremental"] > 0, f"steady closes never engaged: {telemetry}"
+        assert telemetry["healed"] == 0, f"steady closes healed: {telemetry}"
+    finally:
+        await client.aclose()
+
+
+async def test_batched_closes_catch_up_incremental_through_pipeline(redis_server, monkeypatch):
+    """Prod supervisor pattern (C-107): several closes land in the store per
+    checkpoint flush, so each flush jumps lag>=2 past the last attested tail.
+    The catch-up path must engage (incremental > 0, zero heals, zero new
+    diverts) and the stored end state must equal the legacy full-send
+    (contiguous retained run + checkpoint key on the last payload)."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        pipeline = StreamCandlePipeline(redis=client, checkpoint_store=store)
+        series = ("LAG-USD", "ONE_MINUTE")
+        pipeline.store.set_requirement(*series, 1460)
+        capacity = pipeline.store.capacity(*series)
+        assert capacity >= 1460
+        store.set_history_capacities({series: capacity})
+        # Warmup: lockstep flushes prime the descriptor + side key.
+        tick = 0
+        for _ in range(5):
+            candle = _candle(BASE + tick * 60, f"{100 + (tick % 5)}.0", "LAG-USD")
+            assert pipeline.store.append(candle) is not None
+            pipeline._queue_checkpoints([candle])
+            await pipeline.flush_checkpoints()
+            tick += 1
+        before = store.incremental_telemetry()
+        assert before["incremental"] > 0, f"warmup never engaged: {before}"
+        # Lag phase: 3 closes per single flush (only the latest is queued,
+        # exactly like the supervisor batching that diverted in prod).
+        rounds = 6
+        per_round = 3
+        for _ in range(rounds):
+            batch = []
+            for _ in range(per_round):
+                candle = _candle(BASE + tick * 60, f"{100 + (tick % 5)}.0", "LAG-USD")
+                assert pipeline.store.append(candle) is not None
+                batch.append(candle)
+                tick += 1
+            pipeline._queue_checkpoints(batch)
+            await pipeline.flush_checkpoints()
+        telemetry = store.incremental_telemetry()
+        assert telemetry["incremental"] - before["incremental"] > 0, (
+            f"batched closes never engaged catch-up: {telemetry}"
+        )
+        assert telemetry["healed"] == before["healed"], f"batched closes healed: {telemetry}"
+        assert telemetry["diverted"] == before["diverted"], (
+            f"batched closes diverted: {telemetry}"
+        )
+        # Legacy end state: the stored list is the contiguous retained run
+        # and the checkpoint key holds the last payload.
+        history_key = store.history_key(*series)
+        stored = await client.lrange(history_key, 0, -1)
+        retained = pipeline.store.get_history(*series)
+        assert len(stored) == len(retained) == 5 + rounds * per_round
+        from app.market_stream.checkpoint import _encode_candle
+
+        assert stored == [_encode_candle(c) for c in retained]
+        checkpoint_raw = await client.get(store.checkpoint_key(*series))
+        assert checkpoint_raw == _encode_candle(retained[-1])
+    finally:
+        await client.aclose()
