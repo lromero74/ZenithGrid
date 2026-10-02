@@ -1,0 +1,878 @@
+//! Differential gate for the single-candle checkpoint path (P1c R1).
+//!
+//! Seeded randomized sequences run the legacy full-send against one namespace
+//! and the incremental path (with automatic full-send heal) against a twin
+//! namespace on a REAL valkey, and require byte-identical state after every
+//! step: clean appends below/at capacity, resends, tail amendments, gaps,
+//! older-than-tail, stale checkpoints, duplicates, out-of-order and malformed
+//! stored entries, middle mutations, capacity edges, evictions, missing or
+//! garbage checkpoints, and caller-shape diverts. Needs `redis-server` on
+//! PATH; skips with an explicit reason when it is missing so bare-env stays
+//! green.
+
+mod common;
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use zenith::stream::checkpoint::{
+    CandleCheckpointStore, FlushMode, Namespace, decode_candle, encode_candle,
+};
+use zenith::stream::models::ClosedCandle;
+
+const PRODUCT: &str = "BTC-USD";
+const TIMEFRAME: &str = "ONE_MINUTE";
+const INTERVAL: i64 = 60;
+const BASE: i64 = 1790006400; // timeframe-aligned
+const TTL: i64 = 3600;
+const SEQUENCES: usize = 3000;
+const RNG_SEED: u64 = 0x51C0E47;
+const SAVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Deterministic xorshift64: no extra deps, reproducible sequences.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        assert!(n > 0);
+        self.next() % n
+    }
+}
+
+fn candle(start: i64) -> ClosedCandle {
+    candle_with(start, "100.5")
+}
+
+fn candle_with(start: i64, close: &str) -> ClosedCandle {
+    let raw = format!(
+        "{{\"v\":2,\"s\":{start},\"o\":\"100.1\",\"h\":\"101.2\",\"l\":\"99.9\",\
+         \"c\":\"{close}\",\"q\":\"3\",\"n\":4,\"x\":false,\"xn\":0,\"xt\":0}}"
+    );
+    decode_candle(PRODUCT, TIMEFRAME, &raw).unwrap()
+}
+
+fn window(first: i64, n: usize) -> Vec<ClosedCandle> {
+    (0..n)
+        .map(|i| candle(first + i as i64 * INTERVAL))
+        .collect()
+}
+
+fn raws(candles: &[ClosedCandle]) -> Vec<String> {
+    candles.iter().map(|c| encode_candle(c).unwrap()).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Expect {
+    Incremental,
+    Fallback,
+}
+
+type Store = CandleCheckpointStore<redis::aio::MultiplexedConnection>;
+
+struct Twin {
+    reference: Store,
+    candidate: Store,
+    raw: redis::aio::MultiplexedConnection,
+    series: (String, String),
+    ref_keys: (String, String),
+    new_keys: (String, String),
+}
+
+impl Twin {
+    async fn new(raw: redis::aio::MultiplexedConnection) -> Self {
+        let reference = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::python()).unwrap();
+        let candidate = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::shadow()).unwrap();
+        let series = (PRODUCT.to_string(), TIMEFRAME.to_string());
+        let ref_keys = (
+            reference.checkpoint_key(PRODUCT, TIMEFRAME).unwrap(),
+            reference.history_key(PRODUCT, TIMEFRAME).unwrap(),
+        );
+        let new_keys = (
+            candidate.checkpoint_key(PRODUCT, TIMEFRAME).unwrap(),
+            candidate.history_key(PRODUCT, TIMEFRAME).unwrap(),
+        );
+        Self {
+            reference,
+            candidate,
+            raw,
+            series,
+            ref_keys,
+            new_keys,
+        }
+    }
+
+    /// Install an identical stored state on both namespaces: history entries,
+    /// an optional checkpoint, and fresh TTLs.
+    async fn reset(&mut self, stored: &[String], checkpoint: Option<&str>) {
+        let mut pipe = redis::pipe();
+        pipe.cmd("DEL")
+            .arg(&self.ref_keys.0)
+            .arg(&self.ref_keys.1)
+            .arg(&self.new_keys.0)
+            .arg(&self.new_keys.1);
+        if !stored.is_empty() {
+            pipe.cmd("RPUSH").arg(&self.ref_keys.1).arg(stored);
+            pipe.cmd("RPUSH").arg(&self.new_keys.1).arg(stored);
+        }
+        if let Some(ck) = checkpoint {
+            pipe.cmd("SET").arg(&self.ref_keys.0).arg(ck);
+            pipe.cmd("SET").arg(&self.new_keys.0).arg(ck);
+        }
+        pipe.cmd("EXPIRE").arg(&self.ref_keys.1).arg(TTL);
+        pipe.cmd("EXPIRE").arg(&self.new_keys.1).arg(TTL);
+        if checkpoint.is_some() {
+            pipe.cmd("EXPIRE").arg(&self.ref_keys.0).arg(TTL);
+            pipe.cmd("EXPIRE").arg(&self.new_keys.0).arg(TTL);
+        }
+        pipe.query_async::<()>(&mut self.raw).await.unwrap();
+    }
+
+    async fn read_side(
+        raw: &mut redis::aio::MultiplexedConnection,
+        ck: &str,
+        hk: &str,
+    ) -> (Vec<String>, Option<String>, i64) {
+        redis::pipe()
+            .cmd("LRANGE")
+            .arg(hk)
+            .arg(0)
+            .arg(-1)
+            .cmd("GET")
+            .arg(ck)
+            .cmd("TTL")
+            .arg(hk)
+            .query_async(raw)
+            .await
+            .unwrap()
+    }
+
+    /// One differential step: reference full-send vs candidate incremental
+    /// from an identical stored state; requires identical end state, the
+    /// expected decision, and the expected EVAL count (1 clean, 2 healed).
+    async fn run_step(
+        &mut self,
+        seq: usize,
+        cls: &str,
+        step: (
+            Vec<String>,
+            Option<String>,
+            Vec<ClosedCandle>,
+            ClosedCandle,
+            Expect,
+            usize,
+            bool,
+        ),
+        capacity: usize,
+    ) -> (usize, usize) {
+        let (stored, checkpoint, history, latest, expect, expect_evals, with_histories) = step;
+        self.reset(&stored, checkpoint.as_deref()).await;
+        self.reference
+            .set_history_capacities(&[(self.series.clone(), capacity)])
+            .unwrap();
+        self.candidate
+            .set_history_capacities(&[(self.series.clone(), capacity)])
+            .unwrap();
+        let histories = if with_histories {
+            HashMap::from([(self.series.clone(), history)])
+        } else {
+            HashMap::new()
+        };
+        self.reference
+            .save_checkpoints(
+                std::slice::from_ref(&latest),
+                &histories,
+                Some(SAVE_TIMEOUT),
+                FlushMode::Full,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("seq {seq} {cls}: reference full-send failed: {e}"));
+        let summary = self
+            .candidate
+            .save_checkpoints_isolated(
+                std::slice::from_ref(&latest),
+                &histories,
+                Some(SAVE_TIMEOUT),
+                FlushMode::Incremental,
+            )
+            .await;
+        assert!(
+            summary.failed.is_empty(),
+            "seq {seq} {cls}: candidate failed: {:?}",
+            summary.failed
+        );
+        assert_eq!(
+            summary.written,
+            vec![self.series.clone()],
+            "seq {seq} {cls}: written"
+        );
+        match expect {
+            Expect::Incremental => assert!(
+                summary.incremental == 1 && summary.fallback == 0,
+                "seq {seq} {cls}: expected incremental, got {summary:?}"
+            ),
+            Expect::Fallback => assert!(
+                summary.fallback == 1 && summary.incremental == 0,
+                "seq {seq} {cls}: expected fallback, got {summary:?}"
+            ),
+        }
+        assert_eq!(summary.evals, expect_evals, "seq {seq} {cls}: EVAL count");
+        let (ref_hist, ref_ck, ref_ttl) =
+            Self::read_side(&mut self.raw, &self.ref_keys.0, &self.ref_keys.1).await;
+        let (new_hist, new_ck, new_ttl) =
+            Self::read_side(&mut self.raw, &self.new_keys.0, &self.new_keys.1).await;
+        assert_eq!(ref_hist, new_hist, "seq {seq} {cls}: history diverged");
+        assert_eq!(ref_ck, new_ck, "seq {seq} {cls}: checkpoint diverged");
+        assert!(
+            ref_ttl > 0 && new_ttl > 0,
+            "seq {seq} {cls}: TTL missing ({ref_ttl}/{new_ttl})"
+        );
+        (summary.incremental, summary.fallback)
+    }
+}
+
+fn try_start_redis() -> Option<common::Server> {
+    match std::process::Command::new("redis-server")
+        .arg("--version")
+        .output()
+    {
+        Ok(output) if output.status.success() => Some(common::start_redis()),
+        _ => {
+            eprintln!(
+                "SKIP checkpoint_incremental: no redis-server on PATH; \
+                 the differential test needs a real valkey"
+            );
+            None
+        }
+    }
+}
+
+/// Plain resend body shared by classes whose draw is too narrow.
+fn resend_body(
+    history: Vec<ClosedCandle>,
+) -> (
+    Vec<String>,
+    Option<String>,
+    Vec<ClosedCandle>,
+    ClosedCandle,
+    Expect,
+    usize,
+    bool,
+) {
+    let stored = raws(&history);
+    let ck = stored.last().cloned();
+    let latest = history.last().unwrap().clone();
+    (stored, ck, history, latest, Expect::Incremental, 1, true)
+}
+
+#[tokio::test]
+async fn incremental_matches_full_send_on_seeded_sequences() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut twin = Twin::new(raw).await;
+    let mut rng = Rng(RNG_SEED);
+    let (mut sequences, mut incremental, mut fallback) = (0usize, 0usize, 0usize);
+    let mut class_hits = [0usize; 20];
+
+    for seq in 0..SEQUENCES {
+        let class = rng.below(20) as usize;
+        // Small capacities force trims and wraps; occasionally go wide.
+        let capacity = if rng.below(10) < 7 {
+            1 + rng.below(6) as usize
+        } else {
+            7 + rng.below(34) as usize
+        };
+        let first = BASE + rng.below(500) as i64 * INTERVAL;
+        let n = 1 + rng.below(capacity as u64) as usize;
+        let history = window(first, n);
+        let stored_raw = raws(&history);
+        class_hits[class] += 1;
+
+        // Each body is total over its draw (narrow draws degrade inside).
+        let (stored, checkpoint, h, latest, expect, evals, with_histories): (
+            Vec<String>,
+            Option<String>,
+            Vec<ClosedCandle>,
+            ClosedCandle,
+            Expect,
+            usize,
+            bool,
+        ) = match class {
+            // 0: clean append below capacity (cold seed when n == 1).
+            0 => {
+                let stored = if n == 1 {
+                    Vec::new()
+                } else {
+                    stored_raw[..n - 1].to_vec()
+                };
+                let ck = stored.last().cloned();
+                let latest = history.last().unwrap().clone();
+                (
+                    stored,
+                    ck,
+                    history.clone(),
+                    latest,
+                    Expect::Incremental,
+                    1,
+                    true,
+                )
+            }
+            // 1: steady-state append at capacity (trimmed head).
+            1 => {
+                if n != capacity {
+                    resend_body(history.clone())
+                } else {
+                    let mut stored = vec![encode_candle(&candle(first - INTERVAL)).unwrap()];
+                    stored.extend_from_slice(&stored_raw[..n - 1]);
+                    let ck = stored.last().cloned().unwrap();
+                    let latest = history.last().unwrap().clone();
+                    (
+                        stored,
+                        Some(ck),
+                        history.clone(),
+                        latest,
+                        Expect::Incremental,
+                        1,
+                        true,
+                    )
+                }
+            }
+            // 2: identical resend.
+            2 => resend_body(history.clone()),
+            // 3: tail amendment (same start, corrected close).
+            3 => {
+                let mut amended = history.clone();
+                let tail_start = amended.last().unwrap().start;
+                *amended.last_mut().unwrap() = candle_with(tail_start, "101.1");
+                let latest = amended.last().unwrap().clone();
+                (
+                    stored_raw.clone(),
+                    stored_raw.last().cloned(),
+                    amended,
+                    latest,
+                    Expect::Incremental,
+                    1,
+                    true,
+                )
+            }
+            // 4: stale checkpoint (a newer close won the race).
+            4 => {
+                let latest = history.last().unwrap().clone();
+                (
+                    stored_raw.clone(),
+                    Some(encode_candle(&candle(first + 999 * INTERVAL)).unwrap()),
+                    history.clone(),
+                    latest,
+                    Expect::Fallback,
+                    2,
+                    true,
+                )
+            }
+            // 5: gap (incoming jumps over missing closes).
+            5 => {
+                let far = candle(first + (n as i64 + 2) * INTERVAL);
+                // Keep the window within capacity.
+                let base = if n < capacity {
+                    history.clone()
+                } else {
+                    history[1..].to_vec()
+                };
+                let mut gapped = base.clone();
+                gapped.push(far.clone());
+                (
+                    stored_raw.clone(),
+                    stored_raw.last().cloned(),
+                    gapped,
+                    far,
+                    Expect::Fallback,
+                    2,
+                    true,
+                )
+            }
+            // 6: older-than-tail (stored ran ahead of the caller).
+            6 => {
+                let mut stored = stored_raw.clone();
+                stored.push(encode_candle(&candle(first + n as i64 * INTERVAL)).unwrap());
+                let ck = stored.last().cloned().unwrap();
+                let latest = history.last().unwrap().clone();
+                (
+                    stored,
+                    Some(ck),
+                    history.clone(),
+                    latest,
+                    Expect::Fallback,
+                    2,
+                    true,
+                )
+            }
+            // 7: duplicate middle start in stored.
+            7 => {
+                let mut stored = stored_raw.clone();
+                if n >= 2 {
+                    stored.insert(1, stored_raw[1].clone());
+                } else {
+                    stored.push(stored_raw[0].clone());
+                }
+                let ck = stored.last().cloned();
+                let latest = history.last().unwrap().clone();
+                (
+                    stored,
+                    ck,
+                    history.clone(),
+                    latest,
+                    Expect::Fallback,
+                    2,
+                    true,
+                )
+            }
+            // 8: out-of-order stored entries.
+            8 => {
+                if n < 2 {
+                    resend_body(history.clone())
+                } else {
+                    let mut stored = stored_raw.clone();
+                    stored.swap(0, 1);
+                    let ck = stored.last().cloned();
+                    let latest = history.last().unwrap().clone();
+                    (
+                        stored,
+                        ck,
+                        history.clone(),
+                        latest,
+                        Expect::Fallback,
+                        2,
+                        true,
+                    )
+                }
+            }
+            // 9: malformed stored entry.
+            9 => {
+                let mut stored = stored_raw.clone();
+                stored[rng.below(n as u64) as usize] = "not-json{{{".to_string();
+                let ck = stored_raw.last().cloned();
+                let latest = history.last().unwrap().clone();
+                (
+                    stored,
+                    ck,
+                    history.clone(),
+                    latest,
+                    Expect::Fallback,
+                    2,
+                    true,
+                )
+            }
+            // 10: middle mutation (repair-shaped correction the caller holds).
+            10 => {
+                if n < 3 {
+                    resend_body(history.clone())
+                } else {
+                    let mut mutated = history.clone();
+                    let mid = n / 2;
+                    mutated[mid] = candle_with(mutated[mid].start, "100.9");
+                    let latest = mutated.last().unwrap().clone();
+                    (
+                        stored_raw.clone(),
+                        stored_raw.last().cloned(),
+                        mutated,
+                        latest,
+                        Expect::Fallback,
+                        2,
+                        true,
+                    )
+                }
+            }
+            // 11: over-capacity stored window.
+            11 => {
+                let full = window(first, capacity);
+                let full_raw = raws(&full);
+                let mut stored = vec![encode_candle(&candle(first - INTERVAL)).unwrap()];
+                stored.extend_from_slice(&full_raw);
+                let ck = stored.last().cloned().unwrap();
+                let latest = full.last().unwrap().clone();
+                (stored, Some(ck), full, latest, Expect::Fallback, 2, true)
+            }
+            // 12: evicted history (stored shorter than the window).
+            12 => {
+                if n < 4 {
+                    resend_body(history.clone())
+                } else {
+                    let latest = history.last().unwrap().clone();
+                    (
+                        stored_raw[n - 2..].to_vec(),
+                        stored_raw.last().cloned(),
+                        history.clone(),
+                        latest,
+                        Expect::Fallback,
+                        2,
+                        true,
+                    )
+                }
+            }
+            // 13: checkpoint key missing (history intact).
+            13 => {
+                let latest = history.last().unwrap().clone();
+                (
+                    stored_raw.clone(),
+                    None,
+                    history.clone(),
+                    latest,
+                    Expect::Incremental,
+                    1,
+                    true,
+                )
+            }
+            // 14: checkpoint key garbage (undecodable prior).
+            14 => {
+                let latest = history.last().unwrap().clone();
+                (
+                    stored_raw.clone(),
+                    Some("garbage{{{".to_string()),
+                    history.clone(),
+                    latest,
+                    Expect::Incremental,
+                    1,
+                    true,
+                )
+            }
+            // 15: empty stored with a multi-candle window (needs a seed).
+            15 => {
+                if n < 2 {
+                    // Cold single-candle seed goes incremental.
+                    let latest = history.last().unwrap().clone();
+                    (
+                        Vec::new(),
+                        None,
+                        history.clone(),
+                        latest,
+                        Expect::Incremental,
+                        1,
+                        true,
+                    )
+                } else {
+                    let latest = history.last().unwrap().clone();
+                    (
+                        Vec::new(),
+                        None,
+                        history.clone(),
+                        latest,
+                        Expect::Fallback,
+                        2,
+                        true,
+                    )
+                }
+            }
+            // 16: unsorted caller window. Swapping the tail fails legacy
+            // validation on both sides before any EVAL; swapping the middle
+            // passes validation, runs one declined EVAL, and heals.
+            16 => {
+                if n < 2 {
+                    resend_body(history.clone())
+                } else if n < 3 || rng.below(2) == 0 {
+                    let mut shuffled = history.clone();
+                    let last_idx = shuffled.len() - 1;
+                    shuffled.swap(last_idx, last_idx - 1);
+                    let bad = shuffled.last().unwrap().clone();
+                    twin.reset(&stored_raw, stored_raw.last().map(String::as_str))
+                        .await;
+                    twin.reference
+                        .set_history_capacities(&[(twin.series.clone(), capacity)])
+                        .unwrap();
+                    twin.candidate
+                        .set_history_capacities(&[(twin.series.clone(), capacity)])
+                        .unwrap();
+                    let histories = HashMap::from([(twin.series.clone(), shuffled)]);
+                    let ref_err = twin
+                        .reference
+                        .save_checkpoints(
+                            std::slice::from_ref(&bad),
+                            &histories,
+                            Some(SAVE_TIMEOUT),
+                            FlushMode::Full,
+                        )
+                        .await
+                        .unwrap_err();
+                    assert!(
+                        format!("{ref_err}").contains("does not match its latest candle"),
+                        "seq {seq} unsorted-tail: unexpected ref error {ref_err}"
+                    );
+                    let summary = twin
+                        .candidate
+                        .save_checkpoints_isolated(
+                            std::slice::from_ref(&bad),
+                            &histories,
+                            Some(SAVE_TIMEOUT),
+                            FlushMode::Incremental,
+                        )
+                        .await;
+                    assert_eq!(summary.written.len(), 0, "seq {seq} unsorted-tail");
+                    assert_eq!(summary.failed.len(), 1, "seq {seq} unsorted-tail");
+                    assert_eq!(summary.evals, 0, "seq {seq} unsorted-tail: no EVAL");
+                    let (ref_hist, ref_ck, _) =
+                        Twin::read_side(&mut twin.raw, &twin.ref_keys.0, &twin.ref_keys.1).await;
+                    let (new_hist, new_ck, _) =
+                        Twin::read_side(&mut twin.raw, &twin.new_keys.0, &twin.new_keys.1).await;
+                    assert_eq!(stored_raw, ref_hist, "seq {seq} unsorted-tail: ref wrote");
+                    assert_eq!(ref_hist, new_hist, "seq {seq} unsorted-tail: diverged");
+                    assert_eq!(ref_ck, new_ck, "seq {seq} unsorted-tail: ck diverged");
+                    sequences += 1;
+                    continue;
+                } else {
+                    let mut shuffled = history.clone();
+                    shuffled.swap(0, 1);
+                    let latest = shuffled.last().unwrap().clone();
+                    (
+                        stored_raw.clone(),
+                        stored_raw.last().cloned(),
+                        shuffled,
+                        latest,
+                        Expect::Fallback,
+                        2,
+                        true,
+                    )
+                }
+            }
+            // 17: latest ahead of the window (client-side divert to full).
+            17 => {
+                let ahead = candle(first + n as i64 * INTERVAL);
+                (
+                    stored_raw.clone(),
+                    stored_raw.last().cloned(),
+                    history.clone(),
+                    ahead,
+                    Expect::Fallback,
+                    1,
+                    true,
+                )
+            }
+            // 18: no caller history at all (payload-only merge divert).
+            18 => (
+                stored_raw.clone(),
+                stored_raw.last().cloned(),
+                Vec::new(),
+                history.last().unwrap().clone(),
+                Expect::Fallback,
+                1,
+                false,
+            ),
+            // 19: capacity-one churn (resend, cold seed, shifted append).
+            _ => {
+                let variant = rng.below(3);
+                let center = first + rng.below(50) as i64 * INTERVAL;
+                let one = vec![candle(center)];
+                let one_raw = raws(&one);
+                let (stored, ck) = match variant {
+                    0 => (one_raw.clone(), one_raw.last().cloned()),
+                    1 => (Vec::new(), None),
+                    _ => {
+                        let prev = vec![encode_candle(&candle(center - INTERVAL)).unwrap()];
+                        (prev.clone(), prev.last().cloned())
+                    }
+                };
+                (
+                    stored,
+                    ck,
+                    one.clone(),
+                    one.last().unwrap().clone(),
+                    Expect::Incremental,
+                    1,
+                    true,
+                )
+            }
+        };
+
+        let cap = if class == 19 { 1 } else { capacity };
+        let (di, df) = twin
+            .run_step(
+                seq,
+                &format!("class{class}"),
+                (stored, checkpoint, h, latest, expect, evals, with_histories),
+                cap,
+            )
+            .await;
+        sequences += 1;
+        incremental += di;
+        fallback += df;
+    }
+
+    assert!(
+        incremental > 0 && fallback > 0,
+        "both paths must fire: incremental={incremental} fallback={fallback}"
+    );
+    eprintln!(
+        "differential: sequences={sequences} incremental={incremental} \
+         fallback={fallback} class_hits={class_hits:?}"
+    );
+}
+
+/// Steady-state chain at a realistic width: seed a full 1440-candle window
+/// both ways, then append close by close and require identity every step.
+/// Also reports the measured per-EVAL wire bytes for the rollout note.
+#[tokio::test]
+async fn incremental_chain_at_realistic_width() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut twin = Twin::new(raw).await;
+    let capacity = 1460usize;
+    twin.reference
+        .set_history_capacities(&[(twin.series.clone(), capacity)])
+        .unwrap();
+    twin.candidate
+        .set_history_capacities(&[(twin.series.clone(), capacity)])
+        .unwrap();
+
+    let mut history = window(BASE, 1440);
+    let seed = HashMap::from([(twin.series.clone(), history.clone())]);
+    twin.reference
+        .save_checkpoints(
+            std::slice::from_ref(history.last().unwrap()),
+            &seed,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Full,
+        )
+        .await
+        .unwrap();
+    twin.candidate
+        .save_checkpoints(
+            std::slice::from_ref(history.last().unwrap()),
+            &seed,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Full,
+        )
+        .await
+        .unwrap();
+
+    let mut incr_bytes = 0u64;
+    let mut incr_evals = 0usize;
+    for step in 0..20 {
+        let next = candle(BASE + (1440 + step) as i64 * INTERVAL);
+        history.push(next.clone());
+        if history.len() > capacity {
+            history = history[history.len() - capacity..].to_vec();
+        }
+        let histories = HashMap::from([(twin.series.clone(), history.clone())]);
+        twin.reference
+            .save_checkpoints(
+                std::slice::from_ref(&next),
+                &histories,
+                Some(SAVE_TIMEOUT),
+                FlushMode::Full,
+            )
+            .await
+            .unwrap();
+        let summary = twin
+            .candidate
+            .save_checkpoints_isolated(
+                std::slice::from_ref(&next),
+                &histories,
+                Some(SAVE_TIMEOUT),
+                FlushMode::Incremental,
+            )
+            .await;
+        assert!(summary.failed.is_empty(), "step {step}: {summary:?}");
+        assert_eq!(summary.incremental, 1, "step {step}: {summary:?}");
+        assert_eq!(summary.fallback, 0, "step {step}: {summary:?}");
+        incr_bytes += summary.eval_bytes;
+        incr_evals += summary.evals;
+        let (ref_hist, ref_ck, _) =
+            Twin::read_side(&mut twin.raw, &twin.ref_keys.0, &twin.ref_keys.1).await;
+        let (new_hist, new_ck, _) =
+            Twin::read_side(&mut twin.raw, &twin.new_keys.0, &twin.new_keys.1).await;
+        assert_eq!(ref_hist, new_hist, "step {step}: history diverged");
+        assert_eq!(ref_ck, new_ck, "step {step}: checkpoint diverged");
+        assert_eq!(
+            ref_hist.len(),
+            (1441 + step).min(capacity),
+            "step {step}: width"
+        );
+    }
+    eprintln!(
+        "chain1440: steps=20 incremental_evals={incr_evals} \
+         avg_wire_bytes={} (full-send ships the whole ~1440-candle window)",
+        incr_bytes / (incr_evals.max(1) as u64)
+    );
+}
+
+/// An identical resend must not touch the list: no DEL/RPUSH/LSET/LTRIM.
+#[tokio::test]
+async fn identical_resend_writes_no_list_commands() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut store = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::shadow()).unwrap();
+    let series = (PRODUCT.to_string(), TIMEFRAME.to_string());
+    store
+        .set_history_capacities(&[(series.clone(), 300)])
+        .unwrap();
+    let history = window(BASE, 300);
+    let histories = HashMap::from([(series.clone(), history.clone())]);
+    store
+        .save_checkpoints(
+            std::slice::from_ref(history.last().unwrap()),
+            &histories,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Full,
+        )
+        .await
+        .unwrap();
+
+    let before = cmd_calls(&mut raw).await;
+    let summary = store
+        .save_checkpoints_isolated(
+            std::slice::from_ref(history.last().unwrap()),
+            &histories,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Incremental,
+        )
+        .await;
+    assert!(summary.failed.is_empty(), "{summary:?}");
+    assert_eq!(summary.incremental, 1, "{summary:?}");
+    let after = cmd_calls(&mut raw).await;
+    for cmd in ["rpush", "del", "lset", "ltrim"] {
+        assert_eq!(after[cmd] - before[cmd], 0, "identical resend issued {cmd}");
+    }
+    eprintln!(
+        "resend: incremental EVAL bytes={} (window: 300 candles)",
+        summary.eval_bytes
+    );
+}
+
+async fn cmd_calls(raw: &mut redis::aio::MultiplexedConnection) -> HashMap<&'static str, u64> {
+    let info: String = redis::cmd("INFO")
+        .arg("commandstats")
+        .query_async(raw)
+        .await
+        .unwrap();
+    ["rpush", "del", "lset", "ltrim"]
+        .into_iter()
+        .map(|cmd| {
+            let calls = info
+                .lines()
+                .find(|line| line.starts_with(&format!("cmdstat_{cmd}:")))
+                .and_then(|line| {
+                    line.split(',')
+                        .find_map(|part| part.strip_prefix("calls=").and_then(|v| v.parse().ok()))
+                })
+                .unwrap_or(0);
+            (cmd, calls)
+        })
+        .collect()
+}
