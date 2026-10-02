@@ -111,14 +111,18 @@ impl Twin {
     }
 
     /// Install an identical stored state on both namespaces: history entries,
-    /// an optional checkpoint, and fresh TTLs.
+    /// an optional checkpoint, and fresh TTLs. Side keys are wiped too: a
+    /// stale `:h` from the previous step would attest removed content, and
+    /// every step must start from the restore state (then prime below).
     async fn reset(&mut self, stored: &[String], checkpoint: Option<&str>) {
         let mut pipe = redis::pipe();
         pipe.cmd("DEL")
             .arg(&self.ref_keys.0)
             .arg(&self.ref_keys.1)
+            .arg(format!("{}:h", self.ref_keys.1))
             .arg(&self.new_keys.0)
-            .arg(&self.new_keys.1);
+            .arg(&self.new_keys.1)
+            .arg(format!("{}:h", self.new_keys.1));
         if !stored.is_empty() {
             pipe.cmd("RPUSH").arg(&self.ref_keys.1).arg(stored);
             pipe.cmd("RPUSH").arg(&self.new_keys.1).arg(stored);
@@ -157,7 +161,14 @@ impl Twin {
 
     /// One differential step: reference full-send vs candidate incremental
     /// from an identical stored state; requires identical end state, the
-    /// expected decision, and the expected EVAL count (1 clean, 2 healed).
+    /// expected decision, and the expected EVAL count (1 clean incremental,
+    /// 2 declined-then-healed, 1 diverted-direct). The caller contract is
+    /// latest-excluded: `history` is the pre-image window (the incoming
+    /// `latest` is NOT its tail), mirroring the flush path after the
+    /// restore-prime-flush sequence. `reset` wipes side keys, then the
+    /// candidate primes from the freshly installed stored state exactly
+    /// like production does after a restore — so every step tests the
+    /// steady-state protocol, while the decline path has its own test.
     async fn run_step(
         &mut self,
         seq: usize,
@@ -181,6 +192,16 @@ impl Twin {
         self.candidate
             .set_history_capacities(&[(self.series.clone(), capacity)])
             .unwrap();
+        let primed = self
+            .candidate
+            .prime_side_keys(std::slice::from_ref(&self.series))
+            .await;
+        assert_eq!(
+            primed,
+            usize::from(!stored.is_empty()),
+            "seq {seq} {cls}: restore prime (stored={}, primed={primed})",
+            stored.len(),
+        );
         let histories = if with_histories {
             HashMap::from([(self.series.clone(), history)])
         } else {
@@ -310,7 +331,10 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
             usize,
             bool,
         ) = match class {
-            // 0: clean append below capacity (cold seed when n == 1).
+            // 0: clean append below capacity. The caller window is the
+            // pre-image (latest excluded): for n == 1 it is empty, so the
+            // caller diverts direct to full-send (1 EVAL); otherwise the
+            // append goes incremental (1 EVAL).
             0 => {
                 let stored = if n == 1 {
                     Vec::new()
@@ -319,17 +343,19 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 };
                 let ck = stored.last().cloned();
                 let latest = history.last().unwrap().clone();
-                (
-                    stored,
-                    ck,
-                    history.clone(),
-                    latest,
-                    Expect::Incremental,
-                    1,
-                    true,
-                )
+                let pre_image = history[..n - 1].to_vec();
+                let (expect, evals) = if n == 1 {
+                    (Expect::Fallback, 1)
+                } else {
+                    (Expect::Incremental, 1)
+                };
+                (stored, ck, pre_image, latest, expect, evals, true)
             }
-            // 1: steady-state append at capacity (trimmed head).
+            // 1: steady-state append at capacity (trimmed head). The caller
+            // window is the pre-image including the evicted head (latest
+            // excluded). At capacity 1 the append is degenerate (a 1-wide
+            // cap-3 is unprovable) so the caller diverts direct (1 EVAL);
+            // otherwise shape 3 goes incremental (1 EVAL).
             1 => {
                 if n != capacity {
                     resend_body(history.clone())
@@ -338,20 +364,21 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                     stored.extend_from_slice(&stored_raw[..n - 1]);
                     let ck = stored.last().cloned().unwrap();
                     let latest = history.last().unwrap().clone();
-                    (
-                        stored,
-                        Some(ck),
-                        history.clone(),
-                        latest,
-                        Expect::Incremental,
-                        1,
-                        true,
-                    )
+                    let mut pre_image = vec![candle(first - INTERVAL)];
+                    pre_image.extend_from_slice(&history[..n - 1]);
+                    let (expect, evals) = if capacity == 1 {
+                        (Expect::Fallback, 1)
+                    } else {
+                        (Expect::Incremental, 1)
+                    };
+                    (stored, Some(ck), pre_image, latest, expect, evals, true)
                 }
             }
             // 2: identical resend.
             2 => resend_body(history.clone()),
-            // 3: tail amendment (same start, corrected close).
+            // 3: tail amendment (same start, corrected close). The caller
+            // window is the pre-image with the OLD tail (latest excluded);
+            // shape 4 proves it and LSETs the replacement (1 EVAL).
             3 => {
                 let mut amended = history.clone();
                 let tail_start = amended.last().unwrap().start;
@@ -360,7 +387,7 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 (
                     stored_raw.clone(),
                     stored_raw.last().cloned(),
-                    amended,
+                    history.clone(),
                     latest,
                     Expect::Incremental,
                     1,
@@ -380,7 +407,10 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                     true,
                 )
             }
-            // 5: gap (incoming jumps over missing closes).
+            // 5: gap (incoming jumps over missing closes). Gaps are never
+            // sent as incremental: the caller window is the pre-image
+            // (latest excluded) so the shape decision sees the jump and
+            // diverts direct to full-send (1 EVAL).
             5 => {
                 let far = candle(first + (n as i64 + 2) * INTERVAL);
                 // Keep the window within capacity.
@@ -389,15 +419,13 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 } else {
                     history[1..].to_vec()
                 };
-                let mut gapped = base.clone();
-                gapped.push(far.clone());
                 (
                     stored_raw.clone(),
                     stored_raw.last().cloned(),
-                    gapped,
+                    base,
                     far,
                     Expect::Fallback,
-                    2,
+                    1,
                     true,
                 )
             }
@@ -547,17 +575,20 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 )
             }
             // 15: empty stored with a multi-candle window (needs a seed).
+            // Nothing is primed (prime skips empty lists), so the attempt
+            // declines on the missing side key and heals (2 EVALs).
             15 => {
                 if n < 2 {
-                    // Cold single-candle seed goes incremental.
+                    // Cold single-candle seed declines (empty windows prove
+                    // nothing) and heals with one full-send.
                     let latest = history.last().unwrap().clone();
                     (
                         Vec::new(),
                         None,
                         history.clone(),
                         latest,
-                        Expect::Incremental,
-                        1,
+                        Expect::Fallback,
+                        2,
                         true,
                     )
                 } else {
@@ -643,16 +674,24 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                     )
                 }
             }
-            // 17: latest ahead of the window (client-side divert to full).
+            // 17: latest ahead of the window: a clean steady-state append.
+            // The caller window is already the pre-image, so shape 1 (or
+            // shape 3 at capacity) proves and goes incremental (1 EVAL).
+            // Only the degenerate 1-wide at-capacity append diverts (1 EVAL).
             17 => {
                 let ahead = candle(first + n as i64 * INTERVAL);
+                let (expect, evals) = if n == 1 && capacity == 1 {
+                    (Expect::Fallback, 1)
+                } else {
+                    (Expect::Incremental, 1)
+                };
                 (
                     stored_raw.clone(),
                     stored_raw.last().cloned(),
                     history.clone(),
                     ahead,
-                    Expect::Fallback,
-                    1,
+                    expect,
+                    evals,
                     true,
                 )
             }
@@ -667,28 +706,48 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 false,
             ),
             // 19: capacity-one churn (resend, cold seed, shifted append).
+            // Resend proves (1 EVAL). The cold seed carries no window, so
+            // the caller diverts direct (1 EVAL). The shifted append is the
+            // degenerate 1-wide cap-3: unprovable by construction, so the
+            // caller diverts direct (1 EVAL) with the pre-image window.
             _ => {
                 let variant = rng.below(3);
                 let center = first + rng.below(50) as i64 * INTERVAL;
                 let one = vec![candle(center)];
                 let one_raw = raws(&one);
-                let (stored, ck) = match variant {
-                    0 => (one_raw.clone(), one_raw.last().cloned()),
-                    1 => (Vec::new(), None),
+                let (stored, ck, h, latest, expect, evals, with_histories) = match variant {
+                    0 => (
+                        one_raw.clone(),
+                        one_raw.last().cloned(),
+                        one.clone(),
+                        one.last().unwrap().clone(),
+                        Expect::Incremental,
+                        1,
+                        true,
+                    ),
+                    1 => (
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        one.last().unwrap().clone(),
+                        Expect::Fallback,
+                        1,
+                        false,
+                    ),
                     _ => {
-                        let prev = vec![encode_candle(&candle(center - INTERVAL)).unwrap()];
-                        (prev.clone(), prev.last().cloned())
+                        let prev = candle(center - INTERVAL);
+                        (
+                            vec![encode_candle(&prev).unwrap()],
+                            Some(encode_candle(&prev).unwrap()),
+                            vec![prev],
+                            one.last().unwrap().clone(),
+                            Expect::Fallback,
+                            1,
+                            true,
+                        )
                     }
                 };
-                (
-                    stored,
-                    ck,
-                    one.clone(),
-                    one.last().unwrap().clone(),
-                    Expect::Incremental,
-                    1,
-                    true,
-                )
+                (stored, ck, h, latest, expect, evals, with_histories)
             }
         };
 
@@ -756,15 +815,23 @@ async fn incremental_chain_at_realistic_width() {
         )
         .await
         .unwrap();
+    // Restore-prime-flush, made explicit: the seed full-send heals the side
+    // key, and priming pins the steady-state entry (the first tick must go
+    // incremental, not decline on a missing attestation).
+    assert_eq!(
+        twin.candidate
+            .prime_side_keys(std::slice::from_ref(&twin.series))
+            .await,
+        1,
+        "chain seed did not prime",
+    );
 
     let mut incr_bytes = 0u64;
     let mut incr_evals = 0usize;
     for step in 0..20 {
         let next = candle(BASE + (1440 + step) as i64 * INTERVAL);
-        history.push(next.clone());
-        if history.len() > capacity {
-            history = history[history.len() - capacity..].to_vec();
-        }
+        // Pre-image first: the caller window excludes the incoming latest,
+        // exactly what the flush path sends after the latest split.
         let histories = HashMap::from([(twin.series.clone(), history.clone())]);
         twin.reference
             .save_checkpoints(
@@ -787,8 +854,13 @@ async fn incremental_chain_at_realistic_width() {
         assert!(summary.failed.is_empty(), "step {step}: {summary:?}");
         assert_eq!(summary.incremental, 1, "step {step}: {summary:?}");
         assert_eq!(summary.fallback, 0, "step {step}: {summary:?}");
+        assert_eq!(summary.evals, 1, "step {step}: {summary:?}");
         incr_bytes += summary.eval_bytes;
         incr_evals += summary.evals;
+        history.push(next.clone());
+        if history.len() > capacity {
+            history = history[history.len() - capacity..].to_vec();
+        }
         let (ref_hist, ref_ck, _) =
             Twin::read_side(&mut twin.raw, &twin.ref_keys.0, &twin.ref_keys.1).await;
         let (new_hist, new_ck, _) =
@@ -805,6 +877,223 @@ async fn incremental_chain_at_realistic_width() {
         "chain1440: steps=20 incremental_evals={incr_evals} \
          avg_wire_bytes={} (full-send ships the whole ~1440-candle window)",
         incr_bytes / (incr_evals.max(1) as u64)
+    );
+}
+
+/// Decline-heal-steady progression (the N3 fail-safe loop): an unprimed
+/// series declines (-1) and heals with one full-send that rewrites the side
+/// key, and the very next tick on the advanced inputs goes incremental.
+/// No reset between the flushes: the heal must leave the protocol in the
+/// steady state, with end states identical to the reference both times.
+#[tokio::test]
+async fn decline_heals_then_next_tick_goes_incremental() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut twin = Twin::new(raw).await;
+    let capacity = 64usize;
+    twin.reference
+        .set_history_capacities(&[(twin.series.clone(), capacity)])
+        .unwrap();
+    twin.candidate
+        .set_history_capacities(&[(twin.series.clone(), capacity)])
+        .unwrap();
+    let history = window(BASE, 10);
+    let stored = raws(&history);
+    twin.reset(&stored, stored.last().map(String::as_str)).await;
+    // Deliberately NOT primed: the first touch must decline.
+    let latest = candle(BASE + 10 * INTERVAL);
+    let histories = HashMap::from([(twin.series.clone(), history.clone())]);
+    let first = twin
+        .candidate
+        .save_checkpoints_isolated(
+            std::slice::from_ref(&latest),
+            &histories,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Incremental,
+        )
+        .await;
+    assert!(first.failed.is_empty(), "heal step: {first:?}");
+    assert_eq!(
+        (first.incremental, first.fallback),
+        (0, 1),
+        "heal step: {first:?}"
+    );
+    assert_eq!(first.evals, 2, "heal step: {first:?}");
+    twin.reference
+        .save_checkpoints(
+            std::slice::from_ref(&latest),
+            &histories,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Full,
+        )
+        .await
+        .unwrap();
+    let (ref_hist, ref_ck, _) =
+        Twin::read_side(&mut twin.raw, &twin.ref_keys.0, &twin.ref_keys.1).await;
+    let (new_hist, new_ck, _) =
+        Twin::read_side(&mut twin.raw, &twin.new_keys.0, &twin.new_keys.1).await;
+    assert_eq!(ref_hist, new_hist, "heal step: history diverged");
+    assert_eq!(ref_ck, new_ck, "heal step: checkpoint diverged");
+    // The heal rewrote the side key: the next tick proves immediately.
+    let mut advanced = history.clone();
+    advanced.push(latest.clone());
+    let latest2 = candle(BASE + 11 * INTERVAL);
+    let histories2 = HashMap::from([(twin.series.clone(), advanced)]);
+    let second = twin
+        .candidate
+        .save_checkpoints_isolated(
+            std::slice::from_ref(&latest2),
+            &histories2,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Incremental,
+        )
+        .await;
+    assert!(second.failed.is_empty(), "steady step: {second:?}");
+    assert_eq!(
+        (second.incremental, second.fallback),
+        (1, 0),
+        "steady step: {second:?}"
+    );
+    assert_eq!(second.evals, 1, "steady step: {second:?}");
+    twin.reference
+        .save_checkpoints(
+            std::slice::from_ref(&latest2),
+            &histories2,
+            Some(SAVE_TIMEOUT),
+            FlushMode::Full,
+        )
+        .await
+        .unwrap();
+    let (ref_hist2, ref_ck2, _) =
+        Twin::read_side(&mut twin.raw, &twin.ref_keys.0, &twin.ref_keys.1).await;
+    let (new_hist2, new_ck2, _) =
+        Twin::read_side(&mut twin.raw, &twin.new_keys.0, &twin.new_keys.1).await;
+    assert_eq!(ref_hist2, new_hist2, "steady step: history diverged");
+    assert_eq!(ref_ck2, new_ck2, "steady step: checkpoint diverged");
+}
+
+/// Forced-heal cap per tick: with more due series than
+/// FORCED_HEAL_CAP_PER_CALL, one flush forces exactly the cap and the rest
+/// go incremental. Jitter offsets are zero at a 1-second interval
+/// (hash % 1 == 0 for every series), so a short sleep makes every series
+/// due deterministically — no timing flakes, just a 1.2 s pause.
+#[tokio::test]
+async fn forced_heals_are_capped_per_tick() {
+    use zenith::stream::checkpoint::FORCED_HEAL_CAP_PER_CALL;
+
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut store = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::shadow()).unwrap();
+    store.set_forced_heal_interval_secs(1).unwrap();
+    let count = FORCED_HEAL_CAP_PER_CALL + 1;
+    let series: Vec<(String, String)> = (0..count)
+        .map(|i| (format!("P{i:03}-USD"), TIMEFRAME.to_string()))
+        .collect();
+    let caps: Vec<((String, String), usize)> = series.iter().map(|s| (s.clone(), 64)).collect();
+    store.set_history_capacities(&caps).unwrap();
+    // Per-series candles: series identity comes from the candle itself, so
+    // every window below carries its own product id.
+    let pcandle = |product: &str, start: i64| {
+        let raw = format!(
+            "{{\"v\":2,\"s\":{start},\"o\":\"100.1\",\"h\":\"101.2\",\"l\":\"99.9\",\
+             \"c\":\"100.5\",\"q\":\"3\",\"n\":4,\"x\":false,\"xn\":0,\"xt\":0}}"
+        );
+        decode_candle(product, TIMEFRAME, &raw).unwrap()
+    };
+    // Identical 1-wide stored windows, primed: every series starts steady.
+    let mut pipe = redis::pipe();
+    for s in &series {
+        let hk = store.history_key(&s.0, &s.1).unwrap();
+        let ck = store.checkpoint_key(&s.0, &s.1).unwrap();
+        let c0_raw = encode_candle(&pcandle(&s.0, BASE)).unwrap();
+        pipe.cmd("DEL")
+            .arg(&ck)
+            .arg(&hk)
+            .arg(format!("{hk}:h"))
+            .cmd("RPUSH")
+            .arg(&hk)
+            .arg(c0_raw.clone())
+            .cmd("SET")
+            .arg(&ck)
+            .arg(c0_raw)
+            .cmd("EXPIRE")
+            .arg(&hk)
+            .arg(TTL)
+            .cmd("EXPIRE")
+            .arg(&ck)
+            .arg(TTL);
+    }
+    pipe.query_async::<()>(&mut raw).await.unwrap();
+    assert_eq!(store.prime_side_keys(&series).await, count);
+    // Flush 1 appends everywhere (incremental) and schedules every series'
+    // forced slot at now + 0.
+    let h1: HashMap<(String, String), Vec<ClosedCandle>> = series
+        .iter()
+        .map(|s| (s.clone(), vec![pcandle(&s.0, BASE)]))
+        .collect();
+    let latest1: Vec<ClosedCandle> = series
+        .iter()
+        .map(|s| pcandle(&s.0, BASE + INTERVAL))
+        .collect();
+    let first = store
+        .save_checkpoints_isolated(&latest1, &h1, Some(SAVE_TIMEOUT), FlushMode::Incremental)
+        .await;
+    assert!(first.failed.is_empty(), "flush 1: {first:?}");
+    assert_eq!(first.incremental, count, "flush 1: {first:?}");
+    // Past every zero offset: all due series are due on flush 2.
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    let h2: HashMap<(String, String), Vec<ClosedCandle>> = series
+        .iter()
+        .map(|s| {
+            (
+                s.clone(),
+                vec![pcandle(&s.0, BASE), pcandle(&s.0, BASE + INTERVAL)],
+            )
+        })
+        .collect();
+    let latest2: Vec<ClosedCandle> = series
+        .iter()
+        .map(|s| pcandle(&s.0, BASE + 2 * INTERVAL))
+        .collect();
+    let second = store
+        .save_checkpoints_isolated(&latest2, &h2, Some(SAVE_TIMEOUT), FlushMode::Incremental)
+        .await;
+    assert!(second.failed.is_empty(), "flush 2: {second:?}");
+    assert_eq!(
+        second.forced_heals, FORCED_HEAL_CAP_PER_CALL,
+        "flush 2: {second:?}"
+    );
+    assert_eq!(second.incremental, 1, "flush 2: {second:?}");
+    assert_eq!(
+        second.fallback, FORCED_HEAL_CAP_PER_CALL,
+        "flush 2: {second:?}"
+    );
+    assert_eq!(second.evals, count, "flush 2: {second:?}");
+    assert_eq!(second.written.len(), count, "flush 2: {second:?}");
+    // Spot-check: a forced series holds exactly the appended window.
+    let hk0 = store.history_key(&series[0].0, &series[0].1).unwrap();
+    let listed: Vec<String> = redis::cmd("LRANGE")
+        .arg(&hk0)
+        .arg(0)
+        .arg(-1)
+        .query_async(&mut raw)
+        .await
+        .unwrap();
+    assert_eq!(
+        listed,
+        vec![
+            encode_candle(&pcandle(&series[0].0, BASE)).unwrap(),
+            encode_candle(&pcandle(&series[0].0, BASE + INTERVAL)).unwrap(),
+            encode_candle(&pcandle(&series[0].0, BASE + 2 * INTERVAL)).unwrap(),
+        ]
     );
 }
 
@@ -1094,11 +1383,10 @@ async fn incremental_cpu_gate() {
             shape.to_string(),
             prior_hash.clone(),
             stored.len().to_string(),
-            if *shape == "1" || *shape == "3" {
-                head_start
-            } else {
-                "0".to_string()
-            },
+            // Every shape proves the head (the script declines resends and
+            // amendments over a mismatched head), so the real head travels
+            // on all four shapes; only second_start stays "0" off shape 3.
+            head_start,
             if *shape == "3" {
                 second_start
             } else {

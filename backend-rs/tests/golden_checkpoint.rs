@@ -31,8 +31,15 @@ fn from_encoded(product_id: &str, timeframe: &str, raw: &str) -> ClosedCandle {
     decode_candle(product_id, timeframe, raw).unwrap()
 }
 
+/// Suffix-hash side keys (`:h`) are Rust-protocol metadata: the Python path
+/// that recorded this fixture never writes them, and the differential spec
+/// pins list-content equality only for the same reason. The golden compares
+/// the Python-visible keyspace, so side keys are filtered from the dump —
+/// their lifecycle is pinned by the differential (prime/heal/progression),
+/// not here.
 async fn dump(conn: &mut redis::aio::MultiplexedConnection) -> Value {
     let mut keys: Vec<String> = redis::cmd("KEYS").arg("*").query_async(conn).await.unwrap();
+    keys.retain(|k| !k.ends_with(":h"));
     keys.sort();
     let mut out = serde_json::Map::new();
     for key in keys {

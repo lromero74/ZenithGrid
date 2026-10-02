@@ -533,6 +533,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     /// the latest-only EVAL whenever the caller's window already proves the
     /// merge is a tail replace or a clean append, else the legacy shape (the
     /// caller counts that divert as a fallback).
+    ///
+    /// Contract: `history` is the pre-image window and MUST NOT contain the
+    /// incoming `candle` (latest-excluded). The shape decision compares the
+    /// candle against the window tail, and every hash/start expectation
+    /// describes the stored state the window is attesting.
     fn checkpoint_command(
         &mut self,
         candle: &ClosedCandle,
@@ -600,39 +605,40 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             }
             let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
             let hlen = encoded_history.len();
+            // Caller contract (latest-excluded): `history` is the pre-image
+            // window — it ends at the last PERSISTED candle and never
+            // contains the incoming `candle` (the flush path splits the
+            // latest out; see the service tick). Passing a latest-included
+            // window is fail-safe but never proves: the length and hash
+            // expectations below describe the stored state, so an included
+            // latest only ever declines into a full-send heal.
             // Side-key convention: the key attests the stored window MINUS
             // its head (suffix hash). The evicted head's bytes are
             // unknowable to the caller by construction, so no caller-side
             // hash can cover them; the head's POSITION is proven
             // structurally (LINDEX 0/1 starts) instead. N1: every hash runs
             // over these exact encoded strings — never re-serialized.
-            // prior proves the stored suffix the caller overlaps:
-            //  1: stored == caller-minus-tail -> caller[1..len-1];
-            //  2/4: stored == caller -> caller[1..];
-            //  3: stored[1..] == caller[..cap-1] (steady-state shift).
-            // new attests the post-write stored suffix for the next tick.
-            let prior_parts: &[String] = match shape {
-                1 => window_slice(&encoded_history, true, true),
-                3 => window_slice(&encoded_history, false, true),
-                _ => window_slice(&encoded_history, true, false),
-            };
-            let prior_hash = history_hash(prior_parts);
+            // prior proves the stored suffix, which under this contract is
+            // always the caller window minus its head: caller[1..] for every
+            // shape. new attests the post-write stored suffix for the next
+            // tick: resends keep the suffix, appends shift it by one, and
+            // amendments replace its tail.
+            let prior_hash = history_hash(window_slice(&encoded_history, true, false));
             let mut grown: Vec<String> = Vec::with_capacity(hlen);
             if shape == 2 {
                 grown.extend_from_slice(window_slice(&encoded_history, true, false));
-            } else {
+            } else if shape == 4 {
                 grown.extend_from_slice(window_slice(&encoded_history, true, true));
+                grown.push(payload.clone());
+            } else {
+                grown.extend_from_slice(window_slice(&encoded_history, true, false));
                 grown.push(payload.clone());
             }
             let new_hash = history_hash(&grown);
-            // Expected STORED starts (what the Lua probes must find):
-            // appends prove the stored tail (caller[len-2]); resends and
-            // amendments prove the caller tail itself. Shape 3's stored head
-            // is the evicted candle (caller head minus one interval).
-            let tail_start = match shape {
-                1 | 3 if hlen >= 2 => history[hlen - 2].start,
-                _ => tail_start,
-            };
+            // Expected STORED starts (what the Lua probes must find): under
+            // the latest-excluded contract the caller window IS the stored
+            // window, so head/tail/second come straight from it. (decide's
+            // tail_start is the caller tail by construction.)
             let cmd = eval_command(
                 IncrementalCommand {
                     key,
@@ -642,15 +648,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     shape,
                     prior_hash,
                     history_len: hlen,
-                    head_start: Some(if shape == 3 {
-                        history[0].start - interval
-                    } else {
-                        history[0].start
-                    }),
-                    second_start: if shape == 3 {
+                    head_start: Some(history[0].start),
+                    second_start: if shape == 3 && hlen >= 2 {
                         // Shape 3 implies len == cap >= 2 (decide_shape):
-                        // stored[1] must be the caller's head.
-                        Some(history[0].start)
+                        // stored[1] must be the caller's second candle.
+                        Some(history[1].start)
                     } else {
                         None
                     },
@@ -989,6 +991,10 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     /// latest-only EVAL and whatever the script declines is healed by one
     /// legacy full-send in the same call. Never returns `Err`: every outcome
     /// lands in the summary.
+    ///
+    /// Contract: each series' `histories` entry is its pre-image window
+    /// (latest-excluded — see `checkpoint_command`). The service tick splits
+    /// the unflushed latest out before calling.
     pub async fn save_checkpoints_isolated(
         &mut self,
         candles: &[ClosedCandle],
@@ -1521,5 +1527,25 @@ mod tests {
             ]
         );
         assert_eq!(&args[8..], &["h0", "h1", "h2"]);
+    }
+
+    #[test]
+    fn side_key_suffix_cannot_collide_with_a_series_key() {
+        use crate::stream::timeframes::TIMEFRAMES;
+        // The side key is `{history_key}:h`. It can never name a real
+        // series: ':' is rejected in product ids, and no supported
+        // timeframe ends in ":h" (so stripping the suffix never parses as a
+        // valid product/timeframe pair either).
+        assert!(!is_valid_product_id("BTC-USD:h"));
+        assert!(!is_valid_product_id(":h"));
+        assert!(!is_valid_product_id("BTC:h-USD"));
+        assert!(is_valid_product_id("BTC-USD"));
+        for (timeframe, _) in TIMEFRAMES {
+            assert!(
+                !timeframe.ends_with(":h"),
+                "timeframe {timeframe} collides with the side-key suffix"
+            );
+            assert!(seconds(&format!("{timeframe}:h")).is_none());
+        }
     }
 }
