@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.34] - 2026-10-02
+
+### Fixed
+
+- Delisted pairs no longer scream on every tick: a dead product (5 straight repair rounds of "no such pair" errors, confirmed one strike per round so a busy coin can't fast-track itself) is parked automatically and stops spamming the log, and repeat price-fetch warnings are throttled to one per pair every 15 minutes. Also drops a leftover database index from the exchange-scoping migration (already applied in production; only fresh databases notice).
+
 ## [v3.57.33] - 2026-10-02
 
 ### Fixed
