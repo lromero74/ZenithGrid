@@ -141,6 +141,94 @@ def bodies_equal(path, first, second):
     return _close(normalize(path, first), normalize(path, second))
 
 
+# Routes whose bodies legitimately move between two sequential fetches
+# (live balances/prices/counters). On a DIFF these — and only these — are
+# re-probed back-to-back; anything structural still fails. (C-092.)
+VOLATILE = {
+    "/api/account/aggregate-value",
+    "/api/account/balances",
+    "/api/performance/summary",
+}
+REPROBE_ATTEMPTS = 3
+
+
+def strict_close(a, b):
+    """Structure + keys + JSON types exactly; numerics within tolerance.
+
+    Unlike _close, an int and a float never match even at equal value (the
+    backends emitted different JSON types — a real serialization divergence),
+    and bools never match numbers. Ints and floats each get the same relative
+    tolerance (counters move live too); everything else must be identical.
+    """
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, int) and isinstance(b, int):
+        if a == b:
+            return True
+        spread = max(abs(a), abs(b))
+        return spread != 0 and abs(a - b) <= max(FLOAT_REL_TOL * spread, FLOAT_ABS_TOL)
+    if isinstance(a, float) and isinstance(b, float):
+        if a == b:
+            return True
+        spread = max(abs(a), abs(b))
+        return spread != 0 and abs(a - b) <= max(FLOAT_REL_TOL * spread, FLOAT_ABS_TOL)
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(strict_close(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(strict_close(x, y) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
+
+
+def strict_equal(path, first, second):
+    return strict_close(normalize(path, first), normalize(path, second))
+
+
+def probe(template, path, token, fetcher=fetch):
+    """Fetch one path from both backends; (same: bool, report: str).
+
+    Volatile routes compare strict from the first fetch and, on a 200/200
+    body DIFF, re-probe back-to-back up to REPROBE_ATTEMPTS total pairs so a
+    live-numbers race can settle. Status mismatches and non-volatile routes
+    never re-probe; a persistent DIFF logs both (truncated) bodies.
+    """
+    (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
+    strict = template in VOLATILE
+    first_ok = strict_equal(template, pb, rb) if strict else bodies_equal(template, pb, rb)
+    if ps == rs and first_ok:
+        return True, f"OK   GET {path} python={ps} rust={rs}"
+    if strict and ps == rs == 200:
+        for _ in range(REPROBE_ATTEMPTS - 1):
+            (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
+            if ps == rs == 200 and strict_equal(template, pb, rb):
+                return True, f"OK   GET {path} python={ps} rust={rs} (re-probe settled)"
+        return False, diff_report(path, ps, pb, rs, rb) + " (persistent after re-probe)"
+    return False, diff_report(path, ps, pb, rs, rb)
+
+
+# Bodies can be large (bot lists) and carry the smoke user's own data, so a
+# DIFF logs a truncated excerpt of each side — enough to name the divergent
+# field, never headers or tokens (those are never passed here).
+DIFF_BODY_CHARS = 1000
+
+
+def _clip(raw):
+    try:
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+    except Exception:
+        text = "<undecodable body>"
+    if len(text) <= DIFF_BODY_CHARS:
+        return text
+    return text[:DIFF_BODY_CHARS] + f"...<truncated {len(text) - DIFF_BODY_CHARS} chars>"
+
+
+def diff_report(path, python_status, python_body, rust_status, rust_body):
+    return (
+        f"DIFF GET {path} python={python_status} rust={rust_status}\n"
+        f"  python_body={_clip(python_body)}\n"
+        f"  rust_body={_clip(rust_body)}"
+    )
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ledger")
@@ -159,9 +247,8 @@ def main():
         if not paths:
             print(f"SKIP GET {r['path']} (no live values for its path parameters)")
         for path in paths:
-            (ps, pb), (rs, rb) = fetch(8100, path, tok), fetch(8200, path, tok)
-            same = ps == rs and bodies_equal(r["path"], pb, rb)
-            print(f"{'OK  ' if same else 'DIFF'} GET {path} python={ps} rust={rs}")
+            same, report = probe(r["path"], path, tok)
+            print(report)
             failed += not same
             checked += 1
     print(f"live parity: {checked - failed}/{checked} identical")

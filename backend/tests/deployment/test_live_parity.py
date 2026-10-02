@@ -72,3 +72,72 @@ def test_key_sets_still_exact():
     first = {"id": 68, "stats": {"a": 1}}
     second = {"id": 68}
     assert not live_parity.bodies_equal("/api/bots/", body(first), body(second))
+
+
+def test_diff_report_logs_both_bodies():
+    report = live_parity.diff_report("/api/bots/", 200, body({"id": 68}), 200, body({"id": 69}))
+    assert "python_body=" in report and "rust_body=" in report
+    assert '"id": 68' in report and '"id": 69' in report
+
+
+def test_diff_report_truncates_long_bodies():
+    big = body({"blob": "x" * 5000})
+    report = live_parity.diff_report("/api/bots/", 200, big, 200, body({}))
+    assert "truncated" in report
+    assert len(report) < 5000
+
+
+AGG = "/api/account/aggregate-value"
+
+
+def scripted(pairs):
+    calls = {"n": 0}
+
+    def fake_fetch(port, path, token):
+        pair = pairs[min(calls["n"] // 2, len(pairs) - 1)]
+        calls["n"] += 1
+        return pair[0] if port == 8100 else pair[1]
+
+    fake_fetch.calls = calls
+    return fake_fetch
+
+
+def test_volatile_number_race_settles_on_reprobe():
+    raced = (body({"total_value": 100.0000001}), body({"total_value": 101.5}))
+    settled = (body({"total_value": 101.5}), body({"total_value": 101.5}))
+    fetch = scripted([((200, raced[0]), (200, raced[1])), ((200, settled[0]), (200, settled[1]))])
+    same, report = live_parity.probe(AGG, AGG, "tok", fetcher=fetch)
+    assert same
+    assert report.startswith("OK")
+
+
+def test_volatile_key_drift_fails_after_reprobes():
+    dropped = (body({"total_value": 1.0, "cash": 2.0}), body({"total_value": 1.0}))
+    fetch = scripted([((200, dropped[0]), (200, dropped[1]))])
+    same, report = live_parity.probe(AGG, AGG, "tok", fetcher=fetch)
+    assert not same
+    assert "rust_body=" in report
+    assert fetch.calls["n"] == 6  # initial pair + 2 re-probe pairs
+
+
+def test_volatile_type_drift_fails():
+    typed = (body({"bot_count": 5}), body({"bot_count": 5.0}))
+    fetch = scripted([((200, typed[0]), (200, typed[1]))])
+    same, _ = live_parity.probe(AGG, AGG, "tok", fetcher=fetch)
+    assert not same
+
+
+def test_status_mismatch_never_reprobed():
+    fetch = scripted([((500, body({"error": 1})), (200, body({})))])
+    same, _ = live_parity.probe(AGG, AGG, "tok", fetcher=fetch)
+    assert not same
+    assert fetch.calls["n"] == 2  # exactly one pair, no re-probe
+
+
+def test_nonvolatile_route_never_reprobed():
+    raced = (body({"running_days": 14.6}), body({"running_days": 15.9}))
+    fetch = scripted([((200, raced[0]), (200, raced[1]))])
+    same, report = live_parity.probe(STATS, STATS, "tok", fetcher=fetch)
+    assert not same
+    assert fetch.calls["n"] == 2
+    assert "rust_body=" in report
