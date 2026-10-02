@@ -158,3 +158,207 @@ class TestPriorCloseUnfillable:
         }
         assert prior_close_unfillable_keys(errors) == {("ALIGN-USD", "ONE_DAY")}
         assert prior_close_unfillable_keys({}) == set()
+
+
+class TestDeadProductTracker:
+    """Hysteresis (P1d round 2): a transient 404 never parks a live pair;
+    sustained 404-class failures confirm; any success clears (relist
+    auto-clears). Non-404 errors are neutral; INVALID_ARGUMENT never
+    counts (client errors must not park)."""
+
+    def _tracker(self):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        return DeadProductTracker()
+
+    def test_single_404_is_not_dead(self):
+        tracker = self._tracker()
+        tracker.note_failure("OMNI-USD", "404 NOT_FOUND")
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_flapping_resets_the_streak(self):
+        tracker = self._tracker()
+        for _ in range(4):
+            tracker.note_failure("OMNI-USD", "ticker not found (negative cached)")
+        tracker.note_success("OMNI-USD")
+        for _ in range(4):
+            tracker.note_failure("OMNI-USD", "ticker not found (negative cached)")
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_sustained_404s_confirm(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("IOTX-USD", "404 NOT_FOUND")
+        assert tracker.confirmed("IOTX-USD")
+        assert tracker.confirmed_products() == {"IOTX-USD"}
+
+    def test_non_404_errors_are_neutral(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_failure("STORJ-USD", "404 NOT_FOUND")
+        tracker.note_failure("STORJ-USD", "timed out after 5s")
+        assert not tracker.confirmed("STORJ-USD")
+        tracker.note_failure("STORJ-USD", "404 NOT_FOUND")
+        assert tracker.confirmed("STORJ-USD")
+
+    def test_invalid_argument_never_counts(self):
+        tracker = self._tracker()
+        for _ in range(10):
+            tracker.note_failure("OMNI-USD", "400 INVALID_ARGUMENT")
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_success_clears_confirmation(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("BADGER-USD", "404 NOT_FOUND")
+        assert tracker.confirmed("BADGER-USD")
+        tracker.note_success("BADGER-USD")
+        assert not tracker.confirmed("BADGER-USD")
+        assert tracker.confirmed_products() == set()
+
+    def test_products_are_independent(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("OMNI-USD", "404 NOT_FOUND")
+        assert tracker.confirmed("OMNI-USD")
+        assert not tracker.confirmed("IOTX-USD")
+
+
+DEAD = ("OMNI-USD", "ONE_MINUTE")
+
+
+@pytest.mark.asyncio
+async def test_repair_loop_confirms_sustained_404s():
+    """Five repair cycles failing 404-class feed the tracker to confirmed."""
+    from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.return_value = {DEAD: 5}
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {} if restart_only else {DEAD: 1}
+    pipeline.get_repair_fences.return_value = {DEAD: None}
+    pipeline.get_repair_gap_windows.return_value = {DEAD: (1_790_485_200, 1_790_485_500)}
+    pipeline.get_restart_repair_prior_candles.return_value = {}
+    pipeline.apply_backfill = AsyncMock(return_value={})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.return_value = RequirementBackfillResult(
+        completed={}, deferred=(), errors={DEAD: "404 NOT_FOUND"},
+        request_count=1, coverage_windows={}, authoritative_empty_starts={},
+    )
+    iterations = 0
+
+    async def sleep(_seconds):
+        nonlocal iterations
+        iterations += 1
+        if iterations == DEAD_PRODUCT_CONFIRM_CYCLES:
+            raise asyncio.CancelledError
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+        requirement_loader=MagicMock(), backfill=backfill, sleep=sleep,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert backfill.backfill_requirements.await_count == DEAD_PRODUCT_CONFIRM_CYCLES
+    assert supervisor._dead_tracker.confirmed("OMNI-USD")
+
+
+def test_confirmed_dead_reaches_parked_exempt_and_unblocks_warmup():
+    """A subscribed dead pair reads as listed (verdict TRANSIENT), but the
+    confirmed-dead force-include still parks it so warmup can complete."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock as _MagicMock
+    from app.market_stream.candle_store import CandleStore
+
+    LIVE = ("BTC-USD", "ONE_MINUTE")
+    pipeline = _MagicMock()
+    store = _MagicMock(spec=CandleStore)
+    store.contiguous_count.side_effect = lambda product, timeframe, lookback: 200
+    store.get_health.side_effect = lambda product, timeframe: SimpleNamespace(
+        value="healthy" if product == "BTC-USD" else "warming"
+    )
+    store.get_history.return_value = []
+    pipeline.store = store
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+        requirement_loader=MagicMock(), backfill=AsyncMock(),
+        sleep=AsyncMock(),
+    )
+    supervisor._requirements = {DEAD: 200, LIVE: 200}
+    supervisor._desired_eligible_products = {"OMNI-USD", "BTC-USD"}
+    supervisor._eligible_products = {"OMNI-USD", "BTC-USD"}
+    supervisor.health = _MagicMock()
+    for _ in range(5):
+        supervisor._dead_tracker.note_failure("OMNI-USD", "404 NOT_FOUND")
+
+    supervisor._record_candle_health()
+
+    payload = supervisor.health.record_warmup.call_args[0][0]
+    assert payload["series_parked_exempt"] == 1
+    assert payload["series_total"] == 1  # only BTC counts: OMNI left the denominator
+    assert payload["complete"] is True  # BTC ready + OMNI parked: warmup unblocked
+
+
+class TestDeadProductTrackerCycle:
+    """B1/B2 delta: strikes are per-CYCLE per product (7 failing timeframes
+    in one cycle = 1 strike), and window timestamps containing 404 must not
+    count as strikes."""
+
+    def _tracker(self):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        return DeadProductTracker()
+
+    def test_seven_timeframes_one_cycle_is_one_strike(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        errors = {
+            ("OMNI-USD", tf): "404 NOT_FOUND"
+            for tf in ("ONE_MINUTE", "FIVE_MINUTE", "ONE_HOUR", "FOUR_HOUR",
+                       "ONE_DAY", "ONE_WEEK", "ONE_MONTH")
+        }
+        tracker.note_cycle(errors, completed_keys=set(), quiet_keys=set())
+        assert not tracker.confirmed("OMNI-USD")
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_cycle(errors, completed_keys=set(), quiet_keys=set())
+        assert tracker.confirmed("OMNI-USD")
+
+    def test_window_timestamp_containing_404_is_not_a_strike(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        message = (
+            "empty candles response for OMNI-USD/ONE_MINUTE "
+            "window 1790404000-1790407600"
+        )
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES + 3):
+            tracker.note_failure("OMNI-USD", message)
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_real_404_with_timestamp_still_counts(self):
+        tracker = self._tracker()
+        tracker.note_failure("OMNI-USD", "404 NOT_FOUND window 1790488800-1790492400")
+        assert tracker._strikes == {"OMNI-USD": 1}
+
+    def test_any_success_in_cycle_clears_despite_other_404s(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_cycle(
+                {("OMNI-USD", "ONE_MINUTE"): "404 NOT_FOUND"},
+                completed_keys=set(), quiet_keys=set(),
+            )
+        tracker.note_cycle(
+            {("OMNI-USD", "ONE_MINUTE"): "404 NOT_FOUND"},
+            completed_keys={("OMNI-USD", "FIVE_MINUTE")}, quiet_keys=set(),
+        )
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_quiet_alive_window_clears(self):
+        tracker = self._tracker()
+        tracker.note_failure("OMNI-USD", "404 NOT_FOUND")
+        tracker.note_cycle({}, completed_keys=set(), quiet_keys={("OMNI-USD", "ONE_MINUTE")})
+        assert not tracker.confirmed("OMNI-USD")
+        assert tracker._strikes == {}
