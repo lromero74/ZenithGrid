@@ -713,6 +713,10 @@
           "purpose": "Shared requestAnimationFrame loop: one rAF drives every mounted PriceBarFx canvas instead of one loop per bar."
         },
         {
+          "file": "components/positions/priceBarFx/personality.ts",
+          "purpose": "Stable per-deal seed and bounded 'personality' knobs (frost, icicle spacing/length, cold concentration, shimmer phase, cracks) so bars at the same depth differ (pure, unit-tested)."
+        },
+        {
           "file": "components/positions/priceBarFx/sim.ts",
           "purpose": "Pixel-grid simulation for the fire and ice effects (pure, unit-tested)."
         },

@@ -16,6 +16,7 @@ import {
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
 import { usePriceBarEffects } from './priceBarEffects'
 import { PriceBarFx } from './priceBarFx/PriceBarFx'
+import { seedFromId } from './priceBarFx/personality'
 import { fxHeadroom } from './priceBarFx/sim'
 import { HEAT_SLIDER_DEFAULT, iceDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
 import type { Position, StrategyConfig } from '../../types'
@@ -369,7 +370,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               fillWidthPct={Math.max(0, Math.min(100 - priceData.fillStart, priceData.fillWidth))}
               intensity={fxIntensity}
               fx={fx}
-              seed={5}
+              seed={seedFromId(position.id)}
             />
           )}
 
