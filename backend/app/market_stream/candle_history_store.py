@@ -13,16 +13,34 @@ requirement set the pipeline configured (built by
 per-timeframe numbers of its own.
 """
 
+import logging
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, desc, func, select
+from sqlalchemy import delete, desc, func, select, text
 
-from app.market_stream.models import ClosedCandle
+from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.models.trading import StreamCandleHistory
+from app.utils.candle_utils import TIMEFRAME_MAP
 
-_PK_COLUMNS = ("product_id", "timeframe", "start")
+logger = logging.getLogger(__name__)
+
+#: Venue carried on EVERY statement touching stream_candle_history (D3, C-058).
+#: Single-venue reality today; the column (migration 108) keeps a second
+#: venue's closes from ever colliding with these rows.
+DEFAULT_HISTORY_EXCHANGE = "coinbase"
+
+_PK_COLUMNS = ("exchange", "product_id", "timeframe", "start")
+
+#: Dropped pairs keep their stored rows for this long (measured from the
+#: table's updated_at column) before the low-frequency sweep removes them.
+HISTORY_SWEEP_GRACE_SECONDS = 7 * 24 * 60 * 60
+
+#: Upper bound on rows removed by one sweep call; leftovers wait for the next
+#: sweep. Every sweep delete stays a range delete (start < cutoff).
+HISTORY_SWEEP_DELETE_CAP = 5000
 
 
 def history_window_limit(lookback: int) -> int:
@@ -32,12 +50,37 @@ def history_window_limit(lookback: int) -> int:
     return lookback + 1
 
 
+def trim_lookback_for(
+    requirements: Mapping[tuple[str, str], int],
+    product_id: str,
+    timeframe: str,
+) -> int | None:
+    """Validated trim lookback for one pair, or None when trimming is forbidden (D2).
+
+    None on empty/unloaded requirements, on pairs with no known requirement, and
+    on unvalidated (non-positive-integer) lookbacks. The flusher chunk site
+    writes AND trims nothing in those cases; dropped pairs are decided only by
+    the low-frequency sweep, never here.
+    """
+    if not requirements:
+        return None
+    lookback = requirements.get((product_id, timeframe))
+    try:
+        history_window_limit(lookback)
+    except (TypeError, ValueError):
+        return None
+    return lookback
+
+
 def _decimal(value: Any) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
-def _to_record(candle: ClosedCandle) -> StreamCandleHistory:
+def _to_record(candle: ClosedCandle, exchange: str = DEFAULT_HISTORY_EXCHANGE) -> StreamCandleHistory:
+    if not exchange or not isinstance(exchange, str):
+        raise ValueError("candle history exchange must be a non-empty string")
     return StreamCandleHistory(
+        exchange=exchange,
         product_id=candle.product_id,
         timeframe=candle.timeframe,
         start=candle.start,
@@ -70,13 +113,69 @@ def _to_candle(row: StreamCandleHistory) -> ClosedCandle:
     )
 
 
+def _validate_stored_row(row: StreamCandleHistory, exchange: str) -> ClosedCandle:
+    """Source-guard for resume reads: a stored row must satisfy the same contract the live path enforces.
+
+    Anything the live store would reject (unknown venue, bad product, unsupported
+    timeframe, misaligned start, inconsistent OHLC, negative volume/counts) raises
+    ValueError so the caller can reject the row instead of resuming from it.
+    """
+    if row.exchange != exchange:
+        raise ValueError(f"stored candle leaks across exchanges: {row.exchange!r} != {exchange!r}")
+    if not is_valid_product_id(row.product_id):
+        raise ValueError(f"stored candle has an invalid product id: {row.product_id!r}")
+    if row.timeframe not in TIMEFRAME_MAP:
+        raise ValueError(f"stored candle has an unsupported timeframe: {row.timeframe!r}")
+    interval = TIMEFRAME_MAP[row.timeframe]
+    if (
+        not isinstance(row.start, int)
+        or isinstance(row.start, bool)
+        or row.start < 0
+        or row.start % interval != 0
+    ):
+        raise ValueError(f"stored candle start is not aligned to {row.timeframe}: {row.start!r}")
+    return _to_candle(row)
+
+
+def find_resume_holes(candles: Iterable[ClosedCandle], timeframe: str) -> frozenset[int]:
+    """Starts missing inside an otherwise-ordered window; repair backfills exactly these."""
+    ordered = sorted(candles, key=lambda candle: candle.start)
+    if len(ordered) < 2:
+        return frozenset()
+    interval = TIMEFRAME_MAP[timeframe]
+    held = {candle.start for candle in ordered}
+    return frozenset(
+        start for start in range(ordered[0].start, ordered[-1].start + 1, interval) if start not in held
+    )
+
+
+def is_resume_window_stale(
+    candles: Iterable[ClosedCandle],
+    lookback: int,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """True when downtime outlasted the retained window: even the newest stored close is older than one full window."""
+    ordered = sorted(candles, key=lambda candle: candle.start)
+    if not ordered:
+        return False
+    checked = now or datetime.now(timezone.utc)
+    if checked.tzinfo is None or checked.utcoffset() is None:
+        raise ValueError("resume staleness requires a timezone-aware now")
+    interval = TIMEFRAME_MAP[ordered[-1].timeframe]
+    newest_possible = (int(checked.timestamp()) // interval) * interval
+    return ordered[-1].start < newest_possible - lookback * interval
+
+
 def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
     """Single-statement upsert for one candle row.
 
     The live close writer and the repair backfill can persist the same
-    (product, timeframe, start) concurrently; SELECT-then-INSERT (merge)
+    (exchange, product, timeframe, start) concurrently; SELECT-then-INSERT (merge)
     loses that race with a primary-key violation. ON CONFLICT DO UPDATE
-    resolves it atomically on both Postgres and sqlite.
+    resolves it atomically on both Postgres and sqlite. The conflict target is
+    the migrated primary key, so a target that no longer matches a unique index
+    fails loudly here instead of silently duplicating rows.
     """
     table = StreamCandleHistory.__table__
     values = {
@@ -103,29 +202,43 @@ async def persist_one_series(
     timeframe: str,
     candles: Iterable[ClosedCandle],
     lookback: int,
+    exchange: str = DEFAULT_HISTORY_EXCHANGE,
 ) -> int:
     """Upsert one series' closes plus its trim in a single transaction.
 
     One transaction per chunk (v3.57.29): a big-batch timeout loses the
     in-flight chunk, not the batch — earlier chunks stay committed and the
     repair path re-fills the rest. Strict: failures raise (the caller
-    decides whether to swallow or abort).
+    decides whether to swallow or abort). The lookback is validated BEFORE
+    any write, so an unvalidated requirement never trims (D2).
     """
+    history_window_limit(lookback)
     written = 0
     async with session_factory() as session:
         async with session.begin():
             dialect_name = session.get_bind().dialect.name
+            if dialect_name == "postgresql":
+                # C-063 lever 1: this data is reconstructible market history
+                # (holes become repair work), so per-commit WAL fsync buys
+                # nothing. SET LOCAL scopes it to this transaction: no other
+                # writer is affected, and it never leaks past the commit.
+                await session.execute(text("SET LOCAL synchronous_commit = off"))
             # Deterministic row order: two writers persisting the same
             # series must acquire row locks in the same order, or their
             # upserts can deadlock (2026-10-01 incident).
             for candle in sorted(candles, key=lambda c: c.start):
-                await session.execute(_upsert_statement(dialect_name, _to_record(candle)))
+                await session.execute(_upsert_statement(dialect_name, _to_record(candle, exchange)))
                 written += 1
-            await _trim_series(session, product_id, timeframe, lookback)
+            await _trim_series(session, product_id, timeframe, lookback, exchange)
     return written
 
 
-def _trim_statement(product_id: str, timeframe: str, lookback: int) -> Any:
+def _trim_statement(
+    product_id: str,
+    timeframe: str,
+    lookback: int,
+    exchange: str = DEFAULT_HISTORY_EXCHANGE,
+) -> Any:
     """One range DELETE keeping the newest window of a series.
 
     The previous ``NOT IN (kept...)`` form locked the trimmed rows in scan
@@ -133,11 +246,13 @@ def _trim_statement(product_id: str, timeframe: str, lookback: int) -> Any:
     deadlocked (~80 asyncpg DeadlockDetected in 12h on prod, 2026-10-01).
     A single ``start < cutoff`` predicate over an ordered subquery takes row
     locks in index order on every writer, so concurrent trims cannot cycle.
+    Exchange-scoped (D3): one venue's trim never touches another's rows.
     """
     window = history_window_limit(lookback)
     kept = (
         select(StreamCandleHistory.start)
         .where(
+            StreamCandleHistory.exchange == exchange,
             StreamCandleHistory.product_id == product_id,
             StreamCandleHistory.timeframe == timeframe,
         )
@@ -147,21 +262,27 @@ def _trim_statement(product_id: str, timeframe: str, lookback: int) -> Any:
     )
     cutoff = select(func.min(kept.c.start)).scalar_subquery()
     return delete(StreamCandleHistory).where(
+        StreamCandleHistory.exchange == exchange,
         StreamCandleHistory.product_id == product_id,
         StreamCandleHistory.timeframe == timeframe,
         StreamCandleHistory.start < cutoff,
     )
 
 
-async def _trim_series(session: Any, product_id: str, timeframe: str, lookback: int) -> None:
-    await session.execute(_trim_statement(product_id, timeframe, lookback))
+async def _trim_series(session: Any, product_id: str, timeframe: str, lookback: int, exchange: str) -> None:
+    await session.execute(_trim_statement(product_id, timeframe, lookback, exchange))
 
 
 async def load_history_windows(
     session_factory: Callable[[], Any],
     lookbacks: Mapping[tuple[str, str], int],
+    exchange: str = DEFAULT_HISTORY_EXCHANGE,
 ) -> dict[tuple[str, str], tuple[ClosedCandle, ...]]:
-    """Newest stored window per series, oldest first; missing series map to ()."""
+    """Newest stored window per series, oldest first; missing series map to ().
+
+    Exchange-scoped (D3): only this venue's rows are read. Rows failing the
+    source-guard are rejected (counted in the log), never resumed from (D4).
+    """
     windows: dict[tuple[str, str], tuple[ClosedCandle, ...]] = {}
     async with session_factory() as session:
         for (product_id, timeframe), lookback in lookbacks.items():
@@ -170,6 +291,7 @@ async def load_history_windows(
                     await session.execute(
                         select(StreamCandleHistory)
                         .where(
+                            StreamCandleHistory.exchange == exchange,
                             StreamCandleHistory.product_id == product_id,
                             StreamCandleHistory.timeframe == timeframe,
                         )
@@ -180,7 +302,126 @@ async def load_history_windows(
                 .scalars()
                 .all()
             )
-            windows[(product_id, timeframe)] = tuple(
-                _to_candle(row) for row in reversed(rows)
-            )
+            valid: list[ClosedCandle] = []
+            rejected = 0
+            for row in rows:
+                try:
+                    valid.append(_validate_stored_row(row, exchange))
+                except (TypeError, ValueError):
+                    rejected += 1
+            if rejected:
+                logger.warning(
+                    "candle history resume rejected %d corrupt rows (non-fatal): product=%s timeframe=%s",
+                    rejected,
+                    product_id,
+                    timeframe,
+                )
+            windows[(product_id, timeframe)] = tuple(reversed(valid))
     return windows
+
+
+async def sweep_dropped_series(
+    session_factory: Callable[[], Any],
+    requirements: Mapping[tuple[str, str], int],
+    *,
+    grace_seconds: int = HISTORY_SWEEP_GRACE_SECONDS,
+    delete_cap: int = HISTORY_SWEEP_DELETE_CAP,
+    now: datetime | None = None,
+) -> dict[str, int]:
+    """Low-frequency sweep (D2): remove stored rows for series that left requirements and aged past grace.
+
+    Grace is measured from the table's updated_at column per series; a series
+    with no measurable timestamp survives (fail closed). With empty requirements
+    nothing is knowable — the sweep deletes nothing. Every delete stays a range
+    delete (start < cutoff) bounded by delete_cap; leftovers wait for the next
+    sweep. Counts are logged; failures raise to the (non-fatal) caller.
+    """
+    result = {"series_checked": 0, "series_swept": 0, "series_surviving_grace": 0, "rows_deleted": 0}
+    if not requirements:
+        return result
+    if (
+        not isinstance(delete_cap, int)
+        or isinstance(delete_cap, bool)
+        or delete_cap <= 0
+        or not isinstance(grace_seconds, int)
+        or isinstance(grace_seconds, bool)
+        or grace_seconds < 0
+    ):
+        raise ValueError("sweep grace and delete cap must be non-negative integers")
+    checked = now or datetime.now(timezone.utc)
+    if checked.tzinfo is None or checked.utcoffset() is None:
+        raise ValueError("sweep requires a timezone-aware now")
+    cutoff_time = checked - timedelta(seconds=grace_seconds)
+    async with session_factory() as session:
+        async with session.begin():
+            series = (
+                (
+                    await session.execute(
+                        select(
+                            StreamCandleHistory.exchange,
+                            StreamCandleHistory.product_id,
+                            StreamCandleHistory.timeframe,
+                            func.max(StreamCandleHistory.updated_at),
+                        ).group_by(
+                            StreamCandleHistory.exchange,
+                            StreamCandleHistory.product_id,
+                            StreamCandleHistory.timeframe,
+                        )
+                    )
+                )
+                .all()
+            )
+            for exchange, product_id, timeframe, max_updated in series:
+                result["series_checked"] += 1
+                if (product_id, timeframe) in requirements:
+                    continue
+                measured = _as_aware_utc(max_updated)
+                if measured is None or measured >= cutoff_time:
+                    result["series_surviving_grace"] += 1
+                    continue
+                starts = [
+                    row[0]
+                    for row in (
+                        await session.execute(
+                            select(StreamCandleHistory.start)
+                            .where(
+                                StreamCandleHistory.exchange == exchange,
+                                StreamCandleHistory.product_id == product_id,
+                                StreamCandleHistory.timeframe == timeframe,
+                            )
+                            .order_by(StreamCandleHistory.start)
+                            .limit(delete_cap + 1)
+                        )
+                    ).all()
+                ]
+                if not starts:
+                    continue
+                cutoff = starts[-1] + 1 if len(starts) <= delete_cap else starts[delete_cap]
+                deleted = (
+                    await session.execute(
+                        delete(StreamCandleHistory).where(
+                            StreamCandleHistory.exchange == exchange,
+                            StreamCandleHistory.product_id == product_id,
+                            StreamCandleHistory.timeframe == timeframe,
+                            StreamCandleHistory.start < cutoff,
+                        )
+                    )
+                ).rowcount
+                result["series_swept"] += 1
+                result["rows_deleted"] += deleted or 0
+    logger.info(
+        "candle history sweep: checked=%d swept=%d surviving_grace=%d rows_deleted=%d",
+        result["series_checked"],
+        result["series_swept"],
+        result["series_surviving_grace"],
+        result["rows_deleted"],
+    )
+    return result
+
+
+def _as_aware_utc(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value

@@ -1078,22 +1078,16 @@ class AITeamRun(Base):
 class StreamCandleHistory(Base):
     """Durable per-series window of closed streaming candles for restart resume.
 
-    Keyed on (product_id, timeframe, start). Each series keeps its effective
-    lookback plus the forming/live-edge candle; trim-on-write bounds the table.
-    Candle rows are exchange-global market data, not per-account state.
+    Keyed on (exchange, product_id, timeframe, start) since migration 108: one
+    venue's closes must never collide with another's. Each series keeps its
+    effective lookback plus the forming/live-edge candle; trim-on-write bounds
+    the table. The only index is the primary key (C-058).
     """
 
     __tablename__ = "stream_candle_history"
-    __table_args__ = (
-        Index(
-            "ix_stream_candle_history_series_start",
-            "product_id",
-            "timeframe",
-            "start",
-        ),
-        {"schema": "trading"},
-    )
+    __table_args__ = ({"schema": "trading"},)
 
+    exchange = Column(String, primary_key=True, nullable=False, default="coinbase", server_default="coinbase")
     product_id = Column(String, primary_key=True)
     timeframe = Column(String, primary_key=True)
     start = Column(BigInteger, primary_key=True)
@@ -1106,4 +1100,4 @@ class StreamCandleHistory(Base):
     is_synthetic = Column(Boolean, nullable=False, default=False)
     synthetic_count = Column(Integer, nullable=False, default=0)
     synthetic_total = Column(Integer, nullable=False, default=0)
-    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, index=True)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
