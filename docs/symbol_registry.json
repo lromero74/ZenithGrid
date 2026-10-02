@@ -1845,6 +1845,7 @@
       "_encode_candle",
       "_encode_fields",
       "_fnv1a32",
+      "_suffix_token",
       "advance_descriptor",
       "decide_incremental_shape",
       "descriptor_from_raws",
