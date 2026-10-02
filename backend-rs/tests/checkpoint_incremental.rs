@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use zenith::stream::checkpoint::{
-    CandleCheckpointStore, FlushMode, Namespace, decode_candle, encode_candle,
+    CandleCheckpointStore, CheckpointFlushSummary, DivertReasons, FlushMode, Namespace,
+    decode_candle, encode_candle,
 };
 use zenith::stream::models::ClosedCandle;
 
@@ -488,7 +489,10 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
             // 9: malformed stored entry.
             9 => {
                 let mut stored = stored_raw.clone();
-                stored[rng.below(n as u64) as usize] = "not-json{{{".to_string();
+                // Within the token suffix / probes (older middle entries are
+                // probe-invisible by design; the forced heal converges them).
+                let idx = n - 1 - rng.below(n.min(10) as u64) as usize;
+                stored[idx] = "not-json{{{".to_string();
                 let ck = stored_raw.last().cloned();
                 let latest = history.last().unwrap().clone();
                 (
@@ -507,7 +511,10 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                     resend_body(history.clone())
                 } else {
                     let mut mutated = history.clone();
-                    let mid = n / 2;
+                    // Inside the token suffix (last K=16 window-minus-head
+                    // entries): older divergence is probe-invisible by
+                    // design and converges via the forced heal.
+                    let mid = (n / 2).max(n.saturating_sub(10));
                     mutated[mid] = candle_with(mutated[mid].start, "100.9");
                     let latest = mutated.last().unwrap().clone();
                     (
@@ -1503,4 +1510,276 @@ async fn incremental_cpu_gate() {
         );
     }
     eprintln!("cpu_gate: width={width} calls/shape={CPU_GATE_CALLS} verdict=PASS");
+}
+
+// ---------------------------------------------------------------------------
+// Catch-up (shape 5) + descriptor shape 4: the service flushes whatever closed
+// since the last flush, so lag > 1 is the normal case, not the exception.
+// ---------------------------------------------------------------------------
+
+type Series = (String, String);
+
+struct Rig {
+    store: Store,
+    raw: redis::aio::MultiplexedConnection,
+    series: Series,
+    ck: String,
+    hk: String,
+    capacity: usize,
+    /// The service's in-memory window (what it would flush).
+    window: Vec<ClosedCandle>,
+    next_start: i64,
+}
+
+impl Rig {
+    /// Fresh store, a full window seeded through the legacy full-send and
+    /// primed exactly like a restore.
+    async fn seeded(raw: redis::aio::MultiplexedConnection, capacity: usize, n: usize) -> Self {
+        let mut store = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::shadow()).unwrap();
+        let series = (PRODUCT.to_string(), TIMEFRAME.to_string());
+        store
+            .set_history_capacities(&[(series.clone(), capacity)])
+            .unwrap();
+        let window = window(BASE, n);
+        let pre = window[..n - 1].to_vec();
+        store
+            .save_checkpoints(
+                std::slice::from_ref(window.last().unwrap()),
+                &HashMap::from([(series.clone(), pre)]),
+                Some(SAVE_TIMEOUT),
+                FlushMode::Full,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.prime_side_keys(std::slice::from_ref(&series)).await,
+            1
+        );
+        let ck = store.checkpoint_key(PRODUCT, TIMEFRAME).unwrap();
+        let hk = store.history_key(PRODUCT, TIMEFRAME).unwrap();
+        Self {
+            store,
+            raw,
+            series,
+            ck,
+            hk,
+            capacity,
+            next_start: BASE + n as i64 * INTERVAL,
+            window,
+        }
+    }
+
+    /// Close `lag` more minutes in memory (a contiguous run), trim to
+    /// capacity, and flush once.
+    async fn close_and_flush(&mut self, lag: usize) -> CheckpointFlushSummary {
+        for _ in 0..lag {
+            self.window.push(candle(self.next_start));
+            self.next_start += INTERVAL;
+        }
+        if self.window.len() > self.capacity {
+            let cut = self.window.len() - self.capacity;
+            self.window.drain(..cut);
+        }
+        self.flush().await
+    }
+
+    async fn flush(&mut self) -> CheckpointFlushSummary {
+        let latest = self.window.last().unwrap().clone();
+        let pre = self.window[..self.window.len() - 1].to_vec();
+        self.store
+            .save_checkpoints_isolated(
+                std::slice::from_ref(&latest),
+                &HashMap::from([(self.series.clone(), pre)]),
+                Some(SAVE_TIMEOUT),
+                FlushMode::Incremental,
+            )
+            .await
+    }
+
+    async fn assert_stored_equals_window(&mut self, what: &str) {
+        let (hist, ck, ttl) = Twin::read_side(&mut self.raw, &self.ck, &self.hk).await;
+        assert_eq!(hist, raws(&self.window), "{what}: stored list != window");
+        assert_eq!(
+            ck,
+            Some(encode_candle(self.window.last().unwrap()).unwrap()),
+            "{what}: checkpoint != last payload"
+        );
+        assert!(ttl > 0, "{what}: TTL missing");
+    }
+}
+
+fn total_diverts(r: DivertReasons) -> u64 {
+    r.no_history_key + r.short_history + r.tail_mismatch + r.no_desc + r.shape_none + r.prior_none
+}
+
+/// Series filled to capacity, then mixed lag 1-4 batches for 4*capacity
+/// flushes: every flush is one accepted incremental EVAL (shape 1/3/5), the
+/// stored list tracks the retained window exactly, the checkpoint is the last
+/// payload, and nothing heals or diverts.
+#[tokio::test]
+async fn catch_up_chain_at_capacity_never_heals() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    for capacity in [26usize, 32, 48] {
+        let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+        redis::cmd("FLUSHALL")
+            .query_async::<()>(&mut raw)
+            .await
+            .unwrap();
+        let mut rig = Rig::seeded(raw, capacity, capacity).await;
+        let mut rng = Rng(RNG_SEED ^ capacity as u64);
+        let (mut incremental, mut fallback, mut evals) = (0usize, 0usize, 0usize);
+        for step in 0..(4 * capacity) {
+            let lag = 1 + rng.below(4) as usize;
+            let summary = rig.close_and_flush(lag).await;
+            assert!(
+                summary.failed.is_empty(),
+                "cap {capacity} step {step}: {summary:?}"
+            );
+            incremental += summary.incremental;
+            fallback += summary.fallback;
+            evals += summary.evals;
+            rig.assert_stored_equals_window(&format!("cap {capacity} step {step} lag {lag}"))
+                .await;
+        }
+        assert_eq!(
+            incremental,
+            4 * capacity,
+            "cap {capacity}: every flush incremental"
+        );
+        assert_eq!(fallback, 0, "cap {capacity}: zero heals/diverts");
+        assert_eq!(evals, 4 * capacity, "cap {capacity}: one EVAL per flush");
+        assert!(
+            total_diverts(rig.store.divert_reasons()) <= 2,
+            "cap {capacity}"
+        );
+        // The descriptor tracks the stored geometry.
+        let d = rig.store.descriptor(&rig.series).unwrap();
+        assert_eq!(d.hlen, rig.window.len());
+        assert_eq!(d.head, Some(rig.window[0].start));
+        assert_eq!(d.second, Some(rig.window[1].start));
+        assert_eq!(d.tail, rig.window.last().unwrap().start);
+    }
+}
+
+/// Below capacity the window grows through shape 5 too (new width is
+/// hlen + lag); the descriptor and stored list stay exact.
+#[tokio::test]
+async fn catch_up_growth_below_capacity() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 60, 20).await;
+    for lag in [3usize, 2, 4, 1, 5] {
+        let summary = rig.close_and_flush(lag).await;
+        assert_eq!(
+            (summary.incremental, summary.fallback),
+            (1, 0),
+            "lag {lag}: {summary:?}"
+        );
+        rig.assert_stored_equals_window(&format!("lag {lag}")).await;
+    }
+    assert_eq!(total_diverts(rig.store.divert_reasons()), 0);
+}
+
+/// A flush with no new close (retry) is a same-start shape 4 off the
+/// descriptor, then the chain continues.
+#[tokio::test]
+async fn retry_flush_is_incremental_via_descriptor() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 30, 30).await;
+    let first = rig.close_and_flush(3).await;
+    assert_eq!((first.incremental, first.fallback), (1, 0), "{first:?}");
+    let retry = rig.flush().await;
+    assert_eq!((retry.incremental, retry.fallback), (1, 0), "{retry:?}");
+    rig.assert_stored_equals_window("retry").await;
+    let next = rig.close_and_flush(2).await;
+    assert_eq!((next.incremental, next.fallback), (1, 0), "{next:?}");
+    rig.assert_stored_equals_window("after retry").await;
+    assert_eq!(total_diverts(rig.store.divert_reasons()), 0);
+}
+
+/// A one-candle window has an empty pre-image: nothing to prove against,
+/// counted as short_history and sent legacy.
+#[tokio::test]
+async fn empty_pre_image_counts_short_history() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 30, 1).await;
+    let cold = rig.flush().await;
+    assert_eq!(cold.incremental, 0);
+    assert_eq!(rig.store.divert_reasons().short_history, 1);
+    rig.assert_stored_equals_window("cold").await;
+}
+
+/// Over-bound lag (> capacity - K) and a true in-memory gap divert to the
+/// legacy full-send, count their own reason, and still land exact state.
+#[tokio::test]
+async fn catch_up_bound_and_gap_divert_and_heal() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 30, 30).await;
+    // lag 15 > 30 - 16 = 14.
+    let over = rig.close_and_flush(15).await;
+    assert_eq!((over.incremental, over.fallback), (0, 1), "{over:?}");
+    assert_eq!(rig.store.divert_reasons().shape_none, 1);
+    rig.assert_stored_equals_window("over-bound heal").await;
+    // Healed: the chain resumes incrementally.
+    let resume = rig.close_and_flush(3).await;
+    assert_eq!((resume.incremental, resume.fallback), (1, 0), "{resume:?}");
+    rig.assert_stored_equals_window("resume").await;
+    // True gap: the in-memory window skips a minute inside the missed run.
+    rig.next_start += INTERVAL;
+    let gap = rig.close_and_flush(3).await;
+    assert_eq!((gap.incremental, gap.fallback), (0, 1), "{gap:?}");
+    assert!(rig.store.divert_reasons().prior_none + rig.store.divert_reasons().shape_none >= 2);
+    rig.assert_stored_equals_window("gap heal").await;
+}
+
+/// A requested full-send (canonical correction) rewrites the window once,
+/// including a candle deeper than the token suffix (which the incremental
+/// path cannot see by design).
+#[tokio::test]
+async fn requested_full_send_converges_deep_edits() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 40, 40).await;
+    let deep = rig.window[3].start;
+    rig.window[3] = candle_with(deep, "100.9");
+    let invisible = rig.close_and_flush(1).await;
+    assert_eq!(
+        invisible.incremental, 1,
+        "deep edit is probe-invisible: {invisible:?}"
+    );
+    rig.store.request_full_send(rig.series.clone());
+    let heal = rig.close_and_flush(1).await;
+    assert_eq!(
+        (heal.incremental, heal.fallback, heal.forced_heals),
+        (0, 1, 1),
+        "{heal:?}"
+    );
+    rig.assert_stored_equals_window("requested full-send").await;
 }

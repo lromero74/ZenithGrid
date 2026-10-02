@@ -116,14 +116,21 @@ struct IncrementalCommand {
     head_start: Option<i64>,
     second_start: Option<i64>,
     tail_start: i64,
-    payload: String,
+    /// One payload for shapes 1-4; shape 5 (catch-up) carries the missed
+    /// closes plus the incoming, oldest first, behind a count.
+    payloads: Vec<String>,
     new_hash: String,
 }
 
 impl IncrementalCommand {
     fn argv(self) -> Vec<String> {
         let opt = |v: Option<i64>| v.map(|s| s.to_string()).unwrap_or_default();
-        vec![
+        let mut mid: Vec<String> = Vec::with_capacity(self.payloads.len() + 1);
+        if self.shape == 5 {
+            mid.push(self.payloads.len().to_string());
+        }
+        mid.extend(self.payloads);
+        let mut argv = vec![
             "EVAL".to_string(),
             SAVE_INCREMENTAL_LUA.to_string(),
             "2".to_string(),
@@ -135,11 +142,117 @@ impl IncrementalCommand {
             opt(self.head_start),
             opt(self.second_start),
             self.tail_start.to_string(),
-            self.payload,
-            self.new_hash,
-            self.capacity.to_string(),
-            self.ttl.to_string(),
-        ]
+        ];
+        argv.extend(mid);
+        argv.push(self.new_hash);
+        argv.push(self.capacity.to_string());
+        argv.push(self.ttl.to_string());
+        argv
+    }
+}
+
+/// Side-key suffix length: the token covers only the last K entries of the
+/// window-minus-head (twin of Python `_TOKEN_SUFFIX_LEN`). The Lua only
+/// string-compares the token, so Python's blake2b-8 and this FNV never need
+/// to agree; what must agree is WHICH entries (a pure function of the
+/// window, shared by prime/adopt/every shape).
+pub const TOKEN_SUFFIX_LEN: usize = 16;
+
+fn suffix_token(entries: &[String]) -> String {
+    history_hash(&entries[entries.len().saturating_sub(TOKEN_SUFFIX_LEN)..])
+}
+
+/// Last-write attestation for one series (twin of Python FlushDescriptor,
+/// minus the digest: Rust recomputes every prior from the caller window).
+/// What the caller last stored or adopted from the store, as the caller saw
+/// it; supplies the probes and the catch-up anchor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlushDescriptor {
+    pub hlen: usize,
+    pub head: Option<i64>,
+    pub second: Option<i64>,
+    pub tail: i64,
+    pub tail_raw: String,
+}
+
+fn descriptor_from_starts(starts: &[i64], tail_raw: String) -> Option<FlushDescriptor> {
+    Some(FlushDescriptor {
+        hlen: starts.len(),
+        head: Some(*starts.first()?),
+        second: starts.get(1).copied(),
+        tail: *starts.last()?,
+        tail_raw,
+    })
+}
+
+fn raw_start(raw: &str) -> Option<i64> {
+    let v: Value = serde_json::from_str(raw).ok()?;
+    strict_int(v.get("s")?)
+}
+
+/// Adopt the ACTUAL stored list (restore prime / heal). Malformed or empty
+/// stores yield None: the next flush legacy-sends instead of proving fiction.
+fn descriptor_from_raws(raws: &[String]) -> Option<FlushDescriptor> {
+    let tail_raw = raws.last()?;
+    Some(FlushDescriptor {
+        hlen: raws.len(),
+        head: Some(raw_start(raws.first()?)?),
+        second: match raws.get(1) {
+            Some(r) => Some(raw_start(r)?),
+            None => None,
+        },
+        tail: raw_start(tail_raw)?,
+        tail_raw: tail_raw.clone(),
+    })
+}
+
+/// Per-reason client-side divert counters (twin of Python
+/// `_divert_reasons`). `tail_mismatch` and `no_desc` stay 0 here: the Rust
+/// caller contract is latest-excluded (the latest can never mismatch the
+/// window tail) and a series without a descriptor takes the stateless
+/// pre-image path instead of diverting.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct DivertReasons {
+    pub no_history_key: u64,
+    pub short_history: u64,
+    pub tail_mismatch: u64,
+    pub no_desc: u64,
+    pub shape_none: u64,
+    pub prior_none: u64,
+}
+
+struct DescPlan {
+    shape: u8,
+    prior: String,
+    new_hash: String,
+    payloads: Vec<String>,
+    hlen: usize,
+    head: Option<i64>,
+    second: Option<i64>,
+    tail: i64,
+    cap: usize,
+    next: FlushDescriptor,
+}
+
+enum Plan {
+    /// Stateless pre-image path (caller window == stored window).
+    Legacy {
+        shape: u8,
+        cap: usize,
+        tail_start: i64,
+    },
+    /// Descriptor-driven shape 4 (same-start amend) or 5 (catch-up).
+    Desc(Box<DescPlan>),
+    Divert,
+}
+
+impl Plan {
+    fn capacity(&self) -> Option<usize> {
+        match self {
+            Plan::Legacy { cap, .. } => Some(*cap),
+            Plan::Desc(p) => Some(p.cap),
+            Plan::Divert => None,
+        }
     }
 }
 
@@ -385,6 +498,8 @@ struct SeriesWrite {
     kind: SeriesWriteKind,
     /// Packed RESP wire bytes of `cmd`: what crosses to Valkey.
     bytes: u64,
+    /// Descriptor to adopt when the incremental EVAL is accepted.
+    next_desc: Option<FlushDescriptor>,
 }
 
 fn packed_bytes(cmd: &redis::Cmd) -> u64 {
@@ -405,6 +520,9 @@ pub struct CandleCheckpointStore<C> {
     forced_interval_secs: u64,
     forced_next: HashMap<Series, std::time::Instant>,
     forced_used_this_call: usize,
+    descriptors: HashMap<Series, FlushDescriptor>,
+    full_send_requested: std::collections::HashSet<Series>,
+    divert_reasons: DivertReasons,
 }
 
 /// Deterministic forced-heal phase for one series: FNV-1a of
@@ -432,6 +550,9 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             forced_interval_secs: FORCED_HEAL_INTERVAL_SECS,
             forced_next: HashMap::new(),
             forced_used_this_call: 0,
+            descriptors: HashMap::new(),
+            full_send_requested: std::collections::HashSet::new(),
+            divert_reasons: DivertReasons::default(),
         })
     }
 
@@ -527,6 +648,262 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         &self.capacities
     }
 
+    /// Cumulative per-reason client-side divert counters (health surface).
+    pub fn divert_reasons(&self) -> DivertReasons {
+        self.divert_reasons
+    }
+
+    /// Ask for one legacy full-send of this series on its next incremental
+    /// flush. For in-memory edits the suffix token and probes cannot see
+    /// (canonical corrections of older candles): without it they would only
+    /// converge at the forced-heal cadence.
+    pub fn request_full_send(&mut self, series: Series) {
+        self.full_send_requested.insert(series);
+    }
+
+    /// Last-write descriptor for a series (test/observability hook).
+    pub fn descriptor(&self, series: &Series) -> Option<&FlushDescriptor> {
+        self.descriptors.get(series)
+    }
+
+    /// Caller-side plan for one series in incremental mode. Every divert
+    /// lands in exactly one `divert_reasons` bucket. `history` is the
+    /// latest-excluded pre-image; a descriptor ahead of nothing (the common
+    /// lag-1 flow) takes the stateless path, which proves against the
+    /// window itself.
+    fn plan_incremental(
+        &mut self,
+        candle: &ClosedCandle,
+        history: &[ClosedCandle],
+        enc: &[String],
+        payload: &str,
+        capacity: Option<usize>,
+        interval: i64,
+    ) -> Plan {
+        let Some(cap) = capacity else {
+            self.divert_reasons.no_history_key += 1;
+            return Plan::Divert;
+        };
+        let Some(tail) = history.last() else {
+            self.divert_reasons.short_history += 1;
+            return Plan::Divert;
+        };
+        let series = (candle.product_id.clone(), candle.timeframe.clone());
+        if let Some(desc) = self.descriptors.get(&series).cloned()
+            && let Some(plan) =
+                self.descriptor_plan(&desc, candle, history, enc, payload, cap, interval)
+        {
+            return plan;
+        }
+        let tail_same = enc.last().is_some_and(|e| e == payload);
+        match decide_shape(candle, history, cap, interval, tail_same) {
+            Some(shape) => Plan::Legacy {
+                shape,
+                cap,
+                tail_start: tail.start,
+            },
+            None => {
+                self.divert_reasons.shape_none += 1;
+                Plan::Divert
+            }
+        }
+    }
+
+    /// Descriptor-driven shapes (twin of Python's descriptor path): a
+    /// same-start retry/amend (shape 4: the pre-image excludes the latest,
+    /// the attested old tail bytes come from the descriptor) and a catch-up
+    /// across several closes (shape 5). None = not applicable, the stateless
+    /// path decides.
+    #[allow(clippy::too_many_arguments)]
+    fn descriptor_plan(
+        &mut self,
+        desc: &FlushDescriptor,
+        candle: &ClosedCandle,
+        history: &[ClosedCandle],
+        enc: &[String],
+        payload: &str,
+        cap: usize,
+        interval: i64,
+    ) -> Option<Plan> {
+        let pre_tail = history.last()?.start;
+        let amend = desc.tail == candle.start && pre_tail < candle.start;
+        let catchup = desc.tail < pre_tail;
+        // Single-close step off the attested tail (shape 1 / 3): proven from
+        // the descriptor so a pre-image already trimmed to capacity (one
+        // short of the stored window) still goes incremental.
+        let step = desc.tail < candle.start
+            && candle.start - desc.tail == interval
+            && pre_tail == desc.tail;
+        if !amend && !catchup && !step {
+            return None;
+        }
+        if desc.hlen < 1 || desc.hlen > cap {
+            self.divert_reasons.shape_none += 1;
+            return Some(Plan::Divert);
+        }
+        let hlen = desc.hlen;
+        if step {
+            let take = hlen - 1;
+            if enc.len() < take {
+                return None; // stateless path probes and declines
+            }
+            let (shape, prior, new_hash, next) = if hlen < cap {
+                let old_full = &enc[enc.len() - take..];
+                let mut grown = old_full.to_vec();
+                grown.push(payload.to_string());
+                let next = FlushDescriptor {
+                    hlen: hlen + 1,
+                    head: desc.head,
+                    second: if hlen >= 2 {
+                        desc.second
+                    } else {
+                        Some(candle.start)
+                    },
+                    tail: candle.start,
+                    tail_raw: payload.to_string(),
+                };
+                (1u8, suffix_token(old_full), suffix_token(&grown), next)
+            } else {
+                // At capacity: needs the attested second (head eviction).
+                desc.second?;
+                let take_new = hlen - 2;
+                let prior_full = &enc[enc.len() - take..];
+                let mut new_full = enc[enc.len() - take_new..].to_vec();
+                new_full.push(payload.to_string());
+                let next = FlushDescriptor {
+                    hlen,
+                    head: desc.second,
+                    second: if take_new > 0 {
+                        Some(history[history.len() - take_new].start)
+                    } else {
+                        Some(candle.start)
+                    },
+                    tail: candle.start,
+                    tail_raw: payload.to_string(),
+                };
+                (3u8, suffix_token(prior_full), suffix_token(&new_full), next)
+            };
+            return Some(Plan::Desc(Box::new(DescPlan {
+                shape,
+                prior,
+                new_hash,
+                payloads: vec![payload.to_string()],
+                hlen,
+                head: desc.head,
+                second: if shape == 3 { desc.second } else { None },
+                tail: desc.tail,
+                cap,
+                next,
+            })));
+        }
+        if amend {
+            let take = hlen.saturating_sub(2);
+            if !(hlen <= 2 || (enc.len() >= take && pre_tail == desc.tail - interval)) {
+                self.divert_reasons.prior_none += 1;
+                return Some(Plan::Divert);
+            }
+            let section = &enc[enc.len() - take.min(enc.len())..];
+            let mut guess = section.to_vec();
+            if hlen >= 2 {
+                guess.push(desc.tail_raw.clone());
+            }
+            let prior = suffix_token(&guess);
+            let new_hash = if hlen > 1 {
+                let mut v = section.to_vec();
+                v.push(payload.to_string());
+                suffix_token(&v[v.len().saturating_sub(hlen - 1)..])
+            } else {
+                suffix_token(&[])
+            };
+            return Some(Plan::Desc(Box::new(DescPlan {
+                shape: 4,
+                prior,
+                new_hash,
+                payloads: vec![payload.to_string()],
+                hlen,
+                head: desc.head,
+                second: None,
+                tail: desc.tail,
+                cap,
+                next: FlushDescriptor {
+                    tail: candle.start,
+                    tail_raw: payload.to_string(),
+                    ..desc.clone()
+                },
+            })));
+        }
+        // Catch-up: exact interval multiple, 2 <= lag <= cap - K.
+        let diff = candle.start - desc.tail;
+        if diff % interval != 0 {
+            self.divert_reasons.shape_none += 1;
+            return Some(Plan::Divert);
+        }
+        let lag = (diff / interval) as usize;
+        if lag < 2 {
+            // Single-close step: the stateless path proves it.
+            return None;
+        }
+        if lag > cap.saturating_sub(TOKEN_SUFFIX_LEN) {
+            self.divert_reasons.shape_none += 1;
+            return Some(Plan::Divert);
+        }
+        let token_len = TOKEN_SUFFIX_LEN.min(hlen - 1);
+        // The mirror must hold the verified-contiguous run [old tail ..
+        // latest-1] plus the K entries ending at the old tail; a true gap
+        // (or short mirror) diverts to the legacy full-send.
+        let n = enc.len();
+        let contiguous = n >= lag && n + 1 >= lag + token_len && {
+            let j = n - lag;
+            history[j].start == desc.tail
+                && history[j + 1..]
+                    .iter()
+                    .enumerate()
+                    .all(|(k, h)| h.start == desc.tail + (k as i64 + 1) * interval)
+        };
+        if !contiguous {
+            self.divert_reasons.prior_none += 1;
+            return Some(Plan::Divert);
+        }
+        let j = n - lag;
+        let prior = suffix_token(&enc[j + 1 - token_len..=j]);
+        let mut payloads: Vec<String> = enc[j + 1..].to_vec();
+        payloads.push(payload.to_string());
+        let width = (hlen + lag).min(cap);
+        let tail_len = TOKEN_SUFFIX_LEN.min(width - 1);
+        let mut window: Vec<String> = enc.to_vec();
+        window.push(payload.to_string());
+        let new_hash = suffix_token(&window[window.len() - tail_len..]);
+        let starts: Vec<i64> = (0..width)
+            .map(|i| candle.start - (width - 1 - i) as i64 * interval)
+            .collect();
+        let next = descriptor_from_starts(&starts, payload.to_string())?;
+        Some(Plan::Desc(Box::new(DescPlan {
+            shape: 5,
+            prior,
+            new_hash,
+            payloads,
+            hlen,
+            head: desc.head,
+            second: None,
+            tail: desc.tail,
+            cap,
+            next,
+        })))
+    }
+
+    /// Adopt descriptors from stored lists after a heal/prime; an
+    /// unparseable store drops the descriptor (next flush re-adopts).
+    fn adopt_descriptor(&mut self, series: &Series, raws: &[String]) {
+        match descriptor_from_raws(raws) {
+            Some(d) => {
+                self.descriptors.insert(series.clone(), d);
+            }
+            None => {
+                self.descriptors.remove(series);
+            }
+        }
+    }
+
     /// Build one series' write: validate and encode first (the caller
     /// decides what to do with a poisoned series). In [`FlushMode::Full`]
     /// this is exactly the legacy shape. In [`FlushMode::Incremental`] it is
@@ -572,20 +949,34 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         // does not belong to (a gapped local history would read as a clean
         // append of the wrong candle). Anything undecidable diverts to the
         // legacy shape. A due forced heal converts to a full-send here.
-        let incremental_shape = if mode == FlushMode::Incremental {
-            match (capacity, history.last()) {
-                (Some(cap), Some(tail)) => {
-                    let tail_same = encoded_history.last().is_some_and(|enc| *enc == payload);
-                    decide_shape(candle, history, cap, interval, tail_same)
-                        .map(|shape| (shape, cap, tail.start))
-                }
-                _ => None,
+        let requested = mode == FlushMode::Incremental
+            && capacity.is_some()
+            && !history.is_empty()
+            && self.full_send_requested.remove(&series);
+        let plan = if requested {
+            // Counted as a forced heal below (not a client divert).
+            Plan::Legacy {
+                shape: 0,
+                cap: capacity.unwrap_or_default(),
+                tail_start: 0,
             }
+        } else if mode == FlushMode::Incremental {
+            self.plan_incremental(
+                candle,
+                history,
+                &encoded_history,
+                &payload,
+                capacity,
+                interval,
+            )
         } else {
-            None
+            Plan::Divert
         };
-        if let Some((shape, cap, tail_start)) = incremental_shape {
-            if self.forced_due(&series) && self.forced_used_this_call < FORCED_HEAL_CAP_PER_CALL {
+        if let Some(cap) = plan.capacity() {
+            if requested
+                || (self.forced_due(&series)
+                    && self.forced_used_this_call < FORCED_HEAL_CAP_PER_CALL)
+            {
                 self.forced_used_this_call += 1;
                 self.note_full_send(&series);
                 let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
@@ -601,71 +992,102 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     bytes: packed_bytes(&cmd),
                     cmd,
                     kind: SeriesWriteKind::Forced,
+                    next_desc: None,
                 });
             }
             let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
             let hlen = encoded_history.len();
-            // Caller contract (latest-excluded): `history` is the pre-image
-            // window — it ends at the last PERSISTED candle and never
-            // contains the incoming `candle` (the flush path splits the
-            // latest out; see the service tick). Passing a latest-included
-            // window is fail-safe but never proves: the length and hash
-            // expectations below describe the stored state, so an included
-            // latest only ever declines into a full-send heal.
-            // Side-key convention: the key attests the stored window MINUS
-            // its head (suffix hash). The evicted head's bytes are
-            // unknowable to the caller by construction, so no caller-side
-            // hash can cover them; the head's POSITION is proven
-            // structurally (LINDEX 0/1 starts) instead. N1: every hash runs
-            // over these exact encoded strings — never re-serialized.
-            // prior proves the stored suffix, which under this contract is
-            // always the caller window minus its head: caller[1..] for every
-            // shape. new attests the post-write stored suffix for the next
-            // tick: resends keep the suffix, appends shift it by one, and
-            // amendments replace its tail.
-            let prior_hash = history_hash(window_slice(&encoded_history, true, false));
-            let mut grown: Vec<String> = Vec::with_capacity(hlen);
-            if shape == 2 {
-                grown.extend_from_slice(window_slice(&encoded_history, true, false));
-            } else if shape == 4 {
-                grown.extend_from_slice(window_slice(&encoded_history, true, true));
-                grown.push(payload.clone());
-            } else {
-                grown.extend_from_slice(window_slice(&encoded_history, true, false));
-                grown.push(payload.clone());
-            }
-            let new_hash = history_hash(&grown);
-            // Expected STORED starts (what the Lua probes must find): under
-            // the latest-excluded contract the caller window IS the stored
-            // window, so head/tail/second come straight from it. (decide's
-            // tail_start is the caller tail by construction.)
-            let cmd = eval_command(
-                IncrementalCommand {
-                    key,
-                    history_key,
-                    capacity: cap,
-                    ttl,
-                    shape,
-                    prior_hash,
-                    history_len: hlen,
-                    head_start: Some(history[0].start),
-                    second_start: if shape == 3 && hlen >= 2 {
-                        // Shape 3 implies len == cap >= 2 (decide_shape):
-                        // stored[1] must be the caller's second candle.
-                        Some(history[1].start)
-                    } else {
-                        None
-                    },
-                    tail_start,
-                    payload,
-                    new_hash,
+            let (command, next_desc) = match plan {
+                Plan::Desc(p) => {
+                    let p = *p;
+                    (
+                        IncrementalCommand {
+                            key,
+                            history_key,
+                            capacity: cap,
+                            ttl,
+                            shape: p.shape,
+                            prior_hash: p.prior,
+                            history_len: p.hlen,
+                            head_start: p.head,
+                            second_start: p.second,
+                            tail_start: p.tail,
+                            payloads: p.payloads,
+                            new_hash: p.new_hash,
+                        },
+                        Some(p.next),
+                    )
                 }
-                .argv(),
-            );
+                Plan::Legacy {
+                    shape, tail_start, ..
+                } => {
+                    // Latest-excluded caller contract: the caller window IS
+                    // the stored window (see service flush). Side-key
+                    // convention: the key attests a SUFFIX token over the
+                    // last TOKEN_SUFFIX_LEN entries of the stored window
+                    // MINUS its head (the evicted head's bytes are
+                    // unknowable to the caller; its POSITION is proven
+                    // structurally by the LINDEX probes). N1: every token
+                    // runs over the exact encoded strings, never
+                    // re-serialized.
+                    let prior_hash = suffix_token(window_slice(&encoded_history, true, false));
+                    let mut grown: Vec<String> = Vec::with_capacity(hlen);
+                    if shape == 2 {
+                        grown.extend_from_slice(window_slice(&encoded_history, true, false));
+                    } else if shape == 4 {
+                        // Amend replaces the tail: minus-head is hlen - 1
+                        // entries (empty on singletons, where appending the
+                        // payload would over-count it).
+                        if hlen > 1 {
+                            grown.extend_from_slice(window_slice(&encoded_history, true, true));
+                            grown.push(payload.clone());
+                        }
+                    } else {
+                        grown.extend_from_slice(window_slice(&encoded_history, true, false));
+                        grown.push(payload.clone());
+                    }
+                    let new_hash = suffix_token(&grown);
+                    let mut starts: Vec<i64> = history.iter().map(|h| h.start).collect();
+                    match shape {
+                        1 => starts.push(candle.start),
+                        3 => {
+                            starts.remove(0);
+                            starts.push(candle.start);
+                        }
+                        _ => {}
+                    }
+                    let next = descriptor_from_starts(&starts, payload.clone());
+                    (
+                        IncrementalCommand {
+                            key,
+                            history_key,
+                            capacity: cap,
+                            ttl,
+                            shape,
+                            prior_hash,
+                            history_len: hlen,
+                            head_start: Some(history[0].start),
+                            second_start: if shape == 3 && hlen >= 2 {
+                                // Shape 3 implies len == cap >= 2 (decide_shape).
+                                Some(history[1].start)
+                            } else {
+                                None
+                            },
+                            tail_start,
+                            payloads: vec![payload],
+                            new_hash,
+                        },
+                        next,
+                    )
+                }
+                Plan::Divert => unreachable!("capacity() is None for Divert"),
+            };
+            let cmd = eval_command(command.argv());
             return Ok(SeriesWrite {
                 bytes: packed_bytes(&cmd),
                 cmd,
                 kind: SeriesWriteKind::Incremental,
+                next_desc,
             });
         }
         let mut cmd;
@@ -698,6 +1120,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             bytes: packed_bytes(&cmd),
             cmd,
             kind,
+            next_desc: None,
         })
     }
 
@@ -807,12 +1230,14 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         };
         let mut writes = redis::pipe();
         let mut primed = 0;
-        for ((_, history_key, ttl), raw) in healed.iter().zip(lists.iter()) {
+        let mut adopt: Vec<(&Series, &Vec<String>)> = Vec::new();
+        for ((series, history_key, ttl), raw) in healed.iter().zip(lists.iter()) {
+            adopt.push((series, raw));
             let suffix = raw.get(1..).unwrap_or_default();
             writes
                 .cmd("SET")
                 .arg(format!("{history_key}:h"))
-                .arg(history_hash(suffix))
+                .arg(suffix_token(suffix))
                 .arg("EX")
                 .arg(*ttl);
             primed += 1;
@@ -837,7 +1262,13 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     .is_some()
             }
         };
-        if ok { primed } else { 0 }
+        if !ok {
+            return 0;
+        }
+        for (series, raw) in adopt {
+            self.adopt_descriptor(series, raw);
+        }
+        primed
     }
 
     /// save_checkpoints: validate and encode everything first (nothing is
@@ -927,6 +1358,8 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             for (&i, reply) in batch.iter().zip(replies.iter()) {
                 if *reply == INCREMENTAL_FALLBACK {
                     declined.push(i);
+                } else if let Some(d) = pending[i].write.next_desc.clone() {
+                    self.descriptors.insert(pending[i].series.clone(), d);
                 }
             }
             done += batch.len();
@@ -1162,6 +1595,9 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                         } else {
                             summary.written.push(pending[j].series.clone());
                             summary.incremental += 1;
+                            if let Some(d) = pending[j].write.next_desc.clone() {
+                                self.descriptors.insert(pending[j].series.clone(), d);
+                            }
                         }
                     }
                 }
@@ -1345,17 +1781,21 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 Err(_) => continue,
             };
             if raw.is_empty() {
+                // An empty store attests nothing: drop any stale descriptor.
+                self.descriptors
+                    .remove(&(product_id.clone(), timeframe.clone()));
                 continue;
             }
             let set: Result<(), redis::RedisError> = redis::cmd("SET")
                 .arg(format!("{history_key}:h"))
-                .arg(history_hash(raw.get(1..).unwrap_or_default()))
+                .arg(suffix_token(raw.get(1..).unwrap_or_default()))
                 .arg("EX")
                 .arg(ttl)
                 .query_async(&mut self.conn)
                 .await;
             if set.is_ok() {
                 primed += 1;
+                self.adopt_descriptor(&(product_id.clone(), timeframe.clone()), &raw);
             }
         }
         primed
@@ -1403,7 +1843,7 @@ mod tests {
             head_start: Some(1790006400),
             second_start: Some(1790006460),
             tail_start: 1790093760,
-            payload: "payload".to_string(),
+            payloads: vec!["payload".to_string()],
             new_hash: "new".to_string(),
         }
         .argv();
@@ -1441,13 +1881,54 @@ mod tests {
             head_start: Some(1790006400),
             second_start: None,
             tail_start: 1790060400,
-            payload: "payload".to_string(),
+            payloads: vec!["payload".to_string()],
             new_hash: "prior".to_string(),
         }
         .argv();
         assert_eq!(resend[8], "1790006400");
         assert_eq!(resend[9], "");
         assert_eq!(resend.len(), 15);
+    }
+
+    #[test]
+    fn shape_five_argv_is_count_then_payloads() {
+        let argv = IncrementalCommand {
+            key: "ck".to_string(),
+            history_key: "hk".to_string(),
+            capacity: 1460,
+            ttl: 86400,
+            shape: 5,
+            prior_hash: "prior".to_string(),
+            history_len: 900,
+            head_start: Some(10),
+            second_start: None,
+            tail_start: 20,
+            payloads: vec!["a".into(), "b".into(), "c".into()],
+            new_hash: "new".to_string(),
+        }
+        .argv();
+        // EVAL script 2 ck hk | shape prior len head second tail | count
+        // payloads... | new cap ttl  (Python argv_mid = [count, *payloads]).
+        assert_eq!(
+            argv[5..],
+            [
+                "5", "prior", "900", "10", "", "20", "3", "a", "b", "c", "new", "1460", "86400"
+            ]
+        );
+    }
+
+    #[test]
+    fn suffix_token_covers_only_the_last_k_entries() {
+        let entries: Vec<String> = (0..40).map(|i| format!("e{i}")).collect();
+        let tail = &entries[40 - TOKEN_SUFFIX_LEN..];
+        assert_eq!(suffix_token(&entries), history_hash(tail));
+        // Older entries are probe-invisible by design.
+        let mut changed = entries.clone();
+        changed[0] = "other".to_string();
+        assert_eq!(suffix_token(&changed), suffix_token(&entries));
+        // Short windows hash whole.
+        assert_eq!(suffix_token(&entries[..3]), history_hash(&entries[..3]));
+        assert_eq!(suffix_token(&[]), history_hash(&[]));
     }
 
     #[test]
