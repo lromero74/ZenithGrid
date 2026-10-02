@@ -1816,3 +1816,93 @@ class TestCalculateMarketBudgetPricing:
 
         # ETH priced fresh (3200), DELISTED falls back to avg_price (2.0)
         assert result == pytest.approx(1.0 * 3200.0 + 5.0 * 2.0)
+
+
+# =========================================================
+# get_price warning throttle (P1d round 1: dead pairs must not log
+# a WARNING on every tick; one per pair per 15 min + counter)
+# =========================================================
+
+
+def _make_failing_price_client(account=None):
+    """Paper client whose public price fetch always raises (delisted pair)."""
+    account = account or _make_mock_account(paper_balances={"USD": 1000.0})
+    db = _make_mock_db()
+    return PaperTradingClient(account, db)
+
+
+class TestGetPriceWarningThrottle:
+    """Failure case: repeated price-fetch failures for a dead pair warn once."""
+
+    @pytest.mark.asyncio
+    async def test_repeated_failures_warn_once_then_debug(self, caplog):
+        client = _make_failing_price_client()
+        with patch(
+            "app.coinbase_api.public_market_data.get_current_price",
+            AsyncMock(side_effect=Exception("OMNI-USD not found (negative cached)")),
+        ):
+            with caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"):
+                assert await client.get_price("OMNI-USD") is None
+                assert await client.get_price("OMNI-USD") is None
+                assert await client.get_price("OMNI-USD") is None
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "OMNI-USD" in warnings[0].getMessage()
+
+    @pytest.mark.asyncio
+    async def test_warning_repeats_after_window_with_suppressed_count(self, caplog):
+        client = _make_failing_price_client()
+        clock = [1000.0]
+        with (
+            patch(
+                "app.coinbase_api.public_market_data.get_current_price",
+                AsyncMock(side_effect=Exception("IOTX-USD not found (negative cached)")),
+            ),
+            patch(
+                "app.exchange_clients.paper_trading_client.time.monotonic",
+                side_effect=lambda: clock[0],
+            ),
+            caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"),
+        ):
+            assert await client.get_price("IOTX-USD") is None
+            assert await client.get_price("IOTX-USD") is None
+            clock[0] += 901.0  # past the 15-minute window
+            assert await client.get_price("IOTX-USD") is None
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 2
+        assert "1 further failure" in warnings[1].getMessage()
+
+    @pytest.mark.asyncio
+    async def test_throttle_state_is_per_pair_and_per_client(self, caplog):
+        client = _make_failing_price_client()
+        other = _make_failing_price_client(_make_mock_account(account_id=2))
+        with patch(
+            "app.coinbase_api.public_market_data.get_current_price",
+            AsyncMock(side_effect=Exception("not found (negative cached)")),
+        ):
+            with caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"):
+                assert await client.get_price("OMNI-USD") is None
+                assert await client.get_price("STORJ-USD") is None
+                assert await client.get_price("OMNI-USD") is None
+                assert await other.get_price("OMNI-USD") is None
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 3  # OMNI + STORJ on client 1, OMNI on client 2
+
+    @pytest.mark.asyncio
+    async def test_success_resets_throttle(self, caplog):
+        client = _make_failing_price_client()
+        fetch = AsyncMock(side_effect=Exception("not found (negative cached)"))
+        with (
+            patch("app.coinbase_api.public_market_data.get_current_price", fetch),
+            caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"),
+        ):
+            assert await client.get_price("OMNI-USD") is None
+            assert await client.get_price("OMNI-USD") is None
+            fetch.side_effect = None
+            fetch.return_value = 12.5
+            assert await client.get_price("OMNI-USD") == 12.5
+            fetch.side_effect = Exception("not found (negative cached)")
+            assert await client.get_price("OMNI-USD") is None
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 2  # before and after the recovery, no suppression note
+        assert "further failure" not in warnings[1].getMessage()
