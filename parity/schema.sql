@@ -2851,6 +2851,28 @@ ALTER SEQUENCE trading.speculative_weights_proposals_id_seq OWNED BY trading.spe
 
 
 --
+-- Name: stream_candle_history; Type: TABLE; Schema: trading; Owner: -
+--
+
+CREATE TABLE trading.stream_candle_history (
+    exchange character varying DEFAULT 'coinbase'::character varying NOT NULL,
+    product_id character varying NOT NULL,
+    timeframe character varying NOT NULL,
+    start bigint NOT NULL,
+    open numeric NOT NULL,
+    high numeric NOT NULL,
+    low numeric NOT NULL,
+    close numeric NOT NULL,
+    volume numeric NOT NULL,
+    trade_count integer NOT NULL,
+    is_synthetic boolean NOT NULL,
+    synthetic_count integer NOT NULL,
+    synthetic_total integer NOT NULL,
+    updated_at timestamp without time zone
+);
+
+
+--
 -- Name: trades; Type: TABLE; Schema: trading; Owner: -
 --
 
@@ -4149,6 +4171,14 @@ ALTER TABLE ONLY trading.signals
 
 ALTER TABLE ONLY trading.speculative_weights_proposals
     ADD CONSTRAINT speculative_weights_proposals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: stream_candle_history stream_candle_history_pkey; Type: CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.stream_candle_history
+    ADD CONSTRAINT stream_candle_history_pkey PRIMARY KEY (exchange, product_id, timeframe, start);
 
 
 --
