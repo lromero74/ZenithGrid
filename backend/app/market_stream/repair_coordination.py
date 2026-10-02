@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+import re
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -289,17 +290,22 @@ def fillability_verdict(key: tuple[str, str], *, eligible_products: Any) -> str:
 DEAD_PRODUCT_CONFIRM_CYCLES = 5
 
 
+_UNFILLABLE_404_RE = re.compile(r"\b404\b")
+
+
 def is_unfillable_error(message: Any) -> bool:
     """Whether a repair error means the exchange has no such product.
 
-    Counts 404-class failures only (missing product/ticker/candles).
-    INVALID_ARGUMENT is deliberately excluded: it signals a bad request on
-    our side, and a client bug must never park a series. Non-404 errors are
-    neither strikes nor resets — callers treat them as neutral.
+    Counts 404-class failures only (missing product/ticker/candles). The
+    404 match is word-boundaried: window timestamps like 1790404000 contain
+    the digit run "404" and must never count. INVALID_ARGUMENT is
+    deliberately excluded: it signals a bad request on our side, and a
+    client bug must never park a series. Non-404 errors are neither
+    strikes nor resets — callers treat them as neutral.
     """
     text = str(message or "").lower()
     return (
-        "404" in text
+        _UNFILLABLE_404_RE.search(text) is not None
         or "not_found" in text
         or "not found" in text
         or "no such product" in text
@@ -325,6 +331,31 @@ class DeadProductTracker:
         """Record one repair-cycle failure; counts only 404-class errors."""
         if is_unfillable_error(message):
             self._strikes[product_id] = self._strikes.get(product_id, 0) + 1
+
+    def note_cycle(
+        self,
+        errors: Mapping[tuple[str, str], Any],
+        *,
+        completed_keys: Iterable[tuple[str, str]] = (),
+        quiet_keys: Iterable[tuple[str, str]] = (),
+    ) -> None:
+        """Fold one repair cycle's outcomes: at most ONE strike per product
+        no matter how many of its timeframes failed (B1: the contract counts
+        consecutive cycles, not failing series). Any completed or
+        quiet-but-alive series for the product clears it — any sign of life
+        wins. A 404-class error on any timeframe strikes when nothing
+        cleared; anything else is neutral."""
+        succeeded = {key[0] for key in completed_keys} | {key[0] for key in quiet_keys}
+        for product in succeeded:
+            self.note_success(product)
+        by_product: dict[str, Any] = {}
+        for (product, _timeframe), message in (errors or {}).items():
+            if product in succeeded:
+                continue
+            if product not in by_product or is_unfillable_error(message):
+                by_product[product] = message
+        for product, message in by_product.items():
+            self.note_failure(product, message)
 
     def note_success(self, product_id: str) -> None:
         """Reset on any success (backfilled data or a quiet-but-alive
@@ -512,16 +543,17 @@ class StreamCandleRepairMixin:
                     self._repair_quiet_keys |= set(result.quiet_windows) | unfillable
                     self._repair_quiet_keys -= set(result.completed)
                     self._repair_quiet_keys &= requested
-                    # P1d: feed the dead-product tracker from the same
-                    # per-cycle outcome. 404-class errors strike; completed
-                    # data and quiet-but-alive windows clear (relist
-                    # auto-clears). Anything else is neutral.
+                    # P1d: fold the cycle into the dead-product tracker: one
+                    # strike per product no matter how many timeframes
+                    # failed; any completed or quiet-but-alive series
+                    # clears (relist auto-clears). Anything else is neutral.
                     dead = getattr(self, "_dead_tracker", None)
                     if dead is not None:
-                        for error_key, message in (result.errors or {}).items():
-                            dead.note_failure(error_key[0], message)
-                        for done_key in set(result.completed) | set(result.quiet_windows):
-                            dead.note_success(done_key[0])
+                        dead.note_cycle(
+                            result.errors or {},
+                            completed_keys=set(result.completed),
+                            quiet_keys=set(result.quiet_windows),
+                        )
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,

@@ -2437,6 +2437,7 @@
         "__init__",
         "confirmed",
         "confirmed_products",
+        "note_cycle",
         "note_failure",
         "note_success"
       ],
