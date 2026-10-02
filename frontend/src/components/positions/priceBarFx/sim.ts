@@ -9,6 +9,8 @@ import type { Rgb } from './palettes'
 import { clamp, iceMix } from './ramps'
 import type { FxIntensities } from './ramps'
 import type { PriceBarEffects } from '../priceBarEffects'
+import { personalityFor } from './personality'
+import type { Personality } from './personality'
 
 /** Simulation steps per second (decoupled from display refresh). */
 export const SIM_STEP_HZ = 22
@@ -86,6 +88,7 @@ export class FxSim {
   private drops: Drop[] = []
   private motes: Mote[] = []
   private nextFlash = 3
+  private pers: Personality = personalityFor(5)
 
   constructor(private readonly rng: Rng = Math.random) {}
 
@@ -127,6 +130,7 @@ export class FxSim {
   /** Paint a full frame into `d` (RGBA, cols x rows). `warmSteps` pre-runs the fire (still frames). */
   paint(d: Uint8ClampedArray, f: FxFrame, fx: PriceBarEffects, fireSteps: number, warmSteps = 0): void {
     d.fill(0)
+    this.pers = personalityFor(f.seed)
     const i = f.intensity
     if (i.loss) {
       this.fireCool()
@@ -167,7 +171,7 @@ export class FxSim {
     for (let y = top; y < top + barRows; y++) {
       for (let x = 0; x < cols; x++) {
         const base = x >= cx0 && x <= cx1 ? 1 : 0 // fire only burns where there is fill
-        const f = noise(x * 0.35 + t * 2.2, y * 0.9 + t * 4)
+        const f = noise(x * 0.35 + t * 2.2 + this.pers.noiseOff, y * 0.9 + t * 4 + this.pers.noiseOff)
         const w = x <= cx0 ? 0 : x >= cx1 ? 1 : (x - cx0) / Math.max(1, cx1 - cx0)
         const tf = 1 - tip * (0.62 - 0.62 * Math.pow(w, 1.3))
         heat[y * cols + x] = base * (0.62 + 0.38 * f) * (0.6 + 0.4 * H) * tf * F
@@ -237,6 +241,7 @@ export class FxSim {
     const bot = top + barRows
     const tipc = fx.tipHeat / 100
     const len = fx.iceLength
+    const pers = this.pers
     const fillSpan = Math.max(1, cx1 - cx0)
     const cm = iceMix(dep) // red cross-fades into ice over the first stretch of loss
     const frostAmt = clamp((dep - 0.25) / 0.5, 0, 1)
@@ -244,13 +249,13 @@ export class FxSim {
     const snowAmt = clamp((dep - 0.65) / 0.35, 0, 1)
     const crackAmt = dep > 0.9 ? 1 : 0
     // 0 at the cost-basis end (right) -> 1 at the cold price tip (left)
-    const cw = (x: number): number => Math.pow(clamp((cx1 - x) / fillSpan, 0, 1), 2.2)
+    const cw = (x: number): number => Math.pow(clamp((cx1 - x) / fillSpan, 0, 1), pers.tipExp)
 
     for (let y = top; y < bot; y++) {
       for (let x = cx0; x <= cx1; x++) {
         const w = clamp((cx1 - x) / fillSpan, 0, 1)
         const th = bayerThreshold(x, y, 0.18)
-        let v = 0.34 + 0.16 * Math.sin(x * 0.2 - t * 1.0 + y * 0.9) + 0.14 * (noise(x * 0.3 - t * 0.6, y * 0.8) - 0.5)
+        let v = 0.34 + 0.16 * Math.sin(x * 0.2 - t * 1.0 + y * 0.9 + pers.phase) + 0.14 * (noise(x * 0.3 - t * 0.6 + pers.noiseOff, y * 0.8 + pers.noiseOff) - 0.5)
         v += tipc * Math.pow(w, 2) * 0.26 * (0.4 + dep)
         v *= 0.8 + 0.45 * dep
         v += 0.08
@@ -278,7 +283,7 @@ export class FxSim {
     // frost along the top edge
     if (frostAmt > 0) {
       for (let x = cx0; x <= cx1; x++) {
-        const h = Math.floor(frostAmt * 2 * cw(x) + hash(x, seed) * 0.9 * cw(x))
+        const h = Math.floor((frostAmt * 2 * cw(x) + hash(x, seed) * 0.9 * cw(x)) * pers.frostBias)
         for (let k = 1; k <= h && k <= top; k++) {
           if (hash(x + k * 3, seed + 1) < 0.18 * (3 - k)) continue
           this.put(d, x, top - k, ICE[k === 1 ? 5 : 7])
@@ -290,8 +295,8 @@ export class FxSim {
     if (iceAmt > 0) {
       for (let x = cx0; x <= cx1; x++) {
         const c = cw(x)
-        if (c < 0.12 || hash(x * 1.7, seed + 2) > 0.1 + 0.28 * c) continue
-        const L = Math.max(1, Math.floor(iceAmt * len * c * (0.45 + 0.55 * hash(x, seed + 3))))
+        if (c < 0.12 || hash(x * 1.7, seed + 2) > (0.1 + 0.28 * c) * pers.icicleDensity) continue
+        const L = Math.max(1, Math.floor(iceAmt * len * pers.icicleLen * c * (0.45 + 0.55 * hash(x, seed + 3))))
         for (let j = 0; j < L; j++) {
           const shade = j === L - 1 ? 7 : clamp(2 + Math.round((j / Math.max(1, L - 1)) * 4), 2, 6)
           this.put(d, x, bot + j, ICE[shade])
@@ -336,11 +341,13 @@ export class FxSim {
     if (fx.cracks && crackAmt) {
       if (t > this.nextFlash) this.nextFlash = t + 3 + rng() * 2
       const flash = t - (this.nextFlash - 3) < 0.18
-      for (let c = 0; c < 2; c++) {
-        const sx = cx0 + 1 + Math.floor(hash(c, seed + 9) * Math.max(1, fillSpan * 0.4 - 9))
-        for (let i = 0; i < 9; i++) {
+      // Thin bright hairlines that step one row every two columns (not a checkerboard);
+      // the count, spot and length vary per bar.
+      for (let c = 0; c < pers.crackCount; c++) {
+        const sx = cx0 + 1 + Math.floor(pers.crackAt[c] * Math.max(1, fillSpan * 0.4 - 9))
+        for (let i = 0; i < pers.crackLen; i++) {
           if (sx + i > cx1) break
-          this.put(d, sx + i, top + ((i + c) % barRows), flash ? ICE[7] : ICE[0])
+          this.put(d, sx + i, top + ((Math.floor(i / 2) + c) % barRows), flash ? ICE[7] : ICE[6])
         }
       }
     }

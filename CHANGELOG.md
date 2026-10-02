@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.58.4] - 2026-10-02
+
+### Changed
+
+- Price-bar effects now vary from deal to deal: each deal gets its own stable look (frost height, icicle spacing and length, where the cold concentrates, shimmer and flame rhythm), so two deals at the same depth no longer look like clones.
+
+### Fixed
+
+- Cracks on a fully frozen bar are now thin bright hairlines instead of a dark checkerboard that read as stray black pixels.
+
 ## [v3.58.3] - 2026-10-02
 
 ### Fixed
