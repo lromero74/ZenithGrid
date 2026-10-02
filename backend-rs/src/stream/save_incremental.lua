@@ -68,7 +68,12 @@ end
 if len == 0 then
     return -1
 end
--- 3. Head/tail (+second for shape 3) single-candle probes.
+-- 3. Head/tail (+second for shape 3) single-candle probes. Every shape
+-- proves the head — resends and amendments carry no list change, so a
+-- stored head that stopped matching (malformed, externally replaced or
+-- trimmed) must decline into a heal instead of NO-OPing over divergent
+-- content. Head bytes are never hashed (the suffix convention excludes
+-- them), so this structural probe is their only cover.
 local function stored_start(index)
     local raw = redis.call('LINDEX', KEYS[2], index)
     if not raw then
@@ -80,10 +85,8 @@ local function stored_start(index)
     end
     return candle.s
 end
-if shape == '1' or shape == '3' then
-    if not head_start or stored_start(0) ~= head_start then
-        return -1
-    end
+if not head_start or stored_start(0) ~= head_start then
+    return -1
 end
 if shape == '3' then
     if not second_start or stored_start(1) ~= second_start then

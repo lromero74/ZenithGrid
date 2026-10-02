@@ -1089,7 +1089,17 @@ impl Actor {
             // No candles yet: nothing to save, stays clean.
             if let Some(last) = history.last() {
                 latest.push(last.clone());
-                histories.insert((p, t), history.to_vec());
+                // Latest-excluded contract: the checkpoint caller proves the
+                // pre-image window against the stored state, with the
+                // incoming latest travelling separately. Passing the full
+                // window (latest included) is fail-safe but never proves —
+                // the shape decision would read the latest as its own tail
+                // and every length/hash expectation would miss — so the
+                // unflushed latest is always split out here. Flushes with no
+                // new close (retries) decline into a full-send heal when the
+                // pre-image no longer matches; same end state, just slower.
+                let pre_image = history[..history.len() - 1].to_vec();
+                histories.insert((p, t), pre_image);
             }
         }
         if latest.is_empty() {
