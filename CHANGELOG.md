@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.37] - 2026-10-02
+
+### Fixed
+
+- Delisted pairs are now recognized when Coinbase answers their candle requests with a 400 "valid product_id is required" instead of a 404, so they are parked after a few repair rounds and no longer hold stream warmup open forever (other 400 errors still never park a pair).
+
 ## [v3.57.36] - 2026-10-02
 
 ### Fixed
