@@ -757,9 +757,12 @@ def test_health_exposes_history_write_counters():
         "last_call_seconds": 6.02,
         "buffer_depth": 17,
         "buffer_evicted": 2,
+        "buffer_pruned": 1,
         "flush_cycles": 44,
         "last_flush_rows": 120,
+        "flush_deadline_hits": 7,
         "last_flush_age_seconds": 3.5,
+        "last_cycle_complete_age_seconds": 9.5,
     })
 
     assert tracker.snapshot(now=BASE_TIME)["history"] == {
@@ -771,9 +774,12 @@ def test_health_exposes_history_write_counters():
         "last_call_seconds": 6.02,
         "buffer_depth": 17,
         "buffer_evicted": 2,
+        "buffer_pruned": 1,
         "flush_cycles": 44,
         "last_flush_rows": 120,
+        "flush_deadline_hits": 7,
         "last_flush_age_seconds": 3.5,
+        "last_cycle_complete_age_seconds": 9.5,
     }
 
 
@@ -787,9 +793,12 @@ def _valid_history_telemetry(**overrides):
         "last_call_seconds": 0.0,
         "buffer_depth": 0,
         "buffer_evicted": 0,
+        "buffer_pruned": 0,
         "flush_cycles": 0,
         "last_flush_rows": 0,
+        "flush_deadline_hits": 0,
         "last_flush_age_seconds": 0.0,
+        "last_cycle_complete_age_seconds": 0.0,
     }
     telemetry.update(overrides)
     return telemetry
@@ -833,6 +842,7 @@ def test_pipeline_history_telemetry_extracts_counters_or_none():
     pipeline.history_max_chunk_seconds = 1.31
     pipeline.history_last_call_seconds = 0.09
     pipeline.history_buffer_evicted = 1
+    pipeline.history_buffer_pruned = 4
     pipeline.history_flush_cycles = 9
     pipeline.history_last_flush_rows = 21
 
@@ -846,6 +856,7 @@ def test_pipeline_history_telemetry_extracts_counters_or_none():
     assert extracted["last_call_seconds"] == 0.09
     assert extracted["buffer_depth"] == 0
     assert extracted["buffer_evicted"] == 1
+    assert extracted["buffer_pruned"] == 4
     assert extracted["flush_cycles"] == 9
     assert extracted["last_flush_rows"] == 21
     assert extracted["last_flush_age_seconds"] == 0.0

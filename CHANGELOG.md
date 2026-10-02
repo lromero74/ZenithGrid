@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.33] - 2026-10-02
+
+### Fixed
+
+- Candle history is now stored per exchange, so a second venue's closes can never collide with or trim away Coinbase rows (one-time database migration, seconds even on million-row tables, applied during deploy). The writer also skips waiting on disk sync for each save — this data rebuilds from repair anyway — so big boundary batches clear much faster, and the "time since last save" gauge now tracks real saving progress instead of crying wolf during bursts (with a separate all-drained signal plus a count of burst overruns). Restart recovery only trusts clean, in-window data: corrupt, future, or ancient rows are skipped and counted, oversized gaps are left for repair instead of stalling startup, and brand-new safety switch CANDLE_HISTORY_RESUME=OFF (plus a restart) starts cold with no history reads at all. Dropped pairs no longer write or trim anything; an hourly sweep clears their old rows within fixed per-run limits.
+
 ## [v3.57.32] - 2026-10-01
 
 ### Added
