@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position, Trade
+from app.product_precision import get_base_precision
 from app.services.exchange_paper import exchange_is_paper
 from app.services.websocket_manager import OrderFillEvent
 from app.services.broadcast_backend import broadcast_backend
@@ -84,8 +85,16 @@ async def _create_sell_trade_record(
     """
     quote_currency = get_quote_currency(product_id)
     held = float(position.total_base_acquired or 0.0)
-    # Partial if we clearly sold less than remaining inventory
-    is_partial = held > 0 and actual_base_sold > 0 and actual_base_sold < held * 0.999
+    # Partial if we clearly sold less than remaining inventory AND what is left is
+    # still sellable. Sells are floored to the exchange's base increment, so a crumb
+    # smaller than one increment can never be sold: treat that as a full close (the
+    # crumb stays in the wallet) instead of leaving an open "dust" deal forever
+    # (NMR deal #1182: sold 0.32 of 0.321 at a 0.01 increment).
+    lot = 10 ** -get_base_precision(product_id)
+    remainder_sellable = (held - actual_base_sold) >= lot * 0.999999
+    is_partial = (
+        held > 0 and actual_base_sold > 0 and actual_base_sold < held * 0.999 and remainder_sellable
+    )
 
     if is_partial:
         frac = min(1.0, actual_base_sold / held)
