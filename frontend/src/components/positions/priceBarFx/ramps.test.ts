@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import {
-  fireRamp, glowRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
+  LAST_SO_DEPTH, fireRamp, glowRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
 } from './ramps'
 
 describe('profitMultiple', () => {
@@ -40,11 +40,17 @@ describe('glow / fire ramps', () => {
 })
 
 describe('iceDepth / iceMix', () => {
-  test('0 at cost basis, 1 at lowest SO and beyond', () => {
+  test('0 at cost basis, the last drawn SO sits at 0.85, full freeze just past it', () => {
     expect(iceDepth(100, 100, 90)).toBe(0)
-    expect(iceDepth(100, 95, 90)).toBeCloseTo(0.5)
-    expect(iceDepth(100, 90, 90)).toBe(1)
+    expect(iceDepth(100, 95, 90)).toBeCloseTo(0.425)
+    expect(iceDepth(100, 90, 90)).toBeCloseTo(LAST_SO_DEPTH)
+    expect(iceDepth(100, 88, 90)).toBe(1)
     expect(iceDepth(100, 50, 90)).toBe(1)
+  })
+  test('price near the last drawn SO is deeply frozen (icicles, snow), as in the approved mockup', () => {
+    // Screenshot case: ~86% of the way from cost basis to the last visible SO.
+    const d = iceDepth(1580.18, 1281.97, 1232.5)
+    expect(d).toBeGreaterThan(0.65)
   })
   test('gain, degenerate ladder, garbage -> 0', () => {
     expect(iceDepth(100, 110, 90)).toBe(0)

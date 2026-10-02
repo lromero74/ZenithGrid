@@ -41,14 +41,22 @@ export function heatRamp(multiple: number): number {
 }
 
 /**
- * Loss depth against the safety-order ladder: 0 at cost basis, 1 at the
- * lowest safety-order price (or beyond). Gains and a degenerate ladder give 0.
+ * Where the last safety order drawn on the bar sits on the 0..1 depth scale
+ * (the approved mockup puts SO3 at 0.85; a full freeze is just past it).
  */
-export function iceDepth(entry: number, current: number, lowestLadderPrice: number): number {
-  if (![entry, current, lowestLadderPrice].every(Number.isFinite)) return 0
-  const span = entry - lowestLadderPrice
+export const LAST_SO_DEPTH = 0.85
+
+/**
+ * Loss depth against the safety-order ladder AS DRAWN: 0 at cost basis,
+ * LAST_SO_DEPTH at the lowest VISIBLE safety-order price, 1 just past it.
+ * Hidden far-off levels must not stretch the scale (the bar itself does not
+ * draw them). Gains and a degenerate ladder give 0.
+ */
+export function iceDepth(entry: number, current: number, lowestVisibleSoPrice: number): number {
+  if (![entry, current, lowestVisibleSoPrice].every(Number.isFinite)) return 0
+  const span = entry - lowestVisibleSoPrice
   if (span <= 0 || current >= entry) return 0
-  return clamp((entry - current) / span, 0, 1)
+  return clamp((LAST_SO_DEPTH * (entry - current)) / span, 0, 1)
 }
 
 /** How far the loss base has cross-faded from red into ice (0 = red, 1 = ice). */
