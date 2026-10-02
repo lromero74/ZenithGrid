@@ -565,3 +565,140 @@ class TestWriterSynchronousCommit:
             assert outside != "off"
         else:
             assert sets == []
+
+
+def _pg_connect_kwargs():
+    """psycopg2 kwargs parsed from TEST_DATABASE_URL, or None (skip)."""
+    from urllib.parse import parse_qs, urlparse
+
+    url = urlparse(_TEST_PG_URL)
+    if "postgresql" not in (url.scheme or ""):
+        return None
+    query = parse_qs(url.query)
+    try:
+        return {
+            "host": query.get("host", ["localhost"])[0],
+            "port": int(query.get("port", ["5432"])[0]),
+            "dbname": (url.path or "").lstrip("/") or "postgres",
+            "user": url.username or "postgres",
+            "password": url.password or "",
+        }
+    except ValueError:
+        return None
+
+
+@_NEEDS_PG
+class TestMigration108PopulatedTablePG:
+    """Run migration 108 against a populated pre-108 table (scratch pg).
+
+    Creates the OLD shape (PK without exchange), seeds rows, runs the real
+    upgrade, and proves rows survive with exchange='coinbase', the new PK
+    holds, and a second exchange can coexist on the same product/start.
+    """
+
+    OLD_DDL = """CREATE TABLE trading.stream_candle_history (
+        product_id TEXT NOT NULL,
+        timeframe TEXT NOT NULL,
+        start BIGINT NOT NULL,
+        open NUMERIC NOT NULL,
+        high NUMERIC NOT NULL,
+        low NUMERIC NOT NULL,
+        close NUMERIC NOT NULL,
+        volume NUMERIC NOT NULL,
+        trade_count INTEGER NOT NULL DEFAULT 0,
+        is_synthetic BOOLEAN NOT NULL DEFAULT FALSE,
+        synthetic_count INTEGER NOT NULL DEFAULT 0,
+        synthetic_total INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP,
+        PRIMARY KEY (product_id, timeframe, start)
+    )"""
+
+    def test_upgrade_preserves_rows_and_enforces_exchange_pk(self):
+        import psycopg2
+
+        kwargs = _pg_connect_kwargs()
+        assert kwargs is not None
+        conn = psycopg2.connect(**kwargs)
+        conn.autocommit = True
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DROP TABLE IF EXISTS trading.stream_candle_history")
+            cursor.execute(self.OLD_DDL)
+            cursor.execute(
+                "INSERT INTO trading.stream_candle_history"
+                " (product_id, timeframe, start, open, high, low, close, volume)"
+                " VALUES (%s, %s, %s, 100.1, 101.2, 99.9, %s, 1.25)",
+                ("BTC-USD", "FIVE_MINUTE", BASE_START, "100.5"),
+            )
+            cursor.execute(
+                "INSERT INTO trading.stream_candle_history"
+                " (product_id, timeframe, start, open, high, low, close, volume)"
+                " VALUES (%s, %s, %s, 100.1, 101.2, 99.9, %s, 1.25)",
+                ("BTC-USD", "FIVE_MINUTE", BASE_START + 300, "101.5"),
+            )
+            cursor.execute(
+                "INSERT INTO trading.stream_candle_history"
+                " (product_id, timeframe, start, open, high, low, close, volume)"
+                " VALUES (%s, %s, %s, 100.1, 101.2, 99.9, %s, 1.25)",
+                ("ETH-USD", "FIVE_MINUTE", BASE_START, "50.0"),
+            )
+            cursor.close()
+
+            migration = _load_migration_108()
+            migration._run_postgres(conn)
+
+            check = conn.cursor()
+            try:
+                check.execute(
+                    "SELECT kcu.column_name"
+                    " FROM information_schema.table_constraints tc"
+                    " JOIN information_schema.key_column_usage kcu"
+                    " ON tc.constraint_name = kcu.constraint_name"
+                    " AND tc.table_schema = kcu.table_schema"
+                    " WHERE tc.table_schema = 'trading'"
+                    " AND tc.table_name = 'stream_candle_history'"
+                    " AND tc.constraint_type = 'PRIMARY KEY'"
+                    " ORDER BY kcu.ordinal_position"
+                )
+                assert [row[0] for row in check.fetchall()] == list(EXPECTED_PK)
+                check.execute(
+                    "SELECT product_id, timeframe, start, close, exchange"
+                    " FROM trading.stream_candle_history ORDER BY product_id, start"
+                )
+                rows = check.fetchall()
+                assert [(row[0], row[1], row[2], str(row[3]), row[4]) for row in rows] == [
+                    ("BTC-USD", "FIVE_MINUTE", BASE_START, "100.5", "coinbase"),
+                    ("BTC-USD", "FIVE_MINUTE", BASE_START + 300, "101.5", "coinbase"),
+                    ("ETH-USD", "FIVE_MINUTE", BASE_START, "50.0", "coinbase"),
+                ]
+                # Same product/start on a second exchange coexists (the point of 108).
+                check.execute(
+                    "INSERT INTO trading.stream_candle_history"
+                    " (exchange, product_id, timeframe, start,"
+                    " open, high, low, close, volume)"
+                    " VALUES ('kraken', 'BTC-USD', 'FIVE_MINUTE', %s,"
+                    " 100.1, 101.2, 99.9, 999.0, 1.25)",
+                    (BASE_START,),
+                )
+                # Same exchange duplicates still violate the PK.
+                with pytest.raises(Exception):
+                    check.execute(
+                        "INSERT INTO trading.stream_candle_history"
+                        " (exchange, product_id, timeframe, start,"
+                        " open, high, low, close, volume)"
+                        " VALUES ('coinbase', 'BTC-USD', 'FIVE_MINUTE', %s,"
+                        " 100.1, 101.2, 99.9, 100.5, 1.25)",
+                        (BASE_START,),
+                    )
+                conn.rollback()
+                # Idempotent second run is a no-op.
+                migration._run_postgres(conn)
+                check.execute("SELECT count(*) FROM trading.stream_candle_history")
+                assert check.fetchone()[0] == 4
+            finally:
+                check.close()
+        finally:
+            cleanup = conn.cursor()
+            cleanup.execute("DROP TABLE IF EXISTS trading.stream_candle_history")
+            cleanup.close()
+            conn.close()
