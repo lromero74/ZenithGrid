@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.0] - 2026-10-02
+
+### Added
+
+- Optional "Advanced price-bar effects" (Settings, off by default). When on, a deal's price bar burns with pixel flames as likely profit climbs past the bot's minimum profit target, with the existing green glow still pulsing underneath. Losing deals cool from red into ice that deepens as the price sinks toward the safety-order ladder, growing frost, icicles, drips, snow and cracks toward the cold end. Heat, flame height, tip heat, speed, pixel size, icicle length and the drip, snow and crack toggles are adjustable once the effects are enabled. The animation runs from one shared loop, pauses when the tab or card is off-screen, and shows a still frame if your system prefers reduced motion. With the toggle off the bars look exactly as before.
+
 ## [v3.57.37] - 2026-10-02
 
 ### Fixed
