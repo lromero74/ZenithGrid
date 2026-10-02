@@ -127,6 +127,7 @@ class StreamHealthTracker:
         self._history: dict[str, int] | None = None
         self._candle_builder: dict[str, int | float] = {}
         self._repair: dict[str, Any] | None = None
+        self._checkpoint_incr: dict[str, int] | None = None
         self._warmup: dict[str, Any] | None = None
         self._trade_replay = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
 
@@ -320,6 +321,22 @@ class StreamHealthTracker:
                 for key, state in active.items()
             },
         }
+
+    def record_checkpoint_telemetry(self, telemetry: dict[str, Any]) -> None:
+        """O(1) checkpoint fast-path counters (P1c): per-kind EVAL counts
+        plus wire bytes, batch counts, and client-side microseconds."""
+        counters = {
+            "incremental", "diverted", "forced", "healed", "full", "set",
+            "eval_bytes", "eval_batches", "eval_usec_total",
+        }
+        if not isinstance(telemetry, dict) or set(telemetry) != counters:
+            raise ValueError("stream checkpoint telemetry is invalid")
+        if any(
+            not isinstance(telemetry[field], int) or isinstance(telemetry[field], bool) or telemetry[field] < 0
+            for field in counters
+        ):
+            raise ValueError("stream checkpoint telemetry counters are invalid")
+        self._checkpoint_incr = dict(telemetry)
 
     def record_execution(self, telemetry: dict[str, Any]) -> None:
         required = {
@@ -749,6 +766,9 @@ class StreamHealthTracker:
             ),
             "history": dict(self._history) if self._history is not None else None,
             "repair": dict(self._repair) if self._repair is not None else None,
+            "checkpoint_incremental": (
+                dict(self._checkpoint_incr) if self._checkpoint_incr is not None else None
+            ),
             "trade_replay": dict(self._trade_replay),
             "warmup": dict(self._warmup) if self._warmup is not None else None,
             "alerts": alerts,

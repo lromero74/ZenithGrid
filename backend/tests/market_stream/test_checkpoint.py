@@ -42,7 +42,7 @@ async def test_checkpoint_round_trips_compact_decimal_candle():
     redis = MagicMock()
     redis.get = AsyncMock()
     redis_pipeline = MagicMock()
-    redis_pipeline.execute = AsyncMock()
+    redis_pipeline.execute = AsyncMock(return_value=[True])
     redis.pipeline.return_value = redis_pipeline
     store = CandleCheckpointStore(redis, ttl_seconds=3600)
     redis.get.return_value = None
@@ -79,7 +79,7 @@ async def test_checkpoint_round_trips_synthetic_provenance():
     redis = MagicMock()
     redis.get = AsyncMock()
     redis_pipeline = MagicMock()
-    redis_pipeline.execute = AsyncMock()
+    redis_pipeline.execute = AsyncMock(return_value=[True])
     redis.pipeline.return_value = redis_pipeline
     store = CandleCheckpointStore(redis)
 
@@ -152,7 +152,7 @@ async def test_malformed_numeric_or_unaligned_checkpoint_fails_closed(payload):
 async def test_checkpoint_ttl_exceeds_long_timeframe_interval():
     redis = MagicMock()
     redis_pipeline = MagicMock()
-    redis_pipeline.execute = AsyncMock()
+    redis_pipeline.execute = AsyncMock(return_value=[True])
     redis.pipeline.return_value = redis_pipeline
     candle = ClosedCandle(
         product_id="BTC-PERP-INTX",
@@ -197,9 +197,9 @@ async def test_checkpoint_rejects_misaligned_candle_before_redis_write():
 async def test_checkpoint_batch_uses_bounded_nontransactional_redis_pipelines():
     redis = MagicMock()
     first_pipeline = MagicMock()
-    first_pipeline.execute = AsyncMock()
+    first_pipeline.execute = AsyncMock(return_value=[True] * 250)
     second_pipeline = MagicMock()
-    second_pipeline.execute = AsyncMock()
+    second_pipeline.execute = AsyncMock(return_value=[True])
     redis.pipeline.side_effect = (first_pipeline, second_pipeline)
     candles = tuple(_candle() for _ in range(251))
 
@@ -229,7 +229,7 @@ async def test_checkpoint_batch_validates_every_candle_before_redis_write():
 async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_candles():
     redis = MagicMock()
     first_pipeline = MagicMock()
-    first_pipeline.execute = AsyncMock()
+    first_pipeline.execute = AsyncMock(return_value=[True] * 250)
     second_pipeline = MagicMock()
     second_pipeline.execute = AsyncMock(side_effect=ConnectionError("redis unavailable"))
     redis.pipeline.side_effect = (first_pipeline, second_pipeline)
