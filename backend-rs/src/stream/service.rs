@@ -12,7 +12,7 @@
 //! requires an explicit opt-in that nothing sets during the shadow stage.
 //! The service reads only public market data and never trades.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::backfill::{
     BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
 };
-use super::checkpoint::{CandleCheckpointStore, Namespace};
+use super::checkpoint::{CandleCheckpointStore, FlushMode, Namespace};
 use super::close_finalizer::{
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
     FinalizerTelemetry,
@@ -57,6 +57,8 @@ pub const CLOSE_SETTLE_SECONDS: f64 = 3.5;
 /// Maximum series checkpointed in one flush tick, so a huge dirty set still
 /// fits the flush deadline; the remainder stays dirty for the next tick.
 const MAX_CHECKPOINT_SERIES_PER_TICK: usize = 250;
+/// Recent per-EVAL microsecond samples kept for the health p95.
+const CHECKPOINT_EVAL_RING: usize = 256;
 /// One flush tick's shared checkpoint deadline.
 const CHECKPOINT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// The release tag baked in by ship-rust.sh (`ZENITH_RELEASE`), else the crate version.
@@ -107,6 +109,10 @@ pub struct StreamConfig {
     pub health_interval: Duration,
     pub checkpoint_interval: Duration,
     pub checkpoint_ttl_seconds: i64,
+    /// Kill-switch for the incremental checkpoint wire shape: `1` forces the
+    /// legacy full-window EVAL on the live path (rollback without a binary
+    /// change). Repair/resume always use full-send explicitly.
+    pub checkpoint_full_send: bool,
     /// Public REST capacity shared by the stream's owners (0 disables
     /// canonical finalization AND candle-history repair: rollback switch).
     pub rest_requests_per_minute: i64,
@@ -177,6 +183,7 @@ impl StreamConfig {
                 1.0,
             )?),
             checkpoint_ttl_seconds: 86_400,
+            checkpoint_full_send: env("ZENITH_STREAM_CHECKPOINT_FULL_SEND").as_deref() == Some("1"),
             rest_requests_per_minute: {
                 let rpm = num("ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE", 48.0)?;
                 if rpm != 0.0 && !(4.0..=360.0).contains(&rpm) {
@@ -575,12 +582,25 @@ struct Stats {
     pipeline_errors: u64,
     checkpoint_writes: u64,
     checkpoint_failures: u64,
+    checkpoint_incremental: u64,
+    checkpoint_fallback: u64,
+    checkpoint_forced_heals: u64,
+    checkpoint_evals: u64,
+    checkpoint_eval_bytes: u64,
+    checkpoint_eval_usec: u64,
+    checkpoint_eval_max_usec: u64,
+    checkpoint_eval_usecs: VecDeque<u64>,
     restored_series: usize,
     dropped_after_gap: u64,
     /// Coverage-guard actions applied, by kind.
     guard_actions: BTreeMap<&'static str, u64>,
     shards: BTreeMap<i64, ShardStats>,
     last_error: Option<String>,
+}
+
+/// Integer mean of a cumulative counter over its event count; 0 with no events.
+fn avg(total: u64, count: u64) -> u64 {
+    total.checked_div(count).unwrap_or(0)
 }
 
 fn backoff(attempt: u32, max: Duration) -> Duration {
@@ -983,6 +1003,17 @@ impl Actor {
             Ok(n) => self.stats.restored_series = n,
             Err(e) => self.stats.last_error = Some(e.to_string()),
         }
+        // Correction 3: no full-sends on the restore path — the restored
+        // window IS the stored window, so just hash it and SET the side key.
+        // Anything unprimed (or later diverged) heals through the normal -1
+        // path on its first tick, fail-safe.
+        let keys: Vec<(String, String)> = loaded.keys().cloned().collect();
+        let primed = self.checkpoints.prime_side_keys(&keys).await;
+        tracing::info!(
+            "stream: primed {} of {} restored side keys",
+            primed,
+            keys.len()
+        );
         tracing::info!(
             "stream: restored {} series from checkpoints",
             self.stats.restored_series
@@ -1058,18 +1089,56 @@ impl Actor {
             // No candles yet: nothing to save, stays clean.
             if let Some(last) = history.last() {
                 latest.push(last.clone());
-                histories.insert((p, t), history.to_vec());
+                // Latest-excluded contract: the checkpoint caller proves the
+                // pre-image window against the stored state, with the
+                // incoming latest travelling separately. Passing the full
+                // window (latest included) is fail-safe but never proves —
+                // the shape decision would read the latest as its own tail
+                // and every length/hash expectation would miss — so the
+                // unflushed latest is always split out here. Flushes with no
+                // new close (retries) decline into a full-send heal when the
+                // pre-image no longer matches; same end state, just slower.
+                let pre_image = history[..history.len() - 1].to_vec();
+                histories.insert((p, t), pre_image);
             }
         }
         if latest.is_empty() {
             return;
         }
+        let mode = if self.cfg.checkpoint_full_send {
+            FlushMode::Full
+        } else {
+            FlushMode::Incremental
+        };
         let summary = self
             .checkpoints
-            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT))
+            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT), mode)
             .await;
         self.stats.checkpoint_writes += summary.written.len() as u64;
         self.stats.checkpoint_failures += summary.failed.len() as u64;
+        self.stats.checkpoint_incremental += summary.incremental as u64;
+        self.stats.checkpoint_fallback += summary.fallback as u64;
+        self.stats.checkpoint_forced_heals += summary.forced_heals as u64;
+        self.stats.checkpoint_evals += summary.evals as u64;
+        self.stats.checkpoint_eval_bytes += summary.eval_bytes;
+        self.stats.checkpoint_eval_usec += summary.eval_usecs.iter().sum::<u64>();
+        for usec in summary.eval_usecs {
+            self.stats.checkpoint_eval_max_usec = self.stats.checkpoint_eval_max_usec.max(usec);
+            if self.stats.checkpoint_eval_usecs.len() == CHECKPOINT_EVAL_RING {
+                self.stats.checkpoint_eval_usecs.pop_front();
+            }
+            self.stats.checkpoint_eval_usecs.push_back(usec);
+        }
+        tracing::debug!(
+            "stream: checkpoint flush mode={mode:?} written={} incremental={} fallback={} \
+             evals={} bytes={} usec_total={}",
+            summary.written.len(),
+            summary.incremental,
+            summary.fallback,
+            summary.evals,
+            summary.eval_bytes,
+            self.stats.checkpoint_eval_usec,
+        );
         if let Some((_, reason)) = summary.failed.last() {
             self.stats.last_error = Some(reason.clone());
         }
@@ -1077,6 +1146,19 @@ impl Actor {
         // the series that actually failed.
         self.dirty
             .extend(summary.failed.into_iter().map(|(s, _)| s));
+    }
+
+    /// Nearest-rank p95 over the recent per-EVAL microsecond ring (each
+    /// sample is one EVAL's share of its pipeline batch, so this is the p95
+    /// of batch-attributed EVAL cost, not of isolated EVALs).
+    fn checkpoint_eval_p95(&self) -> u64 {
+        let n = self.stats.checkpoint_eval_usecs.len();
+        if n == 0 {
+            return 0;
+        }
+        let mut sorted: Vec<u64> = self.stats.checkpoint_eval_usecs.iter().copied().collect();
+        sorted.sort_unstable();
+        sorted[(n * 95).div_ceil(100).max(1).min(n) - 1]
     }
 
     fn health_doc(&mut self) -> Value {
@@ -1113,6 +1195,14 @@ impl Actor {
             "quarantined_trades": self.pipeline.quarantined_trade_count,
             "checkpoint_writes": self.stats.checkpoint_writes,
             "checkpoint_failures": self.stats.checkpoint_failures,
+            "checkpoint_incremental": self.stats.checkpoint_incremental,
+            "checkpoint_fallback": self.stats.checkpoint_fallback,
+            "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
+            "checkpoint_evals": self.stats.checkpoint_evals,
+            "checkpoint_eval_bytes_avg": avg(self.stats.checkpoint_eval_bytes, self.stats.checkpoint_evals),
+            "checkpoint_eval_usec_avg": avg(self.stats.checkpoint_eval_usec, self.stats.checkpoint_evals),
+            "checkpoint_eval_usec_p95": self.checkpoint_eval_p95(),
+            "checkpoint_eval_max_usec": self.stats.checkpoint_eval_max_usec,
             "restored_series": self.stats.restored_series,
             "restore_failures": self.pipeline.restore_failures,
             "sequence_gaps": self.guard.sequence_gaps,
