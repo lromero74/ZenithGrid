@@ -48,6 +48,9 @@ PARITY_ENV = {
     "ENVIRONMENT": "development",
     "SINGLE_USER_MODE": "false",
     "REDIS_URL": "redis://127.0.0.1:1/0",  # unreachable on purpose: hermetic
+    # Rust portfolio cache off: the suite drives trades then reads through one
+    # long-lived server process, so any caching would serve stale fixtures.
+    "ZENITH_PORTFOLIO_CACHE_OFF": "1",
     "ENCRYPTION_KEY": "emVuaXRoLXBhcml0eS1mZXJuZXQta2V5LTMyYnl0ZXM=",
 }
 os.environ.update(PARITY_ENV)
