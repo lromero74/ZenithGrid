@@ -421,6 +421,19 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
+- **v3.57.33 SHIPPED TO GIT 2026-10-02, NOT DEPLOYED** (M-079/C-078/C-079):
+  P1a candle-history-exchange remainder (poison-row guards, migration-108
+  safeguards, O(1) flusher eviction) merged to release/v3.x (9ce21223) +
+  version bump (861d2681), annotated tag v3.57.33, forward-merged to main
+  (babf8ce9), all on origin. Claude SELECTOR-GREEN: backend 7679 passed /
+  63 skipped, parity 2179 passed, poison probe 86 ms / 77 MB,
+  market_stream 1798 passed zero warnings. **Deploy is Louis-gated hand
+  deploy** (migration 108: pg_dump -Fc; stop stack; update.py --yes DB-only;
+  start NEW code same window; zgctl refuses migration releases). P1c slice 2
+  (Rust caller wiring, suffix-hash convention) in flight in p1c-rust
+  worktree; P1d design note queued after it. Valkey/shadow-wedge findings
+  M-051/C-073 with Claude; deploy runbook sent to Louis. Backlog queued:
+  max_span default-bound, relative eviction-cost test.
 - **v3.57.30 SUPERSEDED — deploy v3.57.31, never .30** (2026-10-01): .30 was
   tagged before review and contains O(N) buffer eviction (~10 s stall while
   full); .31 (O(1) eviction) is the deploy candidate. Both on origin with
