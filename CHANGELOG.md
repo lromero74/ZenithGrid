@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.36] - 2026-10-02
+
+### Fixed
+
+- Batched closes now use the fast checkpoint path: when several candles land between flushes, the checkpoint appends the whole run with one tiny check instead of resending the full history, and the proof covers a short trailing slice of the window so it works at full capacity too. Health snapshots now break down why any flush took the slow path, per reason, so a future miss points straight at its cause.
+
 ## [v3.57.35] - 2026-10-02
 
 ### Added
