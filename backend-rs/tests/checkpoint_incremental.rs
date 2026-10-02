@@ -876,3 +876,343 @@ async fn cmd_calls(raw: &mut redis::aio::MultiplexedConnection) -> HashMap<&'sta
         })
         .collect()
 }
+
+/// CPU gate for the O(1) incremental path (P1c C-067).
+///
+/// Direct EVALs of `save_incremental.lua` (new ARGV discipline: shape id +
+/// caller-computed expectations, side key `H:h`) against the legacy
+/// full-send `save_history.lua` on a 1460-candle window. Every accepted
+/// shape must cost <= 25% of the full-send server CPU *and* <= 500
+/// usec/call absolute (the ratio alone would pass if someone later slowed
+/// the baseline). Server CPU comes from `INFO commandstats` `cmdstat_eval`
+/// deltas over 300 calls/case (C-067 method), so client round-trips and the
+/// per-iteration reseeds never pollute the numbers.
+///
+/// `P1C_CPU_GATE_WINDOW` overrides the width for fast dev loops (e.g. 50);
+/// the gate thresholds bind at the default 1460.
+const CPU_GATE_CALLS: usize = 300;
+const CPU_GATE_MAX_RATIO: f64 = 0.25;
+const CPU_GATE_MAX_USEC_PER_CALL: f64 = 500.0;
+
+fn cpu_gate_width() -> usize {
+    std::env::var("P1C_CPU_GATE_WINDOW")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1460)
+}
+
+/// Dual length-framed FNV-1a over encoded candles: the caller-computed window
+/// hash the new Lua trusts via the side key (test-local twin of the Rust
+/// caller; `checkpoint.rs` keeps the real one for slice-2 plumbing).
+fn caller_window_hash(entries: &[String]) -> String {
+    const BASIS_1: u32 = 0x811C_9DC5;
+    const BASIS_2: u32 = 0x1F2B_E47C;
+    const PRIME: u32 = 0x0100_0193;
+    fn feed(mut hash: u32, bytes: &[u8]) -> u32 {
+        for byte in bytes {
+            hash = (hash ^ u32::from(*byte)).wrapping_mul(PRIME);
+        }
+        hash
+    }
+    let (mut first, mut second) = (BASIS_1, BASIS_2);
+    for raw in entries {
+        let frame = format!("{}:", raw.len());
+        first = feed(feed(first, frame.as_bytes()), raw.as_bytes());
+        second = feed(feed(second, frame.as_bytes()), raw.as_bytes());
+    }
+    format!("{first:08x}{second:08x}")
+}
+
+/// `(calls, usec)` of the `eval` commandstat.
+async fn eval_counters(raw: &mut redis::aio::MultiplexedConnection) -> (u64, u64) {
+    let info: String = redis::cmd("INFO")
+        .arg("commandstats")
+        .query_async(raw)
+        .await
+        .unwrap();
+    let line = info
+        .lines()
+        .find(|line| line.starts_with("cmdstat_eval:"))
+        .unwrap_or("cmdstat_eval:calls=0,usec=0");
+    let (mut calls, mut usec) = (0u64, 0u64);
+    for part in line.split(',') {
+        if let Some(value) = part.strip_prefix("cmdstat_eval:calls=") {
+            calls = value.parse().unwrap_or(0);
+        } else if let Some(value) = part.strip_prefix("usec=") {
+            usec = value.parse().unwrap_or(0);
+        }
+    }
+    (calls, usec)
+}
+
+async fn gate_reset(
+    raw: &mut redis::aio::MultiplexedConnection,
+    ck: &str,
+    hk: &str,
+    side: &str,
+    stored: &[String],
+    checkpoint: &str,
+    side_value: &str,
+) {
+    let mut pipe = redis::pipe();
+    pipe.cmd("DEL").arg(ck).arg(hk).arg(side);
+    if !stored.is_empty() {
+        pipe.cmd("RPUSH").arg(hk).arg(stored);
+    }
+    pipe.cmd("SET").arg(ck).arg(checkpoint);
+    pipe.cmd("SET").arg(side).arg(side_value);
+    pipe.query_async::<()>(raw).await.unwrap();
+}
+
+async fn incr_eval(
+    raw: &mut redis::aio::MultiplexedConnection,
+    ck: &str,
+    hk: &str,
+    argv: &[String],
+) -> i64 {
+    let mut cmd = redis::cmd("EVAL");
+    cmd.arg(include_str!("../src/stream/save_incremental.lua"))
+        .arg("2")
+        .arg(ck)
+        .arg(hk);
+    for arg in argv {
+        cmd.arg(arg);
+    }
+    cmd.query_async(raw).await.unwrap()
+}
+
+async fn legacy_eval(
+    raw: &mut redis::aio::MultiplexedConnection,
+    ck: &str,
+    hk: &str,
+    cap: usize,
+    payload: &str,
+    history: &[String],
+) -> i64 {
+    let mut cmd = redis::cmd("EVAL");
+    cmd.arg(include_str!("../src/stream/save_history.lua"))
+        .arg("2")
+        .arg(ck)
+        .arg(hk)
+        .arg(cap.to_string())
+        .arg(TTL.to_string())
+        .arg(payload);
+    for entry in history {
+        cmd.arg(entry);
+    }
+    cmd.query_async(raw).await.unwrap()
+}
+
+async fn read_state(
+    raw: &mut redis::aio::MultiplexedConnection,
+    ck: &str,
+    hk: &str,
+    side: &str,
+) -> (Vec<String>, Option<String>, Option<String>) {
+    redis::pipe()
+        .cmd("LRANGE")
+        .arg(hk)
+        .arg(0)
+        .arg(-1)
+        .cmd("GET")
+        .arg(ck)
+        .cmd("GET")
+        .arg(side)
+        .query_async(raw)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn incremental_cpu_gate() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => {
+            eprintln!(
+                "SKIP incremental_cpu_gate: no redis-server on PATH; \
+                 the CPU gate needs a real valkey"
+            );
+            return;
+        }
+    };
+    let width = cpu_gate_width();
+    assert!(width >= 2, "CPU-gate window must hold head and tail");
+    let cap = width;
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+    let probe = CandleCheckpointStore::new(raw.clone(), TTL, Namespace::shadow()).unwrap();
+    let ck = probe.checkpoint_key(PRODUCT, TIMEFRAME).unwrap();
+    let hk = probe.history_key(PRODUCT, TIMEFRAME).unwrap();
+    let side = format!("{hk}:h");
+
+    // (shape, stored window, caller window, expected return): the new Lua
+    // returns the legacy contract, so shape 3 answers len+1 while the list
+    // itself stays at cap.
+    let amended_tail =
+        encode_candle(&candle_with(BASE + (width as i64 - 1) * INTERVAL, "101.1")).unwrap();
+    let cases: Vec<(&str, Vec<ClosedCandle>, Vec<ClosedCandle>, i64)> = vec![
+        (
+            "1",
+            window(BASE, width - 1),
+            window(BASE, width),
+            width as i64,
+        ),
+        (
+            "3",
+            window(BASE - INTERVAL, width),
+            window(BASE, width),
+            width as i64 + 1,
+        ),
+        ("2", window(BASE, width), window(BASE, width), width as i64),
+        (
+            "4",
+            window(BASE, width),
+            {
+                let mut amended = window(BASE, width);
+                *amended.last_mut().unwrap() =
+                    decode_candle(PRODUCT, TIMEFRAME, &amended_tail).unwrap();
+                amended
+            },
+            width as i64,
+        ),
+    ];
+
+    for (shape, stored, caller, expected) in &cases {
+        let stored_raw = raws(stored);
+        let caller_raw = raws(caller);
+        let prior_hash = caller_window_hash(&stored_raw);
+        let new_hash = caller_window_hash(&caller_raw);
+        let head_start = stored.first().unwrap().start.to_string();
+        let tail_start = stored.last().unwrap().start.to_string();
+        let second_start = if stored.len() > 1 {
+            stored[1].start.to_string()
+        } else {
+            "0".to_string()
+        };
+        let candle_raw = caller_raw.last().unwrap().clone();
+        let argv: Vec<String> = vec![
+            shape.to_string(),
+            prior_hash.clone(),
+            stored.len().to_string(),
+            if *shape == "1" || *shape == "3" {
+                head_start
+            } else {
+                "0".to_string()
+            },
+            if *shape == "3" {
+                second_start
+            } else {
+                "0".to_string()
+            },
+            tail_start,
+            candle_raw.clone(),
+            new_hash.clone(),
+            cap.to_string(),
+            TTL.to_string(),
+        ];
+        let setup_ck = stored_raw.last().unwrap().clone();
+
+        // Correctness first: identical returns and identical end states
+        // (list AND checkpoint key) on both paths.
+        gate_reset(
+            &mut raw,
+            &ck,
+            &hk,
+            &side,
+            &stored_raw,
+            &setup_ck,
+            &prior_hash,
+        )
+        .await;
+        let got_incr: i64 = incr_eval(&mut raw, &ck, &hk, &argv).await;
+        let end_incr = read_state(&mut raw, &ck, &hk, &side).await;
+        gate_reset(
+            &mut raw,
+            &ck,
+            &hk,
+            &side,
+            &stored_raw,
+            &setup_ck,
+            &prior_hash,
+        )
+        .await;
+        let got_full: i64 = legacy_eval(&mut raw, &ck, &hk, cap, &candle_raw, &caller_raw).await;
+        let end_full = read_state(&mut raw, &ck, &hk, &side).await;
+        assert_eq!(got_incr, *expected, "shape {shape}: incremental return");
+        assert_eq!(got_full, *expected, "shape {shape}: legacy return");
+        assert_eq!(end_incr.0, end_full.0, "shape {shape}: history diverged");
+        assert_eq!(end_incr.1, end_full.1, "shape {shape}: checkpoint diverged");
+        assert_eq!(
+            end_incr.2,
+            Some(new_hash.clone()),
+            "shape {shape}: side key"
+        );
+        let ttls: (i64, i64) = redis::pipe()
+            .cmd("TTL")
+            .arg(&hk)
+            .cmd("TTL")
+            .arg(&ck)
+            .query_async(&mut raw)
+            .await
+            .unwrap();
+        assert!(ttls.0 > 0 && ttls.1 > 0, "shape {shape}: TTL missing");
+
+        // Timing: 300 measured EVALs per path, reseeded every iteration so
+        // each call does the full verify+apply (never a -1 fast path).
+        let before = eval_counters(&mut raw).await;
+        for _ in 0..CPU_GATE_CALLS {
+            gate_reset(
+                &mut raw,
+                &ck,
+                &hk,
+                &side,
+                &stored_raw,
+                &setup_ck,
+                &prior_hash,
+            )
+            .await;
+            let _: i64 = incr_eval(&mut raw, &ck, &hk, &argv).await;
+        }
+        let after_incr = eval_counters(&mut raw).await;
+        for _ in 0..CPU_GATE_CALLS {
+            gate_reset(
+                &mut raw,
+                &ck,
+                &hk,
+                &side,
+                &stored_raw,
+                &setup_ck,
+                &prior_hash,
+            )
+            .await;
+            let _: i64 = legacy_eval(&mut raw, &ck, &hk, cap, &candle_raw, &caller_raw).await;
+        }
+        let after_full = eval_counters(&mut raw).await;
+        assert_eq!(
+            after_incr.0 - before.0,
+            CPU_GATE_CALLS as u64,
+            "shape {shape}: incremental EVAL count"
+        );
+        assert_eq!(
+            after_full.0 - after_incr.0,
+            CPU_GATE_CALLS as u64,
+            "shape {shape}: legacy EVAL count"
+        );
+        let incr_usec = (after_incr.1 - before.1) as f64 / CPU_GATE_CALLS as f64;
+        let full_usec = (after_full.1 - after_incr.1) as f64 / CPU_GATE_CALLS as f64;
+        let ratio = incr_usec / full_usec.max(f64::MIN_POSITIVE);
+        eprintln!(
+            "cpu_gate shape={shape} width={width} incremental={incr_usec:.1}usec/call \
+             legacy={full_usec:.1}usec/call ratio={ratio:.3}"
+        );
+        assert!(
+            ratio <= CPU_GATE_MAX_RATIO,
+            "shape {shape}: ratio {ratio:.3} exceeds {CPU_GATE_MAX_RATIO}"
+        );
+        assert!(
+            incr_usec <= CPU_GATE_MAX_USEC_PER_CALL,
+            "shape {shape}: {incr_usec:.1}usec/call exceeds {CPU_GATE_MAX_USEC_PER_CALL}"
+        );
+    }
+    eprintln!("cpu_gate: width={width} calls/shape={CPU_GATE_CALLS} verdict=PASS");
+}
