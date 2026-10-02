@@ -911,6 +911,63 @@ class TestMarketDataDelegation:
             assert result is None
 
     @pytest.mark.asyncio
+    async def test_get_price_public_404_feeds_tracker_once_per_window(self):
+        """Round 3: a dead pair's 404 feeds the shared tracker, one strike
+        max per window no matter the tick rate."""
+        from app.market_stream import repair_coordination
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker(confirm_cycles=1)
+        account = _make_mock_account()
+        db = _make_mock_db()
+        client = PaperTradingClient(account, db, real_client=None)
+
+        mock_module = MagicMock()
+        mock_module.get_current_price = AsyncMock(
+            side_effect=ValueError("OMNI-USD not found (negative cached)")
+        )
+        with (
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.object(repair_coordination, "dead_product_tracker", tracker),
+        ):
+            assert await client.get_price("OMNI-USD") is None
+            assert await client.get_price("OMNI-USD") is None
+        assert tracker.confirmed("OMNI-USD")
+        assert tracker._strikes.get("OMNI-USD") == 1
+
+    @pytest.mark.asyncio
+    async def test_get_price_success_clears_tracker(self):
+        """Round 3: a live price is proof of life and clears strikes."""
+        from app.market_stream import repair_coordination
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker(confirm_cycles=1)
+        tracker.note_failure("BTC-USD", "404 NOT_FOUND")
+        assert tracker.confirmed("BTC-USD")
+        account = _make_mock_account()
+        db = _make_mock_db()
+        real_client = _make_mock_real_client(price=42000.0)
+        client = PaperTradingClient(account, db, real_client=real_client)
+        with patch.object(repair_coordination, "dead_product_tracker", tracker):
+            assert await client.get_price("BTC-USD") == 42000.0
+        assert not tracker.confirmed("BTC-USD")
+
+    @pytest.mark.asyncio
+    async def test_get_price_non_404_error_neutral_and_reraises(self):
+        """Round 3: non-404 failures stay neutral; the live-client error
+        behavior (propagate) is unchanged."""
+        from app.market_stream import repair_coordination
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker(confirm_cycles=1)
+        account = _make_mock_account()
+        db = _make_mock_db()
+        real_client = _make_mock_real_client()
+        real_client.get_current_price = AsyncMock(side_effect=TimeoutError("timed out after 5s"))
+        client = PaperTradingClient(account, db, real_client=real_client)
+        with patch.object(repair_coordination, "dead_product_tracker", tracker):
+            with pytest.raises(TimeoutError):
+                await client.get_price("BTC-USD")
+        assert not tracker.confirmed("BTC-USD")
+
+    @pytest.mark.asyncio
     async def test_get_candles_with_real_client(self):
         """Happy path: candles delegate to real_client."""
         account = _make_mock_account()
