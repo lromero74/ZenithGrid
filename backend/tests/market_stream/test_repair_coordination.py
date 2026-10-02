@@ -301,3 +301,64 @@ def test_confirmed_dead_reaches_parked_exempt_and_unblocks_warmup():
     assert payload["series_parked_exempt"] == 1
     assert payload["series_total"] == 1  # only BTC counts: OMNI left the denominator
     assert payload["complete"] is True  # BTC ready + OMNI parked: warmup unblocked
+
+
+class TestDeadProductTrackerCycle:
+    """B1/B2 delta: strikes are per-CYCLE per product (7 failing timeframes
+    in one cycle = 1 strike), and window timestamps containing 404 must not
+    count as strikes."""
+
+    def _tracker(self):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        return DeadProductTracker()
+
+    def test_seven_timeframes_one_cycle_is_one_strike(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        errors = {
+            ("OMNI-USD", tf): "404 NOT_FOUND"
+            for tf in ("ONE_MINUTE", "FIVE_MINUTE", "ONE_HOUR", "FOUR_HOUR",
+                       "ONE_DAY", "ONE_WEEK", "ONE_MONTH")
+        }
+        tracker.note_cycle(errors, completed_keys=set(), quiet_keys=set())
+        assert not tracker.confirmed("OMNI-USD")
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_cycle(errors, completed_keys=set(), quiet_keys=set())
+        assert tracker.confirmed("OMNI-USD")
+
+    def test_window_timestamp_containing_404_is_not_a_strike(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        message = (
+            "empty candles response for OMNI-USD/ONE_MINUTE "
+            "window 1790404000-1790407600"
+        )
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES + 3):
+            tracker.note_failure("OMNI-USD", message)
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_real_404_with_timestamp_still_counts(self):
+        tracker = self._tracker()
+        tracker.note_failure("OMNI-USD", "404 NOT_FOUND window 1790488800-1790492400")
+        assert tracker._strikes == {"OMNI-USD": 1}
+
+    def test_any_success_in_cycle_clears_despite_other_404s(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_cycle(
+                {("OMNI-USD", "ONE_MINUTE"): "404 NOT_FOUND"},
+                completed_keys=set(), quiet_keys=set(),
+            )
+        tracker.note_cycle(
+            {("OMNI-USD", "ONE_MINUTE"): "404 NOT_FOUND"},
+            completed_keys={("OMNI-USD", "FIVE_MINUTE")}, quiet_keys=set(),
+        )
+        assert not tracker.confirmed("OMNI-USD")
+
+    def test_quiet_alive_window_clears(self):
+        tracker = self._tracker()
+        tracker.note_failure("OMNI-USD", "404 NOT_FOUND")
+        tracker.note_cycle({}, completed_keys=set(), quiet_keys={("OMNI-USD", "ONE_MINUTE")})
+        assert not tracker.confirmed("OMNI-USD")
+        assert tracker._strikes == {}
