@@ -584,6 +584,7 @@ struct Stats {
     checkpoint_failures: u64,
     checkpoint_incremental: u64,
     checkpoint_fallback: u64,
+    checkpoint_forced_heals: u64,
     checkpoint_evals: u64,
     checkpoint_eval_bytes: u64,
     checkpoint_eval_usec: u64,
@@ -1002,6 +1003,17 @@ impl Actor {
             Ok(n) => self.stats.restored_series = n,
             Err(e) => self.stats.last_error = Some(e.to_string()),
         }
+        // Correction 3: no full-sends on the restore path — the restored
+        // window IS the stored window, so just hash it and SET the side key.
+        // Anything unprimed (or later diverged) heals through the normal -1
+        // path on its first tick, fail-safe.
+        let keys: Vec<(String, String)> = loaded.keys().cloned().collect();
+        let primed = self.checkpoints.prime_side_keys(&keys).await;
+        tracing::info!(
+            "stream: primed {} of {} restored side keys",
+            primed,
+            keys.len()
+        );
         tracing::info!(
             "stream: restored {} series from checkpoints",
             self.stats.restored_series
@@ -1096,6 +1108,7 @@ impl Actor {
         self.stats.checkpoint_failures += summary.failed.len() as u64;
         self.stats.checkpoint_incremental += summary.incremental as u64;
         self.stats.checkpoint_fallback += summary.fallback as u64;
+        self.stats.checkpoint_forced_heals += summary.forced_heals as u64;
         self.stats.checkpoint_evals += summary.evals as u64;
         self.stats.checkpoint_eval_bytes += summary.eval_bytes;
         self.stats.checkpoint_eval_usec += summary.eval_usecs.iter().sum::<u64>();
@@ -1174,6 +1187,7 @@ impl Actor {
             "checkpoint_failures": self.stats.checkpoint_failures,
             "checkpoint_incremental": self.stats.checkpoint_incremental,
             "checkpoint_fallback": self.stats.checkpoint_fallback,
+            "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
             "checkpoint_evals": self.stats.checkpoint_evals,
             "checkpoint_eval_bytes_avg": avg(self.stats.checkpoint_eval_bytes, self.stats.checkpoint_evals),
             "checkpoint_eval_usec_avg": avg(self.stats.checkpoint_eval_usec, self.stats.checkpoint_evals),
