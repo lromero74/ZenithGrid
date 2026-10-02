@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import {
-  LAST_SO_DEPTH, fireRamp, glowRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
+  HEAT_SLIDER_DEFAULT, LAST_SO_DEPTH, fireRamp, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
 } from './ramps'
 
 describe('profitMultiple', () => {
@@ -36,6 +36,26 @@ describe('glow / fire ramps', () => {
       expect(f).toBeGreaterThanOrEqual(prev)
       prev = f
     }
+  })
+})
+
+describe('heatRamp / heat slider (approved mockup liveState)', () => {
+  test('flames start warm and climb: 0.25 at p=0.45, ~0.48 at fire fully on, 1 at p=1', () => {
+    expect(heatRamp(0.45 * 4)).toBeCloseTo(0.25)
+    expect(heatRamp(0.62 * 4)).toBeCloseTo(0.25 + (0.17 / 0.55) * 0.75, 3)
+    expect(heatRamp(4)).toBeCloseTo(1)
+    expect(heatRamp(10)).toBe(1)
+  })
+  test('floor 0.05 below the fire start', () => {
+    expect(heatRamp(0)).toBe(0.05)
+  })
+  test('slider default (70) leaves the mockup curve untouched; higher burns hotter, lower cooler', () => {
+    const at = (scale: number) => intensities(true, 3, 0, true, scale).heat
+    expect(at(1)).toBeCloseTo(heatRamp(3))
+    expect(at(100 / HEAT_SLIDER_DEFAULT)).toBeGreaterThan(at(1))
+    expect(at(30 / HEAT_SLIDER_DEFAULT)).toBeLessThan(at(1))
+    expect(at(100 / HEAT_SLIDER_DEFAULT)).toBeLessThanOrEqual(1)
+    expect(at(0)).toBe(0.05)
   })
 })
 

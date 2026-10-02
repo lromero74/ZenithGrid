@@ -17,7 +17,7 @@ import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
 import { usePriceBarEffects } from './priceBarEffects'
 import { PriceBarFx } from './priceBarFx/PriceBarFx'
 import { fxHeadroom } from './priceBarFx/sim'
-import { iceDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
+import { HEAT_SLIDER_DEFAULT, iceDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -217,8 +217,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       profitMultiple(profitPct, priceData.minProfitPercent),
       iceDepth(priceData.entryPrice, priceData.currentPriceValue, priceData.lowestLadderPrice),
       primedGlow,
+      fx.heat / HEAT_SLIDER_DEFAULT,
     )
-  }, [priceData, primedGlow])
+  }, [priceData, primedGlow, fx.heat])
   const takeProfitPrimed =
     primedGlow &&
     !!priceData &&
