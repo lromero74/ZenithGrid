@@ -70,12 +70,38 @@ def test_decide_shape_reads_the_descriptor():
     full = FlushDescriptor(digest="e" * 16, hlen=10, head=0, second=60, tail=540, tail_raw="t")
     assert decide(candle_start=600, desc=full, capacity=10, interval=60) == 3
     assert decide(candle_start=180, desc=desc, capacity=10, interval=60) is None
-    assert decide(candle_start=360, desc=desc, capacity=10, interval=60) is None
     assert decide(candle_start=300, desc=None, capacity=10, interval=60) is None
     over = FlushDescriptor(digest="f" * 16, hlen=11, head=0, second=60, tail=600, tail_raw="t")
     assert decide(candle_start=660, desc=over, capacity=10, interval=60) is None
     tiny = FlushDescriptor(digest="0" * 16, hlen=1, head=60, second=None, tail=60, tail_raw="t")
     assert decide(candle_start=120, desc=tiny, capacity=1, interval=60) is None
+    # Catch-up (C-107/C-115): a multi-close jump with exact interval
+    # multiple and lag <= capacity - K is shape 5; non-multiples, backward
+    # jumps, and jumps past the token-retention bound divert. (K = 16, so a
+    # cap-10 window can never catch up — the suffix needs retained room.)
+    from app.market_stream.checkpoint import _TOKEN_SUFFIX_LEN as k
+
+    assert decide(candle_start=420, desc=desc, capacity=32, interval=60) == 5
+    assert decide(candle_start=421, desc=desc, capacity=32, interval=60) is None
+    assert decide(candle_start=240 + (32 - k) * 60, desc=desc, capacity=32, interval=60) == 5
+    assert decide(candle_start=240 + (32 - k + 1) * 60, desc=desc, capacity=32, interval=60) is None
+    assert decide(candle_start=240 + 11 * 60, desc=desc, capacity=10, interval=60) is None
+
+
+def test_suffix_token_pins_last_k_entries():
+    """C-115: the side-key token covers the last K window-minus-head
+    entries (all of them on short windows) — pure function of the window,
+    so prime/adopt and every shape agree by construction."""
+    from app.market_stream.checkpoint import _TOKEN_SUFFIX_LEN as k
+    from app.market_stream.checkpoint import _suffix_token, window_digest
+
+    assert k == 16
+    long_entries = [f"e{i}" for i in range(100)]
+    assert _suffix_token(long_entries) == window_digest(long_entries[-k:])
+    assert _suffix_token(long_entries) != window_digest(long_entries)
+    short = ["a", "b", "c"]
+    assert _suffix_token(short) == window_digest(short)
+    assert _suffix_token([]) == window_digest([])
 
 
 def test_advance_descriptor_per_shape():
@@ -108,8 +134,24 @@ def test_advance_descriptor_per_shape():
     assert (slid_pair.hlen, slid_pair.head, slid_pair.second, slid_pair.tail) == (2, 240, 300, 300)
     amended = advance(desc, shape=4, slice_starts=[60, 120, 180], candle_start=240, new_digest="n" * 16, tail_raw="p")
     assert (amended.hlen, amended.head, amended.second, amended.tail) == (5, 0, 60, 240)
+    # Shape 5 takes the full new-window starts (oldest first, trimmed past
+    # capacity): lag-3 catch-up grows 5 -> 8 here, head/second/tail advance.
+    caught = advance(
+        desc, shape=5, slice_starts=[0, 60, 120, 180, 240, 300, 360, 420], candle_start=420,
+        new_digest="n" * 16, tail_raw="p",
+    )
+    assert (caught.hlen, caught.head, caught.second, caught.tail) == (8, 0, 60, 420)
+    # Shape 5 past capacity trims the head: hlen 9 + lag 3 at cap 10.
+    big = FlushDescriptor(digest="d" * 16, hlen=9, head=0, second=60, tail=480, tail_raw="t")
+    trimmed = advance(
+        big, shape=5, slice_starts=[60, 120, 180, 240, 300, 360, 420, 480, 540, 600],
+        candle_start=600, new_digest="n" * 16, tail_raw="p",
+    )
+    assert (trimmed.hlen, trimmed.head, trimmed.second, trimmed.tail) == (10, 60, 120, 600)
     with pytest.raises(ValueError):
         advance(desc, shape=2, slice_starts=[], candle_start=240, new_digest="x" * 16, tail_raw="p")
+    with pytest.raises(ValueError):
+        advance(desc, shape=5, slice_starts=[0, 60], candle_start=420, new_digest="x" * 16, tail_raw="p")
 
 
 def test_descriptor_from_raws_attests_stored_bytes():
@@ -151,6 +193,10 @@ def _telemetry_sample():
         "incremental": 10, "diverted": 1, "forced": 0, "healed": 1,
         "full": 0, "set": 0, "eval_bytes": 2048, "eval_batches": 4,
         "eval_usec_total": 900,
+        "divert_reasons": {
+            "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
+            "no_desc": 1, "shape_none": 0, "prior_none": 0,
+        },
     }
 
 
@@ -189,7 +235,89 @@ def test_store_telemetry_snapshot_shape():
     store = CandleCheckpointStore(redis=object())
     snapshot = store.incremental_telemetry()
     assert set(snapshot) == set(_telemetry_sample())
-    assert all(value == 0 for value in snapshot.values())
+    assert all(value == 0 for key, value in snapshot.items() if key != "divert_reasons")
+    assert set(snapshot["divert_reasons"]) == set(_telemetry_sample()["divert_reasons"])
+    assert all(value == 0 for value in snapshot["divert_reasons"].values())
+
+
+def _divert_candle(product: str, start: int):
+    from decimal import Decimal
+
+    from app.market_stream.models import ClosedCandle
+
+    close = Decimal("100.0")
+    return ClosedCandle(
+        product_id=product, timeframe="ONE_MINUTE", start=start,
+        open=close, high=close, low=close, close=close,
+        volume=Decimal("7.0"), trade_count=3,
+    )
+
+
+def _mock_store():
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.market_stream.checkpoint import CandleCheckpointStore
+
+    redis = MagicMock()
+    pipeline = MagicMock()
+    pipeline.execute = AsyncMock(return_value=[True])
+    redis.pipeline.return_value = pipeline
+    return CandleCheckpointStore(redis), pipeline
+
+
+@pytest.mark.asyncio
+async def test_divert_reasons_partition_every_divert(monkeypatch):
+    """C-107: every diverted op lands in exactly one divert_reasons bucket.
+    Each case drives save_checkpoints with a fresh store and asserts only
+    its own bucket fires (no_history_key observes fast-path flushes with no
+    registered capacity, where the kind stays set/full)."""
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import FlushDescriptor
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+
+    _codes = {
+        "no_history_key": "NOHIST", "short_history": "SHORT", "tail_mismatch": "TAIL",
+        "no_desc": "NODESC", "shape_none": "SHAPE", "prior_none": "PRIOR",
+    }
+
+    async def reasons_for(setup):
+        store, _ = _mock_store()
+        product = f"DIV-{_codes[setup]}-USD"
+        series = (product, "ONE_MINUTE")
+        if setup != "no_history_key":
+            store.set_history_capacities({series: 10})
+        candle = _divert_candle(product, 120)
+        if setup == "short_history":
+            histories = {series: (_divert_candle(product, 120),)}
+        elif setup == "tail_mismatch":
+            histories = {series: (_divert_candle(product, 0), _divert_candle(product, 60))}
+        elif setup in ("no_desc", "shape_none", "prior_none"):
+            histories = {series: (_divert_candle(product, 60), _divert_candle(product, 120))}
+        else:
+            histories = {}
+        if setup == "shape_none":
+            # Non-multiple jump past the tail is undecidable.
+            store._flush_desc[series] = FlushDescriptor(
+                digest="d" * 16, hlen=2, head=0, second=59, tail=59, tail_raw="t",
+            )
+        if setup == "prior_none":
+            # Decided shape 1, but the mirror lacks the attested tail slice.
+            store._flush_desc[series] = FlushDescriptor(
+                digest="d" * 16, hlen=2, head=0, second=60, tail=60, tail_raw="t",
+            )
+            histories = {series: (_divert_candle(product, 0), _divert_candle(product, 120))}
+        await store.save_checkpoints((candle,), histories=histories)
+        return store.incremental_telemetry()
+
+    for bucket in (
+        "no_history_key", "short_history", "tail_mismatch",
+        "no_desc", "shape_none", "prior_none",
+    ):
+        telemetry = await reasons_for(bucket)
+        assert telemetry["divert_reasons"][bucket] == 1, (bucket, telemetry)
+        assert sum(telemetry["divert_reasons"].values()) == 1, (bucket, telemetry)
 
 
 def test_incremental_enabled_switch():
