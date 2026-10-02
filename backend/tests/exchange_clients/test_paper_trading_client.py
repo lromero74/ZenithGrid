@@ -935,6 +935,48 @@ class TestMarketDataDelegation:
         assert tracker._strikes.get("OMNI-USD") == 1
 
     @pytest.mark.asyncio
+    async def test_get_candles_dead_product_feeds_tracker(self):
+        """A delisted pair's candle fetch failure (swallowed to []) must still
+        strike the shared dead-product tracker so warmup can park it."""
+        from app.coinbase_api.public_market_data import PublicProductNotFoundError
+        from app.market_stream import repair_coordination
+        from app.market_stream.repair_coordination import DeadProductTracker
+        import httpx
+        tracker = DeadProductTracker(confirm_cycles=1)
+        account = _make_mock_account()
+        db = _make_mock_db()
+        client = PaperTradingClient(account, db, real_client=None)
+        resp = MagicMock(status_code=400, text="valid product_id is required")
+        err = PublicProductNotFoundError(
+            "Public API product not found for /candles (HTTP 400 INVALID_ARGUMENT)", request=MagicMock(), response=resp)
+        assert isinstance(err, httpx.HTTPStatusError)
+        mock_module = MagicMock()
+        mock_module.get_candles = AsyncMock(side_effect=err)
+        with (
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.object(repair_coordination, "dead_product_tracker", tracker),
+        ):
+            assert await client.get_candles("GRT-BTC", 1000, 2000, "ONE_MINUTE") == []
+        assert tracker.confirmed("GRT-BTC")
+
+    @pytest.mark.asyncio
+    async def test_get_candles_generic_failure_stays_neutral(self):
+        from app.market_stream import repair_coordination
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker(confirm_cycles=1)
+        account = _make_mock_account()
+        db = _make_mock_db()
+        client = PaperTradingClient(account, db, real_client=None)
+        mock_module = MagicMock()
+        mock_module.get_candles = AsyncMock(side_effect=TimeoutError("timed out"))
+        with (
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.object(repair_coordination, "dead_product_tracker", tracker),
+        ):
+            assert await client.get_candles("BTC-USD", 1000, 2000, "ONE_MINUTE") == []
+        assert not tracker.confirmed("BTC-USD")
+
+    @pytest.mark.asyncio
     async def test_get_price_success_clears_tracker(self):
         """Round 3: a live price is proof of life and clears strikes."""
         from app.market_stream import repair_coordination

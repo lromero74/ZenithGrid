@@ -14,6 +14,11 @@ import {
   takeProfitNeedsCriteria,
 } from './positionUtils'
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
+import { usePriceBarEffects } from './priceBarEffects'
+import { PriceBarFx } from './priceBarFx/PriceBarFx'
+import { seedFromId } from './priceBarFx/personality'
+import { fxHeadroom } from './priceBarFx/sim'
+import { HEAT_SLIDER_DEFAULT, iceDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -106,6 +111,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
     // Get lowest VISIBLE DCA price for range calculation, so hidden far-off
     // levels don't compress the bar into the screenshot's flat line.
+    // Ice depth is measured against the lowest safety order DRAWN on the bar (hidden
+    // far-off levels would stretch the scale so a deep loss never looked frozen).
+    const lowestLadderPrice = dcaPrices.length > 0
+      ? dcaPrices[dcaPrices.length - 1].price
+      : entryPrice * 0.9
     const lowestDCAPrice = dcaPrices.length > 0 ? dcaPrices[dcaPrices.length - 1].price : null
 
     const defaultMin = entryPrice * 0.95
@@ -159,6 +169,8 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       entryPrice,
       currentPriceValue,
       targetPrice,
+      minProfitPercent,
+      lowestLadderPrice,
       executionPrice: entryPrice * getFeeAdjustedProfitMultiplier(minProfitPercent),
       direction: position.direction ?? 'long',
       dcaPrices,
@@ -197,6 +209,18 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     window.addEventListener(PRIMED_GLOW_EVENT, sync)
     return () => window.removeEventListener(PRIMED_GLOW_EVENT, sync)
   }, [])
+  const fx = usePriceBarEffects()
+  const fxIntensity = useMemo(() => {
+    if (!priceData) return null
+    const profitPct = (priceData.currentPriceValue / priceData.entryPrice - 1) * 100
+    return intensities(
+      priceData.isProfit,
+      profitMultiple(profitPct, priceData.minProfitPercent),
+      iceDepth(priceData.entryPrice, priceData.currentPriceValue, priceData.lowestLadderPrice),
+      primedGlow,
+      fx.heat / HEAT_SLIDER_DEFAULT,
+    )
+  }, [priceData, primedGlow, fx.heat])
   const takeProfitPrimed =
     primedGlow &&
     !!priceData &&
@@ -305,6 +329,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       ? (side === 'top' ? 'mb-0.5' : 'mt-0.5')
       : (side === 'top' ? 'mb-0' : 'mt-0'),
   })
+  const fxActive = fx.enabled && !!fxIntensity && isVisuallyActive(fxIntensity)
+  const headroom = fxIntensity ? fxHeadroom(fx, fxIntensity.loss) : { top: 24, bottom: 24 }
+  // Labels sit in front of the canvas; the shadow keeps them legible over flames/ice.
+  const labelShadow = fx.enabled ? { textShadow: '0 0 3px #0b1220, 0 0 3px #0b1220' } : {}
   const currentTier = tierClasses(tiers.current, currentPos)
   const targetTier = tierClasses(tiers.target, targetPos)
 
@@ -321,11 +349,14 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         </div>
       )}
       {/* Price Bar */}
-      <div className="relative w-full pt-6 pb-6">
+      <div
+        className={fxActive ? 'relative w-full' : 'relative w-full pt-6 pb-6'}
+        style={fxActive ? { paddingTop: headroom.top, paddingBottom: headroom.bottom } : undefined}
+      >
         <div className="relative w-full h-2 bg-slate-700 rounded-full">
           {/* Fill color between entry and current */}
           <div
-            className={`absolute h-full rounded-full ${priceData.isProfit ? 'bg-green-500' : 'bg-red-500'}${takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''}`}
+            className={`absolute h-full rounded-full ${fxActive ? 'bg-transparent' : priceData.isProfit ? 'bg-green-500' : 'bg-red-500'}${!fxActive && takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''}`}
             title={takeProfitPrimed ? 'Take profit primed — a modest move could close this (not a guarantee)' : undefined}
             style={{
               left: `${Math.max(0, Math.min(100, priceData.fillStart))}%`,
@@ -333,10 +364,21 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             }}
           />
 
+          {fxActive && fxIntensity && (
+            <PriceBarFx
+              fillStartPct={Math.max(0, Math.min(100, priceData.fillStart))}
+              fillWidthPct={Math.max(0, Math.min(100 - priceData.fillStart, priceData.fillWidth))}
+              intensity={fxIntensity}
+              fx={fx}
+              seed={seedFromId(position.id)}
+            />
+          )}
+
           {/* Buy Price */}
           <div
-            className="absolute flex flex-col items-center"
+            className="absolute z-10 flex flex-col items-center pointer-events-none"
             style={{
+              ...labelShadow,
               left: `${Math.max(0, Math.min(100, priceData.entryPosition))}%`,
               transform: 'translateX(-50%)',
               ...(buyPos === 'top' ? { bottom: '100%' } : { top: '100%' })
@@ -350,8 +392,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
           {/* Current Price */}
           <div
-            className="absolute flex flex-col items-center"
+            className="absolute z-10 flex flex-col items-center pointer-events-none"
             style={{
+              ...labelShadow,
               left: `${Math.max(0, Math.min(100, priceData.currentPosition))}%`,
               transform: 'translateX(-50%)',
               ...(currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
@@ -366,8 +409,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
           {/* Target Price (MP) */}
           <div
-            className="absolute flex flex-col items-center"
+            className="absolute z-10 flex flex-col items-center pointer-events-none"
             style={{
+              ...labelShadow,
               left: `${Math.max(0, Math.min(100, priceData.targetPosition))}%`,
               transform: 'translateX(-50%)',
               ...(targetPos === 'top' ? { bottom: '100%' } : { top: '100%' })
@@ -395,8 +439,9 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             return (
               <div
                 key={`dca-${dca.level}`}
-                className="absolute flex flex-col items-center"
+                className="absolute z-10 flex flex-col items-center pointer-events-none"
                 style={{
+                  ...labelShadow,
                   left: `${Math.max(0, Math.min(100, dcaBarPosition))}%`,
                   transform: 'translateX(-50%)',
                   top: '100%'

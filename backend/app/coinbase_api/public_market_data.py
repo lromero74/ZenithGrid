@@ -60,6 +60,21 @@ class CandleCoverageUnavailable(ValueError):
         self.not_found = not_found
 
 
+class PublicProductNotFoundError(httpx.HTTPStatusError):
+    """Coinbase answered a public request for a delisted product.
+
+    The candles endpoint answers a delisted product with 400 INVALID_ARGUMENT
+    "valid product_id is required" while the product endpoint 404s (verified
+    2026-10-02: GRT-BTC, OMNI-USD, IOTX-USD, COMP-BTC). The explanation lives
+    only in the response body, which the raised HTTPStatusError text omits, so
+    it is classified here, where the body is visible. The message says "not
+    found" so the dead-product classifier (is_unfillable_error) recognises it.
+    """
+
+
+_DELISTED_PRODUCT_BODY = "valid product_id is required"
+
+
 class PublicRateLimitError(RuntimeError):
     """A physical public request was throttled and must be retried by its coordinator."""
 
@@ -218,6 +233,12 @@ async def _public_request(
                     endpoint,
                     exc.response.text[:200],
                 )
+                if exc.response.status_code == 400 and _DELISTED_PRODUCT_BODY in str(exc.response.text):
+                    raise PublicProductNotFoundError(
+                        f"Public API product not found for {endpoint} (HTTP 400 INVALID_ARGUMENT)",
+                        request=exc.request,
+                        response=exc.response,
+                    ) from exc
                 raise
             except Exception as exc:
                 if retry_on_failure and attempt == 0:

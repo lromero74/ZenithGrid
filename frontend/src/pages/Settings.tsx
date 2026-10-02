@@ -24,6 +24,7 @@ import { isPasswordValid } from '../components/auth/passwordValidation'
 import { useCapsLock } from '../hooks/useCapsLock'
 import { formatShortDate } from '../utils/dateFormat'
 import { ThemeToggle } from '../components/settings/ThemeToggle'
+import { PriceBarEffectsSettings } from '../components/positions/PriceBarEffectsSettings'
 import {
   PRIMED_GLOW_EVENT,
   isPrimedGlowEnabled,
@@ -484,6 +485,8 @@ export default function Settings() {
             />
           </button>
         </div>
+
+        <PriceBarEffectsSettings />
       </div>
 
       {/* Notifications Section */}
