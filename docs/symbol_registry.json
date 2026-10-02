@@ -1117,6 +1117,7 @@
         "_priceable_balances",
         "_reload_balances",
         "_save_balances",
+        "_warn_throttled",
         "adjust_balance",
         "buy_eth_with_btc",
         "buy_with_usd",
