@@ -38,6 +38,7 @@ ALTER TABLE trading.stream_candle_history
     ADD CONSTRAINT stream_candle_history_pkey PRIMARY KEY USING INDEX stream_candle_history_exchange_pkey;
 DROP INDEX IF EXISTS trading.ix_stream_candle_history_series_start;
 DROP INDEX IF EXISTS trading.ix_stream_candle_history_updated_at;
+DROP INDEX IF EXISTS trading.ix_trading_stream_candle_history_updated_at;  -- legacy schema-prefixed auto-name (C-083)
 COMMIT;"""
 
 SQLITE_UPGRADE_STATEMENTS = [

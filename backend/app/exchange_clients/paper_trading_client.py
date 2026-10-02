@@ -10,6 +10,7 @@ from app.utils.timeutil import utcnow
 import json
 import logging
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
@@ -26,6 +27,10 @@ from app.trading_engine.book_depth_guard import (
 )
 
 logger = logging.getLogger(__name__)
+
+# P1d: repeated price-fetch failures (delisted pairs) warn at most once per
+# pair per window; repeats in between go to DEBUG. 15 minutes.
+PRICE_WARN_THROTTLE_SECONDS = 900
 
 # Process-wide per-account locks to serialize paper balance operations.
 # The app can run trading work on multiple event loops/threads. asyncio.Lock is
@@ -100,6 +105,12 @@ class PaperTradingClient(ExchangeClient):
         self.real_client = real_client  # For fetching real prices
         self._session_maker = session_maker  # None → falls back to global async_session_maker
         self._order_cache: Dict[str, Dict[str, Any]] = {}
+        # Per-pair warning throttle for repeated price-fetch failures
+        # (P1d: delisted pairs must not log a WARNING on every tick).
+        # Instance-level, so state never crosses accounts (each client
+        # serves exactly one account): product_id -> [last warned
+        # monotonic seconds, suppressed-since count].
+        self._warn_state: Dict[str, list] = {}
 
         # Load virtual balances
         if account.paper_balances:
@@ -265,6 +276,23 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Slippage simulation book fetch failed for {product_id}: {e}")
             return mid_price
 
+    def _warn_throttled(self, product_id: str, message: str) -> None:
+        """Log a repeated-failure WARNING at most once per pair per window.
+
+        Suppressed repeats go to DEBUG with no counter spam; when the
+        window lapses the next WARNING carries how many were suppressed.
+        """
+        now = time.monotonic()
+        entry = self._warn_state.get(product_id)
+        if entry is None or now - entry[0] >= PRICE_WARN_THROTTLE_SECONDS:
+            suppressed = entry[1] if entry else 0
+            suffix = f" ({suppressed} further failures suppressed)" if suppressed else ""
+            logger.warning("%s%s", message, suffix)
+            self._warn_state[product_id] = [now, 0]
+        else:
+            entry[1] += 1
+            logger.debug("%s (warning suppressed: rate-limited)", message)
+
     async def get_price(self, product_id: str) -> Optional[float]:
         """
         Get current market price from real exchange.
@@ -277,10 +305,12 @@ class PaperTradingClient(ExchangeClient):
 
         try:
             from app.coinbase_api import public_market_data
-            return await public_market_data.get_current_price(product_id)
+            price = await public_market_data.get_current_price(product_id)
         except Exception as e:
-            logger.warning(f"Public API price fetch failed for {product_id}: {e}")
+            self._warn_throttled(product_id, f"Public API price fetch failed for {product_id}: {e}")
             return None
+        self._warn_state.pop(product_id, None)
+        return price
 
     async def get_all_balances(self) -> Dict[str, float]:
         """Get all virtual balances (re-reads from DB for consistency)."""

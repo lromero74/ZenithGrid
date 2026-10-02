@@ -1117,6 +1117,7 @@
         "_priceable_balances",
         "_reload_balances",
         "_save_balances",
+        "_warn_throttled",
         "adjust_balance",
         "buy_eth_with_btc",
         "buy_with_usd",
@@ -2433,6 +2434,14 @@
   },
   "backend/app/market_stream/repair_coordination.py": {
     "classes": {
+      "DeadProductTracker": [
+        "__init__",
+        "confirmed",
+        "confirmed_products",
+        "note_cycle",
+        "note_failure",
+        "note_success"
+      ],
       "LiveRepairTelemetry": [
         "__call__",
         "__init__",
@@ -2449,6 +2458,7 @@
     },
     "functions": [
       "fillability_verdict",
+      "is_unfillable_error",
       "log_repair_result",
       "prior_close_unfillable_keys",
       "publish_parity_forever",

@@ -2,7 +2,8 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+import re
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -282,6 +283,94 @@ def fillability_verdict(key: tuple[str, str], *, eligible_products: Any) -> str:
     return PARKED_TRANSIENT
 
 
+# Consecutive repair cycles with 404-class failures before a product counts
+# as confirmed-dead (P1d). At the default repair cadence this is ~5 minutes
+# of unfillability — long enough that a transient outage never parks a live
+# pair, short enough that a delisting stops holding warmup open promptly.
+DEAD_PRODUCT_CONFIRM_CYCLES = 5
+
+
+_UNFILLABLE_404_RE = re.compile(r"\b404\b")
+
+
+def is_unfillable_error(message: Any) -> bool:
+    """Whether a repair error means the exchange has no such product.
+
+    Counts 404-class failures only (missing product/ticker/candles). The
+    404 match is word-boundaried: window timestamps like 1790404000 contain
+    the digit run "404" and must never count. INVALID_ARGUMENT is
+    deliberately excluded: it signals a bad request on our side, and a
+    client bug must never park a series. Non-404 errors are neither
+    strikes nor resets — callers treat them as neutral.
+    """
+    text = str(message or "").lower()
+    return (
+        _UNFILLABLE_404_RE.search(text) is not None
+        or "not_found" in text
+        or "not found" in text
+        or "no such product" in text
+        or "unknown product" in text
+    )
+
+
+class DeadProductTracker:
+    """Consecutive-404 confirmation that a product is dead (P1d).
+
+    Stream-global by design, like the listing it corroborates: whether
+    Coinbase lists OMNI-USD is exchange truth, not per-account state (the
+    account-scoped position handling this feeds is a separate round).
+    In-memory only — a restart re-detects within a few cycles, so nothing
+    can get stuck parked by stale state.
+    """
+
+    def __init__(self, confirm_cycles: int = DEAD_PRODUCT_CONFIRM_CYCLES) -> None:
+        self._confirm_cycles = confirm_cycles
+        self._strikes: dict[str, int] = {}
+
+    def note_failure(self, product_id: str, message: Any) -> None:
+        """Record one repair-cycle failure; counts only 404-class errors."""
+        if is_unfillable_error(message):
+            self._strikes[product_id] = self._strikes.get(product_id, 0) + 1
+
+    def note_cycle(
+        self,
+        errors: Mapping[tuple[str, str], Any],
+        *,
+        completed_keys: Iterable[tuple[str, str]] = (),
+        quiet_keys: Iterable[tuple[str, str]] = (),
+    ) -> None:
+        """Fold one repair cycle's outcomes: at most ONE strike per product
+        no matter how many of its timeframes failed (B1: the contract counts
+        consecutive cycles, not failing series). Any completed or
+        quiet-but-alive series for the product clears it — any sign of life
+        wins. A 404-class error on any timeframe strikes when nothing
+        cleared; anything else is neutral."""
+        succeeded = {key[0] for key in completed_keys} | {key[0] for key in quiet_keys}
+        for product in succeeded:
+            self.note_success(product)
+        by_product: dict[str, Any] = {}
+        for (product, _timeframe), message in (errors or {}).items():
+            if product in succeeded:
+                continue
+            if product not in by_product or is_unfillable_error(message):
+                by_product[product] = message
+        for product, message in by_product.items():
+            self.note_failure(product, message)
+
+    def note_success(self, product_id: str) -> None:
+        """Reset on any success (backfilled data or a quiet-but-alive
+        window): the product proved fillable, and a relist auto-clears."""
+        self._strikes.pop(product_id, None)
+
+    def confirmed(self, product_id: str) -> bool:
+        """Whether the product reached the confirmation threshold."""
+        return self._strikes.get(product_id, 0) >= self._confirm_cycles
+
+    def confirmed_products(self) -> set[str]:
+        """All currently confirmed-dead products."""
+        return {product for product, strikes in self._strikes.items() if strikes >= self._confirm_cycles}
+
+
 def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:
     """Series whose backfill failed only because the requested window starts
     before any stored candle and no prior close exists (young coins with no
@@ -454,6 +543,17 @@ class StreamCandleRepairMixin:
                     self._repair_quiet_keys |= set(result.quiet_windows) | unfillable
                     self._repair_quiet_keys -= set(result.completed)
                     self._repair_quiet_keys &= requested
+                    # P1d: fold the cycle into the dead-product tracker: one
+                    # strike per product no matter how many timeframes
+                    # failed; any completed or quiet-but-alive series
+                    # clears (relist auto-clears). Anything else is neutral.
+                    dead = getattr(self, "_dead_tracker", None)
+                    if dead is not None:
+                        dead.note_cycle(
+                            result.errors or {},
+                            completed_keys=set(result.completed),
+                            quiet_keys=set(result.quiet_windows),
+                        )
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
