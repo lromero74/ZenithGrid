@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.2] - 2026-10-02
+
+### Fixed
+
+- Price-bar flames now start warm and climb exactly as in the approved design, and the Heat setting is finally connected: the default of 70 matches the approved look, higher burns hotter and lower burns cooler.
+
 ## [v3.58.1] - 2026-10-02
 
 ### Fixed

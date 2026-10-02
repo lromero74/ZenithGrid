@@ -35,9 +35,12 @@ export function fireRamp(multiple: number): number {
   return smoothstep(0.42, 0.62, toP(multiple))
 }
 
-/** 0..1 flame vigour: grows from the point the fire lights up. */
+/** The Heat slider's default; at this value the flames follow the approved mockup curve exactly. */
+export const HEAT_SLIDER_DEFAULT = 70
+
+/** 0..1 flame vigour (approved mockup): 0.25 as the fire lights, 1 at 4x the target. */
 export function heatRamp(multiple: number): number {
-  return clamp((toP(multiple) - 0.45) / 0.55, 0, 1)
+  return clamp(0.25 + ((toP(multiple) - 0.45) / 0.55) * 0.75, 0.05, 1)
 }
 
 /**
@@ -78,6 +81,8 @@ export function intensities(
   multiple: number,
   depth: number,
   glowAllowed: boolean,
+  /** Heat slider / HEAT_SLIDER_DEFAULT: 1 = approved curve, >1 hotter, <1 cooler. */
+  heatScale = 1,
 ): FxIntensities {
   if (!isProfit) {
     return { loss: true, glow: 0, fire: 0, heat: 0, depth: clamp(depth, 0, 1) }
@@ -86,7 +91,7 @@ export function intensities(
     loss: false,
     glow: glowAllowed ? glowRamp(multiple) : 0,
     fire: fireRamp(multiple),
-    heat: heatRamp(multiple),
+    heat: clamp(heatRamp(multiple) * heatScale, 0.05, 1),
     depth: 0,
   }
 }
