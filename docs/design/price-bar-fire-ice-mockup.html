@@ -1,0 +1,399 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Hot and Cold Price Bars</title>
+<style>
+/* Layout: one dark card; every bar at true size with room for fire above and ice below. Controls first, then stages, then a live scrub bar. */
+:root {
+  --bg: #0b1220;
+  --panel: #111a2c;
+  --line: #1f2c45;
+  --track: #334155;
+  --text: #e2e8f0;
+  --muted: #8fa0ba;
+  --green: #22c55e;
+  --red: #ef4444;
+  --ice: #67bee6;
+  --lime: #a3e635;
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; margin: 0; }
+.page { max-width: 820px; margin: 0 auto; padding: 28px 16px 56px; display: flex; flex-direction: column; gap: 22px; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+h2 { font-family: var(--mono); font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0; font-weight: 600; }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 66ch; line-height: 1.5; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 22px; display: flex; flex-direction: column; gap: 6px; }
+.sec { padding-top: 14px; display: flex; flex-direction: column; gap: 4px; }
+.sec:first-child { padding-top: 0; }
+.row { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px 0 4px; }
+.label { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.label .t { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); font-weight: 600; }
+.label .s { font-size: 12px; color: var(--muted); }
+.stage { position: relative; padding: 26px 0; }
+.lbl { position: absolute; display: flex; flex-direction: column; align-items: center; transform: translateX(-50%); pointer-events: none; z-index: 3; font-size: 9px; white-space: nowrap; text-shadow: 0 0 3px #0b1220, 0 0 3px #0b1220; }
+.lbl.top { bottom: 100%; } .lbl.bot { top: 100%; }
+.lbl i { display: block; width: 1px; height: 12px; }
+.lbl.buy { color: #94a3b8; } .lbl.buy i { background: #94a3b8; }
+.lbl.cur { font-weight: 600; } .lbl.cur.up { color: #4ade80; } .lbl.cur.up i { background: #4ade80; } .lbl.cur.dn { color: #f87171; } .lbl.cur.dn i { background: #f87171; }
+.lbl.mp { color: #34d399; } .lbl.mp i { background: #34d399; }
+.lbl.so { color: #c084fc; font-size: 8px; } .lbl.so i { background: #c084fc; height: 8px; }
+
+/* The bar, as in PriceBar.tsx: 8px track, rounded-full. */
+.track { position: relative; width: 100%; height: 8px; background: var(--track); border-radius: 999px; }
+.track canvas { position: absolute; left: 0; display: block; image-rendering: pixelated; pointer-events: none; }
+.entry { position: absolute; top: -4px; width: 1px; height: 16px; background: rgba(226, 232, 240, .55); pointer-events: none; }
+.tick { position: absolute; top: -2px; width: 1px; height: 12px; background: rgba(226, 232, 240, .16); pointer-events: none; }
+.redfill { position: absolute; top: 0; height: 100%; background: var(--red); border-radius: 999px; }
+.greenfill { position: absolute; top: 0; height: 100%; background: var(--green); border-radius: 999px; }
+
+.controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 18px; margin-top: 8px; }
+.ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ctl label { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+.ctl output { color: var(--text); font-family: var(--mono); }
+input[type=range] { width: 100%; accent-color: var(--green); }
+.cold input[type=range] { accent-color: var(--ice); }
+.toggles { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; color: var(--muted); align-items: center; }
+.toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+select { font: inherit; font-size: 12px; color: var(--text); background: #16233b; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+button { font: inherit; font-size: 12px; color: var(--text); background: #16233b; border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+button:hover { border-color: #3b6a8a; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.scrub { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.scrub .ends { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.readout { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.note { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 0; max-width: 78ch; }
+</style>
+
+<div class="page">
+  <header>
+    <h1>Hot and Cold Price Bars</h1>
+    <p class="sub">Profit burns, loss freezes. Profit climbs in three steps: plain green, then the glowing green you have today, then fire once likely profit reaches twice the bot's minimum target. Ice deepens with the loss measured against the bot's own safety-order ladder (faint ticks), so a deep freeze means the same thing on any bot. Drag the scrub bar at the bottom to watch the whole range.</p>
+  </header>
+
+  <section class="card" aria-label="Shared controls">
+    <h2>Shared knobs</h2>
+    <div class="controls">
+      <div class="ctl"><label for="px">Pixel size</label><select id="px"><option value="3">3 px</option><option value="4" selected>4 px</option><option value="6">6 px (chunky)</option></select></div>
+      <div class="ctl"><label for="speed">Speed <output id="speedOut"></output></label><input id="speed" type="range" min="10" max="200" value="40"></div>
+      <div class="ctl cold"><label for="icelen">Icicle length <output id="icelenOut"></output></label><input id="icelen" type="range" min="3" max="10" value="6"></div>
+      <div class="ctl cold"><label for="tipcold">Tip cold <output id="tipcoldOut"></output></label><input id="tipcold" type="range" min="0" max="100" value="100"></div>
+    </div>
+    <div class="toggles">
+      <label><input type="checkbox" id="drips" checked> Drips</label>
+      <label><input type="checkbox" id="snow" checked> Snow motes</label>
+      <label><input type="checkbox" id="cracks" checked> Cracks when frozen</label>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Stages">
+    <div class="sec"><h2>Profit side</h2><div id="hot"></div></div>
+    <div class="sec"><h2>Loss side</h2><div id="cold"></div></div>
+  </section>
+
+  <section class="card" aria-label="Live scrub">
+    <h2>Scrub the whole range</h2>
+    <div class="row" style="padding-bottom:0">
+      <div class="label"><span class="t" id="liveName">plain profit</span><span class="s readout" id="liveRead"></span></div>
+      <div class="stage" id="liveStage"><div class="track" id="liveTrack"></div></div>
+    </div>
+    <div class="scrub">
+      <input id="scrubber" type="range" min="-100" max="100" value="0" aria-label="Profit or loss position">
+      <div class="ends"><span>Frozen</span><span>Chilly</span><span>Entry</span><span>Plain green</span><span>Glow</span><span>Fire</span></div>
+      <div class="toggles"><label><input type="checkbox" id="auto"> Auto-sweep</label><span class="readout" id="autoNote"></span></div>
+    </div>
+    <p class="note">Left of the entry line the bar freezes: pale ice first, then frost along the top edge, then icicles hanging below and growing toward the price tip with falling drips, then cracks. Right of it the bar is plain green, then takes today's glowing pulse once likely profit reaches the bot's minimum target, then the fire lights at twice the target and climbs with the glow still pulsing underneath. Faint ticks are the bot's safety orders. Price labels follow the real card: Buy and the coloured current price above the bar, MP (minimum-profit target) above or below when it would collide, SO levels below (sample entry 48.20, minimum target 1.5%); they sit in front of the flames and icicles, so you can judge legibility. With reduced motion turned on in your system, each bar shows one still frame.</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (id) { return document.getElementById(id); };
+  var G = { px: 4, speed: 0.4, iceLen: 6, tipCold: 1, drips: true, snow: true, cracks: true };
+  var E = 0.4;                         // entry position on the track
+  var SO = [0.25, 0.55, 0.85];         // safety-order depths (fraction of the ladder), illustrative
+
+  var FIRE = [[6, 40, 20], [10, 61, 28], [20, 83, 45], [21, 128, 61], [34, 197, 94], [74, 222, 128], [163, 230, 53], [217, 249, 157], [247, 254, 231]];
+  var ICE = [[6, 16, 40], [11, 34, 72], [26, 66, 118], [52, 112, 172], [96, 176, 222], [150, 213, 244], [205, 238, 252], [244, 251, 255]];
+  var BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function hash(x, y) { var s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); }
+  function noise(x, y) {
+    var ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
+    var ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+    var a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  }
+  function pick(pal, v, th) { var i = Math.floor((v + th) * (pal.length - 1) + 0.5); return pal[i < 0 ? 0 : i > pal.length - 1 ? pal.length - 1 : i]; }
+
+  // Where the fill sits for a given state. Profit grows right from the entry; loss grows left from it, tip at the price end.
+  var RED = [239, 68, 68]; // today's loss red: a fresh loss starts red and cools into ice
+  function ss(a, b, x) { var t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+  function mixc(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+  // Every stage is a continuous blend: glow 0..1, fire 0..1 (flames grow out of the glow), loss depth d (green cross-fades to ice).
+  function normalize(s) {
+    if (s.mode === 'mix') return s;
+    if (s.mode === 'ice' || s.mode === 'red') return { loss: true, d: s.d, seed: s.seed, glow: 0, fire: 0, heat: 0, span: 0 };
+    if (s.mode === 'fire') return { loss: false, span: s.span, glow: 1, fire: 1, heat: s.heat, d: 0 };
+    return { loss: false, span: s.span, glow: s.mode === 'glow' ? 1 : 0, fire: 0, heat: 0, d: 0 };
+  }
+  function geometry(s) {
+    var n = normalize(s);
+    if (n.loss) { var span = (0.05 + 0.9 * n.d) * E; return { x0: E - span, x1: E, tipLeft: true }; }
+    return { x0: E, x1: E + Math.max(0.03, n.span) * (1 - E - 0.03), tipLeft: false };
+  }
+
+
+  // Price labels, laid out by the same rules as PriceBar.tsx (Buy top, current top unless within 15% of Buy,
+  // MP alternates when close). Sample prices: entry 48.20, minimum target 1.5%.
+  var ENTRY_PX = 48.2, MIN_T = 1.5;
+  var T_X = E + (0.04 + 0.25 * 0.92) * (1 - E - 0.03); // where the 1x minimum target sits on the track
+  function pctOf(s) {
+    var g = geometry(s), n = normalize(s);
+    if (n.loss) return -9 * clamp(((g.x1 - g.x0) / E - 0.05) / 0.9, 0, 1);
+    return 6 * clamp((((g.x1 - E) / (1 - E - 0.03)) - 0.04) / 0.92, 0, 1);
+  }
+  function Labels(track) {
+    function mk(cls) { var w = document.createElement('div'), t = document.createElement('span'), k = document.createElement('i'); w.className = 'lbl ' + cls; w.appendChild(t); w.appendChild(k); track.appendChild(w); return { w: w, t: t, k: k }; }
+    var buy = mk('buy'), cur = mk('cur'), mp = mk('mp'), sos = [mk('so'), mk('so'), mk('so')];
+    function place(L, x, side) { // tick sits between the bar and the text, as in the app
+      L.w.style.left = (x * 100) + '%'; L.w.className = L.w.className.replace(/ (top|bot)/g, '') + ' ' + side;
+      if (side === 'top') { L.w.appendChild(L.k); } else { L.w.insertBefore(L.k, L.t); }
+    }
+    this.update = function (s) {
+      var g = geometry(s), pct = pctOf(s), xc = normalize(s).loss ? g.x0 : g.x1, up = pct >= 0;
+      buy.t.textContent = 'Buy ' + ENTRY_PX.toFixed(2); place(buy, E, 'top');
+      var curSide = Math.abs(xc - E) * 100 < 15 ? 'bot' : 'top';
+      cur.t.textContent = (up ? '+' : '') + pct.toFixed(2) + '% ' + (ENTRY_PX * (1 + pct / 100)).toFixed(2);
+      cur.w.className = 'lbl cur ' + (up ? 'up' : 'dn'); place(cur, xc, curSide);
+      var mpSide = Math.abs(T_X - xc) * 100 < 15 ? (curSide === 'top' ? 'bot' : 'top') : (Math.abs(T_X - E) * 100 < 15 && Math.abs(xc - E) * 100 >= 15 ? 'bot' : 'top');
+      mp.t.textContent = 'MP ' + (ENTRY_PX * (1 + MIN_T / 100)).toFixed(2); place(mp, T_X, mpSide);
+      SOS_DEPTH.forEach(function (d, i) {
+        sos[i].t.textContent = 'SO' + (i + 1); sos[i].w.style.left = ((E - (0.12 + 0.82 * d) * E) * 100) + '%';
+        sos[i].w.className = 'lbl so bot'; sos[i].t.style.marginTop = (i % 2 === 0 ? 2 : 10) + 'px'; sos[i].w.insertBefore(sos[i].k, sos[i].t);
+      });
+    };
+  }
+  var SOS_DEPTH = SO;
+
+  function Bar(track, stage, state) {
+    var cv = document.createElement('canvas'), ctx = cv.getContext('2d');
+    track.appendChild(cv);
+    var ent = document.createElement('div'); ent.className = 'entry'; ent.style.left = (E * 100) + '%'; track.appendChild(ent);
+    this.state = state;
+    var self = this;
+    var lab = new Labels(track); lab.update(state);
+    var cols = 0, rows = 0, above = 2, below = 0, barRows = 2, px = 4, img = null;
+    var heat = null, embers = [], glints = [], drops = [], motes = [], clock = 0, acc = 0, prev = 0, ticks = [], crackFlash = 0, nextFlash = 3;
+
+    // faint safety-order ladder ticks for loss bars
+    function drawTicks() {
+      ticks.forEach(function (t) { if (t.parentNode) t.parentNode.removeChild(t); }); ticks = [];
+      var s = self.state; if (!(s.mode === 'ice' || s.mode === 'red' || s.live)) return;
+      SO.forEach(function (d) { var t = document.createElement('div'); t.className = 'tick'; t.style.left = ((E - (0.12 + 0.82 * d) * E) * 100) + '%'; track.appendChild(t); ticks.push(t); });
+    }
+    drawTicks();
+
+    function layout() {
+      var s = self.state; px = G.px;
+      barRows = Math.max(1, Math.round(8 / px));
+      var fireRise = 4, iceDown = G.iceLen + 4;
+      var ns0 = normalize(s), isFire = !ns0.loss && ns0.fire > 0;
+      above = isFire ? fireRise : 2; below = isFire ? 0 : iceDown;
+      if (s.live) { above = fireRise; below = iceDown; }
+      var c = Math.max(12, Math.floor(track.clientWidth / px)), r = above + barRows + below;
+      if (c !== cols || r !== rows) { cols = c; rows = r; heat = new Float32Array(c * r); img = ctx.createImageData(c, r); embers = []; glints = []; drops = []; motes = []; }
+      cv.width = cols; cv.height = rows;
+      cv.style.width = (cols * px) + 'px'; cv.style.height = (rows * px) + 'px';
+      cv.style.top = (-above * px + (8 - barRows * px) / 2) + 'px';
+      track.style.height = '8px';
+      stage.style.paddingTop = Math.max(26, above * px + 4) + 'px'; stage.style.paddingBottom = Math.max(26, below * px + 4) + 'px';
+    }
+
+    function fireStep(t, g, cx0, cx1, H, tip, F) {
+      var top = above; // first bar row index = above
+      for (var y = top; y < top + barRows; y++) {
+        for (var x = 0; x < cols; x++) {
+          var base = (x >= cx0 && x <= cx1) ? 1 : 0; // fire only burns where there is fill
+          var f = noise(x * 0.35 + t * 2.2, y * 0.9 + t * 4);
+          var w = x <= cx0 ? 0 : x >= cx1 ? 1 : (x - cx0) / Math.max(1, cx1 - cx0);
+          var tf = 1 - tip * (0.62 - 0.62 * Math.pow(w, 1.3));
+          heat[y * cols + x] = base * (0.62 + 0.38 * f) * (0.6 + 0.4 * H) * tf * F;
+        }
+      }
+      var cool = (1.5 - H * 0.75) / 4;
+      for (var yy = top - 1; yy >= 0; yy--) for (var xx = 0; xx < cols; xx++) {
+        var r = Math.random(), dx = r < 0.2 ? -1 : r < 0.62 ? 0 : 1, sx = clamp(xx - dx, 0, cols - 1);
+        var v = heat[(yy + 1) * cols + sx] - cool * (0.35 + Math.random() * 1.1); heat[yy * cols + xx] = v > 0 ? v : 0;
+      }
+      var want = Math.round(H * F * F * (cx1 - cx0) / 9);
+      while (embers.length < want && Math.random() < 0.6) embers.push({ x: cx0 + Math.random() * (cx1 - cx0), y: top - 1 - Math.random() * 2, vx: 0.15 + Math.random() * 0.4, vy: -(0.25 + Math.random() * 0.5), life: 0.6 + Math.random() * 0.4 });
+      for (var e = embers.length - 1; e >= 0; e--) { var m = embers[e]; m.x += m.vx; m.y += m.vy; m.life -= 0.045; if (m.life <= 0 || m.y < 0 || m.x > cx1 || m.x < cx0) embers.splice(e, 1); }
+    }
+
+    function fireRender(d, cx0, cx1, H, tip, F) {
+      var top = above;
+      for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+        var v = heat[y * cols + x], th = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.2, o = (y * cols + x) * 4, c;
+        if (y >= top && y < top + barRows) {
+          if (x < cx0 || x > cx1) continue;
+          var wr = x <= cx0 ? 0 : x >= cx1 ? 1 : (x - cx0) / Math.max(1, cx1 - cx0);
+          v += tip * Math.pow(wr, 2.2) * 0.4 * F; c = mixc(FIRE[4], pick(FIRE, 0.4 + 0.6 * v * (0.8 + H * 0.4), th), F); // plain green cross-fades into fire
+        } else if (y < top) { if (x < cx0 || x > cx1 || v + th * 0.6 < 0.07) continue; c = pick(FIRE, v * (0.85 + H * 0.5), th); }
+        else continue;
+        d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+      }
+      for (var q = 0; q < embers.length; q++) { var em = embers[q], ex = Math.floor(em.x), ey = Math.floor(em.y); if (ex < 0 || ex >= cols || ey < 0 || ey >= rows) continue; var cc = FIRE[Math.max(5, Math.min(8, Math.round(4 + em.life * 5)))], eo = (ey * cols + ex) * 4; d[eo] = cc[0]; d[eo + 1] = cc[1]; d[eo + 2] = cc[2]; d[eo + 3] = 255; }
+    }
+
+    // Ice is procedural: shimmer, glints, frost, icicles, drips, snow, cracks.
+    function iceRender(t, d, cx0, cx1, dep, seed) {
+      var top = above, bot = above + barRows, tipc = G.tipCold, len = G.iceLen;
+      var fillSpan = Math.max(1, cx1 - cx0), cm = ss(0, 0.22, dep); // green cross-fades into ice over the first stretch of loss
+      var frostAmt = clamp((dep - 0.25) / 0.5, 0, 1), iceAmt = clamp((dep - 0.42) / 0.58, 0, 1), snowAmt = clamp((dep - 0.65) / 0.35, 0, 1), crackAmt = dep > 0.9 ? 1 : 0;
+      function put(x, y, c) { if (x < 0 || x >= cols || y < 0 || y >= rows) return; var o = (y * cols + x) * 4; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; }
+      function tw(x) { var w = (cx1 - x) / fillSpan; return tipc >= 0 ? (1 - tipc) + tipc * Math.pow(clamp(w, 0, 1), 1.15) : 1; } // 1 at the price tip
+      function cw(x) { var w = clamp((cx1 - x) / fillSpan, 0, 1); return Math.pow(w, 2.2); } // 0 at the cost-basis end (right) -> 1 at the cold price tip (left)
+      // ice fill
+      for (var y = top; y < bot; y++) for (var x = cx0; x <= cx1; x++) {
+        var w = clamp((cx1 - x) / fillSpan, 0, 1), th = (BAYER[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * 0.18;
+        var v = 0.34 + 0.16 * Math.sin(x * 0.2 - t * 1.0 + y * 0.9) + 0.14 * (noise(x * 0.3 - t * 0.6, y * 0.8) - 0.5);
+        v += tipc * Math.pow(w, 2) * 0.26 * (0.4 + dep); v *= 0.8 + 0.45 * dep; v += 0.08;
+        put(x, y, cm >= 1 ? pick(ICE, v, th) : mixc(RED, pick(ICE, v, th), cm));
+      }
+      // glints
+      var wantG = Math.round((cx1 - cx0) / 22 * (0.4 + dep));
+      while (glints.length < wantG && Math.random() < 0.5) glints.push({ x: cx1 - Math.floor(Math.pow(Math.random(), 0.45) * fillSpan), y: top + Math.floor(Math.random() * barRows), life: 1 });
+      for (var gi = glints.length - 1; gi >= 0; gi--) { var gl = glints[gi]; gl.life -= 0.06; if (gl.life <= 0) { glints.splice(gi, 1); continue; } put(gl.x, gl.y, ICE[gl.life > 0.5 ? 7 : 6]); }
+      // frost along the top edge
+      if (frostAmt > 0) for (var fx = cx0; fx <= cx1; fx++) {
+        var h = Math.floor(frostAmt * 2 * cw(fx) + hash(fx, seed) * 0.9 * cw(fx));
+        for (var k = 1; k <= h && k <= above; k++) { if (hash(fx + k * 3, seed + 1) < 0.18 * (3 - k)) continue; put(fx, top - k, ICE[k === 1 ? 5 : 7]); }
+      }
+      // icicles
+      var tips = [];
+      if (iceAmt > 0) for (var ix = cx0; ix <= cx1; ix++) {
+        var cwi = cw(ix); if (cwi < 0.12 || hash(ix * 1.7, seed + 2) > 0.1 + 0.28 * cwi) continue;
+        var L = Math.max(1, Math.floor(iceAmt * len * cwi * (0.45 + 0.55 * hash(ix, seed + 3))));
+        for (var j = 0; j < L; j++) { var shade = j === L - 1 ? 7 : clamp(2 + Math.round((j / Math.max(1, L - 1)) * 4), 2, 6); put(ix, bot + j, ICE[shade]); if (j === 0 && iceAmt > 0.5 && L >= 3 && ix + 1 <= cx1) { put(ix + 1, bot, ICE[3]); } }
+        tips.push({ x: ix, y: bot + L });
+      }
+      // drips
+      if (G.drips && tips.length && iceAmt > 0.4 && Math.random() < 0.025 + 0.03 * iceAmt) { var tp = tips[Math.floor(Math.random() * tips.length)]; drops.push({ x: tp.x, y: tp.y, v: 0.1 }); }
+      for (var di = drops.length - 1; di >= 0; di--) { var dr = drops[di]; dr.v += 0.05; dr.y += dr.v; if (dr.y >= rows) { drops.splice(di, 1); continue; } put(dr.x, Math.floor(dr.y), ICE[clamp(7 - Math.floor((dr.y - bot) / 3), 4, 7)]); }
+      // snow motes
+      if (G.snow && snowAmt > 0) {
+        var wantS = Math.round(snowAmt * fillSpan / 28);
+        while (motes.length < wantS) motes.push({ x: cx1 - Math.pow(Math.random(), 0.45) * fillSpan, y: Math.random() * rows, vx: (Math.random() - 0.5) * 0.08, vy: 0.04 + Math.random() * 0.08 });
+        for (var mi = 0; mi < motes.length; mi++) { var mo = motes[mi]; mo.x += mo.vx; mo.y += mo.vy; if (mo.y >= rows || mo.x < cx0 || mo.x > cx1) { mo.y = 0; mo.x = cx1 - Math.pow(Math.random(), 0.45) * fillSpan; } put(Math.floor(mo.x), Math.floor(mo.y), ICE[6]); }
+      } else if (motes.length) motes = [];
+      // cracks, with an occasional bright flash
+      if (G.cracks && crackAmt) {
+        crackFlash = t > nextFlash ? 0.25 : crackFlash; if (t > nextFlash) { nextFlash = t + 3 + Math.random() * 2; }
+        var flash = (t - (nextFlash - 3 - 0)) < 0.18;
+        for (var c = 0; c < 2; c++) { var sx = cx0 + 1 + Math.floor(hash(c, seed + 9) * Math.max(1, fillSpan * 0.4 - 9)); for (var i = 0; i < 9; i++) { put(sx + i, top + ((i + c) % barRows), flash ? ICE[7] : ICE[0]); } }
+      }
+    }
+
+    this.draw = function (now, step) {
+      layout();
+      var s = normalize(self.state), g = geometry(self.state), cx0 = Math.floor(cols * g.x0), cx1 = Math.floor(cols * g.x1), d = img.data;
+      d.fill(0);
+      var dt = Math.min(0.1, (now - (prev || now)) / 1000); prev = now;
+      clock += dt * G.speed; acc += dt * G.speed;
+      var gp = 0.5 - 0.5 * Math.cos(now / 1600 * 2 * Math.PI); // the glow's own 1.6s pulse, independent of the speed knob
+      if (s.loss) {
+        iceRender(clock, d, cx0, cx1, s.d, self.state.seed || 5);
+        var cm = ss(0, 0.22, s.d);
+        cv.style.filter = 'drop-shadow(0 0 ' + ((2 + s.d * 7 + Math.sin(clock * 1.6) * 1.5) * cm).toFixed(1) + 'px rgba(103,190,230,' + ((0.3 + s.d * 0.4) * cm).toFixed(2) + '))';
+      } else {
+        // base: plain green fill (fire repaints these rows as it fades in)
+        for (var y = above; y < above + barRows; y++) for (var x = cx0; x <= cx1; x++) { var o = (y * cols + x) * 4, c = FIRE[4]; d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; }
+        var F = s.fire, H = Math.max(0.05, s.heat);
+        if (F > 0.01) {
+          var n = 0; while (acc >= 1 / 22 && n < 4) { fireStep(clock, g, cx0, cx1, H, 1, F); acc -= 1 / 22; n++; }
+          if (step) { for (var i = 0; i < 24; i++) fireStep(i * 0.045, g, cx0, cx1, H, 1, F); }
+          fireRender(d, cx0, cx1, H, 1, F);
+        } else { embers = []; if (heat) heat.fill(0); acc = 0; }
+        // Glow ramps in smoothly before the target is met and keeps pulsing under the flames.
+        var gl = s.glow, blur = gl * (4 + 8 * gp) + F * H * 5, alpha = gl * (0.55 + 0.35 * gp) + F * (0.1 + H * 0.15);
+        cv.style.filter = blur < 0.2 ? 'none' : 'drop-shadow(0 0 ' + blur.toFixed(1) + 'px rgba(34,197,94,' + clamp(alpha, 0, 1).toFixed(2) + '))';
+      }
+      ctx.putImageData(img, 0, 0);
+    };
+    this.setState = function (ns) { var was = normalize(self.state).loss; self.state = ns; lab.update(ns); if (normalize(ns).loss !== was) { embers = []; glints = []; drops = []; motes = []; } };
+  }
+
+  // ---- static stage rows
+  var HOT = [
+    { t: 'Oh so good', s: 'likely profit at 2x the minimum target or better', st: { mode: 'fire', heat: 1, span: 0.95 } },
+    { t: 'Great', s: 'screenshot defaults: heat 70, flame 4, tip 100, 0.4x, 4 px', st: { mode: 'fire', heat: 0.7, span: 0.62 } },
+    { t: 'Target met', s: 'likely profit 1x to 2x the minimum target: the glowing green, as today', st: { mode: 'glow', span: 0.5 } },
+    { t: 'In profit, below target', s: 'plain green, as today', st: { mode: 'plain', span: 0.4 } }
+  ];
+  var COLD = [
+    { t: 'Today', s: 'loss shown red (for comparison)', st: { mode: 'red', d: 0.7 } },
+    { t: 'Chilly', s: '-0.4%, depth 0.12 of the ladder: pale ice only', st: { mode: 'ice', d: 0.12, seed: 3 } },
+    { t: 'Cold', s: '-1.8%, depth 0.40: frost creeps along the top edge', st: { mode: 'ice', d: 0.4, seed: 5 } },
+    { t: 'Deep freeze', s: '-4.5%, depth 0.70: icicles, drips, snow', st: { mode: 'ice', d: 0.7, seed: 8 } },
+    { t: 'Frozen', s: '-9%, depth 1.00: long icicles, cracks, heavy snow', st: { mode: 'ice', d: 1, seed: 11 } }
+  ];
+  var bars = [];
+  function build(list, host) {
+    list.forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'row';
+      function el(tag, cls, text) { var n = document.createElement(tag); n.className = cls; if (text) n.textContent = text; return n; }
+      var label = el('div', 'label'); label.appendChild(el('span', 't', r.t)); label.appendChild(el('span', 's', r.s));
+      var stage = el('div', 'stage'), track = el('div', 'track'); stage.appendChild(track);
+      row.appendChild(label); row.appendChild(stage); host.appendChild(row);
+      if (r.st.mode === 'red') {
+        var g = geometry(r.st), f = document.createElement('div'); f.className = 'redfill'; f.style.left = (g.x0 * 100) + '%'; f.style.width = ((g.x1 - g.x0) * 100) + '%'; track.appendChild(f);
+        var en = document.createElement('div'); en.className = 'entry'; en.style.left = (E * 100) + '%'; track.appendChild(en);
+        new Labels(track).update(r.st);
+        SO.forEach(function (d) { var tk = document.createElement('div'); tk.className = 'tick'; tk.style.left = ((E - (0.12 + 0.82 * d) * E) * 100) + '%'; track.appendChild(tk); });
+      } else bars.push(new Bar(track, stage, r.st));
+    });
+  }
+  build(HOT, $('hot')); build(COLD, $('cold'));
+
+  // ---- live scrub bar
+  var live = new Bar($('liveTrack'), $('liveStage'), { mode: 'plain', span: 0.4, live: true });
+  var scrubVal = 0;
+  function liveState(v) { // v in -100..100; every stage blends into the next
+    if (v < 0) {
+      var d = clamp(-v / 100, 0, 1);
+      return { mode: 'mix', loss: true, d: Math.max(0.02, d), seed: 5, glow: 0, fire: 0, heat: 0, span: 0, name: d < 0.2 ? 'Chilly' : d < 0.55 ? 'Cold' : d < 0.85 ? 'Deep freeze' : 'Frozen', read: 'loss ' + (-d * 9).toFixed(1) + '%, ladder depth ' + d.toFixed(2) };
+    }
+    var p = v / 100, mult = (p * 4).toFixed(1) + 'x the minimum target'; // 1x target at 0.25, 2x at 0.5
+    var glow = ss(0.12, 0.28, p), fire = ss(0.42, 0.62, p), heat = clamp(0.25 + (p - 0.45) / 0.55 * 0.75, 0.05, 1);
+    var name = fire > 0.02 ? (p < 0.7 ? 'Fire lights' : p < 0.9 ? 'Great' : 'Oh so good') : glow > 0.02 ? (glow < 0.98 ? 'Glow ramping in' : 'Target met: glowing green') : 'Plain green';
+    return { mode: 'mix', loss: false, d: 0, span: Math.max(0.03, 0.04 + p * 0.92), glow: glow, fire: fire, heat: heat, name: name, read: 'likely profit ' + mult + ' (glow ' + Math.round(glow * 100) + '%, fire ' + Math.round(fire * 100) + '%)' };
+  }
+  function applyLive() { var s = liveState(scrubVal); live.setState(s); $('liveName').textContent = s.name; $('liveRead').textContent = s.read; if (reduce) draw(performance.now(), true); }
+  $('scrubber').addEventListener('input', function (e) { scrubVal = +e.target.value; $('auto').checked = false; applyLive(); });
+  $('auto').addEventListener('change', function () { $('autoNote').textContent = this.checked ? 'sweeping loss to profit and back' : ''; });
+
+  // ---- shared knobs
+  function knobs() { $('speedOut').textContent = G.speed.toFixed(1) + 'x'; $('icelenOut').textContent = G.iceLen + ' cells'; $('tipcoldOut').textContent = G.tipCold === 0 ? 'even' : Math.round(G.tipCold * 100); if (reduce) draw(performance.now(), true); }
+  $('px').addEventListener('change', function (e) { G.px = +e.target.value; knobs(); });
+  $('speed').addEventListener('input', function (e) { G.speed = e.target.value / 100; knobs(); });
+  $('icelen').addEventListener('input', function (e) { G.iceLen = +e.target.value; knobs(); });
+  $('tipcold').addEventListener('input', function (e) { G.tipCold = e.target.value / 100; knobs(); });
+  $('drips').addEventListener('change', function (e) { G.drips = e.target.checked; });
+  $('snow').addEventListener('change', function (e) { G.snow = e.target.checked; });
+  $('cracks').addEventListener('change', function (e) { G.cracks = e.target.checked; });
+
+  function draw(now, step) { for (var i = 0; i < bars.length; i++) bars[i].draw(now, step); live.draw(now, step); }
+  var auto0 = 0;
+  function loop(now) {
+    if ($('auto').checked) { auto0 += 0.0016 * 16 * (G.speed / 0.4); scrubVal = Math.sin(auto0) * 100; $('scrubber').value = Math.round(scrubVal); applyLive(); }
+    draw(now, false); requestAnimationFrame(loop);
+  }
+  knobs(); applyLive();
+  if (reduce) draw(1200, true); else requestAnimationFrame(loop);
+  window.addEventListener('resize', function () { if (reduce) draw(1200, true); });
+})();
+</script>
+
+</body></html>
