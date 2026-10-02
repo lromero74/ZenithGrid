@@ -9,10 +9,16 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.candle_history_store import (
+    RESUME_HOLE_SPAN_SLACK,
+    find_resume_holes,
+    is_resume_window_stale,
     load_history_windows,
     persist_one_series,
+    sweep_dropped_series,
+    trim_lookback_for,
 )
 from app.market_stream.models import ClosedCandle
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +52,11 @@ HISTORY_BUFFER_CAPACITY = 20000
 #: the per-cycle truth so the log stays a short line.
 HISTORY_FLUSH_LOG_INTERVAL_SECONDS = 60.0
 
+#: Cadence of the low-frequency sweep that removes stored rows for series that
+#: left requirements after their grace expires (D2). Hourly, not per chunk: the
+#: per-chunk path never decides a dropped pair's fate.
+HISTORY_SWEEP_INTERVAL_SECONDS = 3600.0
+
 
 def history_writes_enabled() -> bool:
     """Env kill switch (C-048 item 5): CANDLE_HISTORY_WRITES=OFF disables the
@@ -54,6 +65,17 @@ def history_writes_enabled() -> bool:
     restore reads are unchanged by this flag."""
     return (
         os.environ.get("CANDLE_HISTORY_WRITES", "ON").strip().upper()
+        not in ("0", "OFF", "FALSE", "NO")
+    )
+
+
+def history_resume_enabled() -> bool:
+    """Env kill switch for the resume READ path: CANDLE_HISTORY_RESUME=OFF
+    skips every stored-window read (cold start exactly as before); default ON
+    gives validated reads. Writes stay on CANDLE_HISTORY_WRITES. Read at call
+    time so tests and ops flips take effect without a reload."""
+    return (
+        os.environ.get("CANDLE_HISTORY_RESUME", "ON").strip().upper()
         not in ("0", "OFF", "FALSE", "NO")
     )
 
@@ -83,12 +105,15 @@ class StreamHistoryPersistenceMixin:
     _history_buffer: dict[tuple[str, str, int], ClosedCandle]
     _history_flusher_task: asyncio.Task[None] | None
     _history_last_flush_at: float | None
+    _history_last_commit_at: float | None
+    _history_last_sweep_at: float | None
     _history_last_loop_error_log_at: float
     _history_last_busy_log_at: float
     _requirements: dict[tuple[str, str], int]
     history_flush_chunk_timeout_seconds: float = HISTORY_FLUSH_CHUNK_TIMEOUT_SECONDS
     history_call_deadline_seconds: float = HISTORY_CALL_DEADLINE_SECONDS
     history_flush_interval_seconds: float = HISTORY_FLUSH_INTERVAL_SECONDS
+    history_sweep_interval_seconds: float = HISTORY_SWEEP_INTERVAL_SECONDS
     history_write_failures: int = 0
     history_write_dropped: int = 0
     history_chunks_written: int = 0
@@ -96,8 +121,10 @@ class StreamHistoryPersistenceMixin:
     history_max_chunk_seconds: float = 0.0
     history_last_call_seconds: float = 0.0
     history_buffer_evicted: int = 0
+    history_buffer_pruned: int = 0
     history_flush_cycles: int = 0
     history_last_flush_rows: int = 0
+    history_flush_deadline_hits: int = 0
 
     @property
     def history_lookbacks(self) -> dict[tuple[str, str], int]:
@@ -111,6 +138,9 @@ class StreamHistoryPersistenceMixin:
         self._history_buffer = {}
         self._history_flusher_task: asyncio.Task | None = None
         self._history_last_flush_at: float | None = None
+        self._history_last_commit_at: float | None = None
+        self._history_last_deadline_log_at = 0.0
+        self._history_last_sweep_at: float | None = None
         self._history_last_loop_error_log_at = 0.0
         self._history_last_busy_log_at = 0.0
 
@@ -119,6 +149,18 @@ class StreamHistoryPersistenceMixin:
         return len(self._history_buffer)
 
     def history_last_flush_age_seconds(self) -> float:
+        """Seconds since the last chunk COMMITTED (progress gauge, C-061).
+
+        A burst that keeps hitting the call deadline still commits chunks,
+        so this keeps advancing while the flusher makes progress. Never
+        mistake it for a drained-cycle signal: that is
+        ``history_last_cycle_complete_age_seconds``.
+        """
+        if self._history_last_commit_at is None:
+            return 0.0
+        return max(0.0, time.monotonic() - self._history_last_commit_at)
+
+    def history_last_cycle_complete_age_seconds(self) -> float:
         """Seconds since the last fully-drained flush cycle (health gauge)."""
         if self._history_last_flush_at is None:
             return 0.0
@@ -232,6 +274,15 @@ class StreamHistoryPersistenceMixin:
             return 0
         if not history_writes_enabled():
             return 0
+        if self._requirements:
+            pruned = 0
+            for buffer_key in list(self._history_buffer):
+                if (buffer_key[0], buffer_key[1]) not in self._requirements:
+                    del self._history_buffer[buffer_key]
+                    pruned += 1
+            if pruned:
+                self.history_buffer_pruned += pruned
+                logger.info("candle history flush pruned %d buffered rows for dropped series", pruned)
         grouped: dict[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]] = {}
         for buffer_key, candle in self._history_buffer.items():
             series_key = (candle.product_id, candle.timeframe)
@@ -243,6 +294,7 @@ class StreamHistoryPersistenceMixin:
             self.history_last_flush_rows = 0
             self.history_last_call_seconds = 0.0
             self._history_last_flush_at = time.monotonic()
+            await self._maybe_sweep_dropped_history(factory)
             return 0
         call_started = time.monotonic()
         deadline = call_started + self.history_call_deadline_seconds
@@ -251,9 +303,16 @@ class StreamHistoryPersistenceMixin:
         try:
             for product_id, timeframe in sorted(grouped):
                 if time.monotonic() > deadline:
-                    self.history_write_failures += 1
+                    self.history_flush_deadline_hits += 1
                     drained = False
-                    logger.warning("candle history flush call deadline exceeded (non-fatal)")
+                    # A hit deadline is a normal burst signal, not an error:
+                    # warn at most once a minute, debug the rest.
+                    now = time.monotonic()
+                    if now - self._history_last_deadline_log_at >= HISTORY_FLUSH_LOG_INTERVAL_SECONDS:
+                        self._history_last_deadline_log_at = now
+                        logger.warning("candle history flush call deadline exceeded (non-fatal)")
+                    else:
+                        logger.debug("candle history flush call deadline exceeded (non-fatal)")
                     break
                 entries = sorted(grouped[(product_id, timeframe)], key=lambda e: e[1].start)
                 rows = await self._persist_one_chunk(
@@ -271,6 +330,7 @@ class StreamHistoryPersistenceMixin:
                     continue
                 written += rows
                 self.history_chunks_written += 1
+                self._history_last_commit_at = time.monotonic()
                 for buffer_key, candle in entries:
                     current = self._history_buffer.get(buffer_key)
                     # Identity-gated: a concurrent re-enqueue swaps in a newer
@@ -283,7 +343,31 @@ class StreamHistoryPersistenceMixin:
             self.history_last_flush_rows = written
             if drained:
                 self._history_last_flush_at = time.monotonic()
+        await self._maybe_sweep_dropped_history(factory)
         return written
+
+    async def _maybe_sweep_dropped_history(self, factory: Any) -> None:
+        """Run the dropped-series sweep when due (D2): low frequency, never the per-chunk path.
+
+        Skipped with empty requirements (nothing is knowable) and never fatal:
+        failures are counted and logged one-line like every other flush fault.
+        """
+        if not self._requirements:
+            return
+        now = time.monotonic()
+        last = self._history_last_sweep_at
+        if last is not None and now - last < self.history_sweep_interval_seconds:
+            return
+        self._history_last_sweep_at = now
+        try:
+            await asyncio.wait_for(
+                sweep_dropped_series(factory, self._requirements),
+                timeout=self.history_flush_chunk_timeout_seconds,
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            logger.warning("candle history sweep timed out (non-fatal)")
+        except Exception as exc:
+            logger.warning("candle history sweep failed (non-fatal): %s", exc)
 
     async def _persist_one_chunk(
         self,
@@ -300,7 +384,16 @@ class StreamHistoryPersistenceMixin:
         still sheds (stays buffered for the next flush) instead of queueing.
         Lock wait and write share the flusher's per-chunk timeout; durations
         feed the health telemetry.
+        D2: pairs without a known, validated requirement write AND trim
+        nothing here — dropped pairs are decided only by the sweep.
         """
+        if trim_lookback_for(self._requirements, product_id, timeframe) is None:
+            logger.warning(
+                "candle history chunk skipped: no validated requirement (non-fatal): product=%s timeframe=%s",
+                product_id,
+                timeframe,
+            )
+            return 0
         if self._history_write_lock.locked():
             self.history_write_dropped += 1
             logger.debug("candle history chunk skipped: writer busy (non-fatal)")
@@ -372,22 +465,80 @@ class StreamHistoryPersistenceMixin:
             "candle history flusher shutdown drain finished: depth=%d", len(self._history_buffer)
         )
 
-    async def restore_history_windows(self, session_factory: Any = None) -> dict[tuple[str, str], int]:
-        """Reload stored windows into the live store; holes stay for the repair path.
+    async def restore_history_windows(
+        self, session_factory: Any = None, *, now: datetime | None = None
+    ) -> dict[tuple[str, str], int]:
+        """Reload VERIFIED stored windows into the live store; holes stay for the repair path.
 
-        Returns the restored candle count per series. Must run before warmup
-        derives progress from store holdings and before the checkpoint restore,
-        which stays authoritative at its own start.
+        Off with CANDLE_HISTORY_RESUME=OFF: cold start exactly as before, no
+        reads at all. On: every stored row passes the source-guard (corrupt
+        rows are rejected, never resumed); holes in a window stay warming so
+        the repair path backfills exactly them; a stale store (downtime longer
+        than the window) is treated as empty. Only verified series are counted,
+        so warmup progress derives from verified holdings alone. Must run
+        before warmup derives progress and before the checkpoint restore, which
+        stays authoritative at its own start.
         """
         factory = session_factory if session_factory is not None else self._history_session_factory
         if factory is None:
             return {}
-        windows = await load_history_windows(factory, self._requirements)
+        if not history_resume_enabled():
+            return {}
+        requirements = self._requirements
+        if not requirements:
+            return {}
+        checked_now = now or datetime.now(timezone.utc)
+        windows = await load_history_windows(factory, requirements, now=checked_now)
         restored: dict[tuple[str, str], int] = {}
-        recorded_at = datetime.now(timezone.utc)
         for key, candles in windows.items():
             if not candles:
                 continue
-            self.store.replace_history(candles, recorded_at=recorded_at)
-            restored[key] = len(candles)
+            product_id, timeframe = key
+            lookback = trim_lookback_for(requirements, product_id, timeframe)
+            if lookback is None:
+                continue
+            if is_resume_window_stale(candles, lookback, now=checked_now):
+                logger.warning(
+                    "candle history resume skipped stale store (non-fatal): product=%s timeframe=%s newest=%d",
+                    product_id,
+                    timeframe,
+                    candles[-1].start,
+                )
+                continue
+            # B1: resume only the newest lookback window. Anything older is
+            # outside what warmup can use; dropping it here (counted) keeps a
+            # single corrupt ancient row from ever reaching the hole scan.
+            interval = TIMEFRAME_MAP[timeframe]
+            newest = max(candle.start for candle in candles)
+            cutoff = newest - lookback * interval
+            kept = [candle for candle in candles if candle.start >= cutoff]
+            dropped = len(candles) - len(kept)
+            if dropped:
+                logger.info(
+                    "candle history resume dropped %d out-of-window rows (non-fatal): product=%s timeframe=%s",
+                    dropped,
+                    product_id,
+                    timeframe,
+                )
+            if not kept:
+                continue
+            holes = find_resume_holes(
+                kept, timeframe, max_span=lookback + RESUME_HOLE_SPAN_SLACK
+            )
+            if holes is None:
+                logger.warning(
+                    "candle history resume skipped over-wide window (non-fatal): product=%s timeframe=%s",
+                    product_id,
+                    timeframe,
+                )
+                continue
+            if holes:
+                logger.info(
+                    "candle history resume leaves %d holes for repair: product=%s timeframe=%s",
+                    len(holes),
+                    product_id,
+                    timeframe,
+                )
+            self.store.replace_history(tuple(kept), recorded_at=checked_now)
+            restored[key] = len(kept)
         return restored

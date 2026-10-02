@@ -55,20 +55,27 @@ def pipeline_history_telemetry(pipeline: Any) -> dict[str, int | float] | None:
         "max_chunk_seconds": getattr(pipeline, "history_max_chunk_seconds", None),
         "last_call_seconds": getattr(pipeline, "history_last_call_seconds", None),
         "buffer_evicted": getattr(pipeline, "history_buffer_evicted", None),
+        "buffer_pruned": getattr(pipeline, "history_buffer_pruned", None),
         "flush_cycles": getattr(pipeline, "history_flush_cycles", None),
         "last_flush_rows": getattr(pipeline, "history_last_flush_rows", None),
+        "flush_deadline_hits": getattr(pipeline, "history_flush_deadline_hits", None),
     }
     depth_fn = getattr(pipeline, "history_buffer_depth", None)
     age_fn = getattr(pipeline, "history_last_flush_age_seconds", None)
     telemetry["buffer_depth"] = depth_fn() if callable(depth_fn) else None
     telemetry["last_flush_age_seconds"] = age_fn() if callable(age_fn) else None
+    complete_fn = getattr(pipeline, "history_last_cycle_complete_age_seconds", None)
+    telemetry["last_cycle_complete_age_seconds"] = (
+        complete_fn() if callable(complete_fn) else None
+    )
     counters = (
         "write_failures", "write_dropped", "chunks_written",
-        "buffer_depth", "buffer_evicted", "flush_cycles", "last_flush_rows",
+        "buffer_depth", "buffer_evicted", "buffer_pruned", "flush_cycles", "last_flush_rows",
+        "flush_deadline_hits",
     )
     durations = (
         "last_chunk_seconds", "max_chunk_seconds", "last_call_seconds",
-        "last_flush_age_seconds",
+        "last_flush_age_seconds", "last_cycle_complete_age_seconds",
     )
     if all(_is_counter(telemetry[key]) for key in counters) and all(
         _is_seconds(telemetry[key]) for key in durations
@@ -212,11 +219,12 @@ class StreamHealthTracker:
         """Record durable-candle-window write outcomes for stream health."""
         counters = (
             "write_failures", "write_dropped", "chunks_written",
-            "buffer_depth", "buffer_evicted", "flush_cycles", "last_flush_rows",
+            "buffer_depth", "buffer_evicted", "buffer_pruned", "flush_cycles", "last_flush_rows",
+            "flush_deadline_hits",
         )
         durations = (
             "last_chunk_seconds", "max_chunk_seconds", "last_call_seconds",
-            "last_flush_age_seconds",
+            "last_flush_age_seconds", "last_cycle_complete_age_seconds",
         )
         if (
             not isinstance(telemetry, dict)

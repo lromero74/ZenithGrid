@@ -167,7 +167,9 @@ class TestRestartResume:
         )
         assert fresh_pct == 0.0
 
-        restored = await restarted.restore_history_windows(factory)
+        restored = await restarted.restore_history_windows(
+            factory, now=datetime.fromtimestamp(BASE_START + 300 * 11, tz=timezone.utc)
+        )
         assert restored[("BTC-USD", "FIVE_MINUTE")] == 11
         assert restarted.store.get_history("BTC-USD", "FIVE_MINUTE") == tuple(candles)
 
@@ -193,7 +195,9 @@ class TestRestartResume:
 
         restarted = StreamCandlePipeline(redis=_mock_redis())
         restarted.configure_requirements(requirements)
-        await restarted.restore_history_windows(factory)
+        await restarted.restore_history_windows(
+            factory, now=datetime.fromtimestamp(BASE_START + 300 * 11, tz=timezone.utc)
+        )
 
         assert ("BTC-USD", "FIVE_MINUTE") in restarted.get_warming_requirements()
 
