@@ -1819,9 +1819,17 @@
     "classes": {
       "CandleCheckpointStore": [
         "__init__",
+        "_execute_batch",
+        "_forced_due",
+        "_heal_batch",
+        "_note_full_send",
+        "_op_bytes",
+        "_prime_side_key",
+        "_side_key",
         "checkpoint_key",
         "history_capacities",
         "history_key",
+        "incremental_telemetry",
         "load_checkpoint",
         "load_history",
         "save_checkpoint",
@@ -1835,7 +1843,14 @@
     "functions": [
       "_decode_candle",
       "_encode_candle",
-      "_encode_fields"
+      "_encode_fields",
+      "_fnv1a32",
+      "advance_descriptor",
+      "decide_incremental_shape",
+      "descriptor_from_raws",
+      "forced_heal_offset",
+      "incremental_enabled",
+      "window_digest"
     ]
   },
   "backend/app/market_stream/close_capture.py": {
@@ -2148,6 +2163,7 @@
         "publish",
         "record_candle_builder",
         "record_canonical_finalizer",
+        "record_checkpoint_telemetry",
         "record_connected",
         "record_disconnected",
         "record_execution",

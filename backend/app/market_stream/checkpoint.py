@@ -14,8 +14,12 @@ Two complementary persistence shapes share one encoding:
 
 import asyncio
 import functools
+import hashlib
 import json
-from collections.abc import Iterable, Mapping
+import os
+import time
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from decimal import Decimal
 from decimal import InvalidOperation
 from typing import Any
@@ -101,6 +105,314 @@ redis.call('EXPIRE', KEYS[2], ttl)
 if not stale then redis.call('SET', KEYS[1], ARGV[3], 'EX', ttl) end
 return total
 """
+
+
+_SAVE_INCREMENTAL_LUA = """\
+-- O(1) single-candle fast path for the candle-checkpoint history merge.
+--
+-- KEYS[1] checkpoint key, KEYS[2] history list H. The side key is
+-- KEYS[2] .. ':h': a plain string holding the caller's FNV-1a hex of the
+-- current stored window, written ONLY by the same EVAL that mutates H.
+-- Missing or mismatched side key is never an error: it means "prove
+-- nothing", and the caller heals that series with one legacy full-send
+-- (which rewrites the side key).
+--
+-- ARGV: shape, prior_hash, len, head_start, second_start, tail_start,
+--   candle JSON, new_window_hash, capacity, ttl. The caller passes
+--   EXPECTATIONS computed over its own authoritative window, never data to
+--   be trusted: shape "1" clean append (len < cap), "2" resend
+--   (incoming == tail, list untouched), "3" append at capacity (len == cap),
+--   "4" tail amendment (same start, newer version).
+--
+-- Server work per call is O(1): GET (side key) + LLEN + at most three
+-- single-candle LINDEX probes (head, tail, plus index 1 for shape 3) with
+-- one cjson.decode each to read `start`, the incoming decode below (needed
+-- for the stale guard), the O(changed) writes, SETs and EXPIREs. No LRANGE
+-- of the stored list, no decode of more than one stored candle per probe,
+-- no byte loops, no hash recomputation. Anything unverifiable answers -1
+-- with zero writes. Accepted shapes return the legacy contract (shapes 1
+-- and 3 answer len + 1, shapes 2 and 4 answer len) and leave exactly the
+-- legacy end state for both the list and the checkpoint key.
+local shape = ARGV[1]
+if shape ~= '1' and shape ~= '2' and shape ~= '3' and shape ~= '4' then
+    return -1
+end
+local prior_hash = ARGV[2]
+local len = tonumber(ARGV[3])
+local head_start = tonumber(ARGV[4])
+local second_start = tonumber(ARGV[5])
+local tail_start = tonumber(ARGV[6])
+local capacity = tonumber(ARGV[9])
+local ttl = tonumber(ARGV[10])
+if not prior_hash or not ARGV[7] or not ARGV[8] then
+    return -1
+end
+if not len or not tail_start or not capacity or not ttl then
+    return -1
+end
+if len % 1 ~= 0 or capacity % 1 ~= 0 or ttl % 1 ~= 0 then
+    return -1
+end
+if len < 0 or capacity < 1 or ttl < 1 or len > capacity then
+    return -1
+end
+if shape == '1' and len >= capacity then
+    return -1
+end
+if shape == '3' and len ~= capacity then
+    return -1
+end
+local ok_incoming, incoming = pcall(cjson.decode, ARGV[7])
+if not ok_incoming or type(incoming) ~= 'table' or type(incoming.s) ~= 'number' then
+    return -1
+end
+-- 1. Side-key equality: the stored window is the hashed one, else -1.
+local side_key = KEYS[2] .. ':h'
+if redis.call('GET', side_key) ~= prior_hash then
+    return -1
+end
+-- 2. Length equality. Empty windows prove nothing (cold seeds heal).
+if redis.call('LLEN', KEYS[2]) ~= len then
+    return -1
+end
+if len == 0 then
+    return -1
+end
+-- 3. Head/tail (+second for shape 3) single-candle probes. Every shape
+-- proves the head — resends and amendments carry no list change, so a
+-- stored head that stopped matching (malformed, externally replaced or
+-- trimmed) must decline into a heal instead of NO-OPing over divergent
+-- content. Head bytes are never hashed (the suffix convention excludes
+-- them), so this structural probe is their only cover.
+local function stored_start(index)
+    local raw = redis.call('LINDEX', KEYS[2], index)
+    if not raw then
+        return nil
+    end
+    local ok, candle = pcall(cjson.decode, raw)
+    if not ok or type(candle) ~= 'table' or type(candle.s) ~= 'number' then
+        return nil
+    end
+    return candle.s
+end
+if not head_start or stored_start(0) ~= head_start then
+    return -1
+end
+if shape == '3' then
+    if not second_start or stored_start(1) ~= second_start then
+        return -1
+    end
+end
+if stored_start(-1) ~= tail_start then
+    return -1
+end
+if shape == '2' or shape == '4' then
+    if incoming.s ~= tail_start then
+        return -1
+    end
+elseif incoming.s <= tail_start then
+    return -1
+end
+-- 4. Stale guard: a newer stored checkpoint wins.
+local prior_raw = redis.call('GET', KEYS[1])
+if prior_raw then
+    local ok_prior, prior = pcall(cjson.decode, prior_raw)
+    if ok_prior and type(prior) == 'table' and type(prior.s) == 'number' and prior.s > incoming.s then
+        return -1
+    end
+end
+-- 5. Apply by shape id.
+local total = len
+if shape == '1' then
+    redis.call('RPUSH', KEYS[2], ARGV[7])
+    total = len + 1
+    if total > capacity then
+        redis.call('LTRIM', KEYS[2], total - capacity, -1)
+        total = capacity
+    end
+elseif shape == '3' then
+    redis.call('RPUSH', KEYS[2], ARGV[7])
+    redis.call('LTRIM', KEYS[2], 1, -1)
+    total = len + 1
+elseif shape == '4' then
+    redis.call('LSET', KEYS[2], -1, ARGV[7])
+else
+    -- shape 2 resend: NO-OP success, list untouched.
+end
+-- 6. Checkpoint + side key + TTLs on every accepted shape, exactly the
+-- legacy end state.
+redis.call('SET', KEYS[1], ARGV[7], 'EX', ttl)
+redis.call('SET', side_key, ARGV[8], 'EX', ttl)
+redis.call('EXPIRE', KEYS[2], ttl)
+redis.call('EXPIRE', side_key, ttl)
+return total
+"""
+
+
+_FNV_BASIS_1 = 0x811C_9DC5
+_FNV_PRIME = 0x0100_0193
+_FNV_MASK = 0xFFFF_FFFF
+
+
+def _fnv1a32(state: int, data: bytes) -> int:
+    """FNV-1a over bytes (32-bit, wrapping). Twin of the Rust fnv1a32."""
+    for byte in data:
+        state = ((state ^ byte) * _FNV_PRIME) & _FNV_MASK
+    return state
+
+
+@dataclass(frozen=True)
+class FlushDescriptor:
+    """Last-write attestation for one series (C-102 alternative C): what the
+    caller last stored (or adopted from the store), as the caller saw it.
+
+    The digest is an OPAQUE token, caller-side only — the Lua compares the
+    side key by string equality and never recomputes it, so Python
+    (blake2b-8) and Rust (FNV) need never agree. Crucially, the next flush
+    does NOT reuse this digest as its prior: it recomputes the prior from
+    the retained window (plus tail_raw for same-start amends), so a retained
+    interior that changed since the last write — an authoritative correction
+    the store has not seen — mismatches the side key, declines once, and
+    heals through the legacy merge. Blindly reusing the stored token would
+    accept over corrected interiors forever. Probes (hlen/head/second/tail)
+    likewise come from the descriptor, never from the retained window —
+    mixing stored-hash with retained-geometry was the M-104 finding B,
+    structurally impossible now."""
+
+    digest: str
+    hlen: int
+    head: int | None
+    second: int | None
+    tail: int
+    tail_raw: str
+
+
+def window_digest(entries: Sequence[bytes | str]) -> str:
+    """blake2b-8 hex over NUL-separated entry bytes (~0.25 ms for a full
+    1460-entry window vs 24 ms for the old Python-speed FNV-1a, which would
+    block the event loop every flush). NUL separation is unambiguous here
+    because JSON encodings never contain a raw NUL byte. The all-str fast
+    path (one C join + one encode) covers every production caller; mixed
+    input falls back to per-entry encoding with identical output bytes."""
+    hasher = hashlib.blake2b(digest_size=8)
+    try:
+        blob = "\x00".join(entries)
+    except TypeError:
+        chunks = [entry.encode("utf-8") if isinstance(entry, str) else bytes(entry) for entry in entries]
+        if chunks:
+            hasher.update(b"\x00".join(chunks) + b"\x00")
+    else:
+        if blob:
+            hasher.update(blob.encode("utf-8") + b"\x00")
+    return hasher.hexdigest()
+
+
+def descriptor_from_raws(raws: list[Any]) -> FlushDescriptor | None:
+    """Adopt the ACTUAL stored list: digest over the stored suffix bytes plus
+    (len, head, second, tail) from three decodes. Empty or malformed stores
+    yield None — the next flush legacy-sends instead of proving fiction."""
+    if not raws:
+        return None
+    try:
+        texts = [raw if isinstance(raw, str) else raw.decode("utf-8") for raw in raws]
+        head = json.loads(texts[0])["s"]
+        tail = json.loads(texts[-1])["s"]
+        second = json.loads(texts[1])["s"] if len(texts) >= 2 else None
+        if not isinstance(head, int) or isinstance(head, bool):
+            return None
+        if not isinstance(tail, int) or isinstance(tail, bool):
+            return None
+        if second is not None and (not isinstance(second, int) or isinstance(second, bool)):
+            return None
+    except (ValueError, KeyError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    return FlushDescriptor(
+        digest=window_digest(texts[1:]), hlen=len(texts), head=head, second=second, tail=tail,
+        tail_raw=texts[-1],
+    )
+
+
+def advance_descriptor(
+    desc: FlushDescriptor, *, shape: int, slice_starts: list[int], candle_start: int,
+    new_digest: str, tail_raw: str,
+) -> FlushDescriptor:
+    """Post-write descriptor after an accepted incremental: shape 1 grows,
+    shape 3 slides (new head is the old second; the new second is the first
+    entry of the token slice — TRUE[2] — or the payload itself when the
+    slice is empty at hlen == 2), shape 4 keeps geometry. Every shape lands
+    the payload in the tail slot, so tail_raw is always the new payload."""
+    if shape == 1:
+        return FlushDescriptor(
+            digest=new_digest,
+            hlen=desc.hlen + 1,
+            head=desc.head,
+            second=desc.second if desc.hlen >= 2 else candle_start,
+            tail=candle_start,
+            tail_raw=tail_raw,
+        )
+    if shape == 3:
+        return FlushDescriptor(
+            digest=new_digest,
+            hlen=desc.hlen,
+            head=desc.second,
+            second=slice_starts[0] if slice_starts else candle_start,
+            tail=candle_start,
+            tail_raw=tail_raw,
+        )
+    if shape == 4:
+        return FlushDescriptor(
+            digest=new_digest, hlen=desc.hlen, head=desc.head, second=desc.second, tail=candle_start,
+            tail_raw=tail_raw,
+        )
+    raise ValueError("advance_descriptor shape must be 1, 3, or 4")
+
+
+_INCREMENTAL_ENV = "ZENITH_PY_INCREMENTAL_CHECKPOINT"
+_FORCED_HEAL_INTERVAL_SECONDS = 600
+_FORCED_HEAL_CAP_PER_CALL = 100
+# P1c: the incremental fast path is fail-safe (-1 declines into the legacy
+# full-send), so it defaults ON; setting the switch to 0/false/no/empty
+# restores pure-legacy behavior without a restart of anything else.
+_INCREMENTAL_OFF = ("0", "false", "no", "")
+
+
+def incremental_enabled() -> bool:
+    """Kill switch for the O(1) checkpoint fast path (default ON)."""
+    return os.environ.get(_INCREMENTAL_ENV, "1").lower() not in _INCREMENTAL_OFF
+
+
+def forced_heal_offset(product_id: str, timeframe: str, interval_secs: int = _FORCED_HEAL_INTERVAL_SECONDS) -> int:
+    """Deterministic forced-heal phase: FNV-1a of "product\\0timeframe" mod the
+    interval. Twin of the Rust forced_heal_offset; spreads forced full-sends
+    so a restart does not synchronize every series."""
+    data = product_id.encode("utf-8") + b"\0" + timeframe.encode("utf-8")
+    return _fnv1a32(_FNV_BASIS_1, data) % max(interval_secs, 1)
+
+
+def decide_incremental_shape(
+    *, candle_start: int, desc: FlushDescriptor | None, capacity: int, interval: int,
+) -> int | None:
+    """Caller-side shape decision against the last-write DESCRIPTOR (shapes
+    mirror save_incremental.lua; the decision table mirrors the Rust
+    decide_shape). The retained window supplies digest bytes only — never
+    expectations. Anything undecidable returns None (legacy full-send).
+
+    Same-start always amends (shape 4): LSET is harmless over identical
+    bytes and fixes changed ones, while a blind resend NO-OP could skip a
+    same-start correction the retained window already adopted."""
+    if desc is None or capacity < 1 or desc.hlen < 1 or desc.hlen > capacity:
+        return None
+    if candle_start == desc.tail:
+        return 4
+    if candle_start < desc.tail:
+        return None
+    if candle_start != desc.tail + interval:
+        return None
+    if desc.hlen < capacity:
+        return 1
+    if desc.second is None:
+        return None
+    return 3
 
 
 class CheckpointError(ValueError):
@@ -212,6 +524,16 @@ class CandleCheckpointStore:
         self.redis = redis
         self.ttl_seconds = ttl_seconds
         self._history_capacities: dict[tuple[str, str], int] = {}
+        # P1c incremental fast-path state: last-write descriptor per series
+        # (prior + probes source), forced-heal cadence, and counters.
+        self._flush_desc: dict[tuple[str, str], FlushDescriptor] = {}
+        self._forced_next: dict[tuple[str, str], float] = {}
+        self._forced_used_this_call = 0
+        self._incr = {
+            "incremental": 0, "diverted": 0, "forced": 0, "healed": 0,
+            "full": 0, "set": 0, "eval_bytes": 0, "eval_batches": 0,
+            "eval_usec_total": 0,
+        }
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
@@ -240,6 +562,192 @@ class CandleCheckpointStore:
     def history_capacities(self) -> dict[tuple[str, str], int]:
         return dict(self._history_capacities)
 
+    def incremental_telemetry(self) -> dict[str, int]:
+        """Fast-path counters snapshot (health surfacing). Named to not
+        collide with the pipeline mixin checkpoint_telemetry (retained
+        candles, merged into builder health separately)."""
+        return dict(self._incr)
+
+    def _forced_due(self, series: tuple[str, str], now: float) -> bool:
+        """Jittered forced-heal cadence, twin of the Rust forced_due: first
+        sighting only schedules (fresh deploys heal through side-key misses
+        instead, so nothing thunders on boot)."""
+        product_id, timeframe = series
+        nxt = self._forced_next.get(series)
+        if nxt is None:
+            self._forced_next[series] = now + forced_heal_offset(
+                product_id, timeframe, _FORCED_HEAL_INTERVAL_SECONDS
+            )
+            return False
+        if now < nxt:
+            return False
+        self._forced_next[series] = now + _FORCED_HEAL_INTERVAL_SECONDS
+        return True
+
+    def _note_full_send(self, series: tuple[str, str], now: float) -> None:
+        """A full-send just covered this series: restart its forced cadence."""
+        self._forced_next[series] = now + _FORCED_HEAL_INTERVAL_SECONDS
+
+    @staticmethod
+    def _side_key(history_key: str) -> str:
+        return f"{history_key}:h"
+
+    @staticmethod
+    def _op_bytes(op: dict[str, Any]) -> int:
+        """Wire-size estimate for one queued write (health accounting)."""
+        if op["kind"] == "set":
+            parts = [op["key"], op["payload"]]
+        elif op["kind"] == "incr":
+            parts = [
+                _SAVE_INCREMENTAL_LUA, op["key"], op["history_key"], op["shape"], op["prior"],
+                op["hlen"], op["head"], op["second"], op["tail"], op["payload"],
+                op["new_hash"], op["capacity"], op["ttl"],
+            ]
+        else:
+            parts = [
+                _SAVE_HISTORY_LUA, op["key"], op["history_key"], op["capacity"],
+                op["ttl"], op["payload"], *op["history"],
+            ]
+        total = 0
+        for part in parts:
+            if isinstance(part, bytes):
+                total += len(part)
+            else:
+                total += len(str(part).encode("utf-8", "replace"))
+        return total
+
+    async def _execute_batch(
+        self, batch: list[dict[str, Any]], deadline: float | None, remaining_count: int
+    ) -> list[Any]:
+        """Queue one batch (SET / legacy EVAL / incremental EVAL), run it
+        under the deadline, and return per-op results in order."""
+        pipeline = self.redis.pipeline(transaction=False)
+        for op in batch:
+            if op["kind"] == "set":
+                pipeline.set(op["key"], op["payload"], ex=op["ttl"])
+            elif op["kind"] == "incr":
+                pipeline.eval(
+                    _SAVE_INCREMENTAL_LUA, 2, op["key"], op["history_key"], op["shape"],
+                    op["prior"], op["hlen"], op["head"], op["second"], op["tail"],
+                    op["payload"], op["new_hash"], op["capacity"], op["ttl"],
+                )
+            else:
+                pipeline.eval(
+                    _SAVE_HISTORY_LUA, 2, op["key"], op["history_key"], op["capacity"],
+                    op["ttl"], op["payload"], *op["history"],
+                )
+            self._incr["eval_bytes"] += self._op_bytes(op)
+        try:
+            remaining = deadline - asyncio.get_running_loop().time() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError("checkpoint batch deadline expired")
+            start = time.monotonic()
+            operation = pipeline.execute()
+            if remaining is None:
+                results = await operation
+            else:
+                results = await asyncio.wait_for(operation, timeout=remaining)
+            self._incr["eval_batches"] += 1
+            self._incr["eval_usec_total"] += int((time.monotonic() - start) * 1_000_000)
+        except Exception as exc:
+            raise CheckpointBatchError(
+                f"checkpoint pipeline failed with {remaining_count} candles remaining",
+                failed_count=remaining_count,
+            ) from exc
+        if len(results) != len(batch):
+            raise CheckpointBatchError(
+                f"checkpoint pipeline returned {len(results)} results for {len(batch)} candles",
+                failed_count=remaining_count,
+            )
+        return list(results)
+
+    async def _heal_batch(
+        self,
+        declining: list[dict[str, Any]],
+        full_sent: list[dict[str, Any]],
+        deadline: float | None,
+        remaining_count: int,
+    ) -> None:
+        """Legacy full-send for declined incrementals, then LRANGE-adopt
+        every full-sent series: hash the ACTUAL stored raws (never
+        re-encoded), rewrite the side key, and record the flushed baseline.
+        SET failures are fail-safe (N3: the next incremental just declines
+        and heals again); EVAL failures raise like the main batch."""
+        loop = asyncio.get_running_loop()
+        if declining:
+            remaining = deadline - loop.time() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise CheckpointBatchError(
+                    f"checkpoint heal deadline expired with {remaining_count} candles remaining",
+                    failed_count=remaining_count,
+                )
+            pipeline = self.redis.pipeline(transaction=False)
+            for op in declining:
+                pipeline.eval(
+                    _SAVE_HISTORY_LUA, 2, op["key"], op["history_key"], op["capacity"],
+                    op["ttl"], op["payload"], *op["history"],
+                )
+                self._incr["eval_bytes"] += self._op_bytes({**op, "kind": "full"})
+            try:
+                start = time.monotonic()
+                operation = pipeline.execute()
+                if remaining is None:
+                    await operation
+                else:
+                    await asyncio.wait_for(operation, timeout=remaining)
+                self._incr["eval_batches"] += 1
+                self._incr["eval_usec_total"] += int((time.monotonic() - start) * 1_000_000)
+            except Exception as exc:
+                raise CheckpointBatchError(
+                    f"checkpoint heal failed with {remaining_count} candles remaining",
+                    failed_count=remaining_count,
+                ) from exc
+            self._incr["healed"] += len(declining)
+        adopt = {tuple(op["series"]): op for op in declining + full_sent}
+        if not adopt:
+            return
+        remaining = deadline - loop.time() if deadline is not None else None
+        if remaining is not None and remaining <= 0:
+            raise CheckpointBatchError(
+                f"checkpoint adopt deadline expired with {remaining_count} candles remaining",
+                failed_count=remaining_count,
+            )
+        reads = self.redis.pipeline(transaction=False)
+        ordered = list(adopt.values())
+        for op in ordered:
+            reads.lrange(op["history_key"], 0, -1)
+        try:
+            operation = reads.execute()
+            if remaining is None:
+                lists = await operation
+            else:
+                lists = await asyncio.wait_for(operation, timeout=remaining)
+        except Exception:
+            return
+        writes = self.redis.pipeline(transaction=False)
+        primed: list[tuple[tuple[str, str], FlushDescriptor]] = []
+        for op, raws in zip(ordered, lists):
+            try:
+                desc = descriptor_from_raws(list(raws))
+            except Exception:
+                continue
+            if desc is None:
+                continue
+            writes.set(self._side_key(op["history_key"]), desc.digest, ex=op["ttl"])
+            primed.append((tuple(op["series"]), desc))
+        try:
+            operation = writes.execute()
+            if remaining is None:
+                await operation
+            else:
+                await asyncio.wait_for(operation, timeout=remaining)
+        except Exception:
+            return
+        now = time.monotonic()
+        for series, desc in primed:
+            self._flush_desc[series] = desc
+            self._note_full_send(series, now)
+
     async def save_checkpoint(self, candle: ClosedCandle) -> None:
         await self.save_checkpoints((candle,))
 
@@ -257,7 +765,10 @@ class CandleCheckpointStore:
             if timeout_seconds is not None
             else None
         )
-        encoded = []
+        fast = incremental_enabled()
+        now = time.monotonic()
+        self._forced_used_this_call = 0
+        planned = []
         histories = histories or {}
         for candle in candles:
             interval = TIMEFRAME_MAP.get(candle.timeframe)
@@ -272,45 +783,144 @@ class CandleCheckpointStore:
             if any((item.product_id, item.timeframe) != series or item.start > candle.start for item in history):
                 raise ValueError("checkpoint history does not match its latest candle")
             encoded_history = tuple(_encode_candle(item) for item in history)
-            encoded.append((
-                self.checkpoint_key(candle.product_id, candle.timeframe),
-                payload,
-                max(self.ttl_seconds, interval * 2),
-                self._history_capacities.get(series),
+            key = self.checkpoint_key(candle.product_id, candle.timeframe)
+            ttl = max(self.ttl_seconds, interval * 2)
+            history_key = (
                 self.history_key(candle.product_id, candle.timeframe)
                 if series in self._history_capacities
-                else None,
-                encoded_history,
-            ))
+                else None
+            )
+            op: dict[str, Any] = {
+                "kind": "set" if history_key is None else "full", "series": series,
+                "key": key, "history_key": history_key, "capacity": capacity,
+                "ttl": ttl, "payload": payload, "history": encoded_history,
+            }
+            # Descriptor fast path: expectations (prior/probes/shape) come from
+            # the last-write descriptor, never from the retained window. The
+            # retained window only supplies the token-slice bytes for the
+            # decided shape; each shape needs only its own suffix of the
+            # attested window (at steady state at cap the retained pre is
+            # one entry short of the window — demanding the whole window
+            # would divert every at-cap flush). A short-but-aligned slice
+            # that turns out wrong just declines once and heals; a missing
+            # slice diverts to the legacy full-send (which adopts).
+            if (
+                fast and history_key is not None and capacity is not None and len(encoded_history) >= 2
+                and encoded_history[-1] == payload
+            ):
+                desc = self._flush_desc.get(series)
+                pre = encoded_history[:-1]
+                pre_items = history[:-1]
+                if self._forced_due(series, now) and self._forced_used_this_call < _FORCED_HEAL_CAP_PER_CALL:
+                    self._forced_used_this_call += 1
+                    op["kind"] = "forced"
+                elif desc is not None:
+                    shape = decide_incremental_shape(
+                        candle_start=candle.start, desc=desc,
+                        capacity=capacity, interval=interval,
+                    )
+                    prior: str | None = None
+                    section: list[str] = []
+                    slice_starts: list[int] = []
+                    if shape == 1 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                        # Prior over TRUE[1..] recomputed from the retained
+                        # tail (hlen-1 entries); the new token appends the
+                        # payload. A retained interior that changed since the
+                        # last write mismatches the side key and heals.
+                        take = desc.hlen - 1
+                        section = list(pre[-take:]) if take > 0 else []
+                        slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
+                        prior = window_digest(section)
+                    elif shape == 3 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                        # Prior over TRUE[1..] (hlen-1 entries); the new
+                        # token drops the head (TRUE[2..], empty at hlen 2).
+                        take = desc.hlen - 1
+                        prior_section = list(pre[-take:]) if take > 0 else []
+                        take_new = desc.hlen - 2
+                        section = list(pre[-take_new:]) if take_new > 0 else []
+                        slice_starts = [item.start for item in pre_items[-take_new:]] if take_new > 0 else []
+                        prior = window_digest(prior_section)
+                    elif shape == 4 and (
+                        desc.hlen <= 2
+                        or (len(pre) >= desc.hlen - 2 and pre_items[-1].start == desc.tail - interval)
+                    ):
+                        # Prior over TRUE[1..]: the retained interior guess
+                        # plus the ATTESTED old tail bytes (the mirror holds
+                        # the new ones). Interior corrections mismatch and
+                        # heal; the amend itself matches and LSETs.
+                        take = desc.hlen - 2
+                        section = list(pre[-take:]) if take > 0 else []
+                        slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
+                        guess = section + ([desc.tail_raw] if desc.hlen >= 2 else [])
+                        prior = window_digest(guess)
+                    if shape is not None and prior is not None:
+                        op.update({
+                            "kind": "incr", "shape": shape,
+                            "prior": prior,
+                            "hlen": desc.hlen, "head": desc.head,
+                            "second": desc.second if shape == 3 else "",
+                            "tail": desc.tail, "new_hash": window_digest(section + [payload]),
+                            "slice_starts": slice_starts,
+                            "candle_start": candle.start,
+                        })
+                    else:
+                        op["kind"] = "diverted"
+                else:
+                    op["kind"] = "diverted"
+            elif fast and history_key is not None and capacity is not None:
+                op["kind"] = "diverted"
+            planned.append(op)
 
-        for offset in range(0, len(encoded), _CHECKPOINT_BATCH_SIZE):
-            pipeline = self.redis.pipeline(transaction=False)
-            for key, payload, ttl, capacity, history_key, history in encoded[offset:offset + _CHECKPOINT_BATCH_SIZE]:
-                if history_key is None:
-                    pipeline.set(key, payload, ex=ttl)
+        for offset in range(0, len(planned), _CHECKPOINT_BATCH_SIZE):
+            batch = planned[offset:offset + _CHECKPOINT_BATCH_SIZE]
+            declining: list[dict[str, Any]] = []
+            full_sent: list[dict[str, Any]] = []
+            results = await self._execute_batch(batch, deadline, len(planned) - offset)
+            for op, result in zip(batch, results):
+                if op["kind"] == "incr":
+                    if result == -1:
+                        declining.append(op)
+                    else:
+                        series_desc = self._flush_desc.get(op["series"])
+                        if series_desc is not None:
+                            self._flush_desc[op["series"]] = advance_descriptor(
+                                series_desc, shape=op["shape"], slice_starts=op["slice_starts"],
+                                candle_start=op["candle_start"], new_digest=op["new_hash"],
+                                tail_raw=op["payload"],
+                            )
+                        self._incr["incremental"] += 1
+                elif op["kind"] in ("forced", "diverted"):
+                    full_sent.append(op)
+                    self._incr[op["kind"]] += 1
+                elif op["kind"] == "full":
+                    full_sent.append(op)
+                    self._incr["full"] += 1
                 else:
-                    pipeline.eval(_SAVE_HISTORY_LUA, 2, key, history_key, capacity, ttl, payload, *history)
-            try:
-                remaining = deadline - asyncio.get_running_loop().time() if deadline is not None else None
-                if remaining is not None and remaining <= 0:
-                    raise TimeoutError("checkpoint batch deadline expired")
-                operation = pipeline.execute()
-                if remaining is None:
-                    await operation
-                else:
-                    await asyncio.wait_for(operation, timeout=remaining)
-            except Exception as exc:
-                failed_count = len(encoded) - offset
-                raise CheckpointBatchError(
-                    f"checkpoint pipeline failed with {failed_count} candles remaining",
-                    failed_count=failed_count,
-                ) from exc
+                    self._incr["set"] += 1
+            if declining or (fast and full_sent):
+                await self._heal_batch(declining, full_sent, deadline, len(planned) - offset)
 
     async def load_checkpoint(self, product_id: str, timeframe: str) -> ClosedCandle | None:
         raw = await self.redis.get(self.checkpoint_key(product_id, timeframe))
         if raw is None:
             return None
         return _decode_candle(product_id, timeframe, raw)
+
+    async def _prime_side_key(
+        self, product_id: str, timeframe: str, ttl: int, raws: list[Any]
+    ) -> None:
+        """Restore-path prime (P1c): attest the ACTUAL stored list so the
+        first post-restore flush proves instead of full-sending. Fail-safe:
+        any error just leaves the next incremental to decline and heal."""
+        try:
+            history_key = self.history_key(product_id, timeframe)
+            desc = descriptor_from_raws(list(raws))
+            if desc is None:
+                return
+            await self.redis.set(self._side_key(history_key), desc.digest, ex=ttl)
+            self._flush_desc[(product_id, timeframe)] = desc
+        except Exception:
+            pass
 
     async def load_history(
         self,
@@ -332,6 +942,11 @@ class CandleCheckpointStore:
         entries = await self.redis.lrange(self.history_key(product_id, timeframe), 0, -1)
         if not entries:
             return ()
+        if incremental_enabled():
+            interval = TIMEFRAME_MAP.get(timeframe, 0)
+            await self._prime_side_key(
+                product_id, timeframe, max(self.ttl_seconds, interval * 2), list(entries)
+            )
         try:
             decoded = [_decode_candle(product_id, timeframe, raw) for raw in entries]
         except CheckpointError:
