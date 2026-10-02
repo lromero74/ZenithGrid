@@ -295,6 +295,12 @@ DEAD_PRODUCT_OBSERVATION_WINDOW_SECONDS = 300
 
 
 _UNFILLABLE_404_RE = re.compile(r"\b404\b")
+# Coinbase answers candles for a delisted product with 400 INVALID_ARGUMENT
+# "valid product_id is required" while the product endpoint 404s (verified
+# 2026-10-02: GRT-BTC, OMNI-USD, IOTX-USD, COMP-BTC). Our product ids are
+# always well-formed, and the strike threshold still applies. Any other
+# INVALID_ARGUMENT stays neutral.
+_UNFILLABLE_INVALID_PRODUCT = "valid product_id is required"
 
 
 def is_unfillable_error(message: Any) -> bool:
@@ -302,8 +308,8 @@ def is_unfillable_error(message: Any) -> bool:
 
     Counts 404-class failures only (missing product/ticker/candles). The
     404 match is word-boundaried: window timestamps like 1790404000 contain
-    the digit run "404" and must never count. INVALID_ARGUMENT is
-    deliberately excluded: it signals a bad request on our side, and a
+    the digit run "404" and must never count. Generic INVALID_ARGUMENT is
+    deliberately excluded (only the delisted-product text above counts): it signals a bad request on our side, and a
     client bug must never park a series. Non-404 errors are neither
     strikes nor resets — callers treat them as neutral.
     """
@@ -314,6 +320,7 @@ def is_unfillable_error(message: Any) -> bool:
         or "not found" in text
         or "no such product" in text
         or "unknown product" in text
+        or _UNFILLABLE_INVALID_PRODUCT in text
     )
 
 

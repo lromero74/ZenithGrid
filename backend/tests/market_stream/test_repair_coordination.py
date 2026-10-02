@@ -208,6 +208,27 @@ class TestDeadProductTracker:
             tracker.note_failure("OMNI-USD", "400 INVALID_ARGUMENT")
         assert not tracker.confirmed("OMNI-USD")
 
+    def test_dead_product_candles_400_confirms(self):
+        """Coinbase answers candles for a delisted product with 400
+        INVALID_ARGUMENT 'valid product_id is required' (the product
+        endpoint itself 404s). That exact text is a dead-product signal."""
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, is_unfillable_error
+        msg = (
+            "Public API candles fetch failed for GRT-BTC: Client error '400 Bad Request' "
+            '{"error":"INVALID_ARGUMENT","error_details":"valid product_id is required"}'
+        )
+        assert is_unfillable_error(msg)
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES - 1):
+            tracker.note_failure("GRT-BTC", msg)
+        assert not tracker.confirmed("GRT-BTC")
+        tracker.note_failure("GRT-BTC", msg)
+        assert tracker.confirmed("GRT-BTC")
+
+    def test_other_invalid_argument_still_neutral(self):
+        from app.market_stream.repair_coordination import is_unfillable_error
+        assert not is_unfillable_error('400 INVALID_ARGUMENT "granularity is invalid"')
+
     def test_success_clears_confirmation(self):
         from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
         tracker = self._tracker()
