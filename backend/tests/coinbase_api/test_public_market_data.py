@@ -62,6 +62,49 @@ def reset_rate_limiter():
 class TestPublicRequest:
     """Tests for _public_request()"""
 
+    @staticmethod
+    def _http_error_client(status, body):
+        import httpx
+        mock_response = MagicMock(status_code=status, text=body)
+        mock_response.raise_for_status = MagicMock(
+            side_effect=httpx.HTTPStatusError(
+                f"Client error '{status} Bad Request' for url 'https://x/candles'",
+                request=MagicMock(), response=mock_response,
+            )
+        )
+        mock_client = AsyncMock()
+        mock_client.get.return_value = mock_response
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        return mock_client
+
+    @pytest.mark.asyncio
+    async def test_delisted_product_400_raises_product_not_found(self):
+        """Coinbase answers candles for a delisted product with 400 INVALID_ARGUMENT
+        'valid product_id is required' (the body is only visible here). It must
+        surface as a not-found error the dead-product classifier recognises."""
+        import httpx
+        from app.coinbase_api.public_market_data import PublicProductNotFoundError
+        from app.market_stream.repair_coordination import is_unfillable_error
+        client = self._http_error_client(
+            400, '{"error":"INVALID_ARGUMENT","error_details":"valid product_id is required"}')
+        with patch("app.coinbase_api.public_market_data.httpx.AsyncClient", return_value=client):
+            with pytest.raises(PublicProductNotFoundError) as info:
+                await _public_request("/api/v3/brokerage/market/products/GRT-BTC/candles")
+        assert isinstance(info.value, httpx.HTTPStatusError)
+        assert info.value.response.status_code == 400
+        assert is_unfillable_error(str(info.value))
+
+    @pytest.mark.asyncio
+    async def test_other_400_stays_a_plain_http_error(self):
+        import httpx
+        from app.coinbase_api.public_market_data import PublicProductNotFoundError
+        client = self._http_error_client(400, '{"error":"INVALID_ARGUMENT","error_details":"granularity is invalid"}')
+        with patch("app.coinbase_api.public_market_data.httpx.AsyncClient", return_value=client):
+            with pytest.raises(httpx.HTTPStatusError) as info:
+                await _public_request("/test")
+        assert not isinstance(info.value, PublicProductNotFoundError)
+
     @pytest.mark.asyncio
     async def test_successful_get_request(self):
         """Happy path: returns JSON response for successful GET."""

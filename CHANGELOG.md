@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.58.3] - 2026-10-02
+
+### Fixed
+
+- Delisted pairs whose candle requests come back as a 400 "valid product_id is required" now reach the dead-product detector (the explanation sits in the response body, and the failure was being swallowed before the detector could see it), so they are parked after a few repair rounds and no longer hold stream warmup open forever. Other 400 errors still never park a pair.
+- The market-metrics snapshot pruning no longer skips its first run for the first hour after a host reboot.
+
 ## [v3.58.2] - 2026-10-02
 
 ### Fixed

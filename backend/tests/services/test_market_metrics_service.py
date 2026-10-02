@@ -173,7 +173,7 @@ class TestPruneOldSnapshots:
     async def test_prunes_when_interval_elapsed(self):
         """Happy path: prunes when enough time has passed since last prune."""
         import app.services.market_metrics_service as mms
-        mms._last_prune_time = 0.0
+        mms._last_prune_time = float("-inf")  # never pruned (monotonic() is small right after a boot)
 
         mock_session = AsyncMock()
         mock_session.add = MagicMock()  # .add is sync — AsyncMock leaks an unawaited coroutine
