@@ -11,7 +11,9 @@ import argparse
 import http.client
 import json
 import os
+import statistics
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hostauth  # noqa: E402
@@ -142,36 +144,53 @@ def bodies_equal(path, first, second):
 
 
 # Routes whose bodies legitimately move between two sequential fetches
-# (live balances/prices/counters). On a DIFF these — and only these — are
-# re-probed back-to-back; anything structural still fails. (C-092.)
+# (live balances/prices). On a DIFF these — and only these — are re-probed
+# back-to-back; anything structural still fails. (C-092, C-095.)
 VOLATILE = {
     "/api/account/aggregate-value",
     "/api/account/balances",
-    "/api/performance/summary",
 }
 REPROBE_ATTEMPTS = 3
+# C-095: market-price-derived floats move ~0.03% between sequential fetches,
+# so the volatile float tolerance is wide; ints stay exact (neither value
+# route emits int fields today) and an int/float mix is always a divergence.
+VOLATILE_FLOAT_REL_TOL = 5e-3
+
+# performance/summary reports each backend's OWN per-process timing stats, so
+# values can never match: assert 200 + top-level shape only. (C-095.)
+SHAPE_ONLY = {"/api/performance/summary"}
+
+# Value routes whose external latency is gated: rust p50 must stay within
+# LATENCY_MAX_RATIO of python p50 over a warm probe. (C-095.)
+LATENCY_ROUTES = {
+    "/api/account/aggregate-value",
+    "/api/account/balances",
+}
+LATENCY_PROBES = 3
+LATENCY_MAX_RATIO = 2.0
+
+
+def _within(a, b, rel_tol):
+    if a == b:
+        return True
+    spread = max(abs(a), abs(b))
+    return spread != 0 and abs(a - b) <= max(rel_tol * spread, FLOAT_ABS_TOL)
 
 
 def strict_close(a, b):
-    """Structure + keys + JSON types exactly; numerics within tolerance.
+    """Structure + keys + JSON types exactly; floats within tolerance.
 
     Unlike _close, an int and a float never match even at equal value (the
     backends emitted different JSON types — a real serialization divergence),
-    and bools never match numbers. Ints and floats each get the same relative
-    tolerance (counters move live too); everything else must be identical.
+    and bools never match numbers. Ints must match exactly; floats get the
+    wide volatile tolerance (price-derived fields move live).
     """
     if isinstance(a, bool) or isinstance(b, bool):
         return a is b
     if isinstance(a, int) and isinstance(b, int):
-        if a == b:
-            return True
-        spread = max(abs(a), abs(b))
-        return spread != 0 and abs(a - b) <= max(FLOAT_REL_TOL * spread, FLOAT_ABS_TOL)
+        return a == b
     if isinstance(a, float) and isinstance(b, float):
-        if a == b:
-            return True
-        spread = max(abs(a), abs(b))
-        return spread != 0 and abs(a - b) <= max(FLOAT_REL_TOL * spread, FLOAT_ABS_TOL)
+        return _within(a, b, VOLATILE_FLOAT_REL_TOL)
     if isinstance(a, dict) and isinstance(b, dict):
         return set(a) == set(b) and all(strict_close(a[k], b[k]) for k in a)
     if isinstance(a, list) and isinstance(b, list):
@@ -183,15 +202,52 @@ def strict_equal(path, first, second):
     return strict_close(normalize(path, first), normalize(path, second))
 
 
+def shape_equal(first, second):
+    """Top-level JSON shape only: both dicts with identical key sets."""
+    try:
+        a, b = json.loads(first), json.loads(second)
+    except ValueError:
+        return False
+    return isinstance(a, dict) and isinstance(b, dict) and set(a) == set(b)
+
+
+def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
+    """Warm-probe both backends; (ok, report). Median of LATENCY_PROBES
+    fetches per side discards the single cold outlier; rust p50 must stay
+    within LATENCY_MAX_RATIO of python p50."""
+    samples = {}
+    for port in (8100, 8200):
+        deltas = []
+        for _ in range(LATENCY_PROBES):
+            start = time_fn()
+            fetcher(port, path, token)
+            deltas.append(time_fn() - start)
+        samples[port] = statistics.median(deltas)
+    py_ms = samples[8100] * 1000.0
+    ru_ms = samples[8200] * 1000.0
+    ok = ru_ms <= LATENCY_MAX_RATIO * py_ms
+    verdict = "OK" if ok else f"OVER {LATENCY_MAX_RATIO}x"
+    return ok, (
+        f"LATENCY GET {path} {verdict} "
+        f"python_p50={py_ms:.0f}ms rust_p50={ru_ms:.0f}ms"
+    )
+
+
 def probe(template, path, token, fetcher=fetch):
     """Fetch one path from both backends; (same: bool, report: str).
 
-    Volatile routes compare strict from the first fetch and, on a 200/200
-    body DIFF, re-probe back-to-back up to REPROBE_ATTEMPTS total pairs so a
-    live-numbers race can settle. Status mismatches and non-volatile routes
-    never re-probe; a persistent DIFF logs both (truncated) bodies.
+    Shape-only routes assert status + top-level keys once (values are
+    per-process and can never match). Volatile routes compare strict from the
+    first fetch and, on a 200/200 body DIFF, re-probe back-to-back up to
+    REPROBE_ATTEMPTS total pairs so a live-numbers race can settle. Status
+    mismatches and ordinary routes never re-probe; a persistent DIFF logs
+    both (truncated) bodies.
     """
     (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
+    if template in SHAPE_ONLY:
+        if ps == rs and shape_equal(pb, rb):
+            return True, f"OK   GET {path} python={ps} rust={rs} (shape only)"
+        return False, diff_report(path, ps, pb, rs, rb)
     strict = template in VOLATILE
     first_ok = strict_equal(template, pb, rb) if strict else bodies_equal(template, pb, rb)
     if ps == rs and first_ok:
@@ -251,6 +307,11 @@ def main():
             print(report)
             failed += not same
             checked += 1
+            if same and r["path"] in LATENCY_ROUTES:
+                lat_ok, lat_report = check_latency(r["path"], path, tok)
+                print(lat_report)
+                failed += not lat_ok
+                checked += 1
     print(f"live parity: {checked - failed}/{checked} identical")
     sys.exit(1 if failed else 0)
 

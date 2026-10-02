@@ -141,3 +141,71 @@ def test_nonvolatile_route_never_reprobed():
     assert not same
     assert fetch.calls["n"] == 2
     assert "rust_body=" in report
+
+
+PERF = "/api/performance/summary"
+BAL = "/api/account/balances"
+
+
+def test_volatile_price_drift_passes():
+    # Real C-095 numbers: btc_usd_price 86428.005 vs 86457.335 (~0.03%).
+    py = body({"btc_usd_price": 86428.005, "total_usd_value": 1000.0})
+    ru = body({"btc_usd_price": 86457.335, "total_usd_value": 1000.34})
+    fetch = scripted([((200, py), (200, ru))])
+    same, report = live_parity.probe(AGG, AGG, "tok", fetcher=fetch)
+    assert same
+    assert fetch.calls["n"] == 2  # no re-probe needed
+
+
+def test_perf_summary_shape_only():
+    py = body({"aggregate-value": {"count": 7, "p50_ms": 12.0}, "balances": {"count": 7, "p50_ms": 740.0}})
+    ru = body({"aggregate-value": {"count": 3, "p50_ms": 5811.0}, "balances": {"count": 3, "p50_ms": 2459.0}})
+    fetch = scripted([((200, py), (200, ru))])
+    same, _ = live_parity.probe(PERF, PERF, "tok", fetcher=fetch)
+    assert same
+    assert fetch.calls["n"] == 2  # never re-probed
+
+
+def test_perf_summary_key_drift_fails():
+    py = body({"aggregate-value": {"count": 7}})
+    ru = body({"other-route": {"count": 3}})
+    fetch = scripted([((200, py), (200, ru))])
+    same, _ = live_parity.probe(PERF, PERF, "tok", fetcher=fetch)
+    assert not same
+
+
+def test_perf_summary_status_mismatch_fails():
+    fetch = scripted([((500, body({})), (200, body({})))])
+    same, _ = live_parity.probe(PERF, PERF, "tok", fetcher=fetch)
+    assert not same
+    assert fetch.calls["n"] == 2
+
+
+def clocked(durations):
+    """Scripted fetcher + fake monotonic clock: each call takes durations[i] ms."""
+    state = {"n": 0, "t": 1000.0}
+
+    def fake_fetch(port, path, token):
+        dt = durations[min(state["n"], len(durations) - 1)] / 1000.0
+        state["n"] += 1
+        state["t"] += dt
+        return (200, body({"ok": True}))
+
+    def fake_clock():
+        return state["t"]
+
+    return fake_fetch, fake_clock
+
+
+def test_latency_gate_passes():
+    fetch, clock = clocked([10, 10, 10, 15, 15, 15])
+    ok, report = live_parity.check_latency(BAL, BAL, "tok", fetcher=fetch, time_fn=clock)
+    assert ok
+    assert "p50" in report
+
+
+def test_latency_gate_trips():
+    fetch, clock = clocked([12, 12, 12, 5811, 5811, 5811])
+    ok, report = live_parity.check_latency(BAL, BAL, "tok", fetcher=fetch, time_fn=clock)
+    assert not ok
+    assert "5811" in report
