@@ -25,6 +25,13 @@ pub const SAVE_INCREMENTAL_LUA: &str = include_str!("save_incremental.lua");
 pub const INCREMENTAL_FALLBACK: i64 = -1;
 const BATCH_SIZE: usize = 250;
 
+/// Forced full-send cadence (C-067 req 2): bounds divergence even if a side
+/// key ever lies. Per-series jitter (hash of the series key mod the interval)
+/// spreads heals so a restart does not synchronize ~1.6k series at once; the
+/// per-call cap backstops bursts. Leftovers simply wait for the next flush.
+pub const FORCED_HEAL_INTERVAL_SECS: u64 = 600;
+pub const FORCED_HEAL_CAP_PER_CALL: usize = 100;
+
 /// Which wire shape a flush uses for a series that carries history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlushMode {
@@ -91,38 +98,95 @@ fn full_command_args(
     args
 }
 
-/// Latest-only EVAL argv: `EVAL script 2 key history_key cap ttl payload
-/// interval history_len full_hash prefix_hash` — always 12 args no matter
-/// how long the stored window is.
+/// Latest-only EVAL argv: `EVAL script 2 key history_key shape prior_hash
+/// len head_start second_start tail_start candle new_window_hash capacity
+/// ttl` — always 15 args (10 ARGV) no matter how long the stored window is.
+/// Every value is an EXPECTATION the script verifies O(1) server-side; the
+/// hashes are computed over the exact encoded strings sent on the wire (N1),
+/// never re-serialized. Unused starts travel as "" (Lua tonumber -> nil ->
+/// the shape gate declines).
 struct IncrementalCommand {
     key: String,
     history_key: String,
     capacity: usize,
     ttl: i64,
-    payload: String,
-    interval: i64,
+    shape: u8,
+    prior_hash: String,
     history_len: usize,
-    full_hash: String,
-    prefix_hash: String,
+    head_start: Option<i64>,
+    second_start: Option<i64>,
+    tail_start: i64,
+    payload: String,
+    new_hash: String,
 }
 
 impl IncrementalCommand {
     fn argv(self) -> Vec<String> {
+        let opt = |v: Option<i64>| v.map(|s| s.to_string()).unwrap_or_default();
         vec![
             "EVAL".to_string(),
             SAVE_INCREMENTAL_LUA.to_string(),
             "2".to_string(),
             self.key,
             self.history_key,
+            self.shape.to_string(),
+            self.prior_hash,
+            self.history_len.to_string(),
+            opt(self.head_start),
+            opt(self.second_start),
+            self.tail_start.to_string(),
+            self.payload,
+            self.new_hash,
             self.capacity.to_string(),
             self.ttl.to_string(),
-            self.payload,
-            self.interval.to_string(),
-            self.history_len.to_string(),
-            self.full_hash,
-            self.prefix_hash,
         ]
     }
+}
+
+/// Caller-window slice with the head and/or tail dropped, for suffix-hash
+/// construction. Never panics (empty in, empty out); dropping from a
+/// shorter window just yields less.
+fn window_slice(enc: &[String], drop_head: bool, drop_tail: bool) -> &[String] {
+    let start = usize::from(drop_head).min(enc.len());
+    let end = enc.len().saturating_sub(usize::from(drop_tail));
+    enc.get(start..end).unwrap_or_default()
+}
+
+/// Caller-side shape decision for one series. Shapes mirror
+/// save_incremental.lua: 1 clean append (len < cap), 2 resend
+/// (incoming bytes identical to the tail, list untouched), 3 append at
+/// capacity (len == cap), 4 tail amendment (same start, different bytes).
+/// Anything else (empty window, older-than-tail, gap, over-capacity,
+/// degenerate 1-wide cap-3) diverts to the legacy full-send: same end
+/// state, just more bytes. Whether an amendment matches the legacy
+/// UNION-merge is pinned by the differential, not assumed here.
+fn decide_shape(
+    candle: &ClosedCandle,
+    history: &[ClosedCandle],
+    capacity: usize,
+    interval: i64,
+    tail_same_bytes: bool,
+) -> Option<u8> {
+    let tail = history.last()?;
+    if candle.start == tail.start {
+        return Some(if tail_same_bytes { 2 } else { 4 });
+    }
+    if candle.start < tail.start {
+        return None;
+    }
+    if candle.start != tail.start + interval {
+        return None;
+    }
+    if history.len() < capacity {
+        return Some(1);
+    }
+    if history.len() == capacity {
+        if capacity < 2 {
+            return None;
+        }
+        return Some(3);
+    }
+    None
 }
 
 fn eval_command(args: Vec<String>) -> redis::Cmd {
@@ -290,6 +354,9 @@ pub struct CheckpointFlushSummary {
     /// Series sent as a full-send under incremental mode: client-side diverts
     /// plus server-side declines healed by one legacy full-send each.
     pub fallback: usize,
+    /// Series converted to a scheduled forced full-send under the jittered
+    /// cadence (C-067 req 2); a subset of fallback's full-sends.
+    pub forced_heals: usize,
     /// Every checkpoint EVAL issued (incremental + full; plain SETs excluded).
     pub evals: usize,
     /// Packed RESP wire bytes of those EVALs.
@@ -307,6 +374,9 @@ enum SeriesWriteKind {
     /// gates (unregistered capacity, empty history, or a latest that does
     /// not close the window): the legacy shape, counted as a fallback.
     Diverted,
+    /// Incremental mode, converted to a scheduled forced full-send under
+    /// the jittered cadence. Counted as a fallback AND a forced heal.
+    Forced,
     Set,
 }
 
@@ -332,6 +402,21 @@ pub struct CandleCheckpointStore<C> {
     ttl_seconds: i64,
     ns: Namespace,
     capacities: HashMap<Series, usize>,
+    forced_interval_secs: u64,
+    forced_next: HashMap<Series, std::time::Instant>,
+    forced_used_this_call: usize,
+}
+
+/// Deterministic forced-heal phase for one series: FNV-1a of
+/// "product\\0timeframe" mod the interval. Spreads forced full-sends across
+/// the cadence so a restart does not synchronize every series. Public so
+/// tests can assert the spread without wall-clock tricks.
+pub fn forced_heal_offset(product_id: &str, timeframe: &str, interval_secs: u64) -> u64 {
+    let mut input = Vec::with_capacity(product_id.len() + timeframe.len() + 1);
+    input.extend_from_slice(product_id.as_bytes());
+    input.push(0);
+    input.extend_from_slice(timeframe.as_bytes());
+    (fnv1a32(FNV_BASIS_1, &input) as u64) % interval_secs.max(1)
 }
 
 impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
@@ -344,7 +429,51 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             ttl_seconds,
             ns,
             capacities: HashMap::new(),
+            forced_interval_secs: FORCED_HEAL_INTERVAL_SECS,
+            forced_next: HashMap::new(),
+            forced_used_this_call: 0,
         })
+    }
+
+    /// Test hook: shrink the forced-heal cadence (production uses
+    /// FORCED_HEAL_INTERVAL_SECS). Rejects 0 to keep the jitter modulo total.
+    pub fn set_forced_heal_interval_secs(&mut self, secs: u64) -> Result<(), CheckpointError> {
+        if secs == 0 {
+            return Err(invalid("forced heal interval must be positive"));
+        }
+        self.forced_interval_secs = secs;
+        Ok(())
+    }
+
+    /// True when this series is due a forced full-send under the jittered
+    /// cadence. First sighting only schedules (fresh deploys heal through
+    /// side-key misses instead, so nothing thunders on boot).
+    fn forced_due(&mut self, series: &Series) -> bool {
+        use std::collections::hash_map::Entry;
+        let now = std::time::Instant::now();
+        match self.forced_next.entry(series.clone()) {
+            Entry::Occupied(mut slot) => {
+                if now < *slot.get() {
+                    return false;
+                }
+                slot.insert(now + std::time::Duration::from_secs(self.forced_interval_secs));
+                true
+            }
+            Entry::Vacant(slot) => {
+                let offset = forced_heal_offset(&series.0, &series.1, self.forced_interval_secs);
+                slot.insert(now + std::time::Duration::from_secs(offset));
+                false
+            }
+        }
+    }
+
+    /// A full-send just covered this series (forced, diverted, or healed):
+    /// restart its forced cadence from now.
+    fn note_full_send(&mut self, series: &Series) {
+        self.forced_next.insert(
+            series.clone(),
+            std::time::Instant::now() + std::time::Duration::from_secs(self.forced_interval_secs),
+        );
     }
 
     fn key(prefix: &str, product_id: &str, timeframe: &str) -> Result<String, CheckpointError> {
@@ -405,7 +534,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     /// merge is a tail replace or a clean append, else the legacy shape (the
     /// caller counts that divert as a fallback).
     fn checkpoint_command(
-        &self,
+        &mut self,
         candle: &ClosedCandle,
         history: Option<&Vec<ClosedCandle>>,
         mode: FlushMode,
@@ -433,27 +562,101 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             .collect::<Result<Vec<_>, _>>()?;
         let key = self.checkpoint_key(&candle.product_id, &candle.timeframe)?;
         let ttl = self.ttl_seconds.max(interval * 2);
-        // The latest must close the caller's window: otherwise the script
-        // could accept against a window the payload does not belong to (a
-        // gapped local history would read as a clean append of the wrong
-        // candle). Anything else diverts to the legacy shape.
-        let incremental = mode == FlushMode::Incremental
-            && !encoded_history.is_empty()
-            && history.last().is_some_and(|h| h.start == candle.start);
-        if let Some(cap) = capacity.filter(|_| incremental) {
+        // The latest must fit the caller's window exactly (shape decision):
+        // otherwise the script could accept against a window the payload
+        // does not belong to (a gapped local history would read as a clean
+        // append of the wrong candle). Anything undecidable diverts to the
+        // legacy shape. A due forced heal converts to a full-send here.
+        let incremental_shape = if mode == FlushMode::Incremental {
+            match (capacity, history.last()) {
+                (Some(cap), Some(tail)) => {
+                    let tail_same = encoded_history.last().is_some_and(|enc| *enc == payload);
+                    decide_shape(candle, history, cap, interval, tail_same)
+                        .map(|shape| (shape, cap, tail.start))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((shape, cap, tail_start)) = incremental_shape {
+            if self.forced_due(&series) && self.forced_used_this_call < FORCED_HEAL_CAP_PER_CALL {
+                self.forced_used_this_call += 1;
+                self.note_full_send(&series);
+                let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
+                let cmd = eval_command(full_command_args(
+                    key,
+                    history_key,
+                    cap,
+                    ttl,
+                    payload,
+                    encoded_history,
+                ));
+                return Ok(SeriesWrite {
+                    bytes: packed_bytes(&cmd),
+                    cmd,
+                    kind: SeriesWriteKind::Forced,
+                });
+            }
             let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
             let hlen = encoded_history.len();
+            // Side-key convention: the key attests the stored window MINUS
+            // its head (suffix hash). The evicted head's bytes are
+            // unknowable to the caller by construction, so no caller-side
+            // hash can cover them; the head's POSITION is proven
+            // structurally (LINDEX 0/1 starts) instead. N1: every hash runs
+            // over these exact encoded strings — never re-serialized.
+            // prior proves the stored suffix the caller overlaps:
+            //  1: stored == caller-minus-tail -> caller[1..len-1];
+            //  2/4: stored == caller -> caller[1..];
+            //  3: stored[1..] == caller[..cap-1] (steady-state shift).
+            // new attests the post-write stored suffix for the next tick.
+            let prior_parts: &[String] = match shape {
+                1 => window_slice(&encoded_history, true, true),
+                3 => window_slice(&encoded_history, false, true),
+                _ => window_slice(&encoded_history, true, false),
+            };
+            let prior_hash = history_hash(prior_parts);
+            let mut grown: Vec<String> = Vec::with_capacity(hlen);
+            if shape == 2 {
+                grown.extend_from_slice(window_slice(&encoded_history, true, false));
+            } else {
+                grown.extend_from_slice(window_slice(&encoded_history, true, true));
+                grown.push(payload.clone());
+            }
+            let new_hash = history_hash(&grown);
+            // Expected STORED starts (what the Lua probes must find):
+            // appends prove the stored tail (caller[len-2]); resends and
+            // amendments prove the caller tail itself. Shape 3's stored head
+            // is the evicted candle (caller head minus one interval).
+            let tail_start = match shape {
+                1 | 3 if hlen >= 2 => history[hlen - 2].start,
+                _ => tail_start,
+            };
             let cmd = eval_command(
                 IncrementalCommand {
                     key,
                     history_key,
                     capacity: cap,
                     ttl,
-                    payload,
-                    interval,
+                    shape,
+                    prior_hash,
                     history_len: hlen,
-                    full_hash: history_hash(&encoded_history),
-                    prefix_hash: history_hash(&encoded_history[..hlen - 1]),
+                    head_start: Some(if shape == 3 {
+                        history[0].start - interval
+                    } else {
+                        history[0].start
+                    }),
+                    second_start: if shape == 3 {
+                        // Shape 3 implies len == cap >= 2 (decide_shape):
+                        // stored[1] must be the caller's head.
+                        Some(history[0].start)
+                    } else {
+                        None
+                    },
+                    tail_start,
+                    payload,
+                    new_hash,
                 }
                 .argv(),
             );
@@ -484,6 +687,9 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     payload,
                     encoded_history,
                 ));
+                if mode == FlushMode::Incremental {
+                    self.note_full_send(&series);
+                }
             }
         }
         Ok(SeriesWrite {
@@ -543,12 +749,93 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     /// fails if the store was reconfigured mid-flush (impossible through
     /// `&mut self`); the error still surfaces instead of panicking.
     fn fallback_command(
-        &self,
+        &mut self,
         candle: &ClosedCandle,
         histories: &HashMap<Series, Vec<ClosedCandle>>,
     ) -> Result<SeriesWrite, CheckpointError> {
         let series = (candle.product_id.clone(), candle.timeframe.clone());
         self.checkpoint_command(candle, histories.get(&series), FlushMode::Full)
+    }
+
+    /// (history_key, ttl) for a series that just took a legacy full-send
+    /// EVAL, for the post-pass side-key heal. None when the series cannot
+    /// name a history key (unvalidated input that never got that far).
+    fn eval_side_key(&self, series: &Series) -> Option<(String, i64)> {
+        let interval = seconds(&series.1)?;
+        let history_key = self.history_key(&series.0, &series.1).ok()?;
+        Some((history_key, self.ttl_seconds.max(interval * 2)))
+    }
+
+    /// Side-key heal for full-send EVALs (correction 2): LRANGE each healed
+    /// history, hash the ACTUAL stored raw strings with the identical
+    /// length-framing, and SET the side key. The legacy UNION-merge can keep
+    /// stored candles the caller no longer holds (trim, restart), so hashing
+    /// the caller copy could make the side key lie; hashing what is stored
+    /// cannot. Suffix convention (shared with the caller): the key attests
+    /// the stored window MINUS its head, because the caller's provable
+    /// overlap never covers an evicted head; the head's position is proven
+    /// structurally instead. A failed SET is fail-safe, not fatal: the
+    /// stale/missing side key just declines the next incremental (-1) and
+    /// heals again (N3), so errors here are swallowed by design and retried
+    /// by the protocol. Returns series successfully primed.
+    async fn heal_side_keys(
+        &mut self,
+        healed: &[(Series, String, i64)],
+        deadline: Option<tokio::time::Instant>,
+    ) -> usize {
+        if healed.is_empty() {
+            return 0;
+        }
+        let mut reads = redis::pipe();
+        for (_, history_key, _) in healed {
+            reads.cmd("LRANGE").arg(history_key).arg(0).arg(-1);
+        }
+        let lists: Vec<Vec<String>> = match deadline {
+            None => reads.query_async(&mut self.conn).await.unwrap_or_default(),
+            Some(d) => {
+                if tokio::time::Instant::now() >= d {
+                    return 0;
+                }
+                tokio::time::timeout_at(d, reads.query_async::<Vec<Vec<String>>>(&mut self.conn))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .unwrap_or_default()
+            }
+        };
+        let mut writes = redis::pipe();
+        let mut primed = 0;
+        for ((_, history_key, ttl), raw) in healed.iter().zip(lists.iter()) {
+            let suffix = raw.get(1..).unwrap_or_default();
+            writes
+                .cmd("SET")
+                .arg(format!("{history_key}:h"))
+                .arg(history_hash(suffix))
+                .arg("EX")
+                .arg(*ttl);
+            primed += 1;
+        }
+        if primed == 0 {
+            return 0;
+        }
+        let ok: bool = match deadline {
+            None => writes
+                .query_async(&mut self.conn)
+                .await
+                .map(|_: ()| true)
+                .unwrap_or(false),
+            Some(d) => {
+                if tokio::time::Instant::now() >= d {
+                    return 0;
+                }
+                tokio::time::timeout_at(d, writes.query_async::<()>(&mut self.conn))
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some()
+            }
+        };
+        if ok { primed } else { 0 }
     }
 
     /// save_checkpoints: validate and encode everything first (nothing is
@@ -569,6 +856,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             return Err(invalid("checkpoint timeout_seconds must be positive"));
         }
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        self.forced_used_this_call = 0;
+        // Every legacy full-send EVAL issued by this call, for the post-pass
+        // side-key heal: (series, history_key, ttl). Plain SETs carry no
+        // history list and need none.
+        let mut full_sent: Vec<(Series, String, i64)> = Vec::new();
         let mut pending: Vec<PendingWrite> = Vec::with_capacity(candles.len());
         for candle in candles {
             let series = (candle.product_id.clone(), candle.timeframe.clone());
@@ -587,6 +879,14 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             .filter(|(_, p)| p.write.kind != SeriesWriteKind::Incremental)
             .map(|(i, _)| i)
             .collect();
+        for &i in &direct {
+            if pending[i].write.kind != SeriesWriteKind::Set {
+                self.note_full_send(&pending[i].series);
+                if let Some((history_key, ttl)) = self.eval_side_key(&pending[i].series) {
+                    full_sent.push((pending[i].series.clone(), history_key, ttl));
+                }
+            }
+        }
         for batch in direct.chunks(BATCH_SIZE) {
             let failed_count = pending.len() - done;
             let cmds: Vec<redis::Cmd> = batch
@@ -637,6 +937,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 // Same inputs passed validation above; surfaces if not.
                 let write = self.fallback_command(&pending[i].candle, histories)?;
                 cmds.push(write.cmd);
+                if write.kind != SeriesWriteKind::Set {
+                    self.note_full_send(&pending[i].series);
+                    if let Some((history_key, ttl)) = self.eval_side_key(&pending[i].series) {
+                        full_sent.push((pending[i].series.clone(), history_key, ttl));
+                    }
+                }
             }
             self.issue_batch(&cmds, false, deadline)
                 .await
@@ -646,6 +952,9 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 })?;
             done += batch.len();
         }
+        // Post-pass: every full-send EVAL above gets its side key healed from
+        // the actual stored list (correction 2). Fail-safe on error (N3).
+        self.heal_side_keys(&full_sent, deadline).await;
         Ok(())
     }
 
@@ -698,6 +1007,10 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             return summary;
         }
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        self.forced_used_this_call = 0;
+        // Every legacy full-send EVAL issued by this call, for the post-pass
+        // side-key heal: (series, history_key, ttl).
+        let mut full_sent: Vec<(Series, String, i64)> = Vec::new();
         // Per-series validation: one command per valid series, poisoned
         // series recorded without touching the rest.
         let mut pending: Vec<PendingWrite> = Vec::with_capacity(candles.len());
@@ -710,6 +1023,15 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     write,
                 }),
                 Err(e) => summary.failed.push((series, e.to_string())),
+            }
+        }
+        for p in &pending {
+            if p.write.kind != SeriesWriteKind::Incremental && p.write.kind != SeriesWriteKind::Set
+            {
+                self.note_full_send(&p.series);
+                if let Some((history_key, ttl)) = self.eval_side_key(&p.series) {
+                    full_sent.push((p.series.clone(), history_key, ttl));
+                }
             }
         }
         let direct: Vec<usize> = pending
@@ -753,8 +1075,13 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 Ok((_, usec)) => {
                     for &j in batch {
                         summary.written.push(pending[j].series.clone());
-                        if pending[j].write.kind == SeriesWriteKind::Diverted {
+                        if pending[j].write.kind == SeriesWriteKind::Diverted
+                            || pending[j].write.kind == SeriesWriteKind::Forced
+                        {
                             summary.fallback += 1;
+                        }
+                        if pending[j].write.kind == SeriesWriteKind::Forced {
+                            summary.forced_heals += 1;
                         }
                         Self::record_eval(
                             &mut summary,
@@ -869,6 +1196,13 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     Ok(write) => {
                         cmds.push(write.cmd.clone());
                         heals.push((pending[j].series.clone(), write.kind, write.bytes));
+                        if write.kind != SeriesWriteKind::Set {
+                            self.note_full_send(&pending[j].series);
+                            if let Some((history_key, ttl)) = self.eval_side_key(&pending[j].series)
+                            {
+                                full_sent.push((pending[j].series.clone(), history_key, ttl));
+                            }
+                        }
                     }
                     Err(e) => summary
                         .failed
@@ -910,6 +1244,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 }
             }
         }
+        // Post-pass: every full-send EVAL above gets its side key healed from
+        // the actual stored list (correction 2). Fail-safe on error (N3):
+        // the summary already credits the writes; a missed side key just
+        // declines the next incremental and heals again.
+        self.heal_side_keys(&full_sent, deadline).await;
         summary
     }
 
@@ -959,6 +1298,62 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let newest = &ordered[ordered.len().saturating_sub(capacity)..];
         Ok(contiguous_candle_suffix(newest).to_vec())
     }
+
+    /// Raw stored history strings for one series (no decoding, no trimming).
+    /// Used to hash exactly what is stored (N1); empty when nothing is there.
+    async fn load_history_raw(
+        &mut self,
+        product_id: &str,
+        timeframe: &str,
+    ) -> Result<Vec<String>, CheckpointError> {
+        let key = self.history_key(product_id, timeframe)?;
+        Ok(redis::cmd("LRANGE")
+            .arg(key)
+            .arg(0)
+            .arg(-1)
+            .query_async(&mut self.conn)
+            .await?)
+    }
+
+    /// Prime side keys after a restore (correction 3): hash the ACTUAL stored
+    /// raw list per series and SET the side key — one cheap SET per series,
+    /// no EVAL, no full-send. Suffix convention: the key attests the stored
+    /// window minus its head (shared with the incremental caller). Missing
+    /// lists are skipped (their first tick heals through the normal -1
+    /// path); single-candle lists still prime (their suffix hash is the
+    /// empty-window hash). Failures are fail-safe, not fatal: an unset side
+    /// key just declines the next incremental and heals. Returns primed.
+    pub async fn prime_side_keys(&mut self, series: &[(String, String)]) -> usize {
+        let mut primed = 0;
+        for (product_id, timeframe) in series {
+            let ttl = match seconds(timeframe) {
+                Some(interval) => self.ttl_seconds.max(interval * 2),
+                None => continue,
+            };
+            let history_key = match self.history_key(product_id, timeframe) {
+                Ok(key) => key,
+                Err(_) => continue,
+            };
+            let raw = match self.load_history_raw(product_id, timeframe).await {
+                Ok(raw) => raw,
+                Err(_) => continue,
+            };
+            if raw.is_empty() {
+                continue;
+            }
+            let set: Result<(), redis::RedisError> = redis::cmd("SET")
+                .arg(format!("{history_key}:h"))
+                .arg(history_hash(raw.get(1..).unwrap_or_default()))
+                .arg("EX")
+                .arg(ttl)
+                .query_async(&mut self.conn)
+                .await;
+            if set.is_ok() {
+                primed += 1;
+            }
+        }
+        primed
+    }
 }
 
 #[cfg(test)]
@@ -996,13 +1391,19 @@ mod tests {
             history_key: "hk".to_string(),
             capacity: 1460,
             ttl: 86400,
+            shape: 3,
+            prior_hash: "prior".to_string(),
+            history_len: 1460,
+            head_start: Some(1790006400),
+            second_start: Some(1790006460),
+            tail_start: 1790093760,
             payload: "payload".to_string(),
-            interval: 60,
-            history_len: 1440,
-            full_hash: "full".to_string(),
-            prefix_hash: "prefix".to_string(),
+            new_hash: "new".to_string(),
         }
         .argv();
+        // 15 elements, 10 ARGV after the two KEYS: shape, prior_hash, len,
+        // head, second, tail, candle, new hash, capacity, ttl. Unused
+        // starts travel as "" so the Lua gate declines instead of matching.
         assert_eq!(
             args,
             vec![
@@ -1011,15 +1412,87 @@ mod tests {
                 "2",
                 "ck",
                 "hk",
+                "3",
+                "prior",
                 "1460",
-                "86400",
+                "1790006400",
+                "1790006460",
+                "1790093760",
                 "payload",
-                "60",
-                "1440",
-                "full",
-                "prefix"
+                "new",
+                "1460",
+                "86400"
             ]
         );
+        let resend = IncrementalCommand {
+            key: "ck".to_string(),
+            history_key: "hk".to_string(),
+            capacity: 1460,
+            ttl: 86400,
+            shape: 2,
+            prior_hash: "prior".to_string(),
+            history_len: 900,
+            head_start: Some(1790006400),
+            second_start: None,
+            tail_start: 1790060400,
+            payload: "payload".to_string(),
+            new_hash: "prior".to_string(),
+        }
+        .argv();
+        assert_eq!(resend[8], "1790006400");
+        assert_eq!(resend[9], "");
+        assert_eq!(resend.len(), 15);
+    }
+
+    #[test]
+    fn forced_heal_offsets_spread_across_the_interval() {
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0u64;
+        for i in 0..500 {
+            let offset = forced_heal_offset(&format!("P{i}-USD"), "ONE_MINUTE", 600);
+            assert!(offset < 600);
+            seen.insert(offset);
+            total += offset;
+        }
+        // Deterministic spread, not a pile-up: ~340 of 500 sequential
+        // series land on distinct phases (measured), averaging near the
+        // interval middle. Bounds sit ~5 sigma out from the measured shape.
+        assert!(seen.len() > 280, "offsets collapse: {}", seen.len());
+        let mean = total as f64 / 500.0;
+        assert!((250.0..=350.0).contains(&mean), "mean {mean}");
+        assert_eq!(
+            forced_heal_offset("A-USD", "ONE_MINUTE", 600),
+            forced_heal_offset("A-USD", "ONE_MINUTE", 600)
+        );
+    }
+
+    #[test]
+    fn decide_shape_gates_everything_unprovable() {
+        let at = |start: i64| ClosedCandle {
+            product_id: "BTC-USD".to_string(),
+            timeframe: "ONE_MINUTE".to_string(),
+            start,
+            open: rust_decimal::Decimal::ZERO,
+            high: rust_decimal::Decimal::ZERO,
+            low: rust_decimal::Decimal::ZERO,
+            close: rust_decimal::Decimal::ZERO,
+            volume: rust_decimal::Decimal::ZERO,
+            trade_count: 0,
+            synthetic: false,
+            synthetic_count: 0,
+            synthetic_total: 0,
+        };
+        let hist = |starts: &[i64]| starts.iter().map(|&s| at(s)).collect::<Vec<_>>();
+        assert!(decide_shape(&at(60), &[], 1460, 60, false).is_none());
+        let h3: Vec<ClosedCandle> = hist(&[0, 60, 120]);
+        assert_eq!(decide_shape(&at(180), &h3, 1460, 60, false), Some(1));
+        assert_eq!(decide_shape(&at(120), &h3, 1460, 60, true), Some(2));
+        assert_eq!(decide_shape(&at(120), &h3, 1460, 60, false), Some(4));
+        assert_eq!(decide_shape(&at(60), &h3, 1460, 60, false), None);
+        assert_eq!(decide_shape(&at(240), &h3, 1460, 60, false), None);
+        let full: Vec<ClosedCandle> = hist(&[0, 60]);
+        assert_eq!(decide_shape(&at(120), &full, 2, 60, false), Some(3));
+        assert_eq!(decide_shape(&at(120), &full, 1, 60, false), None);
     }
 
     #[test]
