@@ -421,6 +421,19 @@ If this file and reality disagree, fix the file.
 
 ## In flight
 
+- **v3.57.33 SHIPPED TO GIT 2026-10-02, NOT DEPLOYED** (M-079/C-078/C-079):
+  P1a candle-history-exchange remainder (poison-row guards, migration-108
+  safeguards, O(1) flusher eviction) merged to release/v3.x (9ce21223) +
+  version bump (861d2681), annotated tag v3.57.33, forward-merged to main
+  (babf8ce9), all on origin. Claude SELECTOR-GREEN: backend 7679 passed /
+  63 skipped, parity 2179 passed, poison probe 86 ms / 77 MB,
+  market_stream 1798 passed zero warnings. **Deploy is Louis-gated hand
+  deploy** (migration 108: pg_dump -Fc; stop stack; update.py --yes DB-only;
+  start NEW code same window; zgctl refuses migration releases). P1c slice 2
+  (Rust caller wiring, suffix-hash convention) in flight in p1c-rust
+  worktree; P1d design note queued after it. Valkey/shadow-wedge findings
+  M-051/C-073 with Claude; deploy runbook sent to Louis. Backlog queued:
+  max_span default-bound, relative eviction-cost test.
 - **Parked-gaps policy (needs Louis's call)**: ~300 series sit in backed-off
   live gaps that repair never confirms. Either they are unfillable
   (delisted feeds, missing exchange history) and `watch_warmup.py` needs an
