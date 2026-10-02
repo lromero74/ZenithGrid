@@ -453,7 +453,10 @@ class TestChunkedWrites:
 
         assert accepted == 200
         assert 0 < written < 200
-        assert pipeline.history_write_failures == 1
+        # C-061: a hit deadline is a normal burst signal, not an error — it
+        # counts on its own counter, not on write_failures.
+        assert pipeline.history_write_failures == 0
+        assert pipeline.history_flush_deadline_hits == 1
         assert pipeline.history_last_call_seconds >= 0.5
         assert len(pipeline._history_buffer) == 200 - written
         pipeline.history_call_deadline_seconds = 15.0
@@ -561,6 +564,7 @@ class TestTrimStatementShape:
         )
         assert "NOT IN" not in compiled.upper()
         assert "START <" in compiled.upper()
+        assert "EXCHANGE" in compiled.upper()
 
 
 class TestDeterministicSeriesOrder:

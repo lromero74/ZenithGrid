@@ -469,3 +469,42 @@ class TestBoundEvictionCost:
             BASE_START + ((cap + 9_999) // len(products)) * 300,
         )
         assert newest_key in pipeline._history_buffer
+
+
+class TestFlushProgressGauges:
+    """C-061: last_flush_age_seconds must track commit progress (not drained
+    cycles), with a separate cycle-complete age and a deadline-hits counter."""
+
+    async def test_partial_cycle_advances_commit_age_not_complete_age(
+        self, pipeline_factory, monkeypatch
+    ):
+        pipeline = pipeline_factory(
+            {("BTC-USD", "FIVE_MINUTE"): 10, ("ETH-USD", "FIVE_MINUTE"): 10},
+            history_call_deadline_seconds=0.1,
+        )
+        pipeline.persist_closed_history(_series([BASE_START]))
+        pipeline.persist_closed_history(
+            _series([BASE_START], product_id="ETH-USD")
+        )
+        calls = []
+
+        async def slow_first_chunk(factory, product_id, timeframe, candles, lookback):
+            calls.append((product_id, timeframe))
+            if len(calls) == 1:
+                await asyncio.sleep(0.3)
+            return len(candles)
+
+        monkeypatch.setattr(pipeline, "_persist_one_chunk", slow_first_chunk)
+        written = await pipeline.flush_history_buffer()
+        assert written > 0
+        assert pipeline.history_flush_deadline_hits == 1
+        assert pipeline.history_last_flush_age_seconds() < 5.0
+        assert pipeline.history_last_cycle_complete_age_seconds() == 0.0
+
+    async def test_drained_cycle_advances_both_ages(self, pipeline_factory):
+        pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 10})
+        pipeline.persist_closed_history(_series([BASE_START]))
+        assert await pipeline.flush_history_buffer() == 1
+        assert pipeline.history_last_flush_age_seconds() < 5.0
+        assert pipeline.history_last_cycle_complete_age_seconds() < 5.0
+        assert pipeline.history_flush_deadline_hits == 0
