@@ -568,7 +568,16 @@ class TestWriterSynchronousCommit:
 
 
 def _pg_connect_kwargs():
-    """psycopg2 kwargs parsed from TEST_DATABASE_URL, or None (skip)."""
+    """psycopg2 kwargs parsed from TEST_DATABASE_URL, or None (skip).
+
+    M1: host/port come from the URL netloc FIRST (?host=/&port= in the query
+    string is an explicit override, e.g. unix-socket dirs); the old code read
+    query-only and silently pointed DDL at localhost:5432. Destructive DDL is
+    refused unless the database name looks like a scratch database
+    (test|scratch|review|parity) or P1A_PG_DESTRUCTIVE_OK=1 is set — a helper
+    that runs DROP TABLE must never resolve to an app database by default.
+    """
+    import re
     from urllib.parse import parse_qs, urlparse
 
     url = urlparse(_TEST_PG_URL)
@@ -576,15 +585,22 @@ def _pg_connect_kwargs():
         return None
     query = parse_qs(url.query)
     try:
-        return {
-            "host": query.get("host", ["localhost"])[0],
-            "port": int(query.get("port", ["5432"])[0]),
+        kwargs = {
+            "host": query.get("host", [url.hostname or "localhost"])[0],
+            "port": int(query.get("port", [url.port or 5432])[0]),
             "dbname": (url.path or "").lstrip("/") or "postgres",
             "user": url.username or "postgres",
             "password": url.password or "",
         }
     except ValueError:
         return None
+    if not re.search(r"test|scratch|review|parity", kwargs["dbname"], re.IGNORECASE):
+        if os.environ.get("P1A_PG_DESTRUCTIVE_OK") != "1":
+            raise RuntimeError(
+                f"refusing DDL against non-scratch database {kwargs['dbname']!r}"
+                " (set P1A_PG_DESTRUCTIVE_OK=1 to opt in)"
+            )
+    return kwargs
 
 
 @_NEEDS_PG
@@ -702,3 +718,167 @@ class TestMigration108PopulatedTablePG:
             cleanup.execute("DROP TABLE IF EXISTS trading.stream_candle_history")
             cleanup.close()
             conn.close()
+
+
+class TestResumeBounds:
+    """B1: resume never materializes unbounded hole sets (boot-DoS guard)."""
+
+    @pytest.mark.asyncio
+    async def test_poison_start_zero_row_dropped_fast(self, async_engine):
+        import time
+
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        window = [BASE_START + 300 * index for index in range(20)]
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", _series(window), 25)
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", _series([0]), 25)
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 25}, async_engine)
+        started = time.monotonic()
+        restored = await pipeline.restore_history_windows(factory, now=_data_now(window[-1]))
+        elapsed = time.monotonic() - started
+        assert restored == {("BTC-USD", "FIVE_MINUTE"): 20}
+        assert elapsed < 5.0
+        held = [candle.start for candle in pipeline.store.get_history("BTC-USD", "FIVE_MINUTE")]
+        assert held == window
+
+    @pytest.mark.asyncio
+    async def test_future_start_row_rejected(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        window = [BASE_START + 300 * index for index in range(6)]
+        future = BASE_START + 300 * 100000
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series(window + [future]), 10
+        )
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 10}, async_engine)
+        restored = await pipeline.restore_history_windows(factory, now=_data_now(window[-1]))
+        assert restored == {("BTC-USD", "FIVE_MINUTE"): 6}
+
+    @pytest.mark.asyncio
+    async def test_load_drops_ancient_and_future_rows(self, async_engine):
+        from app.market_stream.candle_history_store import (
+            load_history_windows,
+            persist_one_series,
+        )
+
+        factory = _session_factory(async_engine)
+        now = _data_now(BASE_START + 600)
+        await persist_one_series(
+            factory,
+            "BTC-USD",
+            "FIVE_MINUTE",
+            _series([0, BASE_START, BASE_START + 300, BASE_START + 600, BASE_START + 300 * 100000]),
+            10,
+        )
+        windows = await load_history_windows(
+            factory, {("BTC-USD", "FIVE_MINUTE"): 10}, now=now
+        )
+        assert [candle.start for candle in windows[("BTC-USD", "FIVE_MINUTE")]] == [
+            BASE_START,
+            BASE_START + 300,
+            BASE_START + 600,
+        ]
+
+    def test_find_resume_holes_refuses_unbounded_span(self):
+        from app.market_stream.candle_history_store import find_resume_holes
+
+        poisoned = _series([0, BASE_START, BASE_START + 300])
+        assert find_resume_holes(poisoned, "FIVE_MINUTE", max_span=1461) is None
+        assert find_resume_holes(poisoned, "FIVE_MINUTE") is not None
+
+
+class TestPgConnectHelper:
+    """M1: the scratch-PG helper must never point DDL at the wrong server."""
+
+    def _module(self):
+        import sys
+
+        return sys.modules[__name__]
+
+    def test_prefers_netloc_host_port(self, monkeypatch):
+        monkeypatch.setattr(
+            self._module(),
+            "_TEST_PG_URL",
+            "postgresql+asyncpg://u:p@127.0.0.1:55477/p1a_scratch",
+        )
+        kwargs = _pg_connect_kwargs()
+        assert kwargs["host"] == "127.0.0.1"
+        assert kwargs["port"] == 55477
+
+    def test_query_host_port_overrides_netloc(self, monkeypatch):
+        monkeypatch.setattr(
+            self._module(),
+            "_TEST_PG_URL",
+            "postgresql+asyncpg://u:p@127.0.0.1:55477/p1a_scratch?host=/tmp&port=55497",
+        )
+        kwargs = _pg_connect_kwargs()
+        assert kwargs["host"] == "/tmp"
+        assert kwargs["port"] == 55497
+
+    def test_refuses_non_scratch_database(self, monkeypatch):
+        monkeypatch.setattr(
+            self._module(),
+            "_TEST_PG_URL",
+            "postgresql+asyncpg://u:p@localhost:5432/tradingdb",
+        )
+        with pytest.raises(RuntimeError):
+            _pg_connect_kwargs()
+
+    def test_opt_in_env_allows_any_database(self, monkeypatch):
+        monkeypatch.setattr(
+            self._module(),
+            "_TEST_PG_URL",
+            "postgresql+asyncpg://u:p@localhost:5432/tradingdb",
+        )
+        monkeypatch.setenv("P1A_PG_DESTRUCTIVE_OK", "1")
+        assert _pg_connect_kwargs()["dbname"] == "tradingdb"
+
+
+class TestSweepTotalCaps:
+    """M2: the sweep is bounded per SWEEP, not just per series."""
+
+    @pytest.mark.asyncio
+    async def test_sweep_stops_at_total_caps_and_reports_truncation(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series, sweep_dropped_series
+
+        factory = _session_factory(async_engine)
+        old = (NOW - timedelta(days=8)).replace(tzinfo=None)
+        for product in ("AAA-USD", "BBB-USD", "CCC-USD"):
+            await persist_one_series(
+                factory, product, "FIVE_MINUTE",
+                _series([BASE_START + 300 * index for index in range(10)], product_id=product),
+                100,
+            )
+        async with factory() as session:
+            async with session.begin():
+                await session.execute(update(StreamCandleHistory).values(updated_at=old))
+        requirements = {("ETH-USD", "FIVE_MINUTE"): 5}
+        first = await sweep_dropped_series(factory, requirements, now=NOW, max_rows=15)
+        assert first["rows_deleted"] == 15
+        assert first["truncated"] is True
+        second = await sweep_dropped_series(factory, requirements, now=NOW, max_rows=1000)
+        assert second["rows_deleted"] == 15
+        assert second["truncated"] is False
+
+    @pytest.mark.asyncio
+    async def test_sweep_respects_series_cap(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series, sweep_dropped_series
+
+        factory = _session_factory(async_engine)
+        old = (NOW - timedelta(days=8)).replace(tzinfo=None)
+        for product in ("AAA-USD", "BBB-USD"):
+            await persist_one_series(
+                factory, product, "FIVE_MINUTE",
+                _series([BASE_START + 300 * index for index in range(4)], product_id=product),
+                100,
+            )
+        async with factory() as session:
+            async with session.begin():
+                await session.execute(update(StreamCandleHistory).values(updated_at=old))
+        result = await sweep_dropped_series(
+            factory, {("ETH-USD", "FIVE_MINUTE"): 5}, now=NOW, max_series=1
+        )
+        assert result["series_swept"] == 1
+        assert result["truncated"] is True

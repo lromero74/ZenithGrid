@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.market_stream.candle_history_store import (
+    RESUME_HOLE_SPAN_SLACK,
     find_resume_holes,
     is_resume_window_stale,
     load_history_windows,
@@ -17,6 +18,7 @@ from app.market_stream.candle_history_store import (
     trim_lookback_for,
 )
 from app.market_stream.models import ClosedCandle
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -486,7 +488,7 @@ class StreamHistoryPersistenceMixin:
         if not requirements:
             return {}
         checked_now = now or datetime.now(timezone.utc)
-        windows = await load_history_windows(factory, requirements)
+        windows = await load_history_windows(factory, requirements, now=checked_now)
         restored: dict[tuple[str, str], int] = {}
         for key, candles in windows.items():
             if not candles:
@@ -503,7 +505,33 @@ class StreamHistoryPersistenceMixin:
                     candles[-1].start,
                 )
                 continue
-            holes = find_resume_holes(candles, timeframe)
+            # B1: resume only the newest lookback window. Anything older is
+            # outside what warmup can use; dropping it here (counted) keeps a
+            # single corrupt ancient row from ever reaching the hole scan.
+            interval = TIMEFRAME_MAP[timeframe]
+            newest = max(candle.start for candle in candles)
+            cutoff = newest - lookback * interval
+            kept = [candle for candle in candles if candle.start >= cutoff]
+            dropped = len(candles) - len(kept)
+            if dropped:
+                logger.info(
+                    "candle history resume dropped %d out-of-window rows (non-fatal): product=%s timeframe=%s",
+                    dropped,
+                    product_id,
+                    timeframe,
+                )
+            if not kept:
+                continue
+            holes = find_resume_holes(
+                kept, timeframe, max_span=lookback + RESUME_HOLE_SPAN_SLACK
+            )
+            if holes is None:
+                logger.warning(
+                    "candle history resume skipped over-wide window (non-fatal): product=%s timeframe=%s",
+                    product_id,
+                    timeframe,
+                )
+                continue
             if holes:
                 logger.info(
                     "candle history resume leaves %d holes for repair: product=%s timeframe=%s",
@@ -511,6 +539,6 @@ class StreamHistoryPersistenceMixin:
                     product_id,
                     timeframe,
                 )
-            self.store.replace_history(tuple(candles), recorded_at=checked_now)
-            restored[key] = len(candles)
+            self.store.replace_history(tuple(kept), recorded_at=checked_now)
+            restored[key] = len(kept)
         return restored

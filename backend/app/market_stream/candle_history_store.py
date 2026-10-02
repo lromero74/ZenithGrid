@@ -42,6 +42,23 @@ HISTORY_SWEEP_GRACE_SECONDS = 7 * 24 * 60 * 60
 #: sweep. Every sweep delete stays a range delete (start < cutoff).
 HISTORY_SWEEP_DELETE_CAP = 5000
 
+#: Upper bound on rows removed by one sweep across ALL series (M2): the
+#: per-series cap alone lets N dropped series run one big transaction in the
+#: flusher. Leftovers wait for the next hourly sweep.
+HISTORY_SWEEP_MAX_ROWS = 50000
+
+#: Upper bound on series swept by one sweep call; leftovers wait (M2).
+HISTORY_SWEEP_MAX_SERIES = 500
+
+#: Slack beyond a series' validated lookback tolerated before a resume window
+#: is treated as stale/cold (B1): stored windows legitimately hold the
+#: lookback plus the forming/live-edge candle, never orders of magnitude more.
+RESUME_HOLE_SPAN_SLACK = 8
+
+#: Slack beyond twice a series' lookback before a stored start counts as
+#: absurdly old at read time (B1): such rows are rejected like any corrupt row.
+RESUME_ANCIENT_SLACK_INTERVALS = 8
+
 
 def history_window_limit(lookback: int) -> int:
     """Newest rows kept per series: the lookback plus the forming candle."""
@@ -137,12 +154,25 @@ def _validate_stored_row(row: StreamCandleHistory, exchange: str) -> ClosedCandl
     return _to_candle(row)
 
 
-def find_resume_holes(candles: Iterable[ClosedCandle], timeframe: str) -> frozenset[int]:
-    """Starts missing inside an otherwise-ordered window; repair backfills exactly these."""
+def find_resume_holes(
+    candles: Iterable[ClosedCandle], timeframe: str, *, max_span: int | None = None
+) -> frozenset[int] | None:
+    """Starts missing inside an otherwise-ordered window; repair backfills exactly these.
+
+    B1: with max_span set, a window spanning more than max_span closes answers
+    None (treat as stale/cold) instead of materializing a giant set — one
+    corrupt ancient row beside a normal window must never allocate millions of
+    ints on the trader startup path. None (default) preserves the unbounded
+    legacy behavior for callers that already bounded their input.
+    """
     ordered = sorted(candles, key=lambda candle: candle.start)
     if len(ordered) < 2:
         return frozenset()
     interval = TIMEFRAME_MAP[timeframe]
+    if max_span is not None:
+        span = (ordered[-1].start - ordered[0].start) // interval + 1
+        if span > max_span:
+            return None
     held = {candle.start for candle in ordered}
     return frozenset(
         start for start in range(ordered[0].start, ordered[-1].start + 1, interval) if start not in held
@@ -277,15 +307,24 @@ async def load_history_windows(
     session_factory: Callable[[], Any],
     lookbacks: Mapping[tuple[str, str], int],
     exchange: str = DEFAULT_HISTORY_EXCHANGE,
+    *,
+    now: datetime | None = None,
 ) -> dict[tuple[str, str], tuple[ClosedCandle, ...]]:
     """Newest stored window per series, oldest first; missing series map to ().
 
     Exchange-scoped (D3): only this venue's rows are read. Rows failing the
     source-guard are rejected (counted in the log), never resumed from (D4).
+    With now given (B1), rows from the future or absurdly old are rejected the
+    same way: stored starts are untrusted input and must never reach the hole
+    scan. now must be timezone-aware; None preserves the legacy unscoped read.
     """
+    if now is not None and (now.tzinfo is None or now.utcoffset() is None):
+        raise ValueError("history resume requires a timezone-aware now")
+    now_ts = int(now.timestamp()) if now is not None else None
     windows: dict[tuple[str, str], tuple[ClosedCandle, ...]] = {}
     async with session_factory() as session:
         for (product_id, timeframe), lookback in lookbacks.items():
+            interval = TIMEFRAME_MAP.get(timeframe)
             rows = (
                 (
                     await session.execute(
@@ -306,7 +345,19 @@ async def load_history_windows(
             rejected = 0
             for row in rows:
                 try:
-                    valid.append(_validate_stored_row(row, exchange))
+                    candle = _validate_stored_row(row, exchange)
+                    if now_ts is not None and interval is not None:
+                        newest_close = (now_ts // interval) * interval
+                        if candle.start > newest_close + interval:
+                            raise ValueError(
+                                f"stored candle starts in the future: {candle.start!r}"
+                            )
+                        ancient_floor = now_ts - (2 * lookback + RESUME_ANCIENT_SLACK_INTERVALS) * interval
+                        if candle.start < ancient_floor:
+                            raise ValueError(
+                                f"stored candle is absurdly old: {candle.start!r}"
+                            )
+                    valid.append(candle)
                 except (TypeError, ValueError):
                     rejected += 1
             if rejected:
@@ -326,28 +377,38 @@ async def sweep_dropped_series(
     *,
     grace_seconds: int = HISTORY_SWEEP_GRACE_SECONDS,
     delete_cap: int = HISTORY_SWEEP_DELETE_CAP,
+    max_rows: int = HISTORY_SWEEP_MAX_ROWS,
+    max_series: int = HISTORY_SWEEP_MAX_SERIES,
     now: datetime | None = None,
-) -> dict[str, int]:
+) -> dict[str, int | bool]:
     """Low-frequency sweep (D2): remove stored rows for series that left requirements and aged past grace.
 
     Grace is measured from the table's updated_at column per series; a series
     with no measurable timestamp survives (fail closed). With empty requirements
     nothing is knowable — the sweep deletes nothing. Every delete stays a range
     delete (start < cutoff) bounded by delete_cap; leftovers wait for the next
-    sweep. Counts are logged; failures raise to the (non-fatal) caller.
+    sweep. M2: the sweep as a whole is bounded too (max_rows across all series,
+    max_series series per call) so N dropped series cannot run one giant
+    transaction in the flusher; truncation is reported and leftovers wait.
+    Counts are logged; failures raise to the (non-fatal) caller.
     """
-    result = {"series_checked": 0, "series_swept": 0, "series_surviving_grace": 0, "rows_deleted": 0}
+    result = {
+        "series_checked": 0,
+        "series_swept": 0,
+        "series_surviving_grace": 0,
+        "rows_deleted": 0,
+        "truncated": False,
+    }
     if not requirements:
         return result
-    if (
-        not isinstance(delete_cap, int)
-        or isinstance(delete_cap, bool)
-        or delete_cap <= 0
-        or not isinstance(grace_seconds, int)
-        or isinstance(grace_seconds, bool)
-        or grace_seconds < 0
+    for name, value, minimum in (
+        ("delete_cap", delete_cap, 1),
+        ("grace_seconds", grace_seconds, 0),
+        ("max_rows", max_rows, 1),
+        ("max_series", max_series, 1),
     ):
-        raise ValueError("sweep grace and delete cap must be non-negative integers")
+        if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+            raise ValueError(f"sweep {name} must be an integer >= {minimum}")
     checked = now or datetime.now(timezone.utc)
     if checked.tzinfo is None or checked.utcoffset() is None:
         raise ValueError("sweep requires a timezone-aware now")
@@ -375,6 +436,9 @@ async def sweep_dropped_series(
                 result["series_checked"] += 1
                 if (product_id, timeframe) in requirements:
                     continue
+                if result["series_swept"] >= max_series or result["rows_deleted"] >= max_rows:
+                    result["truncated"] = True
+                    break
                 measured = _as_aware_utc(max_updated)
                 if measured is None or measured >= cutoff_time:
                     result["series_surviving_grace"] += 1
@@ -396,7 +460,12 @@ async def sweep_dropped_series(
                 ]
                 if not starts:
                     continue
-                cutoff = starts[-1] + 1 if len(starts) <= delete_cap else starts[delete_cap]
+                victims = starts[:delete_cap] if len(starts) > delete_cap else starts
+                victims = victims[: max(0, max_rows - result["rows_deleted"])]
+                if not victims:
+                    result["truncated"] = True
+                    continue
+                cutoff = victims[-1] + 1
                 deleted = (
                     await session.execute(
                         delete(StreamCandleHistory).where(
@@ -409,12 +478,15 @@ async def sweep_dropped_series(
                 ).rowcount
                 result["series_swept"] += 1
                 result["rows_deleted"] += deleted or 0
+                if len(starts) > delete_cap or (deleted or 0) < len(victims):
+                    result["truncated"] = True
     logger.info(
-        "candle history sweep: checked=%d swept=%d surviving_grace=%d rows_deleted=%d",
+        "candle history sweep: checked=%d swept=%d surviving_grace=%d rows_deleted=%d truncated=%s",
         result["series_checked"],
         result["series_swept"],
         result["series_surviving_grace"],
         result["rows_deleted"],
+        result["truncated"],
     )
     return result
 
