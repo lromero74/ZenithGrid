@@ -104,7 +104,10 @@ async def test_steady_close_writes_only_the_new_candle(real_market_stream_redis)
 
 
 @pytest.mark.asyncio
-async def test_identical_resend_writes_no_list_commands(real_market_stream_redis):
+async def test_identical_resend_rewrites_tail_slot_only(real_market_stream_redis):
+    """Same-start always amends (shape 4): one idempotent LSET over the
+    tail slot, never a blind resend NO-OP — a NO-OP could skip a same-start
+    correction the retained window already adopted while the store lags."""
     client = real_market_stream_redis
     store = CandleCheckpointStore(client, ttl_seconds=TTL)
     series = ("BTC-USD", "ONE_MINUTE")
@@ -116,7 +119,7 @@ async def test_identical_resend_writes_no_list_commands(real_market_stream_redis
     await store.save_checkpoints([seed[-1]], histories={series: seed})
     delta = {k: (await _cmd_calls(client, k))[k] - before[k] for k in before}
 
-    assert delta == {"rpush": 0, "del": 0, "lset": 0, "ltrim": 0}
+    assert delta == {"rpush": 0, "del": 0, "lset": 1, "ltrim": 0}
     assert await store.load_history(*series, capacity=WINDOW) == seed
 
 

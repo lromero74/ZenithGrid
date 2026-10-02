@@ -1,6 +1,7 @@
 """Socket, recovery-exercise, and health runtime for the stream supervisor."""
 
 import asyncio
+import inspect
 import json
 import logging
 from datetime import datetime, timezone
@@ -512,6 +513,16 @@ class StreamSupervisorRuntimeMixin:
                 if self.rest_budget is not None:
                     self.health.record_rest_budget(self.rest_budget.snapshot())
                 self.health.record_repair_telemetry(self.repair_telemetry())
+                checkpoints = getattr(self.candle_pipeline, "checkpoints", None)
+                telemetry = getattr(checkpoints, "incremental_telemetry", None)
+                if callable(telemetry):
+                    # Awaitable-safe: the real store answers synchronously,
+                    # but an AsyncMock store answers a coroutine that must
+                    # not leak un-awaited (RuntimeWarning).
+                    snapshot = telemetry()
+                    if inspect.isawaitable(snapshot):
+                        snapshot = await snapshot
+                    self.health.record_checkpoint_telemetry(snapshot)
                 self._record_candle_health()
                 await self.health.publish(self.redis, ttl_seconds=max(15, self.config.stale_after_seconds * 3))
             except asyncio.CancelledError:
