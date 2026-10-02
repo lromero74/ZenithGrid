@@ -48,7 +48,9 @@ logger = logging.getLogger(__name__)
 METRIC_SNAPSHOT_PRUNE_DAYS = 90
 
 # Prune guard — only prune once per hour
-_last_prune_time: float = 0.0
+# -inf, not 0.0: time.monotonic() counts from boot, so 0.0 would skip the first prune
+# for the first PRUNE_INTERVAL_SECONDS after a host boot.
+_last_prune_time: float = float("-inf")
 PRUNE_INTERVAL_SECONDS = 3600
 
 # Bounded fire-and-forget task tracking (prevents pile-up under slow DB)

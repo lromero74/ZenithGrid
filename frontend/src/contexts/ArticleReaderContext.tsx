@@ -5,7 +5,7 @@
 
 import { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo, ReactNode } from 'react'
 import { authFetch } from '../services/api'
-import { useTTSSync, WordTiming } from '../hooks/useTTSSync'
+import { useTTSSync } from '../hooks/useTTSSync'
 import { markdownToPlainText } from '../utils/newsHelpers'
 import { isNetworkTtsError, isOffline, isTransientTtsError } from '../utils/ttsRetry'
 import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
@@ -19,106 +19,13 @@ import {
   resolveEnglishArticleVoice,
   sanitizeVoiceCache,
 } from '../constants/voices'
-
-export interface ArticleItem {
-  id?: number  // DB article ID (for TTS caching)
-  title: string
-  url: string
-  source: string
-  source_name: string
-  published: string | null
-  thumbnail: string | null
-  summary: string | null
-  category?: string
-  content?: string  // Full article content (markdown)
-  is_seen?: boolean
-  has_issue?: boolean
-}
-
-interface ArticleVoiceCache {
-  [articleUrl: string]: string  // Maps article URL to voice ID
-}
-
-interface ArticleReaderContextType {
-  // Playlist state
-  playlist: ArticleItem[]
-  currentIndex: number
-  isPlaying: boolean
-  showMiniPlayer: boolean
-  isExpanded: boolean
-  currentArticle: ArticleItem | null
-
-  // TTS state (proxied from useTTSSync)
-  isLoading: boolean
-  isPaused: boolean
-  isReady: boolean
-  error: string | null
-  words: WordTiming[]
-  currentWordIndex: number
-  currentTime: number
-  duration: number
-  currentVoice: string
-  playbackRate: number
-  volume: number
-
-  // Content state
-  articleContent: string | null
-  articleContentLoading: boolean
-  isSummaryOnly: boolean
-
-  // Voice cycling
-  voiceCycleEnabled: boolean
-  toggleVoiceCycle: () => void
-  voiceEnabled: Record<string, boolean>
-  setVoiceSubscription: (voiceId: string, enabled: boolean) => void
-
-  // Continuous play
-  continuousPlay: boolean
-  setContinuousPlay: (enabled: boolean) => void
-
-  // Offline wait (dead-zone guard): network errors freeze the playlist
-  // instead of skipping. True while waiting for reconnection.
-  isWaitingForConnection: boolean
-  // Set when the wait expires (playlist paused) — cleared on next play/stop.
-  offlineWaitMessage: string | null
-
-  // Resume prompt
-  pendingResume: TTSSession | null
-  resumeSession: () => void
-  dismissResume: () => void
-
-  // Actions
-  openArticle: (article: ArticleItem, allArticles?: ArticleItem[]) => void
-  startPlaylist: (articles: ArticleItem[], startIndex?: number, startExpanded?: boolean, startContinuousPlay?: boolean, userInitiated?: boolean, retryBroken?: boolean) => void
-  stopPlaylist: () => void
-  playArticle: (index: number) => void
-  nextArticle: () => void
-  previousArticle: () => void
-  retryArticle: () => void
-  toggleExpanded: () => void
-  closeMiniPlayer: () => void
-  setExpanded: (expanded: boolean) => void
-
-  // TTS actions (proxied)
-  play: () => void
-  pause: () => void
-  resume: () => void
-  stop: () => void
-  replay: () => void
-  seekToWord: (index: number) => void
-  seekToTime: (time: number) => void
-  skipWords: (count: number) => void
-  setVoice: (voice: string) => void
-  setRate: (rate: number) => void
-  setVolume: (volume: number) => void
-  setVolumeImmediate: (volume: number) => void
-
-  // Direct audio access (for smooth progress bar animation)
-  getPlaybackState: () => { currentTime: number; duration: number }
-
-  // Voice cache
-  getVoiceForArticle: (articleUrl: string) => string | null
-}
+import { useWakeLock } from './articleReader/useWakeLock'
+import type {
+  ArticleItem,
+  ArticleReaderContextType,
+  ArticleVoiceCache,
+  TTSSession,
+} from './articleReader/types'
 
 const ArticleReaderContext = createContext<ArticleReaderContextType | null>(null)
 
@@ -139,16 +46,6 @@ interface ArticleReaderProviderProps {
 const VOICE_CACHE_KEY = 'article-reader-voice-cache'
 const VOICE_CYCLE_ENABLED_KEY = 'article-reader-voice-cycle-enabled'
 const TTS_SESSION_KEY = 'article-reader-session'
-
-interface TTSSession {
-  playlist: ArticleItem[]
-  currentIndex: number
-  timestamp: number
-  continuousPlay: boolean
-  currentTime?: number    // Playback position in seconds
-  voice?: string          // Voice ID used for the current article
-  playbackRate?: number   // Playback speed
-}
 
 // Offline wait bounds: a dead zone freezes the playlist (same article retried
 // with backoff) but never loops forever — after OFFLINE_WAIT_MAX_MS the
@@ -180,7 +77,6 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const playlistRef = useRef<ArticleItem[]>([])
   const continuousPlayRef = useRef(true)
   const hasPlaybackStartedRef = useRef(false)  // Track if audio ever started for current article
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null)
   const keepaliveAudioRef = useRef<HTMLAudioElement | null>(null)
   const autoResumeTriggeredRef = useRef(false)
   const prefetchAbortRef = useRef<AbortController | null>(null)
@@ -555,36 +451,8 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   // Prevents iPad/mobile browsers from discarding the tab during TTS playback.
   // ===========================================================================
 
-  // Acquire screen wake lock to signal active media use
-  const acquireWakeLock = useCallback(async () => {
-    try {
-      if ('wakeLock' in navigator && !wakeLockRef.current) {
-        wakeLockRef.current = await navigator.wakeLock.request('screen')
-        wakeLockRef.current?.addEventListener('release', () => {
-          wakeLockRef.current = null
-        })
-      }
-    } catch {
-      // Wake lock request can fail (low battery, unsupported, etc.)
-    }
-  }, [])
-
-  const releaseWakeLock = useCallback(() => {
-    try {
-      wakeLockRef.current?.release()
-    } catch { /* ignore */ }
-    wakeLockRef.current = null
-  }, [])
-
-  // Acquire wake lock when playing, release when stopped
-  useEffect(() => {
-    if (isPlaying) {
-      acquireWakeLock()
-    } else {
-      releaseWakeLock()
-    }
-    return () => releaseWakeLock()
-  }, [isPlaying, acquireWakeLock, releaseWakeLock])
+  // Acquire wake lock when playing, release when stopped (see useWakeLock)
+  const acquireWakeLock = useWakeLock(isPlaying)
 
   // Re-acquire wake lock and keepalive audio when tab becomes visible.
   // Wake lock auto-releases on visibility:hidden; keepalive can get paused by iOS.

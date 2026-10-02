@@ -1,5 +1,52 @@
 # Changelog
 
+## [v3.58.5] - 2026-10-02
+
+### Changed
+
+- Price-bar fire now varies per deal too: flame-tongue spacing, how tall the flames run, where the hot spots sit along the bar, and how many embers fly are all nudged per deal (within tight bounds), so profit bars no longer look alike.
+
+## [v3.58.4] - 2026-10-02
+
+### Changed
+
+- Price-bar effects now vary from deal to deal: each deal gets its own stable look (frost height, icicle spacing and length, where the cold concentrates, shimmer and flame rhythm), so two deals at the same depth no longer look like clones.
+
+### Fixed
+
+- Cracks on a fully frozen bar are now thin bright hairlines instead of a dark checkerboard that read as stray black pixels.
+
+## [v3.58.3] - 2026-10-02
+
+### Fixed
+
+- Delisted pairs whose candle requests come back as a 400 "valid product_id is required" now reach the dead-product detector (the explanation sits in the response body, and the failure was being swallowed before the detector could see it), so they are parked after a few repair rounds and no longer hold stream warmup open forever. Other 400 errors still never park a pair.
+- The market-metrics snapshot pruning no longer skips its first run for the first hour after a host reboot.
+
+## [v3.58.2] - 2026-10-02
+
+### Fixed
+
+- Price-bar flames now start warm and climb exactly as in the approved design, and the Heat setting is finally connected: the default of 70 matches the approved look, higher burns hotter and lower burns cooler.
+
+## [v3.58.1] - 2026-10-02
+
+### Fixed
+
+- Price-bar ice now deepens against the safety orders actually drawn on the bar (the last drawn one sits at about 85% depth) instead of the whole hidden ladder, so a loss close to your last visible safety order shows frost, icicles and snow instead of only a flat blue bar.
+
+## [v3.58.0] - 2026-10-02
+
+### Added
+
+- Optional "Advanced price-bar effects" (Settings, off by default). When on, a deal's price bar burns with pixel flames as likely profit climbs past the bot's minimum profit target, with the existing green glow still pulsing underneath. Losing deals cool from red into ice that deepens as the price sinks toward the safety-order ladder, growing frost, icicles, drips, snow and cracks toward the cold end. Heat, flame height, tip heat, speed, pixel size, icicle length and the drip, snow and crack toggles are adjustable once the effects are enabled. The animation runs from one shared loop, pauses when the tab or card is off-screen, and shows a still frame if your system prefers reduced motion. With the toggle off the bars look exactly as before.
+
+## [v3.57.37] - 2026-10-02
+
+### Fixed
+
+- Delisted pairs are now recognized when Coinbase answers their candle requests with a 400 "valid product_id is required" instead of a 404, so they are parked after a few repair rounds and no longer hold stream warmup open forever (other 400 errors still never park a pair).
+
 ## [v3.57.36] - 2026-10-02
 
 ### Fixed

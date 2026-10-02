@@ -7,7 +7,8 @@
 
 import { useRef, useState, useEffect, useMemo } from 'react'
 import { Newspaper, ExternalLink, Filter, Volume2, AlertCircle, ChevronDown, Crosshair, Eye, EyeOff, Check } from 'lucide-react'
-import { useArticleReader, ArticleItem } from '../../../contexts/ArticleReaderContext'
+import { useArticleReader } from '../../../contexts/ArticleReaderContext'
+import type { ArticleItem } from '../../../contexts/articleReader/types'
 import {
   formatRelativeTime,
   sortSourcesByCategory,

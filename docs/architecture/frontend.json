@@ -38,7 +38,7 @@
     {
       "file": "pages/Settings.tsx",
       "route": "/settings",
-      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics. v3.40.6 Appearance section uses ThemeToggle, which stacks on phones and shortens Neon/Classic labels below sm. Notifications card has a 'Trade order sounds' subsection with three switches (Base order, DCA order, Take profit), reading/writing tradeSoundSettings/setTradeSoundEnabled from useNotifications(), alongside the existing master audio-notifications-enabled switch and the 'hide paper notifications on real accounts' toggle."
+      "purpose": "User settings, password, accounts, AI credentials, blacklist config. v2.165.0 renders SpeculativeAllocationSection for the per-account speculative bucket cap (0-50%) and adds a mount-time effect that detects ?dismiss_token=&account_id= on the URL (deep link from the calibration alert email) and POSTs to speculativeBucketApi.dismissCalibrationAlert to stamp the 30-day cooldown. v2.166.0 extends the same mount-time effect to also recognize ?apply_token=&account_id=&proposal_id= URLs (the one-click apply link from the calibration alert email) and POSTs to speculativeBucketApi.applyWeightsProposal, and renders <SpeculativeWeightsHistory accountId={a.id}/> inside the Speculative Bucket card below each account's allocation section. v3.17.0 renders <RiskAlertsManager/> for user-configured risk-alert rules. v3.39.25 PortfolioManagement loads its configuration independently from expensive full bot portfolio statistics. v3.40.6 Appearance section uses ThemeToggle, which stacks on phones and shortens Neon/Classic labels below sm. Notifications card has a 'Trade order sounds' subsection with three switches (Base order, DCA order, Take profit), reading/writing tradeSoundSettings/setTradeSoundEnabled from useNotifications(), alongside the existing master audio-notifications-enabled switch and the 'hide paper notifications on real accounts' toggle. Also renders PriceBarEffectsSettings (optional price-bar fire/ice effects)."
     },
     {
       "file": "pages/Login.tsx",
@@ -694,7 +694,39 @@
         },
         {
           "file": "components/positions/PriceBar.tsx",
-          "purpose": "Price bar with entry/exit levels; DCA price calculation delegated to calculateDCAPrices() in positionUtils.ts (replaces former O(d\u00b2) nested loop). v3.40.0: prefers Position.safety_order_plan.targets when the deal locked ATR spacing at fill. v3.45.1/v3.45.2 (superseded by v3.45.3): the Buy/Current/Target top/bottom placement guess (% gap heuristic) was refined by measuring real label rects and flipping the colliding one to the opposite side of the bar; v3.45.2 fixed a same-render stale-rect false positive in that flip logic. v3.45.3: replaced the opposite-side flip with a simpler two-tier stagger \u2014 Buy is always the fixed 'far' anchor (standard tick + margin); Current/Target default 'far' and get pulled to a 'near' tier (shorter tick, no margin) when useLayoutEffect measures their real getBoundingClientRect() overlapping a higher-priority same-side label (Buy > Current > Target), settling the colliding label into its own row right against the price line \u2014 the same two-tier approach already used for the SO/grace tick labels below the bar. Resolves at most one conflict per pass against freshly-rendered rects (capped at 4 passes), keyed off a revision string of the computed positions so a stale tier pull from a prior price snapshot doesn't stick once it's no longer needed. v3.57.27: the duplicate Filled % label is gone (Budget Used below already shows it) and the hidden-level hint reads +N more SO(s); the header row only renders when levels are hidden so the bar sits tighter otherwise."
+          "purpose": "Price bar with entry/exit levels; DCA price calculation delegated to calculateDCAPrices() in positionUtils.ts (replaces former O(d\u00b2) nested loop). v3.40.0: prefers Position.safety_order_plan.targets when the deal locked ATR spacing at fill. v3.45.1/v3.45.2 (superseded by v3.45.3): the Buy/Current/Target top/bottom placement guess (% gap heuristic) was refined by measuring real label rects and flipping the colliding one to the opposite side of the bar; v3.45.2 fixed a same-render stale-rect false positive in that flip logic. v3.45.3: replaced the opposite-side flip with a simpler two-tier stagger \u2014 Buy is always the fixed 'far' anchor (standard tick + margin); Current/Target default 'far' and get pulled to a 'near' tier (shorter tick, no margin) when useLayoutEffect measures their real getBoundingClientRect() overlapping a higher-priority same-side label (Buy > Current > Target), settling the colliding label into its own row right against the price line \u2014 the same two-tier approach already used for the SO/grace tick labels below the bar. Resolves at most one conflict per pass against freshly-rendered rects (capped at 4 passes), keyed off a revision string of the computed positions so a stale tier pull from a prior price snapshot doesn't stick once it's no longer needed. v3.57.27: the duplicate Filled % label is gone (Budget Used below already shows it) and the hidden-level hint reads +N more SO(s); the header row only renders when levels are hidden so the bar sits tighter otherwise. Optional pixel-fire (profit) / ice (loss) effects: hosts the PriceBarFx canvas behind the bar when usePriceBarEffects() is enabled (off by default); labels get a higher z-index so they stay above the canvas."
+        },
+        {
+          "file": "components/positions/priceBarEffects.ts",
+          "purpose": "Price-bar effects settings store and usePriceBarEffects() hook: persisted in localStorage, changes broadcast via a CustomEvent so all PriceBars and the Settings panel stay in sync; stored values are clamped to numeric ranges and string options checked against a whitelist. Effects default to off."
+        },
+        {
+          "file": "components/positions/PriceBarEffectsSettings.tsx",
+          "purpose": "Settings panel for the price-bar effects: master on/off toggle; the intensity/option sliders render only while effects are on. Rendered by pages/Settings.tsx."
+        },
+        {
+          "file": "components/positions/priceBarFx/PriceBarFx.tsx",
+          "purpose": "Canvas component drawing the pixel-fire (profit) or ice (loss) effect for a PriceBar; registers with the shared fxLoop and uses sim.ts, ramps.ts and palettes.ts."
+        },
+        {
+          "file": "components/positions/priceBarFx/fxLoop.ts",
+          "purpose": "Shared requestAnimationFrame loop: one rAF drives every mounted PriceBarFx canvas instead of one loop per bar."
+        },
+        {
+          "file": "components/positions/priceBarFx/personality.ts",
+          "purpose": "Stable per-deal seed and bounded 'personality' knobs (frost, icicle spacing/length, cold concentration, shimmer phase, cracks; fire tongue spacing, flame height, hot spots, embers) so bars at the same depth differ (pure, unit-tested)."
+        },
+        {
+          "file": "components/positions/priceBarFx/sim.ts",
+          "purpose": "Pixel-grid simulation for the fire and ice effects (pure, unit-tested)."
+        },
+        {
+          "file": "components/positions/priceBarFx/ramps.ts",
+          "purpose": "Maps P&L / distance values to effect intensity ramps (pure, unit-tested)."
+        },
+        {
+          "file": "components/positions/priceBarFx/palettes.ts",
+          "purpose": "Color palettes for the fire and ice effects."
         },
         {
           "file": "components/positions/positionUtils.ts",

@@ -956,6 +956,9 @@ class PaperTradingClient(ExchangeClient):
             return candles
         except Exception as e:
             logger.warning(f"Public API candles fetch failed for {product_id}: {e}")
+            # Feed the shared dead-product tracker before swallowing: without this a
+            # delisted pair's candle failures never reach the repair/warmup parking.
+            _note_price_outcome(product_id, error=e)
             return []
 
     async def create_market_order(

@@ -1,0 +1,12 @@
+# Price-bar fire/ice spec (Louis-approved mockup v6 = ~/zenith-design/hot-cold-price-bar.html; authoritative for look)
+(Rebuilt after a reboot wiped /tmp channel posts C-108..C-114.)
+- Effects overlay the Positions-card price bar (frontend/src/components/positions/PriceBar.tsx). Gray unfilled track untouched; effects ONLY over the filled span.
+- Defaults (Louis's screenshot): heat 70, flame height 4 cells, tip heat 100 (0=even,100=hottest at price tip), speed 0.4x, pixel size 4 px. Ice length 6, tip cold 100, drips/snow/cracks on. Expose ALL as sliders in Settings, but only when the master toggle is ON.
+- Master toggle "Advanced price-bar effects", default OFF. OFF = classic plain green/red fill (+ existing 'primed glow' if its own toggle is on). ON = fire/ice.
+- Profit side, continuous (no hard thresholds): p*4 = multiple of the bot's min profit target (same target the MP marker uses; 1x at p=.25, 2x at p=.5). glow = smoothstep(.12,.28,p) (the existing green glow pulse, 1.6s, blur 4-12px, alpha .55-.9), fire = smoothstep(.42,.62,p) flames fade in out of the glow with glow still pulsing under them, heat = clamp(.25+(p-.45)/.55*.75,.05,1) for the live scrubber.
+- Loss side: base starts RED #ef4444 (not glaring, Louis OK) cross-fading to ice via smoothstep(0,.22,depth); depth = loss relative to cost basis -> lowest safety-order price (SO ladder). Ice stages: pale ice, frost along top edge (depth>.25), icicles hanging below (>.42), snow motes (>.65), cracks (>.9). ALL ice particles (icicles, frost, glints, snow, cracks) weight toward the COLD tip = price end = LEFT end of a loss fill; warm cost-basis end stays clean (coldness = ((cx1-x)/span)^2.2; icicle presence needs coldness>=.12).
+- Ice cold-glow uses rgba(103,190,230); fire glow rgba(34,197,94).
+- Price labels (Buy / current% price / MP / SO ticks) keep existing logic and render IN FRONT of canvas effects (higher z, text-shadow). Keep >=24px headroom top/bottom even with effects off.
+- Perf: one shared rAF loop for all cards (22fps sim step), pause when tab hidden / card off-screen (IntersectionObserver), cap animated instances (12, highest intensity first), prefers-reduced-motion => single still frame.
+- Persistence: same pattern as primedGlow.ts (localStorage + CustomEvent). Clamp/whitelist all values on read and write (injection-safe, numbers only).
+- Quality: TDD vitest, pure sim/ramp/clamp modules, no any, no eslint suppressions, tsc/eslint zero, build ok.

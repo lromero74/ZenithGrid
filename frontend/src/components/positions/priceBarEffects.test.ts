@@ -1,0 +1,48 @@
+import { describe, test, expect, beforeEach } from 'vitest'
+import {
+  DEFAULT_PRICE_BAR_EFFECTS as D,
+  PRICE_BAR_EFFECTS_EVENT,
+  PRICE_BAR_EFFECTS_KEY,
+  getPriceBarEffects,
+  sanitizePriceBarEffects,
+  setPriceBarEffects,
+} from './priceBarEffects'
+
+beforeEach(() => localStorage.clear())
+
+describe('priceBarEffects', () => {
+  test('defaults: master OFF, screenshot values', () => {
+    expect(getPriceBarEffects()).toEqual(D)
+    expect(D).toMatchObject({ enabled: false, heat: 70, flameHeight: 4, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6 })
+  })
+  test('clamps out-of-range numbers', () => {
+    const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0 })
+    expect(s).toMatchObject({ heat: 100, flameHeight: 1, tipHeat: 100, speed: 2, iceLength: 3 })
+  })
+  test('garbage falls back to defaults', () => {
+    const s = sanitizePriceBarEffects({
+      enabled: 'true', heat: '<script>', flameHeight: NaN, speed: Infinity, pixelSize: 5, drips: 1, snow: null, cracks: {},
+    })
+    expect(s).toEqual(D)
+    expect(sanitizePriceBarEffects('x')).toEqual(D)
+    expect(sanitizePriceBarEffects([1])).toEqual(D)
+  })
+  test('pixel size whitelist', () => {
+    expect(sanitizePriceBarEffects({ pixelSize: 8 }).pixelSize).toBe(8)
+    expect(sanitizePriceBarEffects({ pixelSize: 7 }).pixelSize).toBe(4)
+  })
+  test('corrupt storage -> defaults', () => {
+    localStorage.setItem(PRICE_BAR_EFFECTS_KEY, '{not json')
+    expect(getPriceBarEffects()).toEqual(D)
+  })
+  test('set persists sanitized value and broadcasts', () => {
+    let n = 0
+    const f = () => { n += 1 }
+    window.addEventListener(PRICE_BAR_EFFECTS_EVENT, f)
+    setPriceBarEffects({ enabled: true, heat: 500 })
+    window.removeEventListener(PRICE_BAR_EFFECTS_EVENT, f)
+    expect(n).toBe(1)
+    expect(getPriceBarEffects()).toMatchObject({ enabled: true, heat: 100 })
+    expect(JSON.parse(localStorage.getItem(PRICE_BAR_EFFECTS_KEY) ?? '{}').heat).toBe(100)
+  })
+})
