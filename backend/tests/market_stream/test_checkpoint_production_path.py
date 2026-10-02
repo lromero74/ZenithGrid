@@ -176,3 +176,72 @@ async def test_batched_closes_catch_up_incremental_through_pipeline(redis_server
         assert checkpoint_raw == _encode_candle(retained[-1])
     finally:
         await client.aclose()
+
+
+async def test_mixed_lag_at_capacity_engages_incremental(redis_server, monkeypatch):
+    """C-115 regression: the supervisor pattern AT CAPACITY (steady-state
+    prod: every series full). Mixed lag 1-4 flushes must engage (shapes 1/3
+    for lag 1, catch-up 5 above) with zero heals and zero new diverts, and
+    the stored end state must equal the legacy full-send. Fails pre-fix: the
+    full-window token needed hlen + lag - 2 mirror entries, unretainable at
+    cap, so every lag>=2 flush diverted shape_none."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        pipeline = StreamCandlePipeline(redis=client, checkpoint_store=store)
+        series = ("CAP-USD", "ONE_MINUTE")
+        pipeline.store.set_requirement(*series, 12)
+        capacity = pipeline.store.capacity(*series)
+        store.set_history_capacities({series: capacity})
+        # Catch-up needs K token entries retained past the lag.
+        assert capacity - checkpoint_module._TOKEN_SUFFIX_LEN >= 4
+        tick = 0
+
+        async def flush_closes(count):
+            nonlocal tick
+            batch = []
+            for _ in range(count):
+                candle = _candle(BASE + tick * 60, f"{100 + (tick % 5)}.0", "CAP-USD")
+                assert pipeline.store.append(candle) is not None
+                batch.append(candle)
+                tick += 1
+            pipeline._queue_checkpoints(batch)
+            await pipeline.flush_checkpoints()
+
+        # Prime past capacity with lockstep flushes (cold divert, then incr).
+        await flush_closes(1)
+        primed = store.incremental_telemetry()
+        for _ in range(capacity):
+            await flush_closes(1)
+        steady = store.incremental_telemetry()
+        assert steady["incremental"] - primed["incremental"] == capacity, steady
+        assert steady["diverted"] == primed["diverted"], steady
+        # Mixed lag 1-4 at capacity: every flush must engage.
+        rounds = 4 * capacity
+        for round in range(rounds):
+            await flush_closes(round % 4 + 1)
+        telemetry = store.incremental_telemetry()
+        assert telemetry["incremental"] - steady["incremental"] == rounds, telemetry
+        assert telemetry["diverted"] == steady["diverted"], telemetry
+        assert telemetry["healed"] == steady["healed"], telemetry
+        assert telemetry["forced"] == steady["forced"], telemetry
+        history_key = store.history_key(*series)
+        stored = await client.lrange(history_key, 0, -1)
+        retained = pipeline.store.get_history(*series)
+        assert len(stored) == len(retained) == capacity
+        from app.market_stream.checkpoint import _encode_candle
+
+        assert stored == [_encode_candle(c) for c in retained]
+        checkpoint_raw = await client.get(store.checkpoint_key(*series))
+        assert checkpoint_raw == _encode_candle(retained[-1])
+    finally:
+        await client.aclose()
