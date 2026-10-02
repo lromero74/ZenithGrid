@@ -1,0 +1,387 @@
+//! In-process portfolio price/balance cache, mirroring Python's `api_cache`
+//! (`SimpleCache`) semantics exactly: same key formats, same TTLs, same
+//! invalidation lists. Like Python's module-global `api_cache`, the instance
+//! is process-local (`global()`); cross-process coherence is bounded by the
+//! TTLs on both sides. `account_id` is always part of scoped keys — there is
+//! no unscoped/`"none"` key (cross-account rule).
+//!
+//! Disabled entirely when `ZENITH_PORTFOLIO_CACHE_OFF=1` (parity hermeticity:
+//! the suite drives trades then reads through one long-lived server process,
+//! so any caching would serve stale fixture values).
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{LazyLock, OnceLock, RwLock};
+use std::time::{Duration, Instant};
+
+/// Mirror of `BALANCE_CACHE_TTL` (60s) in backend/app/constants.py.
+pub const BALANCE_TTL: Duration = Duration::from_secs(60);
+/// Mirror of `PRICE_CACHE_TTL` (60s) in backend/app/constants.py.
+pub const PRICE_TTL: Duration = Duration::from_secs(60);
+/// Mirror of `NEGATIVE_CACHE_TTL` (300s) in backend/app/constants.py.
+pub const NEGATIVE_TTL: Duration = Duration::from_secs(300);
+/// Mirror of `AGGREGATE_VALUE_CACHE_TTL` (300s) in backend/app/constants.py.
+pub const AGGREGATE_TTL: Duration = Duration::from_secs(300);
+/// Mirror of the 25s `api_cache` TTL for `portfolio_acct_{id}` in
+/// portfolio_fetch_service.py (per-account aggregate response).
+pub const PORTFOLIO_ACCT_TTL: Duration = Duration::from_secs(25);
+
+/// Mirror of the per-account aggregate-response key in
+/// portfolio_fetch_service.py. The value is this backend's own response body
+/// (like Python's disk cache storing Python's response); key format and TTL
+/// are what mirror Python.
+pub fn portfolio_acct_key(account_id: i32) -> String {
+    format!("portfolio_acct_{account_id}")
+}
+
+/// Env switch that disables the cache process-wide (parity/test only).
+pub const CACHE_OFF_ENV: &str = "ZENITH_PORTFOLIO_CACHE_OFF";
+
+/// Mirror of `balance_{currency}_{acct_suffix}` in account_balance_api.py.
+/// `account_id` is mandatory: callers must always pass the scoped account.
+pub fn balance_key(currency: &str, account_id: i32) -> String {
+    format!("balance_{}_{}", currency.to_lowercase(), account_id)
+}
+
+/// Mirror of `price_{product_id}` in public_market_data.py. Prices are global
+/// market data (same value for every account), so — like Python — the key
+/// carries no account scope.
+pub fn price_key(product_id: &str) -> String {
+    format!("price_{product_id}")
+}
+
+/// Mirror of `aggregate_btc_{acct_suffix}` in account_balance_api.py.
+pub fn aggregate_btc_key(account_id: i32) -> String {
+    format!("aggregate_btc_{account_id}")
+}
+
+/// Mirror of `aggregate_usd_{acct_suffix}` in account_balance_api.py.
+pub fn aggregate_usd_key(account_id: i32) -> String {
+    format!("aggregate_usd_{account_id}")
+}
+
+struct Entry {
+    value: f64,
+    expires_at: Instant,
+}
+
+struct BodyEntry {
+    value: serde_json::Value,
+    expires_at: Instant,
+}
+
+pub struct PortfolioCache {
+    values: RwLock<HashMap<String, Entry>>,
+    bodies: RwLock<HashMap<String, BodyEntry>>,
+    negative: RwLock<HashMap<String, Instant>>,
+}
+
+impl PortfolioCache {
+    pub fn new() -> Self {
+        Self {
+            values: RwLock::new(HashMap::new()),
+            bodies: RwLock::new(HashMap::new()),
+            negative: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Response-body variant of the cache-aside read (per-account aggregate
+    /// payloads). Error-free by construction: bodies are computed, not
+    /// fetched, so there is nothing to propagate.
+    pub fn get_body(&self, key: &str) -> Option<serde_json::Value> {
+        if Self::disabled() {
+            return None;
+        }
+        let bodies = self.bodies.read().ok()?;
+        let entry = bodies.get(key)?;
+        if Instant::now() >= entry.expires_at {
+            return None;
+        }
+        Some(entry.value.clone())
+    }
+
+    pub fn set_body(&self, key: &str, value: serde_json::Value, ttl: Duration) {
+        if Self::disabled() {
+            return;
+        }
+        if let Ok(mut bodies) = self.bodies.write() {
+            bodies.insert(
+                key.to_string(),
+                BodyEntry {
+                    value,
+                    expires_at: Instant::now() + ttl,
+                },
+            );
+        }
+    }
+
+    /// Pure env plumbing (unit-testable): any value other than unset/empty
+    /// disables the cache.
+    pub fn disabled_by_env(var: Option<&str>) -> bool {
+        matches!(var, Some(v) if !v.is_empty() && v != "0")
+    }
+
+    fn disabled() -> bool {
+        static OFF: OnceLock<bool> = OnceLock::new();
+        *OFF.get_or_init(|| Self::disabled_by_env(std::env::var(CACHE_OFF_ENV).ok().as_deref()))
+    }
+
+    pub fn get(&self, key: &str) -> Option<f64> {
+        if Self::disabled() {
+            return None;
+        }
+        let values = self.values.read().ok()?;
+        let entry = values.get(key)?;
+        if Instant::now() >= entry.expires_at {
+            return None;
+        }
+        Some(entry.value)
+    }
+
+    pub fn set(&self, key: String, value: f64, ttl: Duration) {
+        if Self::disabled() {
+            return;
+        }
+        if let Ok(mut values) = self.values.write() {
+            values.insert(
+                key,
+                Entry {
+                    value,
+                    expires_at: Instant::now() + ttl,
+                },
+            );
+        }
+    }
+
+    pub fn delete(&self, key: &str) {
+        if let Ok(mut values) = self.values.write() {
+            values.remove(key);
+        }
+    }
+
+    /// Mirror of `SimpleCache.delete_prefix` (covers the negative set too).
+    pub fn delete_prefix(&self, prefix: &str) {
+        if let Ok(mut values) = self.values.write() {
+            values.retain(|k, _| !k.starts_with(prefix));
+        }
+        if let Ok(mut negative) = self.negative.write() {
+            negative.retain(|k, _| !k.starts_with(prefix));
+        }
+    }
+
+    /// Mirror of `SimpleCache.mark_not_found`.
+    pub fn mark_not_found(&self, key: String, ttl: Duration) {
+        if Self::disabled() {
+            return;
+        }
+        if let Ok(mut negative) = self.negative.write() {
+            negative.insert(key, Instant::now() + ttl);
+        }
+    }
+
+    /// Mirror of `SimpleCache.is_not_found` (lazily drops expired verdicts).
+    pub fn is_not_found(&self, key: &str) -> bool {
+        if Self::disabled() {
+            return false;
+        }
+        let mut negative = match self.negative.write() {
+            Ok(guard) => guard,
+            Err(_) => return false,
+        };
+        match negative.get(key) {
+            Some(expires_at) if Instant::now() < *expires_at => true,
+            Some(_) => {
+                negative.remove(key);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Cache-aside read: serve the entry when present and fresh, otherwise run
+    /// `fetch`, store the value, and return it. Fetch errors propagate and
+    /// store nothing (mirrors Python's get-then-set call pattern).
+    pub async fn get_or_fetch<F, Fut, E>(
+        &self,
+        key: &str,
+        ttl: Duration,
+        fetch: F,
+    ) -> Result<f64, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<f64, E>>,
+    {
+        if let Some(value) = self.get(key) {
+            return Ok(value);
+        }
+        let value = fetch().await?;
+        self.set(key.to_string(), value, ttl);
+        Ok(value)
+    }
+
+    /// Mirror of `account_balance_api.invalidate_balance_cache(account_id)`:
+    /// the exact delete list, account-scoped (plus the shared
+    /// `aggregate_quote_` / `portfolio_response` prefixes Python clears).
+    pub fn invalidate_account(&self, account_id: i32) {
+        let suffix = account_id.to_string();
+        for key in [
+            format!("balance_btc_{suffix}"),
+            format!("balance_eth_{suffix}"),
+            format!("balance_usd_{suffix}"),
+            format!("balance_usdc_{suffix}"),
+            format!("balance_usdt_{suffix}"),
+            format!("accounts_list_{suffix}"),
+            format!("aggregate_btc_{suffix}"),
+            format!("aggregate_usd_{suffix}"),
+        ] {
+            self.delete(&key);
+        }
+        self.delete_prefix("aggregate_quote_");
+        self.delete("portfolio_response");
+        self.delete_prefix("portfolio_response_");
+    }
+}
+
+impl Default for PortfolioCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+static GLOBAL: LazyLock<PortfolioCache> = LazyLock::new(PortfolioCache::new);
+
+/// Process-global cache (mirrors Python's module-global `api_cache`).
+pub fn global() -> &'static PortfolioCache {
+    &GLOBAL
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_account_scoped() {
+        assert_eq!(balance_key("BTC", 7), "balance_btc_7");
+        assert_eq!(balance_key("USDC", 7), "balance_usdc_7");
+        assert_ne!(balance_key("BTC", 7), balance_key("BTC", 8));
+        assert_eq!(price_key("BTC-USD"), "price_BTC-USD");
+        assert_eq!(aggregate_btc_key(7), "aggregate_btc_7");
+        assert_eq!(aggregate_usd_key(7), "aggregate_usd_7");
+    }
+
+    #[test]
+    fn set_get_roundtrip() {
+        let cache = PortfolioCache::new();
+        assert_eq!(cache.get("balance_btc_7"), None);
+        cache.set("balance_btc_7".to_string(), 1.5, BALANCE_TTL);
+        assert_eq!(cache.get("balance_btc_7"), Some(1.5));
+    }
+
+    #[test]
+    fn entries_expire() {
+        let cache = PortfolioCache::new();
+        cache.set("k".to_string(), 2.0, Duration::from_millis(50));
+        assert_eq!(cache.get("k"), Some(2.0));
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(cache.get("k"), None);
+    }
+
+    #[test]
+    fn delete_prefix_covers_values_and_negative() {
+        let cache = PortfolioCache::new();
+        cache.set("aggregate_quote_usd_7".to_string(), 1.0, AGGREGATE_TTL);
+        cache.set("balance_btc_7".to_string(), 2.0, BALANCE_TTL);
+        cache.mark_not_found("aggregate_quote_eur_7".to_string(), NEGATIVE_TTL);
+        cache.delete_prefix("aggregate_quote_");
+        assert_eq!(cache.get("aggregate_quote_usd_7"), None);
+        assert!(!cache.is_not_found("aggregate_quote_eur_7"));
+        assert_eq!(cache.get("balance_btc_7"), Some(2.0));
+    }
+
+    #[test]
+    fn negative_cache_honored_then_expires() {
+        let cache = PortfolioCache::new();
+        assert!(!cache.is_not_found("price_X-USD"));
+        cache.mark_not_found("price_X-USD".to_string(), Duration::from_millis(50));
+        assert!(cache.is_not_found("price_X-USD"));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!cache.is_not_found("price_X-USD"));
+    }
+
+    #[test]
+    fn invalidate_account_clears_only_that_account() {
+        let cache = PortfolioCache::new();
+        cache.set(balance_key("BTC", 7), 1.0, BALANCE_TTL);
+        cache.set(balance_key("BTC", 8), 8.0, BALANCE_TTL);
+        cache.set(price_key("BTC-USD"), 64000.0, PRICE_TTL);
+        cache.set("aggregate_quote_usd_7".to_string(), 5.0, AGGREGATE_TTL);
+        cache.invalidate_account(7);
+        assert_eq!(cache.get(&balance_key("BTC", 7)), None);
+        assert_eq!(cache.get(&balance_key("BTC", 8)), Some(8.0));
+        assert_eq!(cache.get(&price_key("BTC-USD")), Some(64000.0));
+        assert_eq!(cache.get("aggregate_quote_usd_7"), None);
+    }
+
+    #[tokio::test]
+    async fn get_or_fetch_serves_cached_without_refetch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = PortfolioCache::new();
+        let calls = AtomicUsize::new(0);
+        let first = cache
+            .get_or_fetch("balance_btc_7", BALANCE_TTL, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok::<f64, ()>(3.0)
+            })
+            .await
+            .unwrap();
+        let second = cache
+            .get_or_fetch("balance_btc_7", BALANCE_TTL, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok::<f64, ()>(9.0)
+            })
+            .await
+            .unwrap();
+        assert_eq!((first, second), (3.0, 3.0));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn get_or_fetch_propagates_fetch_errors_uncached() {
+        let cache = PortfolioCache::new();
+        let err = cache
+            .get_or_fetch("balance_btc_7", BALANCE_TTL, || async {
+                Err::<f64, &str>("boom")
+            })
+            .await;
+        assert_eq!(err, Err("boom"));
+        assert_eq!(cache.get("balance_btc_7"), None);
+    }
+
+    #[test]
+    fn response_body_roundtrip_and_expiry() {
+        use serde_json::json;
+        let cache = PortfolioCache::new();
+        let key = portfolio_acct_key(7);
+        assert_eq!(key, "portfolio_acct_7");
+        assert_eq!(cache.get_body(&key), None);
+        cache.set_body(
+            &key,
+            json!({"total_usd_value": 100.0}),
+            Duration::from_millis(50),
+        );
+        assert_eq!(
+            cache.get_body(&key),
+            Some(json!({"total_usd_value": 100.0}))
+        );
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(cache.get_body(&key), None);
+    }
+
+    #[test]
+    fn env_switch_parsing() {
+        assert!(!PortfolioCache::disabled_by_env(None));
+        assert!(!PortfolioCache::disabled_by_env(Some("")));
+        assert!(!PortfolioCache::disabled_by_env(Some("0")));
+        assert!(PortfolioCache::disabled_by_env(Some("1")));
+    }
+}
