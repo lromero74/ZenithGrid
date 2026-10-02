@@ -282,6 +282,64 @@ def fillability_verdict(key: tuple[str, str], *, eligible_products: Any) -> str:
     return PARKED_TRANSIENT
 
 
+# Consecutive repair cycles with 404-class failures before a product counts
+# as confirmed-dead (P1d). At the default repair cadence this is ~5 minutes
+# of unfillability — long enough that a transient outage never parks a live
+# pair, short enough that a delisting stops holding warmup open promptly.
+DEAD_PRODUCT_CONFIRM_CYCLES = 5
+
+
+def is_unfillable_error(message: Any) -> bool:
+    """Whether a repair error means the exchange has no such product.
+
+    Counts 404-class failures only (missing product/ticker/candles).
+    INVALID_ARGUMENT is deliberately excluded: it signals a bad request on
+    our side, and a client bug must never park a series. Non-404 errors are
+    neither strikes nor resets — callers treat them as neutral.
+    """
+    text = str(message or "").lower()
+    return (
+        "404" in text
+        or "not_found" in text
+        or "not found" in text
+        or "no such product" in text
+        or "unknown product" in text
+    )
+
+
+class DeadProductTracker:
+    """Consecutive-404 confirmation that a product is dead (P1d).
+
+    Stream-global by design, like the listing it corroborates: whether
+    Coinbase lists OMNI-USD is exchange truth, not per-account state (the
+    account-scoped position handling this feeds is a separate round).
+    In-memory only — a restart re-detects within a few cycles, so nothing
+    can get stuck parked by stale state.
+    """
+
+    def __init__(self, confirm_cycles: int = DEAD_PRODUCT_CONFIRM_CYCLES) -> None:
+        self._confirm_cycles = confirm_cycles
+        self._strikes: dict[str, int] = {}
+
+    def note_failure(self, product_id: str, message: Any) -> None:
+        """Record one repair-cycle failure; counts only 404-class errors."""
+        if is_unfillable_error(message):
+            self._strikes[product_id] = self._strikes.get(product_id, 0) + 1
+
+    def note_success(self, product_id: str) -> None:
+        """Reset on any success (backfilled data or a quiet-but-alive
+        window): the product proved fillable, and a relist auto-clears."""
+        self._strikes.pop(product_id, None)
+
+    def confirmed(self, product_id: str) -> bool:
+        """Whether the product reached the confirmation threshold."""
+        return self._strikes.get(product_id, 0) >= self._confirm_cycles
+
+    def confirmed_products(self) -> set[str]:
+        """All currently confirmed-dead products."""
+        return {product for product, strikes in self._strikes.items() if strikes >= self._confirm_cycles}
+
+
 def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:
     """Series whose backfill failed only because the requested window starts
     before any stored candle and no prior close exists (young coins with no
@@ -454,6 +512,16 @@ class StreamCandleRepairMixin:
                     self._repair_quiet_keys |= set(result.quiet_windows) | unfillable
                     self._repair_quiet_keys -= set(result.completed)
                     self._repair_quiet_keys &= requested
+                    # P1d: feed the dead-product tracker from the same
+                    # per-cycle outcome. 404-class errors strike; completed
+                    # data and quiet-but-alive windows clear (relist
+                    # auto-clears). Anything else is neutral.
+                    dead = getattr(self, "_dead_tracker", None)
+                    if dead is not None:
+                        for error_key, message in (result.errors or {}).items():
+                            dead.note_failure(error_key[0], message)
+                        for done_key in set(result.completed) | set(result.quiet_windows):
+                            dead.note_success(done_key[0])
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,
