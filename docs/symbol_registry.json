@@ -1759,15 +1759,21 @@
   "backend/app/market_stream/candle_history_store.py": {
     "classes": {},
     "functions": [
+      "_as_aware_utc",
       "_decimal",
       "_to_candle",
       "_to_record",
       "_trim_series",
       "_trim_statement",
       "_upsert_statement",
+      "_validate_stored_row",
+      "find_resume_holes",
       "history_window_limit",
+      "is_resume_window_stale",
       "load_history_windows",
-      "persist_one_series"
+      "persist_one_series",
+      "sweep_dropped_series",
+      "trim_lookback_for"
     ]
   },
   "backend/app/market_stream/candle_store.py": {
@@ -2347,10 +2353,12 @@
         "_ensure_history_flusher",
         "_history_flush_loop",
         "_init_history_state",
+        "_maybe_sweep_dropped_history",
         "_persist_one_chunk",
         "configure_history_persistence",
         "flush_history_buffer",
         "history_buffer_depth",
+        "history_last_cycle_complete_age_seconds",
         "history_last_flush_age_seconds",
         "history_lookbacks",
         "persist_closed_history",
@@ -2360,6 +2368,7 @@
       ]
     },
     "functions": [
+      "history_resume_enabled",
       "history_writes_enabled"
     ]
   },

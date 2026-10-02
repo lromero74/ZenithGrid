@@ -1,0 +1,567 @@
+"""P1a remainder: exchange-scoped persisted candle history (C-058 verdict).
+
+Tests-first coverage for:
+- migration 108 / model / fresh-install / parity/schema.sql agreement (guard);
+- exchange scoping on every statement touching the table (D3);
+- CANDLE_HISTORY_RESUME kill switch on the resume READ path;
+- trim guards at the flusher chunk site + dropped-pair grace sweep (D2);
+- resume validation: source-guard rows, holes, stale stores (D4);
+- flush pruning of buffered entries whose series left requirements (S2).
+"""
+
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from unittest.mock import AsyncMock
+
+import pytest
+from sqlalchemy import insert, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
+
+from app.market_stream.models import ClosedCandle
+from app.models import Base
+from app.models.trading import StreamCandleHistory
+
+BASE_START = 1783857600  # aligned to every supported timeframe
+NOW = datetime(2026, 9, 28, 12, 0, tzinfo=timezone.utc)
+
+
+def _data_now(newest_start: int) -> datetime:
+    """Reference time just past fixture data: fresh for resume, never stale."""
+    return datetime.fromtimestamp(newest_start + 300, tz=timezone.utc)
+
+
+_TEST_PG_URL = os.environ.get("TEST_DATABASE_URL", "")
+_NEEDS_PG = pytest.mark.skipif(
+    "postgresql" not in _TEST_PG_URL,
+    reason="needs TEST_DATABASE_URL pointing at scratch PostgreSQL",
+)
+
+EXPECTED_PK = ("exchange", "product_id", "timeframe", "start")
+
+
+def _candle(
+    start: int,
+    *,
+    product_id: str = "BTC-USD",
+    timeframe: str = "FIVE_MINUTE",
+    close: str = "100.5",
+) -> ClosedCandle:
+    close_decimal = Decimal(close)
+    return ClosedCandle(
+        product_id=product_id,
+        timeframe=timeframe,
+        start=start,
+        open=Decimal("100.1"),
+        high=max(Decimal("101.2"), close_decimal),
+        low=min(Decimal("99.9"), close_decimal),
+        close=close_decimal,
+        volume=Decimal("1.25"),
+        trade_count=12,
+    )
+
+
+def _load_migration_108():
+    """Load migration 108 by path.
+
+    The leading-digit filename is not importable, and backend/tests/migrations
+    shadows the backend/migrations package in-suite, so the real package is
+    given priority for the load and every trace is unwound afterwards.
+    """
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    backend_dir = str(Path(__file__).resolve().parents[2])
+    path = Path(backend_dir) / "migrations" / "108_stream_candle_history_exchange.py"
+    shadowed = {
+        key: module for key, module in sys.modules.items()
+        if key == "migrations" or key.startswith("migrations.")
+    }
+    for key in shadowed:
+        del sys.modules[key]
+    if backend_dir in sys.path:
+        sys.path.remove(backend_dir)
+    sys.path.insert(0, backend_dir)
+    before = set(sys.modules)
+    try:
+        spec = importlib.util.spec_from_file_location("migration_108_exchange", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        for key in set(sys.modules) - before:
+            del sys.modules[key]
+        sys.modules.update(shadowed)
+        if backend_dir in sys.path:
+            sys.path.remove(backend_dir)
+
+
+def _mock_redis():
+    from unittest.mock import MagicMock
+
+    redis = MagicMock()
+    redis.get = AsyncMock(return_value=None)
+    redis.lrange = AsyncMock(return_value=[])
+    pipeline = MagicMock()
+    pipeline.execute = AsyncMock()
+    redis.pipeline.return_value = pipeline
+    return redis
+
+
+def _session_factory(async_engine):
+    return async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+
+
+def _series(starts, **kwargs):
+    return [_candle(start, **kwargs) for start in starts]
+
+
+def _pipeline(requirements, async_engine):
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    pipeline = StreamCandlePipeline(redis=_mock_redis())
+    pipeline.configure_requirements(requirements)
+    pipeline.configure_history_persistence(_session_factory(async_engine))
+    return pipeline
+
+
+class TestMigratedSchemaAgreement:
+    """Guard: migration SQL, model, fresh install, and parity dump agree."""
+
+    def test_model_pk_is_exchange_scoped(self):
+        table = StreamCandleHistory.__table__
+        assert tuple(col.name for col in table.primary_key.columns) == EXPECTED_PK
+        exchange = table.columns["exchange"]
+        assert exchange.nullable is False
+        assert exchange.server_default is not None and exchange.server_default.arg == "coinbase"
+
+    def test_model_has_no_secondary_indexes(self):
+        assert StreamCandleHistory.__table__.indexes == set()
+
+    def test_migration108_swaps_pk_in_place(self):
+        migration = _load_migration_108()
+        pg_sql = migration.PG_UPGRADE_SQL
+        assert "ADD COLUMN" in pg_sql and "exchange" in pg_sql
+        assert "CREATE UNIQUE INDEX" in pg_sql
+        for column in EXPECTED_PK:
+            assert column in pg_sql
+        assert "DROP CONSTRAINT" in pg_sql
+        assert "ADD CONSTRAINT" in pg_sql and "USING INDEX" in pg_sql
+        assert pg_sql.strip().upper().startswith("BEGIN")
+        assert pg_sql.strip().upper().endswith("COMMIT;")
+        assert migration.needs_upgrade(("product_id", "timeframe", "start")) is True
+        assert migration.needs_upgrade(list(EXPECTED_PK)) is False
+        assert "exchange" in migration.SQLITE_UPGRADE_STATEMENTS[0]
+
+    def test_fresh_install_schema_matches_model(self):
+        from sqlalchemy import create_engine
+
+        engine = create_engine(
+            "sqlite:///:memory:",
+            execution_options={"schema_translate_map": {
+                "auth": None, "trading": None, "reporting": None,
+                "social": None, "content": None, "system": None,
+            }},
+        )
+        try:
+            Base.metadata.create_all(engine, tables=[StreamCandleHistory.__table__])
+            with engine.connect() as connection:
+                info = connection.exec_driver_sql("PRAGMA table_info(stream_candle_history)").all()
+                pk_cols = tuple(row[1] for row in sorted(info, key=lambda row: row[5]) if row[5] > 0)
+                assert pk_cols == EXPECTED_PK
+                assert "exchange" in {row[1] for row in info}
+                indexes = connection.exec_driver_sql(
+                    "SELECT name, sql FROM sqlite_master "
+                    "WHERE type = 'index' AND tbl_name = 'stream_candle_history'"
+                ).all()
+                assert all(row[0].startswith("sqlite_autoindex") for row in indexes), indexes
+        finally:
+            engine.dispose()
+
+    def test_parity_schema_sql_matches_model(self):
+        from pathlib import Path
+
+        schema = Path(__file__).resolve().parents[3] / "parity" / "schema.sql"
+        block = re.search(
+            r"CREATE TABLE trading\.stream_candle_history \((.*?)\);",
+            schema.read_text(),
+            re.DOTALL,
+        )
+        assert block is not None, "parity/schema.sql must define trading.stream_candle_history"
+        columns = [
+            line.strip().split()[0]
+            for line in block.group(1).splitlines()
+            if line.strip() and not line.strip().startswith("CONSTRAINT")
+        ]
+        assert columns == [column.name for column in StreamCandleHistory.__table__.columns]
+        text = schema.read_text()
+        pk = re.search(
+            r"ADD CONSTRAINT stream_candle_history_pkey PRIMARY KEY \((.*?)\)",
+            text,
+        )
+        assert pk is not None
+        assert tuple(part.strip() for part in pk.group(1).split(",")) == EXPECTED_PK
+
+    def test_reverse_migration_is_documented_and_guarded(self):
+        from pathlib import Path
+
+        reverse = (
+            Path(__file__).resolve().parents[2]
+            / "migrations"
+            / "108_stream_candle_history_exchange.DOWN.sql"
+        )
+        assert reverse.exists(), "reverse migration script must exist and never be run"
+        text = reverse.read_text()
+        assert "NEVER RUN" in text
+        assert "single exchange" in text
+        assert "stream_candle_history_pkey" in text
+
+
+class TestExchangeCollision:
+    """Same product/start on two sources never collide or leak (both backends)."""
+
+    @pytest.mark.asyncio
+    async def test_two_exchanges_keep_independent_rows(self, async_engine):
+        from app.market_stream.candle_history_store import load_history_windows, persist_one_series
+
+        factory = _session_factory(async_engine)
+        lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START]), 5, exchange="coinbase"
+        )
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", [_candle(BASE_START, close="999.0")], 5,
+            exchange="kraken",
+        )
+        coinbase = await load_history_windows(factory, lookbacks, exchange="coinbase")
+        kraken = await load_history_windows(factory, lookbacks, exchange="kraken")
+        assert [candle.close for candle in coinbase[("BTC-USD", "FIVE_MINUTE")]] == [Decimal("100.5")]
+        assert [candle.close for candle in kraken[("BTC-USD", "FIVE_MINUTE")]] == [Decimal("999.0")]
+
+    @pytest.mark.asyncio
+    async def test_upsert_on_one_exchange_leaves_the_other(self, async_engine):
+        from app.market_stream.candle_history_store import load_history_windows, persist_one_series
+
+        factory = _session_factory(async_engine)
+        lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START]), 5, exchange="kraken"
+        )
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", [_candle(BASE_START, close="101.0")], 5,
+            exchange="coinbase",
+        )
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", [_candle(BASE_START, close="102.0")], 5,
+            exchange="coinbase",
+        )
+        kraken = await load_history_windows(factory, lookbacks, exchange="kraken")
+        assert [candle.close for candle in kraken[("BTC-USD", "FIVE_MINUTE")]] == [Decimal("100.5")]
+
+
+@_NEEDS_PG
+class TestMigratedSchemaUpsertAndTrimPG:
+    """Real upsert AND trim statements against the migrated schema (scratch pg)."""
+
+    @pytest.mark.asyncio
+    async def test_upsert_conflict_target_matches_migrated_unique_index(self, async_engine):
+        from app.market_stream.candle_history_store import load_history_windows, persist_one_series
+
+        factory = _session_factory(async_engine)
+        lookbacks = {("BTC-USD", "FIVE_MINUTE"): 3}
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START]), 3)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", [_candle(BASE_START, close="103.0")], 3
+        )
+        loaded = await load_history_windows(factory, lookbacks)
+        assert len(loaded[("BTC-USD", "FIVE_MINUTE")]) == 1
+        assert loaded[("BTC-USD", "FIVE_MINUTE")][0].close == Decimal("103.0")
+
+    @pytest.mark.asyncio
+    async def test_trim_is_exchange_scoped(self, async_engine):
+        from app.market_stream.candle_history_store import load_history_windows, persist_one_series
+
+        factory = _session_factory(async_engine)
+        lookbacks = {("BTC-USD", "FIVE_MINUTE"): 2}
+        old_starts = [BASE_START + 300 * index for index in range(6)]
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series(old_starts), 100, exchange="kraken"
+        )
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series(old_starts), 2, exchange="coinbase"
+        )
+        kraken = await load_history_windows(
+            factory, {("BTC-USD", "FIVE_MINUTE"): 100}, exchange="kraken"
+        )
+        coinbase = await load_history_windows(factory, lookbacks, exchange="coinbase")
+        assert [candle.start for candle in kraken[("BTC-USD", "FIVE_MINUTE")]] == old_starts
+        assert [candle.start for candle in coinbase[("BTC-USD", "FIVE_MINUTE")]] == old_starts[-3:]
+
+
+class TestResumeKillSwitch:
+    """CANDLE_HISTORY_RESUME gates the resume READ path; writes are separate."""
+
+    @pytest.mark.asyncio
+    async def test_off_is_cold_start_with_no_reads(self, async_engine, monkeypatch):
+        monkeypatch.setenv("CANDLE_HISTORY_RESUME", "OFF")
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        calls = []
+
+        async def _factory():
+            calls.append(1)
+            raise AssertionError("no reads when resume is off")
+
+        restored = await pipeline.restore_history_windows(_factory)
+        assert restored == {}
+        assert calls == []
+        assert pipeline.store.get_history("BTC-USD", "FIVE_MINUTE") == ()
+
+    @pytest.mark.asyncio
+    async def test_on_reads_validated_windows(self, async_engine, monkeypatch):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        monkeypatch.setenv("CANDLE_HISTORY_RESUME", "ON")
+        factory = _session_factory(async_engine)
+        requirements = {("BTC-USD", "FIVE_MINUTE"): 5}
+        candles = _series([BASE_START + 300 * index for index in range(6)])
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", candles, 5)
+        pipeline = _pipeline(requirements, async_engine)
+        restored = await pipeline.restore_history_windows(factory, now=_data_now(BASE_START + 1500))
+        assert restored == {("BTC-USD", "FIVE_MINUTE"): 6}
+        assert pipeline.store.get_history("BTC-USD", "FIVE_MINUTE") == tuple(candles)
+
+
+class TestTrimGuards:
+    """D2: no trim on empty/unvalidated requirements; grace sweep for dropped pairs."""
+
+    @pytest.mark.asyncio
+    async def test_empty_requirements_delete_nothing(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        old = _series([BASE_START + 300 * index for index in range(8)])
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", old, 100)
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        pipeline._requirements = {}
+        assert await pipeline._persist_one_chunk(factory, "BTC-USD", "FIVE_MINUTE", old, 5) == 0
+        async with factory() as session:
+            rows = (await session.execute(select(StreamCandleHistory))).scalars().all()
+        assert len(rows) == 8
+
+    @pytest.mark.asyncio
+    async def test_unknown_series_chunk_writes_nothing(self, async_engine):
+        factory = _session_factory(async_engine)
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        assert await pipeline._persist_one_chunk(
+            factory, "NOPE-USD", "FIVE_MINUTE", _series([BASE_START]), 5
+        ) == 0
+        async with factory() as session:
+            rows = (await session.execute(select(StreamCandleHistory))).scalars().all()
+        assert rows == []
+
+    @pytest.mark.asyncio
+    async def test_dropped_pair_survives_grace(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series, sweep_dropped_series
+
+        factory = _session_factory(async_engine)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START, BASE_START + 300]), 5
+        )
+        result = await sweep_dropped_series(factory, {}, now=NOW)
+        assert result["rows_deleted"] == 0
+        result = await sweep_dropped_series(
+            factory, {("ETH-USD", "FIVE_MINUTE"): 5}, now=NOW
+        )
+        assert result["rows_deleted"] == 0
+        assert result["series_surviving_grace"] == 1
+
+    @pytest.mark.asyncio
+    async def test_sweep_deletes_only_past_grace_and_respects_cap(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series, sweep_dropped_series
+
+        factory = _session_factory(async_engine)
+        stale_starts = [BASE_START + 300 * index for index in range(5)]
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", _series(stale_starts), 100)
+        old = (NOW - timedelta(days=8)).replace(tzinfo=None)
+        async with factory() as session:
+            async with session.begin():
+                await session.execute(update(StreamCandleHistory).values(updated_at=old))
+        first = await sweep_dropped_series(
+            factory, {("ETH-USD", "FIVE_MINUTE"): 5}, now=NOW, delete_cap=2
+        )
+        assert first["rows_deleted"] == 2
+        second = await sweep_dropped_series(
+            factory, {("ETH-USD", "FIVE_MINUTE"): 5}, now=NOW, delete_cap=100
+        )
+        assert second["rows_deleted"] == 3
+        assert second["series_swept"] == 1
+
+
+class TestResumeValidation:
+    """D4: corrupt rejected, holes stay repair work, stale ignored, unverified unwarm."""
+
+    @pytest.mark.asyncio
+    async def test_corrupt_row_rejected_valid_kept(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START, BASE_START + 600]), 5
+        )
+        async with factory() as session:
+            async with session.begin():
+                await session.execute(
+                    insert(StreamCandleHistory).values(
+                        exchange="coinbase",
+                        product_id="BTC-USD",
+                        timeframe="FIVE_MINUTE",
+                        start=BASE_START + 1,
+                        open=Decimal("-4.0"),
+                        high=Decimal("1.0"),
+                        low=Decimal("2.0"),
+                        close=Decimal("1.0"),
+                        volume=Decimal("1.0"),
+                        trade_count=1,
+                        is_synthetic=False,
+                        synthetic_count=0,
+                        synthetic_total=0,
+                    )
+                )
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        restored = await pipeline.restore_history_windows(factory, now=_data_now(BASE_START + 600))
+        assert restored == {("BTC-USD", "FIVE_MINUTE"): 2}
+        assert [candle.start for candle in pipeline.store.get_history("BTC-USD", "FIVE_MINUTE")] == [
+            BASE_START,
+            BASE_START + 600,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_hole_stays_repair_work_for_exactly_the_hole(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        stored = [
+            candle
+            for candle in _series([BASE_START + 300 * index for index in range(6)])
+            if candle.start != BASE_START + 600
+        ]
+        await persist_one_series(factory, "BTC-USD", "FIVE_MINUTE", stored, 5)
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        await pipeline.restore_history_windows(factory, now=_data_now(BASE_START + 1500))
+        assert ("BTC-USD", "FIVE_MINUTE") in pipeline.get_warming_requirements()
+        held = pipeline.store.get_history("BTC-USD", "FIVE_MINUTE")
+        missing = {
+            start
+            for start in range(held[0].start, held[-1].start + 1, 300)
+            if start not in {candle.start for candle in held}
+        }
+        assert missing == {BASE_START + 600}
+
+    @pytest.mark.asyncio
+    async def test_stale_store_treated_as_empty(self, async_engine):
+        from app.market_stream.candle_history_store import persist_one_series
+
+        factory = _session_factory(async_engine)
+        ancient = datetime(2020, 1, 1, tzinfo=timezone.utc).timestamp()
+        ancient_base = int(ancient // 300 * 300)
+        await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE",
+            _series([ancient_base + 300 * index for index in range(6)]), 5,
+        )
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        assert await pipeline.restore_history_windows(factory, now=NOW) == {}
+        assert pipeline.store.get_history("BTC-USD", "FIVE_MINUTE") == ()
+
+    @pytest.mark.asyncio
+    async def test_unverified_series_not_counted_warm(self, async_engine):
+        factory = _session_factory(async_engine)
+        async with factory() as session:
+            async with session.begin():
+                await session.execute(
+                    insert(StreamCandleHistory).values(
+                        exchange="coinbase",
+                        product_id="BTC-USD",
+                        timeframe="FIVE_MINUTE",
+                        start=BASE_START + 7,
+                        open=Decimal("1.0"),
+                        high=Decimal("1.0"),
+                        low=Decimal("1.0"),
+                        close=Decimal("1.0"),
+                        volume=Decimal("1.0"),
+                        trade_count=0,
+                        is_synthetic=False,
+                        synthetic_count=0,
+                        synthetic_total=0,
+                    )
+                )
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        assert await pipeline.restore_history_windows(factory, now=NOW) == {}
+        assert ("BTC-USD", "FIVE_MINUTE") in pipeline.get_warming_requirements()
+
+
+class TestBufferPrune:
+    """S2: flush prunes buffered entries whose series left requirements."""
+
+    @pytest.mark.asyncio
+    async def test_flush_prunes_dropped_series_and_counts(self, async_engine):
+        from app.market_stream.candle_history_store import load_history_windows
+
+        pipeline = _pipeline(
+            {("BTC-USD", "FIVE_MINUTE"): 5, ("ETH-USD", "FIVE_MINUTE"): 5}, async_engine
+        )
+        assert pipeline.persist_closed_history(_series([BASE_START])) == 1
+        assert pipeline.persist_closed_history(_series([BASE_START], product_id="ETH-USD")) == 1
+        pipeline._requirements.pop(("ETH-USD", "FIVE_MINUTE"))
+        assert await pipeline.flush_history_buffer() == 1
+        assert pipeline.history_buffer_pruned == 1
+        assert pipeline.history_buffer_depth() == 0
+        factory = _session_factory(async_engine)
+        loaded = await load_history_windows(factory, {("BTC-USD", "FIVE_MINUTE"): 5})
+        assert [candle.start for candle in loaded[("BTC-USD", "FIVE_MINUTE")]] == [BASE_START]
+
+    def test_pruned_counter_is_zero_by_default(self, async_engine):
+        pipeline = _pipeline({("BTC-USD", "FIVE_MINUTE"): 5}, async_engine)
+        assert pipeline.history_buffer_pruned == 0
+
+
+class TestWriterSynchronousCommit:
+    """C-063 lever 1: the writer transaction sets synchronous_commit off on
+    PostgreSQL only (reconstructible data skips per-commit WAL fsync), and
+    the setting never leaks past the commit (SET LOCAL scope)."""
+
+    @pytest.mark.asyncio
+    async def test_set_local_issued_on_writer_path_only(self, async_engine):
+        from sqlalchemy import event, text
+
+        from app.market_stream.candle_history_store import persist_one_series
+
+        statements: list[str] = []
+
+        def _record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(async_engine.sync_engine, "after_cursor_execute", _record)
+        try:
+            factory = _session_factory(async_engine)
+            await persist_one_series(
+                factory, "BTC-USD", "FIVE_MINUTE", _series([BASE_START]), 5
+            )
+        finally:
+            event.remove(async_engine.sync_engine, "after_cursor_execute", _record)
+        backend = async_engine.sync_engine.url.get_backend_name()
+        sets = [s for s in statements if "synchronous_commit" in s]
+        if backend == "postgresql":
+            assert len(sets) == 1, statements
+            first_insert = next(
+                index
+                for index, stmt in enumerate(statements)
+                if stmt.lstrip().upper().startswith("INSERT")
+            )
+            assert statements.index(sets[0]) < first_insert
+            async with async_engine.connect() as conn:
+                outside = (await conn.execute(text("SHOW synchronous_commit"))).scalar()
+            assert outside != "off"
+        else:
+            assert sets == []
