@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.57.35] - 2026-10-02
+
+### Added
+
+- Candle checkpointing is much cheaper: steady closes now prove the stored window with a tiny check instead of resending the whole history every time (a few hundred microseconds per series instead of milliseconds, far less data sent to Redis), with automatic full re-sends if anything ever disagrees, if the process restarts, or on a regular schedule. Dead-product detection gained a second signal: the high-rate price path now feeds the same shared counter as the repair loop (at most one strike per pair per 5-minute window), so delisted pairs park within about half an hour of a restart instead of waiting on repair cycles alone.
+
 ## [v3.57.34] - 2026-10-02
 
 ### Fixed
