@@ -42,7 +42,8 @@ from app.market_stream.repair_coordination import (
     LiveRepairTelemetry, StreamCandleRepairMixin, log_repair_result, publish_parity_forever,
 )
 from app.market_stream.repair_coordination import (
-    PARKED_EXEMPT, fillability_verdict, rebalance_rest_budget, stuck_live_gaps, update_repair_backoff,
+    PARKED_EXEMPT, DeadProductTracker, fillability_verdict, rebalance_rest_budget, stuck_live_gaps,
+    update_repair_backoff,
 )
 from app.market_stream.recovery_exercise import (
     RecoveryExerciseCommand,
@@ -152,6 +153,10 @@ class CoinbaseStreamSupervisor(
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
         self._live_gap_unhealed: dict[tuple[str, str], int] = {}
+        # P1d: consecutive-404 confirmation per product (stream-global
+        # exchange truth, like the listing). Feeds from the repair loop;
+        # read when computing parked_exempt for warmup.
+        self._dead_tracker = DeadProductTracker()
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         rest_profile = resolve_stream_rest_profile(getattr(self.config, "rest_profile", "conservative"))
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
@@ -519,13 +524,21 @@ class CoinbaseStreamSupervisor(
             # product is missing from the cached exchange listing are
             # delisted: repair can never fill them, so they leave the
             # warmup denominator instead of holding the bar open.
+            # P1d: confirmed-dead products force-include even when they never
+            # entered parked (a subscribed dead pair reads as "listed", so
+            # the verdict alone can never exempt it).
             parked = stuck_live_gaps(self._live_gap_unhealed) | self._repair_quiet_keys
             eligible = set(self._desired_eligible_products) | set(self._eligible_products)
+            dead = getattr(self, "_dead_tracker", None)
+            dead_keys = (
+                {key for key in self._requirements if dead.confirmed(key[0])}
+                if dead is not None else set()
+            )
             exempt = {
                 key for key in parked
                 if key in self._requirements
                 and fillability_verdict(key, eligible_products=eligible) == PARKED_EXEMPT
-            }
+            } | dead_keys
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
                     self._warmup_row(store, product_id, timeframe, lookback, now)
