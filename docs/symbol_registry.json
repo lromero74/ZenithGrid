@@ -1165,7 +1165,8 @@
     },
     "functions": [
       "_account_balance_lock",
-      "_get_account_lock"
+      "_get_account_lock",
+      "_note_price_outcome"
     ]
   },
   "backend/app/exchange_clients/prop_guard.py": {
@@ -2440,6 +2441,7 @@
         "confirmed_products",
         "note_cycle",
         "note_failure",
+        "note_observation",
         "note_success"
       ],
       "LiveRepairTelemetry": [

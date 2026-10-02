@@ -65,6 +65,25 @@ async def _account_balance_lock(account_id: int):
         lock.release()
 
 
+def _note_price_outcome(product_id: str, *, price: Optional[float] = None, error: Optional[Exception] = None) -> None:
+    """Feed the shared dead-product tracker (P1d round 3) from the high-rate
+    price path. A returned price is proof of life (clears); a 404-class
+    failure strikes once per observation window; anything else is neutral.
+    Lazily imported (same pattern as the public_market_data import in
+    get_price) so exchange_clients never depends on market_stream at module
+    load. Silent by design — the round-1 throttle owns all logging here."""
+    try:
+        from app.market_stream import repair_coordination
+        tracker = repair_coordination.dead_product_tracker
+    except Exception:
+        return
+    if error is None:
+        if price:
+            tracker.note_success(product_id)
+    else:
+        tracker.note_observation(product_id, error, now_timestamp=time.time())
+
+
 class PaperTradingClient(ExchangeClient):
     """
     Simulated exchange client for paper trading.
@@ -301,15 +320,23 @@ class PaperTradingClient(ExchangeClient):
         Falls back to the public (no-auth) Coinbase API when no real_client.
         """
         if self.real_client:
-            return await self.real_client.get_current_price(product_id)
+            try:
+                price = await self.real_client.get_current_price(product_id)
+            except Exception as error:
+                _note_price_outcome(product_id, error=error)
+                raise
+            _note_price_outcome(product_id, price=price)
+            return price
 
         try:
             from app.coinbase_api import public_market_data
             price = await public_market_data.get_current_price(product_id)
         except Exception as e:
             self._warn_throttled(product_id, f"Public API price fetch failed for {product_id}: {e}")
+            _note_price_outcome(product_id, error=e)
             return None
         self._warn_state.pop(product_id, None)
+        _note_price_outcome(product_id, price=price)
         return price
 
     async def get_all_balances(self) -> Dict[str, float]:
