@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.1] - 2026-10-02
+
+### Fixed
+
+- Price-bar ice now deepens against the safety orders actually drawn on the bar (the last drawn one sits at about 85% depth) instead of the whole hidden ladder, so a loss close to your last visible safety order shows frost, icicles and snow instead of only a flat blue bar.
+
 ## [v3.58.0] - 2026-10-02
 
 ### Added

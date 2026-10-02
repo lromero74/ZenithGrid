@@ -110,9 +110,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
     // Get lowest VISIBLE DCA price for range calculation, so hidden far-off
     // levels don't compress the bar into the screenshot's flat line.
-    // Whole-ladder floor (not just visible levels): ice depth is measured against it.
-    const lowestLadderPrice = allDcaPrices.length > 0
-      ? allDcaPrices[allDcaPrices.length - 1].price
+    // Ice depth is measured against the lowest safety order DRAWN on the bar (hidden
+    // far-off levels would stretch the scale so a deep loss never looked frozen).
+    const lowestLadderPrice = dcaPrices.length > 0
+      ? dcaPrices[dcaPrices.length - 1].price
       : entryPrice * 0.9
     const lowestDCAPrice = dcaPrices.length > 0 ? dcaPrices[dcaPrices.length - 1].price : null
 
