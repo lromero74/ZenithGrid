@@ -109,3 +109,31 @@ async def test_partial_then_full_close_accumulates_deal_profit():
     assert pos.profit_quote == pytest.approx(18.0)
     assert pos.profit_usd == pytest.approx(18.0)
     assert pos.profit_percentage == pytest.approx(18.0 / 206.0 * 100.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "held, sold, precision, expect_closed",
+    [
+        (0.321, 0.32, 2, True),          # NMR deal #1182: 0.001 left, lot size 0.01 -> unsellable crumb
+        (10.1, 10.0, 0, True),           # AIOZ-style whole-unit pair: 0.1 left, lot size 1
+        (0.35, 0.34, 2, False),          # exactly one lot left (float 0.0099999...) is still sellable
+        (0.35, 0.32, 2, False),          # three lots left
+        (2.0, 1.0, 8, False),            # ordinary partial
+    ],
+)
+async def test_remainder_below_lot_size_closes_the_deal(held, sold, precision, expect_closed):
+    """A sale that leaves less than the exchange's smallest sellable unit can never be
+    completed, so the deal is a full close (the crumb stays in the wallet) instead of an
+    open 'dust' deal that sits in Positions forever."""
+    from unittest.mock import patch
+
+    pos = _position(total_base_acquired=held, total_quote_spent=held * 10, entry_fees_quote=0.0)
+    with patch("app.trading_engine.sell_bookkeeping.get_base_precision", return_value=precision):
+        trade, _profit, _pct = await _create_sell_trade_record(
+            _db(), _exchange(), pos, "OID-D", "NMR-USD",
+            actual_base_sold=sold, quote_received=sold * 12.0,
+            actual_price=12.0, fee_quote=0.0, signal_data=None,
+        )
+    assert (pos.status == "closed") is expect_closed
+    assert trade.trade_type == ("sell" if expect_closed else "partial_sell")

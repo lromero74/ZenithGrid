@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.6] - 2026-10-02
+
+### Fixed
+
+- A deal whose take-profit sale leaves only a crumb smaller than the exchange's smallest sellable unit (for example 0.001 NMR after selling 0.32 at a 0.01 step) now closes instead of sitting open as a "dust" deal forever. The crumb stays in the wallet, and the whole deal's cost and proceeds are booked as one close.
+
 ## [v3.58.5] - 2026-10-02
 
 ### Changed
