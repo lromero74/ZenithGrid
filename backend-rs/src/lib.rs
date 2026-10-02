@@ -18,6 +18,7 @@ pub mod friend_limiter;
 pub mod jbody;
 pub mod params;
 pub mod performance;
+pub mod portfolio_cache;
 pub mod pyfmt;
 pub mod pytime;
 pub mod ratelimit;

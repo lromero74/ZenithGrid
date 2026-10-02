@@ -41,6 +41,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::exchange;
 use crate::jbody::{self, Errors};
 use crate::params::Params;
+use crate::portfolio_cache;
 use crate::pyfmt::no_neg_zero;
 use crate::pytime::{opt_iso, utcnow};
 
@@ -716,6 +717,18 @@ fn paper_wallet(raw: Option<&str>) -> [f64; 5] {
 /// `public_market_data.get_current_price` calls on the paper path of
 /// `get_account_balances`: any failure is an unhandled 500, like Python).
 async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
+    // Price cache mirrors Python's `price_` keys (PRICE_CACHE_TTL) with the
+    // same negative-cache behavior on 404-class failures.
+    let cache = portfolio_cache::global();
+    let key = portfolio_cache::price_key(product_id);
+    if cache.is_not_found(&key) {
+        return Err(ApiError::internal(format!(
+            "public ticker {product_id} not found (negative cached)"
+        )));
+    }
+    if let Some(cached) = cache.get(&key) {
+        return Ok(cached);
+    }
     let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
     let url = format!(
         "{}/api/v3/brokerage/market/products/{product_id}/ticker",
@@ -723,14 +736,17 @@ async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
     );
     let resp = http.get(&url).send().await.map_err(ApiError::internal)?;
     if !resp.status().is_success() {
+        cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
         return Err(ApiError::internal(format!(
             "public ticker {product_id} HTTP {}",
             resp.status()
         )));
     }
     let ticker: Value = resp.json().await.map_err(ApiError::internal)?;
-    exchange::ticker_mid_price(&ticker)
-        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))
+    let mid = exchange::ticker_mid_price(&ticker)
+        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))?;
+    cache.set(key, mid, portfolio_cache::PRICE_TTL);
+    Ok(mid)
 }
 
 /// Open-position rows for the reserved-capital math.
@@ -853,13 +869,18 @@ async fn get_balances(
         }
     };
 
+    let cache = portfolio_cache::global();
     let wallet: [f64; 5];
     let current_price: f64;
     let btc_usd_price: f64;
     if paper {
         wallet = paper_wallet(paper_balances.as_deref());
-        current_price = public_mid_price("ETH-BTC").await?;
-        btc_usd_price = public_mid_price("BTC-USD").await?;
+        // Independent reads — fan out (public prices are cacheable market
+        // data shared by every account, like Python's `price_` keys).
+        let (eth_btc, btc_usd) =
+            tokio::join!(public_mid_price("ETH-BTC"), public_mid_price("BTC-USD"));
+        current_price = eth_btc?;
+        btc_usd_price = btc_usd?;
     } else {
         // MUST use THIS account's client — never the user's default CEX
         // (mirrors the `get_exchange_client_for_account(db, account.id)`
@@ -869,15 +890,43 @@ async fn get_balances(
                 "No exchange client for account {id}"
             )));
         };
-        let mut w = [0.0; 5];
-        w[0] = client.btc_balance().await.map_err(client_err)?;
-        w[1] = client.eth_balance().await.map_err(client_err)?;
-        w[2] = client.currency_balance("USD").await.map_err(client_err)?;
-        w[3] = client.currency_balance("USDC").await.map_err(client_err)?;
-        w[4] = client.currency_balance("USDT").await.map_err(client_err)?;
-        wallet = w;
-        current_price = client.current_price("ETH-BTC").await.map_err(client_err)?;
-        btc_usd_price = client.current_price("BTC-USD").await.map_err(client_err)?;
+        // Independent balance/price reads — fan out through the portfolio
+        // cache (60s TTLs, account-scoped keys, mirroring Python) so ~7
+        // serial RTTs collapse to ~1, like Python's `asyncio.gather`.
+        // Keys bound first: the joined futures borrow them across awaits.
+        let k_btc = portfolio_cache::balance_key("BTC", id);
+        let k_eth = portfolio_cache::balance_key("ETH", id);
+        let k_usd = portfolio_cache::balance_key("USD", id);
+        let k_usdc = portfolio_cache::balance_key("USDC", id);
+        let k_usdt = portfolio_cache::balance_key("USDT", id);
+        let k_eth_btc = portfolio_cache::price_key("ETH-BTC");
+        let k_btc_usd = portfolio_cache::price_key("BTC-USD");
+        let fetched = tokio::join!(
+            cache.get_or_fetch(&k_btc, portfolio_cache::BALANCE_TTL, || client
+                .btc_balance()),
+            cache.get_or_fetch(&k_eth, portfolio_cache::BALANCE_TTL, || client
+                .eth_balance()),
+            cache.get_or_fetch(&k_usd, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USD")),
+            cache.get_or_fetch(&k_usdc, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USDC")),
+            cache.get_or_fetch(&k_usdt, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USDT")),
+            cache.get_or_fetch(&k_eth_btc, portfolio_cache::PRICE_TTL, || client
+                .current_price("ETH-BTC")),
+            cache.get_or_fetch(&k_btc_usd, portfolio_cache::PRICE_TTL, || client
+                .current_price("BTC-USD")),
+        );
+        let (w0, w1, w2, w3, w4, eth_btc, btc_usd) = fetched;
+        wallet = [
+            w0.map_err(client_err)?,
+            w1.map_err(client_err)?,
+            w2.map_err(client_err)?,
+            w3.map_err(client_err)?,
+            w4.map_err(client_err)?,
+        ];
+        current_price = eth_btc.map_err(client_err)?;
+        btc_usd_price = btc_usd.map_err(client_err)?;
     }
 
     let (in_positions, in_pending) = reserved_capital(&state.db, id).await?;
@@ -913,6 +962,24 @@ async fn get_balances(
         "untracked_usd": 0.0,
         "untracked_usd_available": false,
     })))
+}
+
+/// Per-account aggregate response through the portfolio response cache
+/// (mirrors Python's `portfolio_acct_` 25s api_cache entries: same key
+/// format, same TTL; the value is this backend's own response body).
+async fn cached_aggregate_response(
+    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
+    db: &sqlx::PgPool,
+    account_id: i32,
+) -> Value {
+    let cache = portfolio_cache::global();
+    let key = portfolio_cache::portfolio_acct_key(account_id);
+    if let Some(body) = cache.get_body(&key) {
+        return body;
+    }
+    let body = build_aggregate_response(client, db, account_id).await;
+    cache.set_body(&key, body.clone(), portfolio_cache::PORTFOLIO_ACCT_TTL);
+    body
 }
 
 /// Zeroed aggregate-value payload for accounts without a client (mirrors
@@ -1213,7 +1280,9 @@ async fn get_aggregate_value(
             return Err(ApiError::not_found("Account not found"));
         }
         return match account_client(&state, id).await? {
-            Some(client) => Ok(Json(build_aggregate_response(&client, &state.db, id).await)),
+            Some(client) => Ok(Json(
+                cached_aggregate_response(&client, &state.db, id).await,
+            )),
             None => Ok(Json(empty_aggregate_response())),
         };
     }
@@ -1236,7 +1305,7 @@ async fn get_aggregate_value(
         if let Some((pid,)) = paper {
             return match account_client(&state, pid).await? {
                 Some(client) => Ok(Json(
-                    build_aggregate_response(&client, &state.db, pid).await,
+                    cached_aggregate_response(&client, &state.db, pid).await,
                 )),
                 None => Ok(Json(empty_aggregate_response())),
             };
@@ -1274,7 +1343,7 @@ async fn get_aggregate_value(
         exchange::ReqwestTransport { client: http },
     );
     Ok(Json(
-        build_aggregate_response(&client, &state.db, pid).await,
+        cached_aggregate_response(&client, &state.db, pid).await,
     ))
 }
 
