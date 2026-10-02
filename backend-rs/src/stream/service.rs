@@ -603,6 +603,14 @@ fn avg(total: u64, count: u64) -> u64 {
     total.checked_div(count).unwrap_or(0)
 }
 
+/// Incremental checkpoint hit rate: accepted incrementals over every
+/// incremental-mode series write (accepted + full-send fallbacks); None
+/// (JSON null) before any such write.
+fn hit_rate(incremental: u64, fallback: u64) -> Option<f64> {
+    let total = incremental + fallback;
+    (total > 0).then(|| incremental as f64 / total as f64)
+}
+
 fn backoff(attempt: u32, max: Duration) -> Duration {
     let base = Duration::from_secs(1u64 << attempt.min(10)).min(max);
     let nanos = std::time::SystemTime::now()
@@ -943,6 +951,11 @@ impl Actor {
         }
         match self.pipeline.apply_canonical_backfill(&completed, at) {
             Ok(published) => {
+                // Canonical values can rewrite candles deeper than the
+                // incremental token suffix: full-send those series once.
+                for series in completed.keys() {
+                    self.checkpoints.request_full_send(series.clone());
+                }
                 self.canonical.finalized += finalized.len() as u64;
                 self.canonical.published += published.len() as u64;
                 self.record_published(&published);
@@ -1198,6 +1211,18 @@ impl Actor {
             "checkpoint_incremental": self.stats.checkpoint_incremental,
             "checkpoint_fallback": self.stats.checkpoint_fallback,
             "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
+            "checkpoint_incremental_hit_rate": hit_rate(
+                self.stats.checkpoint_incremental,
+                self.stats.checkpoint_fallback,
+            ),
+            "checkpoint_divert_reasons": {
+                "no_history_key": self.checkpoints.divert_reasons().no_history_key,
+                "short_history": self.checkpoints.divert_reasons().short_history,
+                "tail_mismatch": self.checkpoints.divert_reasons().tail_mismatch,
+                "no_desc": self.checkpoints.divert_reasons().no_desc,
+                "shape_none": self.checkpoints.divert_reasons().shape_none,
+                "prior_none": self.checkpoints.divert_reasons().prior_none,
+            },
             "checkpoint_evals": self.stats.checkpoint_evals,
             "checkpoint_eval_bytes_avg": avg(self.stats.checkpoint_eval_bytes, self.stats.checkpoint_evals),
             "checkpoint_eval_usec_avg": avg(self.stats.checkpoint_eval_usec, self.stats.checkpoint_evals),
