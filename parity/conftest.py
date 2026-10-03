@@ -99,7 +99,11 @@ def database():
 @pytest.fixture(scope="session")
 def rust_binary():
     subprocess.run(["cargo", "build", "--quiet"], cwd=ROOT / "backend-rs", check=True)
-    return ROOT / "backend-rs" / "target" / "debug" / "zenith-server"
+    # Honour CARGO_TARGET_DIR (parallel agents/worktrees build into their own dirs).
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "backend-rs" / "target")
+    if not target.is_absolute():
+        target = ROOT / "backend-rs" / target
+    return target / "debug" / "zenith-server"
 
 
 @pytest.fixture(scope="session")
