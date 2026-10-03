@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 394,
-  "rust": 331,
-  "verified": 331,
+  "rust": 334,
+  "verified": 334,
   "api_routes": 393,
   "nginx_served": 1
  },
@@ -2108,8 +2108,8 @@
     "get_current_user",
     "require_superuser"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2119,8 +2119,8 @@
     "get_current_user",
     "require_superuser"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2971,8 +2971,8 @@
    "method": "GET",
    "path": "/api/product-precision/{product_id}",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {

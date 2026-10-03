@@ -25,6 +25,7 @@ pub mod invitations;
 pub mod mfa;
 pub mod news;
 pub(crate) mod news_static;
+pub mod ops_meta;
 pub mod order_history;
 pub mod perps;
 pub mod positions;
@@ -40,6 +41,7 @@ pub mod users;
 pub fn router() -> Router<AppState> {
     Router::new()
         .merge(system::router())
+        .merge(ops_meta::router())
         .merge(accounts::router())
         .merge(ai::router())
         .merge(admin::router())
