@@ -1,11 +1,21 @@
 import React from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 vi.mock('../../services/api', () => ({
   authFetch: vi.fn(),
 }))
+
+vi.mock('recharts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('recharts')>()
+  return {
+    ...actual,
+    // jsdom has no layout; give charts a fixed size so recharts doesn't warn about 0x0
+    ResponsiveContainer: ({ children }: { children: React.ReactElement }) =>
+      React.cloneElement(children, { width: 600, height: 300 } as object),
+  }
+})
 
 const setData = vi.fn()
 const remove = vi.fn()
@@ -80,5 +90,16 @@ describe('PnLChart layout', () => {
     expect(region).toHaveClass('h-[300px]', 'min-h-[300px]', 'flex-none')
     expect(region).toHaveClass('lg:h-auto', 'lg:min-h-0', 'lg:flex-1')
     await waitFor(() => expect(setData).toHaveBeenCalled())
+  })
+
+  test('log scale toggle is shown on by-pair tab, defaults off, and persists', async () => {
+    localStorage.clear()
+    renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    const toggle = await screen.findByRole('button', { name: 'Log scale' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(localStorage.getItem('zenith-bots-pnl-log-scale')).toBe('1')
   })
 })

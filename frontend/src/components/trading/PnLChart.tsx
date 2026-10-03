@@ -5,6 +5,11 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { TrendingUp } from 'lucide-react'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { authFetch } from '../../services/api'
+import { symlog, symlogInverse, loadLogScalePref, saveLogScalePref } from '../../utils/symlog'
+
+// Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
+const USD_LOG_C = 1
+const BTC_LOG_C = 0.000001
 
 interface PnLDataPoint {
   timestamp: string
@@ -100,6 +105,10 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
     try { return (localStorage.getItem('zenith-bots-projection-basis') as TimeRange) || 'all' } catch { return 'all' }
   })
   const [currencyDisplay, setCurrencyDisplay] = useState<CurrencyDisplay>('both')
+  const [logScale, setLogScale] = useState<boolean>(loadLogScalePref)
+  const toggleLogScale = () => {
+    setLogScale((prev) => { saveLogScalePref(!prev); return !prev })
+  }
   const chartContainerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const btcSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
@@ -638,6 +647,18 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
 
   const stats = calculateStats()
 
+  // By-pair chart rows: plot_* carry the (optionally symlog-transformed) values; total_* stay real for tooltips
+  const pairChartData = stats.filteredByPair.map((p) => ({
+    ...p,
+    plot_usd: logScale ? symlog(p.total_pnl_usd, USD_LOG_C) : p.total_pnl_usd,
+    plot_btc: logScale ? symlog(p.total_pnl_btc, BTC_LOG_C) : p.total_pnl_btc,
+  }))
+  const fmtUsdTick = (v: number) => {
+    const real = logScale ? symlogInverse(v, USD_LOG_C) : v
+    return `$${logScale ? Number(real.toPrecision(2)) : real}`
+  }
+  const fmtBtcTick = (v: number) => (logScale ? symlogInverse(v, BTC_LOG_C) : v).toFixed(6)
+
   if (isLoading) {
     return (
       <div className="bg-slate-900 rounded-lg p-6">
@@ -916,6 +937,19 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
             >
               PnL by pair
             </button>
+            {activeTab === 'by_pair' && (
+              <button
+                type="button"
+                onClick={toggleLogScale}
+                aria-pressed={logScale}
+                title="Symmetric logarithmic scale (handles negative PnL)"
+                className={`ml-auto px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                  logScale ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                }`}
+              >
+                Log scale
+              </button>
+            )}
           </div>
 
           {/* Chart Container — explicit height needed for ResponsiveContainer */}
@@ -1007,7 +1041,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
         ) : activeTab === 'by_pair' ? (
           // Pair P&L bar chart (filtered by time range)
           chartMounted ? <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={stats.filteredByPair} margin={{ top: 5, right: 30, left: 20, bottom: 80 }}>
+            <BarChart data={pairChartData} margin={{ top: 5, right: 30, left: 20, bottom: 80 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis
                 dataKey="pair"
@@ -1022,21 +1056,21 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                     yAxisId="left"
                     orientation="left"
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
-                    tickFormatter={(value) => value.toFixed(6)}
+                    tickFormatter={(value) => fmtBtcTick(value)}
                     label={{ value: 'BTC', angle: -90, position: 'insideLeft', fill: '#ff8800' }}
                   />
                   <YAxis
                     yAxisId="right"
                     orientation="right"
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
-                    tickFormatter={(value) => `$${value}`}
+                    tickFormatter={(value) => fmtUsdTick(value)}
                     label={{ value: 'USD', angle: 90, position: 'insideRight', fill: '#4ade80' }}
                   />
                 </>
               ) : (
                 <YAxis
                   tick={{ fill: '#94a3b8', fontSize: 12 }}
-                  tickFormatter={(value) => currencyDisplay === 'btc' ? value.toFixed(6) : `$${value}`}
+                  tickFormatter={(value) => currencyDisplay === 'btc' ? fmtBtcTick(value) : fmtUsdTick(value)}
                 />
               )}
               <Tooltip
@@ -1052,7 +1086,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
               )}
               {currencyDisplay === 'both' ? (
                 <>
-                  <Bar yAxisId="left" dataKey="total_pnl_btc" name="BTC" radius={[4, 4, 0, 0]} fill="#ff8800">
+                  <Bar yAxisId="left" dataKey="plot_btc" name="BTC" radius={[4, 4, 0, 0]} fill="#ff8800">
                     {stats.filteredByPair.map((entry, index) => (
                       <Cell
                         key={`cell-btc-${index}`}
@@ -1060,7 +1094,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                       />
                     ))}
                   </Bar>
-                  <Bar yAxisId="right" dataKey="total_pnl_usd" name="USD" radius={[4, 4, 0, 0]} fill="#4ade80">
+                  <Bar yAxisId="right" dataKey="plot_usd" name="USD" radius={[4, 4, 0, 0]} fill="#4ade80">
                     {stats.filteredByPair.map((entry, index) => (
                       <Cell
                         key={`cell-usd-${index}`}
@@ -1070,7 +1104,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                   </Bar>
                 </>
               ) : (
-                <Bar dataKey={currencyDisplay === 'btc' ? 'total_pnl_btc' : 'total_pnl_usd'} radius={[4, 4, 0, 0]}>
+                <Bar dataKey={currencyDisplay === 'btc' ? 'plot_btc' : 'plot_usd'} radius={[4, 4, 0, 0]}>
                   {stats.filteredByPair.map((entry, index) => {
                     const value = currencyDisplay === 'btc' ? entry.total_pnl_btc : entry.total_pnl_usd
                     return (
