@@ -28,8 +28,8 @@ export const NotesModal = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-slate-800 rounded-lg w-full max-w-2xl p-6">
-        <div className="flex items-center justify-between mb-4">
+      <div className="bg-slate-800 rounded-lg w-full max-w-2xl max-h-[95vh] flex flex-col">
+        <div className="flex items-center justify-between p-6 pb-4 shrink-0">
           <h3 className="text-xl font-bold text-white">Edit Note</h3>
           <button
             onClick={onClose}
@@ -39,20 +39,25 @@ export const NotesModal = ({
           </button>
         </div>
 
-        <div className="mb-4">
-          <textarea
-            value={notesText}
-            onChange={(e) => onNotesChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            className="w-full bg-slate-700 border border-slate-600 rounded px-2 sm:px-4 py-2 sm:py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[120px] resize-y"
-            placeholder="Add a note for this position..."
-            autoFocus
-            disabled={isProcessing}
-          />
-          <p className="text-xs text-slate-400 mt-2">Cmd + Enter to save</p>
+        {/* Body — the scroll region, so the buttons stay reachable even when
+            the user drags the textarea taller than the viewport */}
+        <div className="px-6 flex-1 min-h-0 overflow-y-auto">
+          <div className="mb-4">
+            <textarea
+              value={notesText}
+              onChange={(e) => onNotesChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="w-full bg-slate-700 border border-slate-600 rounded px-2 sm:px-4 py-2 sm:py-3 text-white focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[120px] max-h-[40vh] resize-y"
+              placeholder="Add a note for this position..."
+              autoFocus
+              disabled={isProcessing}
+            />
+            <p className="text-xs text-slate-400 mt-2">Cmd + Enter to save</p>
+          </div>
         </div>
 
-        <div className="flex gap-3 justify-end">
+        {/* Footer — pinned outside the scroll region */}
+        <div className="flex flex-wrap gap-3 justify-end p-6 pt-4 border-t border-slate-700 shrink-0">
           <button
             onClick={onClose}
             className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg font-medium transition-colors"
