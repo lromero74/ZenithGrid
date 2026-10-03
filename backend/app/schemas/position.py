@@ -49,6 +49,10 @@ class PositionResponse(BaseModel):
     # Minimum-mode exit conditions currently met, waiting only on the profit floor
     # (drives the UI take-profit glow; null/False otherwise).
     tp_condition_armed: Optional[bool] = None
+    # Price at which the take-profit gate's net-of-fees floor is cleared (long only; null = not computable).
+    tp_min_profit_price: Optional[float] = None
+    # ATR(14) on the deal's own candle timeframe, in quote price units (null = not computable).
+    atr_14: Optional[float] = None
     limit_close_order_id: Optional[str] = None  # Coinbase order ID for limit close
     limit_order_details: Optional["LimitOrderDetails"] = None  # Details of limit close order
     execution_override: Optional[str] = None  # Per-deal execution mode (None = bot default)
