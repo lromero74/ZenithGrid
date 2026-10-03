@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest'
 import { DEFAULT_PRICE_BAR_EFFECTS as FX } from '../priceBarEffects'
 import { intensities } from './ramps'
-import { FxSim, layoutFor } from './sim'
+import { FxSim, layoutFor, snowSwayX } from './sim'
 import { selectAnimated } from './fxLoop'
 import type { FxInstance } from './fxLoop'
 
@@ -82,5 +82,26 @@ describe('selectAnimated', () => {
   test('caps at N by priority and skips off-screen', () => {
     const sel = selectAnimated([mk(1), mk(5), mk(3), mk(9, false), mk(4)], 2)
     expect(sel.map((i) => i.priority())).toEqual([5, 4])
+  })
+})
+
+describe('snowSwayX', () => {
+  test('a falling flake sways around its column and never drifts away from it', () => {
+    for (const phase of [0, 1.3, 2.9, 4.4]) {
+      let left = false
+      let right = false
+      for (let y = 0; y <= 40; y += 0.25) {
+        const x = snowSwayX(20, y, phase)
+        expect(Math.abs(x - 20)).toBeLessThanOrEqual(1)
+        if (x < 19.6) left = true
+        if (x > 20.4) right = true
+      }
+      // it actually sways both ways (not straight down, not a one-way slide)
+      expect(left && right).toBe(true)
+    }
+  })
+
+  test('same inputs give the same position (deterministic, no hidden state)', () => {
+    expect(snowSwayX(7.5, 3.2, 0.8)).toBe(snowSwayX(7.5, 3.2, 0.8))
   })
 })
