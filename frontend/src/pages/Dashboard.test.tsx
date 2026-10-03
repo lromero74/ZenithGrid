@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, waitFor, screen } from '@testing-library/react'
+import { render, waitFor, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -19,6 +19,7 @@ vi.mock('../services/api', () => ({
   authFetch: vi.fn(),
   transfersApi: {
     getRecentSummary: vi.fn(),
+    getSummary: vi.fn(),
   },
 }))
 
@@ -137,6 +138,9 @@ describe('Dashboard startup query deferral', () => {
     vi.mocked(transfersApi.getRecentSummary).mockResolvedValue({
       last_30d_net_deposits_usd: 0,
     } as unknown as Awaited<ReturnType<typeof transfersApi.getRecentSummary>>)
+    vi.mocked(transfersApi.getSummary).mockResolvedValue({
+      net_deposits_usd: 0,
+    } as unknown as Awaited<ReturnType<typeof transfersApi.getSummary>>)
   })
 
   afterEach(() => {
@@ -190,4 +194,36 @@ describe('Dashboard startup query deferral', () => {
 
     expect(authFetch).not.toHaveBeenCalledWith('/api/propguard/7/status')
   }, 5000)
+
+  test('rate toggle switches basis and shows an em dash when net deposits <= 0', async () => {
+    vi.mocked(botsApi.getAll).mockResolvedValue([
+      {
+        id: 101, name: 'Momentum Bot', is_active: true, account_id: 7,
+        product_id: 'ETH-USD', strategy_type: 'grid', avg_daily_pnl_usd: 10,
+      },
+    ] as unknown as Awaited<ReturnType<typeof botsApi.getAll>>)
+    const netDeposits = (n: number) => ({ net_deposits_usd: n }) as
+      unknown as Awaited<ReturnType<typeof transfersApi.getSummary>>
+    vi.mocked(transfersApi.getSummary).mockResolvedValue(netDeposits(1000))
+
+    const { unmount } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    // default basis: net deposits (1000) -> 10/1000 = 1.00%
+    expect(await screen.findByText('(+1.00%)', undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 7 })
+
+    // current value (1234.56) -> 0.81%
+    fireEvent.change(screen.getByLabelText('Rate based on'), { target: { value: 'current_value' } })
+    expect(await screen.findByText('(+0.81%)')).toBeInTheDocument()
+    unmount()
+
+    // net deposits <= 0 with net-deposits basis -> not computable, no fallback
+    localStorage.setItem('zenith-projected-rate-basis', 'net_deposits')
+    vi.mocked(transfersApi.getSummary).mockResolvedValue(netDeposits(0))
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(screen.getAllByText('(\u2014%)').length).toBeGreaterThan(0)
+    }, { timeout: 4000 })
+    expect(screen.queryByText('(+0.81%)')).not.toBeInTheDocument()
+    localStorage.removeItem('zenith-projected-rate-basis')
+  }, 12000)
 })
