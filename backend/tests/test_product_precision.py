@@ -396,6 +396,19 @@ class TestFloorToPrecision:
         from app.product_precision import floor_to_precision
         assert floor_to_precision(0.5, 8) == pytest.approx(0.5)
 
+    def test_float_sum_just_below_a_lot_keeps_the_lot(self):
+        """0.086 + 0.235 is stored as 0.32099999999999995; flooring that to 0.320 dropped
+        a whole lot and stranded 0.001 NMR as an open dust deal (#1182). Same for AIOZ."""
+        from app.product_precision import floor_to_precision
+        assert floor_to_precision(0.086 + 0.235, 3) == pytest.approx(0.321)
+        assert floor_to_precision(0.1 + 0.2, 1) == pytest.approx(0.3)
+        assert floor_to_precision(10.1 - 0.0000000000001, 1) == pytest.approx(10.1)
+
+    def test_real_shortfall_still_floors(self):
+        from app.product_precision import floor_to_precision
+        assert floor_to_precision(0.32099, 3) == pytest.approx(0.320)
+        assert floor_to_precision(0.0999, 1) == 0.0
+
 
 class TestStablecoinQuoteFallback:
     """Unknown stablecoin quotes must fall back to 2 decimals, not 8.
