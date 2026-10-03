@@ -225,6 +225,17 @@ class TestDeadProductTracker:
         tracker.note_failure("GRT-BTC", msg)
         assert tracker.confirmed("GRT-BTC")
 
+    def test_delisted_candles_error_confirms_through_repair_cycles(self):
+        """The error a delisted product's candle fetch now raises (not an empty,
+        quiet-looking result) strikes once per repair cycle and confirms."""
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+        msg = "Public API product not found for /products/GRT-BTC/candles (HTTP 400 INVALID_ARGUMENT)"
+        tracker = self._tracker()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            assert not tracker.confirmed("GRT-BTC")
+            tracker.note_cycle({("GRT-BTC", "ONE_MINUTE"): msg, ("GRT-BTC", "ONE_HOUR"): msg})
+        assert tracker.confirmed("GRT-BTC")
+
     def test_other_invalid_argument_still_neutral(self):
         from app.market_stream.repair_coordination import is_unfillable_error
         assert not is_unfillable_error('400 INVALID_ARGUMENT "granularity is invalid"')

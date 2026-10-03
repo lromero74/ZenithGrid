@@ -5,6 +5,7 @@
 ### Fixed
 
 - A deal whose take-profit sale leaves only a crumb smaller than the exchange's smallest sellable unit (for example 0.001 NMR after selling 0.32 at a 0.01 step) now closes instead of sitting open as a "dust" deal forever. The crumb stays in the wallet, and the whole deal's cost and proceeds are booked as one close.
+- Delisted pairs are now actually parked: a delisted pair's candle request failed quietly as an empty result, which the repair loop read as "alive but quiet" and so cleared its dead-pair count every round. The failure now surfaces as a real error, so after a few rounds the pair leaves warmup instead of holding it open forever.
 
 ## [v3.58.5] - 2026-10-02
 
