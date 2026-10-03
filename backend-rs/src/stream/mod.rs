@@ -7,6 +7,7 @@ pub mod backfill;
 pub mod candle_builder;
 pub mod candle_store;
 pub mod checkpoint;
+pub mod close_feed;
 pub mod close_finalizer;
 pub mod connection;
 pub mod models;
