@@ -288,7 +288,6 @@ fn decide_shape(
     candle: &ClosedCandle,
     history: &[ClosedCandle],
     capacity: usize,
-    interval: i64,
     tail_same_bytes: bool,
 ) -> Option<u8> {
     let tail = history.last()?;
@@ -298,9 +297,8 @@ fn decide_shape(
     if candle.start < tail.start {
         return None;
     }
-    if candle.start != tail.start + interval {
-        return None;
-    }
+    // Absent candles between the tail and the incoming one (sparse series)
+    // are fine: the Lua only needs the payload to sort after the stored tail.
     if history.len() < capacity {
         return Some(1);
     }
@@ -763,7 +761,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         enc: &[String],
         payload: &str,
         capacity: Option<usize>,
-        interval: i64,
     ) -> Plan {
         let Some(cap) = capacity else {
             self.divert_reasons.no_history_key += 1;
@@ -775,13 +772,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         };
         let series = (candle.product_id.clone(), candle.timeframe.clone());
         if let Some(desc) = self.descriptors.get(&series).cloned()
-            && let Some(plan) =
-                self.descriptor_plan(&desc, candle, history, enc, payload, cap, interval)
+            && let Some(plan) = self.descriptor_plan(&desc, candle, history, enc, payload, cap)
         {
             return plan;
         }
         let tail_same = enc.last().is_some_and(|e| e == payload);
-        match decide_shape(candle, history, cap, interval, tail_same) {
+        match decide_shape(candle, history, cap, tail_same) {
             Some(shape) => Plan::Legacy {
                 shape,
                 cap,
@@ -808,7 +804,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         enc: &[String],
         payload: &str,
         cap: usize,
-        interval: i64,
     ) -> Option<Plan> {
         let pre_tail = history.last()?.start;
         let amend = desc.tail == candle.start && pre_tail < candle.start;
@@ -816,9 +811,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         // Single-close step off the attested tail (shape 1 / 3): proven from
         // the descriptor so a pre-image already trimmed to capacity (one
         // short of the stored window) still goes incremental.
-        let step = desc.tail < candle.start
-            && candle.start - desc.tail == interval
-            && pre_tail == desc.tail;
+        let step = desc.tail < candle.start && pre_tail == desc.tail;
         if !amend && !catchup && !step {
             return None;
         }
@@ -883,7 +876,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         if amend {
             let take = hlen.saturating_sub(2);
-            if !(hlen <= 2 || (enc.len() >= take && pre_tail == desc.tail - interval)) {
+            if !(hlen <= 2 || enc.len() >= take) {
                 self.divert_reasons.prior_none += 1;
                 return Some(Plan::Divert);
             }
@@ -917,15 +910,25 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 },
             })));
         }
-        // Catch-up: exact interval multiple, 2 <= lag <= cap - K.
-        let diff = candle.start - desc.tail;
-        if diff % interval != 0 {
-            self.divert_reasons.shape_none += 1;
+        // Catch-up across several closes. The Lua only needs the new payloads
+        // to sort after the stored tail, so absent candles (sparse series,
+        // quiet products) are not a divert reason: the missed run is whatever
+        // the mirror holds after the attested tail. 2 <= lag <= cap - K.
+        let n = enc.len();
+        let Some(j) = history.iter().rposition(|h| h.start == desc.tail) else {
+            self.divert_reasons.prior_none += 1;
             return Some(Plan::Divert);
-        }
-        let lag = (diff / interval) as usize;
+        };
+        let lag = n - j; // mirror entries after the tail, plus the incoming
         if lag < 2 {
-            // Single-close step: the stateless path proves it.
+            return None;
+        }
+        // The pre-image must sort strictly below the incoming candle (the
+        // latest-excluded contract); anything else is the stateless path's.
+        let sorted_after = history[j + 1..].windows(2).all(|w| w[0].start < w[1].start)
+            && history[j + 1].start < candle.start
+            && history[n - 1].start < candle.start;
+        if !sorted_after {
             return None;
         }
         if lag > cap.saturating_sub(TOKEN_SUFFIX_LEN) {
@@ -933,35 +936,43 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             return Some(Plan::Divert);
         }
         let token_len = TOKEN_SUFFIX_LEN.min(hlen - 1);
-        // The mirror must hold the verified-contiguous run [old tail ..
-        // latest-1] plus the K entries ending at the old tail; a true gap
-        // (or short mirror) diverts to the legacy full-send.
-        let n = enc.len();
-        let contiguous = n >= lag && n + 1 >= lag + token_len && {
-            let j = n - lag;
-            history[j].start == desc.tail
-                && history[j + 1..]
-                    .iter()
-                    .enumerate()
-                    .all(|(k, h)| h.start == desc.tail + (k as i64 + 1) * interval)
-        };
-        if !contiguous {
+        let width = (hlen + lag).min(cap);
+        let tail_len = TOKEN_SUFFIX_LEN.min(width - 1);
+        // The mirror must hold the K entries ending at the old tail and the
+        // K entries ending at the new tail (a short mirror cannot attest).
+        if j + 1 < token_len || n + 1 < tail_len {
             self.divert_reasons.prior_none += 1;
             return Some(Plan::Divert);
         }
-        let j = n - lag;
         let prior = suffix_token(&enc[j + 1 - token_len..=j]);
         let mut payloads: Vec<String> = enc[j + 1..].to_vec();
         payloads.push(payload.to_string());
-        let width = (hlen + lag).min(cap);
-        let tail_len = TOKEN_SUFFIX_LEN.min(width - 1);
         let mut window: Vec<String> = enc.to_vec();
         window.push(payload.to_string());
         let new_hash = suffix_token(&window[window.len() - tail_len..]);
-        let starts: Vec<i64> = (0..width)
-            .map(|i| candle.start - (width - 1 - i) as i64 * interval)
-            .collect();
-        let next = descriptor_from_starts(&starts, payload.to_string())?;
+        let next = if hlen + lag <= cap {
+            // No eviction: head/second carry over from the attested window.
+            FlushDescriptor {
+                hlen: hlen + lag,
+                head: desc.head,
+                second: if hlen >= 2 {
+                    desc.second
+                } else {
+                    Some(history[j + 1].start)
+                },
+                tail: candle.start,
+                tail_raw: payload.to_string(),
+            }
+        } else {
+            // Trimmed to capacity: the new head/second come from the mirror.
+            if n + 1 < width {
+                self.divert_reasons.prior_none += 1;
+                return Some(Plan::Divert);
+            }
+            let mut starts: Vec<i64> = history.iter().map(|h| h.start).collect();
+            starts.push(candle.start);
+            descriptor_from_starts(&starts[starts.len() - width..], payload.to_string())?
+        };
         Some(Plan::Desc(Box::new(DescPlan {
             shape: 5,
             prior,
@@ -1046,14 +1057,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 tail_start: 0,
             }
         } else if mode == FlushMode::Incremental {
-            self.plan_incremental(
-                candle,
-                history,
-                &encoded_history,
-                &payload,
-                capacity,
-                interval,
-            )
+            self.plan_incremental(candle, history, &encoded_history, &payload, capacity)
         } else {
             Plan::Divert
         };
@@ -2155,16 +2159,16 @@ mod tests {
             synthetic_total: 0,
         };
         let hist = |starts: &[i64]| starts.iter().map(|&s| at(s)).collect::<Vec<_>>();
-        assert!(decide_shape(&at(60), &[], 1460, 60, false).is_none());
+        assert!(decide_shape(&at(60), &[], 1460, false).is_none());
         let h3: Vec<ClosedCandle> = hist(&[0, 60, 120]);
-        assert_eq!(decide_shape(&at(180), &h3, 1460, 60, false), Some(1));
-        assert_eq!(decide_shape(&at(120), &h3, 1460, 60, true), Some(2));
-        assert_eq!(decide_shape(&at(120), &h3, 1460, 60, false), Some(4));
-        assert_eq!(decide_shape(&at(60), &h3, 1460, 60, false), None);
-        assert_eq!(decide_shape(&at(240), &h3, 1460, 60, false), None);
+        assert_eq!(decide_shape(&at(180), &h3, 1460, false), Some(1));
+        assert_eq!(decide_shape(&at(120), &h3, 1460, true), Some(2));
+        assert_eq!(decide_shape(&at(120), &h3, 1460, false), Some(4));
+        assert_eq!(decide_shape(&at(60), &h3, 1460, false), None);
+        assert_eq!(decide_shape(&at(240), &h3, 1460, false), Some(1)); // sparse gap
         let full: Vec<ClosedCandle> = hist(&[0, 60]);
-        assert_eq!(decide_shape(&at(120), &full, 2, 60, false), Some(3));
-        assert_eq!(decide_shape(&at(120), &full, 1, 60, false), None);
+        assert_eq!(decide_shape(&at(120), &full, 2, false), Some(3));
+        assert_eq!(decide_shape(&at(120), &full, 1, false), None);
     }
 
     #[test]
