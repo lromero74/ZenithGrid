@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.7] - 2026-10-03
+
+### Fixed
+
+- Sell and fill sizes are no longer short by one whole step because of a computer rounding quirk (0.086 + 0.235 is stored as 0.32099999…, which used to be cut down to 0.320). That quirk is what left deals holding a single unsellable crumb, such as 0.001 NMR, after their take-profit sale.
+
 ## [v3.58.6] - 2026-10-02
 
 ### Fixed
