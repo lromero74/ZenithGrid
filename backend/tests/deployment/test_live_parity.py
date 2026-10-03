@@ -209,3 +209,23 @@ def test_latency_gate_trips():
     ok, report = live_parity.check_latency(BAL, BAL, "tok", fetcher=fetch, time_fn=clock)
     assert not ok
     assert "5811" in report
+
+
+def test_latency_gate_fails_cleanly_when_a_backend_refuses():
+    """A backend restarting mid-smoke used to crash the script with a traceback;
+    it must be reported as a failed check (the caller then rolls back)."""
+    def refused(port, path, token):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    ok, report = live_parity.check_latency(BAL, BAL, "tok", fetcher=refused)
+    assert not ok
+    assert "unreachable" in report
+
+
+def test_probe_fails_cleanly_when_a_backend_refuses():
+    def refused(port, path, token):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    same, report = live_parity.probe(BAL, BAL, "tok", fetcher=refused)
+    assert not same
+    assert "unreachable" in report
