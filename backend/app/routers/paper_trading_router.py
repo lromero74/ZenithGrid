@@ -9,12 +9,14 @@ Provides API endpoints for managing virtual paper trading accounts:
 
 import json
 import logging
+from typing import Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.exchange_clients.paper_trading_client import _account_balance_lock
 from app.models import Account
 from app.auth.dependencies import get_current_user, require_permission, Perm
 
@@ -30,6 +32,39 @@ DEFAULT_PAPER_BALANCES = {
     "USDC": 0.0,
     "USDT": 0.0
 }
+
+
+def _parse_paper_balances(raw) -> dict:
+    """Decode a paper_balances JSON column, falling back to the defaults."""
+    if raw:
+        return json.loads(raw)
+    return DEFAULT_PAPER_BALANCES.copy()
+
+
+async def _reload_paper_balances(db: AsyncSession, account_id: int) -> Tuple[Account, dict]:
+    """Re-read the balances for an account INSIDE the balance lock.
+
+    Callers must already hold ``_account_balance_lock(account_id)``. Re-reading
+    under the lock (rather than trusting the row loaded before it) is what makes
+    the read-modify-write atomic with respect to the trader's paper client,
+    which mutates the same column under the same lock. This mirrors
+    PaperTradingClient._reload_balances.
+
+    ``populate_existing`` is REQUIRED, not decorative: the caller has usually
+    already SELECTed this Account (to resolve the id that keys the lock), so the
+    row is in the session's identity map with a stale ``paper_balances``. A plain
+    re-SELECT returns that same stale instance without refreshing its columns,
+    which would silently reintroduce the very lost update the lock prevents.
+    """
+    result = await db.execute(
+        select(Account)
+        .where(Account.id == account_id)
+        .execution_options(populate_existing=True)
+    )
+    fresh = result.scalar_one_or_none()
+    if fresh is None:
+        raise HTTPException(status_code=404, detail="Paper trading account not found")
+    return fresh, _parse_paper_balances(fresh.paper_balances)
 
 
 @router.get("/balance")
@@ -99,7 +134,7 @@ async def deposit_to_paper_account(
             detail=f"Unsupported currency. Supported: {', '.join(supported_currencies)}"
         )
 
-    # Fetch paper trading account
+    # Fetch paper trading account (to resolve the id that keys the lock)
     result = await db.execute(
         select(Account).where(
             Account.user_id == current_user.id,
@@ -111,19 +146,21 @@ async def deposit_to_paper_account(
     if not paper_account:
         raise HTTPException(status_code=404, detail="Paper trading account not found")
 
-    # Load current balances
-    if paper_account.paper_balances:
-        balances = json.loads(paper_account.paper_balances)
-    else:
-        balances = DEFAULT_PAPER_BALANCES.copy()
+    # Serialize the whole read-modify-write against every other writer of this
+    # column — the trader's PaperTradingClient uses this same lock. Without it,
+    # a concurrent deposit/withdrawal (or a trader order fill) reads the same
+    # starting balance and the second write silently discards the first.
+    async with _account_balance_lock(paper_account.id):
+        # Re-read under the lock: the row loaded above may already be stale.
+        paper_account, balances = await _reload_paper_balances(db, paper_account.id)
 
-    # Add deposit
-    current_balance = balances.get(currency, 0.0)
-    balances[currency] = current_balance + amount
+        # Add deposit
+        current_balance = balances.get(currency, 0.0)
+        balances[currency] = current_balance + amount
 
-    # Save updated balances
-    paper_account.paper_balances = json.dumps(balances)
-    await db.commit()
+        # Save updated balances
+        paper_account.paper_balances = json.dumps(balances)
+        await db.commit()
 
     logger.info(
         f"Paper trading deposit: user_id={current_user.id}, "
@@ -259,7 +296,7 @@ async def withdraw_from_paper_account(
             detail=f"Unsupported currency. Supported: {', '.join(supported_currencies)}"
         )
 
-    # Fetch paper trading account
+    # Fetch paper trading account (to resolve the id that keys the lock)
     result = await db.execute(
         select(Account).where(
             Account.user_id == current_user.id,
@@ -271,26 +308,29 @@ async def withdraw_from_paper_account(
     if not paper_account:
         raise HTTPException(status_code=404, detail="Paper trading account not found")
 
-    # Load current balances
-    if paper_account.paper_balances:
-        balances = json.loads(paper_account.paper_balances)
-    else:
-        balances = DEFAULT_PAPER_BALANCES.copy()
+    # Serialize the whole check-then-debit against every other writer of this
+    # column — the trader's PaperTradingClient uses this same lock. Without it,
+    # two concurrent withdrawals both pass the sufficient-funds check on the
+    # same stale balance and the account is overdriven into the negative.
+    async with _account_balance_lock(paper_account.id):
+        # Re-read under the lock: the balance check and the debit must both see
+        # the state left by the previous writer.
+        paper_account, balances = await _reload_paper_balances(db, paper_account.id)
 
-    # Check sufficient funds
-    current_balance = balances.get(currency, 0.0)
-    if current_balance < amount:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Insufficient {currency}. Available: {current_balance}, Requested: {amount}"
-        )
+        # Check sufficient funds
+        current_balance = balances.get(currency, 0.0)
+        if current_balance < amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient {currency}. Available: {current_balance}, Requested: {amount}"
+            )
 
-    # Subtract withdrawal
-    balances[currency] = current_balance - amount
+        # Subtract withdrawal
+        balances[currency] = current_balance - amount
 
-    # Save updated balances
-    paper_account.paper_balances = json.dumps(balances)
-    await db.commit()
+        # Save updated balances
+        paper_account.paper_balances = json.dumps(balances)
+        await db.commit()
 
     logger.info(
         f"Paper trading withdrawal: user_id={current_user.id}, "

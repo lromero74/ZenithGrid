@@ -3662,6 +3662,8 @@
   "backend/app/routers/paper_trading_router.py": {
     "classes": {},
     "functions": [
+      "_parse_paper_balances",
+      "_reload_paper_balances",
       "deposit_to_paper_account",
       "get_paper_balance",
       "reset_paper_account",
@@ -6099,6 +6101,16 @@
       "calculate_soft_ceiling"
     ]
   },
+  "backend/app/trading_engine/signal_processor/buy_ceiling_reservation.py": {
+    "classes": {
+      "_CeilingReservation": [
+        "__init__"
+      ]
+    },
+    "functions": [
+      "_release_ceiling_reservation"
+    ]
+  },
   "backend/app/trading_engine/signal_processor/buy_decision.py": {
     "classes": {},
     "functions": [
@@ -6111,6 +6123,7 @@
       "_dispatch_buy_order",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
+      "_execute_buy_trade_locked",
       "_fail_new_position",
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
