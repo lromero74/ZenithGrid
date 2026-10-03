@@ -137,7 +137,10 @@ def floor_to_precision(amount: float, precision: int) -> float:
     (INSUFFICIENT_FUND) or record more than was actually filled.
     """
     factor = 10 ** precision
-    return math.floor(amount * factor) / factor
+    # Absorb binary float error first: 0.086 + 0.235 is 0.32099999999999995, and a
+    # bare floor turned it into 0.320, dropping a whole lot (stranded dust deals
+    # #1182 / AIOZ). 1e-6 of one increment is far below anything real.
+    return math.floor(amount * factor + 1e-6) / factor
 
 
 def format_quote_amount_for_product(amount: float, product_id: str) -> str:

@@ -1,5 +1,24 @@
 # Changelog
 
+## [v3.58.8] - 2026-10-03
+
+### Fixed
+
+- Price-bar ice depth is now measured against the bot's last configured safety order (grace levels excluded) and no longer changes when you switch the SO display filter at the top of Positions. A deal sitting near its last safety order looks deeply frozen whatever its % loss, which is why two deals on the same coin can show different cold.
+
+## [v3.58.7] - 2026-10-03
+
+### Fixed
+
+- Sell and fill sizes are no longer short by one whole step because of a computer rounding quirk (0.086 + 0.235 is stored as 0.32099999…, which used to be cut down to 0.320). That quirk is what left deals holding a single unsellable crumb, such as 0.001 NMR, after their take-profit sale.
+
+## [v3.58.6] - 2026-10-02
+
+### Fixed
+
+- A deal whose take-profit sale leaves only a crumb smaller than the exchange's smallest sellable unit (for example 0.001 NMR after selling 0.32 at a 0.01 step) now closes instead of sitting open as a "dust" deal forever. The crumb stays in the wallet, and the whole deal's cost and proceeds are booked as one close.
+- Delisted pairs are now actually parked: a delisted pair's candle request failed quietly as an empty result, which the repair loop read as "alive but quiet" and so cleared its dead-pair count every round. The failure now surfaces as a real error, so after a few rounds the pair leaves warmup instead of holding it open forever.
+
 ## [v3.58.5] - 2026-10-02
 
 ### Changed
