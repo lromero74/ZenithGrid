@@ -6,7 +6,7 @@ app.trading_engine.signal_processor.
 Split out of ``buy_decision`` as part of the max-deals concurrency fix: the
 reservation machinery is a self-contained concern (one dict, one small class,
 one ContextVar, one release function) that the buy decision only consumes.
-The names are re-exported by ``buy_decision`` so its call sites are unchanged.
+``buy_decision`` imports these names directly, so its call sites are unchanged.
 """
 
 import logging

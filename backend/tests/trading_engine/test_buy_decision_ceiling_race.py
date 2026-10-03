@@ -101,14 +101,34 @@ async def ceiling_bot(db_session):
 
 
 @pytest.fixture
-def pair_session_maker(async_engine):
+async def pair_session_maker(async_engine):
     """One DB session per pair task, mirroring bot_runner's pair fan-out.
 
     Production gives every concurrent pair task its own AsyncSession; sharing
     one session across the two tasks would make SQLAlchemy raise on the second
     concurrent flush and mask the behaviour under test.
+
+    Sessions handed out here are tracked and closed on teardown. A pair task's
+    session used to be dropped on the floor once its TradeContext went out of
+    scope, leaving its connection checked out of the pool; SQLAlchemy then
+    emitted ``SAWarning: GC cleaning up a non-checked-in connection`` when the
+    engine was finally disposed (the repo has a ZERO-WARNINGS rule). Closing
+    every session explicitly on the test's own loop removes the warning at any
+    GC timing. Because this fixture depends on ``async_engine``, teardown order
+    guarantees the sessions close BEFORE the engine is disposed.
     """
-    return async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+    maker = async_sessionmaker(async_engine, class_=AsyncSession, expire_on_commit=False)
+    opened = []
+
+    def _make():
+        session = maker()
+        opened.append(session)
+        return session
+
+    yield _make
+
+    for session in opened:
+        await session.close()
 
 
 def _strategy():
