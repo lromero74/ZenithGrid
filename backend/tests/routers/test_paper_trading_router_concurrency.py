@@ -226,26 +226,28 @@ class TestPaperBalanceConcurrency:
         assert await _stored_usd(db_session, account) == 200.0
 
     @pytest.mark.asyncio
-    async def test_router_takes_the_shared_paper_trading_client_lock(
+    async def test_router_takes_the_shared_paper_balance_write_lock(
         self, db_session, funded_user, monkeypatch
     ):
-        """The router must use the CLIENT's per-account lock, not a second one.
+        """The router must use the SHARED write lock, not a second one.
 
-        The trader's paper client mutates the same column under
-        ``_account_balance_lock``. A router-local lock would leave the two paths
-        racing against each other, which is the actual production hazard.
+        The trader's paper client mutates the same column inside
+        ``balance_write_lock`` (which applies the dialect split: process-local
+        lock on SQLite, nothing on PostgreSQL where the row lock is the
+        guard). A router-local lock would leave the two paths racing against
+        each other, which is the actual production hazard.
         """
-        from app.exchange_clients import paper_trading_client
+        from app.exchange_clients import paper_balance_locking
 
         held = []
-        real_lock = paper_trading_client._account_balance_lock
+        real_lock = paper_balance_locking.balance_write_lock
 
-        def _spy(account_id):
+        def _spy(db, account_id):
             held.append(account_id)
-            return real_lock(account_id)
+            return real_lock(db, account_id)
 
-        monkeypatch.setattr(paper_trading_client, "_account_balance_lock", _spy)
-        monkeypatch.setattr(paper_trading_router, "_account_balance_lock", _spy, raising=False)
+        monkeypatch.setattr(paper_balance_locking, "balance_write_lock", _spy)
+        monkeypatch.setattr(paper_trading_router, "balance_write_lock", _spy)
 
         user, account = funded_user
         await deposit_to_paper_account("USD", 5.0, current_user=user, db=db_session)
