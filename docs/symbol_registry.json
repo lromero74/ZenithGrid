@@ -4926,8 +4926,8 @@
   "backend/app/services/position_atr.py": {
     "classes": {},
     "functions": [
-      "_fetch_atr",
-      "atr_14_from_raw_candles",
+      "_history_store",
+      "atr_14_from_candles",
       "atr_timeframe",
       "load_atr_14_map"
     ]

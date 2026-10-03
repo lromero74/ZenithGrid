@@ -309,7 +309,9 @@ async def _load_atr_by_position(positions, exchange_by_account: dict, bots_map: 
     }
     if not pair_by_position:
         return {}
-    atr_by_pair = await load_atr_14_map(pair_by_position.values())
+    from app.redis_client import get_redis
+
+    atr_by_pair = await load_atr_14_map(await get_redis(), pair_by_position.values())
     return {pos_id: atr_by_pair.get(pair) for pos_id, pair in pair_by_position.items()}
 
 
@@ -930,7 +932,9 @@ async def get_position(
             from app.services.position_atr import atr_timeframe, load_atr_14_map
 
             pair = (position.product_id, atr_timeframe(live_strategy_config(position, bot)))
-            pos_response.atr_14 = (await load_atr_14_map([pair])).get(pair)
+            from app.redis_client import get_redis
+
+            pos_response.atr_14 = (await load_atr_14_map(await get_redis(), [pair])).get(pair)
 
     # Set first/last buy prices for DCA reference
     if first_buy_price is not None:
