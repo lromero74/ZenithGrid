@@ -35,8 +35,22 @@ PRICE_WARN_THROTTLE_SECONDS = 900
 # Process-wide per-account locks to serialize paper balance operations.
 # The app can run trading work on multiple event loops/threads. asyncio.Lock is
 # loop-bound, so it does not protect the shared SQLite account row across loops.
+#
+# THIS LOCK IS A FALLBACK ONLY, NOT THE REAL GUARD. It is process-local: a
+# threading.Lock cannot span two OS processes, and production runs the two
+# writers of Account.paper_balances in two processes -- PROCESS_ROLE=web
+# (paper deposit/withdraw routes) and PROCESS_ROLE=trader (PaperTradingClient
+# order fills). Cross-process serialization comes from the database row lock in
+# lock_account_row(); this lock covers the same-process case and the SQLite
+# case, where SELECT ... FOR UPDATE does not exist.
 _account_balance_locks: Dict[int, threading.Lock] = {}
 _account_balance_locks_guard = threading.Lock()
+
+# Dialects that implement real SELECT ... FOR UPDATE row locks. SQLite is
+# deliberately absent: it has no row-level locking at all (a single
+# database-wide write lock instead), so a row lock is meaningless there and we
+# fall back to the process-local lock above.
+_ROW_LOCK_DIALECTS = frozenset({"postgresql", "postgres", "mysql", "mariadb"})
 
 # Per-task toggle for VWAP-based fill simulation.
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
@@ -63,6 +77,62 @@ async def _account_balance_lock(account_id: int):
         yield
     finally:
         lock.release()
+
+
+def _dialect_supports_row_lock(db) -> bool:
+    """True when this session's dialect implements SELECT ... FOR UPDATE.
+
+    Explicit dialect decision, not feature-sniffing: SQLite has no row-level
+    locking, so on SQLite the caller keeps only the process-local
+    ``_account_balance_lock`` (correct within one process, which is all a
+    single-process dev/test deployment needs).
+
+    Resolves the dialect via ATTRIBUTE access (``db.bind``) rather than the
+    ``db.get_bind()`` CALL: on an AsyncMock session ``get_bind()`` builds a
+    coroutine that nobody awaits, emitting ``RuntimeWarning: coroutine ... was
+    never awaited`` (the repo has a ZERO-WARNINGS rule). The ``isinstance(str)``
+    guard also means a mocked/odd bind degrades to "no row lock" instead of
+    trusting a Mock's attribute to be a dialect name.
+    """
+    bind = getattr(db, "bind", None)
+    if bind is None:
+        bind = getattr(getattr(db, "sync_session", None), "bind", None)
+    name = getattr(getattr(bind, "dialect", None), "name", None)
+    if not isinstance(name, str):
+        return False
+    return name in _ROW_LOCK_DIALECTS
+
+
+async def lock_account_row(db, account_id: int):
+    """SELECT an Account row for update, or plain SELECT on SQLite.
+
+    This is the ONLY thing that serializes paper-balance writers across OS
+    processes: production splits them (PROCESS_ROLE=web serves the paper
+    deposit/withdraw routes, PROCESS_ROLE=trader fills paper orders), and a
+    threading.Lock cannot span processes.
+
+    ``populate_existing`` is REQUIRED, not decorative. Callers have usually
+    already SELECTed this Account (the router resolves the id that keys the
+    lock), so the row sits in the session's identity map with a stale
+    ``paper_balances``. Without populate_existing, SQLAlchemy returns that same
+    stale instance without refreshing its columns -- silently reintroducing the
+    lost update the row lock exists to prevent.
+
+    Lock lifetime: the lock is held by the surrounding transaction, i.e. until
+    the caller commits or rolls back the session it passes in. Callers MUST
+    therefore take this lock inside the same transaction that later writes the
+    mutated balances -- a lock released before the write protects nothing. When
+    the caller passes a task-bound trading session, the lock is held on THAT
+    session and lives until that session's own transaction commits.
+    """
+    stmt = select(Account).where(Account.id == account_id)
+    if _dialect_supports_row_lock(db):
+        stmt = stmt.with_for_update()
+    # Order matters: apply populate_existing after with_for_update so the
+    # identity-map refresh is not dropped from the statement.
+    stmt = stmt.execution_options(populate_existing=True)
+    result = await db.execute(stmt)
+    return result.scalar_one_or_none()
 
 
 def _note_price_outcome(product_id: str, *, price: Optional[float] = None, error: Optional[Exception] = None) -> None:
@@ -162,15 +232,24 @@ class PaperTradingClient(ExchangeClient):
         Must be called inside the per-account lock so we never operate on a
         stale in-memory snapshot.
 
+        The read is taken under a real database row lock (see
+        ``lock_account_row``), because in production the other writer of this
+        column lives in a DIFFERENT OS process (web deposit/withdraw routes vs.
+        trader order fills) where the process-local lock cannot reach.
+
         Uses the task-bound trading session during order execution; otherwise
-        uses a fresh session to avoid cross-context session reuse.
+        uses a fresh session to avoid cross-context session reuse. Either way
+        the row lock lives in that session's transaction: for the bound session
+        it is held until the trading transaction commits (so the balance, the
+        position and the trade commit as one unit under the lock); for the
+        fresh session it is held until that session's work completes.
         """
         bound_db = _bound_balance_session_ctx.get()
         if bound_db is not None:
-            result = await bound_db.execute(
-                select(Account).where(Account.id == self.account_id)
-            )
-            fresh = result.scalar_one_or_none()
+            # Row lock taken on the BOUND session and deliberately not released
+            # here: it must survive until that session's transaction commits,
+            # which is what makes the fill atomic against the web process.
+            fresh = await lock_account_row(bound_db, self.account_id)
             if fresh and fresh.paper_balances:
                 self.balances = json.loads(fresh.paper_balances)
             return
@@ -178,10 +257,7 @@ class PaperTradingClient(ExchangeClient):
         from app.database import async_session_maker as _default_sm
         sm = self._session_maker or _default_sm
         async with sm() as db:
-            result = await db.execute(
-                select(Account).where(Account.id == self.account_id)
-            )
-            fresh = result.scalar_one_or_none()
+            fresh = await lock_account_row(db, self.account_id)
             if fresh and fresh.paper_balances:
                 self.balances = json.loads(fresh.paper_balances)
 
@@ -210,10 +286,7 @@ class PaperTradingClient(ExchangeClient):
         for attempt in range(max_attempts):
             try:
                 async with sm() as db:
-                    result = await db.execute(
-                        select(Account).where(Account.id == self.account_id)
-                    )
-                    account = result.scalar_one_or_none()
+                    account = await lock_account_row(db, self.account_id)
                     if account:
                         account.paper_balances = json.dumps(self.balances)
                         await db.commit()

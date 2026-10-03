@@ -16,7 +16,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.exchange_clients.paper_trading_client import _account_balance_lock
+from app.exchange_clients.paper_trading_client import (
+    _account_balance_lock,
+    lock_account_row,
+)
 from app.models import Account
 from app.auth.dependencies import get_current_user, require_permission, Perm
 
@@ -42,26 +45,32 @@ def _parse_paper_balances(raw) -> dict:
 
 
 async def _reload_paper_balances(db: AsyncSession, account_id: int) -> Tuple[Account, dict]:
-    """Re-read the balances for an account INSIDE the balance lock.
+    """Re-read the balances for an account under BOTH locks.
 
-    Callers must already hold ``_account_balance_lock(account_id)``. Re-reading
-    under the lock (rather than trusting the row loaded before it) is what makes
-    the read-modify-write atomic with respect to the trader's paper client,
-    which mutates the same column under the same lock. This mirrors
-    PaperTradingClient._reload_balances.
+    Two independent hazards, one helper each:
 
-    ``populate_existing`` is REQUIRED, not decorative: the caller has usually
-    already SELECTed this Account (to resolve the id that keys the lock), so the
-    row is in the session's identity map with a stale ``paper_balances``. A plain
-    re-SELECT returns that same stale instance without refreshing its columns,
-    which would silently reintroduce the very lost update the lock prevents.
+    1. ``_account_balance_lock`` (process-local) serializes writers inside this
+       process -- the shared per-account lock the trader's paper client also
+       takes.
+    2. ``lock_account_row`` (a real ``SELECT ... FOR UPDATE``) serializes writers
+       ACROSS processes, which is what production needs: this router is served
+       by PROCESS_ROLE=web while PROCESS_ROLE=trader mutates the same column
+       through PaperTradingClient during order fills. A threading.Lock cannot
+       span two OS processes, so without the row lock a web deposit racing a
+       trader fill still loses an update.
+
+    The row lock is taken on the request's own session, so it is held by this
+    request's transaction until the ``await db.commit()`` that writes the
+    mutated blob -- a lock released before that write would protect nothing.
+
+    ``populate_existing`` (applied inside ``lock_account_row``) is REQUIRED, not
+    decorative: the caller has already SELECTed this Account above (to resolve
+    the id that keys the lock), so the row is in the session's identity map with
+    a stale ``paper_balances``. A plain re-SELECT returns that same stale
+    instance without refreshing its columns, silently reintroducing the very
+    lost update the lock prevents.
     """
-    result = await db.execute(
-        select(Account)
-        .where(Account.id == account_id)
-        .execution_options(populate_existing=True)
-    )
-    fresh = result.scalar_one_or_none()
+    fresh = await lock_account_row(db, account_id)
     if fresh is None:
         raise HTTPException(status_code=404, detail="Paper trading account not found")
     return fresh, _parse_paper_balances(fresh.paper_balances)

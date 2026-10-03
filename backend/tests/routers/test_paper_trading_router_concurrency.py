@@ -110,15 +110,40 @@ class _RendezvousSession:
     async def commit(self):
         return await self._session.commit()
 
+    async def rollback(self):
+        return await self._session.rollback()
 
-def _rendezvous(session_maker, barrier):
-    return _RendezvousSession(session_maker(), barrier)
+    async def close(self):
+        return await self._session.close()
+
+
+@pytest.fixture
+async def rendezvous_sessions():
+    """Track every per-request session the concurrency tests open; close on teardown.
+
+    Without this the sessions are dropped on the floor. On SQLite that is merely
+    untidy, but the endpoints now take a real ``SELECT ... FOR UPDATE`` row lock
+    inside the request transaction, so a session left open keeps holding that
+    lock after the test ends. The next test's session then blocks forever on the
+    same Account row -- a deterministic cross-test deadlock on PostgreSQL that
+    did not exist while the protection was process-local only.
+    """
+    created = []
+    yield created
+    for session in created:
+        await session.close()
+
+
+def _rendezvous(session_maker, barrier, registry):
+    session = session_maker()
+    registry.append(session)
+    return _RendezvousSession(session, barrier)
 
 
 class TestPaperBalanceConcurrency:
     @pytest.mark.asyncio
     async def test_concurrent_withdrawals_do_not_overdraw(
-        self, db_session, funded_user, request_session_maker
+        self, db_session, funded_user, request_session_maker, rendezvous_sessions
     ):
         """Two concurrent 80 USD withdrawals from 100 USD: one must be refused."""
         user, account = funded_user
@@ -127,11 +152,11 @@ class TestPaperBalanceConcurrency:
         outcomes = await asyncio.gather(
             withdraw_from_paper_account(
                 "USD", 80.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
             withdraw_from_paper_account(
                 "USD", 80.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
             return_exceptions=True,
         )
@@ -152,7 +177,7 @@ class TestPaperBalanceConcurrency:
 
     @pytest.mark.asyncio
     async def test_concurrent_deposit_and_withdrawal_keep_arithmetic(
-        self, db_session, funded_user, request_session_maker
+        self, db_session, funded_user, request_session_maker, rendezvous_sessions
     ):
         """A deposit and a withdrawal interleaved must both land.
 
@@ -165,11 +190,11 @@ class TestPaperBalanceConcurrency:
         deposit, withdrawal = await asyncio.gather(
             deposit_to_paper_account(
                 "USD", 50.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
             withdraw_from_paper_account(
                 "USD", 30.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
         )
 
@@ -180,7 +205,7 @@ class TestPaperBalanceConcurrency:
 
     @pytest.mark.asyncio
     async def test_two_concurrent_deposits_both_land(
-        self, db_session, funded_user, request_session_maker
+        self, db_session, funded_user, request_session_maker, rendezvous_sessions
     ):
         """Two concurrent deposits must sum, not overwrite."""
         user, account = funded_user
@@ -189,11 +214,11 @@ class TestPaperBalanceConcurrency:
         results = await asyncio.gather(
             deposit_to_paper_account(
                 "USD", 25.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
             deposit_to_paper_account(
                 "USD", 75.0, current_user=user,
-                db=_rendezvous(request_session_maker, barrier),
+                db=_rendezvous(request_session_maker, barrier, rendezvous_sessions),
             ),
         )
         assert all(r["success"] for r in results)
