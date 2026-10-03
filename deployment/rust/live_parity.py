@@ -220,7 +220,10 @@ def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
         deltas = []
         for _ in range(LATENCY_PROBES):
             start = time_fn()
-            fetcher(port, path, token)
+            try:
+                fetcher(port, path, token)
+            except OSError as exc:  # e.g. a backend restarting mid-smoke
+                return False, f"LATENCY GET {path} FAIL backend :{port} unreachable ({exc})"
             deltas.append(time_fn() - start)
         samples[port] = statistics.median(deltas)
     py_ms = samples[8100] * 1000.0
@@ -243,7 +246,10 @@ def probe(template, path, token, fetcher=fetch):
     mismatches and ordinary routes never re-probe; a persistent DIFF logs
     both (truncated) bodies.
     """
-    (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
+    try:
+        (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
+    except OSError as exc:  # e.g. a backend restarting mid-smoke
+        return False, f"FAIL GET {path} backend unreachable ({exc})"
     if template in SHAPE_ONLY:
         if ps == rs and shape_equal(pb, rb):
             return True, f"OK   GET {path} python={ps} rust={rs} (shape only)"
