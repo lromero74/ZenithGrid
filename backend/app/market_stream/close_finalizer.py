@@ -287,11 +287,19 @@ class CanonicalCloseFinalizer:
                     or backfill_limit <= 0
                 ):
                     backfill_limit = available
+                # Series with an unconfirmed quiet minute have no candle yet and
+                # block evaluation; minutes the stream already built only need
+                # confirmation. Under REST capacity limits fill the holes first.
+                hole_keys = {
+                    (candidate.candle.product_id, candidate.candle.timeframe)
+                    for candidate in candidates if candidate.reference_only
+                }
                 result = await self.backfill.backfill_requirements(
                     requirements,
                     end=end,
                     request_limit=min(available, backfill_limit),
                     **({"prior_candles": prior_candles} if prior_candles else {}),
+                    **({"priority_keys": hole_keys} if hole_keys else {}),
                 )
                 self._window_requests += result.request_count
                 self._request_count += result.request_count

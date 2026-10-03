@@ -837,3 +837,82 @@ async def test_authoritative_quiet_minutes_publish_three_minute_candles_without_
     assert rollups[-1]._synthetic
     assert rollups[-1].volume == 0
     assert rollups[-1].close == 1
+
+
+def _fetch_by_product(traded_products):
+    async def fetch(product, start, end, _timeframe):
+        if product not in traded_products:
+            return []
+        return [{'start': str(stamp), 'open': '1', 'high': '1', 'low': '1', 'close': '1', 'volume': '1'}
+                for stamp in range(start, end, 60)]
+    return fetch
+
+
+@pytest.mark.asyncio
+async def test_capacity_limited_pass_fills_quiet_hole_before_confirming_traded_minutes():
+    liquid = {f"COIN{i}-USD" for i in range(3)}
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(
+            fetch_candles=_fetch_by_product(liquid), max_requests_per_run=10, request_owner='canonical',
+        ),
+        settle_delay_seconds=0,
+    )
+    now = datetime.fromtimestamp(240, timezone.utc)
+    finalizer.queue_canonical_closes(
+        tuple(_candle(product_id=product, start=180) for product in sorted(liquid)), queued_at=now,
+    )
+    finalizer.seed_canonical_priors((_candle(product_id="ZZZ-USD", start=120, close="100"),))
+    finalizer.queue_quiet_closes(
+        (*sorted(liquid), "ZZZ-USD"), queued_at=now, close_watermarks={"ZZZ-USD": now},
+    )
+
+    result = await finalizer.finalize_ready_candles(now=now, request_limit=1)
+
+    assert [(c.product_id, c.start) for c in result.finalized] == [("ZZZ-USD", 180)]
+    assert result.finalized[0]._synthetic and result.finalized[0].close == Decimal("100")
+    assert result.finalized[0].volume == 0
+
+
+@pytest.mark.asyncio
+async def test_quiet_hole_priority_never_replaces_a_minute_with_a_real_trade():
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(
+            fetch_candles=_fetch_by_product({"ZZZ-USD"}), max_requests_per_run=10, request_owner='canonical',
+        ),
+        settle_delay_seconds=0,
+    )
+    now = datetime.fromtimestamp(240, timezone.utc)
+    finalizer.seed_canonical_priors((_candle(product_id="ZZZ-USD", start=120, close="100"),))
+    finalizer.queue_quiet_closes(("ZZZ-USD",), queued_at=now, close_watermarks={"ZZZ-USD": now})
+    finalizer.queue_canonical_closes((_candle(product_id="ZZZ-USD", start=180, close="99"),), queued_at=now)
+
+    result = await finalizer.finalize_ready_candles(now=now)
+
+    assert [(c.start, c._synthetic, c.close) for c in result.finalized] == [(180, False, Decimal("1"))]
+    assert len(result.comparisons) == 1
+
+
+@pytest.mark.asyncio
+async def test_restored_synthetic_prior_fills_multi_minute_hole_before_fresh_trade():
+    async def fetch(_product, start, end, _timeframe):
+        return [{'start': '360', 'open': '99', 'high': '101', 'low': '98', 'close': '99', 'volume': '2'}
+                ] if start <= 360 < end else []
+
+    finalizer = CanonicalCloseFinalizer(
+        BoundedCandleBackfill(fetch_candles=fetch, max_requests_per_run=10, request_owner='canonical'),
+        settle_delay_seconds=0,
+    )
+    quiet = ClosedCandle(
+        product_id="THIN-USD", timeframe="ONE_MINUTE", start=120, open=Decimal("100"), high=Decimal("100"),
+        low=Decimal("100"), close=Decimal("100"), volume=Decimal(0), trade_count=0, _synthetic=True,
+    )
+    finalizer.seed_canonical_priors((quiet,))
+    now = datetime.fromtimestamp(420, timezone.utc)
+    finalizer.queue_canonical_closes((_candle(product_id="THIN-USD", start=360, close="99"),), queued_at=now)
+
+    result = await finalizer.finalize_ready_candles(now=now)
+
+    assert [c.start for c in result.finalized] == [180, 240, 300, 360]
+    assert [c._synthetic for c in result.finalized] == [True, True, True, False]
+    assert [c.close for c in result.finalized[:3]] == [Decimal("100")] * 3
+    assert all(c.volume == 0 for c in result.finalized[:3])
