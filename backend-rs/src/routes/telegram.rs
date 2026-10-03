@@ -52,9 +52,29 @@ struct TelegramSettingsRow {
     webhook_secret: Option<String>,
 }
 
+/// `_secret_preview` in telegram_router.py: last 4 chars (`...XXXX`), `...`
+/// when the secret is absent or too short to reveal safely. Never returns the
+/// secret itself — GET/PUT settings must not leak the bot token or the
+/// webhook secret.
+fn secret_preview(secret: Option<&str>) -> String {
+    let Some(secret) = secret.filter(|s| !s.is_empty()) else {
+        return "...".to_string();
+    };
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() > 4 {
+        format!("...{}", chars[chars.len() - 4..].iter().collect::<String>())
+    } else {
+        "...".to_string()
+    }
+}
+
+/// `TelegramSettingsResponse` JSON (display only: presence flags + previews).
 fn settings_json(row: &TelegramSettingsRow) -> Value {
     json!({
-        "bot_token": row.bot_token,
+        "has_bot_token": !row.bot_token.is_empty(),
+        "bot_token_preview": secret_preview(Some(&row.bot_token)),
+        "has_webhook_secret": row.webhook_secret.as_deref().is_some_and(|s| !s.is_empty()),
+        "webhook_secret_preview": secret_preview(row.webhook_secret.as_deref()),
         "chat_id": row.chat_id,
         "notify_order_filled": row.notify_order_filled.unwrap_or(true),
         "notify_position_opened": row.notify_position_opened.unwrap_or(true),
@@ -62,7 +82,6 @@ fn settings_json(row: &TelegramSettingsRow) -> Value {
         "notify_bot_started": row.notify_bot_started.unwrap_or(true),
         "notify_bot_stopped": row.notify_bot_stopped.unwrap_or(true),
         "commands_enabled": row.commands_enabled.unwrap_or(false),
-        "webhook_secret": row.webhook_secret,
     })
 }
 
@@ -639,4 +658,21 @@ async fn telegram_webhook(
         send_telegram_message(&settings.bot_token, &settings.chat_id, &text).await;
     }
     Ok(Json(json!({ "status": "ok" })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret_preview;
+
+    /// `_secret_preview` in telegram_router.py: identical for None, empty,
+    /// short, and long secrets. The plaintext itself never comes back.
+    #[test]
+    fn secret_preview_shapes() {
+        assert_eq!(secret_preview(None), "...");
+        assert_eq!(secret_preview(Some("")), "...");
+        assert_eq!(secret_preview(Some("t")), "...");
+        assert_eq!(secret_preview(Some("abcd")), "...");
+        assert_eq!(secret_preview(Some("abcde")), "...bcde");
+        assert_eq!(secret_preview(Some("parity-secret-user")), "...user");
+    }
 }
