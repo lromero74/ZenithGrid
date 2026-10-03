@@ -27,6 +27,8 @@ export interface PriceBarEffects {
   pixelSize: PixelSize
   /** icicle length in cells, 3-10 */
   iceLength: number
+  /** percent loss from average cost at which the bar is fully frozen, 2-30 */
+  fullFreezePct: number
   drips: boolean
   snow: boolean
   cracks: boolean
@@ -40,6 +42,7 @@ export const DEFAULT_PRICE_BAR_EFFECTS: PriceBarEffects = {
   speed: 0.4,
   pixelSize: 4,
   iceLength: 6,
+  fullFreezePct: 20,
   drips: true,
   snow: true,
   cracks: true,
@@ -74,6 +77,7 @@ export function sanitizePriceBarEffects(raw: unknown): PriceBarEffects {
     speed: Number(num(o.speed, 0.1, 2, d.speed, 0.05).toFixed(2)),
     pixelSize: pixel(o.pixelSize, d.pixelSize),
     iceLength: num(o.iceLength, 3, 10, d.iceLength),
+    fullFreezePct: num(o.fullFreezePct, 2, 30, d.fullFreezePct),
     drips: bool(o.drips, d.drips),
     snow: bool(o.snow, d.snow),
     cracks: bool(o.cracks, d.cracks),

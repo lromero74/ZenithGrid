@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import {
-  HEAT_SLIDER_DEFAULT, LAST_SO_DEPTH, fireRamp, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
+  HEAT_SLIDER_DEFAULT, fireRamp, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
 } from './ramps'
 
 describe('profitMultiple', () => {
@@ -60,22 +60,20 @@ describe('heatRamp / heat slider (approved mockup liveState)', () => {
 })
 
 describe('iceDepth / iceMix', () => {
-  test('0 at cost basis, the last drawn SO sits at 0.85, full freeze just past it', () => {
-    expect(iceDepth(100, 100, 90)).toBe(0)
-    expect(iceDepth(100, 95, 90)).toBeCloseTo(0.425)
-    expect(iceDepth(100, 90, 90)).toBeCloseTo(LAST_SO_DEPTH)
-    expect(iceDepth(100, 88, 90)).toBe(1)
-    expect(iceDepth(100, 50, 90)).toBe(1)
+  test('0 at/above cost basis, 0.5 at half the full-freeze loss, 1 at/after it', () => {
+    expect(iceDepth(100, 100, 20)).toBe(0)
+    expect(iceDepth(100, 110, 20)).toBe(0)
+    expect(iceDepth(100, 90, 20)).toBeCloseTo(0.5)
+    expect(iceDepth(100, 80, 20)).toBe(1)
+    expect(iceDepth(100, 50, 20)).toBe(1)
   })
-  test('price near the last drawn SO is deeply frozen (icicles, snow), as in the approved mockup', () => {
-    // Screenshot case: ~86% of the way from cost basis to the last visible SO.
-    const d = iceDepth(1580.18, 1281.97, 1232.5)
-    expect(d).toBeGreaterThan(0.65)
+  test('a lower cost basis (after a fill) gives less depth at the same price', () => {
+    expect(iceDepth(90, 85, 20)).toBeLessThan(iceDepth(100, 85, 20))
   })
-  test('gain, degenerate ladder, garbage -> 0', () => {
-    expect(iceDepth(100, 110, 90)).toBe(0)
-    expect(iceDepth(100, 95, 100)).toBe(0)
-    expect(iceDepth(100, NaN, 90)).toBe(0)
+  test('garbage / non-positive inputs -> 0', () => {
+    expect(iceDepth(100, NaN, 20)).toBe(0)
+    expect(iceDepth(0, 5, 20)).toBe(0)
+    expect(iceDepth(100, 90, 0)).toBe(0)
   })
   test('red -> ice cross-fade over first 22% of depth', () => {
     expect(iceMix(0)).toBe(0)
