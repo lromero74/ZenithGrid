@@ -44,6 +44,12 @@ from app.trading_engine.signal_processor._shared import (
 )
 from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
 from app.trading_engine.trade_context import TradeContext
+from app.trading_engine.signal_processor.buy_ceiling_reservation import (
+    _bot_ceiling_reservations,
+    _CeilingReservation,
+    _ceiling_reservation_ctx,
+    _release_ceiling_reservation,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,8 +133,6 @@ async def _fail_new_position(
 # Per-bot locks to prevent concurrent pair tasks from exceeding
 # max_concurrent_deals. When multiple pair tasks for the same bot run
 # concurrently, they share a stale open_positions_count snapshot.
-# This lock serializes the position-count check so each task sees
-# the updated count from the previous task's position creation.
 # WeakValueDictionary so a bot's lock is auto-evicted once no in-flight task
 # references it — bounds memory without the race of manually pruning a lock
 # another task may already hold (which would break mutual exclusion).
@@ -239,9 +243,12 @@ async def _run_new_position_preflight(
     if open_positions_count is None:
         open_positions_count = await get_open_positions_count(db, bot)
 
-    # Acquire per-bot lock to prevent concurrent pair tasks from exceeding
-    # max_concurrent_deals. Without this, two concurrent tasks both see
-    # open_positions_count=N and both open a position → N+2 > max_deals.
+    # Acquire the per-bot lock to make the count + admission decision atomic
+    # with respect to other pair tasks of the SAME bot. Without it, two tasks
+    # both read open_positions_count=N-1 and both open → N+1 > max_deals.
+    #
+    # The lock is keyed on bot.id, so unrelated bots never contend, and it is
+    # held only across the count query — never across an exchange call.
     lock = _bot_position_locks.setdefault(bot.id, asyncio.Lock())
     async with lock:
         # Re-fetch under lock — another task may have opened a position
@@ -256,22 +263,44 @@ async def _run_new_position_preflight(
             bot.soft_ceiling_effective_max = max_deals
             await db.commit()
 
-        logger.debug(f"Open positions: {open_positions_count}/{max_deals}")
+        # Positions this bot has admitted but not yet persisted don't show up in
+        # the count query. Count them so the ceiling covers in-flight admissions
+        # as well as committed rows — this is what actually enforces the cap.
+        in_flight = _bot_ceiling_reservations.get(bot.id, 0)
+        projected_open = open_positions_count + in_flight
 
-        if open_positions_count >= max_deals:
+        logger.debug(
+            f"Open positions: {open_positions_count}/{max_deals}"
+            f" (+{in_flight} admitted, not yet persisted)"
+        )
+
+        if projected_open >= max_deals:
             ceiling_type = (
                 "Soft ceiling" if is_soft_ceiling_enabled(bot)
                 else "Max concurrent deals"
             )
-            reason = f"{ceiling_type} reached ({open_positions_count}/{max_deals})"
+            reason = f"{ceiling_type} reached ({projected_open}/{max_deals})"
             logger.debug(f"Should buy: FALSE - {reason}")
             logger.info(f"  🔒 {ctx.product_id} blocked: {reason}")
-            return True, reason, open_positions_count
+            return True, reason, projected_open
+
+        # Admitted. Claim the slot before releasing the lock so the next task
+        # sees it. It is released by _execute_buy_trade once the position is
+        # committed or the attempt is abandoned.
+        _bot_ceiling_reservations[bot.id] = in_flight + 1
+        reservation = _CeilingReservation(bot.id)
+        _ceiling_reservation_ctx.set(reservation)
+        logger.debug(
+            "  Admitted new position for bot %s (%d/%d, slot held until the "
+            "position is committed)",
+            bot.id, projected_open + 1, max_deals,
+        )
 
     deal_cooldown = strategy.config.get("deal_cooldown_seconds", 0) or 0
     if deal_cooldown > 0:
         remaining = await get_deal_cooldown_remaining(db, bot, product_id, deal_cooldown)
         if remaining > 0:
+            _release_ceiling_reservation()
             reason = f"Deal cooldown active for {product_id} ({int(remaining)}s remaining)"
             logger.debug(f"Should buy: FALSE - {reason}")
             logger.info(f"  ⏳ {reason}")
@@ -295,6 +324,7 @@ async def _run_new_position_preflight(
             aggregate_usd_value=aggregate_value or 0.0,
         )
         if not allowed:
+            _release_ceiling_reservation()
             logger.debug(f"Should buy: FALSE - {spec_reason}")
             logger.info(f"  🚫 {spec_reason}")
             return True, spec_reason, open_positions_count
@@ -445,46 +475,62 @@ async def _decide_buy(
     if blocked:
         return False, 0, reason
 
-    allowed, _category, block_reason = await _evaluate_blacklist_category(ctx)
-    if not allowed:
-        return False, 0, block_reason
+    # Past the preflight this task holds a ceiling slot for a position that does
+    # not exist yet. From here on, every outcome that does NOT reach
+    # _execute_buy_trade must give the slot back, or the bot's ceiling ratchets
+    # down by one on every blocked cycle and it stops opening deals forever.
+    try:
+        allowed, _category, block_reason = await _evaluate_blacklist_category(ctx)
+        if not allowed:
+            _release_ceiling_reservation()
+            return False, 0, block_reason
 
-    collapse_block = await _safe_new_deal_block(ctx)
-    if collapse_block is not None:
-        reason = f"skipped: {collapse_block.describe()}; no new deals (open deals unaffected)"
-        logger.info(f"  🚫 {ctx.product_id} {reason}")
-        return False, 0, reason
+        collapse_block = await _safe_new_deal_block(ctx)
+        if collapse_block is not None:
+            reason = f"skipped: {collapse_block.describe()}; no new deals (open deals unaffected)"
+            logger.info(f"  🚫 {ctx.product_id} {reason}")
+            # The slot was taken by the preflight above and this path never reaches
+            # _execute_buy_trade, so it must be handed back or the ceiling ratchets
+            # down one deal per collapse-blocked cycle.
+            _release_ceiling_reservation()
+            return False, 0, reason
 
-    # Pass the effective soft-ceiling deal count so bidirectional base-order
-    # sizing splits the budget by the same number the preflight gated on (the
-    # preflight persisted it to bot.soft_ceiling_effective_max just above).
-    # Use is_soft_ceiling_enabled so column vs strategy_config stay consistent.
-    effective_max_deals = (
-        bot.soft_ceiling_effective_max if is_soft_ceiling_enabled(bot) else None
-    )
-    should_buy, quote_amount, buy_reason = await strategy.should_buy(
-        signal_data, position, quote_balance,
-        aggregate_value=aggregate_value,
-        effective_max_deals=effective_max_deals,
-        soft_ceiling_enabled=is_soft_ceiling_enabled(bot),
-    )
-    logger.debug(
-        f"Should buy result: {should_buy},"
-        f" amount: {quote_amount or 0:.8f}, reason: {buy_reason}"
-    )
-
-    if should_buy:
-        quote_amount = _apply_quote_amount_override(
-            signal_data, quote_amount, quote_balance,
+        # Pass the effective soft-ceiling deal count so bidirectional base-order
+        # sizing splits the budget by the same number the preflight gated on (the
+        # preflight persisted it to bot.soft_ceiling_effective_max just above).
+        # Use is_soft_ceiling_enabled so column vs strategy_config stay consistent.
+        effective_max_deals = (
+            bot.soft_ceiling_effective_max if is_soft_ceiling_enabled(bot) else None
+        )
+        should_buy, quote_amount, buy_reason = await strategy.should_buy(
+            signal_data, position, quote_balance,
+            aggregate_value=aggregate_value,
+            effective_max_deals=effective_max_deals,
+            soft_ceiling_enabled=is_soft_ceiling_enabled(bot),
+        )
+        logger.debug(
+            f"Should buy result: {should_buy},"
+            f" amount: {quote_amount or 0:.8f}, reason: {buy_reason}"
         )
 
-    if not should_buy:
-        await _log_budget_blocker_if_applicable(
-            ctx, signal_data, None, quote_amount, quote_balance,
-            buy_reason, phase="budget_check", trade_type="initial",
-        )
+        if should_buy:
+            quote_amount = _apply_quote_amount_override(
+                signal_data, quote_amount, quote_balance,
+            )
 
-    return should_buy, quote_amount, buy_reason
+        if not should_buy:
+            _release_ceiling_reservation()
+            await _log_budget_blocker_if_applicable(
+                ctx, signal_data, None, quote_amount, quote_balance,
+                buy_reason, phase="budget_check", trade_type="initial",
+            )
+
+        return should_buy, quote_amount, buy_reason
+    except BaseException:
+        # Includes CancelledError: the watchdog can land anywhere between here
+        # and _execute_buy_trade, and a leaked slot would cost the bot a deal.
+        _release_ceiling_reservation()
+        raise
 
 
 def _apply_quote_amount_override(
@@ -582,7 +628,27 @@ async def _execute_buy_trade(
 
     Returns a result dict if a buy was executed (or failed), None should not happen
     since this is only called when should_buy is True.
+
+    Releases the caller's max-deals ceiling slot on every exit path: once this
+    returns, the position row is either committed (so the count query sees it)
+    or the attempt has been abandoned/failed (so the slot must go back).
     """
+    try:
+        return await _execute_buy_trade_locked(
+            ctx, position, quote_amount, quote_balance,
+            signal_data, aggregate_value, buy_reason,
+        )
+    finally:
+        _release_ceiling_reservation()
+
+
+async def _execute_buy_trade_locked(
+    ctx: TradeContext, position: Optional[Position],
+    quote_amount: float, quote_balance: float,
+    signal_data: Dict[str, Any], aggregate_value: Optional[float],
+    buy_reason: str,
+) -> Optional[Dict[str, Any]]:
+    """Body of _execute_buy_trade; see that function for the contract."""
     db, exchange = ctx.db, ctx.exchange
     product_id, current_price = ctx.product_id, ctx.current_price
     # Get BTC/USD price for logging
