@@ -1741,7 +1741,7 @@ async fn empty_pre_image_counts_short_history() {
 /// Over-bound lag (> capacity - K) diverts to the legacy full-send and still
 /// lands exact state; an absent minute inside a catch-up stays incremental.
 #[tokio::test]
-async fn catch_up_bound_and_gap_divert_and_heal() {
+async fn catch_up_bound_diverts_and_heals_gaps_do_not() {
     let server = match try_start_redis() {
         Some(server) => server,
         None => return,
@@ -1806,14 +1806,17 @@ async fn sparse_series_gaps_stay_incremental() {
         None => return,
     };
     let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
-    for (capacity, n) in [(40usize, 20usize), (30, 30)] {
+    for (capacity, n, seed) in [(40usize, 20usize), (30, 30)]
+        .into_iter()
+        .flat_map(|(c, n)| (0..12u64).map(move |seed| (c, n, seed)))
+    {
         let mut raw = client.get_multiplexed_async_connection().await.unwrap();
         redis::cmd("FLUSHALL")
             .query_async::<()>(&mut raw)
             .await
             .unwrap();
         let mut rig = Rig::seeded(raw, capacity, n).await;
-        let mut rng = Rng(RNG_SEED ^ capacity as u64);
+        let mut rng = Rng(RNG_SEED ^ capacity as u64 ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         for step in 0..(3 * capacity) {
             // 0-3 absent minutes before the run, then a 1-3 candle run with
             // an occasional hole inside it.
@@ -1834,7 +1837,7 @@ async fn sparse_series_gaps_stay_incremental() {
             assert_eq!(
                 (s.incremental, s.fallback),
                 (1, 0),
-                "cap {capacity} step {step}: {s:?} {:?}",
+                "cap {capacity} seed {seed} step {step}: {s:?} {:?}",
                 rig.store.divert_reasons()
             );
             rig.assert_stored_equals_window(&format!("cap {capacity} step {step}"))
@@ -1853,7 +1856,7 @@ async fn sparse_series_gaps_stay_incremental() {
         assert_eq!(
             total_diverts(rig.store.divert_reasons()),
             0,
-            "cap {capacity}"
+            "cap {capacity} seed {seed}"
         );
     }
 }
