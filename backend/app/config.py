@@ -1,7 +1,7 @@
 import logging
 from typing import List, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -129,6 +129,24 @@ class Settings(BaseSettings):
     # hosts (Lightsail); "standard" spends spare capacity on warming histories
     # (fedora.local, EC2). See docs/DEPLOYMENT.md "Stream warmup tuning".
     stream_rest_profile: Literal["conservative", "standard"] = "conservative"
+    # Market-data source: "internal" (default) runs our own websocket ingest; "external"
+    # follows a close feed published by another process (see market_stream/external_source.py).
+    stream_market_source: Literal["internal", "external"] = Field(
+        default="internal",
+        validation_alias=AliasChoices("stream_market_source", "ZENITH_MARKET_STREAM_SOURCE"),
+    )
+    stream_external_namespace: str = Field(
+        default="zenith:market-stream-rs",
+        validation_alias=AliasChoices(
+            "stream_external_namespace", "ZENITH_MARKET_STREAM_EXTERNAL_NAMESPACE",
+        ),
+    )
+    stream_external_stale_seconds: float = Field(
+        default=180.0, gt=0,
+        validation_alias=AliasChoices(
+            "stream_external_stale_seconds", "ZENITH_MARKET_STREAM_EXTERNAL_STALE_SECONDS",
+        ),
+    )
     # Stopped-bot public subscription validation only; executable ownership uses exact routes.
     stream_canary_bot_ids: str = ""
     stream_canary_routes: str = ""
