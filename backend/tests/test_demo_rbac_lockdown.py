@@ -45,6 +45,22 @@ LOCKED = [
     ("POST", "/api/templates", {Perm.TEMPLATES_WRITE}),
     ("PUT", "/api/templates/{template_id}", {Perm.TEMPLATES_WRITE}),
     ("DELETE", "/api/templates/{template_id}", {Perm.TEMPLATES_DELETE}),
+    # shared-login nuisances (preferences:write)
+    ("PUT", "/api/telegram/settings", {Perm.PREFERENCES_WRITE}),
+    ("DELETE", "/api/telegram/settings", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/telegram/test", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/sessions/terminate", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/sessions/terminate-others", {Perm.PREFERENCES_WRITE}),
+    ("PUT", "/api/users/display-name", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/alert-rules", {Perm.PREFERENCES_WRITE}),
+    ("PATCH", "/api/alert-rules/{rule_id}", {Perm.PREFERENCES_WRITE}),
+    ("DELETE", "/api/alert-rules/{rule_id}", {Perm.PREFERENCES_WRITE}),
+    ("PUT", "/api/blacklist/overrides/{symbol}", {Perm.PREFERENCES_WRITE}),
+    ("DELETE", "/api/blacklist/overrides/{symbol}", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/backtesting/run", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/backtesting/run-bull-flag-perps", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/backtesting/optimize", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/automation/rules/{rule_id}/test", {Perm.PREFERENCES_WRITE}),
 ]
 
 
@@ -58,7 +74,7 @@ def _user(perms, superuser=False):
 VIEWER = _user([Perm.BOTS_READ, Perm.POSITIONS_READ, Perm.ORDERS_READ, Perm.ACCOUNTS_READ,
                 Perm.REPORTS_READ, Perm.NEWS_READ])
 TRADER = _user([p for p in Perm if p.value.split(":")[0] in
-                {"bots", "positions", "orders", "accounts", "templates"}])
+                {"bots", "positions", "orders", "accounts", "templates", "preferences"}])
 
 
 def _find(method, path):

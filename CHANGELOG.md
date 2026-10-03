@@ -5,6 +5,7 @@
 ### Security
 
 - Public demo accounts (and any other view-only user) can no longer change bot allocation settings. The "Adaptive allocation" switch, strength, group ceiling and per-bot targets saved through the bot rebalancer were open to any logged-in user; they now require the same bot-edit permission as every other bot control. The same permission check now also guards scanner/AI log writes, prop-guard reset/kill, the transfers ledger, strategy templates, the "sell whole portfolio" conversion and the panic-sell MFA request. The Bots page shows these controls as view-only for users without that permission.
+- A new `preferences:write` permission (granted to traders, paper traders, admins and super admins, not to view-only/demo users) now guards the settings that affect everyone sharing a login: Telegram settings, ending sessions, display name, alert rules, personal blacklist overrides, backtests and automation test-runs. The matching buttons are disabled for users without it. Run migration `add_preferences_write_permission` when deploying.
 
 ## [v3.59.0] - 2026-10-03
 

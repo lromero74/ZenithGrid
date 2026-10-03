@@ -2307,6 +2307,7 @@ def seed_rbac_defaults(project_root, admin_user_id):
             "system:monitor", "system:restart", "system:shutdown",
             "admin:users", "admin:groups", "admin:roles", "admin:permissions",
             "games:play", "games:multiplayer",
+            "preferences:write",
         ]
         for p in perms:
             idempotent_insert(

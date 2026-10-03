@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import User
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import require_permission, Perm
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +134,7 @@ async def _prepare_backtest_inputs(
 @router.post("/run", response_model=BacktestResponse)
 async def run_backtest(
     request: BacktestRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db),
 ) -> BacktestResponse:
     """Run a backtest synchronously.
@@ -185,7 +185,7 @@ class BullFlagPerpsBacktestRequest(BaseModel):
 @router.post("/run-bull-flag-perps", response_model=BacktestResponse)
 async def run_bull_flag_perps_backtest(
     request: BullFlagPerpsBacktestRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db),
 ) -> BacktestResponse:
     """Backtest the bull-flag 2R setup on leveraged perpetual futures.
@@ -244,7 +244,7 @@ MAX_OPTIMIZE_COMBINATIONS = 500
 @router.post("/optimize", response_model=BacktestResponse)
 async def optimize_strategy(
     request: OptimizeRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db),
 ) -> BacktestResponse:
     """Run a strategy parameter sweep synchronously.
