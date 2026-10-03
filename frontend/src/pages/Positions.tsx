@@ -20,6 +20,7 @@ import { positionsApi } from '../services/api'
 import { usePermission } from '../hooks/usePermission'
 import { usePositionsData } from './positions/hooks/usePositionsData'
 import { usePositionMutations } from './positions/hooks/usePositionMutations'
+import { usePositionCloseRefresh } from './positions/hooks/usePositionCloseRefresh'
 import { usePositionFilters } from './positions/hooks/usePositionFilters'
 import { usePositionTrades } from './positions/hooks/usePositionTrades'
 import { markStartupMilestone } from '../utils/startupPerformance'
@@ -146,6 +147,8 @@ export default function Positions() {
     staleTime: 60000,
     refetchOnMount: 'always' as const,
   })
+  // Stats derived from closed positions only refresh on a slow poll; refetch as soon as a close is seen
+  usePositionCloseRefresh(allPositions, selectedAccountId, refetchBalances)
   const completedStats = pageSummary?.completed_stats
   const realizedPnL = pageSummary?.realized_pnl
   const balances = pageSummary?.balances
