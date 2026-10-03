@@ -5,7 +5,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { TrendingUp } from 'lucide-react'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { authFetch } from '../../services/api'
-import { symlog, symlogInverse, loadLogScalePref, saveLogScalePref } from '../../utils/symlog'
+import { symlog, symlogInverse, formatLogBtcTick, loadLogScalePref, saveLogScalePref } from '../../utils/symlog'
 
 // Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
 const USD_LOG_C = 1
@@ -657,7 +657,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
     const real = logScale ? symlogInverse(v, USD_LOG_C) : v
     return `$${logScale ? Number(real.toPrecision(2)) : real}`
   }
-  const fmtBtcTick = (v: number) => (logScale ? symlogInverse(v, BTC_LOG_C) : v).toFixed(6)
+  const fmtBtcTick = (v: number) => (logScale ? formatLogBtcTick(symlogInverse(v, BTC_LOG_C)) : v.toFixed(6))
 
   if (isLoading) {
     return (
