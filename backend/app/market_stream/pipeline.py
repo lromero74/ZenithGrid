@@ -16,6 +16,7 @@ from app.market_stream.candle_store import CandleStore
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.checkpoint import CandleCheckpointStore
 from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
+from app.market_stream.pipeline_external import StreamExternalApplyMixin
 from app.market_stream.pipeline_history import StreamHistoryPersistenceMixin
 from app.market_stream.pipeline_narrowing import StreamNarrowingMixin
 from app.market_stream.pipeline_quarantine import StreamQuarantineMixin
@@ -50,7 +51,7 @@ class SnapshotCapacityError(RuntimeError):
 
 class StreamCandlePipeline(
     StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin,
-    StreamNarrowingMixin, StreamHistoryPersistenceMixin,
+    StreamNarrowingMixin, StreamHistoryPersistenceMixin, StreamExternalApplyMixin,
 ):
     def __init__(
         self,

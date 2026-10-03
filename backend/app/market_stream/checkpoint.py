@@ -596,10 +596,24 @@ def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
 
 
 class CandleCheckpointStore:
-    def __init__(self, redis: Any, *, ttl_seconds: int = 86_400) -> None:
+    def __init__(
+        self,
+        redis: Any,
+        *,
+        ttl_seconds: int = 86_400,
+        namespace: str | None = None,
+        read_only: bool = False,
+    ) -> None:
         if ttl_seconds <= 0:
             raise ValueError("checkpoint ttl_seconds must be positive")
+        if namespace is not None and not namespace:
+            raise ValueError("checkpoint namespace must be non-empty")
         self.redis = redis
+        # A foreign namespace (the external market-stream producer's) is read
+        # only: this process must never write or prime keys another writer owns.
+        self.read_only = read_only
+        self._checkpoint_prefix = _CHECKPOINT_PREFIX if namespace is None else f"{namespace}:candle"
+        self._history_prefix = _HISTORY_PREFIX if namespace is None else f"{namespace}:candle-history"
         self.ttl_seconds = ttl_seconds
         self._history_capacities: dict[tuple[str, str], int] = {}
         # P1c incremental fast-path state: last-write descriptor per series
@@ -628,14 +642,14 @@ class CandleCheckpointStore:
             raise ValueError("checkpoint product_id is invalid")
         if timeframe not in TIMEFRAME_MAP:
             raise ValueError("checkpoint timeframe is unsupported")
-        return f"{_CHECKPOINT_PREFIX}:{product_id}:{timeframe}"
+        return f"{self._checkpoint_prefix}:{product_id}:{timeframe}"
 
     def history_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
             raise ValueError("checkpoint product_id is invalid")
         if timeframe not in TIMEFRAME_MAP:
             raise ValueError("checkpoint timeframe is unsupported")
-        return f"{_HISTORY_PREFIX}:{product_id}:{timeframe}"
+        return f"{self._history_prefix}:{product_id}:{timeframe}"
 
     def set_history_capacities(self, capacities: Mapping[tuple[str, str], int]) -> None:
         validated: dict[tuple[str, str], int] = {}
@@ -852,6 +866,8 @@ class CandleCheckpointStore:
         timeout_seconds: float | None = None,
         histories: Mapping[tuple[str, str], tuple[ClosedCandle, ...]] | None = None,
     ) -> None:
+        if self.read_only:
+            raise RuntimeError("checkpoint store is read-only")
         if timeout_seconds is not None and timeout_seconds <= 0:
             raise ValueError("checkpoint timeout_seconds must be positive")
         deadline = (
@@ -1094,7 +1110,7 @@ class CandleCheckpointStore:
         entries = await self.redis.lrange(self.history_key(product_id, timeframe), 0, -1)
         if not entries:
             return ()
-        if incremental_enabled():
+        if incremental_enabled() and not self.read_only:
             interval = TIMEFRAME_MAP.get(timeframe, 0)
             await self._prime_side_key(
                 product_id, timeframe, max(self.ttl_seconds, interval * 2), list(entries)
