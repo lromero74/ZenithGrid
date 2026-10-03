@@ -158,4 +158,24 @@ describe('useAccountValueSummary', () => {
       expect(result.current.summary?.total_usd_value).toBe(1111.11)
     })
   }, 8000)
+
+  test('withholds the previous account summary while the new account loads', async () => {
+    const mk = (id: number, usd: number) => ({
+      account_id: id, total_usd_value: usd, total_btc_value: 0.01, btc_usd_price: 1,
+      as_of: '2026-04-21T00:00:00', is_stale: false, is_refreshing: false,
+    })
+    let release: (v: ReturnType<typeof mk>) => void = () => {}
+    vi.mocked(accountValueSummaryApi.get).mockImplementation((id: number) =>
+      id === 7 ? Promise.resolve(mk(7, 100)) : new Promise((r) => { release = r }))
+    const { result, rerender } = renderHook(
+      ({ id }) => useAccountValueSummary({ selectedAccount: { id } }),
+      { wrapper: createWrapper(), initialProps: { id: 7 } },
+    )
+    await waitFor(() => expect(result.current.summary?.account_id).toBe(7))
+    rerender({ id: 8 })
+    expect(result.current.summary).toBeUndefined()
+    expect(result.current.isLoading).toBe(true)
+    release(mk(8, 200))
+    await waitFor(() => expect(result.current.summary?.total_usd_value).toBe(200))
+  })
 })

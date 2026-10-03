@@ -20,7 +20,9 @@ export function useAccountValueSummary({ selectedAccount }: UseAccountValueSumma
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   })
-  const summary = query.data
+  // keepPreviousData keeps the last account's summary around during a switch; never expose
+  // it as the newly selected account's value (cross-account contamination).
+  const summary = query.data?.account_id === selectedAccount?.id ? query.data : undefined
   const { refetch } = query
 
   useEffect(() => {
@@ -36,6 +38,6 @@ export function useAccountValueSummary({ selectedAccount }: UseAccountValueSumma
 
   return {
     summary,
-    isLoading: query.isLoading,
+    isLoading: query.isLoading || (!!selectedAccount && !summary),
   }
 }
