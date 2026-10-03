@@ -10,6 +10,7 @@ from app.coinbase_api.public_market_data import subscribe_public_rate_limits
 from app.database import async_session_maker
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
+from app.market_stream.external_source import ExternalSourceConfig
 from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.bot_telemetry import StreamBotTelemetryStore
 from app.market_stream.decision_comparison_store import (
@@ -218,6 +219,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             # returns early for PROCESS_ROLE=web), so the durable candle window
             # is written by the trader alone.
             history_session_factory=async_session_maker,
+            external_source=ExternalSourceConfig.from_settings(settings),
         )
         started = await supervisor.start()
         if not started:
