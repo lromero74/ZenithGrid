@@ -59,7 +59,8 @@ def _high():  # healthy
 def _stub_book_context():
     """Keep orchestrator tests hermetic: the catalog fetch is stubbed to {}
     (no book signal) unless a test overrides it with its own patch."""
-    with patch.object(cl, "fetch_book_context", AsyncMock(return_value={})):
+    with patch.object(cl, "fetch_book_context", AsyncMock(return_value={})), \
+            patch.object(cl, "fetch_supply_table", AsyncMock(return_value={})):
         yield
 
 
@@ -295,7 +296,7 @@ async def test_book_context_passed_through_to_metrics(db_session):
          patch.object(cl, "compute_coin_metrics", metrics), \
          patch.object(cl, "ai_review_delist_candidates", AsyncMock()):
         await cl.run_delist_risk_classifier_once(session_maker=_sm(db_session))
-    metrics.assert_awaited_once_with("ETH-USD", book_ctx=ctx["ETH"])
+    metrics.assert_awaited_once_with("ETH-USD", book_ctx=ctx["ETH"], supply=None)
 
 
 @pytest.mark.asyncio
@@ -311,7 +312,7 @@ async def test_absent_from_catalog_coin_gets_flagged(db_session):
          patch.object(mod_public, "get_current_price",
                       AsyncMock(side_effect=RuntimeError("404"))):
         m = await compute_coin_metrics(
-            "GONE-USD", book_ctx=BookContext(symbol="GONE", absent_from_catalog=True))
+            "GONE-USD", book_ctx=BookContext(symbol="GONE", absent_from_catalog=True), supply=None)
     assert m.has_data is True
     flagged, reasons = is_metric_candidate(m)
     assert flagged is True

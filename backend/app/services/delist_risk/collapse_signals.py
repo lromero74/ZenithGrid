@@ -11,11 +11,13 @@ thin_rally (1), young_listing (1), thin_liquidity (1). A coin is flagged when th
 score >= flag_score (3), so no single weak signal can flag a coin. Any signal
 whose input is missing is SKIPPED, never guessed.
 
-Not available from free data in this codebase: circulating/total supply ratio and
-unlock schedules (no CoinGecko/CMC integration), and order-book depth. The
-volume/price and listing-age signals are the proxies.
+low_circulating (weight 1) comes from the free CoinGecko supply ratio
+(see coingecko_supply.py); skipped when the ratio is unknown. Token-unlock
+schedules and order-book depth are not available from free data.
 
-The result is advisory (warn-only): it never changes a category or blacklist.
+The score is persisted daily (collapse_store.py). A flag (>=3) is a watch-list
+entry; a score >= COLLAPSE_BLOCK_SCORE (4) blocks NEW deals only. It never
+changes a category or blacklist row.
 """
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
@@ -35,7 +37,12 @@ COLLAPSE_THRESHOLDS = {
     "min_volume_24h_usd": 250_000.0,  # thin liquidity (looser than the delist 50k screen)
     "min_candles": 30,                # below this, candle-based signals are skipped
     "flag_score": 3,
+    "low_circulating_ratio": 0.35,    # circulating / max-or-total supply below this flags
 }
+
+# Coins scoring >= this get NO NEW deals from any bot (open deals are untouched).
+# Single source of truth: the trader's new-deal gate and the UI both read it.
+COLLAPSE_BLOCK_SCORE = 4
 
 SIGNAL_WEIGHTS = {
     "ath_drawdown": 2,
@@ -44,6 +51,7 @@ SIGNAL_WEIGHTS = {
     "thin_rally": 1,
     "young_listing": 1,
     "thin_liquidity": 1,
+    "low_circulating": 1,
 }
 
 _SMA = IndicatorCalculator().calculate_sma
@@ -77,6 +85,7 @@ def _clean(daily: Sequence[Tuple[Optional[float], Optional[float]]]):
 def compute_collapse_signals(
     daily: Sequence[Tuple[Optional[float], Optional[float]]],
     volume_24h_usd: Optional[float],
+    supply_ratio: Optional[float] = None,
     thresholds: dict = COLLAPSE_THRESHOLDS,
 ) -> CollapseSignals:
     """daily = [(close, usd_volume)] oldest -> newest. Pure; never raises on bad data."""
@@ -115,6 +124,8 @@ def compute_collapse_signals(
             add("young_listing", f"only {len(closes)}d of history (<{t['young_listing_days']}d)")
     if volume_24h_usd is not None and volume_24h_usd < t["min_volume_24h_usd"]:
         add("thin_liquidity", f"24h volume ${volume_24h_usd:,.0f} < ${t['min_volume_24h_usd']:,.0f}")
+    if supply_ratio is not None and 0 < supply_ratio < t["low_circulating_ratio"]:
+        add("low_circulating", f"only {supply_ratio:.0%} of supply circulating (unlock overhang)")
 
     res.flagged = res.score >= t["flag_score"]
     return res
