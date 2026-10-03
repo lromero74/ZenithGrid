@@ -129,6 +129,7 @@ class StreamHealthTracker:
         self._repair: dict[str, Any] | None = None
         self._checkpoint_incr: dict[str, int] | None = None
         self._warmup: dict[str, Any] | None = None
+        self._external_source: dict[str, Any] | None = None
         self._trade_replay = {"started": 0, "completed": 0, "failed": 0, "in_flight": 0}
 
     def record_candle_builder(self, telemetry: dict[str, int | float]) -> None:
@@ -247,6 +248,10 @@ class StreamHealthTracker:
         ):
             raise ValueError("stream trade replay telemetry is invalid")
         self._trade_replay = dict(telemetry)
+
+    def record_external_source(self, telemetry: dict[str, Any]) -> None:
+        """External close-feed consumer telemetry; only present in external mode."""
+        self._external_source = dict(telemetry)
 
     def record_warmup(self, progress: dict[str, Any]) -> None:
         """Quote warmup progress for admins (see market_stream/warmup.py)."""
@@ -748,7 +753,9 @@ class StreamHealthTracker:
             alerts.append("stream_execution_telemetry_unavailable")
         if self._rest_budget is not None and self._rest_budget.get("cooldown_remaining_seconds", 0) > 0:
             alerts.append("stream_rest_rate_limited")
-        return {
+        if self._external_source is not None and self._external_source.get("blocked") is True:
+            alerts.append("stream_external_feed_stale")
+        document = {
             "shadow_mode": self.shadow_mode,
             "checked_at": checked_at.isoformat(),
             "messages_received": self.messages_received,
@@ -788,6 +795,9 @@ class StreamHealthTracker:
             "warmup": dict(self._warmup) if self._warmup is not None else None,
             "alerts": alerts,
         }
+        if self._external_source is not None:
+            document["external_source"] = dict(self._external_source)
+        return document
 
     async def publish(self, redis: Any, *, ttl_seconds: int) -> None:
         if ttl_seconds <= 0:

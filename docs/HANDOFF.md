@@ -46,6 +46,23 @@ If this file and reality disagree, fix the file.
 - Details: CLAUDE.md ("How work gets done here", Release Lines, Critical
   Rules) and AGENTS.md.
 
+## Concurrent shippers (2026-10-03, Claude) — read before ANY deploy
+
+Claude and Hermes both ship to `release/v3.x` / fedora. Every trader restart
+costs the ~2h quote warmup, so before deploying:
+
+1. `git fetch --tags origin`; build your release ON TOP of the current
+   `origin/release/v3.x` tip and take the next version above the highest
+   `v3.*` tag (never reuse or skip back).
+2. Check the trader's last start (`curl -s 127.0.0.1:8101/api/health` on
+   fedora, `started_at`). If another release restarted it in the last ~30 min
+   and yours is not urgent, batch instead of stacking restarts.
+3. Never deploy Python while a Rust activation (`ship-rust.sh` /
+   `activate-rust-release.sh`) is running: its live smoke hits :8100 and a
+   restart mid-smoke rolls the Rust release back.
+4. Frontend-only releases restart nothing; prefer them when possible.
+5. After deploying, append a one-line entry here (version, what, who, UTC).
+
 ## Release hold and coordination (2026-10-01 ~13:50 UTC) — read before deploying
 
 - **Prod runs v3.57.24** (trading; a new trade was seen after its restart).

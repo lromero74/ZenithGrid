@@ -100,8 +100,16 @@ class TestTelegramSettingsCrud:
 
         result = await get_settings(current_user=user, db=db_session)
         assert result is not None
-        assert result.bot_token == "123456:ABC-DEF"
+        # The token is stored correctly but only surfaced as presence + preview.
+        assert result.has_bot_token is True
+        assert result.bot_token_preview == "...-DEF"
         assert result.chat_id == "987654321"
+
+        from sqlalchemy import select
+        row = (await db_session.execute(
+            select(TelegramSettings).where(TelegramSettings.user_id == user.id)
+        )).scalars().first()
+        assert row.bot_token == "123456:ABC-DEF"  # stored intact, not returned
 
     @pytest.mark.asyncio
     async def test_get_settings_does_not_leak_other_users(self, db_session):
@@ -121,12 +129,14 @@ class TestTelegramSettingsCrud:
         result = await update_settings(
             update=_update_payload(), current_user=user, db=db_session
         )
-        assert result.bot_token == "999999:NEW-TOKEN"
+        assert result.has_bot_token is True
+        assert result.bot_token_preview == "...OKEN"
 
         from sqlalchemy import select
         rows = (await db_session.execute(select(TelegramSettings))).scalars().all()
         assert len(rows) == 1
         assert rows[0].user_id == user.id
+        assert rows[0].bot_token == "999999:NEW-TOKEN"  # stored intact, not returned
 
     @pytest.mark.asyncio
     async def test_update_settings_does_not_touch_other_users(self, db_session):
@@ -169,6 +179,91 @@ class TestTelegramSettingsCrud:
             select(TelegramSettings).where(TelegramSettings.user_id == owner.id)
         )).scalars().first()
         assert owner_row is not None
+
+
+# =============================================================================
+# Secret redaction — the response must never carry plaintext credentials
+# =============================================================================
+
+
+LIVE_BOT_TOKEN = "123456789:AAHsuperSecretBotTokenValue1234567890"
+LIVE_WEBHOOK_SECRET = "live-webhook-secret-ZZZ999"
+
+
+class TestTelegramSecretsAreNeverDisclosed:
+    """Security: bot_token and webhook_secret are live credentials and must never
+    appear in a serialized /settings response (GET or PUT)."""
+
+    @pytest.mark.asyncio
+    async def test_get_settings_never_returns_plaintext_secrets(self, db_session):
+        user = await _make_user(db_session)
+        await _make_settings(
+            db_session,
+            user,
+            bot_token=LIVE_BOT_TOKEN,
+            webhook_secret=LIVE_WEBHOOK_SECRET,
+        )
+
+        result = await get_settings(current_user=user, db=db_session)
+        assert result is not None
+        body = result.model_dump_json()
+
+        assert LIVE_BOT_TOKEN not in body
+        assert LIVE_WEBHOOK_SECRET not in body
+        assert "AAHsuperSecretBotTokenValue" not in body
+        assert "live-webhook-secret" not in body
+
+    @pytest.mark.asyncio
+    async def test_get_settings_exposes_presence_flags_and_preview_only(
+        self, db_session
+    ):
+        user = await _make_user(db_session)
+        await _make_settings(
+            db_session,
+            user,
+            bot_token=LIVE_BOT_TOKEN,
+            webhook_secret=LIVE_WEBHOOK_SECRET,
+        )
+
+        result = await get_settings(current_user=user, db=db_session)
+        assert result is not None
+
+        assert result.has_bot_token is True
+        assert result.bot_token_preview == "...7890"
+        assert result.has_webhook_secret is True
+        assert result.webhook_secret_preview == "...Z999"
+
+        # The raw secret fields must be gone from the model entirely.
+        assert "bot_token" not in result.model_dump()
+        assert "webhook_secret" not in result.model_dump()
+
+    @pytest.mark.asyncio
+    async def test_update_settings_never_echoes_plaintext_secrets(self, db_session):
+        user = await _make_user(db_session)
+
+        result = await update_settings(
+            update=_update_payload(bot_token=LIVE_BOT_TOKEN),
+            current_user=user,
+            db=db_session,
+        )
+        body = result.model_dump_json()
+
+        assert LIVE_BOT_TOKEN not in body
+        assert result.has_bot_token is True
+        assert result.bot_token_preview == "...7890"
+
+    @pytest.mark.asyncio
+    async def test_absent_secret_reports_false_and_empty_preview(self, db_session):
+        """Edge: commands disabled with no minted secret -> has_webhook_secret False."""
+        user = await _make_user(db_session)
+        await _make_settings(
+            db_session, user, commands_enabled=False, webhook_secret=None
+        )
+
+        result = await get_settings(current_user=user, db=db_session)
+        assert result is not None
+        assert result.has_webhook_secret is False
+        assert result.webhook_secret_preview == "..."
 
 
 # =============================================================================

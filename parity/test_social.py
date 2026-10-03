@@ -586,17 +586,58 @@ def test_set_admin_display_name_validation(pair, body):
 
 TG_TABLES = ["system.telegram_settings"]
 
-TG_FULL_USER = {"bot_token": "usertoken", "chat_id": "222",
-                "notify_order_filled": True, "notify_position_opened": True,
-                "notify_position_closed": True, "notify_bot_started": True,
-                "notify_bot_stopped": True, "commands_enabled": True,
-                "webhook_secret": "parity-secret-user"}
+# Seeded plaintext credentials (see seed.py). Neither backend may ever return
+# these on GET/PUT: the response carries presence flags + a last-4 preview.
+TG_SEED_BOT_TOKEN = "usertoken"
+TG_SEED_WEBHOOK_SECRET = "parity-secret-user"
+
+TG_MASKED_USER = {"has_bot_token": True, "bot_token_preview": "...oken",
+                  "has_webhook_secret": True, "webhook_secret_preview": "...user",
+                  "chat_id": "222",
+                  "notify_order_filled": True, "notify_position_opened": True,
+                  "notify_position_closed": True, "notify_bot_started": True,
+                  "notify_bot_stopped": True, "commands_enabled": True}
+
+
+def secret_preview(secret):
+    """Mirror of ``_secret_preview`` in telegram_router.py.
+
+    Written out here rather than imported so the parity expectation is an
+    independent statement of the contract both backends must satisfy.
+    """
+    if not secret:
+        return "..."
+    return f"...{secret[-4:]}" if len(secret) > 4 else "..."
+
+
+TG_RESPONSE_KEYS = {"has_bot_token", "bot_token_preview", "has_webhook_secret",
+                    "webhook_secret_preview", "chat_id", "notify_order_filled",
+                    "notify_position_opened", "notify_position_closed",
+                    "notify_bot_started", "notify_bot_stopped", "commands_enabled"}
+
+
+def assert_masked_shape(r, *secrets):
+    """The response must carry exactly the masked fields and no plaintext.
+
+    Asserted on BOTH sides (not just that they match each other): the old Rust
+    shape looked identical to Python while still leaking two live credentials.
+    """
+    for side in (r.py, r.rs):
+        assert side.json is not None
+        assert set(side.json) == TG_RESPONSE_KEYS, f"unexpected fields: {sorted(side.json)}"
+        body = side.body.decode()
+        for secret in secrets:
+            assert secret not in body, f"plaintext secret leaked: {secret!r}"
 
 
 @pytest.mark.covers(TGET)
 def test_telegram_get_existing(pair):
     r = pair.call("GET", "/api/telegram/settings", token=USER_TOK).assert_same()
-    assert r.py.json == TG_FULL_USER
+    assert r.py.json == TG_MASKED_USER
+    assert r.rs.json == TG_MASKED_USER
+    assert r.py.json["bot_token_preview"] == secret_preview(TG_SEED_BOT_TOKEN)
+    assert r.py.json["webhook_secret_preview"] == secret_preview(TG_SEED_WEBHOOK_SECRET)
+    assert_masked_shape(r, TG_SEED_BOT_TOKEN, TG_SEED_WEBHOOK_SECRET)
 
 
 @pytest.mark.covers(TGET)
@@ -619,32 +660,51 @@ def test_telegram_put_create(pair):
                   json_body={"bot_token": "newtok", "chat_id": "777"},
                   tables=TG_TABLES,
                   ignore_columns=TG_MASK).assert_same()
-    assert r.py.json["webhook_secret"] is None
-    assert r.py.json["bot_token"] == "newtok"
+    assert r.py.json["has_webhook_secret"] is False
+    assert r.py.json["webhook_secret_preview"] == "..."
+    assert r.py.json["has_bot_token"] is True
+    assert r.py.json["bot_token_preview"] == secret_preview("newtok") == "...wtok"
+    assert_masked_shape(r, "newtok")
 
 
 @pytest.mark.covers(TPUT)
 def test_telegram_put_update_keeps_secret(pair):
-    # Existing row, commands off: stored secret is untouched and echoed back.
+    # Existing row, commands off: stored secret is untouched, and the PUT
+    # response still only previews it.
     r = pair.call("PUT", "/api/telegram/settings", token=USER_TOK,
                   json_body={"bot_token": "", "chat_id": "",
                              "commands_enabled": False},
                   tables=TG_TABLES,
                   ignore_columns=TG_MASK).assert_same()
-    assert r.py.json["webhook_secret"] == "parity-secret-user"
+    assert r.py.json["has_webhook_secret"] is True
+    assert r.py.json["webhook_secret_preview"] == secret_preview(TG_SEED_WEBHOOK_SECRET)
+    # bot_token was blanked by this update: no stored token, nothing previewed.
+    assert r.py.json["has_bot_token"] is False
+    assert r.py.json["bot_token_preview"] == secret_preview("")
+    assert_masked_shape(r, TG_SEED_WEBHOOK_SECRET)
 
 
 @pytest.mark.covers(TPUT)
 def test_telegram_put_enable_mints_secret(pair):
-    # Enabling commands without a stored secret mints a random one.
-    pair.call("PUT", "/api/telegram/settings",
-              token=seed.token(seed.OTHER_ID),
-              json_body={"bot_token": "t", "chat_id": "c",
-                         "commands_enabled": True,
-                         "notify_order_filled": False},
-              tables=TG_TABLES,
-              ignore_columns=[*TG_MASK, "system.telegram_settings.webhook_secret"],
-              ignore={"webhook_secret"}).assert_same()
+    # Enabling commands without a stored secret mints a random one; the DB
+    # value is therefore ignored, but the response shape and the
+    # has_webhook_secret flag must still agree.
+    r = pair.call("PUT", "/api/telegram/settings",
+                  token=seed.token(seed.OTHER_ID),
+                  json_body={"bot_token": "t", "chat_id": "c",
+                             "commands_enabled": True,
+                             "notify_order_filled": False},
+                  tables=TG_TABLES,
+                  ignore_columns=[*TG_MASK, "system.telegram_settings.webhook_secret"],
+                  ignore={"webhook_secret_preview"}).assert_same()
+    assert r.py.json["has_webhook_secret"] is True
+    # A random secret differs per side, so only the "..." shape is comparable.
+    for side in (r.py, r.rs):
+        assert side.json["webhook_secret_preview"].startswith("...")
+        assert side.json["webhook_secret_preview"] != "..."
+    # "t" is <= 4 chars: masked away entirely, never echoed.
+    assert r.py.json["bot_token_preview"] == "..."
+    assert_masked_shape(r)
 
 
 @pytest.mark.covers(TPUT)

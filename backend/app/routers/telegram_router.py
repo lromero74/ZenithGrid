@@ -45,7 +45,16 @@ class TelegramSettingsUpdate(BaseModel):
 
 
 class TelegramSettingsResponse(BaseModel):
-    bot_token: str
+    """Settings for display only.
+
+    ``bot_token`` (a live Telegram bot credential) and ``webhook_secret`` (the
+    sole auth on the command webhook) are NEVER returned in plaintext, mirroring
+    ``AICredentialResponse``: presence booleans plus a last-4 preview instead.
+    """
+    has_bot_token: bool  # True if a bot token is stored
+    bot_token_preview: str  # Last 4 chars only, e.g. "...abc1234"
+    has_webhook_secret: bool  # True if a webhook secret is stored
+    webhook_secret_preview: str  # Last 4 chars only, e.g. "...abc1234"
     chat_id: str
     notify_order_filled: bool
     notify_position_opened: bool
@@ -53,7 +62,17 @@ class TelegramSettingsResponse(BaseModel):
     notify_bot_started: bool
     notify_bot_stopped: bool
     commands_enabled: bool
-    webhook_secret: Optional[str] = None
+
+
+def _secret_preview(secret: Optional[str]) -> str:
+    """Safe last-4 preview of a credential for display. Never returns the secret.
+
+    Shares ``ai_credentials_router._api_key_preview`` semantics (same "...last4"
+    shape) so both credential surfaces mask identically.
+    """
+    if not secret:
+        return "..."
+    return f"...{secret[-4:]}" if len(secret) > 4 else "..."
 
 
 class TestNotificationRequest(BaseModel):
@@ -82,7 +101,10 @@ async def get_settings(
     if not settings:
         return None
     return TelegramSettingsResponse(
-        bot_token=settings.bot_token,
+        has_bot_token=bool(settings.bot_token),
+        bot_token_preview=_secret_preview(settings.bot_token),
+        has_webhook_secret=bool(settings.webhook_secret),
+        webhook_secret_preview=_secret_preview(settings.webhook_secret),
         chat_id=settings.chat_id,
         notify_order_filled=settings.notify_order_filled,
         notify_position_opened=settings.notify_position_opened,
@@ -113,7 +135,10 @@ async def update_settings(
         commands_enabled=update.commands_enabled,
     )
     return TelegramSettingsResponse(
-        bot_token=settings.bot_token,
+        has_bot_token=bool(settings.bot_token),
+        bot_token_preview=_secret_preview(settings.bot_token),
+        has_webhook_secret=bool(settings.webhook_secret),
+        webhook_secret_preview=_secret_preview(settings.webhook_secret),
         chat_id=settings.chat_id,
         notify_order_filled=settings.notify_order_filled,
         notify_position_opened=settings.notify_position_opened,
@@ -121,7 +146,6 @@ async def update_settings(
         notify_bot_started=settings.notify_bot_started,
         notify_bot_stopped=settings.notify_bot_stopped,
         commands_enabled=settings.commands_enabled,
-        webhook_secret=settings.webhook_secret,
     )
 
 

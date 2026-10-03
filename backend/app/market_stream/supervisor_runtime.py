@@ -513,6 +513,8 @@ class StreamSupervisorRuntimeMixin:
                 if self.rest_budget is not None:
                     self.health.record_rest_budget(self.rest_budget.snapshot())
                 self.health.record_repair_telemetry(self.repair_telemetry())
+                if self._external is not None:
+                    self.health.record_external_source(self._external.telemetry())
                 checkpoints = getattr(self.candle_pipeline, "checkpoints", None)
                 telemetry = getattr(checkpoints, "incremental_telemetry", None)
                 if callable(telemetry):
