@@ -151,13 +151,10 @@ PYTHON_ONLY = {
     "GET /api/market/eth-usd-price",
     # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
     "GET /api/coin-icons/{symbol}",
-    # Redis-published trader state; backend-rs has no Redis client.
-    "GET /api/market-stream/health",
-    "GET /api/market-stream/warmup",
-    # GET /api/product-precision/{product_id}: reads product_precision.json,
-    # mutated at runtime by ensure_product_precision(); a Rust copy goes stale
-    # after every update (same reason GET/POST /api/settings stay here).
-    "GET /api/product-precision/{product_id}",
+    # Batch B (2026-10-02): market-stream health/warmup (Valkey read) and
+    # product-precision (re-reads product_precision.json per request, so it
+    # never goes stale) moved to Rust; shutdown/pair-monitor/monitor routes
+    # and coin-icons stay python-side (in-process singletons / network).
     # System batch (2026-10-01): remainder that stays python-side.
     # POST /api/automation/rules/{rule_id}/test evaluates the rule against a
     # live signed exchange client (get_exchange_client_for_account) and may
