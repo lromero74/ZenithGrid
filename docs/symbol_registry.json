@@ -1114,12 +1114,25 @@
     ]
   },
   "backend/app/exchange_clients/paper_balance_locking.py": {
-    "classes": {},
+    "classes": {
+      "_BindView": [
+        "__init__"
+      ]
+    },
     "functions": [
       "_account_balance_lock",
+      "_account_select",
+      "_adopt_balances",
+      "_default_session_maker",
       "_dialect_supports_row_lock",
       "_get_account_lock",
-      "lock_account_row"
+      "balance_lock_target",
+      "balance_write_lock",
+      "dialect_from_session_maker",
+      "lock_account_row",
+      "read_account_row",
+      "read_balances",
+      "reload_balances"
     ]
   },
   "backend/app/exchange_clients/paper_trading_client.py": {
@@ -1129,7 +1142,9 @@
         "_bulk_price_total",
         "_calculate_vwap_fill_price",
         "_is_known_unresolvable",
+        "_lock_target",
         "_priceable_balances",
+        "_read_balances",
         "_reload_balances",
         "_save_balances",
         "_warn_throttled",

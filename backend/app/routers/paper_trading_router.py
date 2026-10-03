@@ -16,8 +16,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.exchange_clients.paper_trading_client import (
-    _account_balance_lock,
+from app.exchange_clients.paper_balance_locking import (
+    balance_write_lock,
     lock_account_row,
 )
 from app.models import Account
@@ -45,30 +45,26 @@ def _parse_paper_balances(raw) -> dict:
 
 
 async def _reload_paper_balances(db: AsyncSession, account_id: int) -> Tuple[Account, dict]:
-    """Re-read the balances for an account under BOTH locks.
+    """Re-read the balances for an account under the database row lock.
 
-    Two independent hazards, one helper each:
-
-    1. ``_account_balance_lock`` (process-local) serializes writers inside this
-       process -- the shared per-account lock the trader's paper client also
-       takes.
-    2. ``lock_account_row`` (a real ``SELECT ... FOR UPDATE``) serializes writers
-       ACROSS processes, which is what production needs: this router is served
-       by PROCESS_ROLE=web while PROCESS_ROLE=trader mutates the same column
-       through PaperTradingClient during order fills. A threading.Lock cannot
-       span two OS processes, so without the row lock a web deposit racing a
-       trader fill still loses an update.
+    ``lock_account_row`` is a real ``SELECT ... FOR UPDATE`` (a plain SELECT
+    on SQLite). It serializes writers ACROSS OS processes, which is what
+    production needs: this router is served by PROCESS_ROLE=web while
+    PROCESS_ROLE=trader mutates the same column through PaperTradingClient
+    during order fills. A threading.Lock cannot span two OS processes, so
+    without the row lock a web deposit racing a trader fill still loses an
+    update.
 
     The row lock is taken on the request's own session, so it is held by this
     request's transaction until the ``await db.commit()`` that writes the
     mutated blob -- a lock released before that write would protect nothing.
 
-    ``populate_existing`` (applied inside ``lock_account_row``) is REQUIRED, not
-    decorative: the caller has already SELECTed this Account above (to resolve
-    the id that keys the lock), so the row is in the session's identity map with
-    a stale ``paper_balances``. A plain re-SELECT returns that same stale
-    instance without refreshing its columns, silently reintroducing the very
-    lost update the lock prevents.
+    ``populate_existing`` (applied inside ``lock_account_row``) is REQUIRED,
+    not decorative: the caller has already SELECTed this Account above (to
+    resolve the id that keys the lock), so the row is in the session's
+    identity map with a stale ``paper_balances``. A plain re-SELECT returns
+    that same stale instance without refreshing its columns, silently
+    reintroducing the very lost update the lock prevents.
     """
     fresh = await lock_account_row(db, account_id)
     if fresh is None:
@@ -159,7 +155,10 @@ async def deposit_to_paper_account(
     # column — the trader's PaperTradingClient uses this same lock. Without it,
     # a concurrent deposit/withdrawal (or a trader order fill) reads the same
     # starting balance and the second write silently discards the first.
-    async with _account_balance_lock(paper_account.id):
+    # balance_write_lock applies the dialect split: the process-local lock on
+    # SQLite (no row-level locking there), nothing on PostgreSQL, where the
+    # row lock taken below is the guard. Taking both on PostgreSQL deadlocks.
+    async with balance_write_lock(db, paper_account.id):
         # Re-read under the lock: the row loaded above may already be stale.
         paper_account, balances = await _reload_paper_balances(db, paper_account.id)
 
@@ -321,7 +320,8 @@ async def withdraw_from_paper_account(
     # column — the trader's PaperTradingClient uses this same lock. Without it,
     # two concurrent withdrawals both pass the sufficient-funds check on the
     # same stale balance and the account is overdriven into the negative.
-    async with _account_balance_lock(paper_account.id):
+    # Same dialect split as the deposit path (see balance_write_lock).
+    async with balance_write_lock(db, paper_account.id):
         # Re-read under the lock: the balance check and the debit must both see
         # the state left by the previous writer.
         paper_account, balances = await _reload_paper_balances(db, paper_account.id)

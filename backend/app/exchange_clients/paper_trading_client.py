@@ -17,26 +17,23 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from sqlalchemy import select
 
-# Paper-balance locking lives in paper_balance_locking: the process-local
-# fallback lock AND the database row lock (lock_account_row), which is the
-# only thing that serializes paper-balance writers across OS processes --
-# production runs the web deposit/withdraw routes and the trader order fills
-# in two separate processes, where a threading.Lock cannot reach.
+# Paper-balance locking lives in paper_balance_locking, which is also where the
+# dialect split is decided and explained: balance_write_lock() takes the
+# process-local lock ONLY on SQLite, while lock_account_row() (the real
+# SELECT ... FOR UPDATE, and the only thing that serialises paper-balance
+# writers across OS processes) is used on the WRITE paths only. Reads go
+# through read_account_row(), a plain SELECT with no row lock.
 #
-# Re-exported (not aliased away) so the router's `from
-# paper_trading_client import lock_account_row` and every test that
-# monkeypatches `paper_trading_client.lock_account_row` /
-# `paper_trading_client._account_balance_lock` still reach the single shared
-# implementation. Every call site below MUST go through these module
-# attributes: two copies of the lock would mean the web and trader processes
-# no longer share one implementation of "take the lock".
-from app.exchange_clients.paper_balance_locking import (  # noqa: F401
-    _account_balance_lock,
-    _account_balance_locks,
-    _dialect_supports_row_lock,
-    _get_account_lock,
-    _ROW_LOCK_DIALECTS,
+# There is no re-export shim here: the router and the tests import from
+# paper_balance_locking directly, so the web and trader processes still share
+# one implementation of "take the lock" without a second copy of the names.
+from app.exchange_clients.paper_balance_locking import (
+    balance_lock_target,
+    balance_write_lock,
+    bound_balance_session,
     lock_account_row,
+    read_balances,
+    reload_balances,
 )
 
 from app.exchange_clients.base import ExchangeClient
@@ -57,7 +54,6 @@ PRICE_WARN_THROTTLE_SECONDS = 900
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
 # so concurrent bots on the same paper account don't race.
 simulate_slippage_ctx: ContextVar[bool] = ContextVar('simulate_slippage', default=False)
-_bound_balance_session_ctx: ContextVar[Any] = ContextVar('paper_balance_session', default=None)
 
 
 def _note_price_outcome(product_id: str, *, price: Optional[float] = None, error: Optional[Exception] = None) -> None:
@@ -144,47 +140,32 @@ class PaperTradingClient(ExchangeClient):
 
     @contextmanager
     def use_db_session(self, db) -> Iterator[None]:
-        """Bind paper balance writes to the current trading task."""
-        token = _bound_balance_session_ctx.set(db)
+        """Bind paper balance work to the current trading task."""
+        token = bound_balance_session.set(db)
         try:
             yield
         finally:
-            _bound_balance_session_ctx.reset(token)
+            bound_balance_session.reset(token)
+
+    def _lock_target(self):
+        """Dialect probe target for ``balance_write_lock``."""
+        return balance_lock_target(self._session_maker)
+
+    async def _read_balances(self):
+        """READ path: plain SELECT, no lock of any kind."""
+        fresh = await read_balances(self.account_id, self._session_maker)
+        if fresh:
+            self.balances = fresh
 
     async def _reload_balances(self):
-        """Re-read paper_balances from the database for the current account.
+        """WRITE path: re-read paper_balances under the row lock.
 
-        Must be called inside the per-account lock so we never operate on a
-        stale in-memory snapshot.
-
-        The read is taken under a real database row lock (see
-        ``lock_account_row``), because in production the other writer of this
-        column lives in a DIFFERENT OS process (web deposit/withdraw routes vs.
-        trader order fills) where the process-local lock cannot reach.
-
-        Uses the task-bound trading session during order execution; otherwise
-        uses a fresh session to avoid cross-context session reuse. Either way
-        the row lock lives in that session's transaction: for the bound session
-        it is held until the trading transaction commits (so the balance, the
-        position and the trade commit as one unit under the lock); for the
-        fresh session it is held until that session's work completes.
+        Call inside ``balance_write_lock``. See ``reload_balances`` for why
+        the row lock, and which session it is taken on.
         """
-        bound_db = _bound_balance_session_ctx.get()
-        if bound_db is not None:
-            # Row lock taken on the BOUND session and deliberately not released
-            # here: it must survive until that session's transaction commits,
-            # which is what makes the fill atomic against the web process.
-            fresh = await lock_account_row(bound_db, self.account_id)
-            if fresh and fresh.paper_balances:
-                self.balances = json.loads(fresh.paper_balances)
-            return
-
-        from app.database import async_session_maker as _default_sm
-        sm = self._session_maker or _default_sm
-        async with sm() as db:
-            fresh = await lock_account_row(db, self.account_id)
-            if fresh and fresh.paper_balances:
-                self.balances = json.loads(fresh.paper_balances)
+        fresh = await reload_balances(self.account_id, self._session_maker)
+        if fresh:
+            self.balances = fresh
 
     async def _save_balances(self):
         """Save current balances to database with retry for SQLite lock contention.
@@ -193,7 +174,7 @@ class PaperTradingClient(ExchangeClient):
         position, and trade changes share one SQLite writer. Standalone calls
         use a fresh session with exponential backoff + jitter.
         """
-        bound_db = _bound_balance_session_ctx.get()
+        bound_db = bound_balance_session.get()
         if bound_db is not None:
             result = await bound_db.execute(
                 select(Account).where(Account.id == self.account_id)
@@ -338,9 +319,11 @@ class PaperTradingClient(ExchangeClient):
         return price
 
     async def get_all_balances(self) -> Dict[str, float]:
-        """Get all virtual balances (re-reads from DB for consistency)."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        """Get all virtual balances (plain re-read from DB, no row lock).
+
+        READ path: no lock at all. See ``_read_balances``.
+        """
+        await self._read_balances()
         return self.balances.copy()
 
     async def place_order(
@@ -384,9 +367,11 @@ class PaperTradingClient(ExchangeClient):
                 product_id, side, current_price, size=size, funds=funds,
             )
 
-        # Serialize all balance mutations for this account.
-        # Inside the lock: re-read fresh balances → check → modify → save.
-        async with _account_balance_lock(self.account.id):
+        # Serialize all balance mutations for this account: re-read fresh
+        # balances under the row lock → check → modify → save. The dialect
+        # split (process-local lock on SQLite only, nothing extra on a
+        # row-lock dialect) lives in balance_write_lock.
+        async with balance_write_lock(self._lock_target(), self.account_id):
             await self._reload_balances()
 
             # Calculate order size
@@ -597,10 +582,12 @@ class PaperTradingClient(ExchangeClient):
     # ========================================
 
     async def get_accounts(self, force_fresh: bool = False) -> List[Dict[str, Any]]:
-        """Get virtual accounts (returns single paper trading account)."""
+        """Get virtual accounts (returns single paper trading account).
+
+        READ path: ``force_fresh`` re-reads with a plain SELECT, no row lock.
+        """
         if force_fresh:
-            async with _account_balance_lock(self.account.id):
-                await self._reload_balances()
+            await self._read_balances()
         accounts = []
         for currency, balance in self.balances.items():
             if balance > 0:
@@ -644,9 +631,8 @@ class PaperTradingClient(ExchangeClient):
         return self.balances.get("USDT", 0.0)
 
     async def get_balance(self, currency: str) -> Dict[str, Any]:
-        """Get balance for specific currency (reloads from DB for freshness)."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        """Get balance for specific currency (plain re-read, no row lock)."""
+        await self._read_balances()
         balance = self.balances.get(currency.upper(), 0.0)
         return {
             "currency": currency.upper(),
@@ -656,7 +642,7 @@ class PaperTradingClient(ExchangeClient):
 
     async def adjust_balance(self, currency: str, amount: float):
         """Add or subtract from a paper trading balance (for position reconciliation)."""
-        async with _account_balance_lock(self.account.id):
+        async with balance_write_lock(self._lock_target(), self.account_id):
             await self._reload_balances()
             currency = currency.upper()
             self.balances[currency] = self.balances.get(currency, 0.0) + amount
@@ -1082,7 +1068,7 @@ class PaperTradingClient(ExchangeClient):
         self, from_currency: str, to_currency: str, amount: float
     ) -> Dict[str, Any]:
         """Simulate USD↔USDC 1:1 conversion for paper trading."""
-        async with _account_balance_lock(self.account.id):
+        async with balance_write_lock(self._lock_target(), self.account_id):
             await self._reload_balances()
 
             available = self.balances.get(from_currency, 0.0)

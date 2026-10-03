@@ -30,13 +30,13 @@ import json
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.exchange_clients import paper_trading_client
-from app.exchange_clients.paper_trading_client import (
-    PaperTradingClient,
+from app.exchange_clients import paper_balance_locking
+from app.exchange_clients.paper_balance_locking import (
     _account_balance_lock,
     _dialect_supports_row_lock,
     lock_account_row,
 )
+from app.exchange_clients.paper_trading_client import PaperTradingClient
 from app.models import Account, User
 from app.utils.timeutil import utcnow
 
@@ -311,16 +311,22 @@ class TestSqliteInProcessLockFallback:
         db_session.add(account)
         await db_session.commit()
 
+        # Patch at the REAL module: paper_trading_client no longer re-exports
+        # these names, and the router imports them from paper_balance_locking,
+        # so that is the single place a spy can reach both call paths.
         called = []
-        real_lock = paper_trading_client.lock_account_row
+        real_lock = paper_balance_locking.lock_account_row
 
         async def spy(db, account_id):
             called.append(account_id)
             return await real_lock(db, account_id)
 
-        monkeypatch.setattr(paper_trading_client, "lock_account_row", spy)
+        monkeypatch.setattr(paper_balance_locking, "lock_account_row", spy)
+        # The router imports the helper by name, so its own module attribute
+        # has to be spied too for the router path to reach the spy. Both names
+        # exist for real now -- no raising=False needed.
         monkeypatch.setattr(
-            paper_trading_router, "lock_account_row", spy, raising=False
+            paper_trading_router, "lock_account_row", spy
         )
 
         await paper_trading_router.deposit_to_paper_account(

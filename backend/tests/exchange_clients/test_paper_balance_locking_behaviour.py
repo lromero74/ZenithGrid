@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy import select
 
 from app.exchange_clients import paper_trading_client
-from app.exchange_clients.paper_trading_client import (
+from app.exchange_clients.paper_balance_locking import (
     _ROW_LOCK_DIALECTS,
     _dialect_supports_row_lock,
     lock_account_row,
@@ -276,10 +276,44 @@ def json_usd(raw):
 # ---------------------------------------------------------------------------
 
 
-def test_client_module_still_exposes_the_lock_symbols():
-    """Router and tests import these names FROM paper_trading_client."""
-    assert paper_trading_client.lock_account_row is lock_account_row
-    assert paper_trading_client._dialect_supports_row_lock is (
-        _dialect_supports_row_lock
+# The re-export shim is deliberately GONE (CLAUDE.md "Do the Right Thing":
+# no re-export shims). paper_trading_client imports only what it calls, and
+# every consumer -- the paper-trading router and the tests -- imports the
+# locking helpers from paper_balance_locking directly. A shim would mean two
+# names for one lock, which is exactly the indirection that hid the deadlock.
+
+
+def test_paper_trading_client_has_no_re_export_shim():
+    """paper_trading_client must expose ONLY the locking helpers it calls.
+
+    The names it does call (``lock_account_row``, ``read_account_row``,
+    ``balance_write_lock``) are legitimately present. The ones it does NOT
+    call used to be re-exported under ``# noqa: F401`` purely so consumers
+    could keep importing them from here; that shim is gone, so a consumer
+    that still reaches through it is now an error rather than a silent
+    second name for the same lock.
+    """
+    for name in (
+        "_account_balance_lock",
+        "_account_balance_locks",
+        "_get_account_lock",
+        "_ROW_LOCK_DIALECTS",
+        "_dialect_supports_row_lock",
+    ):
+        assert not hasattr(paper_trading_client, name), (
+            f"paper_trading_client re-exports {name!r}, which it never calls; "
+            "consumers must import the locking helpers from "
+            "paper_balance_locking directly"
+        )
+
+
+def test_router_and_client_import_from_the_locking_module():
+    """Both production call paths resolve to the SAME lock objects."""
+    from app.exchange_clients import paper_trading_client as client_mod
+    from app.routers import paper_trading_router
+
+    assert client_mod.lock_account_row is lock_account_row
+    assert paper_trading_router.lock_account_row is lock_account_row
+    assert paper_trading_router.balance_write_lock is (
+        client_mod.balance_write_lock
     )
-    assert callable(paper_trading_client._account_balance_lock)
