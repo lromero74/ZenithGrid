@@ -16,6 +16,12 @@ from typing import Any, Dict, List, Optional
 import httpx
 
 from app.exchange_clients.base import ExchangeClient
+from app.exchange_clients.usd_convenience_orders import (
+    buy_eth_with_btc,
+    buy_with_usd,
+    sell_eth_for_btc,
+    sell_for_usd,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -525,41 +531,32 @@ class MT5BridgeClient(ExchangeClient):
     # CONVENIENCE METHODS
     # ==========================================================
 
+    # Bodies live in usd_convenience_orders (single source of truth). The
+    # same-named module-level functions are resolved as globals here, not as
+    # these methods, so the calls below reach the shared helper. For
+    # PropGuardClient this is load-bearing: `self` is passed as the client, so
+    # the helper's `client.create_market_order` dispatches to the GUARDED
+    # PropGuardClient.create_market_order, never to self._inner directly.
+
     async def buy_eth_with_btc(
         self, btc_amount: float, product_id: str = "ETH-BTC"
     ) -> Dict[str, Any]:
-        return await self.create_market_order(
-            product_id=product_id,
-            side="BUY",
-            funds=str(btc_amount),
-        )
+        return await buy_eth_with_btc(self, btc_amount, product_id)
 
     async def sell_eth_for_btc(
         self, eth_amount: float, product_id: str = "ETH-BTC"
     ) -> Dict[str, Any]:
-        return await self.create_market_order(
-            product_id=product_id,
-            side="SELL",
-            size=str(eth_amount),
-        )
+        return await sell_eth_for_btc(self, eth_amount, product_id)
 
     async def buy_with_usd(
         self, usd_amount: float, product_id: str
     ) -> Dict[str, Any]:
-        return await self.create_market_order(
-            product_id=product_id,
-            side="BUY",
-            funds=str(usd_amount),
-        )
+        return await buy_with_usd(self, usd_amount, product_id)
 
     async def sell_for_usd(
         self, base_amount: float, product_id: str
     ) -> Dict[str, Any]:
-        return await self.create_market_order(
-            product_id=product_id,
-            side="SELL",
-            size=str(base_amount),
-        )
+        return await sell_for_usd(self, base_amount, product_id)
 
     # ==========================================================
     # METADATA

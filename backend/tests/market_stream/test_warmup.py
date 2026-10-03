@@ -304,3 +304,32 @@ class TestBlockingSample:
     def test_empty_when_complete(self):
         snap = WarmupProgressTracker().observe([("ETH-USD", "ONE_MINUTE", 10, 10, "healthy")], now=T0)
         assert snap["blocking"] == []
+
+
+def test_supervisor_excludes_a_young_listing_with_no_older_history_from_warmup_completion():
+    """REST proved nothing exists before the series' first candle (prior-close
+    unfillable): a listed-but-young series holds all history the exchange has,
+    so it leaves the warmup denominator instead of holding the bar open."""
+    from unittest.mock import AsyncMock
+
+    from app.market_stream.config import StreamMarketDataConfig
+    from app.market_stream.pipeline import StreamCandlePipeline
+    from app.market_stream.supervisor import CoinbaseStreamSupervisor
+
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    young = ("BASECAT-USD", "ONE_DAY")
+    pipeline.configure_requirements({young: 100})
+    supervisor = CoinbaseStreamSupervisor(StreamMarketDataConfig(enabled=True), redis=AsyncMock(),
+                                          candle_pipeline=pipeline)
+    supervisor._requirements = {young: 100}
+    supervisor._eligible_products = ("BASECAT-USD",)
+    supervisor._desired_eligible_products = ("BASECAT-USD",)
+
+    supervisor._record_candle_health()
+    assert supervisor.health.snapshot()["warmup"]["complete"] is False
+
+    supervisor._repair_young_keys = {young}
+    supervisor._record_candle_health()
+    warmup = supervisor.health.snapshot()["warmup"]
+    assert warmup["series_parked_exempt"] == 1
+    assert warmup["complete"] is True

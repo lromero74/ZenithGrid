@@ -17,6 +17,7 @@ from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.candle_builder import OneMinuteCandleBuilder
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.models import ProductStreamState
+from app.market_stream.checkpoint import CandleCheckpointStore
 from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shadow_closes
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_LOOKBACK,
@@ -24,6 +25,7 @@ from app.market_stream.close_finalizer import (
     CanonicalCloseFinalizer,
 )
 from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
+from app.market_stream.external_source import ExternalSourceConfig, ExternalSourceConsumer
 from app.market_stream.connection import (
     ProductSubscriptionPlan,
     assign_logical_products_to_shards,
@@ -108,6 +110,7 @@ class CoinbaseStreamSupervisor(
         recovery_exercise_authorizer: Callable[[RecoveryExerciseCommand], bool] = recovery_exercise_authority_matches,
         websocket_jwt_provider: Callable[[], Awaitable[str]] | None = None,
         history_session_factory: Callable[[], Any] | None = None,
+        external_source: ExternalSourceConfig | None = None,
     ) -> None:
         if (requirement_loader is None) != (backfill is None):
             raise ValueError("stream requirement loader and backfill coordinator must be configured together")
@@ -129,6 +132,18 @@ class CoinbaseStreamSupervisor(
             redis=redis,
             allowed_lateness_seconds=config.allowed_lateness_seconds,
             close_settle_delay_seconds=CANONICAL_RAW_CLOSE_SETTLE_SECONDS,
+            checkpoint_store=(
+                None if external_source is None
+                else CandleCheckpointStore(redis, namespace=external_source.namespace, read_only=True)
+            ),
+        )
+        self._external: ExternalSourceConsumer | None = (
+            None if external_source is None else ExternalSourceConsumer(
+                external_source,
+                redis=redis,
+                pipeline=self.candle_pipeline,
+                on_candles=lambda candles: queue_shadow_closes(self.shadow_close_capture_writer, candles),
+            )
         )
         self.requirement_loader = requirement_loader
         self.subscription_index = StreamSubscriptionIndex(())
@@ -152,6 +167,8 @@ class CoinbaseStreamSupervisor(
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
+        # Listed series REST proved have nothing older than their first candle (young listings).
+        self._repair_young_keys: set[tuple[str, str]] = set()
         self._live_gap_unhealed: dict[tuple[str, str], int] = {}
         # P1d: consecutive-404 confirmation per product (stream-global
         # exchange truth, like the listing). Feeds from the repair loop AND
@@ -255,6 +272,7 @@ class CoinbaseStreamSupervisor(
                 max_requests_per_minute=config.canonical_close_requests_per_minute,
             )
             if backfill is not None and (canonical_backfill is not None or parity_service is not None)
+            and external_source is None  # external mode: no REST finalization
             else None
         )
         self._task: asyncio.Task | None = None
@@ -292,6 +310,8 @@ class CoinbaseStreamSupervisor(
             required_products = {product_id for product_id, _timeframe in self._requirements}
             self._validate_execution_capacity(requirements)
             products = tuple(product_id for product_id in products if product_id in required_products)
+        if self._external is not None:
+            return await self._start_external(products)
         acceptance_started_at = datetime.now(timezone.utc)
         fresh_evidence_generation = await restore_evidence_cohort(
             acceptance_tracker=self.acceptance_tracker,
@@ -364,6 +384,13 @@ class CoinbaseStreamSupervisor(
         subscription_seconds = (longest_plan - 1) * self.config.subscribe_delay_seconds
         if subscription_seconds > 5:
             raise RuntimeError("Coinbase stream subscription plan exceeds the five-second startup window")
+        await self._start_evaluation_components()
+        self._task = asyncio.create_task(self._run_guarded(), name="coinbase-market-stream")
+        self._task.add_done_callback(self._observe_task)
+        logger.info("Coinbase shadow stream starting: products=%s shards=%s", len(products), len(shards))
+        return True
+
+    async def _start_evaluation_components(self) -> None:
         evaluation_factory = self.shadow_evaluation_factory or self.execution_evaluation_factory
         if evaluation_factory is not None:
             try:
@@ -388,9 +415,21 @@ class CoinbaseStreamSupervisor(
                 if self.route_ownership_controller is not None:
                     await self.route_ownership_controller.abort_startup()
                 raise
+
+    async def _start_external(self, products: tuple[str, ...]) -> bool:
+        """External source: restore from the producer histories, then follow its feed.
+
+        No websocket ingest, history/checkpoint writers, repair, finalizer or
+        REST backfill is started: the producer is the only writer.
+        """
+        self.health.register_products(products)
+        started_at = datetime.now(timezone.utc)
+        restored = await self._external.start(products, started_at=started_at)
+        await self._start_evaluation_components()
         self._task = asyncio.create_task(self._run_guarded(), name="coinbase-market-stream")
         self._task.add_done_callback(self._observe_task)
-        logger.info("Coinbase shadow stream starting: products=%s shards=%s", len(products), len(shards))
+        logger.info("External market stream following %s: products=%s restored=%s",
+                    self._external.config.stream_key, len(products), restored)
         return True
 
     def _scope_loaded_subscription_index(
@@ -539,7 +578,7 @@ class CoinbaseStreamSupervisor(
                 key for key in parked
                 if key in self._requirements
                 and fillability_verdict(key, eligible_products=eligible) == PARKED_EXEMPT
-            } | dead_keys
+            } | dead_keys | (self._repair_young_keys & set(self._requirements))
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
                     self._warmup_row(store, product_id, timeframe, lookback, now)
@@ -608,7 +647,14 @@ class CoinbaseStreamSupervisor(
             if self.route_ownership_controller is not None:
                 await self.route_ownership_controller.stop()
 
+    async def _run_external(self) -> None:
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(self._external.run())
+            tasks.create_task(self._publish_health())
+
     async def _run(self) -> None:
+        if self._external is not None:
+            return await self._run_external()
         for source_key in self._source_locks:
             await self.candle_pipeline.set_close_source_active(source_key, active=True)
         async with asyncio.TaskGroup() as tasks:
@@ -914,6 +960,7 @@ class CoinbaseStreamSupervisor(
                 self._repair_quiet_keys = {
                     key for key in self._repair_quiet_keys if key in requirements
                 }
+                self._repair_young_keys &= set(requirements)
             if self.route_ownership_controller is not None:
                 await self.route_ownership_controller.replace_subscription_index(updated)
             if self.shadow_evaluation_coordinator is not None:
