@@ -160,9 +160,9 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-slate-800 rounded-lg w-full max-w-md">
+      <div className="bg-slate-800 rounded-lg w-full max-w-md max-h-[95vh] flex flex-col">
         {/* Header */}
-        <div className="p-6 border-b border-slate-700">
+        <div className="p-6 border-b border-slate-700 shrink-0">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-xl font-bold text-white">Add Funds to Position</h3>
@@ -172,8 +172,9 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
           </div>
         </div>
 
-        {/* Content */}
-        <div className="p-6 space-y-6">
+        {/* Content — scroll region, so the footer actions stay reachable on a
+            short (landscape) phone viewport */}
+        <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
           {isLoading ? (
             <div className="flex justify-center py-8">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500" />
@@ -249,12 +250,14 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
                 </div>
 
                 {/* Quick select buttons */}
-                <div className="flex gap-2">
+                {/* flex-wrap so the five buttons wrap instead of overflowing a
+                    narrow portrait phone */}
+                <div className="flex flex-wrap gap-2">
                   {[10, 25, 50, 75, 100].map((pct) => (
                     <button
                       key={pct}
                       onClick={() => handleSliderChange(pct)}
-                      className={`flex-1 py-1.5 text-sm rounded transition-colors ${
+                      className={`flex-1 min-w-[3.5rem] py-1.5 text-sm rounded transition-colors ${
                         Math.abs(percentage - pct) < 1
                           ? 'bg-blue-600 text-white'
                           : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
@@ -319,8 +322,8 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-6 border-t border-slate-700 flex gap-3">
+        {/* Footer — pinned outside the scroll region */}
+        <div className="p-6 border-t border-slate-700 flex flex-wrap gap-3 shrink-0">
           <button
             onClick={onClose}
             className="flex-1 bg-slate-700 hover:bg-slate-600 text-white px-4 py-3 rounded-lg font-medium transition-colors"

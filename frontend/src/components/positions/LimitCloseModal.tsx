@@ -399,15 +399,18 @@ export function LimitCloseModal({
   })()
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
-      <div className="bg-slate-800 rounded-lg w-full max-w-2xl flex mx-1 sm:mx-auto">
+    <div className="fixed inset-0 bg-black/50 flex justify-center z-50 p-2 sm:p-4 overflow-y-auto">
+      <div className="bg-slate-800 rounded-lg w-full max-w-2xl max-h-[95vh] flex flex-col my-auto mx-1 sm:mx-auto">
         {/* Main Content */}
-        <div className="flex-1">
+        <div className="flex flex-1 min-h-0">
+        <div className="flex-1 min-w-0 flex flex-col">
           {/* Header */}
-          <div className="p-6 border-b border-slate-700 flex items-center justify-between">
-            <h2 className="text-xl font-bold text-white">
-              {isEditing ? 'Update Limit Order' : 'Close Position at Limit Price'}
-              <span className="ml-3 text-base font-normal text-slate-400">
+          <div className="p-4 sm:p-6 border-b border-slate-700 flex items-start justify-between gap-3 shrink-0">
+            <h2 className="text-lg sm:text-xl font-bold text-white min-w-0">
+              <span className="block sm:inline">
+                {isEditing ? 'Update Limit Order' : 'Close Position at Limit Price'}
+              </span>
+              <span className="block sm:inline text-sm sm:text-base font-normal text-slate-400 sm:ml-3">
                 {dealNumber ? `Deal #${dealNumber}` : `Position #${positionId}`} · {productId}
               </span>
             </h2>
@@ -420,7 +423,7 @@ export function LimitCloseModal({
           </div>
 
           {/* Body */}
-          <div className="p-6 space-y-6">
+          <div className="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
             {error && (
               <div className="bg-red-500/10 border border-red-500 rounded p-4 text-red-400 text-sm">
                 {error}
@@ -787,7 +790,7 @@ export function LimitCloseModal({
         </div>
 
         {/* Footer */}
-        <div className="p-6 border-t border-slate-700 flex gap-3">
+        <div className="p-4 sm:p-6 border-t border-slate-700 flex gap-3 shrink-0">
           <button
             onClick={() => {
               if (showLossConfirmation) {
@@ -824,9 +827,11 @@ export function LimitCloseModal({
           </button>
         </div>
         </div>
+        </div>
 
-        {/* Depth Chart - Right Side */}
-        <div className="w-32 border-l border-slate-700 p-2">
+        {/* Depth Chart - Right Side (hidden on narrow viewports where it would
+            squeeze the price input; shown from sm up) */}
+        <div className="hidden sm:block w-32 shrink-0 border-l border-slate-700 p-2">
           <DepthChart
             productId={productId}
             limitPrice={limitPrice}
