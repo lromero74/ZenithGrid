@@ -208,6 +208,7 @@ async def run_delist_risk_classifier_once(
             logger.debug(f"Delist-risk: book context unavailable: {e}")
             book_context = {}
         candidates: Dict[str, List[str]] = {}
+        collapse_watch: Dict[str, List[str]] = {}
         for sym in sorted(universe):
             # Skip human blacklist — final, never re-evaluated.
             # A human blacklist has either a NULL reason or a reason without
@@ -232,7 +233,12 @@ async def run_delist_risk_classifier_once(
             flagged, reasons = is_metric_candidate(m)
             if flagged:
                 candidates[sym] = reasons
+            if m.collapse is not None and m.collapse.flagged:
+                collapse_watch[sym] = m.collapse.reasons  # advisory only; no category/blacklist change
         stats["candidates"] = len(candidates)
+        if collapse_watch:
+            logger.warning("Collapse-risk watch (advisory, no action taken): %s", {
+                s: "; ".join(r) for s, r in sorted(collapse_watch.items())})
 
         # 3. AI fundamentals pass — only on metric candidates (cost).
         ai = await ai_review_delist_candidates(candidates) if candidates else {}

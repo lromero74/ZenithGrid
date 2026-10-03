@@ -4376,6 +4376,14 @@
       "run_delist_risk_classifier_once"
     ]
   },
+  "backend/app/services/delist_risk/collapse_signals.py": {
+    "classes": {},
+    "functions": [
+      "_clean",
+      "_pct",
+      "compute_collapse_signals"
+    ]
+  },
   "backend/app/services/delist_risk/metrics.py": {
     "classes": {},
     "functions": [
