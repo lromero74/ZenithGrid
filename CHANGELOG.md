@@ -1,5 +1,21 @@
 # Changelog
 
+## [v3.58.10] - 2026-10-03
+
+### Security
+
+- Your Telegram bot token and command-webhook secret are no longer sent back to the browser in plain text when you open Telegram settings. Both are now reported as "is one saved?" plus the last four characters, the same way saved AI credentials were already shown. Anyone who could read that page could previously copy a token that controls your bot and the secret that authorises commands to your trading bots.
+
+### Fixed
+
+- Buying and selling convenience orders (buy/sell with USD, buy/sell ETH against BTC) now have one shared implementation instead of three identical copies pasted across the ByBit, MT5 and prop-guard clients. Identical copies drift apart silently, and these place real orders. Prop-guard still checks every one of these orders before sending.
+- The donations table is created correctly on SQLite databases: `SERIAL PRIMARY KEY` was accepted there but never auto-incremented, so every donation was stored with a null id while the migration reported success.
+- The buy pre-checks (exchange minimum order size, and the balance re-check made immediately before ordering) are now genuinely exercised by the test suite. Every test that reached them replaced them with a stand-in, so roughly 45 lines guarding real money never ran once and could have rotted unnoticed.
+
+### Changed
+
+- Documentation no longer advises the one restart command that would take the whole site down. `CLAUDE.md` told agents to restart via `zenithgrid-local` in one place and to never run that exact command in another; following the first kills the database, cache and live trading, because the newer per-service units are configured to shut it down.
+
 ## [v3.58.9] - 2026-10-03
 
 ### Added
