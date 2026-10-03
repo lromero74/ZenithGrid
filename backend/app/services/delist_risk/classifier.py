@@ -29,6 +29,9 @@ from app.constants import DELIST_RISK_CATEGORY
 from app.services.coin_category_filter import category_of
 from app.models import BlacklistedCoin, Settings
 from app.services.coin_review_service import ai_review_delist_candidates, get_tracked_coins
+from app.services.delist_risk.coingecko_supply import fetch_supply_table
+from app.services.delist_risk.collapse_signals import COLLAPSE_BLOCK_SCORE
+from app.services.delist_risk.collapse_store import save_collapse_risk
 from app.services.delist_risk.metrics import (
     compute_coin_metrics,
     fetch_book_context,
@@ -207,8 +210,16 @@ async def run_delist_risk_classifier_once(
         except Exception as e:
             logger.debug(f"Delist-risk: book context unavailable: {e}")
             book_context = {}
+        try:
+            supply_table = await fetch_supply_table()
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"Delist-risk: CoinGecko supply unavailable: {e}")
+            supply_table = {}
         candidates: Dict[str, List[str]] = {}
         collapse_watch: Dict[str, List[str]] = {}
+        collapse_scores: Dict[str, dict] = {}
         for sym in sorted(universe):
             # Skip human blacklist — final, never re-evaluated.
             # A human blacklist has either a NULL reason or a reason without
@@ -224,7 +235,8 @@ async def run_delist_risk_classifier_once(
                 # NULL reason → human blacklist with no reason text
                 continue
             try:
-                m = await compute_coin_metrics(f"{sym}-USD", book_ctx=book_context.get(sym))
+                m = await compute_coin_metrics(f"{sym}-USD", book_ctx=book_context.get(sym),
+                                               supply=supply_table.get(sym))
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -234,10 +246,12 @@ async def run_delist_risk_classifier_once(
             if flagged:
                 candidates[sym] = reasons
             if m.collapse is not None and m.collapse.flagged:
-                collapse_watch[sym] = m.collapse.reasons  # advisory only; no category/blacklist change
+                collapse_watch[sym] = m.collapse.reasons  # no category/blacklist change
+                collapse_scores[sym] = {"score": m.collapse.score, "signals": m.collapse.signals,
+                                        "reasons": m.collapse.reasons}
         stats["candidates"] = len(candidates)
         if collapse_watch:
-            logger.warning("Collapse-risk watch (advisory, no action taken): %s", {
+            logger.warning("Collapse-risk watch (score >= %d blocks NEW deals): %s", COLLAPSE_BLOCK_SCORE, {
                 s: "; ".join(r) for s, r in sorted(collapse_watch.items())})
 
         # 3. AI fundamentals pass — only on metric candidates (cost).
@@ -305,6 +319,7 @@ async def run_delist_risk_classifier_once(
                         cur.exchange = scope
                     stats["restored"] += 1
 
+            await save_collapse_risk(db, collapse_scores, clock())
             await _record_delist_risk_run_timestamp(db, clock())
             await db.commit()
 

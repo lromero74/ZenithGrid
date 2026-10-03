@@ -82,7 +82,21 @@ export interface CategorySettings {
   all_categories: string[];
 }
 
+export interface CollapseRiskEntry {
+  score: number;
+  signals: string[];
+  reasons: string[];
+  blocking: boolean;
+}
+
+export interface CollapseRiskResponse {
+  block_score: number;
+  coins: Record<string, CollapseRiskEntry>;
+}
+
 export const blacklistApi = {
+  getCollapseRisk: () =>
+    api.get<CollapseRiskResponse>('/blacklist/collapse-risk').then((res) => res.data),
   getAll: (accountId?: number) =>
     api.get<BlacklistEntry[]>('/blacklist/', { params: accountId ? { account_id: accountId } : undefined }).then((res) => res.data),
   add: (symbol: string, reason?: string) =>

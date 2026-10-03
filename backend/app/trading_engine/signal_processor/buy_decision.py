@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
 from app.models import BlacklistedCoin, Position
+from app.services.delist_risk.collapse_store import get_new_deal_block
 from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
@@ -423,6 +424,12 @@ async def _decide_buy(
     allowed, _category, block_reason = await _evaluate_blacklist_category(ctx)
     if not allowed:
         return False, 0, block_reason
+
+    collapse_block = await get_new_deal_block(ctx.db, ctx.product_id.split("-")[0])
+    if collapse_block is not None:
+        reason = f"skipped: {collapse_block.describe()}; no new deals (open deals unaffected)"
+        logger.info(f"  🚫 {ctx.product_id} {reason}")
+        return False, 0, reason
 
     # Pass the effective soft-ceiling deal count so bidirectional base-order
     # sizing splits the budget by the same number the preflight gated on (the

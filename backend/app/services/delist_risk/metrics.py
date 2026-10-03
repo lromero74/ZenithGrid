@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from app.coinbase_api import public_market_data
+from app.services.delist_risk.coingecko_supply import SupplyInfo, usable_ratio
 from app.services.delist_risk.collapse_signals import CollapseSignals, compute_collapse_signals
 
 logger = logging.getLogger(__name__)
@@ -201,13 +202,15 @@ def is_metric_candidate(
 
 
 async def compute_coin_metrics(
-    product_id: str, book_ctx: Optional[BookContext] = None
+    product_id: str, book_ctx: Optional[BookContext] = None,
+    supply: Optional[SupplyInfo] = None,
 ) -> CoinMetrics:
     """Best-effort metrics for a product. Primary (volume_24h_usd) drives
     has_data; secondaries (candle-derived, spread) are None on failure so a
     data hiccup never produces a false flag. book_ctx (from fetch_book_context)
     layers catalog signals on top; absence from a successfully-fetched catalog
-    IS data, so it sets has_data by itself."""
+    IS data, so it sets has_data by itself. supply (CoinGecko) feeds the
+    low_circulating collapse signal, dropped if its price contradicts ours."""
     m = CoinMetrics(product_id=product_id)
     if book_ctx is not None:
         m.absent_from_catalog = book_ctx.absent_from_catalog
@@ -241,7 +244,9 @@ async def compute_coin_metrics(
             key=lambda c: int(c["start"]),
         )
         full_daily = [(float(c["close"]), float(c["volume"]) * float(c["close"])) for c in ordered]
-        m.collapse = compute_collapse_signals(full_daily, m.volume_24h_usd)
+        m.collapse = compute_collapse_signals(
+            full_daily, m.volume_24h_usd, supply_ratio=usable_ratio(supply, price),
+        )
         recent = full_daily[-_DELIST_WINDOW_DAYS:]
         daily_usd = [v for _, v in recent]
         closes = [c for c, _ in recent]
