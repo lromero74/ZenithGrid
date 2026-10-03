@@ -404,6 +404,25 @@ export function calculateDCAPrices(
 }
 
 /**
+ * Price of the bot's last CONFIGURED safety order (grace levels excluded), the anchor
+ * the price-bar ice depth is measured against. Pure config: it ignores which levels
+ * already filled and the page's SO display filter, so a deal looks equally cold no
+ * matter how the ladder is drawn. Locked ATR targets win when they cover that level.
+ */
+export function lastConfiguredSoPrice(
+  configuredMax: number,
+  lockedTargets: readonly { order_number: number; price: number }[] | undefined,
+  priceDeviation: number,
+  stepScale: number,
+  referencePrice: number,
+): number | null {
+  if (!(configuredMax >= 1)) return null
+  const locked = lockedTargets?.find((t) => t.order_number === configuredMax)
+  if (locked) return locked.price
+  return calculateDCAPrices(configuredMax - 1, configuredMax, priceDeviation, stepScale, referencePrice)[0].price
+}
+
+/**
  * Human label for a safety-order trade, numbered by absolute SO level. When a
  * cascade fills several levels in one order (`levels` > 1), the label lists all
  * of them, e.g. "Safety Order #1 & #2" or "Safety Order #1, #2, & #3".

@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.8] - 2026-10-03
+
+### Fixed
+
+- Price-bar ice depth is now measured against the bot's last configured safety order (grace levels excluded) and no longer changes when you switch the SO display filter at the top of Positions. A deal sitting near its last safety order looks deeply frozen whatever its % loss, which is why two deals on the same coin can show different cold.
+
 ## [v3.58.7] - 2026-10-03
 
 ### Fixed
