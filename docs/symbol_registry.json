@@ -1171,8 +1171,10 @@
     },
     "functions": [
       "_account_balance_lock",
+      "_dialect_supports_row_lock",
       "_get_account_lock",
-      "_note_price_outcome"
+      "_note_price_outcome",
+      "lock_account_row"
     ]
   },
   "backend/app/exchange_clients/prop_guard.py": {
