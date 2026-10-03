@@ -1115,7 +1115,22 @@
   },
   "backend/app/exchange_clients/paper_balance_locking.py": {
     "classes": {
+      "GuardedBalanceWrite": [
+        "__init__",
+        "close_session",
+        "lock_row",
+        "opened_session",
+        "owns_session",
+        "read_balances",
+        "session",
+        "write_balances"
+      ],
       "_BindView": [
+        "__init__"
+      ],
+      "_SessionHandle": [
+        "__aenter__",
+        "__aexit__",
         "__init__"
       ]
     },
@@ -1123,12 +1138,15 @@
       "_account_balance_lock",
       "_account_select",
       "_adopt_balances",
-      "_default_session_maker",
+      "_commit_with_retry",
       "_dialect_supports_row_lock",
       "_get_account_lock",
+      "_is_sqlite_contention",
       "balance_lock_target",
       "balance_write_lock",
+      "default_session_maker",
       "dialect_from_session_maker",
+      "guarded_balance_write",
       "lock_account_row",
       "read_account_row",
       "read_balances",

@@ -49,12 +49,25 @@ THE SPLIT (this is the crux -- read it before changing anything)
   -- price fetches included -- which is both the deadlock above and a
   throughput bug on its own. Row locks belong to the write paths only.
 
+* :func:`guarded_balance_write` -- the UNBOUND write path. A writer with no
+  task-bound trading session (``adjust_balance``, ``convert_currency``,
+  ``place_order`` called outside ``use_db_session``) must do its read,
+  its mutation and its write in ONE session whose transaction holds the row
+  lock from the read through the commit. Reloading in a session that then
+  CLOSES, and re-locking in a second session to blind-write a value computed
+  from the earlier read, releases the lock around exactly the window it was
+  taken for: a web deposit that commits in between is silently overwritten.
+  On PostgreSQL, where ``balance_write_lock`` deliberately takes nothing, that
+  leaves the unbound write with no guard at all.
+
 Do not "simplify" this back to a single process-local lock: the second process
 in production is exactly the writer that lock cannot see.
 """
 
 import asyncio
 import json
+import logging
+import random
 import threading
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -63,6 +76,8 @@ from typing import Any, Dict, Optional
 from sqlalchemy import select
 
 from app.models import Account
+
+logger = logging.getLogger(__name__)
 
 # The trading session a task has bound paper-balance work to, if any. Set by
 # PaperTradingClient.use_db_session() during order execution so the balance,
@@ -175,7 +190,7 @@ async def balance_write_lock(db, account_id: int):
         yield
 
 
-def _default_session_maker():
+def default_session_maker():
     from app.database import async_session_maker
 
     return async_session_maker
@@ -193,7 +208,7 @@ def balance_lock_target(session_maker=None):
     if bound_db is not None:
         return bound_db
     return dialect_from_session_maker(
-        session_maker or _default_session_maker()
+        session_maker or default_session_maker()
     )
 
 
@@ -209,7 +224,7 @@ async def _adopt_balances(account_id: int, session_maker, fetch):
         fresh = await fetch(bound_db)
         return json.loads(fresh.paper_balances) if fresh and fresh.paper_balances else None
 
-    sm = session_maker or _default_session_maker()
+    sm = session_maker or default_session_maker()
     async with sm() as db:
         fresh = await fetch(db)
         return json.loads(fresh.paper_balances) if fresh and fresh.paper_balances else None
@@ -275,6 +290,185 @@ async def read_account_row(db, account_id: int) -> Optional[Account]:
     """
     result = await db.execute(_account_select(account_id, for_update=False))
     return result.scalar_one_or_none()
+
+
+class GuardedBalanceWrite:
+    """The open read-modify-write a ``guarded_balance_write`` block is in.
+
+    Holds ONE session and the ONE ``Account`` row that session locked, so the
+    lock stays held from the read through the commit. ``read_balances`` and
+    ``write_balances`` both operate on that same row and that same
+    transaction.
+
+    The session is entered LAZILY, on the first read or write. A block whose
+    read and write are both stubbed out (unit tests that mock the client) then
+    never touches the database at all, exactly as it did before this guard
+    existed -- and a caller that reads before it mutates, which every write
+    path does, still takes the row lock before anything else happens.
+
+    Laziness is also why the session is entered through an explicit
+    ``_SessionHandle`` rather than a plain ``maker()`` call: a session maker
+    hands back an async context manager, and a bare call would leave the
+    session un-entered (so every ``execute`` on it fails).
+    """
+
+    def __init__(self, account_id: int, *, bound_db=None, session_maker=None):
+        self._account_id = account_id
+        self._bound_db = bound_db
+        self._session_maker = session_maker
+        self._db = bound_db
+        self._handle: Optional[_SessionHandle] = None
+        self._row: Optional[Account] = None
+
+    @property
+    def owns_session(self) -> bool:
+        """True when this guard must commit and close the session itself."""
+        return self._bound_db is None
+
+    async def session(self):
+        """The one session this read-modify-write runs in, entered on demand."""
+        if self._db is None:
+            maker = self._session_maker or default_session_maker()
+            self._handle = _SessionHandle(maker)
+            self._db = await self._handle.__aenter__()
+        return self._db
+
+    @property
+    def opened_session(self):
+        """The session, or None if the block never needed one (nothing to close)."""
+        return self._db
+
+    async def lock_row(self) -> Optional[Account]:
+        """``SELECT ... FOR UPDATE`` the account, once, on the guard's session."""
+        if self._row is None:
+            self._row = await lock_account_row(await self.session(), self._account_id)
+        return self._row
+
+    async def read_balances(self) -> Optional[dict]:
+        """The committed blob, read under the row lock this guard holds."""
+        row = await self.lock_row()
+        if row is None or not row.paper_balances:
+            return None
+        return json.loads(row.paper_balances)
+
+    async def write_balances(self, balances: dict) -> None:
+        """Stage the mutated blob on the locked row. Committed on exit."""
+        row = await self.lock_row()
+        if row is not None:
+            row.paper_balances = json.dumps(balances)
+            await (await self.session()).flush()
+
+    async def close_session(self, *, rollback: bool) -> None:
+        """Exit the session this guard opened, rolling back or committing first."""
+        if not self.owns_session or self._db is None:
+            return
+        try:
+            if rollback:
+                await self._db.rollback()
+            else:
+                await _commit_with_retry(self._db)
+        finally:
+            if self._handle is not None:
+                await self._handle.__aexit__(None, None, None)
+
+
+class _SessionHandle:
+    """Re-enters a session maker's async context manager after the fact.
+
+    ``asynccontextmanager`` gives us ``__aenter__``/``__aexit__``, which is all
+    a lazily-opened session needs; holding the CM object keeps a mocked maker
+    (whose ``__call__`` returns a plain CM) working exactly as it did under the
+    eager ``async with sm() as db`` this replaces.
+    """
+
+    def __init__(self, maker):
+        self._cm = maker()
+
+    async def __aenter__(self):
+        return await self._cm.__aenter__()
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return await self._cm.__aexit__(exc_type, exc, tb)
+
+
+# The guarded write this task is inside, if any. Set by
+# ``guarded_balance_write`` so ``_reload_balances`` / ``_save_balances`` route
+# through the guard's single session instead of opening one of their own. A
+# ContextVar, not an instance attribute: the lock decision already lives here
+# for exactly this reason (one writer per task, several tasks per client is
+# not a thing, but a session per task is).
+active_guarded_write: ContextVar[Any] = ContextVar(
+    "paper_guarded_balance_write", default=None
+)
+
+
+def _is_sqlite_contention(error: Exception) -> bool:
+    text = str(error).lower()
+    return "database is locked" in text or "not persistent" in text
+
+
+@asynccontextmanager
+async def guarded_balance_write(account_id: int, session_maker=None):
+    """The UNBOUND write path: one session, one transaction, one row lock.
+
+    The block's read, the mutation the caller performs in between and its
+    write all run on ONE session whose transaction holds
+    ``SELECT ... FOR UPDATE`` from the read through the COMMIT. On exit a
+    clean block commits and an exceptional one rolls back, so a refused order
+    writes nothing.
+
+    Call inside ``balance_write_lock``: on SQLite the process-local lock is
+    still the guard, because this block's row lock is a plain SELECT there.
+
+    When the task HAS a bound trading session, that session is used instead
+    and is NOT committed here -- the trading transaction owns its commit, and
+    the balance must land atomically with the position and the trade. Only a
+    flush happens, which is what the caller's transaction needs.
+
+    This replaces the reload-in-one-session / save-in-another shape that lost
+    updates: there, closing the reload session committed and released the row
+    lock, and the second session blind-wrote a value computed before the
+    release.
+    """
+    guard = GuardedBalanceWrite(
+        account_id,
+        bound_db=bound_balance_session.get(),
+        session_maker=session_maker,
+    )
+    token = active_guarded_write.set(guard)
+    try:
+        yield guard
+    except BaseException:
+        active_guarded_write.reset(token)
+        await guard.close_session(rollback=True)
+        raise
+    active_guarded_write.reset(token)
+    await guard.close_session(rollback=False)
+
+
+async def _commit_with_retry(db) -> None:
+    """Commit, retrying the SQLite lock contention the fallback has to live with.
+
+    SQLite serialises writers with a database-wide write lock and has no
+    ``FOR UPDATE``, so a writer that does not hold ``_account_balance_lock``
+    can still collide here. That is the degraded branch, not the PostgreSQL
+    path: on a row-lock dialect the row lock already excluded every other
+    writer and this loop runs once.
+    """
+    max_attempts = 10
+    for attempt in range(max_attempts):
+        try:
+            await db.commit()
+            return
+        except Exception as error:
+            if not _is_sqlite_contention(error) or attempt == max_attempts - 1:
+                raise
+            delay = min(3.0, 0.25 * (2 ** attempt)) + random.uniform(0, 0.25)
+            logger.warning(
+                "Paper balance commit failed (attempt %d/%d, retry in %.2fs): %s",
+                attempt + 1, max_attempts, delay, error,
+            )
+            await asyncio.sleep(delay)
 
 
 async def lock_account_row(db, account_id: int) -> Optional[Account]:
