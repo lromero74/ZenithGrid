@@ -274,3 +274,33 @@ def test_supervisor_reports_a_series_awaiting_quiet_minute_confirmation_as_ready
     warmup = supervisor.health.snapshot()["warmup"]
     assert warmup["complete"] is ready
     assert warmup["series_ready"] == (1 if ready else 0)
+
+
+class TestBlockingSample:
+    """Which series hold warmup open: without this list a stuck warmup cannot be
+    diagnosed (2026-10-03: ~100 series warmed forever with no way to see which)."""
+
+    def test_lists_unready_series_worst_first(self):
+        rows = [
+            ("ETH-USD", "ONE_MINUTE", 100, 100, "healthy"),
+            ("BTC-USD", "ONE_HOUR", 50, 10, "warming"),
+            ("SOL-USD", "ONE_DAY", 30, 25, "gap"),
+            ("ADA-USD", "ONE_HOUR", 50, 50, "warming"),  # full history but not healthy yet
+        ]
+        snap = WarmupProgressTracker().observe(rows, now=T0)
+        assert snap["blocking"] == [
+            "BTC-USD/ONE_HOUR warming 10/50",
+            "SOL-USD/ONE_DAY gap 25/30",
+            "ADA-USD/ONE_HOUR warming 50/50",
+        ]
+
+    def test_bounded_and_skips_parked_exempt(self):
+        rows = [(f"P{i:03}-USD", "ONE_MINUTE", 100, i % 100, "warming") for i in range(200)]
+        snap = WarmupProgressTracker().observe(rows, now=T0, parked_exempt={("P000-USD", "ONE_MINUTE")})
+        assert len(snap["blocking"]) == 40
+        assert "P000-USD/ONE_MINUTE warming 0/100" not in snap["blocking"]
+        assert snap["blocking"][0] == "P100-USD/ONE_MINUTE warming 0/100"
+
+    def test_empty_when_complete(self):
+        snap = WarmupProgressTracker().observe([("ETH-USD", "ONE_MINUTE", 10, 10, "healthy")], now=T0)
+        assert snap["blocking"] == []
