@@ -26,6 +26,7 @@ import type { IndicatorSettings } from '../../utils/indicators/types'
 import {
   getTakeProfitPercent,
   getFeeAdjustedProfitMultiplier,
+  estimateNetClosePreview,
   formatPrice,
   type IndicatorConfig
 } from './positionUtils'
@@ -853,11 +854,16 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     const configuredTakeProfit = getTakeProfitPercent(position, bot)
     const profitTarget = entryPrice * getFeeAdjustedProfitMultiplier(configuredTakeProfit)
 
-    // Use the same calculation as calculateUnrealizedPnL for consistency
-    const currentValue = position.total_base_acquired * currentPriceValue
-    const costBasis = position.total_quote_spent
-    const profitLoss = currentValue - costBasis
-    const profitLossPercent = (profitLoss / costBasis) * 100
+    // Share the single TS mirror of the backend authority `calculate_profit`
+    // (fee-NET P&L, divide-guarded) instead of a third gross copy.
+    const { netProfit, netProfitPct } = estimateNetClosePreview({
+      limitPrice: currentPriceValue,
+      baseAmount: position.total_base_acquired,
+      quoteSpent: position.total_quote_spent,
+      entryFeesQuote: position.entry_fees_quote,
+    })
+    const profitLoss = netProfit
+    const profitLossPercent = netProfitPct
     const toTargetPercent = ((profitTarget - currentPriceValue) / currentPriceValue) * 100
 
     return {
