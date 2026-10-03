@@ -40,6 +40,8 @@ def confirmable_contiguous_count(
 
 
 MIN_ESTIMATE_SPAN_SECONDS = 60.0
+# Bounded list of the series holding warmup open, worst deficit first (health size stays small).
+BLOCKING_SAMPLE_SIZE = 40
 
 
 class WarmupProgressTracker:
@@ -65,6 +67,7 @@ class WarmupProgressTracker:
             self._started_at = now
         exempt = set(parked_exempt or ())
         total = ready = gap = parked = needed = have = 0
+        blocking: list[tuple[int, str]] = []
         for _product, _timeframe, required, held, state in series:
             if (_product, _timeframe) in exempt:
                 parked += 1
@@ -76,6 +79,10 @@ class WarmupProgressTracker:
                 gap += 1
             elif state in READY_STATES and held >= required:
                 ready += 1
+                continue
+            deficit = max(0, required - held)
+            blocking.append((deficit, f"{_product}/{_timeframe} {state} {min(held, required)}/{required}"))
+        blocking.sort(key=lambda item: -item[0])  # stable: equal deficits keep input order
         complete = ready == total
         if complete:
             self._completed_at = self._completed_at or now
@@ -100,6 +107,7 @@ class WarmupProgressTracker:
             "series_warming": total - ready - gap,
             "series_gap": gap,
             "series_parked_exempt": parked,
+            "blocking": [label for _deficit, label in blocking[:BLOCKING_SAMPLE_SIZE]],
             "candles_needed": needed,
             "candles_have": have,
             "progress_pct": round(100.0 * have / needed, 1) if needed else 100.0,

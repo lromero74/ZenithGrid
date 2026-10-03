@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.58.9] - 2026-10-03
+
+### Added
+
+- The stream warmup report now names the series still holding warmup open (up to 40, biggest shortfall first, with their state and candles held/needed), so a warmup that never finishes can be diagnosed instead of guessed at.
+
 ## [v3.58.8] - 2026-10-03
 
 ### Fixed
