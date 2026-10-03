@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.59.0] - 2026-10-03
+
+### Added
+
+- Groundwork for moving the market stream to its own (Rust) service: the trader can now run in an "external stream" mode where it reads candles from that service instead of streaming them itself, and refuses to evaluate on stale data if the feed stops. It is switched off by default; nothing changes until it is turned on for a paper-only trial.
+
+### Fixed
+
+- Bots on thinly traded coins no longer sit blocked for minutes after a quiet stretch: the candle checker now fills the empty minutes those coins need before re-confirming minutes that already have trades, instead of queueing them behind hundreds of busy coins.
+- A newly listed coin that simply has no older history no longer keeps the stream warmup from ever finishing.
+
 ## [v3.58.10] - 2026-10-03
 
 ### Security

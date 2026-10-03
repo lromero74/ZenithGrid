@@ -2411,6 +2411,14 @@
       "purpose": "Same-layer product metadata and live status coordinator mixed into CoinbaseStreamSupervisor. It refreshes the fail-closed logical-to-canonical plan from the cached public product source, retains timestamped online/offline overlays, and immediately arms subscription reconciliation after any fallible refresh transition. Each logical product's terminal canonical transport is pinned for the process generation: new listings may join, but an existing alias-target remap is adopted only by the next guarded restart; if its pinned canonical product is no longer independently online, the logical product is excluded fail-closed. Product status changes remain outside the shard receive loop, transiently disabled logical products stay watched on their canonical transport, and reconciliation errors retry without waiting for the next product-discovery interval."
     },
     {
+      "file": "market_stream/external_source.py",
+      "purpose": "v3.59.0 external stream source (ZENITH_MARKET_STREAM_SOURCE=external, default internal): the trader restores CandleStore from the Rust stream's histories and follows its close feed ({namespace}:closes, XREAD from the tail recorded before restore), applying close/amend entries and triggering the same evaluation hooks; seq gap or producer restart re-restores; fails closed (marks required series gap) when no entry applies past the threshold and the producer health updated_at is stale."
+    },
+    {
+      "file": "market_stream/pipeline_external.py",
+      "purpose": "Pipeline mixin for external mode: apply_external_candle (append, idempotent duplicate, or authoritative replace/insert like canonical backfill) and restore_series from a read-only checkpoint store of the producer namespace."
+    },
+    {
       "file": "market_stream/repair_coordination.py",
       "supervisor_maintenance_mixin": "StreamCandleRepairMixin owns the supervisor _repair_candles and _run_parity loops alongside the existing repair coordination helpers. The inherited loops preserve the same state access, scheduling, budget, backoff, locking, and public supervisor API. Their log records now use the repair_coordination module logger.",
       "history_warmup_surplus_capacity": "v3.41.34 accepts canonical_product_count when rebalancing the shared REST owner budget. When background warming repairs are eligible outside backoff, the history tier assigns spare effective capacity to repair after reserving replay, parity diagnostics, and one canonical request per physical product per minute. The existing minimum history-repair allocation remains when capacity is tight; a zero product count retains the prior allocation behavior. This changes owner allocation within the existing effective global ceiling, preserving cooldown, live-gap and active restart-recovery priorities, and per-request permits.",
