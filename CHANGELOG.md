@@ -1,5 +1,24 @@
 # Changelog
 
+## [v3.59.1] - 2026-10-03
+
+### Added
+
+- Dashboard projected PnL now has a rate-basis toggle: project from your net deposits (default) or from your current account value.
+- Price bar ice depth can be set with an adjustable "Full freeze at" loss (default 20%), or in ATR-multiple mode.
+
+### Changed
+
+- Price bar ice is now measured as the % loss below your current cost basis instead of relative to safety order levels.
+- The price bar glow/flame only appears once take-profit is truly in the bag, using the backend's price including fees.
+- Snow motes on the price bar now sway gently.
+- The PnL-by-pair chart uses a log scale so small pairs stay readable.
+
+### Fixed
+
+- Account totals no longer show another account's value for a moment after switching accounts.
+- Overall stats update right after a position closes instead of waiting for the next refresh.
+
 ## [v3.59.0] - 2026-10-03
 
 ### Added
