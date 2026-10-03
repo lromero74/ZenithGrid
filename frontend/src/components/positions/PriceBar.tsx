@@ -11,6 +11,7 @@ import {
   getFeeAdjustedProfitMultiplier,
   isExitPending,
   isTakeProfitPrimed,
+  lastConfiguredSoPrice,
   takeProfitNeedsCriteria,
 } from './positionUtils'
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
@@ -111,11 +112,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
 
     // Get lowest VISIBLE DCA price for range calculation, so hidden far-off
     // levels don't compress the bar into the screenshot's flat line.
-    // Ice depth is measured against the lowest safety order DRAWN on the bar (hidden
-    // far-off levels would stretch the scale so a deep loss never looked frozen).
-    const lowestLadderPrice = dcaPrices.length > 0
-      ? dcaPrices[dcaPrices.length - 1].price
-      : entryPrice * 0.9
+    // Ice depth is measured against the bot's last CONFIGURED safety order (grace
+    // excluded), independent of the SO display filter and of which levels filled.
+    const lowestLadderPrice = lastConfiguredSoPrice(
+      configuredMaxDCA, lockedTargets, priceDeviation, stepScale, referencePrice,
+    ) ?? entryPrice * 0.9
     const lowestDCAPrice = dcaPrices.length > 0 ? dcaPrices[dcaPrices.length - 1].price : null
 
     const defaultMin = entryPrice * 0.95
