@@ -1113,6 +1113,15 @@
       "validate_client_order_id"
     ]
   },
+  "backend/app/exchange_clients/paper_balance_locking.py": {
+    "classes": {},
+    "functions": [
+      "_account_balance_lock",
+      "_dialect_supports_row_lock",
+      "_get_account_lock",
+      "lock_account_row"
+    ]
+  },
   "backend/app/exchange_clients/paper_trading_client.py": {
     "classes": {
       "PaperTradingClient": [
@@ -1170,11 +1179,7 @@
       ]
     },
     "functions": [
-      "_account_balance_lock",
-      "_dialect_supports_row_lock",
-      "_get_account_lock",
-      "_note_price_outcome",
-      "lock_account_row"
+      "_note_price_outcome"
     ]
   },
   "backend/app/exchange_clients/prop_guard.py": {
