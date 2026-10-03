@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest'
-import { loadLogScalePref, saveLogScalePref, symlog, symlogInverse } from './symlog'
+import { formatLogBtcTick, loadLogScalePref, saveLogScalePref, symlog, symlogInverse } from './symlog'
 
 describe('symlog', () => {
   test('zero maps to zero', () => {
@@ -30,5 +30,17 @@ describe('log scale preference', () => {
     expect(loadLogScalePref()).toBe(true)
     saveLogScalePref(false)
     expect(loadLogScalePref()).toBe(false)
+  })
+})
+
+describe('formatLogBtcTick', () => {
+  test('tiny log-scale ticks stay distinct and monotonic', () => {
+    const ticks = [-1e-5, -1e-6, -1e-7, -1e-8, 0, 1e-8, 1e-7, 1e-6, 1e-5]
+    const labels = ticks.map(formatLogBtcTick)
+    expect(new Set(labels).size).toBe(ticks.length)
+    expect(labels.map(Number)).toEqual(ticks.map((t) => Number(t.toFixed(12))))
+    expect(formatLogBtcTick(1e-7)).toBe('0.0000001')
+    expect(formatLogBtcTick(0.0123456)).toBe('0.012346')
+    expect(formatLogBtcTick(0)).toBe('0.000000')
   })
 })
