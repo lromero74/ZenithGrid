@@ -10,7 +10,7 @@ import {
 } from './priceBarEffects'
 import type { PriceBarEffects } from './priceBarEffects'
 
-type NumKey = 'heat' | 'flameHeight' | 'tipHeat' | 'speed' | 'iceLength'
+type NumKey = 'heat' | 'flameHeight' | 'tipHeat' | 'speed' | 'iceLength' | 'fullFreezePct'
 type BoolKey = 'drips' | 'snow' | 'cracks'
 
 const SLIDERS: { key: NumKey; label: string; min: number; max: number; step: number }[] = [
@@ -19,6 +19,7 @@ const SLIDERS: { key: NumKey; label: string; min: number; max: number; step: num
   { key: 'tipHeat', label: 'Tip heat (0 = even)', min: 0, max: 100, step: 1 },
   { key: 'speed', label: 'Speed', min: 0.1, max: 2, step: 0.05 },
   { key: 'iceLength', label: 'Icicle length', min: 3, max: 10, step: 1 },
+  { key: 'fullFreezePct', label: 'Full freeze at (% loss)', min: 2, max: 30, step: 1 },
 ]
 
 const TOGGLES: { key: BoolKey; label: string }[] = [

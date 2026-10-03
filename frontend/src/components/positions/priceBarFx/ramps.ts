@@ -44,22 +44,15 @@ export function heatRamp(multiple: number): number {
 }
 
 /**
- * Where the last safety order drawn on the bar sits on the 0..1 depth scale
- * (the approved mockup puts SO3 at 0.85; a full freeze is just past it).
+ * Loss depth against the CURRENT average cost basis: lossPct / fullFreezePct,
+ * clamped to 0..1. A fill that lowers the basis therefore thaws the bar.
+ * Gains, garbage and a non-positive basis/setting give 0.
  */
-export const LAST_SO_DEPTH = 0.85
-
-/**
- * Loss depth against the safety-order ladder AS DRAWN: 0 at cost basis,
- * LAST_SO_DEPTH at the lowest VISIBLE safety-order price, 1 just past it.
- * Hidden far-off levels must not stretch the scale (the bar itself does not
- * draw them). Gains and a degenerate ladder give 0.
- */
-export function iceDepth(entry: number, current: number, lowestVisibleSoPrice: number): number {
-  if (![entry, current, lowestVisibleSoPrice].every(Number.isFinite)) return 0
-  const span = entry - lowestVisibleSoPrice
-  if (span <= 0 || current >= entry) return 0
-  return clamp((LAST_SO_DEPTH * (entry - current)) / span, 0, 1)
+export function iceDepth(avgCost: number, current: number, fullFreezePct: number): number {
+  if (![avgCost, current, fullFreezePct].every(Number.isFinite)) return 0
+  if (avgCost <= 0 || fullFreezePct <= 0 || current >= avgCost) return 0
+  const lossPct = ((avgCost - current) / avgCost) * 100
+  return clamp(lossPct / fullFreezePct, 0, 1)
 }
 
 /** How far the loss base has cross-faded from red into ice (0 = red, 1 = ice). */

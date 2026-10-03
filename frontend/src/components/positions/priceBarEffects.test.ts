@@ -13,11 +13,11 @@ beforeEach(() => localStorage.clear())
 describe('priceBarEffects', () => {
   test('defaults: master OFF, screenshot values', () => {
     expect(getPriceBarEffects()).toEqual(D)
-    expect(D).toMatchObject({ enabled: false, heat: 70, flameHeight: 4, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6 })
+    expect(D).toMatchObject({ enabled: false, heat: 70, flameHeight: 4, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6, fullFreezePct: 20 })
   })
   test('clamps out-of-range numbers', () => {
-    const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0 })
-    expect(s).toMatchObject({ heat: 100, flameHeight: 1, tipHeat: 100, speed: 2, iceLength: 3 })
+    const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0, fullFreezePct: 99 })
+    expect(s).toMatchObject({ heat: 100, flameHeight: 1, tipHeat: 100, speed: 2, iceLength: 3, fullFreezePct: 30 })
   })
   test('garbage falls back to defaults', () => {
     const s = sanitizePriceBarEffects({
@@ -45,4 +45,10 @@ describe('priceBarEffects', () => {
     expect(getPriceBarEffects()).toMatchObject({ enabled: true, heat: 100 })
     expect(JSON.parse(localStorage.getItem(PRICE_BAR_EFFECTS_KEY) ?? '{}').heat).toBe(100)
   })
+})
+
+test('fullFreezePct clamps to 2-30 and rejects non-numbers', () => {
+  expect(sanitizePriceBarEffects({ fullFreezePct: 0 }).fullFreezePct).toBe(2)
+  expect(sanitizePriceBarEffects({ fullFreezePct: 12.4 }).fullFreezePct).toBe(12)
+  expect(sanitizePriceBarEffects({ fullFreezePct: 'x' }).fullFreezePct).toBe(20)
 })
