@@ -1250,6 +1250,15 @@
     },
     "functions": []
   },
+  "backend/app/exchange_clients/usd_convenience_orders.py": {
+    "classes": {},
+    "functions": [
+      "buy_eth_with_btc",
+      "buy_with_usd",
+      "sell_eth_for_btc",
+      "sell_for_usd"
+    ]
+  },
   "backend/app/indicators/ai_opinion_logger.py": {
     "classes": {},
     "functions": [
@@ -3770,6 +3779,7 @@
   "backend/app/routers/telegram_router.py": {
     "classes": {},
     "functions": [
+      "_secret_preview",
       "get_settings",
       "remove_settings",
       "send_test_notification",
