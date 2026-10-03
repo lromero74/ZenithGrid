@@ -2129,6 +2129,33 @@
       "execution_decision_from_candles"
     ]
   },
+  "backend/app/market_stream/external_source.py": {
+    "classes": {
+      "ExternalSourceConfig": [
+        "from_settings",
+        "health_key",
+        "stream_key"
+      ],
+      "ExternalSourceConsumer": [
+        "__init__",
+        "_malformed",
+        "_parse_candle",
+        "_producer_health_fresh",
+        "_series",
+        "_unblock",
+        "blocked",
+        "check_stale",
+        "handle_entry",
+        "restore_all",
+        "run",
+        "start",
+        "telemetry"
+      ]
+    },
+    "functions": [
+      "_text"
+    ]
+  },
   "backend/app/market_stream/gap_repair.py": {
     "classes": {
       "BackfillCoverageError": [
@@ -2169,6 +2196,7 @@
         "record_disconnected",
         "record_execution",
         "record_execution_failure",
+        "record_external_source",
         "record_history_telemetry",
         "record_message",
         "record_parse_failure",
@@ -2362,6 +2390,15 @@
         "checkpoint_telemetry",
         "flush_checkpoints",
         "stop_checkpoint_writer"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_external.py": {
+    "classes": {
+      "StreamExternalApplyMixin": [
+        "apply_external_candle",
+        "restore_series"
       ]
     },
     "functions": []
@@ -2752,8 +2789,11 @@
         "_run",
         "_run_canonical_close_finalizer",
         "_run_close_sweep",
+        "_run_external",
         "_run_guarded",
         "_scope_loaded_subscription_index",
+        "_start_evaluation_components",
+        "_start_external",
         "_stop_execution_components",
         "_validate_execution_capacity",
         "_warmup_row",
