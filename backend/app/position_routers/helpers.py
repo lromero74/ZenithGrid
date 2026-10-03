@@ -10,7 +10,7 @@ from typing import Optional
 from sqlalchemy import inspect as sa_inspect
 
 from app.models import Bot, Position
-from app.services.pnl_service import tp_min_profit_price
+from app.services.pnl_service import resolve_take_profit_mode, tp_min_profit_price
 from app.trading_engine.position_manager import (
     calculate_expected_position_budget,
     calculate_max_deal_cost,
@@ -70,6 +70,6 @@ def compute_tp_min_profit_price(position: Position, bot: Optional[Bot]) -> Optio
     """
     config = live_strategy_config(position, bot)
     target = config.get("take_profit_percentage")
-    if target is None and config.get("take_profit_mode") == "minimum":
+    if target is None and resolve_take_profit_mode(config) == "minimum":
         target = 3.0  # the gate's own default for minimum mode
     return tp_min_profit_price(position, target)
