@@ -27,6 +27,7 @@ use super::backfill::{
     BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
 };
 use super::checkpoint::{CandleCheckpointStore, FlushMode, Namespace};
+use super::close_feed::{CloseFeed, FeedKind, repair_amends};
 use super::close_finalizer::{
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
     FinalizerTelemetry,
@@ -121,6 +122,8 @@ pub struct StreamConfig {
     pub repair_interval: Duration,
     /// market_stream.config.resolve_stream_rest_profile.
     pub rest_profile: RestProfile,
+    /// `ZENITH_STREAM_CLOSE_FEED=0` disables the close feed (default on).
+    pub close_feed: bool,
 }
 
 impl StreamConfig {
@@ -201,6 +204,7 @@ impl StreamConfig {
                 }
                 Duration::from_secs_f64(secs)
             },
+            close_feed: env("ZENITH_STREAM_CLOSE_FEED").as_deref() != Some("0"),
             rest_profile: resolve_rest_profile(
                 env("ZENITH_STREAM_REST_PROFILE")
                     .as_deref()
@@ -709,6 +713,11 @@ struct Actor {
     checkpoints: CandleCheckpointStore<MultiplexedConnection>,
     redis: MultiplexedConnection,
     dirty: HashSet<(String, String)>,
+    /// Ordered close/amend feed (close_feed.rs), flushed on the checkpoint tick.
+    feed: CloseFeed,
+    /// Series whose history was committed by the latest checkpoint flush; the
+    /// feed releases only entries whose history is already written.
+    history_committed: HashSet<(String, String)>,
     stats: Stats,
     started_at: DateTime<Utc>,
     requirements_version: Option<String>,
@@ -846,7 +855,7 @@ impl Actor {
                     parsed.heartbeat,
                 ) {
                     Ok(published) => {
-                        self.record_published(&published);
+                        self.record_published(&published, FeedKind::Close);
                         self.queue_canonical(&published, received_at);
                     }
                     Err(e) => {
@@ -882,13 +891,16 @@ impl Actor {
                     // quiet-key/live-gap/telemetry bookkeeping, matching Python.
                     match *result {
                         Ok(result) => {
-                            if let Err(e) = apply_startup_repair_result(
+                            let before = self.snapshot_series(result.completed.keys());
+                            let applied = apply_startup_repair_result(
                                 &mut self.pipeline,
                                 &mut self.repair_state,
                                 &job,
                                 &result,
                                 interval,
-                            ) {
+                            );
+                            self.feed_repair_amends(&before);
+                            if let Err(e) = applied {
                                 self.stats.pipeline_errors += 1;
                                 self.stats.last_error = Some(format!("startup repair apply: {e}"));
                             }
@@ -899,13 +911,16 @@ impl Actor {
                 }
                 match *result {
                     Ok(result) => {
-                        match apply_repair_result(
+                        let before = self.snapshot_series(result.completed.keys());
+                        let applied = apply_repair_result(
                             &mut self.pipeline,
                             &mut self.repair_state,
                             &job,
                             &result,
                             interval,
-                        ) {
+                        );
+                        self.feed_repair_amends(&before);
+                        match applied {
                             Ok(progress_pending) => self.repair_progress_pending = progress_pending,
                             Err(e) => {
                                 self.repair_progress_pending = false;
@@ -921,6 +936,40 @@ impl Actor {
                     }
                 }
             }
+        }
+    }
+
+    /// Stored histories of the series a repair is about to rewrite.
+    fn snapshot_series<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a (String, String)>,
+    ) -> HashMap<(String, String), Vec<ClosedCandle>> {
+        if !self.feed.enabled() {
+            return HashMap::new();
+        }
+        keys.map(|(p, t)| {
+            (
+                (p.clone(), t.clone()),
+                self.pipeline.store.history(p, t).to_vec(),
+            )
+        })
+        .collect()
+    }
+
+    /// Repair rewrote stored candles: feed every start that is new (a filled
+    /// hole) or changed as an amend, oldest first (the consumer upserts).
+    fn feed_repair_amends(&mut self, before: &HashMap<(String, String), Vec<ClosedCandle>>) {
+        let mut keys: Vec<&(String, String)> = before.keys().collect();
+        keys.sort();
+        for key in keys {
+            let after = self.pipeline.store.history(&key.0, &key.1);
+            let changed = repair_amends(&before[key], after);
+            if changed.is_empty() {
+                continue;
+            }
+            self.feed.push_all(FeedKind::Amend, &changed);
+            self.history_committed.remove(key);
+            self.dirty.insert(key.clone());
         }
     }
 
@@ -958,7 +1007,7 @@ impl Actor {
                 }
                 self.canonical.finalized += finalized.len() as u64;
                 self.canonical.published += published.len() as u64;
-                self.record_published(&published);
+                self.record_published(&published, FeedKind::Amend);
             }
             Err(e) => {
                 self.canonical.errors += 1;
@@ -1033,11 +1082,14 @@ impl Actor {
         );
     }
 
-    fn record_published(&mut self, published: &[ClosedCandle]) {
+    fn record_published(&mut self, published: &[ClosedCandle], kind: FeedKind) {
+        self.feed.push_all(kind, published);
         for c in published {
             *self.stats.published.entry(c.timeframe.clone()).or_insert(0) += 1;
-            self.dirty
-                .insert((c.product_id.clone(), c.timeframe.clone()));
+            let key = (c.product_id.clone(), c.timeframe.clone());
+            // A new feed entry makes the series' history stale until re-committed.
+            self.history_committed.remove(&key);
+            self.dirty.insert(key);
         }
     }
 
@@ -1072,6 +1124,22 @@ impl Actor {
             .collect();
         self.checkpoints.set_history_capacities(&caps)?;
         Ok(())
+    }
+
+    /// Append queued close-feed entries (one pipeline, bounded by a timeout so a
+    /// stalled Redis cannot wedge the actor). Failures are counted, never fatal.
+    async fn flush_close_feed(&mut self) {
+        let mut conn = self.redis.clone();
+        let before = self.feed.pending_len() as u64;
+        if tokio::time::timeout(
+            CHECKPOINT_FLUSH_TIMEOUT,
+            self.feed.flush_ready(&mut conn, &self.history_committed),
+        )
+        .await
+        .is_err()
+        {
+            self.feed.failures += before;
+        }
     }
 
     /// Checkpoint every touched series: newest stored candle + bounded history.
@@ -1127,6 +1195,8 @@ impl Actor {
             .checkpoints
             .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT), mode)
             .await;
+        self.history_committed
+            .extend(summary.written.iter().cloned());
         self.stats.checkpoint_writes += summary.written.len() as u64;
         self.stats.checkpoint_failures += summary.failed.len() as u64;
         self.stats.checkpoint_incremental += summary.incremental as u64;
@@ -1208,6 +1278,9 @@ impl Actor {
             "quarantined_trades": self.pipeline.quarantined_trade_count,
             "checkpoint_writes": self.stats.checkpoint_writes,
             "checkpoint_failures": self.stats.checkpoint_failures,
+            "close_feed_appended": self.feed.appended,
+            "close_feed_failures": self.feed.failures,
+            "close_feed_last_seq": self.feed.last_seq,
             "checkpoint_incremental": self.stats.checkpoint_incremental,
             "checkpoint_fallback": self.stats.checkpoint_fallback,
             "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
@@ -1384,6 +1457,7 @@ pub async fn run(
     let client = redis::Client::open(cfg.redis_url.as_str())?;
     let redis = client.get_multiplexed_async_connection().await?;
     let http = http_client()?;
+    let started_at = Utc::now();
     let mut actor = Actor {
         cfg: cfg.clone(),
         pipeline: StreamCandlePipeline::new(cfg.allowed_lateness_seconds, CLOSE_SETTLE_SECONDS),
@@ -1394,8 +1468,14 @@ pub async fn run(
         )?,
         redis: redis.clone(),
         dirty: HashSet::new(),
+        history_committed: HashSet::new(),
+        feed: CloseFeed::new(
+            &cfg.namespace,
+            started_at.timestamp_millis().to_string(),
+            cfg.close_feed,
+        ),
         stats: Stats::default(),
-        started_at: Utc::now(),
+        started_at,
         requirements_version: None,
         guard: SourceGuard::default(),
         reconnect: HashMap::new(),
@@ -1599,7 +1679,8 @@ pub async fn run(
                 }
                 _ = checkpoint_tick.tick() => {
                     actor.update_finalizer_inputs();
-                    actor.flush_checkpoints().await
+                    actor.flush_checkpoints().await;
+                    actor.flush_close_feed().await;
                 }
                 _ = health_tick.tick() => actor.publish_health().await,
                 _ = requirements_tick.tick() => {
@@ -1636,6 +1717,7 @@ pub async fn run(
         }
         actor.awaiting_reconnect.clear();
         actor.flush_checkpoints().await;
+        actor.flush_close_feed().await;
         actor.publish_health().await;
         if !reshard {
             if let Some(task) = &finalizer_task {
