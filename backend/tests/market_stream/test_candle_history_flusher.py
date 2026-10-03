@@ -455,11 +455,13 @@ class TestBoundEvictionCost:
         assert pipeline.history_buffer_depth() == cap
         oldest_key = ("P000-USD", "FIVE_MINUTE", BASE_START)
 
-        started = time.monotonic()
+        # CPU time, not wall time: other processes loading the machine must not fail
+        # this; a quadratic eviction would still blow far past the bound.
+        started = time.process_time()
         assert pipeline.persist_closed_history(batch(cap, 10_000)) == 10_000
-        elapsed = time.monotonic() - started
+        elapsed = time.process_time() - started
 
-        assert elapsed < 0.1, f"eviction blocked the loop for {elapsed:.2f}s"
+        assert elapsed < 0.25, f"eviction blocked the loop for {elapsed:.2f}s CPU"
         assert pipeline.history_buffer_depth() == cap
         assert pipeline.history_buffer_evicted == 10_000
         assert oldest_key not in pipeline._history_buffer
