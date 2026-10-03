@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, Perm, require_permission
 from app.database import get_db
 from app.models import Account, AccountTransfer, User
 from app.services.account.account_access import accessible_account_ids
@@ -72,7 +72,7 @@ def _transfer_to_dict(t: AccountTransfer) -> dict:
 @router.post("/sync")
 async def sync_transfers(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.ORDERS_WRITE)),
 ) -> dict:
     """Trigger a sync of deposit/withdrawal data from Coinbase."""
     from app.services.transfer_sync_service import sync_all_user_transfers
@@ -146,7 +146,7 @@ async def list_transfers(
 async def create_manual_transfer(
     body: ManualTransferCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.ORDERS_WRITE)),
 ) -> dict:
     """Manually create a transfer record (for transfers the API can't see)."""
     # Verify account belongs to user
@@ -181,7 +181,7 @@ async def create_manual_transfer(
 async def delete_transfer(
     transfer_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.ORDERS_WRITE)),
 ) -> dict:
     """Delete a transfer record (manual entries only)."""
     result = await db.execute(

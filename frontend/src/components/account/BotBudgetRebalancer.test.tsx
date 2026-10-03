@@ -26,6 +26,12 @@ vi.mock('../../contexts/NotificationContext', () => ({
   useNotifications: () => ({ addToast: mockAddToast }),
 }))
 
+const permState = vi.hoisted(() => ({ canWrite: true }))
+
+vi.mock('../../hooks/usePermission', () => ({
+  usePermission: () => permState.canWrite,
+}))
+
 const mockGetRebalancerState = vi.mocked(getRebalancerState)
 const mockSaveRebalancerGroup = vi.mocked(saveRebalancerGroup)
 
@@ -531,5 +537,27 @@ describe('BotBudgetRebalancer adaptive display', () => {
     expect(mockSaveRebalancerGroup).toHaveBeenCalledWith(
       expect.objectContaining({ adaptive_intensity: 'heavy' })
     )
+  })
+})
+
+describe('BotBudgetRebalancer read-only (no bots:write, e.g. demo users)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    permState.canWrite = false
+  })
+
+  test('adaptive switch and save are disabled and nothing is saved', async () => {
+    mockGetRebalancerState.mockResolvedValue(group('USD', 1))
+    render(<BotBudgetRebalancer accountId={1} />)
+    const header = await screen.findByText('USD Bots')
+    fireEvent.click(header)
+    const toggle = await screen.findByRole('switch', { name: /Adaptive allocation for USD group/ })
+    expect(toggle).toBeDisabled()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('button', { name: /Save USD Group/ })).toBeDisabled()
+    expect(screen.getByText(/View only/)).toBeInTheDocument()
+    expect(mockSaveRebalancerGroup).not.toHaveBeenCalled()
+    permState.canWrite = true
   })
 })

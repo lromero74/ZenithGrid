@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- Public demo accounts (and any other view-only user) can no longer change bot allocation settings. The "Adaptive allocation" switch, strength, group ceiling and per-bot targets saved through the bot rebalancer were open to any logged-in user; they now require the same bot-edit permission as every other bot control. The same permission check now also guards scanner/AI log writes, prop-guard reset/kill, the transfers ledger, strategy templates, the "sell whole portfolio" conversion and the panic-sell MFA request. The Bots page shows these controls as view-only for users without that permission.
+
 ## [v3.59.0] - 2026-10-03
 
 ### Added

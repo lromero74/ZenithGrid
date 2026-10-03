@@ -29,6 +29,7 @@ const ADAPTIVE_INTENSITY_HINTS: Record<AdaptiveIntensity, string> = {
 import { useNotifications } from '../../contexts/NotificationContext'
 import { proportionalFill, redistributeSlots } from './rebalancerMath'
 import { useConfirm } from '../../contexts/ConfirmContext'
+import { usePermission } from '../../hooks/usePermission'
 
 interface BotBudgetRebalancerProps {
   accountId: number
@@ -84,6 +85,7 @@ function totalEnabled(slots: BotSlotState[]): number {
 export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebalancerProps) {
   const { addToast } = useNotifications()
   const confirm = useConfirm()
+  const canWrite = usePermission('bots', 'write')
   const [groups, setGroups] = useState<GroupState[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -220,6 +222,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   }
 
   function toggleAdaptive(groupIdx: number) {
+    if (!canWrite) return
     setGroups((prev) =>
       prev.map((g, i) => {
         if (i !== groupIdx) return g
@@ -229,6 +232,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   }
 
   function setAdaptiveIntensity(groupIdx: number, intensity: AdaptiveIntensity) {
+    if (!canWrite) return
     setGroups((prev) =>
       prev.map((g, i) => {
         if (i !== groupIdx) return g
@@ -321,6 +325,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   }
 
   async function saveGroup(groupIdx: number) {
+    if (!canWrite) return
     const g = groups[groupIdx]
     const saveScope = currentScope
     const total = totalEnabled(g.slots)
@@ -580,6 +585,13 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                     </div>
                   </div>
 
+                  {/* Read-only for users without bots:write (e.g. demo/Observers); server enforces too */}
+                  {!canWrite && (
+                    <p className="text-xs text-slate-400">
+                      View only: your account cannot change allocation settings.
+                    </p>
+                  )}
+                  <fieldset disabled={!canWrite} className="contents">
                   {/* Warning: live bots with open positions */}
                   {hasActiveWithPositions && (
                     <div className="flex items-start gap-2 p-3 rounded bg-amber-900/20 border border-amber-700/30">
@@ -862,6 +874,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                       {group.saving ? 'Saving…' : `Save ${group.base_currency} Group`}
                     </button>
                   </div>
+                  </fieldset>
                 </div>
               )}
             </div>

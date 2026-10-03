@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import ScannerLog, Bot, User
 from app.bot_routers.schemas import ScannerLogCreate, ScannerLogResponse
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, Perm, require_permission
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -24,7 +24,7 @@ router = APIRouter()
 @router.post("/{bot_id}/scanner-logs", response_model=ScannerLogResponse, status_code=201)
 async def create_scanner_log(
     bot_id: int, log_data: ScannerLogCreate,
-    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(require_permission(Perm.BOTS_WRITE))
 ):
     """Save scanner/monitor reasoning log"""
     # Write op: user must own this bot OR have manager (write) access to its account
@@ -127,7 +127,7 @@ async def clear_scanner_logs(
     bot_id: int,
     older_than_hours: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.BOTS_WRITE)),
 ):
     """
     Clear scanner logs for a bot.
