@@ -12,14 +12,19 @@ export function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
+/** Where the glow ramp begins on the profit-multiple scale (glowRamp is 0 here, rising above it). */
+const GLOW_ONSET = 0.48
+
 /**
- * Likely profit as a multiple of the bot's minimum profit target.
- * Loss, no target, or non-finite input all yield 0 (no glow, no fire).
+ * Profit multiple measured from the backend's take-profit gate price (net of fees),
+ * not from the raw target: 0 until the price is at/over the gate, GLOW_ONSET at the
+ * gate, +1 for each further "gate profit" (gate - entry) above it. A missing or
+ * degenerate gate (null, shorts, no fills) fails closed to 0 - no glow, no fire.
  */
-export function profitMultiple(profitPct: number, minTargetPct: number): number {
-  if (!Number.isFinite(profitPct) || !Number.isFinite(minTargetPct)) return 0
-  if (minTargetPct <= 0 || profitPct <= 0) return 0
-  return profitPct / minTargetPct
+export function profitMultiple(current: number, entry: number, gatePrice: number | null | undefined): number {
+  if (gatePrice == null || ![current, entry, gatePrice].every(Number.isFinite)) return 0
+  if (entry <= 0 || gatePrice <= entry || current < gatePrice) return 0
+  return GLOW_ONSET + (current - gatePrice) / (gatePrice - entry)
 }
 
 // The mockup scrubs p in 0..1 where p * 4 is the multiple of the target.
@@ -53,6 +58,26 @@ export function iceDepth(avgCost: number, current: number, fullFreezePct: number
   if (avgCost <= 0 || fullFreezePct <= 0 || current >= avgCost) return 0
   const lossPct = ((avgCost - current) / avgCost) * 100
   return clamp(lossPct / fullFreezePct, 0, 1)
+}
+
+/** ATR-scaled depth: (avgCost - price) / (atrMultiple * ATR), clamped to 0..1. */
+export function iceDepthAtr(avgCost: number, current: number, atr: number, atrMultiple: number): number {
+  if (![avgCost, current, atr, atrMultiple].every(Number.isFinite)) return 0
+  if (atr <= 0 || atrMultiple <= 0 || current >= avgCost) return 0
+  return clamp((avgCost - current) / (atrMultiple * atr), 0, 1)
+}
+
+/** The configured freeze scale: ATR multiple when chosen AND an ATR is known, else percent loss. */
+export function freezeDepth(
+  avgCost: number,
+  current: number,
+  scale: { mode: 'percent' | 'atr'; pct: number; atrMultiple: number },
+  atr: number | null | undefined,
+): number {
+  if (scale.mode === 'atr' && atr != null && Number.isFinite(atr) && atr > 0) {
+    return iceDepthAtr(avgCost, current, atr, scale.atrMultiple)
+  }
+  return iceDepth(avgCost, current, scale.pct)
 }
 
 /** How far the loss base has cross-faded from red into ice (0 = red, 1 = ice). */

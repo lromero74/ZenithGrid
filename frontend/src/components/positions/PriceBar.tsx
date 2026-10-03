@@ -18,7 +18,7 @@ import { usePriceBarEffects } from './priceBarEffects'
 import { PriceBarFx } from './priceBarFx/PriceBarFx'
 import { seedFromId } from './priceBarFx/personality'
 import { fxHeadroom } from './priceBarFx/sim'
-import { HEAT_SLIDER_DEFAULT, iceDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
+import { HEAT_SLIDER_DEFAULT, freezeDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -165,7 +165,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       currentPriceValue,
       targetPrice,
       minProfitPercent,
-      executionPrice: entryPrice * getFeeAdjustedProfitMultiplier(minProfitPercent),
+      // Longs: the backend gate's own threshold (null -> NaN -> never primed). Shorts have no
+      // backend value yet, so they keep the fee-only estimate.
+      executionPrice: (position.direction ?? 'long') === 'long'
+        ? position.tp_min_profit_price ?? Number.NaN
+        : entryPrice * getFeeAdjustedProfitMultiplier(minProfitPercent),
       direction: position.direction ?? 'long',
       dcaPrices,
       hiddenDcaCount,
@@ -206,15 +210,19 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const fx = usePriceBarEffects()
   const fxIntensity = useMemo(() => {
     if (!priceData) return null
-    const profitPct = (priceData.currentPriceValue / priceData.entryPrice - 1) * 100
     return intensities(
       priceData.isProfit,
-      profitMultiple(profitPct, priceData.minProfitPercent),
-      iceDepth(priceData.entryPrice, priceData.currentPriceValue, fx.fullFreezePct),
+      profitMultiple(priceData.currentPriceValue, priceData.entryPrice, position.tp_min_profit_price),
+      freezeDepth(
+        priceData.entryPrice,
+        priceData.currentPriceValue,
+        { mode: fx.freezeMode, pct: fx.fullFreezePct, atrMultiple: fx.fullFreezeAtr },
+        position.atr_14,
+      ),
       primedGlow,
       fx.heat / HEAT_SLIDER_DEFAULT,
     )
-  }, [priceData, primedGlow, fx.heat, fx.fullFreezePct])
+  }, [priceData, primedGlow, fx.heat, fx.fullFreezePct, fx.freezeMode, fx.fullFreezeAtr, position.tp_min_profit_price, position.atr_14])
   const takeProfitPrimed =
     primedGlow &&
     !!priceData &&

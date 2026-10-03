@@ -9,6 +9,7 @@ const makePosition = (extra: object = {}) =>
     direction: 'long',
     product_id: 'BASED1-USD',
     strategy_config_snapshot: {},
+    tp_min_profit_price: 102.5,
     ...extra,
   }) as never
 
@@ -57,6 +58,21 @@ describe('PriceBar advanced effects', () => {
   test('ON, tiny profit stays classic (no canvas)', () => {
     enable()
     render(<PriceBar {...props(100.2)} />)
+    expect(screen.queryByTestId('price-bar-fx')).toBeNull()
+  })
+
+  test('glow/flame start only once the backend TP gate price is cleared', () => {
+    enable()
+    render(<PriceBar {...props(102.49)} />)
+    expect(screen.queryByTestId('price-bar-fx')).toBeNull()
+    cleanup()
+    render(<PriceBar {...props(102.8)} />)
+    expect(screen.getByTestId('price-bar-fx')).toBeTruthy()
+  })
+
+  test('unknown gate price (null): profit never glows, even deep in profit', () => {
+    enable()
+    render(<PriceBar {...props(110, { tp_min_profit_price: null })} />)
     expect(screen.queryByTestId('price-bar-fx')).toBeNull()
   })
 

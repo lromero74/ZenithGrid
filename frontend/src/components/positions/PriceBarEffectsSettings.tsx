@@ -4,11 +4,12 @@
  * Every control writes through setPriceBarEffects, which clamps/whitelists.
  */
 import {
+  FREEZE_MODES,
   PIXEL_SIZES,
   setPriceBarEffects,
   usePriceBarEffects,
 } from './priceBarEffects'
-import type { PriceBarEffects } from './priceBarEffects'
+import type { FreezeMode, PriceBarEffects } from './priceBarEffects'
 
 type NumKey = 'heat' | 'flameHeight' | 'tipHeat' | 'speed' | 'iceLength' | 'fullFreezePct'
 type BoolKey = 'drips' | 'snow' | 'cracks'
@@ -19,8 +20,12 @@ const SLIDERS: { key: NumKey; label: string; min: number; max: number; step: num
   { key: 'tipHeat', label: 'Tip heat (0 = even)', min: 0, max: 100, step: 1 },
   { key: 'speed', label: 'Speed', min: 0.1, max: 2, step: 0.05 },
   { key: 'iceLength', label: 'Icicle length', min: 3, max: 10, step: 1 },
-  { key: 'fullFreezePct', label: 'Full freeze at (% loss)', min: 2, max: 30, step: 1 },
 ]
+
+const FREEZE_SLIDERS: Record<FreezeMode, { label: string; min: number; max: number; step: number }> = {
+  percent: { label: 'Fully frozen at (% loss)', min: 2, max: 30, step: 1 },
+  atr: { label: 'Fully frozen at (x ATR)', min: 0.5, max: 6, step: 0.5 },
+}
 
 const TOGGLES: { key: BoolKey; label: string }[] = [
   { key: 'drips', label: 'Drips' },
@@ -30,6 +35,8 @@ const TOGGLES: { key: BoolKey; label: string }[] = [
 
 export function PriceBarEffectsSettings() {
   const fx: PriceBarEffects = usePriceBarEffects()
+  const freezeSlider = FREEZE_SLIDERS[fx.freezeMode]
+  const freezeValue = fx.freezeMode === 'atr' ? fx.fullFreezeAtr : fx.fullFreezePct
   return (
     <div className="mt-6">
       <div className="flex items-center justify-between">
@@ -77,6 +84,38 @@ export function PriceBarEffectsSettings() {
               />
             </label>
           ))}
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Freeze scale
+            <select
+              aria-label="Freeze scale"
+              value={fx.freezeMode}
+              onChange={(e) => setPriceBarEffects({ freezeMode: e.target.value as FreezeMode })}
+              className="bg-slate-700 text-slate-200 rounded px-2 py-1"
+            >
+              {FREEZE_MODES.map((m) => (
+                <option key={m} value={m}>{m === 'percent' ? 'Percent loss' : 'ATR multiple'}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <span className="flex justify-between">
+              {freezeSlider.label}
+              <output className="text-slate-200">{freezeValue}</output>
+            </span>
+            <input
+              type="range"
+              aria-label={freezeSlider.label}
+              min={freezeSlider.min}
+              max={freezeSlider.max}
+              step={freezeSlider.step}
+              value={freezeValue}
+              onChange={(e) =>
+                setPriceBarEffects(fx.freezeMode === 'atr'
+                  ? { fullFreezeAtr: Number(e.target.value) }
+                  : { fullFreezePct: Number(e.target.value) })
+              }
+            />
+          </label>
           <label className="flex flex-col gap-1 text-xs text-slate-400">
             Pixel size
             <select
