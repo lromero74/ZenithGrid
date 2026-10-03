@@ -576,6 +576,11 @@ class StreamCandleRepairMixin:
                     self._repair_quiet_keys |= set(result.quiet_windows) | unfillable
                     self._repair_quiet_keys -= set(result.completed)
                     self._repair_quiet_keys &= requested
+                    # Young listings: REST holds nothing older than the first
+                    # candle, so warmup must not wait for history that cannot exist.
+                    self._repair_young_keys |= unfillable
+                    self._repair_young_keys -= set(result.completed)
+                    self._repair_young_keys &= requested
                     # P1d: fold the cycle into the dead-product tracker: one
                     # strike per product no matter how many timeframes
                     # failed; any completed or quiet-but-alive series
