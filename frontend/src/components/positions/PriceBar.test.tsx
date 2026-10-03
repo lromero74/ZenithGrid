@@ -365,7 +365,8 @@ describe('PriceBar soDisplayLimit', () => {
 
 describe('PriceBar primed TP glow', () => {
   const primedProps = (currentPrice: number) => ({
-    position: makePosition(),
+    // tp_min_profit_price is the backend's net-of-fees gate price for a 2% target.
+    position: { ...makePosition(), tp_min_profit_price: 102.6 } as never,
     currentPrice,
     pnl: { currentPrice, percent: 2 } as never,
     strategyConfig,
@@ -378,6 +379,14 @@ describe('PriceBar primed TP glow', () => {
     expect(container.querySelector('.primed-glow')).toBeTruthy()
   })
 
+  test('stays dark when the backend gate price is unknown (null)', () => {
+    localStorage.setItem('pricebar-primed-glow', 'on')
+    const { container } = render(
+      <PriceBar {...primedProps(102.4)} position={{ ...makePosition(), tp_min_profit_price: null } as never} />
+    )
+    expect(container.querySelector('.primed-glow')).toBeNull()
+  })
+
   test('stays dark farther away', () => {
     localStorage.setItem('pricebar-primed-glow', 'on')
     const { container } = render(<PriceBar {...primedProps(101)} />)
@@ -387,7 +396,7 @@ describe('PriceBar primed TP glow', () => {
   describe('minimum mode needs the exit criteria met', () => {
     const minimumProps = (armed: boolean | null | undefined) => ({
       ...primedProps(102.4),
-      position: { ...makePosition(), tp_condition_armed: armed } as never,
+      position: { ...makePosition(), tp_min_profit_price: 102.6, tp_condition_armed: armed } as never,
       strategyConfig: { ...strategyConfig, take_profit_mode: 'minimum' },
     })
 
@@ -419,7 +428,7 @@ describe('PriceBar primed TP glow', () => {
     const { container } = render(
       <PriceBar
         {...primedProps(102.4)}
-        position={{ ...makePosition(), tp_condition_armed: false } as never}
+        position={{ ...makePosition(), tp_min_profit_price: 102.6, tp_condition_armed: false } as never}
         strategyConfig={{ ...strategyConfig, take_profit_mode: 'fixed' }}
       />
     )

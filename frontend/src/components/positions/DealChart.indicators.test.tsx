@@ -5,7 +5,7 @@
  * empty titled panel.
  */
 import { describe, test, expect, vi, beforeEach } from 'vitest'
-import { render, waitFor } from '@testing-library/react'
+import { act, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 type PlottedPoint = { time: unknown; value: number }
@@ -101,11 +101,14 @@ function seedIndicators() {
 async function mount() {
   const { DealChart } = await import('./DealChart')
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
-    <QueryClientProvider client={client}>
-      <DealChart position={position} productId="BTC-USDC" />
-    </QueryClientProvider>
-  )
+  // Async act flushes the mocked fetches' state updates inside the test boundary.
+  await act(async () => {
+    render(
+      <QueryClientProvider client={client}>
+        <DealChart position={position} productId="BTC-USDC" />
+      </QueryClientProvider>
+    )
+  })
 }
 
 function inRange(points: PlottedPoint[], lo: number, hi: number) {

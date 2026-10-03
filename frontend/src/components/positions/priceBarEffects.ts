@@ -14,6 +14,9 @@ export const PRICE_BAR_EFFECTS_EVENT = 'pricebar-effects-changed'
 export const PIXEL_SIZES = [3, 4, 6, 8] as const
 export type PixelSize = (typeof PIXEL_SIZES)[number]
 
+export const FREEZE_MODES = ['percent', 'atr'] as const
+export type FreezeMode = (typeof FREEZE_MODES)[number]
+
 export interface PriceBarEffects {
   enabled: boolean
   /** 0-100 */
@@ -29,6 +32,10 @@ export interface PriceBarEffects {
   iceLength: number
   /** percent loss from average cost at which the bar is fully frozen, 2-30 */
   fullFreezePct: number
+  /** what 'fully frozen' is measured in: percent loss or a multiple of ATR(14) */
+  freezeMode: FreezeMode
+  /** ATR multiple at which the bar is fully frozen (ATR mode), 0.5-6 */
+  fullFreezeAtr: number
   drips: boolean
   snow: boolean
   cracks: boolean
@@ -43,6 +50,8 @@ export const DEFAULT_PRICE_BAR_EFFECTS: PriceBarEffects = {
   pixelSize: 4,
   iceLength: 6,
   fullFreezePct: 20,
+  freezeMode: 'percent',
+  fullFreezeAtr: 3,
   drips: true,
   snow: true,
   cracks: true,
@@ -56,6 +65,10 @@ function num(v: unknown, lo: number, hi: number, fallback: number, step = 1): nu
 
 function bool(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback
+}
+
+function freeze(v: unknown, fallback: FreezeMode): FreezeMode {
+  return FREEZE_MODES.find((m) => m === v) ?? fallback
 }
 
 function pixel(v: unknown, fallback: PixelSize): PixelSize {
@@ -78,6 +91,8 @@ export function sanitizePriceBarEffects(raw: unknown): PriceBarEffects {
     pixelSize: pixel(o.pixelSize, d.pixelSize),
     iceLength: num(o.iceLength, 3, 10, d.iceLength),
     fullFreezePct: num(o.fullFreezePct, 2, 30, d.fullFreezePct),
+    freezeMode: freeze(o.freezeMode, d.freezeMode),
+    fullFreezeAtr: Number(num(o.fullFreezeAtr, 0.5, 6, d.fullFreezeAtr, 0.5).toFixed(1)),
     drips: bool(o.drips, d.drips),
     snow: bool(o.snow, d.snow),
     cracks: bool(o.cracks, d.cracks),
