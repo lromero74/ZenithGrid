@@ -602,7 +602,12 @@ async def test_update_settings_creates(db_session):
         commands_enabled=True,
     )
     result = await update_settings(update, current_user=user, db=db_session)
-    assert result.bot_token == "test-token"
+    # Secrets are never echoed back — the response carries presence flags and a
+    # last-4 preview instead (see TelegramSettingsResponse). The DB row must
+    # still hold the real token, since the bot needs it to send messages.
+    assert result.has_bot_token is True
+    assert result.bot_token_preview == "...oken"
+    assert "test-token" not in result.model_dump_json()
     assert result.chat_id == "test-chat"
     assert result.commands_enabled is True
 
