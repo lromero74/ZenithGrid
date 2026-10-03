@@ -19,6 +19,7 @@ import {
   AlertRuleType,
 } from '../../services/api'
 import { useAccount } from '../../contexts/AccountContext'
+import { useHasPermission } from '../../hooks/usePermission'
 
 interface RuleTypeMeta {
   label: string
@@ -51,6 +52,7 @@ const RULE_TYPE_META: Record<AlertRuleType, RuleTypeMeta> = {
 const RULE_TYPES = Object.keys(RULE_TYPE_META) as AlertRuleType[]
 
 export function RiskAlertsManager() {
+  const canWritePrefs = useHasPermission('preferences:write')
   const { accounts } = useAccount()
   const [rules, setRules] = useState<AlertRule[]>([])
   const [loading, setLoading] = useState(true)
@@ -215,7 +217,8 @@ export function RiskAlertsManager() {
         <button
           type="button"
           onClick={handleCreate}
-          disabled={saving}
+          disabled={saving || !canWritePrefs}
+          title={canWritePrefs ? undefined : 'Not available for this account'}
           className="btn-primary mt-3 inline-flex items-center space-x-2 disabled:opacity-50"
         >
           <Plus className="w-4 h-4" />
@@ -256,6 +259,7 @@ export function RiskAlertsManager() {
                   role="switch"
                   aria-checked={rule.enabled}
                   onClick={() => handleToggle(rule)}
+                  disabled={!canWritePrefs}
                   className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${
                     rule.enabled ? 'bg-cyan-600' : 'bg-slate-600'
                   }`}
@@ -270,6 +274,7 @@ export function RiskAlertsManager() {
                 <button
                   type="button"
                   onClick={() => handleDelete(rule)}
+                  disabled={!canWritePrefs}
                   className="text-slate-400 hover:text-red-400 transition-colors"
                   title="Delete rule"
                 >

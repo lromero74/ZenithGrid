@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { FlaskConical, Loader2, AlertTriangle } from 'lucide-react'
 import { backtestingApi } from '../../services/api'
 import { summarizeBacktest, type PreviewMetric } from './backtestSummary'
+import { useHasPermission } from '../../hooks/usePermission'
 
 interface StrategyPreviewProps {
   strategyType: string
@@ -26,6 +27,7 @@ const TONE_CLASS: Record<PreviewMetric['tone'], string> = {
  * sanity-check settings before enabling a bot. Read-only; no money at risk.
  */
 function StrategyPreview({ strategyType, strategyConfig, productId, accountId }: StrategyPreviewProps) {
+  const canWritePrefs = useHasPermission('preferences:write')
   const [loading, setLoading] = useState(false)
   const [metrics, setMetrics] = useState<PreviewMetric[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +74,7 @@ function StrategyPreview({ strategyType, strategyConfig, productId, accountId }:
         <button
           type="button"
           onClick={runPreview}
-          disabled={loading || !canRun}
+          disabled={loading || !canRun || !canWritePrefs}
           className="px-3 py-1.5 text-sm rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-medium transition-colors flex items-center space-x-1.5"
         >
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FlaskConical className="w-4 h-4" />}

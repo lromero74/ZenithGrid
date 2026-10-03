@@ -199,7 +199,7 @@ async def delete_rule(
 @router.post("/rules/{rule_id}/test")
 async def test_rule(
     rule_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Manually evaluate a rule and execute its action if triggered."""

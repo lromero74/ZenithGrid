@@ -311,7 +311,7 @@ async def set_user_override(
     symbol: str,
     request: UserOverrideRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ):
     """Create or update a per-user category override for a coin."""
     normalized_symbol = symbol.upper().strip()
@@ -361,7 +361,7 @@ async def set_user_override(
 async def remove_user_override(
     symbol: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ):
     """Remove a per-user category override (revert to global category)."""
     normalized_symbol = symbol.upper().strip()
