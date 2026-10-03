@@ -422,6 +422,64 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
     }
     assert!(canonical_minutes > 0, "no canonical minute was persisted");
 
+    // Close feed: ordered close/amend entries, contiguous seq per process
+    // generation, candle bytes as the history lists encode them.
+    assert!(
+        health["close_feed_appended"].as_u64().unwrap() > 0,
+        "{health:#}"
+    );
+    assert_eq!(health["close_feed_failures"], json!(0), "{health:#}");
+    let feed: Vec<(String, HashMap<String, String>)> = redis::cmd("XRANGE")
+        .arg("zenith:market-stream-rs:closes")
+        .arg("-")
+        .arg("+")
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert!(!feed.is_empty());
+    let mut history_rows = std::collections::HashSet::new();
+    let mut list_keys = keys(
+        &mut conn,
+        "zenith:market-stream-rs:candle-history:*:ONE_MINUTE",
+    )
+    .await;
+    list_keys.extend(
+        keys(
+            &mut conn,
+            "zenith:market-stream-rs:candle-history:*:FIVE_MINUTE",
+        )
+        .await,
+    );
+    for key in list_keys {
+        let rows: Vec<String> = redis::cmd("LRANGE")
+            .arg(&key)
+            .arg(0)
+            .arg(-1)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        history_rows.extend(rows);
+    }
+    let (mut closes, mut amends, mut identical) = (0, 0, 0);
+    let mut last_seq: HashMap<String, u64> = HashMap::new();
+    for (_, f) in &feed {
+        assert_eq!(f["v"], "1");
+        match f["kind"].as_str() {
+            "close" => closes += 1,
+            "amend" => amends += 1,
+            other => panic!("unknown kind {other}"),
+        }
+        decode_candle(&f["product"], &f["timeframe"], &f["candle"]).expect("feed candle decodes");
+        if history_rows.contains(&f["candle"]) {
+            identical += 1;
+        }
+        let seq: u64 = f["seq"].parse().unwrap();
+        let prev = last_seq.insert(f["gen"].clone(), seq).unwrap_or(0);
+        assert_eq!(seq, prev + 1, "seq gap within gen {}", f["gen"]);
+    }
+    assert!(closes > 0 && amends > 0, "closes={closes} amends={amends}");
+    assert!(identical > 0, "no feed candle matches a history entry");
+
     // Each socket subscribed exactly the planned messages for its shard.
     let rest_products: Vec<Value> = products
         .iter()
