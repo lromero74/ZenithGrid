@@ -34,6 +34,25 @@ import safety  # noqa: E402
 # Never let a live credential reach either backend (see safety.py).
 safety.scrub_environment()
 
+
+def _pin_frontend_dist() -> None:
+    """main.py only registers the SPA catch-all (GET /{full_path:path}) and /assets
+    when a built frontend exists, so parity results used to depend on whether that
+    checkout happened to hold frontend/dist (fresh worktrees do not). Pin a stub
+    build so the Python route table is the same everywhere. Must run before
+    app.main is imported."""
+    import tempfile
+
+    import app.utils.resource_paths as resource_paths
+
+    stub = Path(tempfile.mkdtemp(prefix="parity-dist-"))
+    (stub / "assets").mkdir()
+    (stub / "index.html").write_text("<!doctype html><title>parity</title>", encoding="utf-8")
+    resource_paths.get_frontend_dist_path = lambda: stub
+
+
+_pin_frontend_dist()
+
 RUN_DB = "zenith_parity_run"
 SEED_DB = "zenith_parity_seed"
 JWT_SECRET = "parity-jwt-secret-not-for-production-0123456789abcdef"
@@ -164,6 +183,14 @@ def covered_routes(session_items) -> set[str]:
     return covered
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(session, config, items):
+    # Remember the FULL collection before -k / file selection deselects anything:
+    # route coverage comes from every scenario's covers() markers, so a subset run
+    # must not compute (or --write-ledger) a ledger from only the selected tests.
+    config._parity_all_items = list(items)
+
+
 @pytest.fixture(scope="session")
 def all_items(request):
-    return request.session.items
+    return getattr(request.config, "_parity_all_items", request.session.items)
