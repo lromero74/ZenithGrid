@@ -167,6 +167,8 @@ class CoinbaseStreamSupervisor(
         self._repair_failures: dict[tuple[str, str], int] = {}
         self._repair_not_before: dict[tuple[str, str], float] = {}
         self._repair_quiet_keys: set[tuple[str, str]] = set()
+        # Listed series REST proved have nothing older than their first candle (young listings).
+        self._repair_young_keys: set[tuple[str, str]] = set()
         self._live_gap_unhealed: dict[tuple[str, str], int] = {}
         # P1d: consecutive-404 confirmation per product (stream-global
         # exchange truth, like the listing). Feeds from the repair loop AND
@@ -576,7 +578,7 @@ class CoinbaseStreamSupervisor(
                 key for key in parked
                 if key in self._requirements
                 and fillability_verdict(key, eligible_products=eligible) == PARKED_EXEMPT
-            } | dead_keys
+            } | dead_keys | (self._repair_young_keys & set(self._requirements))
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
                     self._warmup_row(store, product_id, timeframe, lookback, now)
@@ -958,6 +960,7 @@ class CoinbaseStreamSupervisor(
                 self._repair_quiet_keys = {
                     key for key in self._repair_quiet_keys if key in requirements
                 }
+                self._repair_young_keys &= set(requirements)
             if self.route_ownership_controller is not None:
                 await self.route_ownership_controller.replace_subscription_index(updated)
             if self.shadow_evaluation_coordinator is not None:
