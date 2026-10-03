@@ -108,7 +108,7 @@ fn repo_root() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(".."))
 }
 
-fn backend_dir() -> PathBuf {
+pub(crate) fn backend_dir() -> PathBuf {
     repo_root().join("backend")
 }
 
