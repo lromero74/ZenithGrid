@@ -4870,6 +4870,7 @@
       "fee_adjusted_tp_floor",
       "position_exit_fee_rate",
       "resolve_btc_usd_price",
+      "resolve_take_profit_mode",
       "tp_min_profit_price"
     ]
   },
