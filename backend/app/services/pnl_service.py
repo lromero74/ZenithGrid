@@ -1,6 +1,7 @@
 """PnL calculation service — extracted from Position model."""
 
 import logging
+from typing import Optional
 
 from app.constants import FALLBACK_BTC_USD_PRICE
 
@@ -98,6 +99,28 @@ def fee_adjusted_tp_floor(position, target_pct: float,
         return target_pct
     t = target_pct / 100.0
     return ((1.0 + f) * (1.0 + t) / (1.0 - f) - 1.0) * 100.0
+
+
+def tp_min_profit_price(position, target_pct: Optional[float]) -> Optional[float]:
+    """Price at which the take-profit gate's net-of-fees floor is cleared (long only).
+
+    The gate (``IndicatorBasedStrategy._check_percentage_exit``) passes when the gross
+    profit% ``(base * price - spent) / spent`` reaches ``fee_adjusted_tp_floor``; this
+    inverts that exact floor. It does NOT model slippage (the gate does not either).
+    A deal with no recorded entry fee uses the gate's own fallback fee rate
+    (``DEFAULT_TAKER_FEE_RATE`` via ``fee_adjusted_tp_floor``), because the gate can
+    sell it. Returns None only when it cannot be computed: shorts, no fills, no target.
+    """
+    if getattr(position, "direction", "long") != "long" or target_pct is None:
+        return None
+    spent = float(getattr(position, "total_quote_spent", 0.0) or 0.0)
+    base = float(getattr(position, "total_base_acquired", 0.0) or 0.0)
+    if spent <= 0 or base <= 0:
+        return None
+    if not (0.0 <= position_exit_fee_rate(position) < 1.0):
+        return None
+    floor_pct = fee_adjusted_tp_floor(position, float(target_pct))
+    return spent * (1.0 + floor_pct / 100.0) / base
 
 
 def calculate_profit(position, current_price: float) -> dict:

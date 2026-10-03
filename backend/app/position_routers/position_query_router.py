@@ -281,7 +281,10 @@ async def _load_position_enrichment_maps(db, user_id: int, positions, position_r
         bots_result = await db.execute(select(Bot).where(Bot.id.in_(open_bot_ids)))
         bots_map = {b.id: b for b in bots_result.scalars().all()}
 
+    atr_by_position = await _load_atr_by_position(positions, exchange_by_account, bots_map)
+
     return {
+        "atr_by_position": atr_by_position,
         "blacklist_by_exchange": blacklist_by_exchange,
         "exchange_by_account": exchange_by_account,
         "trade_count": trade_count_map,
@@ -294,9 +297,27 @@ async def _load_position_enrichment_maps(db, user_id: int, positions, position_r
     }
 
 
+async def _load_atr_by_position(positions, exchange_by_account: dict, bots_map: dict) -> dict:
+    """ATR(14) on each open Coinbase deal's own timeframe (None when not computable)."""
+    from app.position_routers.helpers import live_strategy_config
+    from app.services.position_atr import atr_timeframe, load_atr_14_map
+
+    pair_by_position = {
+        pos.id: (pos.product_id, atr_timeframe(live_strategy_config(pos, bots_map.get(pos.bot_id))))
+        for pos in positions
+        if pos.status == "open" and exchange_by_account.get(pos.account_id, "coinbase") == "coinbase"
+    }
+    if not pair_by_position:
+        return {}
+    from app.redis_client import get_redis
+
+    atr_by_pair = await load_atr_14_map(await get_redis(), pair_by_position.values())
+    return {pos_id: atr_by_pair.get(pair) for pos_id, pair in pair_by_position.items()}
+
+
 def _assemble_position_response(pos, status: Optional[str], maps: dict) -> PositionResponse:
     """Build one PositionResponse from a Position row + enrichment maps."""
-    from app.position_routers.helpers import compute_resize_budget
+    from app.position_routers.helpers import compute_resize_budget, compute_tp_min_profit_price
 
     pos_response = PositionResponse.model_validate(pos)
     if status == "open":
@@ -334,6 +355,8 @@ def _assemble_position_response(pos, status: Optional[str], maps: dict) -> Posit
         computed = compute_resize_budget(pos, bot, base_order_size=first_buy_quote_amount)
         if computed > 0:
             pos_response.computed_max_budget = computed
+        pos_response.tp_min_profit_price = compute_tp_min_profit_price(pos, bot)
+        pos_response.atr_14 = maps["atr_by_position"].get(pos.id)
 
     # If position is closing via limit, fetch order details (already loaded)
     if pos.closing_via_limit and pos.limit_close_order_id:
@@ -898,6 +921,20 @@ async def get_position(
     pos_response.trade_count = trade_count
     pos_response.safety_orders_deployed = safety_orders_deployed
     pos_response.pending_orders_count = pending_count
+    if position.status == "open":
+        from app.position_routers.helpers import compute_tp_min_profit_price
+
+        bot = await db.get(Bot, position.bot_id) if position.bot_id else None
+        pos_response.tp_min_profit_price = compute_tp_min_profit_price(position, bot)
+        account = await db.get(Account, position.account_id)
+        if account is not None and (account.exchange or "coinbase").strip().lower() == "coinbase":
+            from app.position_routers.helpers import live_strategy_config
+            from app.services.position_atr import atr_timeframe, load_atr_14_map
+
+            pair = (position.product_id, atr_timeframe(live_strategy_config(position, bot)))
+            from app.redis_client import get_redis
+
+            pos_response.atr_14 = (await load_atr_14_map(await get_redis(), [pair])).get(pair)
 
     # Set first/last buy prices for DCA reference
     if first_buy_price is not None:

@@ -3227,7 +3227,9 @@
   "backend/app/position_routers/helpers.py": {
     "classes": {},
     "functions": [
-      "compute_resize_budget"
+      "compute_resize_budget",
+      "compute_tp_min_profit_price",
+      "live_strategy_config"
     ]
   },
   "backend/app/position_routers/panic_sell_router.py": {
@@ -3298,6 +3300,7 @@
       "_assemble_position_response",
       "_build_positions_list_query",
       "_get_page_summary_cache_key",
+      "_load_atr_by_position",
       "_load_position_enrichment_maps",
       "_trim_open_list_optional_fields",
       "_trim_strategy_snapshot_for_list",
@@ -4866,7 +4869,8 @@
       "calculate_realized_spot_profit",
       "fee_adjusted_tp_floor",
       "position_exit_fee_rate",
-      "resolve_btc_usd_price"
+      "resolve_btc_usd_price",
+      "tp_min_profit_price"
     ]
   },
   "backend/app/services/portfolio_aggregate_service.py": {
@@ -4917,6 +4921,15 @@
       "available_from_wallet",
       "get_coinbase_from_db",
       "get_user_paper_account"
+    ]
+  },
+  "backend/app/services/position_atr.py": {
+    "classes": {},
+    "functions": [
+      "_history_store",
+      "atr_14_from_candles",
+      "atr_timeframe",
+      "load_atr_14_map"
     ]
   },
   "backend/app/services/position_coin_audit.py": {
