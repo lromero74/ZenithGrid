@@ -191,7 +191,12 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     if (bots.length === 0) return null
     const filteredBots = bots.filter((b: Bot) => showStoppedBots || b.is_active)
     const totalDailyPnl = filteredBots.reduce((sum: number, bot: Bot) => sum + (bot.avg_daily_pnl_usd || 0), 0)
-    const denom = rateDenominator(rateBasis, netDepositsUsd, accountValueSummary?.total_usd_value)
+    // keepPreviousData can leave the previous account's summary in place after a switch;
+    // never use it as this account's denominator (cross-account contamination).
+    const summaryMatchesAccount = accountValueSummary?.account_id === selectedAccount?.id
+    const denom = rateDenominator(
+      rateBasis, netDepositsUsd, summaryMatchesAccount ? accountValueSummary?.total_usd_value : null,
+    )
     const rate = (pnl: number) => projectedRatePct(pnl, denom)
     const dailyRate = denom === null ? null : totalDailyPnl / denom
     const projectPnl = (days: number) => totalDailyPnl * days
@@ -225,7 +230,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       compMonthlyPct: compoundPct(30),
       compYearlyPct: compoundPct(365),
     }
-  }, [bots, showStoppedBots, accountValueSummary, rateBasis, netDepositsUsd])
+  }, [bots, showStoppedBots, accountValueSummary, selectedAccount?.id, rateBasis, netDepositsUsd])
 
   const rateTitle = projections?.rateUnavailable ? rateUnavailableReason(rateBasis) : undefined
 

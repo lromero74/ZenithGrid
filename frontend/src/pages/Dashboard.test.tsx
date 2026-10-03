@@ -41,6 +41,7 @@ vi.mock('../hooks/usePermission', () => ({
 vi.mock('../hooks/useAccountValueSummary', () => ({
   useAccountValueSummary: vi.fn(() => ({
     summary: {
+      account_id: 7,
       total_usd_value: 1234.56,
       total_btc_value: 0.012345,
       is_stale: false,
@@ -59,6 +60,7 @@ vi.mock('../components/trading/MarketSentimentCards', () => ({
 
 import { botsApi, positionsApi, authFetch, transfersApi } from '../services/api'
 import { useAccount } from '../contexts/AccountContext'
+import { useAccountValueSummary } from '../hooks/useAccountValueSummary'
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -226,4 +228,26 @@ describe('Dashboard startup query deferral', () => {
     expect(screen.queryByText('(+0.81%)')).not.toBeInTheDocument()
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 12000)
+
+  test('current-value rate is not computed from another account\'s stale summary', async () => {
+    vi.mocked(botsApi.getAll).mockResolvedValue([
+      {
+        id: 101, name: 'Momentum Bot', is_active: true, account_id: 7,
+        product_id: 'ETH-USD', strategy_type: 'grid', avg_daily_pnl_usd: 10,
+      },
+    ] as unknown as Awaited<ReturnType<typeof botsApi.getAll>>)
+    // keepPreviousData: summary still belongs to account 3 right after switching to 7
+    vi.mocked(useAccountValueSummary).mockReturnValue({
+      summary: {
+        account_id: 3, total_usd_value: 1234.56, total_btc_value: 0.01, is_stale: false, is_refreshing: false,
+      },
+    } as unknown as ReturnType<typeof useAccountValueSummary>)
+    localStorage.setItem('zenith-projected-rate-basis', 'current_value')
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(screen.getAllByText('(\u2014%)').length).toBeGreaterThan(0)
+    }, { timeout: 4000 })
+    expect(screen.queryByText('(+0.81%)')).not.toBeInTheDocument()
+    localStorage.removeItem('zenith-projected-rate-basis')
+  }, 8000)
 })
