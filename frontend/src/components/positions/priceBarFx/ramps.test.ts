@@ -1,14 +1,25 @@
 import { describe, test, expect } from 'vitest'
 import {
-  HEAT_SLIDER_DEFAULT, LAST_SO_DEPTH, fireRamp, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
+  HEAT_SLIDER_DEFAULT, fireRamp, freezeDepth, iceDepthAtr, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
 } from './ramps'
 
-describe('profitMultiple', () => {
-  test('ratio of profit to target', () => expect(profitMultiple(3, 1.5)).toBe(2))
-  test('loss, zero target, garbage -> 0', () => {
-    expect(profitMultiple(-1, 1.5)).toBe(0)
-    expect(profitMultiple(3, 0)).toBe(0)
-    expect(profitMultiple(NaN, 1.5)).toBe(0)
+describe('profitMultiple (measured from the backend TP gate price)', () => {
+  test('0 just below the gate, glow starts just above it', () => {
+    expect(profitMultiple(102.499, 100, 102.5)).toBe(0)
+    const above = profitMultiple(102.6, 100, 102.5)
+    expect(above).toBeGreaterThan(0)
+    expect(glowRamp(profitMultiple(102.499, 100, 102.5))).toBe(0)
+    expect(glowRamp(above)).toBeGreaterThan(0)
+  })
+  test('fire needs a higher multiple of profit above the gate', () => {
+    expect(fireRamp(profitMultiple(103, 100, 102.5))).toBe(0)
+    expect(fireRamp(profitMultiple(110, 100, 102.5))).toBeGreaterThan(0.5)
+  })
+  test('null / degenerate gate and garbage fail closed to 0', () => {
+    expect(profitMultiple(110, 100, null)).toBe(0)
+    expect(profitMultiple(110, 100, undefined)).toBe(0)
+    expect(profitMultiple(110, 100, 99)).toBe(0)
+    expect(profitMultiple(NaN, 100, 102.5)).toBe(0)
   })
 })
 
@@ -59,23 +70,39 @@ describe('heatRamp / heat slider (approved mockup liveState)', () => {
   })
 })
 
+describe('ATR freeze scale', () => {
+  test('owner example: ATR 5, basis 17, price 12 -> exactly 1x ATR', () => {
+    expect(iceDepthAtr(17, 12, 5, 1)).toBe(1)
+    expect(iceDepthAtr(17, 14.5, 5, 1)).toBeCloseTo(0.5)
+    expect(iceDepthAtr(17, 12, 5, 2)).toBeCloseTo(0.5)
+  })
+  test('a lowered basis gives less depth at the same price', () => {
+    expect(iceDepthAtr(15, 12, 5, 1)).toBeLessThan(iceDepthAtr(17, 12, 5, 1))
+  })
+  test('freezeDepth uses ATR when chosen and known, else falls back to percent', () => {
+    const scale = { mode: 'atr' as const, pct: 20, atrMultiple: 1 }
+    expect(freezeDepth(17, 12, scale, 5)).toBe(1)
+    expect(freezeDepth(100, 90, scale, null)).toBeCloseTo(0.5) // percent fallback
+    expect(freezeDepth(100, 90, scale, 0)).toBeCloseTo(0.5)
+    expect(freezeDepth(100, 90, { ...scale, mode: 'percent' }, 5)).toBeCloseTo(0.5)
+  })
+})
+
 describe('iceDepth / iceMix', () => {
-  test('0 at cost basis, the last drawn SO sits at 0.85, full freeze just past it', () => {
-    expect(iceDepth(100, 100, 90)).toBe(0)
-    expect(iceDepth(100, 95, 90)).toBeCloseTo(0.425)
-    expect(iceDepth(100, 90, 90)).toBeCloseTo(LAST_SO_DEPTH)
-    expect(iceDepth(100, 88, 90)).toBe(1)
-    expect(iceDepth(100, 50, 90)).toBe(1)
+  test('0 at/above cost basis, 0.5 at half the full-freeze loss, 1 at/after it', () => {
+    expect(iceDepth(100, 100, 20)).toBe(0)
+    expect(iceDepth(100, 110, 20)).toBe(0)
+    expect(iceDepth(100, 90, 20)).toBeCloseTo(0.5)
+    expect(iceDepth(100, 80, 20)).toBe(1)
+    expect(iceDepth(100, 50, 20)).toBe(1)
   })
-  test('price near the last drawn SO is deeply frozen (icicles, snow), as in the approved mockup', () => {
-    // Screenshot case: ~86% of the way from cost basis to the last visible SO.
-    const d = iceDepth(1580.18, 1281.97, 1232.5)
-    expect(d).toBeGreaterThan(0.65)
+  test('a lower cost basis (after a fill) gives less depth at the same price', () => {
+    expect(iceDepth(90, 85, 20)).toBeLessThan(iceDepth(100, 85, 20))
   })
-  test('gain, degenerate ladder, garbage -> 0', () => {
-    expect(iceDepth(100, 110, 90)).toBe(0)
-    expect(iceDepth(100, 95, 100)).toBe(0)
-    expect(iceDepth(100, NaN, 90)).toBe(0)
+  test('garbage / non-positive inputs -> 0', () => {
+    expect(iceDepth(100, NaN, 20)).toBe(0)
+    expect(iceDepth(0, 5, 20)).toBe(0)
+    expect(iceDepth(100, 90, 0)).toBe(0)
   })
   test('red -> ice cross-fade over first 22% of depth', () => {
     expect(iceMix(0)).toBe(0)

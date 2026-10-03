@@ -344,3 +344,48 @@ class TestCalculateProfitZeroPrice:
         )
         result = calculate_profit(pos, current_price=0.0)
         assert result["profit_pct"] == pytest.approx(0.0)
+
+
+class TestTpMinProfitPrice:
+    """tp_min_profit_price must be the exact price where the sell gate flips."""
+
+    @staticmethod
+    def _pos(**kw):
+        base = dict(direction="long", total_quote_spent=1000.0, total_base_acquired=10.0,
+                    entry_fees_quote=6.0, tp_condition_armed=False, highest_price_since_entry=None,
+                    average_buy_price=100.0)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    @staticmethod
+    def _gate(pos, price, tp=2.0):
+        import asyncio
+        from app.strategies.indicator_based import IndicatorBasedStrategy
+        strategy = IndicatorBasedStrategy({"take_profit_mode": "fixed", "take_profit_percentage": tp})
+        return asyncio.run(strategy.should_sell({}, pos, price))[0]
+
+    def test_field_is_where_the_gate_flips(self):
+        from app.services.pnl_service import tp_min_profit_price
+        price = tp_min_profit_price(self._pos(), 2.0)
+        assert price is not None
+        assert self._gate(self._pos(), price * 0.9999) is False
+        assert self._gate(self._pos(), price * 1.0001) is True
+
+    def test_no_fills_returns_none(self):
+        from app.services.pnl_service import tp_min_profit_price
+        assert tp_min_profit_price(self._pos(total_quote_spent=0.0, total_base_acquired=0.0), 2.0) is None
+
+    def test_missing_fee_info_uses_the_gates_fallback_rate_and_still_flips(self):
+        from app.services.pnl_service import tp_min_profit_price
+        for fee in (0.0, None):
+            pos = self._pos(entry_fees_quote=fee)
+            price = tp_min_profit_price(pos, 2.0)
+            floor = fee_adjusted_tp_floor(pos, 2.0)  # same fallback (DEFAULT_TAKER_FEE_RATE) path
+            assert price == pytest.approx(1000.0 * (1 + floor / 100) / 10.0)
+            assert self._gate(self._pos(entry_fees_quote=fee), price * 0.9999) is False
+            assert self._gate(self._pos(entry_fees_quote=fee), price * 1.0001) is True
+
+    def test_short_and_missing_target_return_none(self):
+        from app.services.pnl_service import tp_min_profit_price
+        assert tp_min_profit_price(self._pos(direction="short"), 2.0) is None
+        assert tp_min_profit_price(self._pos(), None) is None
