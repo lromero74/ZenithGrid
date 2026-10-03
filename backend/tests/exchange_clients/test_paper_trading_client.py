@@ -951,12 +951,16 @@ class TestMarketDataDelegation:
             "Public API product not found for /candles (HTTP 400 INVALID_ARGUMENT)", request=MagicMock(), response=resp)
         assert isinstance(err, httpx.HTTPStatusError)
         mock_module = MagicMock()
+        mock_module.PublicProductNotFoundError = PublicProductNotFoundError
         mock_module.get_candles = AsyncMock(side_effect=err)
         with (
             patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
             patch.object(repair_coordination, "dead_product_tracker", tracker),
         ):
-            assert await client.get_candles("GRT-BTC", 1000, 2000, "ONE_MINUTE") == []
+            # Re-raised, not swallowed to []: an empty result reads as "quiet but
+            # alive" to the repair loop, which would clear the strike every cycle.
+            with pytest.raises(PublicProductNotFoundError):
+                await client.get_candles("GRT-BTC", 1000, 2000, "ONE_MINUTE")
         assert tracker.confirmed("GRT-BTC")
 
     @pytest.mark.asyncio
@@ -967,7 +971,9 @@ class TestMarketDataDelegation:
         account = _make_mock_account()
         db = _make_mock_db()
         client = PaperTradingClient(account, db, real_client=None)
+        from app.coinbase_api.public_market_data import PublicProductNotFoundError
         mock_module = MagicMock()
+        mock_module.PublicProductNotFoundError = PublicProductNotFoundError
         mock_module.get_candles = AsyncMock(side_effect=TimeoutError("timed out"))
         with (
             patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),

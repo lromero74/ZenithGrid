@@ -25,6 +25,7 @@ import {
   getRemainingBaseAmount,
   calculateSOLevels,
   calculateDCAPrices,
+  lastConfiguredSoPrice,
   formatSafetyOrderLabel,
   estimateNetClosePreview,
 } from './positionUtils'
@@ -753,5 +754,28 @@ describe('takeProfitNeedsCriteria (mirrors backend tp mode inference)', () => {
     expect(takeProfitNeedsCriteria({ trailing_take_profit: true, min_profit_for_conditions: 2 })).toBe(false)
     expect(takeProfitNeedsCriteria({ min_profit_for_conditions: 2 })).toBe(true)
     expect(takeProfitNeedsCriteria({})).toBe(false)
+  })
+})
+
+// ─── lastConfiguredSoPrice (ice-depth anchor) ─────────────────────────────────
+
+describe('lastConfiguredSoPrice', () => {
+  test('price of the last CONFIGURED safety order, even when it already filled', () => {
+    // 3 SOs at 2% steps from 100 -> SO3 at 94
+    expect(lastConfiguredSoPrice(3, undefined, 2, 1, 100)).toBeCloseTo(94)
+  })
+  test('ignores grace levels and any display filter (pure config)', () => {
+    expect(lastConfiguredSoPrice(3, undefined, 2, 1, 100)).toBe(lastConfiguredSoPrice(3, [], 2, 1, 100))
+  })
+  test('locked ATR targets win when they include the last configured level', () => {
+    const locked = [{ order_number: 1, price: 97 }, { order_number: 3, price: 88 }, { order_number: 4, price: 80 }]
+    expect(lastConfiguredSoPrice(3, locked, 2, 1, 100)).toBe(88)
+  })
+  test('step scale is honoured', () => {
+    // deviations 2, 2+3, 2+3+4.5 = 9.5% -> 90.5
+    expect(lastConfiguredSoPrice(3, undefined, 2, 1.5, 100)).toBeCloseTo(90.5)
+  })
+  test('no safety orders configured -> null', () => {
+    expect(lastConfiguredSoPrice(0, undefined, 2, 1, 100)).toBeNull()
   })
 })

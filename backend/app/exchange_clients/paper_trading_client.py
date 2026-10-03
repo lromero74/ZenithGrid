@@ -959,6 +959,12 @@ class PaperTradingClient(ExchangeClient):
             # Feed the shared dead-product tracker before swallowing: without this a
             # delisted pair's candle failures never reach the repair/warmup parking.
             _note_price_outcome(product_id, error=e)
+            if isinstance(e, public_market_data.PublicProductNotFoundError):
+                # A delisted product must NOT look like an empty window: the repair loop
+                # reads [] as "quiet but alive" and clears the product's dead-pair strikes
+                # every cycle, so it would never be parked. Real-account clients already
+                # raise here; only unknown failures keep the empty-list fallback.
+                raise
             return []
 
     async def create_market_order(
