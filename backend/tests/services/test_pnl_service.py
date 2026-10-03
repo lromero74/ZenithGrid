@@ -375,10 +375,15 @@ class TestTpMinProfitPrice:
         from app.services.pnl_service import tp_min_profit_price
         assert tp_min_profit_price(self._pos(total_quote_spent=0.0, total_base_acquired=0.0), 2.0) is None
 
-    def test_missing_fee_info_returns_none(self):
+    def test_missing_fee_info_uses_the_gates_fallback_rate_and_still_flips(self):
         from app.services.pnl_service import tp_min_profit_price
-        assert tp_min_profit_price(self._pos(entry_fees_quote=0.0), 2.0) is None
-        assert tp_min_profit_price(self._pos(entry_fees_quote=None), 2.0) is None
+        for fee in (0.0, None):
+            pos = self._pos(entry_fees_quote=fee)
+            price = tp_min_profit_price(pos, 2.0)
+            floor = fee_adjusted_tp_floor(pos, 2.0)  # same fallback (DEFAULT_TAKER_FEE_RATE) path
+            assert price == pytest.approx(1000.0 * (1 + floor / 100) / 10.0)
+            assert self._gate(self._pos(entry_fees_quote=fee), price * 0.9999) is False
+            assert self._gate(self._pos(entry_fees_quote=fee), price * 1.0001) is True
 
     def test_short_and_missing_target_return_none(self):
         from app.services.pnl_service import tp_min_profit_price

@@ -107,15 +107,15 @@ def tp_min_profit_price(position, target_pct: Optional[float]) -> Optional[float
     The gate (``IndicatorBasedStrategy._check_percentage_exit``) passes when the gross
     profit% ``(base * price - spent) / spent`` reaches ``fee_adjusted_tp_floor``; this
     inverts that exact floor. It does NOT model slippage (the gate does not either).
-    Returns None, never a default, when it cannot be computed: shorts, no fills, no
-    target, or no recorded entry fee (the gate would only guess a fallback fee rate).
+    A deal with no recorded entry fee uses the gate's own fallback fee rate
+    (``DEFAULT_TAKER_FEE_RATE`` via ``fee_adjusted_tp_floor``), because the gate can
+    sell it. Returns None only when it cannot be computed: shorts, no fills, no target.
     """
     if getattr(position, "direction", "long") != "long" or target_pct is None:
         return None
     spent = float(getattr(position, "total_quote_spent", 0.0) or 0.0)
     base = float(getattr(position, "total_base_acquired", 0.0) or 0.0)
-    entry_fee = float(getattr(position, "entry_fees_quote", 0.0) or 0.0)
-    if spent <= 0 or base <= 0 or entry_fee <= 0:
+    if spent <= 0 or base <= 0:
         return None
     if not (0.0 <= position_exit_fee_rate(position) < 1.0):
         return None
