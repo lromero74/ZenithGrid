@@ -60,7 +60,7 @@ class TemplateResponse(BaseModel):
 async def create_template(
     template_data: TemplateCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission(Perm.TEMPLATES_WRITE))
 ):
     """Create a new bot template"""
     # Validate strategy exists
@@ -168,7 +168,7 @@ async def update_template(
     template_id: int,
     template_update: TemplateUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission(Perm.TEMPLATES_WRITE))
 ):
     """Update template configuration. Superusers can edit default templates."""
     query = select(BotTemplate).where(BotTemplate.id == template_id)
@@ -240,7 +240,7 @@ async def update_template(
 async def delete_template(
     template_id: int,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission(Perm.TEMPLATES_DELETE))
 ):
     """Delete a template. Superusers can delete default templates."""
     query = select(BotTemplate).where(BotTemplate.id == template_id)

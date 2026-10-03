@@ -92,7 +92,7 @@ def _update_task(task_id: str, **kwargs) -> None:
 @router.post("/panic-sell-send-mfa")
 async def panic_sell_send_mfa(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.POSITIONS_WRITE)),
 ):
     """Send a one-time MFA email code for panic sell confirmation.
 
