@@ -34,9 +34,36 @@ export function glowRamp(multiple: number): number {
   return smoothstep(0.12, 0.28, toP(multiple))
 }
 
-/** Fire fades in from ~1.7x to 2.5x the target; the glow keeps pulsing under it. */
-export function fireRamp(multiple: number): number {
-  return smoothstep(0.42, 0.62, toP(multiple))
+/** Fire strength from its progress 0..1 (gate price -> the configured full-fire point). */
+export function fireRamp(progress: number): number {
+  return smoothstep(0, 1, progress)
+}
+
+export interface FireScale {
+  mode: 'target' | 'atr'
+  /** target mode: full fire at entry + target * (gate - entry), i.e. a multiple of the gate distance */
+  target: number
+  /** ATR mode: full fire at gate + atrMultiple * ATR */
+  atrMultiple: number
+}
+
+/**
+ * Fire progress 0..1: 0 at/below the gate price, 1 at the configured full-fire point. The single
+ * authority for where fire is full; ATR mode falls back to target mode when ATR is unknown.
+ */
+export function fireProgress(
+  current: number,
+  entry: number,
+  gatePrice: number | null | undefined,
+  scale: FireScale,
+  atr: number | null | undefined,
+): number {
+  if (gatePrice == null || ![current, entry, gatePrice].every(Number.isFinite)) return 0
+  if (entry <= 0 || gatePrice <= entry || current <= gatePrice) return 0
+  const useAtr = scale.mode === 'atr' && atr != null && Number.isFinite(atr) && atr > 0
+  const full = useAtr ? gatePrice + scale.atrMultiple * (atr as number) : entry + scale.target * (gatePrice - entry)
+  if (!(full > gatePrice)) return 1
+  return clamp((current - gatePrice) / (full - gatePrice), 0, 1)
 }
 
 /** The Heat slider's default; at this value the flames follow the approved mockup curve exactly. */
@@ -97,7 +124,8 @@ export function intensities(
   isProfit: boolean,
   multiple: number,
   depth: number,
-  glowAllowed: boolean,
+  /** Fire progress 0..1 from fireProgress(). */
+  fireProgress: number,
   /** Heat slider / HEAT_SLIDER_DEFAULT: 1 = approved curve, >1 hotter, <1 cooler. */
   heatScale = 1,
 ): FxIntensities {
@@ -106,8 +134,8 @@ export function intensities(
   }
   return {
     loss: false,
-    glow: glowAllowed ? glowRamp(multiple) : 0,
-    fire: fireRamp(multiple),
+    glow: glowRamp(multiple),
+    fire: fireRamp(fireProgress),
     heat: clamp(heatRamp(multiple) * heatScale, 0.05, 1),
     depth: 0,
   }

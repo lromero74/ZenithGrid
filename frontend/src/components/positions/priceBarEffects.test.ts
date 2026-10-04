@@ -61,3 +61,16 @@ test('freeze mode and ATR multiple default, persist, normalize and clamp', () =>
   expect(sanitizePriceBarEffects({ fullFreezeAtr: 2.7 }).fullFreezeAtr).toBe(2.5)
   expect(sanitizePriceBarEffects({ fullFreezeAtr: 'x' }).fullFreezeAtr).toBe(3)
 })
+
+test('fire mode / full-fire settings default, persist, normalize and clamp; old saves load defaults', () => {
+  const d = sanitizePriceBarEffects({ enabled: true })
+  expect(d).toMatchObject({ fireMode: 'target', fullFireTarget: 2, fullFireAtr: 3 })
+  expect(sanitizePriceBarEffects({ fireMode: 'atr' }).fireMode).toBe('atr')
+  expect(sanitizePriceBarEffects({ fireMode: '<script>' }).fireMode).toBe('target')
+  expect(sanitizePriceBarEffects({ fullFireTarget: 0 }).fullFireTarget).toBe(1.25)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 99 }).fullFireTarget).toBe(5)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 2.6 }).fullFireTarget).toBe(2.5)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 'x' }).fullFireTarget).toBe(2)
+  expect(sanitizePriceBarEffects({ fullFireAtr: 0 }).fullFireAtr).toBe(0.5)
+  expect(sanitizePriceBarEffects({ fullFireAtr: 99 }).fullFireAtr).toBe(6)
+})

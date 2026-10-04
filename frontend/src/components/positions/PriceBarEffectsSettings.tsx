@@ -4,12 +4,13 @@
  * Every control writes through setPriceBarEffects, which clamps/whitelists.
  */
 import {
+  FIRE_MODES,
   FREEZE_MODES,
   PIXEL_SIZES,
   setPriceBarEffects,
   usePriceBarEffects,
 } from './priceBarEffects'
-import type { FreezeMode, PriceBarEffects } from './priceBarEffects'
+import type { FireMode, FreezeMode, PriceBarEffects } from './priceBarEffects'
 
 type NumKey = 'heat' | 'flameHeight' | 'tipHeat' | 'speed' | 'iceLength' | 'fullFreezePct'
 type BoolKey = 'drips' | 'snow' | 'cracks'
@@ -27,6 +28,11 @@ const FREEZE_SLIDERS: Record<FreezeMode, { label: string; min: number; max: numb
   atr: { label: 'Fully frozen at (x ATR)', min: 0.5, max: 6, step: 0.5 },
 }
 
+const FIRE_SLIDERS: Record<FireMode, { label: string; min: number; max: number; step: number }> = {
+  target: { label: 'Full fire at (x target)', min: 1.25, max: 5, step: 0.25 },
+  atr: { label: 'Full fire at (x ATR above target)', min: 0.5, max: 6, step: 0.5 },
+}
+
 const TOGGLES: { key: BoolKey; label: string }[] = [
   { key: 'drips', label: 'Drips' },
   { key: 'snow', label: 'Snow motes' },
@@ -37,6 +43,8 @@ export function PriceBarEffectsSettings() {
   const fx: PriceBarEffects = usePriceBarEffects()
   const freezeSlider = FREEZE_SLIDERS[fx.freezeMode]
   const freezeValue = fx.freezeMode === 'atr' ? fx.fullFreezeAtr : fx.fullFreezePct
+  const fireSlider = FIRE_SLIDERS[fx.fireMode]
+  const fireValue = fx.fireMode === 'atr' ? fx.fullFireAtr : fx.fullFireTarget
   return (
     <div className="mt-6">
       <div className="flex items-center justify-between">
@@ -113,6 +121,38 @@ export function PriceBarEffectsSettings() {
                 setPriceBarEffects(fx.freezeMode === 'atr'
                   ? { fullFreezeAtr: Number(e.target.value) }
                   : { fullFreezePct: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Full fire scale
+            <select
+              aria-label="Full fire scale"
+              value={fx.fireMode}
+              onChange={(e) => setPriceBarEffects({ fireMode: e.target.value as FireMode })}
+              className="bg-slate-700 text-slate-200 rounded px-2 py-1"
+            >
+              {FIRE_MODES.map((m) => (
+                <option key={m} value={m}>{m === 'target' ? 'Multiple of target' : 'ATR multiple'}</option>
+              ))}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <span className="flex justify-between">
+              {fireSlider.label}
+              <output className="text-slate-200">{fireValue}</output>
+            </span>
+            <input
+              type="range"
+              aria-label={fireSlider.label}
+              min={fireSlider.min}
+              max={fireSlider.max}
+              step={fireSlider.step}
+              value={fireValue}
+              onChange={(e) =>
+                setPriceBarEffects(fx.fireMode === 'atr'
+                  ? { fullFireAtr: Number(e.target.value) }
+                  : { fullFireTarget: Number(e.target.value) })
               }
             />
           </label>

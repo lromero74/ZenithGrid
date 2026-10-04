@@ -18,7 +18,7 @@ import { usePriceBarEffects } from './priceBarEffects'
 import { PriceBarFx } from './priceBarFx/PriceBarFx'
 import { seedFromId } from './priceBarFx/personality'
 import { fxHeadroom } from './priceBarFx/sim'
-import { HEAT_SLIDER_DEFAULT, freezeDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
+import { HEAT_SLIDER_DEFAULT, fireProgress, freezeDepth, intensities, isVisuallyActive, profitMultiple } from './priceBarFx/ramps'
 import type { Position, StrategyConfig } from '../../types'
 import type { CachedPnL } from '../../pages/positions/helpers'
 
@@ -219,10 +219,16 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         { mode: fx.freezeMode, pct: fx.fullFreezePct, atrMultiple: fx.fullFreezeAtr },
         position.atr_14,
       ),
-      primedGlow,
+      fireProgress(
+        priceData.currentPriceValue,
+        priceData.entryPrice,
+        position.tp_min_profit_price,
+        { mode: fx.fireMode, target: fx.fullFireTarget, atrMultiple: fx.fullFireAtr },
+        position.atr_14,
+      ),
       fx.heat / HEAT_SLIDER_DEFAULT,
     )
-  }, [priceData, primedGlow, fx.heat, fx.fullFreezePct, fx.freezeMode, fx.fullFreezeAtr, position.tp_min_profit_price, position.atr_14])
+  }, [priceData, fx.heat, fx.fireMode, fx.fullFireTarget, fx.fullFireAtr, fx.fullFreezePct, fx.freezeMode, fx.fullFreezeAtr, position.tp_min_profit_price, position.atr_14])
   const takeProfitPrimed =
     primedGlow &&
     !!priceData &&

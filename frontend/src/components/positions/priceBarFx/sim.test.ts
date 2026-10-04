@@ -21,7 +21,7 @@ describe('FxSim', () => {
     const d = new Uint8ClampedArray(sim.cols * sim.rows * 4)
     const cx0 = 10
     const cx1 = 30
-    sim.paint(d, { cx0, cx1, intensity: intensities(true, 4, 0, true), seed: 5 }, FX, 0, 24)
+    sim.paint(d, { cx0, cx1, intensity: intensities(true, 4, 0, 1), seed: 5 }, FX, 0, 24)
     let flame = 0
     for (let y = 0; y < sim.rows; y++) {
       for (let x = 0; x < sim.cols; x++) {
@@ -42,7 +42,7 @@ describe('FxSim', () => {
     const d = new Uint8ClampedArray(sim.cols * sim.rows * 4)
     const cx0 = 20
     const cx1 = 80
-    sim.paint(d, { cx0, cx1, intensity: intensities(false, 0, 1, true), seed: 11 }, FX, 0)
+    sim.paint(d, { cx0, cx1, intensity: intensities(false, 0, 1, 0), seed: 11 }, FX, 0)
     const below = sim.above + sim.barRows
     let left = 0
     let right = 0
@@ -64,7 +64,7 @@ describe('FxSim', () => {
     const sim = new FxSim(seeded())
     sim.configure(layoutFor(200, false, FX))
     const d = new Uint8ClampedArray(sim.cols * sim.rows * 4)
-    sim.paint(d, { cx0: 5, cx1: 20, intensity: intensities(true, 1, 0, true), seed: 1 }, FX, 3)
+    sim.paint(d, { cx0: 5, cx1: 20, intensity: intensities(true, 1, 0, 0), seed: 1 }, FX, 3)
     for (let y = 0; y < sim.above; y++) {
       for (let x = 0; x < sim.cols; x++) expect(alpha(d, sim.cols, x, y)).toBe(0)
     }

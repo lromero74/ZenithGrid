@@ -1,13 +1,13 @@
 import { describe, test, expect } from 'vitest'
 import {
-  HEAT_SLIDER_DEFAULT, fireRamp, freezeDepth, iceDepthAtr, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
+  HEAT_SLIDER_DEFAULT, fireProgress, fireRamp, freezeDepth, iceDepthAtr, glowRamp, heatRamp, iceDepth, iceMix, intensities, isVisuallyActive, profitMultiple, smoothstep,
 } from './ramps'
 
 describe('profitMultiple (measured from the backend TP gate price)', () => {
   test('regression v3.59.1: scale is profit vs the gate distance from cost basis (deal at +8%, gate +3.46%)', () => {
     const m = profitMultiple(108, 100, 103.46)
     expect(m).toBeCloseTo(8 / 3.46, 6)
-    expect(fireRamp(m)).toBeGreaterThan(0.5)
+    expect(fireRamp(fireProgress(108, 100, 103.46, { mode: 'target', target: 2, atrMultiple: 3 }, null))).toBeGreaterThan(0.5)
     expect(glowRamp(profitMultiple(103.46, 100, 103.46))).toBeGreaterThan(0.5)
   })
   test('0 just below the gate, glow starts just above it', () => {
@@ -18,8 +18,9 @@ describe('profitMultiple (measured from the backend TP gate price)', () => {
     expect(glowRamp(above)).toBeGreaterThan(0)
   })
   test('fire needs a higher multiple of profit above the gate', () => {
-    expect(fireRamp(profitMultiple(103, 100, 102.5))).toBe(0)
-    expect(fireRamp(profitMultiple(110, 100, 102.5))).toBeGreaterThan(0.5)
+    expect(fireProgress(102.4, 100, 102.5, { mode: 'target', target: 2, atrMultiple: 3 }, null)).toBe(0)
+    expect(fireProgress(103, 100, 102.5, { mode: 'target', target: 2, atrMultiple: 3 }, null)).toBeGreaterThan(0)
+    expect(fireProgress(110, 100, 102.5, { mode: 'target', target: 2, atrMultiple: 3 }, null)).toBeGreaterThan(0.5)
   })
   test('null / degenerate gate and garbage fail closed to 0', () => {
     expect(profitMultiple(110, 100, null)).toBe(0)
@@ -38,13 +39,11 @@ describe('glow / fire ramps', () => {
     expect(glowRamp(1)).toBeGreaterThan(0.8)
     expect(glowRamp(1.2)).toBe(1)
   })
-  test('fire: none at 1x, fading in 1.7x-2.5x, full above', () => {
-    expect(fireRamp(1)).toBe(0)
-    expect(fireRamp(1.68)).toBe(0)
-    expect(fireRamp(2)).toBeGreaterThan(0.2)
-    expect(fireRamp(2)).toBeLessThan(0.8)
-    expect(fireRamp(2.5)).toBe(1)
-    expect(fireRamp(6)).toBe(1)
+  test('fire ramp: 0 at progress 0, full at 1, rising immediately above 0', () => {
+    expect(fireRamp(0)).toBe(0)
+    expect(fireRamp(0.05)).toBeGreaterThan(0)
+    expect(fireRamp(1)).toBe(1)
+    expect(fireRamp(2)).toBe(1)
   })
   test('monotonic', () => {
     let prev = 0
@@ -67,7 +66,7 @@ describe('heatRamp / heat slider (approved mockup liveState)', () => {
     expect(heatRamp(0)).toBe(0.05)
   })
   test('slider default (70) leaves the mockup curve untouched; higher burns hotter, lower cooler', () => {
-    const at = (scale: number) => intensities(true, 3, 0, true, scale).heat
+    const at = (scale: number) => intensities(true, 3, 0, 1, scale).heat
     expect(at(1)).toBeCloseTo(heatRamp(3))
     expect(at(100 / HEAT_SLIDER_DEFAULT)).toBeGreaterThan(at(1))
     expect(at(30 / HEAT_SLIDER_DEFAULT)).toBeLessThan(at(1))
@@ -120,20 +119,45 @@ describe('iceDepth / iceMix', () => {
 
 describe('intensities', () => {
   test('loss has no glow/fire', () => {
-    const i = intensities(false, 0, 0.5, true)
+    const i = intensities(false, 0, 0.5, 0)
     expect(i).toMatchObject({ loss: true, glow: 0, fire: 0, depth: 0.5 })
     expect(isVisuallyActive(i)).toBe(true)
   })
   test('plain profit is inactive; glow respects the glow toggle', () => {
-    expect(isVisuallyActive(intensities(true, 0.2, 0, true))).toBe(false)
-    expect(intensities(true, 1.5, 0, false).glow).toBe(0)
-    expect(intensities(true, 1.5, 0, true).glow).toBe(1)
+    expect(isVisuallyActive(intensities(true, 0.2, 0, 0))).toBe(false)
+    expect(intensities(true, 1.5, 0, 0.5).glow).toBe(1)
+    expect(intensities(true, 1, 0, 0).glow).toBeGreaterThan(0.8)
   })
   test('tiny loss stays classic red', () => {
-    expect(isVisuallyActive(intensities(false, 0, 0.005, true))).toBe(false)
+    expect(isVisuallyActive(intensities(false, 0, 0.005, 0))).toBe(false)
   })
   test('smoothstep clamps', () => {
     expect(smoothstep(0, 1, -5)).toBe(0)
     expect(smoothstep(0, 1, 5)).toBe(1)
+  })
+})
+
+describe('fireProgress (full-fire point setting)', () => {
+  const T = { mode: 'target' as const, target: 2, atrMultiple: 3 }
+  test('target mode: 0 at the gate, 1 at entry + target*(gate-entry), below gate 0', () => {
+    expect(fireProgress(102.5, 100, 102.5, T, null)).toBe(0)
+    expect(fireProgress(102, 100, 102.5, T, null)).toBe(0)
+    expect(fireProgress(105, 100, 102.5, T, null)).toBe(1)
+    expect(fireProgress(103.75, 100, 102.5, T, null)).toBeCloseTo(0.5, 6)
+    expect(fireProgress(103.75, 100, 102.5, { ...T, target: 3 }, null)).toBeCloseTo(0.25, 6)
+  })
+  test('ATR mode: full at gate + atrMultiple*ATR; falls back to target mode without ATR', () => {
+    const A = { ...T, mode: 'atr' as const }
+    expect(fireProgress(102.5 + 1.5, 100, 102.5, A, 1)).toBeCloseTo(1.5 / 3, 6)
+    expect(fireProgress(102.5 + 3, 100, 102.5, A, 1)).toBe(1)
+    expect(fireProgress(103.75, 100, 102.5, A, null)).toBeCloseTo(0.5, 6)
+    expect(fireProgress(103.75, 100, 102.5, A, 0)).toBeCloseTo(0.5, 6)
+  })
+  test('garbage / missing gate fail closed', () => {
+    expect(fireProgress(110, 100, null, T, null)).toBe(0)
+    expect(fireProgress(Number.NaN, 100, 102.5, T, null)).toBe(0)
+  })
+  test('AERO (default target 2) burns near full', () => {
+    expect(fireRamp(fireProgress(0.8329, 0.7803100000000001, 0.8073537650837538, T, null))).toBeGreaterThanOrEqual(0.9)
   })
 })
