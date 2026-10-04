@@ -5,9 +5,10 @@ import { TrendingUp, DollarSign } from 'lucide-react'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { useAccount } from '../../contexts/AccountContext'
 import { accountValueApi, type ActivityItem } from '../../services/api'
-import { buildAccountValueSeries, type AccountValueSnapshot, type ChartMode } from './accountValueChartData'
-
-export type TimeRange = '7d' | '14d' | '30d' | '3m' | '6m' | '1y' | 'all'
+import {
+  buildAccountValueSeries, getDaysForTimeRange,
+  type AccountValueSnapshot, type ChartMode, type TimeRange,
+} from './accountValueChartData'
 
 type MarkerCategory = ActivityItem['category']
 
@@ -15,6 +16,8 @@ interface AccountValueChartProps {
   className?: string
   liveBtcValue?: number | null
   liveUsdValue?: number | null
+  /** Notified of the selected range so the Dashboard can align its net-deposits basis. */
+  onTimeRangeChange?: (range: TimeRange) => void
 }
 
 // Marker config per activity category
@@ -56,8 +59,9 @@ function formatMarkerText(item: ActivityItem): string {
   return `${plural}: ${amt}`
 }
 
-export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue }: AccountValueChartProps) {
+export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue, onTimeRangeChange }: AccountValueChartProps) {
   const [timeRange, setTimeRange] = useState<TimeRange>('all')
+  useEffect(() => { onTimeRangeChange?.(timeRange) }, [timeRange, onTimeRangeChange])
   const [chartMode, setChartMode] = useState<ChartMode>('total')
   const [showAllAccounts, setShowAllAccounts] = useState(false)
   const [visibleMarkers, setVisibleMarkers] = useState<Set<MarkerCategory>>(
@@ -85,20 +89,6 @@ export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue }
 
   // Determine which account(s) to show
   const accountId = showAllAccounts ? undefined : selectedAccount?.id
-
-  // Map time ranges to days
-  const getDaysForTimeRange = (range: TimeRange): number => {
-    switch (range) {
-      case '7d': return 7
-      case '14d': return 14
-      case '30d': return 30
-      case '3m': return 90
-      case '6m': return 180
-      case '1y': return 365
-      case 'all': return 1825 // 5 years max
-      default: return 30
-    }
-  }
 
   // Fetch account value history (wait for account selection to avoid wrong defaults)
   const { data: history, isLoading } = useQuery<AccountValueSnapshot[]>({

@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.59.6] - 2026-10-04
+
+### Changed
+
+- Dashboard Portfolio Totals: the Compounded row now always compounds on current account value (the capital at work), no matter which rate option is selected. The rate selector only changes the % shown on the Projected PnL row.
+- The "Net deposits (chart period)" option now follows the Account Value Over Time chart's selected range: account value at the start of that period plus net deposits and withdrawals within it. When it is not positive, the dash shows a tooltip explaining that the recorded net deposits should be checked in Transfers.
+
 ## [v3.59.5] - 2026-10-03
 
 ### Added
