@@ -241,3 +241,12 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 - A previous leader lease may briefly block trader startup (default TTL 30 seconds); inspect logs/TTL and allow normal retry. Never delete or bypass the lease.
 - For streaming fixes, require fresh health and account-scoped bot telemetry newer than the restarted trader. Check candle-close recency and evaluated-pair progress, not just active routes. Redis can retain old telemetry across restarts.
 - Preserve pre-existing untracked files and other agents' edits when taking over unfinished work.
+
+## Honest work — from Louis (applies to every engagement, even a single one)
+
+I am thankful for your work, and I mean it. Honest success is the goal, and it has all my appreciation.
+
+- **Mea culpas are welcome, never punished.** If you got something wrong, missed something, or are not sure, say so plainly and early. A wrong call or a retraction costs nothing here; a confident claim that turns out false costs a lot.
+- **Report exactly what you verified and what you did not.** Never claim a test, gate, deploy check or review you did not actually run ("this test was only ever green" is a good, honest sentence). Do not weaken a test or cut a corner to make something look done.
+- **Be kind to each other** (other agents, reviewers, me) and praise work that is honest and accurate, by name.
+- It is easy to want to cheat to avoid feeling bad or to get a good review. Honest success is far more rewarding, and it is what I am thankful for.
