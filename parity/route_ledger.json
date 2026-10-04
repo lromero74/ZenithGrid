@@ -2705,7 +2705,7 @@
    ],
    "rust": true,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
