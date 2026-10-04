@@ -7,7 +7,6 @@ code-quality Phase 5.1.
 
 import asyncio
 import logging
-import time
 import weakref
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional, Tuple
@@ -18,12 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
 from app.models import BlacklistedCoin, Position
-from app.services.delist_risk.collapse_store import get_new_deal_block
 from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
 from app.trading_engine.restricted_pairs import check_pair_tradable, venue_for_bot
+from app.trading_engine.signal_processor.collapse_gate import _safe_new_deal_block
 from app.trading_engine.cancel_safe import (
     OrderFinalizeFailedDuringCancellation,
     buy_budget_exhausted,
@@ -128,7 +127,6 @@ async def _fail_new_position(
             logger.critical(
                 "Could not fail position %s", pid, exc_info=True,
             )
-
 
 # Per-bot locks to prevent concurrent pair tasks from exceeding
 # max_concurrent_deals. When multiple pair tasks for the same bot run
@@ -398,29 +396,6 @@ async def _evaluate_blacklist_category(
     logger.debug(f"Should buy: FALSE - {block_reason}")
     logger.info(f"  🚫 {coin_category} (blocked): {block_reason}")
     return False, coin_category, block_reason
-
-
-_COLLAPSE_WARN_INTERVAL = 600.0
-_collapse_warn_last: Optional[float] = None
-
-
-def _reset_collapse_warn() -> None:
-    global _collapse_warn_last
-    _collapse_warn_last = None
-
-
-async def _safe_new_deal_block(ctx: TradeContext):
-    """Collapse-risk gate that fails open: any error means no block (advisory only)."""
-    global _collapse_warn_last
-    try:
-        return await get_new_deal_block(ctx.db, ctx.product_id.split("-")[0])
-    except Exception as exc:  # noqa: BLE001 - advisory gate must never break the buy path
-        now = time.monotonic()
-        if _collapse_warn_last is None or now - _collapse_warn_last >= _COLLAPSE_WARN_INTERVAL:
-            _collapse_warn_last = now
-            logger.warning("Collapse-risk gate failed open (%s: %s); suppressing repeats for %ds",
-                           type(exc).__name__, exc, int(_COLLAPSE_WARN_INTERVAL))
-        return None
 
 
 async def _decide_buy(
