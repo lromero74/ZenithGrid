@@ -24,7 +24,8 @@ import {
   Coins,
   RotateCcw,
 } from 'lucide-react'
-import { blacklistApi, BlacklistEntry, marketDataApi, CategorySettings, AIProviderSettings } from '../../services/api'
+import { blacklistApi, BlacklistEntry, marketDataApi, CategorySettings, AIProviderSettings, CollapseRiskEntry } from '../../services/api'
+import { CollapseRiskBadge } from './CollapseRiskBadge'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccount } from '../../contexts/AccountContext'
 import CoinIcon from '../shared/CoinIcon'
@@ -57,6 +58,7 @@ export function BlacklistManager() {
   const sharedAccountId = selectedAccount?.membership_role ? selectedAccount.id : undefined
   const isSharedView = !!sharedAccountId
   const [blacklistedCoins, setBlacklistedCoins] = useState<BlacklistEntry[]>([])
+  const [collapseRisk, setCollapseRisk] = useState<Record<string, CollapseRiskEntry>>({})
   const [allCoins, setAllCoins] = useState<CoinInfo[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -95,6 +97,8 @@ export function BlacklistManager() {
       setBlacklistedCoins(blacklist)
       setCategorySettings(categories)
       setIsLoading(false)
+      // Advisory badge data; a failure just hides the badges.
+      blacklistApi.getCollapseRisk().then((r) => setCollapseRisk(r.coins)).catch(() => setCollapseRisk({}))
 
       // Phase 2: Supplementary — coins list (external API) + AI provider
       // These load in background without blocking the UI
@@ -660,6 +664,7 @@ export function BlacklistManager() {
                       </div>
                     ) : (
                       <>
+                        <CollapseRiskBadge risk={collapseRisk[coin.symbol]} />
                         <span className="text-sm text-slate-400 truncate flex-1" title={coin.reasonText}>
                           {coin.reasonText || <span className="text-slate-600 italic">No reason</span>}
                         </span>

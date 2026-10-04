@@ -826,3 +826,31 @@ class TestGetCategorySettingsShape:
         assert result.allowed_categories == []
         assert len(result.all_categories) > 0
         assert "APPROVED" in result.all_categories
+
+
+class TestCollapseRiskEndpoint:
+    """Tests for the collapse-risk badge data endpoint."""
+
+    @pytest.mark.asyncio
+    async def test_returns_stored_scores_with_blocking_flag(self, db_session, test_user):
+        from datetime import datetime, timezone
+        from app.routers.blacklist_router import get_collapse_risk
+        from app.services.delist_risk import collapse_store as cs
+        cs.reset_collapse_cache()
+        await cs.save_collapse_risk(db_session, {
+            "ROBO": {"score": 5, "signals": ["ath_drawdown"], "reasons": ["x"]},
+            "WATCH": {"score": 4, "signals": ["downtrend"], "reasons": ["y"]},
+        }, datetime.now(timezone.utc))
+        await db_session.flush()
+        res = await get_collapse_risk(db=db_session, current_user=test_user)
+        cs.reset_collapse_cache()
+        assert res.block_score == 5
+        assert res.coins["ROBO"].blocking is True and res.coins["WATCH"].blocking is False
+
+    @pytest.mark.asyncio
+    async def test_empty_when_nothing_stored(self, db_session, test_user):
+        from app.routers.blacklist_router import get_collapse_risk
+        from app.services.delist_risk import collapse_store as cs
+        cs.reset_collapse_cache()
+        res = await get_collapse_risk(db=db_session, current_user=test_user)
+        assert res.coins == {}
