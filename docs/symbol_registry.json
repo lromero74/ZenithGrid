@@ -1466,7 +1466,12 @@
         "extract_required_indicators"
       ]
     },
-    "functions": []
+    "functions": [
+      "_prev_cache_get",
+      "_prev_cache_put",
+      "clear_prev_candle_cache",
+      "prev_candle_cache_size"
+    ]
   },
   "backend/app/indicators/phase_conditions.py": {
     "classes": {
@@ -5734,7 +5739,8 @@
         "_calculate_qfl_indicators",
         "_calculate_traditional_indicators",
         "_calculate_vwap_bounce_indicators",
-        "_load_previous_indicators"
+        "_load_previous_indicators",
+        "_prev_cache_key"
       ]
     },
     "functions": []
