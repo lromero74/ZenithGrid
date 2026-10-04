@@ -61,6 +61,17 @@ LOCKED = [
     ("POST", "/api/backtesting/run-bull-flag-perps", {Perm.PREFERENCES_WRITE}),
     ("POST", "/api/backtesting/optimize", {Perm.PREFERENCES_WRITE}),
     ("POST", "/api/automation/rules/{rule_id}/test", {Perm.PREFERENCES_WRITE}),
+    # content sources / TTS / connection test (preferences:write)
+    ("POST", "/api/sources/add", {Perm.PREFERENCES_WRITE}),
+    ("DELETE", "/api/sources/{source_id}", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/sources/{source_id}/subscribe", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/sources/{source_id}/unsubscribe", {Perm.PREFERENCES_WRITE}),
+    ("PUT", "/api/sources/{source_id}/settings", {Perm.PREFERENCES_WRITE}),
+    ("PUT", "/api/news/tts/voice-subscriptions", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/news/tts/prepare", {Perm.PREFERENCES_WRITE}),
+    ("POST", "/api/test-connection", {Perm.PREFERENCES_WRITE}),
+    # triggers live exchange calls
+    ("POST", "/api/account-value/capture", {Perm.ORDERS_WRITE}),
 ]
 
 
@@ -75,6 +86,12 @@ VIEWER = _user([Perm.BOTS_READ, Perm.POSITIONS_READ, Perm.ORDERS_READ, Perm.ACCO
                 Perm.REPORTS_READ, Perm.NEWS_READ])
 TRADER = _user([p for p in Perm if p.value.split(":")[0] in
                 {"bots", "positions", "orders", "accounts", "templates", "preferences"}])
+
+
+# Mirrors the paper_trader role in migrations/add_rbac_tables.py (+ preferences:write):
+# notably no accounts:write.
+PAPER_TRADER = _user([p for p in Perm if p.value.split(":")[0] in
+                      {"bots", "positions", "orders", "reports", "templates", "preferences"}])
 
 
 def _find(method, path):
@@ -107,6 +124,11 @@ class TestDemoLockdown:
             assert await c(current_user=TRADER) is TRADER
             su = _user([], superuser=True)
             assert await c(current_user=su) is su
+
+    @pytest.mark.asyncio
+    async def test_paper_trader_allowed(self, method, path, perms):
+        for c in _checkers(_find(method, path)):
+            assert await c(current_user=PAPER_TRADER) is PAPER_TRADER
 
     def test_requires_expected_permission(self, method, path, perms):
         # A user holding every permission EXCEPT the expected one must be rejected.

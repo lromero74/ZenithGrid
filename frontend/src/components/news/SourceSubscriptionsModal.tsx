@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { Newspaper, Video, Check, Loader2, ExternalLink, ChevronDown, ChevronRight, Plus, Trash2, Clock, Search, CheckCircle, XCircle, AlertTriangle } from 'lucide-react'
 import { ModalClose } from '../shared/ModalClose'
 import { authFetch } from '../../services/api'
+import { useHasPermission } from '../../hooks/usePermission'
 import { CATEGORY_COLORS, NEWS_CATEGORIES } from '../../types/newsTypes'
 
 interface ContentSource {
@@ -53,6 +54,7 @@ const RETENTION_OPTIONS = [
 ]
 
 export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscriptionsModalProps) {
+  const canWritePrefs = useHasPermission('preferences:write')
   const [sources, setSources] = useState<ContentSource[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -314,6 +316,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
           <div className="flex items-center space-x-2">
             <button
               onClick={() => setShowAddForm(!showAddForm)}
+              disabled={!canWritePrefs}
               className="flex items-center space-x-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-sm text-white transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -570,7 +573,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
                       <div className="flex items-center space-x-1">
                         <button
                           onClick={() => toggleAllInCategory(category, true)}
-                          disabled={allSubscribed}
+                          disabled={allSubscribed || !canWritePrefs}
                           className="px-2 py-1 text-xs text-green-400 hover:bg-green-500/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
                           All
@@ -578,7 +581,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
                         <span className="text-slate-600">|</span>
                         <button
                           onClick={() => toggleAllInCategory(category, false)}
-                          disabled={noneSubscribed}
+                          disabled={noneSubscribed || !canWritePrefs}
                           className="px-2 py-1 text-xs text-red-400 hover:bg-red-500/10 rounded transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                         >
                           None
@@ -644,6 +647,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
                                 ) : (
                                   <button
                                     onClick={() => setRetentionEditId(source.id)}
+                                    disabled={!canWritePrefs}
                                     className="p-1 hover:bg-slate-600 rounded transition-colors"
                                     title={`Retention: ${source.retention_days ? `${source.retention_days} days` : 'Default'}`}
                                   >
@@ -655,7 +659,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
                                 {!source.is_system && (
                                   <button
                                     onClick={() => handleDeleteSource(source)}
-                                    disabled={deletingId === source.id}
+                                    disabled={deletingId === source.id || !canWritePrefs}
                                     className="p-1 hover:bg-red-500/20 rounded transition-colors"
                                     title="Remove custom source"
                                   >
@@ -669,7 +673,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
                                 {/* Toggle Switch */}
                                 <button
                                   onClick={() => toggleSubscription(source)}
-                                  disabled={togglingId === source.id}
+                                  disabled={togglingId === source.id || !canWritePrefs}
                                   className={`relative w-10 h-5 rounded-full transition-colors ${
                                     source.is_subscribed ? 'bg-green-500' : 'bg-slate-600'
                                   } ${togglingId === source.id ? 'opacity-50' : ''}`}
