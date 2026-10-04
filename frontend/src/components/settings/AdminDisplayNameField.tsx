@@ -1,11 +1,13 @@
 import { useState, useEffect } from 'react'
 import { api } from '../../services/api'
+import { useHasPermission } from '../../hooks/usePermission'
 
 export function AdminDisplayNameField() {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState('')
   const [saved, setSaved] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const canWritePrefs = useHasPermission('preferences:write')
 
   useEffect(() => {
     api.get('/admin/users').then(res => {
@@ -57,8 +59,10 @@ export function AdminDisplayNameField() {
       ) : (
         <div className="flex items-center gap-2">
           <p className="text-white">{saved || 'Not set'}</p>
-          <button onClick={() => setEditing(true)}
-            className="text-xs text-blue-400 hover:text-blue-300">Edit</button>
+          {canWritePrefs && (
+            <button onClick={() => setEditing(true)}
+              className="text-xs text-blue-400 hover:text-blue-300">Edit</button>
+          )}
         </div>
       )}
       <p className="text-xs text-slate-500 mt-1">This name appears when you message users as Admin</p>
