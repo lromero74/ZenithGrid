@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import ContentSource, User, UserSourceSubscription
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.services.domain_blacklist_service import domain_blacklist_service
 from app.utils.robots_checker import check_robots_txt
 from app.utils.url_utils import ensure_url_scheme, normalize_feed_url, validate_url_not_internal
@@ -346,7 +346,7 @@ async def list_subscribed_sources(
 @router.post("/{source_id}/subscribe", response_model=SubscriptionResponse)
 async def subscribe_to_source(
     source_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db)
 ):
     """Subscribe to a content source."""
@@ -370,7 +370,7 @@ async def subscribe_to_source(
 @router.post("/{source_id}/unsubscribe", response_model=SubscriptionResponse)
 async def unsubscribe_from_source(
     source_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db)
 ):
     """Unsubscribe from a content source."""
@@ -396,7 +396,7 @@ async def unsubscribe_from_source(
 @router.post("/add", response_model=SourceResponse)
 async def add_custom_source(
     request: AddSourceRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -631,7 +631,7 @@ async def check_robots(
 @router.delete("/{source_id}")
 async def delete_custom_source(
     source_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -678,7 +678,7 @@ async def delete_custom_source(
 async def update_source_settings(
     source_id: int,
     request: SourceSettingsRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db)
 ):
     """

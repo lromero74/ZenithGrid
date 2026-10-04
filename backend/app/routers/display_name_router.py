@@ -37,7 +37,7 @@ class DisplayNameUpdate(BaseModel):
 async def set_display_name(
     body: DisplayNameUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ) -> dict:
     """Set or update the current user's display name. Must be unique (case-insensitive)."""
     name = body.display_name.strip()

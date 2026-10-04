@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { AlertCircle, Monitor, X as XIcon, RefreshCw } from 'lucide-react'
 import { useOtherSessions, useTerminateSessions, useTerminateAllOtherSessions, SessionInfo } from '../../hooks/useSessions'
 import { parseDevice, timeAgo } from './SettingsHelpers'
+import { useHasPermission } from '../../hooks/usePermission'
 
 export function ActiveSessions() {
+  const canWritePrefs = useHasPermission('preferences:write')
   const { data: sessions, isLoading, error } = useOtherSessions()
   const terminateMutation = useTerminateSessions()
   const terminateAllMutation = useTerminateAllOtherSessions()
@@ -125,7 +127,7 @@ export function ActiveSessions() {
                             })
                           },
                         })}
-                        disabled={terminateMutation.isPending}
+                        disabled={terminateMutation.isPending || !canWritePrefs}
                         className="p-1.5 text-slate-400 hover:text-red-400 transition-colors disabled:opacity-50"
                         title="Terminate session"
                       >
@@ -145,7 +147,7 @@ export function ActiveSessions() {
               {selected.size > 0 && (
                 <button
                   onClick={handleTerminateSelected}
-                  disabled={terminateMutation.isPending}
+                  disabled={terminateMutation.isPending || !canWritePrefs}
                   className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
                 >
                   {terminateMutation.isPending ? 'Terminating...' : `Terminate Selected (${selected.size})`}
@@ -154,7 +156,7 @@ export function ActiveSessions() {
             </div>
             <button
               onClick={handleTerminateAll}
-              disabled={terminateAllMutation.isPending}
+              disabled={terminateAllMutation.isPending || !canWritePrefs}
               className="px-4 py-2 bg-slate-700 hover:bg-slate-600 disabled:bg-slate-600 disabled:cursor-not-allowed text-red-400 text-sm font-medium rounded-lg border border-slate-600 transition-colors"
             >
               {terminateAllMutation.isPending ? 'Terminating...' : 'Terminate All Others'}

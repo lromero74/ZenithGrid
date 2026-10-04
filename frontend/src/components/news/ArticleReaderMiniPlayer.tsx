@@ -10,6 +10,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
+import { useHasPermission } from '../../hooks/usePermission'
 import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
 import { TTSResumeBanner } from './TTSResumeBanner'
 import { TTSVoiceSpeedSelects } from './TTSVoiceSpeedSelects'
@@ -106,6 +107,7 @@ const VolumeControls = React.memo(function VolumeControls({
 })
 
 export function ArticleReaderMiniPlayer() {
+  const canWritePrefs = useHasPermission('preferences:write')
   const {
     playlist,
     currentIndex,
@@ -784,6 +786,7 @@ export function ArticleReaderMiniPlayer() {
                                   <input
                                     type="checkbox"
                                     checked={checked}
+                                    disabled={!canWritePrefs}
                                     onChange={(event) => setVoiceSubscription(id, event.target.checked)}
                                     className="h-4 w-4 accent-green-500"
                                   />

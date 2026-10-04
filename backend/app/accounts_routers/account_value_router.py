@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.exceptions import AppError
 
 from app.database import get_db, get_read_db
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.models import Account, User
 from app.services.account import account_snapshot_service
 from app.services.account.account_access import accessible_accounts_filter
@@ -102,7 +102,7 @@ async def get_latest_snapshot(
 @router.post("/capture")
 async def capture_snapshots(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission(Perm.ORDERS_WRITE))
 ) -> Dict[str, Any]:
     """
     Manually trigger snapshot capture for all user accounts.
