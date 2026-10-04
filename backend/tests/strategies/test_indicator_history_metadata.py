@@ -57,7 +57,7 @@ def test_traditional_indicators_never_pass_prior_snapshot_to_calculator():
     }
     harness.previous_indicators["prev_ONE_MINUTE_rsi_14"] = 39.0
 
-    def calculate(candles, required, *, calculate_previous, previous_indicators_cache=None):
+    def calculate(candles, required, *, calculate_previous, previous_indicators_cache=None, prev_cache_key=None):
         assert calculate_previous is True
         values = {"price": 101.0, "volume": 1_001.0}
         for indicator in required:

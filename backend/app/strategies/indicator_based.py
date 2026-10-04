@@ -369,6 +369,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         if candles_by_timeframe is None:
             candles_by_timeframe = {"FIVE_MINUTE": candles}
 
+        self._cache_product_id = kwargs.get("product_id")
         # Load previous_indicators for crossing detection
         self._load_previous_indicators(position, **kwargs)
 

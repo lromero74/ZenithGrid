@@ -193,6 +193,9 @@ PAIR_TASK_TIMEOUT_SECONDS = 120
 # a slow or timing-out scan can never starve exits.
 EXIT_PHASE_TIMEOUT_SECONDS = 600
 
+# Max entries in the per-process prior-closed-candle indicator cache (LRU).
+PREV_CANDLE_CACHE_MAX_ENTRIES = 4096
+
 # Starvation alarm: event-loop lag sampler + per-bot cycle staleness.
 LOOP_LAG_SAMPLE_INTERVAL_SECONDS = 1.0
 LOOP_LAG_WARN_SECONDS = 1.0            # lag above this counts as an "over" sample
