@@ -6168,10 +6168,15 @@
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
-      "_reset_collapse_warn",
       "_run_new_position_preflight",
-      "_safe_new_deal_block",
       "_verify_buy_balance_toctou"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/collapse_gate.py": {
+    "classes": {},
+    "functions": [
+      "_reset_collapse_warn",
+      "_safe_new_deal_block"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {
