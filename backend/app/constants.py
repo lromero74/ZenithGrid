@@ -188,6 +188,19 @@ ORDER_STATUS_POLL_CONCURRENCY = 8
 # + LLM + trade execution).
 PAIR_TASK_TIMEOUT_SECONDS = 120
 
+# Per-cycle phase budgets (seconds). Open-position exits/safety orders run FIRST in
+# their own phase; the scan for new base orders runs after under a separate budget so
+# a slow or timing-out scan can never starve exits.
+EXIT_PHASE_TIMEOUT_SECONDS = 600
+
+# Starvation alarm: event-loop lag sampler + per-bot cycle staleness.
+LOOP_LAG_SAMPLE_INTERVAL_SECONDS = 1.0
+LOOP_LAG_WARN_SECONDS = 1.0            # lag above this counts as an "over" sample
+LOOP_LAG_SUSTAINED_SAMPLES = 5         # consecutive over samples before WARNING / sustained=true
+BOT_CYCLE_STALE_INTERVAL_MULTIPLIER = 5   # stale when last cycle older than N x check interval
+BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS = 300
+NEW_PAIR_SCAN_TIMEOUT_SECONDS = 600
+
 # Bot-task wall-clock budget pieces. The flat 300s bot timeout falsely
 # cancelled wide bots at low pair concurrency (a legitimate cycle can be
 # many 120s pair waves); compute_bot_task_timeout() sizes the budget from
