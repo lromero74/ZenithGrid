@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.59.5] - 2026-10-03
+
+### Added
+
+- "Reset to defaults" button in price-bar effects settings: resets all effect settings to their defaults while keeping the enabled flag as it is.
+
+### Changed
+
+- New default price-bar effect settings when first turned on: hotter fire (heat 100, flame height 7, tip heat 100), full fire at 3x ATR above the take-profit price (was 2x multiple of target). Existing saved settings are unchanged.
+
 ## [v3.59.4] - 2026-10-03
 
 ### Changed

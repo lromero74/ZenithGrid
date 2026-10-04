@@ -5,6 +5,7 @@
  */
 import type { ReactNode } from 'react'
 import {
+  DEFAULT_PRICE_BAR_EFFECTS,
   FIRE_MODES,
   FREEZE_MODES,
   PIXEL_SIZES,
@@ -76,6 +77,11 @@ export function PriceBarEffectsSettings() {
   const freezeValue = fx.freezeMode === 'atr' ? fx.fullFreezeAtr : fx.fullFreezePct
   const fireSlider = FIRE_SLIDERS[fx.fireMode]
   const fireValue = fx.fireMode === 'atr' ? fx.fullFireAtr : fx.fullFireTarget
+
+  const handleReset = () => {
+    setPriceBarEffects({ ...DEFAULT_PRICE_BAR_EFFECTS, enabled: fx.enabled })
+  }
+
   return (
     <div className="mt-6">
       <div className="flex items-center justify-between">
@@ -106,6 +112,16 @@ export function PriceBarEffectsSettings() {
 
       {fx.enabled && (
         <div className="mt-4 space-y-4" data-testid="price-bar-effect-knobs">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleReset}
+              data-testid="reset-to-defaults-button"
+              className="px-3 py-1 text-xs font-medium bg-slate-600 hover:bg-slate-500 text-slate-200 rounded transition-colors"
+            >
+              Reset to defaults
+            </button>
+          </div>
           <FxGroup title="General" testId="fx-group-general">
             <label className="flex flex-col gap-1 text-xs text-slate-400">
               Pixel size
