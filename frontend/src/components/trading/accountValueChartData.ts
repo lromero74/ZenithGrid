@@ -15,6 +15,22 @@ export interface AccountValueSnapshot {
   btc_portion_btc?: number | null
 }
 
+export type TimeRange = '7d' | '14d' | '30d' | '3m' | '6m' | '1y' | 'all'
+
+/** Days of history the chart requests for a range ('all' = 5 years max). */
+export function getDaysForTimeRange(range: TimeRange): number {
+  switch (range) {
+    case '7d': return 7
+    case '14d': return 14
+    case '30d': return 30
+    case '3m': return 90
+    case '6m': return 180
+    case '1y': return 365
+    case 'all': return 1825
+    default: return 30
+  }
+}
+
 export type ChartMode = 'total' | 'split'
 
 /** A single {time, value} point for a lightweight-charts line series. */

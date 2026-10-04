@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, memo, lazy, Suspense } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { rateDenominator, projectedRatePct, rateUnavailableReason, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
-import { botsApi, positionsApi, authFetch, transfersApi } from '../services/api'
+import { getDaysForTimeRange, type TimeRange } from '../components/trading/accountValueChartData'
+import { rateDenominator, projectedRatePct, rateUnavailableReason, periodCapitalBasis, compoundedReturnUsd, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
+import { botsApi, positionsApi, authFetch, transfersApi, accountValueApi } from '../services/api'
 import { formatUsd } from '../utils/numberFormat'
 import {
   TrendingUp,
@@ -120,15 +121,32 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   })
   useEffect(() => { try { localStorage.setItem(RATE_BASIS_STORAGE_KEY, rateBasis) } catch { /* ignored */ } }, [rateBasis])
 
-  // Net deposits for the SELECTED account only (account-scoped; never user-wide)
-  const { data: netDepositSummary } = useQuery({
-    queryKey: ['transfer-net-deposits', selectedAccount?.id],
-    queryFn: () => transfersApi.getSummary({ account_id: selectedAccount?.id }),
+  const [chartRange, setChartRange] = useState<TimeRange>('all')
+  // "Net deposits" basis follows the Account Value chart's selected range: value at the start of
+  // that period + net transfers within it. Same query key as the chart, so the history is shared.
+  const includePaperTrading = selectedAccount?.is_paper_trading || false
+  const { data: periodHistory } = useQuery({
+    queryKey: ['account-value-history', chartRange, includePaperTrading, selectedAccount?.id],
+    queryFn: () => accountValueApi.getHistory(getDaysForTimeRange(chartRange), includePaperTrading, selectedAccount?.id),
     enabled: deferredQueriesEnabled && !!selectedAccount?.id,
+    refetchInterval: 300000,
+  })
+  const periodStart = useMemo(() => {
+    let first: NonNullable<typeof periodHistory>[number] | null = null
+    for (const s of periodHistory ?? []) if (first === null || s.timestamp < first.timestamp) first = s
+    return first
+  }, [periodHistory])
+  // Net transfers within the period, for the SELECTED account only (account-scoped)
+  const { data: netDepositSummary } = useQuery({
+    queryKey: ['transfer-net-deposits', selectedAccount?.id, periodStart?.date],
+    queryFn: () => transfersApi.getSummary({ account_id: selectedAccount?.id, start: periodStart?.date }),
+    enabled: deferredQueriesEnabled && !!selectedAccount?.id && !!periodStart,
     staleTime: 300000,
     refetchOnWindowFocus: false,
   })
-  const netDepositsUsd = netDepositSummary?.net_deposits_usd
+  const netDepositsUsd = periodStart
+    ? periodCapitalBasis(periodStart.total_value_usd, netDepositSummary?.net_deposits_usd)
+    : undefined
 
   // Fetch recent deposit/withdrawal summary for deposit note
   const { data: transferSummary } = useQuery({
@@ -193,7 +211,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const totalDailyPnl = filteredBots.reduce((sum: number, bot: Bot) => sum + (bot.avg_daily_pnl_usd || 0), 0)
     const denom = rateDenominator(rateBasis, netDepositsUsd, accountValueSummary?.total_usd_value)
     const rate = (pnl: number) => projectedRatePct(pnl, denom)
-    const dailyRate = denom === null ? null : totalDailyPnl / denom
+    const currentValue = accountValueSummary?.total_usd_value
     const projectPnl = (days: number) => totalDailyPnl * days
     const isPositive = totalDailyPnl > 0
     const isNegative = totalDailyPnl < 0
@@ -201,16 +219,17 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const prefix = isPositive ? '+' : ''
     const pctPrefix = isPositive ? '+' : ''
     const fmtPct = (pct: number | null) => pct === null ? '\u2014' : `${pctPrefix}${pct.toFixed(2)}`
-    const compoundReturn = (days: number) =>
-      denom !== null && dailyRate !== null ? denom * (Math.pow(1 + dailyRate, days) - 1) : null
+    // Compounding always uses current account value (capital at work), independent of the rate basis.
+    const compoundReturn = (days: number) => compoundedReturnUsd(totalDailyPnl, currentValue, days)
     const compoundPct = (days: number) => {
       const c = compoundReturn(days)
-      return c === null ? null : rate(c)
+      return c === null ? null : projectedRatePct(c, rateDenominator('current_value', null, currentValue))
     }
     const fmtComp = (c: number | null) => c === null ? '\u2014' : `${prefix}$${c.toFixed(2)}`
     return {
       totalDailyPnl, colorClass, prefix, fmtPct, fmtComp,
       rateUnavailable: denom === null,
+      compUnavailable: compoundReturn(1) === null,
       dailyPct: rate(totalDailyPnl),
       totalWeeklyPnl: projectPnl(7),
       totalMonthlyPnl: projectPnl(30),
@@ -227,7 +246,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     }
   }, [bots, showStoppedBots, accountValueSummary, rateBasis, netDepositsUsd])
 
-  const rateTitle = projections?.rateUnavailable ? rateUnavailableReason(rateBasis) : undefined
+  const rateTitle = projections?.rateUnavailable
+    ? rateUnavailableReason(rateBasis, netDepositsUsd, formatUsd) : undefined
+  const compTitle = projections?.compUnavailable ? rateUnavailableReason('current_value') : undefined
 
   const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)
   const formatCurrency = formatUsd
@@ -441,7 +462,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                         title="Rate based on"
                         aria-label="Rate based on"
                       >
-                        <option value="net_deposits">Rate: Net deposits</option>
+                        <option value="net_deposits">Net deposits (chart period)</option>
                         <option value="current_value">Rate: Current value</option>
                       </select>
                     </div>
@@ -477,15 +498,15 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                   <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>—</td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compWeekly)}
-                    <span className="text-xs ml-1 text-slate-500" title={rateTitle}>({projections.fmtPct(projections.compWeeklyPct)}%)</span>
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compWeeklyPct)}%)</span>
                   </td>
                   <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compMonthly)}
-                    <span className="text-xs ml-1 text-slate-500" title={rateTitle}>({projections.fmtPct(projections.compMonthlyPct)}%)</span>
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compMonthlyPct)}%)</span>
                   </td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compYearly)}
-                    <span className="text-xs ml-1 text-slate-500" title={rateTitle}>({projections.fmtPct(projections.compYearlyPct)}%)</span>
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compYearlyPct)}%)</span>
                   </td>
                 </tr>
               </tbody>
@@ -516,6 +537,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <AccountValueChart
           liveBtcValue={accountValueSummary?.total_btc_value}
           liveUsdValue={accountValueSummary?.total_usd_value}
+          onTimeRangeChange={setChartRange}
         />
       </Suspense>
 
