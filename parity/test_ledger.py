@@ -101,6 +101,31 @@ def test_client_dependent_routes_stay_python_side(generated, rust_server):
         assert not hitting, f"pinned template reachable on Rust via nginx: {key} matched {hitting}"
 
 
+def test_trading_path_routes_never_render_to_rust():
+    """Owner rule: order-placing/cancelling/modifying routes stay on Python."""
+    import re as _re
+
+    committed = ledger.load()
+    known = {f"{r['method']} {r['path']}" for r in committed["routes"]}
+    missing = sorted(ledger.TRADING_PATH - known)
+    assert not missing, f"TRADING_PATH names routes Python does not have: {missing}"
+    unpinned = sorted(ledger.TRADING_PATH - ledger.PYTHON_ROUTED - ledger.PYTHON_ONLY)
+    assert not unpinned, f"TRADING_PATH routes not Python-pinned: {unpinned}"
+    rendered = rust_map.render(committed)
+    rust_regexes = [
+        line.split('"')[1][1:]
+        for line in rendered.splitlines()
+        if line.rstrip().endswith("zg_rust;") and line.split('"')[1].startswith("~")
+    ]
+    for key in sorted(ledger.TRADING_PATH):
+        method, path = key.split(" ", 1)
+        concrete = f"{method} {ledger.probe_path(path)}"
+        hitting = [rx for rx in rust_regexes if _re.match(rx, concrete)]
+        assert not hitting, f"trading-path route renders to zg_rust: {key} matched {hitting}"
+    rust_rows = [f"{r['method']} {r['path']}" for r in committed["routes"] if r["rust"]]
+    assert not (ledger.TRADING_PATH & set(rust_rows)), "TRADING_PATH route marked rust in ledger"
+
+
 def test_committed_ledger_is_current(generated, request):
     if request.config.getoption("--write-ledger"):
         ledger.write(generated)
