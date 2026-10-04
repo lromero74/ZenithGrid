@@ -30,22 +30,23 @@ async def _save(db, coins, at=NOW):
     await db.flush()
 
 
-def test_block_cutoff_is_four():
-    assert COLLAPSE_BLOCK_SCORE == 4
+def test_block_cutoff_is_five():
+    assert COLLAPSE_BLOCK_SCORE == 5
 
 
 @pytest.mark.asyncio
-async def test_blocks_at_four_and_above(db_session):
-    await _save(db_session, {"ROBO": _coin(4), "GWEI": _coin(5)})
+async def test_blocks_at_five_and_above(db_session):
+    await _save(db_session, {"ROBO": _coin(5), "GWEI": _coin(6)})
     for sym in ("ROBO", "GWEI"):
         assert (await cs.get_new_deal_block(db_session, sym, NOW)) is not None
     assert "ath_drawdown" in (await cs.get_new_deal_block(db_session, "robo", NOW)).describe()
 
 
 @pytest.mark.asyncio
-async def test_allows_at_three_and_unknown_coin(db_session):
-    await _save(db_session, {"WATCH": _coin(3)})
+async def test_allows_at_four_and_unknown_coin(db_session):
+    await _save(db_session, {"WATCH": _coin(4), "LOW": _coin(3)})
     assert await cs.get_new_deal_block(db_session, "WATCH", NOW) is None
+    assert await cs.get_new_deal_block(db_session, "LOW", NOW) is None
     assert await cs.get_new_deal_block(db_session, "BTC", NOW) is None
 
 
@@ -71,7 +72,7 @@ async def test_missing_or_malformed_payload_fails_open(db_session):
 @pytest.mark.asyncio
 async def test_save_overwrites_previous_day(db_session):
     await _save(db_session, {"ROBO": _coin(5)})
-    await _save(db_session, {"OTHER": _coin(4)})
+    await _save(db_session, {"OTHER": _coin(5)})
     assert await cs.get_new_deal_block(db_session, "ROBO", NOW) is None
     assert await cs.get_new_deal_block(db_session, "OTHER", NOW) is not None
 

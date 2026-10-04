@@ -54,7 +54,7 @@ async def save_collapse_risk(db, coins: Dict[str, dict], computed_at: datetime) 
     row = (await db.execute(select(Settings).where(Settings.key == COLLAPSE_RISK_KEY))).scalars().first()
     if row is None:
         db.add(Settings(key=COLLAPSE_RISK_KEY, value=payload, value_type="json",
-                        description="Daily per-coin collapse-risk scores (advisory; >=4 blocks new deals)"))
+                        description="Daily per-coin collapse-risk scores (advisory; >=5 blocks new deals)"))
     else:
         row.value = payload
         row.value_type = "json"

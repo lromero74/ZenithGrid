@@ -839,12 +839,12 @@ class TestCollapseRiskEndpoint:
         cs.reset_collapse_cache()
         await cs.save_collapse_risk(db_session, {
             "ROBO": {"score": 5, "signals": ["ath_drawdown"], "reasons": ["x"]},
-            "WATCH": {"score": 3, "signals": ["downtrend"], "reasons": ["y"]},
+            "WATCH": {"score": 4, "signals": ["downtrend"], "reasons": ["y"]},
         }, datetime.now(timezone.utc))
         await db_session.flush()
         res = await get_collapse_risk(db=db_session, current_user=test_user)
         cs.reset_collapse_cache()
-        assert res.block_score == 4
+        assert res.block_score == 5
         assert res.coins["ROBO"].blocking is True and res.coins["WATCH"].blocking is False
 
     @pytest.mark.asyncio
