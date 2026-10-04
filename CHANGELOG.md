@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- Projected PnL percentages and the daily compounded value show again. The rate basis is the account value at the chart's start date plus net deposits since then; compounded values always use the current account value.
+- The daily compounded value (and its percentage) in the Projected PnL table shows again; it was a blank dash.
+- Projected PnL percentages no longer disappear when the chart period starts with an empty (zero-value) account snapshot: the rate basis is the account value at the first real snapshot of the chart period plus net deposits since then. When the basis cannot be computed, the tooltip now shows the basis tested (start value + net transfers).
 
 ## [v3.59.7] - 2026-10-04
 

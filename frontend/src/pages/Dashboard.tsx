@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, memo, lazy, Suspense } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDaysForTimeRange, type TimeRange } from '../components/trading/accountValueChartData'
-import { rateDenominator, projectedRatePct, rateUnavailableReason, periodCapitalBasis, compoundedReturnUsd, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
+import { rateDenominator, projectedRatePct, rateUnavailableReason, periodCapitalBasis, periodStartSnapshot, compoundedReturnUsd, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
 import { botsApi, positionsApi, authFetch, transfersApi, accountValueApi } from '../services/api'
 import { formatUsd } from '../utils/numberFormat'
 import {
@@ -131,11 +131,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     enabled: deferredQueriesEnabled && !!selectedAccount?.id,
     refetchInterval: 300000,
   })
-  const periodStart = useMemo(() => {
-    let first: NonNullable<typeof periodHistory>[number] | null = null
-    for (const s of periodHistory ?? []) if (first === null || s.timestamp < first.timestamp) first = s
-    return first
-  }, [periodHistory])
+  const periodStart = useMemo(() => periodStartSnapshot(periodHistory), [periodHistory])
   // Net transfers within the period, for the SELECTED account only (account-scoped)
   const { data: netDepositSummary } = useQuery({
     queryKey: ['transfer-net-deposits', selectedAccount?.id, periodStart?.date],
@@ -249,7 +245,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   }, [bots, showStoppedBots, accountValueSummary, rateBasis, netDepositsUsd])
 
   const rateTitle = projections?.rateUnavailable
-    ? rateUnavailableReason(rateBasis, netDepositsUsd, formatUsd) : undefined
+    ? rateUnavailableReason(rateBasis, {
+      basisUsd: netDepositsUsd, startValueUsd: periodStart?.total_value_usd, netTransfersUsd: netDepositSummary?.net_deposits_usd,
+    }, formatUsd) : undefined
   const compTitle = projections?.compUnavailable ? rateUnavailableReason('current_value') : undefined
 
   const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)

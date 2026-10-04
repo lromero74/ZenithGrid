@@ -143,7 +143,27 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
     setup(-1000)
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
-    const dashes = await screen.findAllByTitle(/Not computable: recorded net deposits are .*\(\u2264 0\)/, undefined, { timeout: 4000 })
+    const dashes = await screen.findAllByTitle(/Not computable: capital basis .*start value .*net transfers/, undefined, { timeout: 4000 })
     expect(dashes.length).toBeGreaterThan(0)
+  }, 15000)
+
+  test('start value positive with NEGATIVE in-window net transfers: basis 193.48, numeric %', async () => {
+    setup(-6.36)
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByText('range-7d'))
+    const d = 199.83848906100002 - 6.36
+    for (const days of [1, 7, 30, 365]) {
+      expect(await screen.findByText(pct(DAILY * days, d), undefined, { timeout: 4000 })).toBeInTheDocument()
+    }
+  }, 15000)
+
+  test('a zero-valued earliest snapshot is not used as the period start', async () => {
+    setup(-6.36)
+    vi.mocked(accountValueApi.getHistory).mockResolvedValue(
+      [{ ...HIST[0], date: '2026-09-27', timestamp: '2026-09-27T00:00:00', total_value_usd: 0 }, ...HIST7] as never)
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByText('range-7d'))
+    expect(await screen.findByText(pct(DAILY, 199.83848906100002 - 6.36), undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 1, start: '2026-09-28' })
   }, 15000)
 })
