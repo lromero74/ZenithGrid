@@ -86,7 +86,9 @@ async def get_collapse_risks(db, now: Optional[datetime] = None) -> Dict[str, Co
         if computed_at.tzinfo is None:
             computed_at = computed_at.replace(tzinfo=timezone.utc)
         coins = data["coins"]
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {}
+    if not isinstance(coins, dict):
         return {}
     now = now or datetime.now(timezone.utc)
     if (now - computed_at).total_seconds() > STALE_SECONDS:

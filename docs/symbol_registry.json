@@ -6059,7 +6059,9 @@
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
+      "_reset_collapse_warn",
       "_run_new_position_preflight",
+      "_safe_new_deal_block",
       "_verify_buy_balance_toctou"
     ]
   },
