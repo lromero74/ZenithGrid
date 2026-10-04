@@ -16,7 +16,7 @@ low_circulating (weight 1) comes from the free CoinGecko supply ratio
 schedules and order-book depth are not available from free data.
 
 The score is persisted daily (collapse_store.py). A flag (>=3) is a watch-list
-entry; a score >= COLLAPSE_BLOCK_SCORE (4) blocks NEW deals only. It never
+entry; a score >= COLLAPSE_BLOCK_SCORE (5) blocks NEW deals only. It never
 changes a category or blacklist row.
 """
 from dataclasses import dataclass, field
@@ -42,7 +42,7 @@ COLLAPSE_THRESHOLDS = {
 
 # Coins scoring >= this get NO NEW deals from any bot (open deals are untouched).
 # Single source of truth: the trader's new-deal gate and the UI both read it.
-COLLAPSE_BLOCK_SCORE = 4
+COLLAPSE_BLOCK_SCORE = 5
 
 SIGNAL_WEIGHTS = {
     "ath_drawdown": 2,

@@ -2,8 +2,8 @@ import type { CollapseRiskEntry } from '../../services/api'
 
 /**
  * "Collapse risk N" badge with the contributing signals in its tooltip.
- * Red when the coin is blocked from NEW deals (score >= block score), amber
- * for a watch-list score. Renders nothing for coins without a stored score.
+ * Red when the coin is blocked from NEW deals (score >= block score, 5), amber
+ * for a watch-list score (3-4). Renders nothing for coins without a stored score.
  */
 export function CollapseRiskBadge({ risk }: { risk?: CollapseRiskEntry }) {
   if (!risk) return null
