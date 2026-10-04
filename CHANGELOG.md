@@ -1,5 +1,23 @@
 # Changelog
 
+## [v3.61.0] - 2026-10-04
+
+### Fixed
+
+- Paper-trading balances are now updated safely when several things happen at once (several pairs, a deposit, or a withdrawal at the same moment). Previously a deposit could be overwritten by a concurrent trade or the process could stall; the whole write now runs inside one real database lock, so parallel workers no longer race each other.
+- Bots stopped opening new deals less often than intended: a deal that was admitted but then blocked, or that failed with an error part-way through, was still counted against the bot's maximum concurrent deals. Over time this ratcheted the limit down until the bot stopped trading.
+- Modals (limit sell, add funds, panic sell, slippage warning, notes, reset trade history, add account) now fit on phones in both portrait and landscape instead of being cut off or overflowing the screen.
+- The confirm dialog is announced correctly by screen readers and can be operated by keyboard.
+- Positions show net unrealized P/L, matching the figure the backend uses.
+
+### Changed
+
+- The paper-trading balance, deposit, withdraw and reset routes now run on the Python service in production, so the locking fix above is the code that actually executes. Pinned in the route parity ledger.
+
+### Security
+
+- Per-user balance caches no longer collide across accounts, so one account's figures can never appear on another's.
+
 ## [v3.60.1] - 2026-10-04
 
 ### Fixed
