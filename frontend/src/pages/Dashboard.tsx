@@ -237,9 +237,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       weeklyPct: rate(projectPnl(7)),
       monthlyPct: rate(projectPnl(30)),
       yearlyPct: rate(projectPnl(365)),
+      compDaily: compoundReturn(1),
       compWeekly: compoundReturn(7),
       compMonthly: compoundReturn(30),
       compYearly: compoundReturn(365),
+      compDailyPct: compoundPct(1),
       compWeeklyPct: compoundPct(7),
       compMonthlyPct: compoundPct(30),
       compYearlyPct: compoundPct(365),
@@ -495,7 +497,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 </tr>
                 <tr>
                   <td className="px-2 sm:px-4 py-1 text-sm text-slate-400">Compounded</td>
-                  <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>—</td>
+                  <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
+                    {projections.fmtComp(projections.compDaily)}
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compDailyPct)}%)</span>
+                  </td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compWeekly)}
                     <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compWeeklyPct)}%)</span>
