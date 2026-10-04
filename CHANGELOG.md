@@ -1,5 +1,15 @@
 # Changelog
 
+## [v3.59.3] - 2026-10-03
+
+### Added
+
+- New "Full fire at" price-bar setting: choose where flames reach full strength, as a multiple of the take-profit target (default 2x) or as a number of ATRs above the target.
+
+### Fixed
+
+- Price bar glow now shows on every deal that's in the bag, even if the take-profit primed-glow toggle is off, and flames start as soon as take-profit is in the bag and grow to full strength at twice the target (adjustable with the new "Full fire at" setting).
+
 ## [v3.59.2] - 2026-10-03
 
 ### Fixed

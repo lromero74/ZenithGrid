@@ -98,3 +98,25 @@ describe('PriceBar advanced effects', () => {
     expect(track.className).toContain('bg-slate-700')
   })
 })
+
+describe('PriceBar effects on a real in-the-bag deal (AERO-USDC)', () => {
+  test('ON, +6.7% past the backend gate: canvas renders', () => {
+    enable()
+    const p = props(0.8329, {
+      average_buy_price: 0.7803100000000001,
+      product_id: 'AERO-USDC',
+      tp_min_profit_price: 0.8073537650837538,
+    })
+    render(<PriceBar {...p} strategyConfig={{ ...strategyConfig, take_profit_percentage: 2.23 }} />)
+    expect(screen.getByTestId('price-bar-fx')).toBeTruthy()
+  })
+})
+
+describe('PriceBar fx glow is independent of the primed-glow toggle', () => {
+  test('primed glow OFF, past the gate: canvas still renders', () => {
+    enable()
+    localStorage.setItem('pricebar-primed-glow', 'off')
+    render(<PriceBar {...props(103)} />)
+    expect(screen.getByTestId('price-bar-fx')).toBeTruthy()
+  })
+})

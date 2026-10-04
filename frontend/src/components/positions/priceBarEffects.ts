@@ -17,6 +17,9 @@ export type PixelSize = (typeof PIXEL_SIZES)[number]
 export const FREEZE_MODES = ['percent', 'atr'] as const
 export type FreezeMode = (typeof FREEZE_MODES)[number]
 
+export const FIRE_MODES = ['target', 'atr'] as const
+export type FireMode = (typeof FIRE_MODES)[number]
+
 export interface PriceBarEffects {
   enabled: boolean
   /** 0-100 */
@@ -36,6 +39,12 @@ export interface PriceBarEffects {
   freezeMode: FreezeMode
   /** ATR multiple at which the bar is fully frozen (ATR mode), 0.5-6 */
   fullFreezeAtr: number
+  /** what 'full fire' is measured in: multiple of the gate distance, or ATR above the gate price */
+  fireMode: FireMode
+  /** target mode: full fire at this multiple of the gate distance from cost, 1.25-5 */
+  fullFireTarget: number
+  /** ATR mode: full fire this many ATRs above the gate price, 0.5-6 */
+  fullFireAtr: number
   drips: boolean
   snow: boolean
   cracks: boolean
@@ -52,6 +61,9 @@ export const DEFAULT_PRICE_BAR_EFFECTS: PriceBarEffects = {
   fullFreezePct: 20,
   freezeMode: 'percent',
   fullFreezeAtr: 3,
+  fireMode: 'target',
+  fullFireTarget: 2,
+  fullFireAtr: 3,
   drips: true,
   snow: true,
   cracks: true,
@@ -69,6 +81,10 @@ function bool(v: unknown, fallback: boolean): boolean {
 
 function freeze(v: unknown, fallback: FreezeMode): FreezeMode {
   return FREEZE_MODES.find((m) => m === v) ?? fallback
+}
+
+function fire(v: unknown, fallback: FireMode): FireMode {
+  return FIRE_MODES.find((m) => m === v) ?? fallback
 }
 
 function pixel(v: unknown, fallback: PixelSize): PixelSize {
@@ -93,6 +109,9 @@ export function sanitizePriceBarEffects(raw: unknown): PriceBarEffects {
     fullFreezePct: num(o.fullFreezePct, 2, 30, d.fullFreezePct),
     freezeMode: freeze(o.freezeMode, d.freezeMode),
     fullFreezeAtr: Number(num(o.fullFreezeAtr, 0.5, 6, d.fullFreezeAtr, 0.5).toFixed(1)),
+    fireMode: fire(o.fireMode, d.fireMode),
+    fullFireTarget: Number(num(o.fullFireTarget, 1.25, 5, d.fullFireTarget, 0.25).toFixed(2)),
+    fullFireAtr: Number(num(o.fullFireAtr, 0.5, 6, d.fullFireAtr, 0.5).toFixed(1)),
     drips: bool(o.drips, d.drips),
     snow: bool(o.snow, d.snow),
     cracks: bool(o.cracks, d.cracks),
