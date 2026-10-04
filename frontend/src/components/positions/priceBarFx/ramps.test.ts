@@ -4,6 +4,12 @@ import {
 } from './ramps'
 
 describe('profitMultiple (measured from the backend TP gate price)', () => {
+  test('regression v3.59.1: scale is profit vs the gate distance from cost basis (deal at +8%, gate +3.46%)', () => {
+    const m = profitMultiple(108, 100, 103.46)
+    expect(m).toBeCloseTo(8 / 3.46, 6)
+    expect(fireRamp(m)).toBeGreaterThan(0.5)
+    expect(glowRamp(profitMultiple(103.46, 100, 103.46))).toBeGreaterThan(0.5)
+  })
   test('0 just below the gate, glow starts just above it', () => {
     expect(profitMultiple(102.499, 100, 102.5)).toBe(0)
     const above = profitMultiple(102.6, 100, 102.5)
