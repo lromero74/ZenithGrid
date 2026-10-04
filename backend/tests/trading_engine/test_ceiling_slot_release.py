@@ -101,3 +101,64 @@ async def test_decide_buy_releases_slot_on_collapse_block():
     assert res._bot_ceiling_reservations.get(11, 0) == 0, (
         "collapse-blocked cycle leaked a ceiling slot"
     )
+
+
+# --- Preflight: an EXCEPTION after admission must also hand the slot back ---
+#
+# The preflight claims the slot at the end of its lock section, then does more
+# awaited work (deal-cooldown lookup, speculative-bucket validation). Those calls
+# are outside the lock and unguarded, so an exception there leaves the slot held
+# forever and ratchets the bot's ceiling down one deal per failure.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boom_target", ["cooldown", "speculative"])
+async def test_preflight_releases_slot_when_post_admission_raises(boom_target):
+    """An exception after the slot is claimed must not leak it."""
+    from app.trading_engine.signal_processor import buy_decision as bd
+    from app.trading_engine.trade_context import TradeContext
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    bot = MagicMock(id=21, is_active=True, soft_ceiling_effective_max=None)
+    # skip_stable_pairs False so the stable-pair guard does not short-circuit first.
+    bot.strategy_config = {
+        "is_speculative": "true" if boom_target == "speculative" else "false",
+        "skip_stable_pairs": False,
+    }
+    strategy = MagicMock()
+    strategy.config = {"deal_cooldown_seconds": 60, "base_order_size": 10.0}
+    ctx = TradeContext(
+        db=MagicMock(), exchange=MagicMock(), trading_client=MagicMock(), bot=bot,
+        product_id="ROBO-USD", current_price=1.0, strategy=strategy,
+    )
+
+    boom = AsyncMock(side_effect=RuntimeError("db exploded"))
+    # Pre-admission collaborators, so the ONLY thing that can raise is the
+    # post-admission call under test.
+    patches = [
+        patch.object(bd, "is_stable_pair", MagicMock(return_value=False), create=True),
+        patch.object(bd, "get_open_positions_count", AsyncMock(return_value=0)),
+        patch.object(bd, "calculate_soft_ceiling", AsyncMock(return_value=5)),
+        patch.object(bd, "is_soft_ceiling_enabled", MagicMock(return_value=False)),
+    ]
+    if boom_target == "cooldown":
+        patches.append(patch.object(bd, "get_deal_cooldown_remaining", boom))
+    else:
+        patches.append(patch.object(bd, "get_deal_cooldown_remaining", AsyncMock(return_value=0)))
+        patches.append(patch(
+            "app.services.speculative.speculative_bucket_service.validate_speculative_entry", boom))
+
+    for pt in patches:
+        pt.start()
+    try:
+        with pytest.raises(RuntimeError):
+            await bd._run_new_position_preflight(
+                ctx, aggregate_value=0.0, open_positions_count=None, max_deals=5,
+            )
+    finally:
+        for pt in patches:
+            pt.stop()
+
+    assert res._bot_ceiling_reservations.get(21, 0) == 0, (
+        f"{boom_target} exception leaked a ceiling slot"
+    )

@@ -294,6 +294,33 @@ async def _run_new_position_preflight(
             bot.id, projected_open + 1, max_deals,
         )
 
+    # From here on the slot is HELD and this task owns it. Everything below is
+    # awaited work outside the lock: any exception would strand the slot and
+    # ratchet this bot's ceiling down one deal per failure, with no path back.
+    # On success the caller reaches _execute_buy_trade, which commits and releases.
+    try:
+        return await _run_post_admission_checks(
+            ctx, db, bot, strategy, product_id, aggregate_value, open_positions_count,
+        )
+    except BaseException:
+        _release_ceiling_reservation()
+        raise
+
+
+async def _run_post_admission_checks(
+    ctx: TradeContext,
+    db,
+    bot,
+    strategy,
+    product_id: str,
+    aggregate_value: Optional[float],
+    open_positions_count: Optional[int],
+) -> Tuple[bool, str, Optional[int]]:
+    """Checks that run AFTER the ceiling slot has been claimed.
+
+    Split out of _run_new_position_preflight so the whole post-admission region
+    sits inside one try/except-release in the caller.
+    """
     deal_cooldown = strategy.config.get("deal_cooldown_seconds", 0) or 0
     if deal_cooldown > 0:
         remaining = await get_deal_cooldown_remaining(db, bot, product_id, deal_cooldown)

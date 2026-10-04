@@ -6169,6 +6169,7 @@
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
+      "_run_post_admission_checks",
       "_verify_buy_balance_toctou"
     ]
   },
