@@ -1,5 +1,20 @@
 # Changelog
 
+## [v3.60.0] - 2026-10-04
+
+### Security
+
+- Demo (view-only) accounts can no longer change bot allocation, settings, transfers, strategy templates, notifications, sessions, news sources, voice preferences and similar controls. The matching buttons are disabled for users without permission.
+- Admins: custom roles need the new `preferences:write` permission to use shared-login settings (Telegram, sessions, display name, alert rules, blacklist overrides, backtests, news sources, voice preferences). It is granted to traders, paper traders, admins and super admins by default. Run migration `add_preferences_write_permission` when deploying.
+
+### Added
+
+- Coins with a high collapse-risk score (5 or more) no longer get new deals (existing deals are unaffected), and the coin list shows a badge for them.
+
+### Fixed
+
+- Price bar: ATR now loads more safely, and the take-profit price agrees with older bot configs.
+
 ## [v3.59.6] - 2026-10-04
 
 ### Changed
@@ -56,6 +71,7 @@
 ### Fixed
 
 - Account totals no longer show another account's value for a moment after switching accounts.
+- Overall stats update right after a position closes instead of waiting for the next refresh.
 
 ## [v3.59.0] - 2026-10-03
 
