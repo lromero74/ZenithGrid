@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.59.4] - 2026-10-03
+
+### Changed
+
+- Price-bar effect settings are now grouped into General, Fire and Ice sections, and only the slider for the selected scale (percent/ATR, target/ATR) is shown.
+
 ## [v3.59.3] - 2026-10-03
 
 ### Added
