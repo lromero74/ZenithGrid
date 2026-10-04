@@ -2583,7 +2583,7 @@
    ],
    "rust": true,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2593,7 +2593,7 @@
    ],
    "rust": true,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2603,7 +2603,7 @@
    ],
    "rust": true,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2613,7 +2613,7 @@
    ],
    "rust": true,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
