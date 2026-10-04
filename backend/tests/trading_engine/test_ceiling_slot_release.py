@@ -74,6 +74,7 @@ def test_repeated_blocked_cycles_do_not_ratchet_the_ceiling_down():
 async def test_decide_buy_releases_slot_on_collapse_block():
     """A collapse-blocked new-position cycle must hand its ceiling slot back."""
     from app.trading_engine.signal_processor import buy_decision as bd
+    from app.trading_engine.signal_processor import post_admission_checks as pac
     from app.trading_engine.trade_context import TradeContext
     from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -116,6 +117,7 @@ async def test_decide_buy_releases_slot_on_collapse_block():
 async def test_preflight_releases_slot_when_post_admission_raises(boom_target):
     """An exception after the slot is claimed must not leak it."""
     from app.trading_engine.signal_processor import buy_decision as bd
+    from app.trading_engine.signal_processor import post_admission_checks as pac
     from app.trading_engine.trade_context import TradeContext
     from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -142,9 +144,9 @@ async def test_preflight_releases_slot_when_post_admission_raises(boom_target):
         patch.object(bd, "is_soft_ceiling_enabled", MagicMock(return_value=False)),
     ]
     if boom_target == "cooldown":
-        patches.append(patch.object(bd, "get_deal_cooldown_remaining", boom))
+        patches.append(patch.object(pac, "get_deal_cooldown_remaining", boom))
     else:
-        patches.append(patch.object(bd, "get_deal_cooldown_remaining", AsyncMock(return_value=0)))
+        patches.append(patch.object(pac, "get_deal_cooldown_remaining", AsyncMock(return_value=0)))
         patches.append(patch(
             "app.services.speculative.speculative_bucket_service.validate_speculative_entry", boom))
 

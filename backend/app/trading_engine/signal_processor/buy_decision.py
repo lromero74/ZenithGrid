@@ -31,7 +31,6 @@ from app.trading_engine.order_logger import OrderLogEntry, log_order_to_history
 from app.trading_engine.perps_executor import execute_perps_open
 from app.trading_engine.position_manager import (
     create_position,
-    get_deal_cooldown_remaining,
     get_open_positions_count,
 )
 from app.trading_engine.sell_executor_short import execute_sell_short
@@ -43,6 +42,9 @@ from app.trading_engine.signal_processor._shared import (
 )
 from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
 from app.trading_engine.trade_context import TradeContext
+from app.trading_engine.signal_processor.post_admission_checks import (
+    _run_post_admission_checks,
+)
 from app.trading_engine.signal_processor.buy_ceiling_reservation import (
     _bot_ceiling_reservations,
     _CeilingReservation,
@@ -305,56 +307,6 @@ async def _run_new_position_preflight(
     except BaseException:
         _release_ceiling_reservation()
         raise
-
-
-async def _run_post_admission_checks(
-    ctx: TradeContext,
-    db,
-    bot,
-    strategy,
-    product_id: str,
-    aggregate_value: Optional[float],
-    open_positions_count: Optional[int],
-) -> Tuple[bool, str, Optional[int]]:
-    """Checks that run AFTER the ceiling slot has been claimed.
-
-    Split out of _run_new_position_preflight so the whole post-admission region
-    sits inside one try/except-release in the caller.
-    """
-    deal_cooldown = strategy.config.get("deal_cooldown_seconds", 0) or 0
-    if deal_cooldown > 0:
-        remaining = await get_deal_cooldown_remaining(db, bot, product_id, deal_cooldown)
-        if remaining > 0:
-            _release_ceiling_reservation()
-            reason = f"Deal cooldown active for {product_id} ({int(remaining)}s remaining)"
-            logger.debug(f"Should buy: FALSE - {reason}")
-            logger.info(f"  ⏳ {reason}")
-            return True, reason, open_positions_count
-
-    # Speculative bucket hard cap (account-level).
-    # Speculative-tagged bots (strategy_config["is_speculative"] == "true") opt
-    # into a shared cost-basis envelope capped by Account.speculative_allocation_pct.
-    # See PRPs/high-risk-doubling-preset.md §Recommended Design §6.
-    if bot.strategy_config and str(bot.strategy_config.get("is_speculative", "")).lower() == "true":
-        from app.services.speculative.speculative_bucket_service import validate_speculative_entry
-        intended_cost_basis = float(strategy.config.get("base_order_size", 0.0) or 0.0)
-        # The preflight runs before the quote-conversion step, so no price
-        # overrides are passed here. The bucket's deployed side converts
-        # non-USD cost basis properly (with a best-effort live price
-        # lookup); the intended size is still compared as USD — fine for
-        # the USD-biased speculative preset.
-        allowed, spec_reason = await validate_speculative_entry(
-            db, bot,
-            intended_cost_basis_usd=intended_cost_basis,
-            aggregate_usd_value=aggregate_value or 0.0,
-        )
-        if not allowed:
-            _release_ceiling_reservation()
-            logger.debug(f"Should buy: FALSE - {spec_reason}")
-            logger.info(f"  🚫 {spec_reason}")
-            return True, spec_reason, open_positions_count
-
-    return False, "", open_positions_count
 
 
 async def _evaluate_blacklist_category(

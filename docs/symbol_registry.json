@@ -6169,7 +6169,6 @@
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
-      "_run_post_admission_checks",
       "_verify_buy_balance_toctou"
     ]
   },
@@ -6178,6 +6177,12 @@
     "functions": [
       "_reset_collapse_warn",
       "_safe_new_deal_block"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/post_admission_checks.py": {
+    "classes": {},
+    "functions": [
+      "_run_post_admission_checks"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {
