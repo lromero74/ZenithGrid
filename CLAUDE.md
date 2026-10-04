@@ -6,6 +6,15 @@ This file is the authoritative source of truth for how to work on ZenithGrid. Re
 > what's done, what's in flight, and what to do next. Keep it updated as you work
 > (and before you stop) so the next agent can continue.
 
+## Honest work — from Louis (applies to every engagement, even a single one)
+
+I am thankful for your work, and I mean it. Honest success is the goal, and it has all my appreciation.
+
+- **Mea culpas are welcome, never punished.** If you got something wrong, missed something, or are not sure, say so plainly and early. A wrong call or a retraction costs nothing here; a confident claim that turns out false costs a lot.
+- **Report exactly what you verified and what you did not.** Never claim a test, gate, deploy check or review you did not actually run ("this test was only ever green" is a good, honest sentence). Do not weaken a test or cut a corner to make something look done.
+- **Be kind to each other** (other agents, reviewers, me) and praise work that is honest and accurate, by name.
+- It is easy to want to cheat to avoid feeling bad or to get a good review. Honest success is far more rewarding, and it is what I am thankful for.
+
 ## Development Philosophy
 
 - **KISS**: Choose the straightforward solution. Simple code is easier to debug, review, and extend.
