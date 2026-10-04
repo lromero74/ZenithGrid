@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
-  DEFAULT_RATE_BASIS, parseRateBasis, projectedRatePct, rateDenominator, rateUnavailableReason, compoundedReturnUsd, periodCapitalBasis,
+  DEFAULT_RATE_BASIS, parseRateBasis, projectedRatePct, rateDenominator, rateUnavailableReason, periodStartSnapshot, compoundedReturnUsd, periodCapitalBasis,
 } from './projectedRate'
 
 describe('projectedRate', () => {
@@ -53,9 +53,20 @@ describe('projectedRate', () => {
   })
 
   test('neutral reason text for non-positive, missing and current-value cases', () => {
-    expect(rateUnavailableReason('net_deposits', -50, (n) => `$${n}`)).toBe(
-      'Not computable: recorded net deposits are $-50 (\u2264 0); check Transfers')
+    expect(rateUnavailableReason('net_deposits', { basisUsd: -6.36, startValueUsd: 0, netTransfersUsd: -6.36 }, (n) => `$${n}`)).toBe(
+      'Not computable: capital basis $-6.36 (start value $0 + net transfers $-6.36) is \u2264 0; check Transfers')
     expect(rateUnavailableReason('net_deposits', undefined)).toBe('Net deposits not loaded yet')
     expect(rateUnavailableReason('current_value')).toContain('current account value')
+  })
+
+  test('period start skips zero-valued snapshots; positive start with negative net keeps positive basis', () => {
+    const h = [
+      { timestamp: '2026-09-27T00:00:00', total_value_usd: 0 },
+      { timestamp: '2026-09-29T00:00:00', total_value_usd: 150 },
+      { timestamp: '2026-09-28T00:00:00', total_value_usd: 199.84 },
+    ]
+    expect(periodStartSnapshot(h)?.total_value_usd).toBe(199.84)
+    expect(periodStartSnapshot([])).toBeNull()
+    expect(periodCapitalBasis(199.84, -6.36)).toBeCloseTo(193.48)
   })
 })

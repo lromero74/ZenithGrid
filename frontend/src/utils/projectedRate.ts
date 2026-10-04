@@ -50,15 +50,33 @@ export function compoundedReturnUsd(
   return currentValueUsd * (Math.pow(1 + dailyPnlUsd / currentValueUsd, days) - 1)
 }
 
-/** Neutral tooltip explaining why a rate shows an em dash. */
+/** Earliest snapshot with a positive USD value (a zero/blank snapshot is not a usable period start). */
+export function periodStartSnapshot<T extends { timestamp: string; total_value_usd: number }>(
+  history: readonly T[] | null | undefined,
+): T | null {
+  let first: T | null = null
+  for (const s of history ?? []) {
+    if (!isPositiveFinite(s.total_value_usd)) continue
+    if (first === null || s.timestamp < first.timestamp) first = s
+  }
+  return first
+}
+
+export interface CapitalBasisParts {
+  basisUsd: number | null | undefined
+  startValueUsd: number | null | undefined
+  netTransfersUsd: number | null | undefined
+}
+
+/** Neutral tooltip explaining why a rate shows an em dash; names the basis that was actually tested. */
 export function rateUnavailableReason(
   basis: RateBasis,
-  netDepositsUsd?: number | null,
+  parts?: CapitalBasisParts,
   formatUsd: (n: number) => string = (n) => `$${n.toFixed(2)}`,
 ): string {
   if (basis === 'current_value') return 'Not computable: current account value is not loaded yet'
-  if (typeof netDepositsUsd !== 'number' || !Number.isFinite(netDepositsUsd)) {
+  if (!parts || typeof parts.basisUsd !== 'number' || !Number.isFinite(parts.basisUsd)) {
     return 'Net deposits not loaded yet'
   }
-  return `Not computable: recorded net deposits are ${formatUsd(netDepositsUsd)} (≤ 0); check Transfers`
+  return `Not computable: capital basis ${formatUsd(parts.basisUsd)} (start value ${formatUsd(parts.startValueUsd ?? 0)} + net transfers ${formatUsd(parts.netTransfersUsd ?? 0)}) is \u2264 0; check Transfers`
 }

@@ -268,7 +268,7 @@ describe('Dashboard startup query deferral', () => {
       { net_deposits_usd: -1809.73 } as unknown as Awaited<ReturnType<typeof transfersApi.getSummary>>)
     localStorage.setItem('zenith-projected-rate-basis', 'net_deposits')
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
-    const dashes = await screen.findAllByTitle(/Not computable: recorded net deposits are .*\(\u2264 0\); check Transfers/,
+    const dashes = await screen.findAllByTitle(/Not computable: capital basis .*\(start value .* \+ net transfers .*\) is \u2264 0; check Transfers/,
       undefined, { timeout: 4000 })
     expect(dashes.length).toBeGreaterThan(0)
     const v = 1234.56
