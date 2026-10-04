@@ -255,6 +255,7 @@ perps_monitor = PerpsMonitor(interval_seconds=60)
 limit_order_monitor_task = None
 order_reconciliation_monitor_task = None
 missing_order_detector_task = None
+loop_lag_sampler_task = None
 
 
 def override_get_price_monitor():
@@ -337,7 +338,7 @@ app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 # (@app.on_event is deprecated in FastAPI)
 async def startup_event():
     global limit_order_monitor_task, order_reconciliation_monitor_task
-    global missing_order_detector_task
+    global missing_order_detector_task, loop_lag_sampler_task
 
     logger.info("========================================")
     logger.info("FastAPI startup event triggered")
@@ -488,6 +489,9 @@ async def startup_event():
     await price_monitor.start_async()
     logger.info("Multi-bot monitor started - bot monitoring active")
 
+    from app.services.loop_health import lag_sampler
+    loop_lag_sampler_task = asyncio.create_task(lag_sampler.run())
+
     logger.info("Starting limit order monitor...")
     limit_order_monitor_task = asyncio.create_task(run_limit_order_monitor())
     logger.info("Limit order monitor started - checking every 10 seconds")
@@ -609,7 +613,7 @@ async def shutdown_event():
         # Cancel main loop asyncio tasks
         for task in [
             limit_order_monitor_task, order_reconciliation_monitor_task,
-            missing_order_detector_task,
+            missing_order_detector_task, loop_lag_sampler_task,
         ]:
             await _cancel_task(task)
 
