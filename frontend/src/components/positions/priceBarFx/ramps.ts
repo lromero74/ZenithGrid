@@ -12,19 +12,18 @@ export function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
-/** Where the glow ramp begins on the profit-multiple scale (glowRamp is 0 here, rising above it). */
-const GLOW_ONSET = 0.48
-
 /**
- * Profit multiple measured from the backend's take-profit gate price (net of fees),
- * not from the raw target: 0 until the price is at/over the gate, GLOW_ONSET at the
- * gate, +1 for each further "gate profit" (gate - entry) above it. A missing or
+ * Profit multiple against the backend's take-profit gate price (net of fees): 0 until the
+ * price is at/over the gate, then (current - entry) / (gate - entry), i.e. 1 at the gate and
+ * 2 at twice the fee-adjusted target profit. A missing or
  * degenerate gate (null, shorts, no fills) fails closed to 0 - no glow, no fire.
  */
 export function profitMultiple(current: number, entry: number, gatePrice: number | null | undefined): number {
   if (gatePrice == null || ![current, entry, gatePrice].every(Number.isFinite)) return 0
   if (entry <= 0 || gatePrice <= entry || current < gatePrice) return 0
-  return GLOW_ONSET + (current - gatePrice) / (gatePrice - entry)
+  // In the bag: same scale as before the gate existed (profit / net target distance), so +2x the
+  // fee-adjusted target burns like it always did; below the gate nothing shows.
+  return (current - entry) / (gatePrice - entry)
 }
 
 // The mockup scrubs p in 0..1 where p * 4 is the multiple of the target.

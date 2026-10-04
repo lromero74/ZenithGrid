@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.59.2] - 2026-10-03
+
+### Fixed
+
+- Price bar glow and flames are back for deals well into profit: once take-profit is in the bag (after fees), the effects scale with your profit as before, instead of barely flickering.
+
 ## [v3.59.1] - 2026-10-03
 
 ### Added
