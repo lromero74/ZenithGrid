@@ -52,8 +52,8 @@ export interface PriceBarEffects {
 
 export const DEFAULT_PRICE_BAR_EFFECTS: PriceBarEffects = {
   enabled: false,
-  heat: 70,
-  flameHeight: 4,
+  heat: 100,
+  flameHeight: 7,
   tipHeat: 100,
   speed: 0.4,
   pixelSize: 4,
@@ -61,7 +61,7 @@ export const DEFAULT_PRICE_BAR_EFFECTS: PriceBarEffects = {
   fullFreezePct: 20,
   freezeMode: 'percent',
   fullFreezeAtr: 3,
-  fireMode: 'target',
+  fireMode: 'atr',
   fullFireTarget: 2,
   fullFireAtr: 3,
   drips: true,

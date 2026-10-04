@@ -13,7 +13,7 @@ beforeEach(() => localStorage.clear())
 describe('priceBarEffects', () => {
   test('defaults: master OFF, screenshot values', () => {
     expect(getPriceBarEffects()).toEqual(D)
-    expect(D).toMatchObject({ enabled: false, heat: 70, flameHeight: 4, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6, fullFreezePct: 20, freezeMode: 'percent', fullFreezeAtr: 3 })
+    expect(D).toMatchObject({ enabled: false, heat: 100, flameHeight: 7, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6, fullFreezePct: 20, freezeMode: 'percent', fullFreezeAtr: 3, fireMode: 'atr' })
   })
   test('clamps out-of-range numbers', () => {
     const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0, fullFreezePct: 99 })
@@ -64,9 +64,9 @@ test('freeze mode and ATR multiple default, persist, normalize and clamp', () =>
 
 test('fire mode / full-fire settings default, persist, normalize and clamp; old saves load defaults', () => {
   const d = sanitizePriceBarEffects({ enabled: true })
-  expect(d).toMatchObject({ fireMode: 'target', fullFireTarget: 2, fullFireAtr: 3 })
-  expect(sanitizePriceBarEffects({ fireMode: 'atr' }).fireMode).toBe('atr')
-  expect(sanitizePriceBarEffects({ fireMode: '<script>' }).fireMode).toBe('target')
+  expect(d).toMatchObject({ fireMode: 'atr', fullFireTarget: 2, fullFireAtr: 3 })
+  expect(sanitizePriceBarEffects({ fireMode: 'target' }).fireMode).toBe('target')
+  expect(sanitizePriceBarEffects({ fireMode: '<script>' }).fireMode).toBe('atr')
   expect(sanitizePriceBarEffects({ fullFireTarget: 0 }).fullFireTarget).toBe(1.25)
   expect(sanitizePriceBarEffects({ fullFireTarget: 99 }).fullFireTarget).toBe(5)
   expect(sanitizePriceBarEffects({ fullFireTarget: 2.6 }).fullFireTarget).toBe(2.5)
