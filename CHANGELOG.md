@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.59.8] - 2026-10-04
+
+### Fixed
+
+- Projected PnL percentages and the daily compounded value show again. The rate basis is the account value at the chart's start date plus net deposits since then; compounded values always use the current account value.
+
 ## [v3.59.7] - 2026-10-04
 
 ### Fixed

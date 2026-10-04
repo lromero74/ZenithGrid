@@ -226,7 +226,7 @@ describe('Dashboard startup query deferral', () => {
 
     // current value (1234.56) -> 0.81%; compounded numbers unchanged
     fireEvent.change(screen.getByLabelText('Rate based on'), { target: { value: 'current_value' } })
-    expect(await screen.findByText('(+0.81%)')).toBeInTheDocument()
+    expect((await screen.findAllByText('(+0.81%)')).length).toBe(2) // projected + compounded daily (both on current value)
     expect(screen.getByText(monthlyText)).toBeInTheDocument()
 
     // changing the chart range re-queries history for that window and updates the basis
