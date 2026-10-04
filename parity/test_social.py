@@ -20,6 +20,7 @@ Offline notes (parity blocks network, seed accounts carry no API keys):
 import pytest
 
 import seed
+from harness import RBAC_GAP
 
 REQ = "POST /api/friends/request"
 CSENT = "DELETE /api/friends/requests/sent/{request_id}"
@@ -466,11 +467,11 @@ def test_set_display_name_own_name(pair):
 
 @pytest.mark.covers(DPUT)
 def test_set_display_name_no_permission_gate(pair):
-    # Only authentication is required (get_current_user, no RBAC permission).
+    # v3.60.0: preferences:write is required; the viewer (user 4) is denied.
     pair.call("PUT", "/api/users/display-name", token=OTHER_TOK,
               json_body={"display_name": "fourth"},
               tables=["auth.users"],
-              ignore_columns=USER_MASK).assert_same()
+              ignore_columns=USER_MASK).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(DPUT)
@@ -655,16 +656,12 @@ def test_telegram_get_requires_auth(pair):
 @pytest.mark.covers(TPUT)
 def test_telegram_put_create(pair):
     # User 7 has no row: created with defaults, no webhook secret.
-    r = pair.call("PUT", "/api/telegram/settings",
-                  token=seed.token(seed.BLOCKED_TARGET_ID),
-                  json_body={"bot_token": "newtok", "chat_id": "777"},
-                  tables=TG_TABLES,
-                  ignore_columns=TG_MASK).assert_same()
-    assert r.py.json["has_webhook_secret"] is False
-    assert r.py.json["webhook_secret_preview"] == "..."
-    assert r.py.json["has_bot_token"] is True
-    assert r.py.json["bot_token_preview"] == secret_preview("newtok") == "...wtok"
-    assert_masked_shape(r, "newtok")
+    # v3.60.0: user 7 has no preferences:write, so this is an RBAC gap case.
+    pair.call("PUT", "/api/telegram/settings",
+              token=seed.token(seed.BLOCKED_TARGET_ID),
+              json_body={"bot_token": "newtok", "chat_id": "777"},
+              tables=TG_TABLES,
+              ignore_columns=TG_MASK).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(TPUT)
@@ -689,22 +686,16 @@ def test_telegram_put_enable_mints_secret(pair):
     # Enabling commands without a stored secret mints a random one; the DB
     # value is therefore ignored, but the response shape and the
     # has_webhook_secret flag must still agree.
-    r = pair.call("PUT", "/api/telegram/settings",
-                  token=seed.token(seed.OTHER_ID),
-                  json_body={"bot_token": "t", "chat_id": "c",
-                             "commands_enabled": True,
-                             "notify_order_filled": False},
-                  tables=TG_TABLES,
-                  ignore_columns=[*TG_MASK, "system.telegram_settings.webhook_secret"],
-                  ignore={"webhook_secret_preview"}).assert_same()
-    assert r.py.json["has_webhook_secret"] is True
-    # A random secret differs per side, so only the "..." shape is comparable.
-    for side in (r.py, r.rs):
-        assert side.json["webhook_secret_preview"].startswith("...")
-        assert side.json["webhook_secret_preview"] != "..."
-    # "t" is <= 4 chars: masked away entirely, never echoed.
-    assert r.py.json["bot_token_preview"] == "..."
-    assert_masked_shape(r)
+    # v3.60.0: user 4 (viewer) lacks preferences:write, so this is an RBAC gap
+    # case; the secret-minting shape is covered again once Rust ports RBAC.
+    pair.call("PUT", "/api/telegram/settings",
+              token=seed.token(seed.OTHER_ID),
+              json_body={"bot_token": "t", "chat_id": "c",
+                         "commands_enabled": True,
+                         "notify_order_filled": False},
+              tables=TG_TABLES,
+              ignore_columns=[*TG_MASK, "system.telegram_settings.webhook_secret"],
+              ignore={"webhook_secret_preview"}).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(TPUT)
@@ -735,7 +726,7 @@ def test_telegram_delete_existing(pair):
 @pytest.mark.covers(TDEL)
 def test_telegram_delete_missing(pair):
     pair.call("DELETE", "/api/telegram/settings",
-              token=seed.token(seed.BLOCKED_TARGET_ID)).assert_same()
+              token=seed.token(seed.BLOCKED_TARGET_ID)).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(TDEL)

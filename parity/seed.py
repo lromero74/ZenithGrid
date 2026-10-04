@@ -89,7 +89,12 @@ async def _populate(url: str) -> None:
             "INSERT INTO auth.permissions (id, name, description) VALUES "
             "(1, 'bots:read', 'Read bots'), (2, 'bots:write', NULL), (3, 'reports:read', 'Reports'), "
             "(4, 'games:play', NULL), (5, 'social:chat', NULL), (6, 'games:multiplayer', NULL), "
-            "(7, 'admin:users', NULL)",
+            "(7, 'admin:users', NULL), "
+            # v3.60.0 demo lockdown: write permissions the guarded routes require.
+            # Granted to the trader role only (same as migration
+            # add_preferences_write_permission: trader yes, viewer/Observers no).
+            "(8, 'preferences:write', NULL), (9, 'orders:write', NULL), (10, 'positions:write', NULL), "
+            "(11, 'templates:write', NULL), (12, 'templates:delete', NULL)",
             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
             f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}'), "
             f"(10, 'ephemeral', NULL, false, false, '{T0}')",
@@ -102,7 +107,8 @@ async def _populate(url: str) -> None:
             # Inserted out of id order on purpose: physical order differs from
             # id order, so any unordered nested-collection read diverges.
             "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES "
-            "(1,7),(1,5),(1,3),(1,2),(1,6),(1,1),(2,4),(2,1)",
+            "(1,7),(1,5),(1,3),(1,2),(1,6),(1,1),(2,4),(2,1),"
+            "(1,8),(1,9),(1,10),(1,11),(1,12)",
             "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
             f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
             f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
