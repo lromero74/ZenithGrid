@@ -42,6 +42,12 @@ class Side:
         return self.headers.get("content-type", "").startswith("application/json")
 
 
+RBAC_GAP = (
+    "v3.60.0 demo lockdown: viewer/non-trader gets 403 on Python; the Rust RBAC "
+    "port (require_permission) is pending, route pinned to Python in nginx"
+)
+
+
 @dataclass
 class Result:
     py: Side
@@ -50,6 +56,21 @@ class Result:
     rs_db: Optional[dict] = None
     ignore: set = field(default_factory=set)
     unordered: frozenset = frozenset()
+
+    def assert_rbac_gap(self, reason: str = "") -> "Result":
+        """Expected divergence: Python (v3.60.0 demo lockdown) denies a user
+        without the route's write permission with 403, while Rust has no
+        require_permission port yet and still serves it. Fails as soon as Rust
+        ports the check (statuses agree), so the gap cannot linger unnoticed.
+        The route is pinned to Python in nginx (parity/ledger.py PYTHON_ROUTED)
+        until the Rust RBAC port lands; replace this call with assert_same()."""
+        assert self.py.status == 403, (
+            f"expected Python 403 (RBAC), got {self.py.status}: {self.py.body[:300]!r}"
+        )
+        assert not (self.rs.status == 403 and self.rs.body == self.py.body), (
+            "Rust now matches the permission denial: switch this scenario back to assert_same()"
+        )
+        return self
 
     def assert_same(self) -> "Result":
         assert self.rs.status == self.py.status, (

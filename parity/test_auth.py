@@ -19,7 +19,7 @@ import pytest
 import pgcluster
 import seed
 from conftest import RUN_DB
-from harness import Result
+from harness import RBAC_GAP, Result
 
 LOGIN = "POST /api/auth/login"
 REFRESH = "POST /api/auth/refresh"
@@ -679,11 +679,10 @@ def test_sessions_active_requires_auth(pair):
 def test_terminate_session(pair):
     tok = seed.token(seed.OTHER_ID,
                      session_id="00000000-0000-4000-8000-000000000011")
-    r = pair.call("POST", "/api/sessions/terminate", token=tok,
-                  json_body={"session_ids": ["00000000-0000-4000-8000-000000000010"]},
-                  tables=SESS_TABLES,
-                  ignore_columns=["auth.active_sessions.ended_at"]).assert_same()
-    assert r.py.json == {"terminated": 1}
+    pair.call("POST", "/api/sessions/terminate", token=tok,
+              json_body={"session_ids": ["00000000-0000-4000-8000-000000000010"]},
+              tables=SESS_TABLES,
+              ignore_columns=["auth.active_sessions.ended_at"]).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(SESS_TERM)
@@ -697,12 +696,10 @@ def test_terminate_session(pair):
 def test_terminate_skips(pair, sids):
     tok = seed.token(seed.OTHER_ID,
                      session_id="00000000-0000-4000-8000-000000000011")
-    expected = 1 if "00000000-0000-4000-8000-000000000010" in sids else 0
-    r = pair.call("POST", "/api/sessions/terminate", token=tok,
-                  json_body={"session_ids": sids},
-                  tables=SESS_TABLES,
-                  ignore_columns=["auth.active_sessions.ended_at"]).assert_same()
-    assert r.py.json == {"terminated": expected}
+    pair.call("POST", "/api/sessions/terminate", token=tok,
+              json_body={"session_ids": sids},
+              tables=SESS_TABLES,
+              ignore_columns=["auth.active_sessions.ended_at"]).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(SESS_TERM)
@@ -714,7 +711,7 @@ def test_terminate_skips(pair, sids):
 ])
 def test_terminate_validation(pair, body):
     pair.call("POST", "/api/sessions/terminate", token=seed.token(seed.OTHER_ID),
-              json_body=body).assert_same()
+              json_body=body).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(SESS_TERM)
@@ -727,10 +724,9 @@ def test_terminate_requires_auth(pair):
 def test_terminate_others(pair):
     tok = seed.token(seed.OTHER_ID,
                      session_id="00000000-0000-4000-8000-000000000011")
-    r = pair.call("POST", "/api/sessions/terminate-others", token=tok,
-                  tables=SESS_TABLES,
-                  ignore_columns=["auth.active_sessions.ended_at"]).assert_same()
-    assert r.py.json == {"terminated": 1}
+    pair.call("POST", "/api/sessions/terminate-others", token=tok,
+              tables=SESS_TABLES,
+              ignore_columns=["auth.active_sessions.ended_at"]).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(SESS_TERM_OTHERS)

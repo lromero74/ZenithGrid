@@ -132,8 +132,8 @@ def test_close_requires_auth(pair):
 
 @pytest.mark.covers(CLOSE)
 def test_close_requires_positions_write(pair):
-    # User 2 holds no positions:write grant (only the superuser passes).
-    res = close(pair, seed.USER_ID, 99999, {"reason": "manual"}).assert_same()
+    # The viewer (user 4) holds no positions:write grant; the trader does (v3.60.0 seed).
+    res = close(pair, seed.OTHER_ID, 99999, {"reason": "manual"}).assert_same()
     assert res.py.status == 403
 
 
@@ -194,7 +194,7 @@ def test_modify_requires_auth(pair):
 
 @pytest.mark.covers(MODIFY)
 def test_modify_requires_positions_write(pair):
-    res = modify(pair, seed.USER_ID, 99999, {}).assert_same()
+    res = modify(pair, seed.OTHER_ID, 99999, {}).assert_same()
     assert res.py.status == 403
 
 
