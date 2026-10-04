@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.60.1] - 2026-10-04
+
+### Fixed
+
+- Deposits made from your linked bank through the Coinbase app (bank-funded purchases) and direct deposits are now recorded, so net deposits and the Dashboard's projected rate are correct. Internal USD/USDC conversions are not counted.
+- The transfer sync now reads your full transaction history instead of stopping after 1,000 entries, and reports failures instead of silently skipping data.
+
 ## [v3.60.0] - 2026-10-04
 
 ### Security
