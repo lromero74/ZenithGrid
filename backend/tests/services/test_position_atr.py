@@ -84,3 +84,33 @@ def test_no_http_client_is_constructed():
 def test_timeframe_defaults_to_five_minute():
     assert position_atr.atr_timeframe({}) == "FIVE_MINUTE"
     assert position_atr.atr_timeframe({"timeframe": "ONE_HOUR"}) == "ONE_HOUR"
+
+
+class SlowRedis(FakeRedis):
+    async def lrange(self, key, start, end):
+        await asyncio.sleep(30)
+        return []
+
+
+def test_blackholed_redis_is_bounded_and_returns_none(monkeypatch):
+    import time
+    monkeypatch.setattr(position_atr, "ATR_LOAD_TIMEOUT_SECONDS", 0.05)
+    pairs = [("ETH-USD", TF), ("BTC-USD", TF), ("SOL-USD", TF)]
+    t0 = time.monotonic()
+    got = _run(SlowRedis({}), pairs)
+    assert time.monotonic() - t0 < 1.0
+    assert got == {p: None for p in pairs}
+
+
+def test_pair_loads_run_concurrently(monkeypatch):
+    import time
+
+    class Delay(FakeRedis):
+        async def lrange(self, key, start, end):
+            await asyncio.sleep(0.2)
+            return []
+
+    pairs = [(f"P{i}-USD", TF) for i in range(5)]
+    t0 = time.monotonic()
+    _run(Delay({}), pairs)
+    assert time.monotonic() - t0 < 0.6
