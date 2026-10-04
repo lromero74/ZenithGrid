@@ -3528,6 +3528,7 @@
       "check_if_blacklisted",
       "get_ai_provider_setting",
       "get_category_settings",
+      "get_collapse_risk",
       "list_blacklisted_coins",
       "list_user_overrides",
       "remove_from_blacklist",
@@ -4377,6 +4378,40 @@
       "build_delist_reason",
       "parse_prior_category",
       "run_delist_risk_classifier_once"
+    ]
+  },
+  "backend/app/services/delist_risk/coingecko_supply.py": {
+    "classes": {},
+    "functions": [
+      "_get_page",
+      "_ratio",
+      "build_supply_table",
+      "fetch_supply_table",
+      "reset_supply_cache",
+      "usable_ratio"
+    ]
+  },
+  "backend/app/services/delist_risk/collapse_signals.py": {
+    "classes": {},
+    "functions": [
+      "_clean",
+      "_pct",
+      "compute_collapse_signals"
+    ]
+  },
+  "backend/app/services/delist_risk/collapse_store.py": {
+    "classes": {
+      "CollapseRisk": [
+        "blocking",
+        "describe"
+      ]
+    },
+    "functions": [
+      "_load_payload",
+      "get_collapse_risks",
+      "get_new_deal_block",
+      "reset_collapse_cache",
+      "save_collapse_risk"
     ]
   },
   "backend/app/services/delist_risk/metrics.py": {
@@ -6037,7 +6072,9 @@
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
+      "_reset_collapse_warn",
       "_run_new_position_preflight",
+      "_safe_new_deal_block",
       "_verify_buy_balance_toctou"
     ]
   },
