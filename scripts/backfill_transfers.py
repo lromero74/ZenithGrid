@@ -40,7 +40,8 @@ async def _main(args) -> int:
         )
         mode = "APPLY" if args.apply else "DRY-RUN"
         print(f"[{mode}] account {account.id}: {count} transfer(s) {'inserted' if args.apply else 'would be inserted'}"
-              f", {report.updated} updated, partial={report.partial} failed_wallets={len(report.failed_wallets)}")
+              f", {report.updated} updated, partial={report.partial} failed_wallets={len(report.failed_wallets)}"
+              f" unresolved_buy_legs={len(report.unresolved)}")
         for p in sorted(report.planned, key=lambda p: p["occurred_at"]):
             print(f"  {p['occurred_at']:%Y-%m-%d %H:%M} {p['transfer_type']:<10} "
                   f"{p['amount_usd'] if p['amount_usd'] is not None else p['amount']:>12} "

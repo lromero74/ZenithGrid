@@ -42,10 +42,11 @@ class TransferSyncReport:
     failed_wallets: List[str] = field(default_factory=list)
     updated: int = 0
     planned: List[dict] = field(default_factory=list)  # dry_run only: would-be inserts
+    unresolved: List[str] = field(default_factory=list)  # buy legs not imported (bad timestamp/amount)
 
     @property
     def partial(self) -> bool:
-        return bool(self.failed_wallets)
+        return bool(self.failed_wallets or self.unresolved)
 
 
 def _naive_utc(iso: str) -> datetime:
@@ -154,7 +155,9 @@ async def sync_transfers(
                 return []
 
     fetched = await asyncio.gather(*(_fetch(u) for u in account_uuids))
-    resolved = resolve_bank_funded_buys([t for transfers in fetched for t in transfers])
+    resolved = resolve_bank_funded_buys(
+        [t for transfers in fetched for t in transfers], report.unresolved
+    )
 
     # Completed transfers with external_ids (pending ones are re-checked later)
     valid_transfers = [

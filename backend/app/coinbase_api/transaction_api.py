@@ -143,6 +143,7 @@ async def get_all_transfers(
 
             normalized = _normalize_transaction(txn)
             if normalized:
+                normalized["wallet_uuid"] = account_uuid
                 transfers.append(normalized)
 
         pagination = result.get("pagination", {})
@@ -160,7 +161,9 @@ async def get_all_transfers(
     return transfers
 
 
-def resolve_bank_funded_buys(transfers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def resolve_bank_funded_buys(
+    transfers: List[Dict[str, Any]], unresolved: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     """
     Turn the "buy_leg" rows from get_all_transfers() (all wallets combined)
     into final transfers.
@@ -171,26 +174,44 @@ def resolve_bank_funded_buys(transfers: List[Dict[str, Any]]) -> List[Dict[str, 
     cost. Matched pairs are internal conversions and are dropped.
     """
     out = [t for t in transfers if t["transfer_type"] != "buy_leg"]
-    legs = [t for t in transfers if t["transfer_type"] == "buy_leg"]
-    credits = [t for t in legs if t["buy_sign"] > 0]
-    debits = [t for t in legs if t["buy_sign"] < 0]
-    used: set = set()
+    credits, debits = [], []
+    for t in transfers:
+        if t["transfer_type"] != "buy_leg":
+            continue
+        t_dt = parse_coinbase_datetime(t.get("occurred_at"))
+        usd = t.get("amount_usd")
+        if t_dt is None or not isinstance(usd, (int, float)) or usd <= 0:
+            # Cannot be paired reliably: never silently turn it into a deposit.
+            logger.error(f"Transfer buy leg {t.get('external_id')} is unresolved (bad timestamp/amount); not imported")
+            if unresolved is not None:
+                unresolved.append(t.get("external_id"))
+            continue
+        (credits if t["buy_sign"] > 0 else debits).append((t, t_dt))
+    matched: set = set()  # indexes into credits
 
-    for c in sorted(credits, key=lambda t: t["occurred_at"]):
-        c_dt = parse_coinbase_datetime(c["occurred_at"])
-        match = None
-        for i, d in enumerate(debits):
-            if i in used:
+    # Debit-driven: each conversion debit claims the nearest-in-time credit on another
+    # wallet; on equal gaps the credit at/after the debit wins (a conversion's credit
+    # follows its debit), then input order.
+    for d, d_dt in sorted(debits, key=lambda p: p[1]):
+        best = None
+        for i, (c, c_dt) in enumerate(credits):
+            if i in matched:
                 continue
+            w_c, w_d = c.get("wallet_uuid"), d.get("wallet_uuid")
+            if w_c is not None and w_c == w_d:
+                continue  # a conversion's legs are on different wallets
             tol = max(BUY_PAIR_ABS_TOLERANCE_USD, BUY_PAIR_REL_TOLERANCE * c["amount_usd"])
             if abs(d["amount_usd"] - c["amount_usd"]) > tol:
                 continue
-            d_dt = parse_coinbase_datetime(d["occurred_at"])
-            if c_dt and d_dt and abs((c_dt - d_dt).total_seconds()) <= BUY_PAIR_WINDOW_SECONDS:
-                match = i
-                break
-        if match is not None:
-            used.add(match)
+            delta = (c_dt - d_dt).total_seconds()
+            key = (abs(delta), 0 if delta >= 0 else 1, i)
+            if abs(delta) <= BUY_PAIR_WINDOW_SECONDS and (best is None or key < best):
+                best = key
+        if best is not None:
+            matched.add(best[2])
+
+    for i, (c, _c_dt) in enumerate(credits):
+        if i in matched:
             continue
         out.append({
             "external_id": c["external_id"],
