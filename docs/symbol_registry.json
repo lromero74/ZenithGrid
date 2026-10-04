@@ -1466,7 +1466,12 @@
         "extract_required_indicators"
       ]
     },
-    "functions": []
+    "functions": [
+      "_prev_cache_get",
+      "_prev_cache_put",
+      "clear_prev_candle_cache",
+      "prev_candle_cache_size"
+    ]
   },
   "backend/app/indicators/phase_conditions.py": {
     "classes": {
@@ -2989,7 +2994,8 @@
     "functions": [
       "_apply_fair_pair_slice",
       "_load_positions_and_feed_gate",
-      "_process_pairs_sequentially"
+      "_process_pairs_sequentially",
+      "_run_pair_phase"
     ]
   },
   "backend/app/monitor/bull_flag_processor.py": {
@@ -4626,6 +4632,27 @@
       "place_limit_close"
     ]
   },
+  "backend/app/services/loop_health.py": {
+    "classes": {
+      "BotCycleTracker": [
+        "__init__",
+        "_stale_after",
+        "check_stale",
+        "forget",
+        "record_cycle",
+        "snapshot"
+      ],
+      "LoopLagSampler": [
+        "__init__",
+        "record",
+        "run",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "health_snapshot"
+    ]
+  },
   "backend/app/services/manual_trade_service.py": {
     "classes": {},
     "functions": [
@@ -5748,7 +5775,8 @@
         "_calculate_qfl_indicators",
         "_calculate_traditional_indicators",
         "_calculate_vwap_bounce_indicators",
-        "_load_previous_indicators"
+        "_load_previous_indicators",
+        "_prev_cache_key"
       ]
     },
     "functions": []

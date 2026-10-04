@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, memo, lazy, Suspense } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getDaysForTimeRange, type TimeRange } from '../components/trading/accountValueChartData'
-import { rateDenominator, projectedRatePct, rateUnavailableReason, periodCapitalBasis, compoundedReturnUsd, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
+import { rateDenominator, projectedRatePct, rateUnavailableReason, periodCapitalBasis, periodStartSnapshot, compoundedReturnUsd, parseRateBasis, RATE_BASIS_STORAGE_KEY, DEFAULT_RATE_BASIS, type RateBasis } from '../utils/projectedRate'
 import { botsApi, positionsApi, authFetch, transfersApi, accountValueApi } from '../services/api'
 import { formatUsd } from '../utils/numberFormat'
 import {
@@ -131,11 +131,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     enabled: deferredQueriesEnabled && !!selectedAccount?.id,
     refetchInterval: 300000,
   })
-  const periodStart = useMemo(() => {
-    let first: NonNullable<typeof periodHistory>[number] | null = null
-    for (const s of periodHistory ?? []) if (first === null || s.timestamp < first.timestamp) first = s
-    return first
-  }, [periodHistory])
+  const periodStart = useMemo(() => periodStartSnapshot(periodHistory), [periodHistory])
   // Net transfers within the period, for the SELECTED account only (account-scoped)
   const { data: netDepositSummary } = useQuery({
     queryKey: ['transfer-net-deposits', selectedAccount?.id, periodStart?.date],
@@ -237,9 +233,11 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       weeklyPct: rate(projectPnl(7)),
       monthlyPct: rate(projectPnl(30)),
       yearlyPct: rate(projectPnl(365)),
+      compDaily: compoundReturn(1),
       compWeekly: compoundReturn(7),
       compMonthly: compoundReturn(30),
       compYearly: compoundReturn(365),
+      compDailyPct: compoundPct(1),
       compWeeklyPct: compoundPct(7),
       compMonthlyPct: compoundPct(30),
       compYearlyPct: compoundPct(365),
@@ -247,7 +245,9 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   }, [bots, showStoppedBots, accountValueSummary, rateBasis, netDepositsUsd])
 
   const rateTitle = projections?.rateUnavailable
-    ? rateUnavailableReason(rateBasis, netDepositsUsd, formatUsd) : undefined
+    ? rateUnavailableReason(rateBasis, {
+      basisUsd: netDepositsUsd, startValueUsd: periodStart?.total_value_usd, netTransfersUsd: netDepositSummary?.net_deposits_usd,
+    }, formatUsd) : undefined
   const compTitle = projections?.compUnavailable ? rateUnavailableReason('current_value') : undefined
 
   const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)
@@ -495,7 +495,10 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                 </tr>
                 <tr>
                   <td className="px-2 sm:px-4 py-1 text-sm text-slate-400">Compounded</td>
-                  <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>—</td>
+                  <td className={`px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
+                    {projections.fmtComp(projections.compDaily)}
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compDailyPct)}%)</span>
+                  </td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compWeekly)}
                     <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compWeeklyPct)}%)</span>

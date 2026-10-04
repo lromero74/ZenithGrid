@@ -37,6 +37,7 @@ from app.auth.dependencies import get_current_user, require_permission, require_
 from app.performance_metrics import get_performance_snapshot, record_client_timings
 from app.market_stream.health import read_published_stream_health
 from app.redis_client import get_redis
+from app.services.loop_health import health_snapshot as loop_health_snapshot
 from app.services.brand_service import get_brand, get_brand_images_dir
 from app.static_cache import resolve_safe_static_path
 from app.schemas import (
@@ -182,13 +183,17 @@ def is_update_available(current_version: str, latest_version: str) -> bool:
 @router.get("/api/health/version")
 async def health_check():
     """Health check endpoint — returns status, version, and process uptime."""
-    return {
+    payload = {
         "status": "ok",
         "version": get_git_version_cached(),
         "process_role": settings.process_role,
         "single_user_mode": settings.single_user_mode,
         "started_at": _STARTUP_TIME,
     }
+    if settings.process_role == "trader":
+        # Starvation alarm (trader port is not publicly routed; never expose on web).
+        payload.update(loop_health_snapshot())
+    return payload
 
 
 async def _published_stream_health() -> dict:

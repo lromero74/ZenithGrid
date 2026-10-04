@@ -15,6 +15,24 @@
 
 - Price bar: ATR now loads more safely, and the take-profit price agrees with older bot configs.
 
+## [v3.59.8] - 2026-10-04
+
+### Fixed
+
+- The daily compounded value (and its percentage) in the Projected PnL table shows again; it was a blank dash.
+- Projected PnL percentages no longer disappear when the chart period starts with an empty (zero-value) account snapshot: the rate basis is the account value at the first real snapshot of the chart period plus net deposits since then. When the basis cannot be computed, the tooltip now shows the basis tested (start value + net transfers).
+
+## [v3.59.7] - 2026-10-04
+
+### Fixed
+
+- Bots no longer miss take-profit exits when the trader gets busy: crossing conditions (e.g. "BB% crossing below 90") are now judged from the price candles, so a cross that happened between two checks still triggers the sell.
+- Deals you already hold are checked first on every bot cycle, so a slow scan for new coins can no longer delay their exits or safety orders.
+
+### Added
+
+- The trader now reports event-loop lag and how long each bot's cycle takes in its health check, and warns when it starts falling behind.
+
 ## [v3.59.6] - 2026-10-04
 
 ### Changed

@@ -16,7 +16,44 @@ Supports:
 """
 
 import math
-from typing import Any, Dict, List, Set
+import threading
+from collections import OrderedDict
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from app.constants import PREV_CANDLE_CACHE_MAX_ENTRIES
+
+# Per-process LRU of prior-closed-candle indicator values (market data only, no account data).
+# Key = (caller key e.g. (product, timeframe), required set, last-closed-candle start/close,
+# prior-closed-candle start/close): it changes at every candle close, so a stale entry can never
+# stand in for a newer candle (unlike the old previous-evaluation snapshot).
+_prev_cache: "OrderedDict[tuple, Dict[str, float]]" = OrderedDict()
+_prev_cache_lock = threading.Lock()
+
+
+def clear_prev_candle_cache() -> None:
+    with _prev_cache_lock:
+        _prev_cache.clear()
+
+
+def prev_candle_cache_size() -> int:
+    with _prev_cache_lock:
+        return len(_prev_cache)
+
+
+def _prev_cache_get(key: tuple) -> Optional[Dict[str, float]]:
+    with _prev_cache_lock:
+        value = _prev_cache.get(key)
+        if value is not None:
+            _prev_cache.move_to_end(key)
+        return value
+
+
+def _prev_cache_put(key: tuple, value: Dict[str, float]) -> None:
+    with _prev_cache_lock:
+        _prev_cache[key] = value
+        _prev_cache.move_to_end(key)
+        while len(_prev_cache) > PREV_CANDLE_CACHE_MAX_ENTRIES:
+            _prev_cache.popitem(last=False)
 
 
 class IndicatorCalculator:
@@ -38,6 +75,7 @@ class IndicatorCalculator:
     def calculate_all_indicators(
         self, candles: List[Dict[str, Any]], required_indicators: Set[str],
         calculate_previous: bool = False, previous_indicators_cache: Dict[str, float] = None,
+        prev_cache_key: Optional[Tuple[Any, ...]] = None,
     ) -> Dict[str, float]:
         """
         Calculate all required indicators from candle data
@@ -182,21 +220,28 @@ class IndicatorCalculator:
         # We need at least 4 candles total: 3 closed + 1 incomplete
         # This gives us 2 closed candles to compare (current closed vs previous closed)
         if calculate_previous and len(candles) > 3:
-            # E10: Use cached previous indicators if available (skip recursive calculation)
-            if previous_indicators_cache:
-                for key, value in previous_indicators_cache.items():
-                    if not key.startswith("prev_"):
-                        indicators[f"prev_{key}"] = value
-            else:
-                # Recursively calculate indicators using candles[:-1]
-                # The recursive call will then use candles[:-1][:-1] = candles[:-2] for its closed_candles
-                # This gives us indicators from the SECOND-to-last closed candle
+            # Prior-closed-candle values, cached per candle close when the caller supplies a key.
+            # NEVER derived from the previous evaluation's snapshot (see previous_indicators_cache).
+            cache_key = None
+            if prev_cache_key is not None:
+                last, before = candles[-2], candles[-3]
+                cache_key = (
+                    prev_cache_key, frozenset(required_indicators),
+                    str(last.get("start")), last.get("close"),
+                    str(before.get("start")), before.get("close"),
+                )
+            prev_indicators = _prev_cache_get(cache_key) if cache_key is not None else None
+            if prev_indicators is None:
+                # Recursively calculate indicators using candles[:-1]; this gives indicators
+                # from the SECOND-to-last closed candle.
                 prev_indicators = self.calculate_all_indicators(
                     candles[:-1], required_indicators, calculate_previous=False
                 )
-                # Add prev_ prefix to all keys (including price for BB% crossing detection)
-                for key, value in prev_indicators.items():
-                    indicators[f"prev_{key}"] = value
+                if cache_key is not None:
+                    _prev_cache_put(cache_key, prev_indicators)
+            # Add prev_ prefix to all keys (including price for BB% crossing detection)
+            for key, value in prev_indicators.items():
+                indicators[f"prev_{key}"] = value
 
         return indicators
 
