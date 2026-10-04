@@ -636,11 +636,17 @@
     ]
   },
   "backend/app/coinbase_api/transaction_api.py": {
-    "classes": {},
+    "classes": {
+      "TransferFetchError": [
+        "__init__"
+      ]
+    },
     "functions": [
       "_normalize_transaction",
       "get_all_transfers",
-      "get_transactions"
+      "get_transactions",
+      "parse_coinbase_datetime",
+      "resolve_bank_funded_buys"
     ]
   },
   "backend/app/config.py": {
@@ -5543,8 +5549,16 @@
     ]
   },
   "backend/app/services/transfer_sync_service.py": {
-    "classes": {},
+    "classes": {
+      "TransferSyncReport": [
+        "partial"
+      ]
+    },
     "functions": [
+      "_apply_update",
+      "_default_since",
+      "_log_partial",
+      "_naive_utc",
       "run_transfer_sync_once",
       "sync_all_user_transfers",
       "sync_transfers"
