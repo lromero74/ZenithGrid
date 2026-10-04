@@ -101,6 +101,24 @@ def fee_adjusted_tp_floor(position, target_pct: float,
     return ((1.0 + f) * (1.0 + t) / (1.0 - f) - 1.0) * 100.0
 
 
+def resolve_take_profit_mode(config) -> str:
+    """The take-profit mode the sell gate uses, inferring it for legacy configs.
+
+    An explicit ``take_profit_mode`` wins; otherwise ``trailing_take_profit`` means
+    trailing, ``min_profit_for_conditions`` means minimum, else fixed. The single
+    authority for both the gate and the price-bar threshold.
+    """
+    config = config or {}
+    mode = config.get("take_profit_mode")
+    if mode is not None:
+        return mode
+    if config.get("trailing_take_profit", False):
+        return "trailing"
+    if config.get("min_profit_for_conditions") is not None:
+        return "minimum"
+    return "fixed"
+
+
 def tp_min_profit_price(position, target_pct: Optional[float]) -> Optional[float]:
     """Price at which the take-profit gate's net-of-fees floor is cleared (long only).
 

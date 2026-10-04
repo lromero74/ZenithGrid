@@ -197,3 +197,12 @@ class TestComputeTpMinProfitPrice:
         assert compute_tp_min_profit_price(self._pos({}), None) is None
         minimum = compute_tp_min_profit_price(self._pos({"take_profit_mode": "minimum"}), None)
         assert minimum == compute_tp_min_profit_price(self._pos({"take_profit_percentage": 3.0}), None)
+
+    def test_legacy_minimum_config_without_mode_defaults_to_three(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        legacy = compute_tp_min_profit_price(self._pos({"min_profit_for_conditions": 1.0}), None)
+        assert legacy == compute_tp_min_profit_price(self._pos({"take_profit_percentage": 3.0}), None)
+
+    def test_legacy_trailing_config_without_mode_and_target_stays_none(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        assert compute_tp_min_profit_price(self._pos({"trailing_take_profit": True}), None) is None

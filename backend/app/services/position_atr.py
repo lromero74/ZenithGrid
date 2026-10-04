@@ -8,6 +8,7 @@ the host IP and REST budget with the trader. Missing or short history -> None, a
 UI falls back to its percent scale.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, Iterable, Optional, Tuple
 
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEFRAME = "FIVE_MINUTE"  # same default as services.candle_requirements
 ATR_HISTORY_CAPACITY = 100
+ATR_LOAD_TIMEOUT_SECONDS = 0.5  # whole ATR step; a stalled Redis must not stall the positions list
 
 
 def atr_timeframe(config: Optional[Dict[str, Any]]) -> str:
@@ -51,12 +53,21 @@ async def load_atr_14_map(
 ) -> Dict[Tuple[str, str], Optional[float]]:
     """ATR(14) per unique (product_id, timeframe) from Redis stream history; no network."""
     store = _history_store(redis)
-    out: Dict[Tuple[str, str], Optional[float]] = {}
-    for pair in sorted(set(pairs)):
+    unique = sorted(set(pairs))
+
+    async def _one(pair: Tuple[str, str]) -> Optional[float]:
         try:
             history = await store.load_history(pair[0], pair[1], capacity=ATR_HISTORY_CAPACITY)
-            out[pair] = atr_14_from_candles(history)
+            return atr_14_from_candles(history)
         except Exception as exc:  # fail soft: the price bar just uses its percent scale
             logger.debug("ATR history unavailable for %s/%s: %s", pair[0], pair[1], exc)
-            out[pair] = None
-    return out
+            return None
+
+    try:
+        values = await asyncio.wait_for(
+            asyncio.gather(*(_one(p) for p in unique)), timeout=ATR_LOAD_TIMEOUT_SECONDS
+        )
+    except asyncio.TimeoutError:
+        logger.warning("ATR history load timed out after %.2fs; using percent scale", ATR_LOAD_TIMEOUT_SECONDS)
+        return {p: None for p in unique}
+    return dict(zip(unique, values))
