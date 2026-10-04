@@ -146,3 +146,37 @@ async def test_existing_deal_dca_never_consults_collapse_gate():
     assert res == (True, 5.0, "dca")
     dca.assert_awaited()
     gate.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_deal_gate_error_fails_open_and_buy_proceeds():
+    ctx = _ctx()
+    p1, p2, _ = _gate_patches(None)
+    with p1, p2, patch.object(bd, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("redis down"))):
+        await bd._decide_buy(ctx, {"price": 1.0}, None, 100.0, None)
+    ctx.strategy.should_buy.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_deal_gate_error_warns_once_per_interval():
+    bd._reset_collapse_warn()
+    ctx = _ctx()
+    p1, p2, _ = _gate_patches(None)
+    with p1, p2, patch.object(bd, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("x"))), \
+         patch.object(bd.logger, "warning") as warn:
+        for _ in range(3):
+            await bd._decide_buy(ctx, {"price": 1.0}, None, 100.0, None)
+    assert warn.call_count == 1
+
+
+def test_sell_path_does_not_consult_collapse_gate():
+    from app.trading_engine.signal_processor import sell_decision
+    assert not hasattr(sell_decision, "get_new_deal_block")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("coins", [[1, 2], "oops", None, 5])
+async def test_non_dict_coins_payload_fails_open(db_session, coins):
+    cs._cache = (__import__("time").monotonic(), {"computed_at": NOW.isoformat(), "coins": coins})
+    assert await cs.get_collapse_risks(db_session, NOW) == {}
+    assert await cs.get_new_deal_block(db_session, "ROBO", NOW) is None

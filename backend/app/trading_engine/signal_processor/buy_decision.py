@@ -7,6 +7,7 @@ code-quality Phase 5.1.
 
 import asyncio
 import logging
+import time
 import weakref
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional, Tuple
@@ -369,6 +370,29 @@ async def _evaluate_blacklist_category(
     return False, coin_category, block_reason
 
 
+_COLLAPSE_WARN_INTERVAL = 600.0
+_collapse_warn_last: Optional[float] = None
+
+
+def _reset_collapse_warn() -> None:
+    global _collapse_warn_last
+    _collapse_warn_last = None
+
+
+async def _safe_new_deal_block(ctx: TradeContext):
+    """Collapse-risk gate that fails open: any error means no block (advisory only)."""
+    global _collapse_warn_last
+    try:
+        return await get_new_deal_block(ctx.db, ctx.product_id.split("-")[0])
+    except Exception as exc:  # noqa: BLE001 - advisory gate must never break the buy path
+        now = time.monotonic()
+        if _collapse_warn_last is None or now - _collapse_warn_last >= _COLLAPSE_WARN_INTERVAL:
+            _collapse_warn_last = now
+            logger.warning("Collapse-risk gate failed open (%s: %s); suppressing repeats for %ds",
+                           type(exc).__name__, exc, int(_COLLAPSE_WARN_INTERVAL))
+        return None
+
+
 async def _decide_buy(
     ctx: TradeContext, signal_data: Dict[str, Any],
     position: Optional[Position], quote_balance: float,
@@ -425,7 +449,7 @@ async def _decide_buy(
     if not allowed:
         return False, 0, block_reason
 
-    collapse_block = await get_new_deal_block(ctx.db, ctx.product_id.split("-")[0])
+    collapse_block = await _safe_new_deal_block(ctx)
     if collapse_block is not None:
         reason = f"skipped: {collapse_block.describe()}; no new deals (open deals unaffected)"
         logger.info(f"  🚫 {ctx.product_id} {reason}")
