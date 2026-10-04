@@ -38,7 +38,7 @@ def test_traditional_indicators_report_missing_timeframe_history():
     harness.indicator_calculator.calculate_all_indicators.assert_not_called()
 
 
-def test_traditional_indicators_projects_prior_state_per_timeframe():
+def test_traditional_indicators_never_pass_prior_snapshot_to_calculator():
     harness = IndicatorHarness()
     timeframes = ("ONE_MINUTE", "THREE_MINUTE", "FIVE_MINUTE", "ONE_DAY")
     harness.phase_evaluator.get_required_indicators_from_expression.side_effect = [
@@ -57,7 +57,7 @@ def test_traditional_indicators_projects_prior_state_per_timeframe():
     }
     harness.previous_indicators["prev_ONE_MINUTE_rsi_14"] = 39.0
 
-    def calculate(candles, required, *, calculate_previous, previous_indicators_cache):
+    def calculate(candles, required, *, calculate_previous, previous_indicators_cache=None, prev_cache_key=None):
         assert calculate_previous is True
         values = {"price": 101.0, "volume": 1_001.0}
         for indicator in required:
@@ -80,16 +80,11 @@ def test_traditional_indicators_projects_prior_state_per_timeframe():
     timeframe_by_candles = {id(candles): timeframe for timeframe, candles in candles_by_timeframe.items()}
     for call in calls:
         timeframe = timeframe_by_candles[id(call.args[0])]
-        prior = call.kwargs["previous_indicators_cache"]
-        assert prior == {
-            "price": 100.0 + timeframes.index(timeframe),
-            "volume": 1_000.0 + timeframes.index(timeframe),
-            "rsi_14": 40.0 + timeframes.index(timeframe),
-        }
+        # prev_ must come from the prior closed candle, never the previous evaluation snapshot
+        assert not call.kwargs.get("previous_indicators_cache")
+        assert timeframe in timeframes
 
     assert "prev_ONE_MINUTE_ONE_MINUTE_rsi_14" not in indicators
-    assert "prev_ONE_MINUTE_rsi_14" in indicators
-    assert "prev_THREE_MINUTE_rsi_14" in indicators
     assert len(json.dumps(indicators, separators=(",", ":")).encode()) <= MAX_INDICATOR_STATE_BYTES
 
 

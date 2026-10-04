@@ -188,6 +188,29 @@ class TestVersionEndpoint:
 
         assert response.json()["single_user_mode"] is True
 
+    def test_trader_health_includes_starvation_alarm_fields(self):
+        """Guard: trader /api/health exposes event-loop lag + per-bot cycle age."""
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+        with patch("app.routers.system_router.get_git_version_cached", return_value="v-test"), \
+                patch.object(system_router.settings, "process_role", "trader"):
+            body = TestClient(app).get("/api/health").json()
+        assert set(body["event_loop_lag"]) >= {"last_s", "max_s", "sustained", "samples"}
+        assert isinstance(body["bot_cycles"], dict)
+
+    def test_web_health_does_not_expose_bot_cycles(self):
+        """Guard: the public web role must not leak per-bot cycle data."""
+        from app.routers import system_router
+
+        app = FastAPI()
+        app.include_router(system_router.router)
+        with patch("app.routers.system_router.get_git_version_cached", return_value="v-test"), \
+                patch.object(system_router.settings, "process_role", "web"):
+            body = TestClient(app).get("/api/health").json()
+        assert "bot_cycles" not in body and "event_loop_lag" not in body
+
 
 class TestMarketStreamHealthEndpoint:
     def _app(self):
