@@ -9,6 +9,7 @@ from app.services.delist_risk import collapse_store as cs
 from app.services.delist_risk.collapse_signals import COLLAPSE_BLOCK_SCORE, CollapseSignals
 from app.services.delist_risk.metrics import CoinMetrics
 from app.trading_engine.signal_processor import buy_decision as bd
+from app.trading_engine.signal_processor import collapse_gate as cg
 from app.trading_engine.trade_context import TradeContext
 
 NOW = datetime(2026, 10, 3, 12, tzinfo=timezone.utc)
@@ -110,7 +111,9 @@ def _gate_patches(risk):
     return (
         patch.object(bd, "_run_new_position_preflight", AsyncMock(return_value=(False, "", 0))),
         patch.object(bd, "_evaluate_blacklist_category", AsyncMock(return_value=(True, "APPROVED", ""))),
-        patch.object(bd, "get_new_deal_block", AsyncMock(return_value=risk)),
+        # get_new_deal_block moved to collapse_gate when that module was split
+        # out of buy_decision; patch it where the gate now resolves it.
+        patch.object(cg, "get_new_deal_block", AsyncMock(return_value=risk)),
     )
 
 
@@ -139,7 +142,7 @@ async def test_new_deal_gate_passes_when_not_blocked():
 async def test_existing_deal_dca_never_consults_collapse_gate():
     ctx = _ctx()
     gate = AsyncMock(return_value=cs.CollapseRisk(9, ["x"], [], NOW))
-    with patch.object(bd, "get_new_deal_block", gate), \
+    with patch.object(cg, "get_new_deal_block", gate), \
          patch.object(bd, "_decide_buy_dca", AsyncMock(return_value=(True, 5.0, "dca"))) as dca, \
          patch.object(bd, "get_product_minimums", AsyncMock(return_value={})):
         res = await bd._decide_buy(ctx, {"price": 1.0}, MagicMock(), 100.0, None)
@@ -152,18 +155,18 @@ async def test_existing_deal_dca_never_consults_collapse_gate():
 async def test_new_deal_gate_error_fails_open_and_buy_proceeds():
     ctx = _ctx()
     p1, p2, _ = _gate_patches(None)
-    with p1, p2, patch.object(bd, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("redis down"))):
+    with p1, p2, patch.object(cg, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("redis down"))):
         await bd._decide_buy(ctx, {"price": 1.0}, None, 100.0, None)
     ctx.strategy.should_buy.assert_awaited()
 
 
 @pytest.mark.asyncio
 async def test_new_deal_gate_error_warns_once_per_interval():
-    bd._reset_collapse_warn()
+    cg._reset_collapse_warn()
     ctx = _ctx()
     p1, p2, _ = _gate_patches(None)
-    with p1, p2, patch.object(bd, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("x"))), \
-         patch.object(bd.logger, "warning") as warn:
+    with p1, p2, patch.object(cg, "get_new_deal_block", AsyncMock(side_effect=RuntimeError("x"))), \
+         patch.object(cg.logger, "warning") as warn:
         for _ in range(3):
             await bd._decide_buy(ctx, {"price": 1.0}, None, 100.0, None)
     assert warn.call_count == 1
