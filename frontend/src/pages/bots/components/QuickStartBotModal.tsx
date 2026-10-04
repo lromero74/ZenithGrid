@@ -19,6 +19,7 @@ interface QuickStartBotModalProps {
   onSaveAsTemplate: (bot: Bot) => void
   savingTemplateBotId?: number | null
   canWrite?: boolean
+  canSaveTemplate?: boolean
 }
 
 const STRATEGY_ICONS: Record<string, typeof Cpu> = {
@@ -56,6 +57,7 @@ export function QuickStartBotModal({
   onSaveAsTemplate,
   savingTemplateBotId = null,
   canWrite = true,
+  canSaveTemplate = true,
 }: QuickStartBotModalProps) {
   const [viewing, setViewing] = useState<ViewingEntry | null>(null)
 
@@ -151,6 +153,7 @@ export function QuickStartBotModal({
                       onCopy={copyBot}
                       onSaveAsTemplate={onSaveAsTemplate}
                       canWrite={canWrite}
+                      canSaveTemplate={canSaveTemplate}
                     />
                   ))}
                 </Section>
@@ -275,7 +278,7 @@ function SampleCard({ bot, onView, onCopy, onEdit, canWrite }: {
   )
 }
 
-function MyBotCard({ bot, alreadySaved, saving, onView, onCopy, onSaveAsTemplate, canWrite }: {
+function MyBotCard({ bot, alreadySaved, saving, onView, onCopy, onSaveAsTemplate, canWrite, canSaveTemplate }: {
   bot: Bot
   alreadySaved: boolean
   saving: boolean
@@ -283,6 +286,7 @@ function MyBotCard({ bot, alreadySaved, saving, onView, onCopy, onSaveAsTemplate
   onCopy: (b: Bot) => void
   onSaveAsTemplate: (b: Bot) => void
   canWrite: boolean
+  canSaveTemplate: boolean
 }) {
   const pairCount = bot.product_ids?.length || (bot.product_id ? 1 : 0)
 
@@ -312,7 +316,7 @@ function MyBotCard({ bot, alreadySaved, saving, onView, onCopy, onSaveAsTemplate
           Copy
         </button>
       )}
-      {canWrite && (
+      {canWrite && canSaveTemplate && (
         <button
           onClick={() => !alreadySaved && !saving && onSaveAsTemplate(bot)}
           disabled={alreadySaved || saving}

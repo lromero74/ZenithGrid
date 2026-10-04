@@ -21,7 +21,7 @@ from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.database import get_db
 from app.models import Settings, User
-from app.auth.dependencies import get_current_user, require_permission, require_superuser, Perm
+from app.auth.dependencies import require_permission, require_superuser, Perm
 from app.position_routers.dependencies import get_coinbase
 from app.schemas import SettingsUpdate, TestConnectionRequest
 
@@ -124,7 +124,10 @@ async def update_settings(
 
 
 @router.post("/test-connection")
-async def test_connection(request: TestConnectionRequest, current_user: User = Depends(get_current_user)):
+async def test_connection(
+    request: TestConnectionRequest,
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
+):
     """Test Coinbase API connection with provided credentials"""
     try:
         # Create a temporary client with the provided credentials

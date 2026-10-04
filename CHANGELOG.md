@@ -56,7 +56,6 @@
 ### Fixed
 
 - Account totals no longer show another account's value for a moment after switching accounts.
-- Overall stats update right after a position closes instead of waiting for the next refresh.
 
 ## [v3.59.0] - 2026-10-03
 

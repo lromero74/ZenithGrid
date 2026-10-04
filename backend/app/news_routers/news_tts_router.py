@@ -32,7 +32,7 @@ from app.database import async_session_maker, get_db
 from app.models import (
     ArticleTTS, User, UserArticleTTSHistory, UserVoiceSubscription,
 )
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.paths import TTS_CACHE_DIR
 
 logger = logging.getLogger(__name__)
@@ -753,7 +753,7 @@ async def get_voice_subscriptions(
 @router.put("/tts/voice-subscriptions")
 async def update_voice_subscriptions(
     body: VoiceSubscriptionUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
     db: AsyncSession = Depends(get_db),
 ):
     """Batch update user's voice subscription preferences."""
@@ -793,7 +793,7 @@ class TTSPrepareRequest(BaseModel):
 @router.post("/tts/prepare")
 async def prepare_tts(
     body: TTSPrepareRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ):
     """Pre-generate TTS for an article without returning audio.
 

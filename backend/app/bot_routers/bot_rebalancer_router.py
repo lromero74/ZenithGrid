@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, Perm, require_permission
 from app.bot_routers.schemas import BotResponse, BotRebalancerSaveRequest
 from app.bot_routers.bot_crud_router import sanitize_bot_response
 from app.database import get_db
@@ -97,7 +97,7 @@ async def get_rebalancer_state(
 async def save_rebalancer(
     payload: BotRebalancerSaveRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.BOTS_WRITE)),
 ) -> Dict[str, bool]:
     """
     Saves rebalancer settings for one currency group.

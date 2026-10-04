@@ -7,6 +7,7 @@
  * (BTC-PERP); `leverage` applies the perps return multiplier.
  */
 import { useMemo, useState } from 'react'
+import { useHasPermission } from '../hooks/usePermission'
 import { backtestingApi, type BacktestResult } from '../services/api'
 import {
   buildBullFlagPerpsRequest,
@@ -35,6 +36,7 @@ function Metric({ label, value, tone }: { label: string; value: string; tone?: '
 }
 
 export default function PerpsBacktest() {
+  const canWritePrefs = useHasPermission('preferences:write')
   const [form, setForm] = useState<PerpsBacktestForm>({
     ...DEFAULT_PERPS_BACKTEST_FORM,
     startDate: isoDaysAgo(30),
@@ -131,7 +133,7 @@ export default function PerpsBacktest() {
         </label>
       </div>
 
-      <button onClick={run} disabled={loading}
+      <button onClick={run} disabled={loading || !canWritePrefs}
         className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded px-4 py-2 text-sm font-medium">
         {loading ? 'Running…' : 'Run backtest'}
       </button>

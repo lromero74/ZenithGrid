@@ -60,13 +60,13 @@ class TestAdminDisplayNameRBAC:
         perm_names = [str(p) for p in perms]
         assert str(Perm.ADMIN_USERS) in perm_names
 
-    def test_set_display_name_uses_get_current_user(self):
-        """Regular user endpoint should NOT require a specific permission."""
+    def test_set_display_name_requires_preferences_write(self):
+        """Regular display-name endpoint requires preferences:write (demo users are locked out)."""
         sig = inspect.signature(set_display_name)
-        dep = sig.parameters["current_user"].default
-        inner = dep.dependency
-        # Should be get_current_user, not require_permission
-        assert "require_permission" not in inner.__qualname__
+        inner = sig.parameters["current_user"].default.dependency
+        assert "require_permission" in inner.__qualname__
+        perms = inspect.getclosurevars(inner).nonlocals.get("permissions")
+        assert [str(p) for p in perms] == [str(Perm.PREFERENCES_WRITE)]
 
 
 # ---------------------------------------------------------------------------

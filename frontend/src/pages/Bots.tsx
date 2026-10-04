@@ -48,6 +48,7 @@ function Bots() {
   const location = useLocation()
   const { selectedAccount, selectedAccountId, accounts } = useAccount()
   const canWriteBots = usePermission('bots', 'write')
+  const canWriteTemplates = usePermission('templates', 'write')
   const { user } = useAuth()
   const isSuperuser = user?.is_superuser ?? false
   const confirm = useConfirm()
@@ -663,6 +664,7 @@ function Bots() {
           onSaveAsTemplate={handleSaveAsTemplate}
           savingTemplateBotId={savingTemplateBotId}
           canWrite={canWriteBots}
+          canSaveTemplate={canWriteTemplates}
         />
       )}
 
