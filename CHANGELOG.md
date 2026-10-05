@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.61.2] - 2026-10-05
+
+### Fixed
+
+- The trader no longer gets steadily slower over hours: saving candle checkpoints now reuses work already done instead of re-encoding each coin's whole history on every new candle.
+
 ## [v3.61.1] - 2026-10-05
 
 ### Fixed
