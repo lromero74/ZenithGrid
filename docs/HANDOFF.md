@@ -513,7 +513,10 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
 2. Single market stream: make the Rust stream the only ingestion source (external-source mode, shipped
    dark in v3.59.0; = stream cutover work, gated on the shadow agreement checks). Removes most trader
    CPU and much Valkey load. Biggest saving.
-3. Then size the host: target ~2-3 GB RAM and <0.5 core sustained, which fits a small burstable host
+   GUARD (agreed claude+hermes 2026-10-05): do NOT start the cutover until >=24h of post-v3.61.2 hourly
+   profiles exist in ~/zenith-watchdog/ (the last record of the Python-ingestion cost; unrecoverable after).
+3. Then size the host from POST-cutover profiles (the workload that will actually run there), compared
+   against that baseline: target ~2-3 GB RAM and <0.5 core sustained, which fits a small burstable host
    (e.g. t4g.medium / Lightsail 4 GB, ~$24-25/mo; or a non-AWS ARM VPS). Verify with a day of
    watchdog hourly profiles (~/zenith-watchdog/) before choosing. Avoid burstable hosts until the
    sustained load is below their CPU baseline.
