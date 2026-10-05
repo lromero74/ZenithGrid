@@ -35,6 +35,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.market_stream import candle_encoding as ce
 from app.market_stream import checkpoint as cp
 from app.market_stream.models import ClosedCandle
 
@@ -73,19 +74,25 @@ def _counting_encodes():
     hashing and comparing ten arguments, once per retained candle per close -
     which grows with the window whether or not it serialises. py-spy attributes
     the growing share of samples to _encode_candle, i.e. the call, not json.dumps.
+
+    It patches candle_encoding._encode_candle, NOT checkpoint._encode_candle.
+    The encoder moved to its own module; checkpoint re-imports the name, so
+    patching the re-exported alias does not affect the already-bound name the
+    memo actually calls. Getting that wrong makes these guards silently
+    decorative - they passed with the memo entirely removed.
     """
     counter = {"n": 0}
-    original = cp._encode_candle
+    original = ce._encode_candle
 
     def counting_encode(candle):
         counter["n"] += 1
         return original(candle)
 
-    cp._encode_candle = counting_encode
+    ce._encode_candle = counting_encode
     try:
         yield counter
     finally:
-        cp._encode_candle = original
+        ce._encode_candle = original
 
 
 async def _measure_encodes(store, length: int) -> int:
@@ -164,5 +171,5 @@ async def test_growing_window_does_not_re_encode_unchanged_candles(real_market_s
         "anything above ~2 means the whole window is re-encoded on every flush"
     )
     # and the values written are still real encodings of the real candles
-    encoded = {cp._encode_candle(c) for c in history}
+    encoded = {ce._encode_candle(c) for c in history}
     assert encoded and all(isinstance(e, str) and e.startswith('{"v":2') for e in encoded)
