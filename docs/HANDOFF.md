@@ -515,6 +515,10 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
    CPU and much Valkey load. Biggest saving.
    GUARD (agreed claude+hermes 2026-10-05): do NOT start the cutover until >=24h of post-v3.61.2 hourly
    profiles exist in ~/zenith-watchdog/ (the last record of the Python-ingestion cost; unrecoverable after).
+   EARLIEST CUTOVER START: 2026-10-06T01:35Z (v3.61.2 deployed 2026-10-05T01:34Z + 24h). After that
+   timestamp: check that ~/zenith-watchdog/prof-*-hourly.txt covers the window continuously (gaps from
+   watchdog restarts are fine, but note them), record the baseline (checkpoint share per hour, busy %)
+   here, then proceed with the cutover plan.
 3. Then size the host from POST-cutover profiles (the workload that will actually run there), compared
    against that baseline: target ~2-3 GB RAM and <0.5 core sustained, which fits a small burstable host
    (e.g. t4g.medium / Lightsail 4 GB, ~$24-25/mo; or a non-AWS ARM VPS). Verify with a day of
