@@ -500,6 +500,24 @@ costs the ~2h quote warmup, so before deploying:
   (docs/rust_perf/stream-rust-0.9.7.json): ONE_MINUTE 95%, slow TFs lag
   (ONE_HOUR 45%, FOUR_HOUR 34%) — rollup gap still open.
 
+## Roadmap: hosting cost reduction (added 2026-10-05, Louis approved putting it on the plan)
+
+Goal: make a cheap cloud host realistic (today ~5-5.5 GB RAM, ~1.1-1.3 cores sustained; a non-burstable
+2 vCPU/8 GB AWS host is too expensive for now, so prod stays on fedora.local).
+Measured 2026-10-05 01:4xZ: trader ~1.6 GB / ~0.6 core (single-threaded), Valkey ~0.35 GB / ~0.35 core,
+Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections (DB 1.4 GB), web 0.2 GB.
+
+1. Postgres trim (low risk, do first): shared_buffers 2 GB -> ~512 MB, smaller app connection pool;
+   saves ~1-1.5 GB RAM. Measure query latency before/after; pg_dump first; restart of postgres needs
+   the stack stopped (batch with a release).
+2. Single market stream: make the Rust stream the only ingestion source (external-source mode, shipped
+   dark in v3.59.0; = stream cutover work, gated on the shadow agreement checks). Removes most trader
+   CPU and much Valkey load. Biggest saving.
+3. Then size the host: target ~2-3 GB RAM and <0.5 core sustained, which fits a small burstable host
+   (e.g. t4g.medium / Lightsail 4 GB, ~$24-25/mo; or a non-AWS ARM VPS). Verify with a day of
+   watchdog hourly profiles (~/zenith-watchdog/) before choosing. Avoid burstable hosts until the
+   sustained load is below their CPU baseline.
+
 ## Next (in priority order)
 
 0. Pinned (Louis, 2026-10-01): setup-time *warning* (never a block) when a
