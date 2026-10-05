@@ -29,15 +29,18 @@ BASE_START = 1783857600
 SERIES = ("BTC-USD", "ONE_MINUTE")
 
 
-def _candle(start: int, product_id: str = "BTC-USD") -> ClosedCandle:
-    close = Decimal(f"{100 + (start // 60) % 50}.5")
+def _candle(start: int, product_id: str = "BTC-USD", base: str | None = None) -> ClosedCandle:
+    """A candle. ``base`` sets the price independently of ``start``, so a
+    same-start CORRECTION (new values, same start) can be expressed."""
+    open_ = Decimal(base) if base is not None else Decimal("100")
+    close = open_ + Decimal("10.5")
     return ClosedCandle(
         product_id=product_id,
         timeframe="ONE_MINUTE",
         start=start,
-        open=Decimal("100"),
+        open=open_,
         high=close + Decimal("1"),
-        low=Decimal("99"),
+        low=open_ - Decimal("1") if open_ > 1 else Decimal("0.5"),
         close=close,
         volume=Decimal("10"),
         trade_count=5,
@@ -111,8 +114,24 @@ def test_randomised_window_operations_encode_identically(real_market_stream_redi
             elif operation == "copy":
                 window = list(window)
             elif operation == "amend" and len(window) > 1:
+                # Same START, different VALUES. This is the shape a same-start
+                # correction takes in prod, and it is what makes the memo's
+                # identity key load-bearing: keying on candle.start instead of
+                # id() would reuse the stale encoding for the amended candle
+                # and pass every other assertion in this file.
                 window = list(window)
-                window[-1] = _candle(window[-1].start, product)  # same start, new object
+                corrected = Decimal(f"{200 + rng.randint(0, 9)}.5")
+                window[-1] = ClosedCandle(
+                    product_id=product,
+                    timeframe="ONE_MINUTE",
+                    start=window[-1].start,
+                    open=corrected,
+                    high=corrected + Decimal("2"),
+                    low=corrected - Decimal("1"),
+                    close=corrected,
+                    volume=Decimal("99"),
+                    trade_count=rng.randint(1, 9),
+                )
             if not window:
                 continue
             assert store._encoded_candles.encode(series, tuple(window)) == _naive(window), (
@@ -134,6 +153,27 @@ def test_prepend_keeps_the_older_candles(real_market_stream_redis):
         f"got {len(encoded)} - candles were dropped from the checkpoint payload"
     )
     assert encoded == _naive(older)
+
+
+def test_same_start_correction_is_not_served_from_the_memo(real_market_stream_redis):
+    """A corrected candle (same start, different values) must re-encode.
+
+    Keyed on identity, the memo must not return the PRE-correction encoding for
+    a candle that was replaced. Keying on candle.start instead of id() would
+    return it and pass everything else in this file.
+    """
+    store = cp.CandleCheckpointStore(real_market_stream_redis)
+    store.set_history_capacities({SERIES: 8})
+    original = _candle(BASE_START, base="100.0")
+    corrected = _candle(BASE_START, base="200.0")
+    assert original != corrected, "the fixture must build genuinely different values"
+    assert original.start == corrected.start, "the correction must share the start"
+    first = store._encoded_candles.encode(SERIES, (original,))
+    second = store._encoded_candles.encode(SERIES, (corrected,))
+    assert second == _naive((corrected,))
+    assert second != first, (
+        "the memo returned the pre-correction encoding for a corrected candle"
+    )
 
 
 def test_memo_stays_bounded_by_the_window(real_market_stream_redis):
