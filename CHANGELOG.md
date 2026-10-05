@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.61.1] - 2026-10-05
+
+### Fixed
+
+- The trader uses noticeably less CPU: expiring stale market-data buckets no longer rescans everything on every price update, which helps keep bot cycles on schedule.
+
 ## [v3.61.0] - 2026-10-04
 
 ### Fixed
