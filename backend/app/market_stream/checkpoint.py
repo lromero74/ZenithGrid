@@ -13,7 +13,6 @@ Two complementary persistence shapes share one encoding:
 """
 
 import asyncio
-import functools
 import hashlib
 import json
 import os
@@ -24,6 +23,7 @@ from decimal import Decimal
 from decimal import InvalidOperation
 from typing import Any
 
+from app.market_stream.candle_encoding import EncodedWindowMemo, _encode_candle
 from app.market_stream.models import ClosedCandle, contiguous_candle_suffix, is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
 
@@ -505,47 +505,6 @@ class CheckpointBatchError(RuntimeError):
         self.failed_count = failed_count
 
 
-def _encode_candle(candle: ClosedCandle) -> str:
-    """Deterministic candle encoding: a pure function of the candle's fields
-    AS FORMATTED. The cache below is keyed on the formatted strings, never on
-    the candle: value-equal Decimals ("100.50" == "100.5") hash alike, and a
-    candle-keyed cache returned whichever formatting was encoded first.
-    """
-    interval = TIMEFRAME_MAP.get(candle.timeframe)
-    if interval is None:
-        raise ValueError("checkpoint timeframe is unsupported")
-    if candle.start < 0 or candle.start % interval != 0:
-        raise ValueError("checkpoint candle start is not timeframe-aligned")
-    return _encode_fields(
-        candle.start, str(candle.open), str(candle.high), str(candle.low), str(candle.close),
-        str(candle.volume), candle.trade_count, candle._synthetic, candle._synthetic_count,
-        candle._synthetic_total,
-    )
-
-
-@functools.lru_cache(maxsize=16384)
-def _encode_fields(
-    start: int, open_: str, high: str, low: str, close: str, volume: str,
-    trade_count: int, synthetic: bool, synthetic_count: int, synthetic_total: int,
-) -> str:
-    """JSON for already-formatted fields; retry-heavy paths re-encode the same
-    retained candles on every flush, so repeats are cached."""
-    payload = {
-        "v": 2,
-        "s": start,
-        "o": open_,
-        "h": high,
-        "l": low,
-        "c": close,
-        "q": volume,
-        "n": trade_count,
-        "x": synthetic,
-        "xn": synthetic_count,
-        "xt": synthetic_total,
-    }
-    return json.dumps(payload, separators=(",", ":"))
-
-
 def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
     try:
         payload = json.loads(raw)
@@ -616,6 +575,10 @@ class CandleCheckpointStore:
         self._history_prefix = _HISTORY_PREFIX if namespace is None else f"{namespace}:candle-history"
         self.ttl_seconds = ttl_seconds
         self._history_capacities: dict[tuple[str, str], int] = {}
+        # Encoded retained candles per series, keyed on candle identity, so a
+        # flush re-encodes only candles it has not already encoded. Bounded by
+        # the retained window size, not by uptime.
+        self._encoded_candles = EncodedWindowMemo()
         # P1c incremental fast-path state: last-write descriptor per series
         # (prior + probes source), forced-heal cadence, and counters.
         self._flush_desc: dict[tuple[str, str], FlushDescriptor] = {}
@@ -660,6 +623,8 @@ class CandleCheckpointStore:
                 raise ValueError("history capacity must be a positive integer")
             validated[(product_id, timeframe)] = capacity
         self._history_capacities = validated
+        # Drop memoised encodings for series that changed or disappeared.
+        self._encoded_candles.prune(set(validated))
 
     def history_capacities(self) -> dict[tuple[str, str], int]:
         return dict(self._history_capacities)
@@ -892,7 +857,7 @@ class CandleCheckpointStore:
                 raise ValueError("checkpoint history exceeds registered capacity")
             if any((item.product_id, item.timeframe) != series or item.start > candle.start for item in history):
                 raise ValueError("checkpoint history does not match its latest candle")
-            encoded_history = tuple(_encode_candle(item) for item in history)
+            encoded_history = self._encoded_candles.encode(series, history)
             key = self.checkpoint_key(candle.product_id, candle.timeframe)
             ttl = max(self.ttl_seconds, interval * 2)
             history_key = (
