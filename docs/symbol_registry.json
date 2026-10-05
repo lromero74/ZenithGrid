@@ -1879,6 +1879,7 @@
     "classes": {
       "CandleCheckpointStore": [
         "__init__",
+        "_encoded_history",
         "_execute_batch",
         "_forced_due",
         "_heal_batch",
