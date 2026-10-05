@@ -616,6 +616,12 @@ class CandleCheckpointStore:
         self._history_prefix = _HISTORY_PREFIX if namespace is None else f"{namespace}:candle-history"
         self.ttl_seconds = ttl_seconds
         self._history_capacities: dict[tuple[str, str], int] = {}
+        # Memoised encoded retained window per series, so a flush re-encodes
+        # only the candles appended since the previous flush instead of the whole
+        # window. Bounded by the number of registered series.
+        self._encoded_window: dict[
+            tuple[str, str], tuple[tuple[ClosedCandle, ...], tuple[str, ...]]
+        ] = {}
         # P1c incremental fast-path state: last-write descriptor per series
         # (prior + probes source), forced-heal cadence, and counters.
         self._flush_desc: dict[tuple[str, str], FlushDescriptor] = {}
@@ -636,6 +642,72 @@ class CandleCheckpointStore:
             "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
             "no_desc": 0, "shape_none": 0, "prior_none": 0,
         }
+
+    def _encoded_history(
+        self,
+        series: tuple[str, str],
+        history: tuple[ClosedCandle, ...],
+    ) -> tuple[str, ...]:
+        """Encode the retained window, reusing the previous encoding's overlap.
+
+        The trader re-saves on every close and the retained window grows with
+        uptime, so re-encoding the whole window on every flush costs O(window)
+        per flush forever. The starvation profiles show _encode_candle climbing
+        from ~8% to ~27% of samples over two hours of uptime.
+
+        The window is a sliding one: in steady state it sits AT its registered
+        capacity, each close appends one candle and evicts the oldest. So the
+        previous encoding is not a PREFIX of the new window - it overlaps it
+        after a shift. This finds the largest identity-aligned overlap between
+        the previous window and the new one (covering the append case, the
+        at-capacity slide case, and a pure trim) and re-encodes only what falls
+        outside it.
+
+        The memo is per-series instance state, so it survives ACROSS
+        save_checkpoints calls - a per-call memo would fix nothing, since every
+        flush is a separate call. It is bounded by the number of registered
+        series (replaced on write, pruned by set_history_capacities), so it
+        cannot grow with uptime. Any window whose contents do not overlap the
+        memo (corrections, catch-up jumps, rewinds) re-encodes in full, so
+        correctness never depends on the memo being warm.
+        """
+        cached = self._encoded_window.get(series)
+        if cached is not None:
+            prior_candles, prior_encoded = cached
+            n, m = len(prior_candles), len(history)
+            best_skip = best_count = 0
+            # Overlap candidates are alignments where the shorter window sits
+            # inside the longer one at offset `skip`. Checking both directions
+            # covers growth (new longer window) and eviction/trim (new shorter).
+            for direction in (1, -1):
+                for skip in range(min(n, m) + 1):
+                    length = min(n, m) - skip
+                    if length <= best_count:
+                        break
+                    matched = 0
+                    while matched < length and (
+                        prior_candles[skip + matched] is history[matched]
+                        if direction == 1
+                        else prior_candles[matched] is history[skip + matched]
+                    ):
+                        matched += 1
+                    if matched > best_count:
+                        best_skip, best_count, best_dir = skip, matched, direction
+            if best_count:
+                if best_dir == 1:
+                    # prior[skip:] == history[:best_count]
+                    head = prior_encoded[best_skip:best_skip + best_count]
+                    tail = history[best_count:]
+                else:
+                    # prior[:best_count] == history[skip:]
+                    head = prior_encoded[:best_count]
+                    tail = history[best_skip + best_count:]
+                encoded = head + tuple(_encode_candle(item) for item in tail)
+                self._encoded_window[series] = (history, encoded)
+                return encoded
+        encoded = tuple(_encode_candle(item) for item in history)
+        self._encoded_window[series] = (history, encoded)
+        return encoded
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
@@ -660,6 +732,11 @@ class CandleCheckpointStore:
                 raise ValueError("history capacity must be a positive integer")
             validated[(product_id, timeframe)] = capacity
         self._history_capacities = validated
+        # Drop memoised encodings for series that changed or disappeared.
+        self._encoded_window = {
+            series: entry for series, entry in self._encoded_window.items()
+            if series in validated
+        }
 
     def history_capacities(self) -> dict[tuple[str, str], int]:
         return dict(self._history_capacities)
@@ -892,7 +969,7 @@ class CandleCheckpointStore:
                 raise ValueError("checkpoint history exceeds registered capacity")
             if any((item.product_id, item.timeframe) != series or item.start > candle.start for item in history):
                 raise ValueError("checkpoint history does not match its latest candle")
-            encoded_history = tuple(_encode_candle(item) for item in history)
+            encoded_history = self._encoded_history(series, history)
             key = self.checkpoint_key(candle.product_id, candle.timeframe)
             ttl = max(self.ttl_seconds, interval * 2)
             history_key = (
