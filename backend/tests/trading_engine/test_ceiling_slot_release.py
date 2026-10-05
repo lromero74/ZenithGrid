@@ -74,7 +74,6 @@ def test_repeated_blocked_cycles_do_not_ratchet_the_ceiling_down():
 async def test_decide_buy_releases_slot_on_collapse_block():
     """A collapse-blocked new-position cycle must hand its ceiling slot back."""
     from app.trading_engine.signal_processor import buy_decision as bd
-    from app.trading_engine.signal_processor import post_admission_checks as pac
     from app.trading_engine.trade_context import TradeContext
     from unittest.mock import AsyncMock, MagicMock, patch
 
