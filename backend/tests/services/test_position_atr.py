@@ -13,7 +13,7 @@ STEP = 300
 
 
 def _entry(i, product="ETH-USD", step=1.0):
-    from app.market_stream.checkpoint import _encode_fields
+    from app.market_stream.candle_encoding import _encode_fields
     base = 100.0 + i * step
     return _encode_fields(
         1_699_999_800 + i * STEP, str(base), str(base + 1), str(base - 1), str(base), "1", 1, False, 0, 0

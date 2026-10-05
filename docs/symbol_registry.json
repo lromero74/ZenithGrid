@@ -1818,6 +1818,20 @@
       "_trade_sort_key"
     ]
   },
+  "backend/app/market_stream/candle_encoding.py": {
+    "classes": {
+      "EncodedWindowMemo": [
+        "__init__",
+        "encode",
+        "prune",
+        "size"
+      ]
+    },
+    "functions": [
+      "_encode_candle",
+      "_encode_fields"
+    ]
+  },
   "backend/app/market_stream/candle_history_store.py": {
     "classes": {},
     "functions": [
@@ -1902,8 +1916,6 @@
     },
     "functions": [
       "_decode_candle",
-      "_encode_candle",
-      "_encode_fields",
       "_fnv1a32",
       "_suffix_token",
       "advance_descriptor",

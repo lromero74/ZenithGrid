@@ -244,7 +244,7 @@ async def test_checkpoint_batch_failure_reports_only_current_and_unattempted_can
 
 
 def test_encode_candle_reuses_cache_for_identical_candles():
-    from app.market_stream.checkpoint import _encode_candle, _encode_fields
+    from app.market_stream.candle_encoding import _encode_candle, _encode_fields
 
     _encode_fields.cache_clear()
     first = _encode_candle(_candle())
