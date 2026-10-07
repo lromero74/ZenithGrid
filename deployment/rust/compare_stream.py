@@ -53,10 +53,15 @@ def classify(py: dict, rs: dict) -> str:
     return "metadata"
 
 
-def compare_series(py_entries, rs_entries) -> dict:
+def compare_series(py_entries, rs_entries, canonical_only=False) -> dict:
     """Overlap statistics for one series. Equality is exact on the encoded
     fields (values AND their decimal formatting)."""
     py, rs = decode(py_entries), decode(rs_entries)
+    
+    # Filter to canonical candles if requested (ONE_MINUTE specific logic)
+    if canonical_only:
+        py = {k: v for k, v in py.items() if not v.get("x", True) and v.get("n") == 0}
+        rs = {k: v for k, v in rs.items() if not v.get("x", True) and v.get("n") == 0}
     overlap = sorted(set(py) & set(rs))
     result = {"python": len(py), "rust": len(rs), "overlap": len(overlap), "match": 0, "ohlcv_match": 0,
               "mismatch": defaultdict(int), "examples": []}
@@ -108,6 +113,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
     parser.add_argument("--examples", type=int, default=3)
+    parser.add_argument("--canonical-only", action="store_true",
+                        help="Compare only canonical candles (synthetic=false & n=0) from both sides for ONE_MINUTE")
     args = parser.parse_args(argv)
 
     import redis  # the backend venv has it
