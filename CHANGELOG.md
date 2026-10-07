@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.61.3] - 2026-10-07
+
+### Fixed
+
+- The dashboard's Compounded row now honors the rate-basis selector like the Projected row does: both use net deposits (or current value, whichever is selected) for their percentages, so compounded figures are never smaller than straight multiplication over the same period.
+
 ## [v3.61.2] - 2026-10-05
 
 ### Fixed
