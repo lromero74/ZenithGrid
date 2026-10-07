@@ -62,6 +62,7 @@ costs the ~2h quote warmup, so before deploying:
    restart mid-smoke rolls the Rust release back.
 4. Frontend-only releases restart nothing; prefer them when possible.
 5. After deploying, append a one-line entry here (version, what, who, UTC).
+- v3.61.3 frontend-only (compounded row honors rate basis), muse, 2026-10-07T12:30Z: release/v3.x@0638d3187 + tag pushed, bundle index-CWH8pop9.js live via nginx, backends untouched (v3.61.2, no restart). Main forward-merge blocked on parity conflicts — needs parity owner.
 
 ## Release hold and coordination (2026-10-01 ~13:50 UTC) — read before deploying
 
