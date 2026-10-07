@@ -1,5 +1,6 @@
 import type { Position } from '../../types'
 import { authFetch } from '../../services/api'
+import { estimateNetClosePreview } from '../../components/positions/positionUtils'
 
 /**
  * Shape of the per-position P&L snapshot cached on positions as `_cachedPnL`.
@@ -16,7 +17,17 @@ export interface CachedPnL {
 export type PositionWithPnL = Position & { _cachedPnL?: CachedPnL | null }
 
 /**
- * Calculate unrealized P&L for an open position
+ * Calculate unrealized P&L for an open position.
+ *
+ * Delegates to `estimateNetClosePreview`, the single TS mirror of the backend
+ * authority `calculate_profit` (backend/app/services/pnl_service.py), so the
+ * figure shown here is the same NET (fee-adjusted) number the backend reports
+ * for the same position — no more parallel gross copy. The backend does not
+ * ship an unrealized P&L field on the spot `PositionResponse`
+ * (backend/app/schemas/position.py has no `unrealized_pnl`; only the perps
+ * router sets one), so this local computation is the live/loading source for
+ * spot and must equal the backend's own definition. Pinned by
+ * src/components/positions/unrealizedPnLParity.test.ts.
  */
 export const calculateUnrealizedPnL = (
   position: Position,
@@ -27,27 +38,28 @@ export const calculateUnrealizedPnL = (
 
   // Use real-time price if available, otherwise fall back to average buy price
   const price = currentPrice || position.average_buy_price
-  const currentValue = position.total_base_acquired * price
-  const costBasis = position.total_quote_spent
-  const unrealizedPnL = currentValue - costBasis
-
-  // Prevent division by zero for new positions with no trades yet
-  const unrealizedPnLPercent = costBasis > 0 ? (unrealizedPnL / costBasis) * 100 : 0
+  const { netProfit, netProfitPct } = estimateNetClosePreview({
+    limitPrice: price,
+    baseAmount: position.total_base_acquired,
+    quoteSpent: position.total_quote_spent,
+    entryFeesQuote: position.entry_fees_quote,
+  })
 
   const quoteCurrency = position.product_id?.split('-')[1] || 'BTC'
   let usd: number
   if (quoteCurrency === 'USD' || quoteCurrency === 'USDC' || quoteCurrency === 'USDT') {
-    usd = unrealizedPnL
+    usd = netProfit
   } else if (quoteCurrency === 'BTC') {
-    usd = unrealizedPnL * (btcUsdPrice || position.btc_usd_price_at_open || 0)
+    usd = netProfit * (btcUsdPrice || position.btc_usd_price_at_open || 0)
   } else {
     usd = 0 // Other quotes (ETH, etc.) — no conversion yet
   }
 
   return {
-    quote: unrealizedPnL,
+    quote: netProfit,
     quoteCurrency,
-    percent: unrealizedPnLPercent,
+    // Zero cost basis is already guarded inside the shared helper (never Infinity/NaN).
+    percent: netProfitPct,
     usd,
     currentPrice: price
   }

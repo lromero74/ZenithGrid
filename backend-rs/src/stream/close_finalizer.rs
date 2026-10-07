@@ -358,6 +358,14 @@ impl CanonicalCloseFinalizer {
                     }
                 }
                 let limit = available.min(self.backfill.max_requests_per_run);
+                // Series with an unconfirmed quiet minute have no candle yet and
+                // block evaluation; minutes the stream already built only need
+                // confirmation. Under REST capacity limits fill the holes first.
+                let hole_keys: HashSet<Series> = candidates
+                    .iter()
+                    .filter(|c| c.reference_only)
+                    .map(|c| (c.candle.product_id.clone(), c.candle.timeframe.clone()))
+                    .collect();
                 let result = self
                     .backfill
                     .backfill_requirements(
@@ -366,7 +374,7 @@ impl CanonicalCloseFinalizer {
                         &HashMap::new(),
                         &HashMap::new(),
                         &prior_candles,
-                        &HashSet::new(),
+                        &hole_keys,
                         &HashSet::new(),
                         Some(limit),
                         None,

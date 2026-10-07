@@ -1,9 +1,9 @@
 {
  "summary": {
-  "routes": 394,
-  "rust": 334,
-  "verified": 334,
-  "api_routes": 393,
+  "routes": 395,
+  "rust": 292,
+  "verified": 292,
+  "api_routes": 394,
   "nginx_served": 1
  },
  "routes": [
@@ -741,9 +741,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "DELETE",
@@ -751,9 +751,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PATCH",
@@ -761,9 +761,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1187,6 +1187,16 @@
   },
   {
    "method": "GET",
+   "path": "/api/blacklist/collapse-risk",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
    "path": "/api/blacklist/overrides/",
    "auth": [
     "get_current_user"
@@ -1201,9 +1211,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -1211,9 +1221,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1291,9 +1301,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1341,9 +1351,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1381,9 +1391,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -1431,9 +1441,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "DELETE",
@@ -1441,9 +1451,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -1461,9 +1471,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1471,9 +1481,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1481,9 +1491,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -1501,9 +1511,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "DELETE",
@@ -2483,9 +2493,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -2745,9 +2755,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2755,9 +2765,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -2795,9 +2805,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -2815,9 +2825,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -2845,9 +2855,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2855,9 +2865,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2865,9 +2875,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2875,9 +2885,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -2885,9 +2895,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PATCH",
@@ -2905,9 +2915,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PATCH",
@@ -2955,9 +2965,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3011,9 +3021,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3303,9 +3313,9 @@
     "get_current_session_id",
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3314,9 +3324,9 @@
     "get_current_session_id",
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3416,9 +3426,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -3426,9 +3436,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3436,9 +3446,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3446,9 +3456,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3536,9 +3546,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3556,9 +3566,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3566,9 +3576,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3594,9 +3604,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3614,9 +3624,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3634,9 +3644,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3782,9 +3792,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3822,9 +3832,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -3842,9 +3852,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",

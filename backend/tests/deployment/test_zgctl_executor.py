@@ -17,16 +17,25 @@ BOX = zgctl.BOX
 
 
 class FakeHost:
-    """Records commands; everything is healthy unless told otherwise."""
+    """Records commands; everything is healthy unless told otherwise.
 
-    def __init__(self, *, tag="v3.56.1", changed=(), healthy=True, uvicorn_pids=None, releases=("v3.57.0",)):
+    A unit's process identity (MainPID + start time) is modelled the way
+    systemd does: a real `restart` produces a new one. ``restart_changes_
+    identity=False`` models a restart that silently no-ops, which is what a
+    stale-but-healthy uvicorn looks like to zgctl.
+    """
+
+    def __init__(self, *, tag="v3.56.1", changed=(), healthy=True, uvicorn_pids=None, releases=("v3.57.0",),
+                 restart_changes_identity=True):
         self.calls = []
         self.tag = tag
         self.changed = list(changed)
         self.healthy = healthy
         self.uvicorn_pids = uvicorn_pids or {}
         self.releases = set(releases)
+        self.restart_changes_identity = restart_changes_identity
         self.clock = 1000.0
+        self._generation = 0
 
     def run(self, args, *, check=True):
         args = list(args)
@@ -40,9 +49,18 @@ class FakeHost:
             self.tag = args[3]
             return ""
         if args[:3] == ["git", "diff", "--name-only"]:
-            return "\n".join(self.changed) + "\n"
+            # Real git prints nothing at all for an empty diff (TAG..TAG).
+            return ("\n".join(self.changed) + "\n") if self.changed else ""
         if args[:2] == ["git", "tag"]:
             return "v3.56.1\nv3.57.0\n"
+        if args[:3] == ["systemctl", "--user", "restart"]:
+            if self.restart_changes_identity:
+                self._generation += 1
+            return ""
+        if args[:3] == ["systemctl", "--user", "show"]:
+            unit = args[args.index("--property=MainPID") - 1]
+            pid = 5000 + abs(hash(unit)) % 1000 + self._generation
+            return f"MainPID={pid}\nActiveEnterTimestamp=Mon 09:00:00 gen{self._generation}\n"
         if "pg_isready" in joined:
             return "" if self.healthy else self._fail(check)
         if "valkey-cli" in joined and "ping" in joined:
@@ -87,6 +105,13 @@ class FakeHost:
 @pytest.fixture
 def graph():
     return zgctl.load_graph(ROOT / "deployment" / "services.toml")
+
+
+@pytest.fixture(autouse=True)
+def isolated_deploy_state(tmp_path, monkeypatch):
+    """Keep deploy()'s record of the last deployed tag out of the real
+    ~/.zenithgrid, and give every test a deterministic empty baseline."""
+    monkeypatch.setattr(zgctl, "DEPLOY_STATE", tmp_path / "zgctl-deploy.json")
 
 
 def systemctl_restarts(host):

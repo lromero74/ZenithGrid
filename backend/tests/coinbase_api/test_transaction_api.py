@@ -9,6 +9,7 @@ import pytest
 from unittest.mock import AsyncMock
 
 from app.coinbase_api.transaction_api import (
+    TransferFetchError,
     ALL_TRANSFER_TYPES,
     DEPOSIT_TYPES,
     WITHDRAWAL_TYPES,
@@ -339,8 +340,9 @@ class TestGetAllTransfers:
             },
         })
 
-        result = await get_all_transfers(mock_request, "acct-uuid", max_pages=3)
-        assert len(result) == 3
+        with pytest.raises(TransferFetchError) as ei:
+            await get_all_transfers(mock_request, "acct-uuid", max_pages=3)
+        assert len(ei.value.partial) == 3
         assert mock_request.call_count == 3
 
     @pytest.mark.asyncio
@@ -363,10 +365,10 @@ class TestGetAllTransfers:
         }
         mock_request = AsyncMock(side_effect=[page1, Exception("API timeout")])
 
-        result = await get_all_transfers(mock_request, "acct-uuid")
-        # Should return the one transfer from page 1
-        assert len(result) == 1
-        assert result[0]["external_id"] == "txn-ok"
+        with pytest.raises(TransferFetchError) as ei:
+            await get_all_transfers(mock_request, "acct-uuid")
+        # Not silent: raises, but carries the page-1 transfer
+        assert [t["external_id"] for t in ei.value.partial] == ["txn-ok"]
 
     @pytest.mark.asyncio
     async def test_empty_data_stops_pagination(self):

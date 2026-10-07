@@ -15,6 +15,21 @@
 The graph lives in deployment/services.toml (docs/MODULAR_SERVICES.md,
 stage A). Planning is pure; the executor talks to systemd through a small
 Host interface. Stdlib only (runs on the Mac and on fedora.local).
+
+Two rules that a deploy must never break:
+
+* The changed-file set is diffed against the tag the RUNNING code came from,
+  not against the host's current checkout.  The deploy procedure checks the tag
+  out first, so ``git describe --tags --exact-match`` already names the target
+  and ``TAG..TAG`` is empty -- that empty diff is what made v3.58.10 report
+  "No service restarts." while stale uvicorn processes kept serving old code.
+  zgctl records the tag it deployed in DEPLOY_STATE; ``--from`` overrides.
+* ``/api/health`` reads its version from git at REQUEST time, so it reports the
+  checked-out tag even when the process predates that tag.  Health can never
+  prove which code is running.  A deploy therefore proves restarts with systemd
+  process identity (MainPID + ActiveEnterTimestamp, before and after), and
+  refuses to print "Deployed" if a service that owns changed code did not
+  actually get a new process.
 """
 
 from __future__ import annotations
@@ -40,6 +55,9 @@ FEDORA_UNITS = ("zenithgrid-postgres.service", "zenithgrid-redis.service",
                 "zenithgrid-web.service", "zenithgrid-trader.service")
 STACK_TARGET = "zenithgrid.target"
 COMBINED_UNIT = "zenithgrid-local.service"
+# The tag the running code came from. The host checkout cannot supply this: by
+# the time `deploy` runs, it is already on the target tag.
+DEPLOY_STATE = Path.home() / ".zenithgrid" / "zgctl-deploy.json"
 
 
 class CommandFailed(RuntimeError):
@@ -198,6 +216,72 @@ def changed_paths(from_ref: str, to_ref: str, repo: Path | None = None) -> list[
     return [line for line in out.splitlines() if line]
 
 
+def owners_of_changed_paths(graph: Graph, paths: list[str]) -> dict[str, list[str]]:
+    """Map each service to the changed paths it owns.
+
+    Ownership comes from services.toml (`owns`/`exclude`) and nowhere else; a
+    path no service owns falls back to the graph's `default` services, exactly
+    as plan_for_paths does, so the two can never disagree.
+    """
+    owners: dict[str, list[str]] = {}
+    for path in sorted(set(paths)):
+        matched = [n for n, s in graph.services.items() if s.owns_path(path)]
+        if not matched:
+            if _matches(path, graph.ignore) and not _matches(path, graph.migrations):
+                continue
+            matched = list(graph.default)
+        for name in matched:
+            owners.setdefault(name, []).append(path)
+    return owners
+
+
+def assert_plan_covers_changes(graph: Graph, plan: Plan, paths: list[str]) -> None:
+    """Refuse to deploy when the plan does not account for every owner of a
+    changed path. An owner counts as covered if it is in the restart plan, or --
+    for deploy kinds that publish rather than restart (a frontend build) -- if
+    the plan says to activate it. Anything else is a planner gap that would
+    otherwise ship as a silent "Deployed"."""
+    restarting = {n for layer in plan.restart for n in layer}
+    covered = set(restarting)
+    if plan.activate_frontend:
+        covered |= {n for n, s in graph.services.items() if s.deploy == "frontend"}
+    missing = {
+        name: owned for name, owned in owners_of_changed_paths(graph, paths).items()
+        if name not in covered and graph.services[name].deploy != "rust"
+    }
+    if missing:
+        detail = "; ".join(f"{name} owns {', '.join(p[:3])}" for name, p in sorted(missing.items()))
+        raise DeployError(f"the restart plan does not cover changed code: {detail}. "
+                          "Fix `owns` in deployment/services.toml (or the planner) and redeploy.")
+
+
+def _read_state(path: Path) -> str | None:
+    try:
+        return json.loads(Path(path).read_text()).get("deployed") or None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_state(path: Path, tag: str) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"deployed": tag}) + "\n")
+
+
+def _unit_identity(host, unit: str) -> tuple[str, str]:
+    """(MainPID, ActiveEnterTimestamp) for a unit: proof of which process is
+    serving, unlike /api/health, whose version is read from git at request
+    time and therefore only proves what is CHECKED OUT."""
+    out = host.run(["systemctl", "--user", "show", unit,
+                    "--property=MainPID", "--property=ActiveEnterTimestamp"], check=False) or ""
+    fields = {}
+    for line in out.splitlines():
+        key, _, value = line.partition("=")
+        if value:
+            fields[key.strip()] = value.strip()
+    return fields.get("MainPID", ""), fields.get("ActiveEnterTimestamp", "")
+
+
 def render_graph(graph: Graph) -> str:
     lines = ["ZenithGrid services (arrows: starts after)", ""]
     for layer in _topological_layers(graph, set(graph.services)):
@@ -354,17 +438,44 @@ def execute(graph: Graph, plan: Plan, host, *, gate_timeout: float = 240) -> lis
     return report
 
 
-def deploy(graph: Graph, tag: str, host, *, yes: bool) -> list[str]:
+def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
+                     state_path: Path) -> tuple[str, str]:
+    """The ref the release must be diffed against: the tag the running code
+    came from. Returns (baseline, how-it-was-determined)."""
+    known = set((host.run(["git", "tag", "--list"]) or "").split())
+    if from_ref:
+        if from_ref not in known:
+            raise DeployError(f"unknown tag {from_ref} (passed as --from)")
+        return from_ref, "--from"
+    recorded = _read_state(state_path)
+    if recorded and recorded in known and recorded != tag:
+        return recorded, f"last deploy recorded in {state_path}"
+    checkout = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    if checkout and checkout != tag and checkout in known:
+        return checkout, "the tag the host checkout is on"
+    raise DeployError(
+        f"cannot tell which tag the running code came from: the host checkout is already on "
+        f"{tag}, so there is nothing to diff. Pass the previous release explicitly "
+        f"(deploy {tag} --from vX.Y.Z) or seed {state_path} with "
+        '{"deployed": "vX.Y.Z"} and retry. Refusing to deploy blind: without a baseline '
+        "zgctl cannot know which services own the changed code."
+    )
+
+
+def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = None,
+           state_path: Path | None = None) -> list[str]:
     """Move fedora from its current release tag to `tag` with minimal restarts."""
-    current = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
-    if not current:
-        raise DeployError("the host checkout is not on a release tag; deploys go tag to tag")
+    state_path = DEPLOY_STATE if state_path is None else Path(state_path)
     host.run(["git", "fetch", "-q", "--tags", "origin"])
     if tag not in (host.run(["git", "tag", "--list", tag]) or "").split():
         raise DeployError(f"unknown tag {tag}")
-    paths = [p for p in host.run(["git", "diff", "--name-only", f"{current}..{tag}"]).splitlines() if p]
+    baseline, source = _deploy_baseline(graph, tag, host, from_ref=from_ref, state_path=state_path)
+    paths = [p for p in host.run(["git", "diff", "--name-only", f"{baseline}..{tag}"]).splitlines() if p]
     plan = plan_for_paths(graph, paths)
-    report = [f"{current} -> {tag}", *render_plan(graph, plan).splitlines()]
+    # Never let a planner gap ship as a silent success: every service that owns
+    # a changed path must be restarted (or, for frontend, republished).
+    assert_plan_covers_changes(graph, plan, paths)
+    report = [f"{baseline} -> {tag}  (baseline from {source})", *render_plan(graph, plan).splitlines()]
     if plan.migrate:
         raise DeployError("release contains migrations: follow the migration procedure in docs/DEPLOYMENT.md "
                           "(dump, stop consumers, migrate); zgctl does not run migrations")
@@ -372,6 +483,11 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool) -> list[str]:
         raise DeployError(f"frontend release {tag} is not uploaded (build it off-host into frontend/releases/{tag})")
     if not yes:
         return [*report, "Dry run: nothing changed (pass --yes to deploy)."]
+    # Process identity BEFORE the checkout, so a stale process is provable even
+    # if the restart silently no-ops. Health cannot do this job: it reads the
+    # version from git at request time.
+    before = {n: _unit_identity(host, graph.services[n].unit)
+              for n in sorted({n for layer in plan.restart for n in layer}) if graph.services[n].unit}
     host.run(["git", "checkout", "-q", tag])
     if (host.run(["git", "describe", "--tags", "--exact-match"]) or "").strip() != tag:
         raise DeployError(f"checkout did not land on {tag}")
@@ -383,10 +499,21 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool) -> list[str]:
         host.run(["bash", "deployment/activate-frontend-release.sh", tag])
         report.append(f"frontend: activated {tag}")
     report += execute(graph, plan, host)
+    stale = [n for n, unit in ((n, graph.services[n].unit) for n in before)
+             if _unit_identity(host, unit) == before[n]]
+    if stale:
+        raise DeployError(
+            f"{', '.join(sorted(stale))} did not restart: MainPID and start time are unchanged, so the "
+            f"process still serving predates {tag} (health reports {tag} either way, because it reads the "
+            "version from git at request time). Run `zgctl.py restart "
+            f"{' '.join(sorted(stale))} --yes` and investigate before calling this deploy done.")
     for role, port in UVICORN_PORTS.items():
         health = host.http_json(f"http://127.0.0.1:{port}/api/health") or {}
         if health.get("version") != tag:
             raise DeployError(f"{role} reports {health.get('version')!r}, expected {tag}")
+        report.append(f"{role}: new process, reports {tag} "
+                      f"(start {health.get('started_at', 'unknown')}; the restart itself was proved by PID)")
+    _write_state(state_path, tag)
     report.append(f"Deployed {tag}.")
     return report
 
@@ -455,6 +582,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--yes", action="store_true")
     d = sub.add_parser("deploy", help="(fedora) check out TAG and restart only what changed")
     d.add_argument("tag")
+    d.add_argument("--from", dest="from_ref", metavar="REF",
+                   help="tag the running code came from (default: the last tag zgctl deployed, "
+                        "recorded in ~/.zenithgrid/zgctl-deploy.json; required when the host checkout "
+                        "is already on TAG, because then the diff would be empty)")
     d.add_argument("--yes", action="store_true")
     a = sub.add_parser("adopt", help="(fedora) switch to per-service units, or back with --rollback")
     a.add_argument("--rollback", action="store_true")
@@ -480,7 +611,7 @@ def main(argv: list[str] | None = None) -> int:
                 print("Dry run: nothing changed (pass --yes to restart).")
             return 0
         if args.command == "deploy":
-            print("\n".join(deploy(graph, args.tag, host, yes=args.yes)))
+            print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref)))
             return 0
         if args.command == "adopt":
             if not args.yes:

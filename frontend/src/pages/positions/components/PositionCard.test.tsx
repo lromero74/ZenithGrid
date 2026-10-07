@@ -182,3 +182,22 @@ describe('PositionCard safety-orders column (v3.57.27)', () => {
     expect(screen.getByText(/\(60%\)/)).toBeTruthy()
   })
 })
+
+describe('PositionCard price bar effects (AERO-USDC, in the bag)', () => {
+  test('effects ON and past the backend TP gate: fx canvas renders, no plain green fill', () => {
+    localStorage.setItem('pricebar-effects', JSON.stringify({ enabled: true }))
+    const { container } = renderCard(
+      makePosition({
+        product_id: 'AERO-USDC',
+        average_buy_price: 0.7803100000000001,
+        tp_min_profit_price: 0.8073537650837538,
+        strategy_config_snapshot: { min_profit_percentage: 2.23, max_safety_orders: 3, price_deviation: 2.5 },
+        _cachedPnL: { quote: 1, quoteCurrency: 'USDC', percent: 6.74, usd: 1, currentPrice: 0.8329 },
+      }),
+      0.8329
+    )
+    expect(screen.getByTestId('price-bar-fx')).toBeTruthy()
+    expect(container.querySelector('.bg-green-500')).toBeNull()
+    localStorage.clear()
+  })
+})

@@ -25,6 +25,7 @@ import { authFetch } from '../../services/api'
 import { formatUsd } from '../../utils/numberFormat'
 import { Account } from '../../contexts/AccountContext'
 import { useConfirm } from '../../contexts/ConfirmContext'
+import { useHasPermission } from '../../hooks/usePermission'
 
 interface PropGuardState {
   account_id: number
@@ -53,6 +54,7 @@ interface PropGuardStatusProps {
 
 export function PropGuardStatus({ account }: PropGuardStatusProps) {
   const confirm = useConfirm()
+  const canWriteBots = useHasPermission('bots:write')
   const [state, setState] = useState<PropGuardState | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -358,7 +360,7 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
           {isKilled ? (
             <button
               onClick={handleReset}
-              disabled={actionLoading}
+              disabled={actionLoading || !canWriteBots}
               className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
             >
               {actionLoading ? (
@@ -371,7 +373,7 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
           ) : (
             <button
               onClick={handleKill}
-              disabled={actionLoading}
+              disabled={actionLoading || !canWriteBots}
               className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-slate-600 disabled:cursor-not-allowed text-white text-sm font-medium rounded-lg transition-colors"
             >
               {actionLoading ? (

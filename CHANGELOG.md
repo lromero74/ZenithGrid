@@ -1,5 +1,139 @@
 # Changelog
 
+## [v3.61.3] - 2026-10-07
+
+### Fixed
+
+- The dashboard's Compounded row now honors the rate-basis selector like the Projected row does: both use net deposits (or current value, whichever is selected) for their percentages, so compounded figures are never smaller than straight multiplication over the same period.
+
+## [v3.61.2] - 2026-10-05
+
+### Fixed
+
+- The trader no longer gets steadily slower over hours: saving candle checkpoints now reuses work already done instead of re-encoding each coin's whole history on every new candle.
+
+## [v3.61.1] - 2026-10-05
+
+### Fixed
+
+- The trader uses noticeably less CPU: expiring stale market-data buckets no longer rescans everything on every price update, which helps keep bot cycles on schedule.
+
+## [v3.61.0] - 2026-10-04
+
+### Fixed
+
+- Paper-trading balances are now updated safely when several things happen at once (several pairs, a deposit, or a withdrawal at the same moment). Previously a deposit could be overwritten by a concurrent trade or the process could stall; the whole write now runs inside one real database lock, so parallel workers no longer race each other.
+- Bots stopped opening new deals less often than intended: a deal that was admitted but then blocked, or that failed with an error part-way through, was still counted against the bot's maximum concurrent deals. Over time this ratcheted the limit down until the bot stopped trading.
+- Modals (limit sell, add funds, panic sell, slippage warning, notes, reset trade history, add account) now fit on phones in both portrait and landscape instead of being cut off or overflowing the screen.
+- The confirm dialog is announced correctly by screen readers and can be operated by keyboard.
+- Positions show net unrealized P/L, matching the figure the backend uses.
+
+### Changed
+
+- The paper-trading balance, deposit, withdraw and reset routes now run on the Python service in production, so the locking fix above is the code that actually executes. Pinned in the route parity ledger.
+
+### Security
+
+- Per-user balance caches no longer collide across accounts, so one account's figures can never appear on another's.
+
+## [v3.60.1] - 2026-10-04
+
+### Fixed
+
+- Deposits made from your linked bank through the Coinbase app (bank-funded purchases) and direct deposits are now recorded, so net deposits and the Dashboard's projected rate are correct. Internal USD/USDC conversions are not counted.
+- The transfer sync now reads your full transaction history instead of stopping after 1,000 entries, and reports failures instead of silently skipping data.
+
+## [v3.60.0] - 2026-10-04
+
+### Security
+
+- Demo (view-only) accounts can no longer change bot allocation, settings, transfers, strategy templates, notifications, sessions, news sources, voice preferences and similar controls. The matching buttons are disabled for users without permission.
+- Admins: custom roles need the new `preferences:write` permission to use shared-login settings (Telegram, sessions, display name, alert rules, blacklist overrides, backtests, news sources, voice preferences). It is granted to traders, paper traders, admins and super admins by default. Run migration `add_preferences_write_permission` when deploying.
+
+### Added
+
+- Coins with a high collapse-risk score (5 or more) no longer get new deals (existing deals are unaffected), and the coin list shows a badge for them.
+
+### Fixed
+
+- Price bar: ATR now loads more safely, and the take-profit price agrees with older bot configs.
+
+## [v3.59.8] - 2026-10-04
+
+### Fixed
+
+- The daily compounded value (and its percentage) in the Projected PnL table shows again; it was a blank dash.
+- Projected PnL percentages no longer disappear when the chart period starts with an empty (zero-value) account snapshot: the rate basis is the account value at the first real snapshot of the chart period plus net deposits since then. When the basis cannot be computed, the tooltip now shows the basis tested (start value + net transfers).
+
+## [v3.59.7] - 2026-10-04
+
+### Fixed
+
+- Bots no longer miss take-profit exits when the trader gets busy: crossing conditions (e.g. "BB% crossing below 90") are now judged from the price candles, so a cross that happened between two checks still triggers the sell.
+- Deals you already hold are checked first on every bot cycle, so a slow scan for new coins can no longer delay their exits or safety orders.
+
+### Added
+
+- The trader now reports event-loop lag and how long each bot's cycle takes in its health check, and warns when it starts falling behind.
+
+## [v3.59.6] - 2026-10-04
+
+### Changed
+
+- Dashboard Portfolio Totals: the Compounded row now always compounds on current account value (the capital at work), no matter which rate option is selected. The rate selector only changes the % shown on the Projected PnL row.
+- The "Net deposits (chart period)" option now follows the Account Value Over Time chart's selected range: account value at the start of that period plus net deposits and withdrawals within it. When it is not positive, the dash shows a tooltip explaining that the recorded net deposits should be checked in Transfers.
+
+## [v3.59.5] - 2026-10-03
+
+### Added
+
+- "Reset to defaults" button in price-bar effects settings: resets all effect settings to their defaults while keeping the enabled flag as it is.
+
+### Changed
+
+- New default price-bar effect settings when first turned on: hotter fire (heat 100, flame height 7, tip heat 100), full fire at 3x ATR above the take-profit price (was 2x multiple of target). Existing saved settings are unchanged.
+
+## [v3.59.4] - 2026-10-03
+
+### Changed
+
+- Price-bar effect settings are now grouped into General, Fire and Ice sections, and only the slider for the selected scale (percent/ATR, target/ATR) is shown.
+
+## [v3.59.3] - 2026-10-03
+
+### Added
+
+- New "Full fire at" price-bar setting: choose where flames reach full strength, as a multiple of the take-profit target (default 2x) or as a number of ATRs above the target.
+
+### Fixed
+
+- Price bar glow now shows on every deal that's in the bag, even if the take-profit primed-glow toggle is off, and flames start as soon as take-profit is in the bag and grow to full strength at twice the target (adjustable with the new "Full fire at" setting).
+
+## [v3.59.2] - 2026-10-03
+
+### Fixed
+
+- Price bar glow and flames are back for deals well into profit: once take-profit is in the bag (after fees), the effects scale with your profit as before, instead of barely flickering.
+
+## [v3.59.1] - 2026-10-03
+
+### Added
+
+- Dashboard projected PnL now has a rate-basis toggle: project from your net deposits (default) or from your current account value.
+- Price bar ice depth can be set with an adjustable "Full freeze at" loss (default 20%), or in ATR-multiple mode.
+
+### Changed
+
+- Price bar ice is now measured as the % loss below your current cost basis instead of relative to safety order levels.
+- The price bar glow/flame only appears once take-profit is truly in the bag, using the backend's price including fees.
+- Snow motes on the price bar now sway gently.
+- The PnL-by-pair chart uses a log scale so small pairs stay readable.
+
+### Fixed
+
+- Account totals no longer show another account's value for a moment after switching accounts.
+- Overall stats update right after a position closes instead of waiting for the next refresh.
+
 ## [v3.59.0] - 2026-10-03
 
 ### Added

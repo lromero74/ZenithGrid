@@ -636,11 +636,17 @@
     ]
   },
   "backend/app/coinbase_api/transaction_api.py": {
-    "classes": {},
+    "classes": {
+      "TransferFetchError": [
+        "__init__"
+      ]
+    },
     "functions": [
       "_normalize_transaction",
       "get_all_transfers",
-      "get_transactions"
+      "get_transactions",
+      "parse_coinbase_datetime",
+      "resolve_bank_funded_buys"
     ]
   },
   "backend/app/config.py": {
@@ -1107,6 +1113,46 @@
       "validate_client_order_id"
     ]
   },
+  "backend/app/exchange_clients/paper_balance_locking.py": {
+    "classes": {
+      "GuardedBalanceWrite": [
+        "__init__",
+        "close_session",
+        "lock_row",
+        "opened_session",
+        "owns_session",
+        "read_balances",
+        "session",
+        "write_balances"
+      ],
+      "_BindView": [
+        "__init__"
+      ],
+      "_SessionHandle": [
+        "__aenter__",
+        "__aexit__",
+        "__init__"
+      ]
+    },
+    "functions": [
+      "_account_balance_lock",
+      "_account_select",
+      "_adopt_balances",
+      "_commit_with_retry",
+      "_dialect_supports_row_lock",
+      "_get_account_lock",
+      "_is_sqlite_contention",
+      "balance_lock_target",
+      "balance_write_lock",
+      "default_session_maker",
+      "dialect_from_session_maker",
+      "guarded_balance_write",
+      "lock_account_row",
+      "read_account_row",
+      "read_balances",
+      "reload_balances"
+    ]
+  },
   "backend/app/exchange_clients/paper_trading_client.py": {
     "classes": {
       "PaperTradingClient": [
@@ -1114,7 +1160,9 @@
         "_bulk_price_total",
         "_calculate_vwap_fill_price",
         "_is_known_unresolvable",
+        "_lock_target",
         "_priceable_balances",
+        "_read_balances",
         "_reload_balances",
         "_save_balances",
         "_warn_throttled",
@@ -1164,8 +1212,6 @@
       ]
     },
     "functions": [
-      "_account_balance_lock",
-      "_get_account_lock",
       "_note_price_outcome"
     ]
   },
@@ -1466,7 +1512,12 @@
         "extract_required_indicators"
       ]
     },
-    "functions": []
+    "functions": [
+      "_prev_cache_get",
+      "_prev_cache_put",
+      "clear_prev_candle_cache",
+      "prev_candle_cache_size"
+    ]
   },
   "backend/app/indicators/phase_conditions.py": {
     "classes": {
@@ -1767,6 +1818,20 @@
       "_trade_sort_key"
     ]
   },
+  "backend/app/market_stream/candle_encoding.py": {
+    "classes": {
+      "EncodedWindowMemo": [
+        "__init__",
+        "encode",
+        "prune",
+        "size"
+      ]
+    },
+    "functions": [
+      "_encode_candle",
+      "_encode_fields"
+    ]
+  },
   "backend/app/market_stream/candle_history_store.py": {
     "classes": {},
     "functions": [
@@ -1851,8 +1916,6 @@
     },
     "functions": [
       "_decode_candle",
-      "_encode_candle",
-      "_encode_fields",
       "_fnv1a32",
       "_suffix_token",
       "advance_descriptor",
@@ -2447,6 +2510,16 @@
   },
   "backend/app/market_stream/pipeline_quarantine.py": {
     "classes": {
+      "QuarantinedBuckets": [
+        "__bool__",
+        "__contains__",
+        "__init__",
+        "__iter__",
+        "__len__",
+        "pop_expired",
+        "remove_products",
+        "update"
+      ],
       "StreamQuarantineMixin": [
         "_expire_quarantined_buckets",
         "_record_restart_gap_bucket",
@@ -2989,7 +3062,8 @@
     "functions": [
       "_apply_fair_pair_slice",
       "_load_positions_and_feed_gate",
-      "_process_pairs_sequentially"
+      "_process_pairs_sequentially",
+      "_run_pair_phase"
     ]
   },
   "backend/app/monitor/bull_flag_processor.py": {
@@ -3227,7 +3301,9 @@
   "backend/app/position_routers/helpers.py": {
     "classes": {},
     "functions": [
-      "compute_resize_budget"
+      "compute_resize_budget",
+      "compute_tp_min_profit_price",
+      "live_strategy_config"
     ]
   },
   "backend/app/position_routers/panic_sell_router.py": {
@@ -3298,6 +3374,7 @@
       "_assemble_position_response",
       "_build_positions_list_query",
       "_get_page_summary_cache_key",
+      "_load_atr_by_position",
       "_load_position_enrichment_maps",
       "_trim_open_list_optional_fields",
       "_trim_strategy_snapshot_for_list",
@@ -3525,6 +3602,7 @@
       "check_if_blacklisted",
       "get_ai_provider_setting",
       "get_category_settings",
+      "get_collapse_risk",
       "list_blacklisted_coins",
       "list_user_overrides",
       "remove_from_blacklist",
@@ -3646,6 +3724,8 @@
   "backend/app/routers/paper_trading_router.py": {
     "classes": {},
     "functions": [
+      "_parse_paper_balances",
+      "_reload_paper_balances",
       "deposit_to_paper_account",
       "get_paper_balance",
       "reset_paper_account",
@@ -4376,6 +4456,40 @@
       "run_delist_risk_classifier_once"
     ]
   },
+  "backend/app/services/delist_risk/coingecko_supply.py": {
+    "classes": {},
+    "functions": [
+      "_get_page",
+      "_ratio",
+      "build_supply_table",
+      "fetch_supply_table",
+      "reset_supply_cache",
+      "usable_ratio"
+    ]
+  },
+  "backend/app/services/delist_risk/collapse_signals.py": {
+    "classes": {},
+    "functions": [
+      "_clean",
+      "_pct",
+      "compute_collapse_signals"
+    ]
+  },
+  "backend/app/services/delist_risk/collapse_store.py": {
+    "classes": {
+      "CollapseRisk": [
+        "blocking",
+        "describe"
+      ]
+    },
+    "functions": [
+      "_load_payload",
+      "get_collapse_risks",
+      "get_new_deal_block",
+      "reset_collapse_cache",
+      "save_collapse_risk"
+    ]
+  },
   "backend/app/services/delist_risk/metrics.py": {
     "classes": {},
     "functions": [
@@ -4586,6 +4700,27 @@
     "classes": {},
     "functions": [
       "place_limit_close"
+    ]
+  },
+  "backend/app/services/loop_health.py": {
+    "classes": {
+      "BotCycleTracker": [
+        "__init__",
+        "_stale_after",
+        "check_stale",
+        "forget",
+        "record_cycle",
+        "snapshot"
+      ],
+      "LoopLagSampler": [
+        "__init__",
+        "record",
+        "run",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "health_snapshot"
     ]
   },
   "backend/app/services/manual_trade_service.py": {
@@ -4866,7 +5001,9 @@
       "calculate_realized_spot_profit",
       "fee_adjusted_tp_floor",
       "position_exit_fee_rate",
-      "resolve_btc_usd_price"
+      "resolve_btc_usd_price",
+      "resolve_take_profit_mode",
+      "tp_min_profit_price"
     ]
   },
   "backend/app/services/portfolio_aggregate_service.py": {
@@ -4917,6 +5054,15 @@
       "available_from_wallet",
       "get_coinbase_from_db",
       "get_user_paper_account"
+    ]
+  },
+  "backend/app/services/position_atr.py": {
+    "classes": {},
+    "functions": [
+      "_history_store",
+      "atr_14_from_candles",
+      "atr_timeframe",
+      "load_atr_14_map"
     ]
   },
   "backend/app/services/position_coin_audit.py": {
@@ -5467,8 +5613,16 @@
     ]
   },
   "backend/app/services/transfer_sync_service.py": {
-    "classes": {},
+    "classes": {
+      "TransferSyncReport": [
+        "partial"
+      ]
+    },
     "functions": [
+      "_apply_update",
+      "_default_since",
+      "_log_partial",
+      "_naive_utc",
       "run_transfer_sync_once",
       "sync_all_user_transfers",
       "sync_transfers"
@@ -5699,7 +5853,8 @@
         "_calculate_qfl_indicators",
         "_calculate_traditional_indicators",
         "_calculate_vwap_bounce_indicators",
-        "_load_previous_indicators"
+        "_load_previous_indicators",
+        "_prev_cache_key"
       ]
     },
     "functions": []
@@ -6008,6 +6163,16 @@
       "calculate_soft_ceiling"
     ]
   },
+  "backend/app/trading_engine/signal_processor/buy_ceiling_reservation.py": {
+    "classes": {
+      "_CeilingReservation": [
+        "__init__"
+      ]
+    },
+    "functions": [
+      "_release_ceiling_reservation"
+    ]
+  },
   "backend/app/trading_engine/signal_processor/buy_decision.py": {
     "classes": {},
     "functions": [
@@ -6020,12 +6185,26 @@
       "_dispatch_buy_order",
       "_evaluate_blacklist_category",
       "_execute_buy_trade",
+      "_execute_buy_trade_locked",
       "_fail_new_position",
       "_log_budget_blocker_if_applicable",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
       "_verify_buy_balance_toctou"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/collapse_gate.py": {
+    "classes": {},
+    "functions": [
+      "_reset_collapse_warn",
+      "_safe_new_deal_block"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/post_admission_checks.py": {
+    "classes": {},
+    "functions": [
+      "_run_post_admission_checks"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {

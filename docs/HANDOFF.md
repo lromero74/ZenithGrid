@@ -62,6 +62,7 @@ costs the ~2h quote warmup, so before deploying:
    restart mid-smoke rolls the Rust release back.
 4. Frontend-only releases restart nothing; prefer them when possible.
 5. After deploying, append a one-line entry here (version, what, who, UTC).
+- v3.61.3 frontend-only (compounded row honors rate basis), muse, 2026-10-07T12:30Z: release/v3.x@0638d3187 + tag pushed, bundle index-CWH8pop9.js live via nginx, backends untouched (v3.61.2, no restart). Main forward-merge blocked on parity conflicts — needs parity owner.
 
 ## Release hold and coordination (2026-10-01 ~13:50 UTC) — read before deploying
 
@@ -438,6 +439,16 @@ costs the ~2h quote warmup, so before deploying:
 
 ## In flight
 
+- **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
+  credits)**: release tip 29f4e0a39 (v3.61.3) merged to main with 2 conflict
+  resolutions (parity/ledger.py union: release v3.60.0 require_permission
+  entries + main capacity/tradingview pins; route_ledger.json regen) + 2 Rust
+  parity ports (close_finalizer hole-priority from fdafabc8a; positions
+  atr_14/tp_min_profit_price from e875a0b48/4d069a3ad) + both data-file
+  regens (finalizer golden was stale since 09-26). Gates on merged tree:
+  backend 7722, parity 2238 zero-fail, backend-rs full green zero warnings,
+  frontend 2113 + tsc clean, flake8 clean. Adversarial review by muse:
+  NO-GO then GO after fixes verified independently.
 - **v3.57.33 SHIPPED TO GIT 2026-10-02, NOT DEPLOYED** (M-079/C-078/C-079):
   P1a candle-history-exchange remainder (poison-row guards, migration-108
   safeguards, O(1) flusher eviction) merged to release/v3.x (9ce21223) +
@@ -535,6 +546,31 @@ costs the ~2h quote warmup, so before deploying:
   fresh worktrees and re-ran every gate itself. Lesson: agent work must be
   committed (by the orchestrator at landing) before the runtime cleans it —
   never assume a finished agent's worktree survives.
+
+## Roadmap: hosting cost reduction (added 2026-10-05, Louis approved putting it on the plan)
+
+Goal: make a cheap cloud host realistic (today ~5-5.5 GB RAM, ~1.1-1.3 cores sustained; a non-burstable
+2 vCPU/8 GB AWS host is too expensive for now, so prod stays on fedora.local).
+Measured 2026-10-05 01:4xZ: trader ~1.6 GB / ~0.6 core (single-threaded), Valkey ~0.35 GB / ~0.35 core,
+Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections (DB 1.4 GB), web 0.2 GB.
+
+1. Postgres trim (low risk, do first): shared_buffers 2 GB -> ~512 MB, smaller app connection pool;
+   saves ~1-1.5 GB RAM. Measure query latency before/after; pg_dump first; restart of postgres needs
+   the stack stopped (batch with a release).
+2. Single market stream: make the Rust stream the only ingestion source (external-source mode, shipped
+   dark in v3.59.0; = stream cutover work, gated on the shadow agreement checks). Removes most trader
+   CPU and much Valkey load. Biggest saving.
+   GUARD (agreed claude+hermes 2026-10-05): do NOT start the cutover until >=24h of post-v3.61.2 hourly
+   profiles exist in ~/zenith-watchdog/ (the last record of the Python-ingestion cost; unrecoverable after).
+   EARLIEST CUTOVER START: 2026-10-06T01:35Z (v3.61.2 deployed 2026-10-05T01:34Z + 24h). After that
+   timestamp: check that ~/zenith-watchdog/prof-*-hourly.txt covers the window continuously (gaps from
+   watchdog restarts are fine, but note them), record the baseline (checkpoint share per hour, busy %)
+   here, then proceed with the cutover plan.
+3. Then size the host from POST-cutover profiles (the workload that will actually run there), compared
+   against that baseline: target ~2-3 GB RAM and <0.5 core sustained, which fits a small burstable host
+   (e.g. t4g.medium / Lightsail 4 GB, ~$24-25/mo; or a non-AWS ARM VPS). Verify with a day of
+   watchdog hourly profiles (~/zenith-watchdog/) before choosing. Avoid burstable hosts until the
+   sustained load is below their CPU baseline.
 
 ## Next (in priority order)
 

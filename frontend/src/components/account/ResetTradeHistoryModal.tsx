@@ -120,10 +120,11 @@ export function ResetTradeHistoryModal({
 
   return (
     <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" data-testid="reset-trade-history-modal">
-      <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md shadow-2xl">
+      <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md max-h-[95vh] flex flex-col shadow-2xl">
 
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-700">
+        {/* Header — pinned above the scroll region so the close button stays
+            reachable on a short (landscape) phone viewport */}
+        <div className="flex items-center justify-between p-6 border-b border-slate-700 shrink-0">
           <div className="flex items-center gap-2">
             <span className="text-2xl">🔄</span>
             <h2 className="text-lg font-bold text-white">Reset Trade History</h2>
@@ -135,7 +136,9 @@ export function ResetTradeHistoryModal({
           )}
         </div>
 
-        <div className="p-6">
+        {/* Body — the scroll region. Each step's own action buttons live at the end
+            of its content, so they scroll into view with it. */}
+        <div className="p-6 overflow-y-auto flex-1 min-h-0">
 
           {/* ── Step 1: Confirm ──────────────────────────────────────────── */}
           {step === 'confirm' && (

@@ -27,6 +27,8 @@ from app.auth.dependencies import (
     Perm,
 )
 from app.constants import VALID_CATEGORIES
+from app.services.delist_risk.collapse_signals import COLLAPSE_BLOCK_SCORE
+from app.services.delist_risk.collapse_store import get_collapse_risks
 from app.services.coin_category_filter import category_from_reason, resolve_blacklist_entries
 from app.services.settings_service import (
     ALLOWED_CATEGORIES_KEY,
@@ -102,6 +104,29 @@ class CategorySettingsResponse(BaseModel):
     """Response model for category settings"""
     allowed_categories: List[str]
     all_categories: List[str] = VALID_CATEGORIES
+
+
+class CollapseRiskEntry(BaseModel):
+    score: int
+    signals: List[str]
+    reasons: List[str]
+    blocking: bool  # score >= block_score: no NEW deals for this coin
+
+
+class CollapseRiskResponse(BaseModel):
+    block_score: int
+    coins: Dict[str, CollapseRiskEntry]
+
+
+@router.get("/collapse-risk", response_model=CollapseRiskResponse)
+async def get_collapse_risk(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Daily per-coin collapse-risk scores (flagged coins only; empty when stale)."""
+    risks = await get_collapse_risks(db)
+    return CollapseRiskResponse(
+        block_score=COLLAPSE_BLOCK_SCORE,
+        coins={s: CollapseRiskEntry(score=r.score, signals=r.signals, reasons=r.reasons, blocking=r.blocking)
+               for s, r in risks.items()},
+    )
 
 
 @router.get("/categories", response_model=CategorySettingsResponse)
@@ -311,7 +336,7 @@ async def set_user_override(
     symbol: str,
     request: UserOverrideRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ):
     """Create or update a per-user category override for a coin."""
     normalized_symbol = symbol.upper().strip()
@@ -361,7 +386,7 @@ async def set_user_override(
 async def remove_user_override(
     symbol: str,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permission(Perm.PREFERENCES_WRITE)),
 ):
     """Remove a per-user category override (revert to global category)."""
     normalized_symbol = symbol.upper().strip()

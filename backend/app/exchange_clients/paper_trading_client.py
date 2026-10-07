@@ -5,18 +5,39 @@ Simulates order execution for paper trading accounts without hitting real exchan
 Uses real market data for price feeds but fakes order fills and balance updates.
 """
 
-import asyncio
 from app.utils.timeutil import utcnow
 import json
 import logging
-import threading
 import time
 import uuid
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, List, Optional
 
 from sqlalchemy import select
+
+# Paper-balance locking lives in paper_balance_locking, which is also where the
+# dialect split is decided and explained: balance_write_lock() takes the
+# process-local lock ONLY on SQLite, while lock_account_row() (the real
+# SELECT ... FOR UPDATE, and the only thing that serialises paper-balance
+# writers across OS processes) is used on the WRITE paths only. Reads go
+# through read_account_row(), a plain SELECT with no row lock.
+#
+# There is no re-export shim here: the router and the tests import from
+# paper_balance_locking directly, so the web and trader processes still share
+# one implementation of "take the lock" without a second copy of the names.
+from app.exchange_clients.paper_balance_locking import (
+    active_guarded_write,
+    balance_lock_target,
+    balance_write_lock,
+    bound_balance_session,
+    default_session_maker,
+    guarded_balance_write,
+    lock_account_row,
+    read_account_row,
+    read_balances,
+    reload_balances,
+)
 
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.order_identity import validate_client_order_id
@@ -32,37 +53,10 @@ logger = logging.getLogger(__name__)
 # pair per window; repeats in between go to DEBUG. 15 minutes.
 PRICE_WARN_THROTTLE_SECONDS = 900
 
-# Process-wide per-account locks to serialize paper balance operations.
-# The app can run trading work on multiple event loops/threads. asyncio.Lock is
-# loop-bound, so it does not protect the shared SQLite account row across loops.
-_account_balance_locks: Dict[int, threading.Lock] = {}
-_account_balance_locks_guard = threading.Lock()
-
 # Per-task toggle for VWAP-based fill simulation.
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
 # so concurrent bots on the same paper account don't race.
 simulate_slippage_ctx: ContextVar[bool] = ContextVar('simulate_slippage', default=False)
-_bound_balance_session_ctx: ContextVar[Any] = ContextVar('paper_balance_session', default=None)
-
-
-def _get_account_lock(account_id: int) -> threading.Lock:
-    """Return (or create) the process-wide lock for a paper account."""
-    with _account_balance_locks_guard:
-        if account_id not in _account_balance_locks:
-            _account_balance_locks[account_id] = threading.Lock()
-        return _account_balance_locks[account_id]
-
-
-@asynccontextmanager
-async def _account_balance_lock(account_id: int):
-    """Acquire the process-wide account lock without blocking the event loop."""
-    lock = _get_account_lock(account_id)
-    while not lock.acquire(blocking=False):
-        await asyncio.sleep(0.01)
-    try:
-        yield
-    finally:
-        lock.release()
 
 
 def _note_price_outcome(product_id: str, *, price: Optional[float] = None, error: Optional[Exception] = None) -> None:
@@ -149,86 +143,72 @@ class PaperTradingClient(ExchangeClient):
 
     @contextmanager
     def use_db_session(self, db) -> Iterator[None]:
-        """Bind paper balance writes to the current trading task."""
-        token = _bound_balance_session_ctx.set(db)
+        """Bind paper balance work to the current trading task."""
+        token = bound_balance_session.set(db)
         try:
             yield
         finally:
-            _bound_balance_session_ctx.reset(token)
+            bound_balance_session.reset(token)
+
+    def _lock_target(self):
+        """Dialect probe target for ``balance_write_lock``."""
+        return balance_lock_target(self._session_maker)
+
+    async def _read_balances(self):
+        """READ path: plain SELECT, no lock of any kind."""
+        fresh = await read_balances(self.account_id, self._session_maker)
+        if fresh:
+            self.balances = fresh
 
     async def _reload_balances(self):
-        """Re-read paper_balances from the database for the current account.
+        """WRITE path: re-read paper_balances under the row lock.
 
-        Must be called inside the per-account lock so we never operate on a
-        stale in-memory snapshot.
+        Call inside ``balance_write_lock``. See ``reload_balances`` for why
+        the row lock, and which session it is taken on.
 
-        Uses the task-bound trading session during order execution; otherwise
-        uses a fresh session to avoid cross-context session reuse.
+        Inside a ``guarded_balance_write`` block this reads through the
+        guard's session, the one whose transaction will commit the mutated
+        blob -- so the lock is still held at the write. Outside one (the
+        legacy shape) it opens its own short-lived session, which CLOSES and
+        therefore releases the lock before the write; that is why every
+        write path must be wrapped in the guard.
         """
-        bound_db = _bound_balance_session_ctx.get()
-        if bound_db is not None:
-            result = await bound_db.execute(
-                select(Account).where(Account.id == self.account_id)
-            )
-            fresh = result.scalar_one_or_none()
-            if fresh and fresh.paper_balances:
-                self.balances = json.loads(fresh.paper_balances)
-            return
-
-        from app.database import async_session_maker as _default_sm
-        sm = self._session_maker or _default_sm
-        async with sm() as db:
-            result = await db.execute(
-                select(Account).where(Account.id == self.account_id)
-            )
-            fresh = result.scalar_one_or_none()
-            if fresh and fresh.paper_balances:
-                self.balances = json.loads(fresh.paper_balances)
+        guard = active_guarded_write.get()
+        if guard is not None:
+            fresh = await guard.read_balances()
+        else:
+            fresh = await reload_balances(self.account_id, self._session_maker)
+        if fresh:
+            self.balances = fresh
 
     async def _save_balances(self):
-        """Save current balances to database with retry for SQLite lock contention.
+        """Stage the current balances on the row the read was taken under.
 
-        Uses the task-bound trading session during order execution so balance,
-        position, and trade changes share one SQLite writer. Standalone calls
-        use a fresh session with exponential backoff + jitter.
+        Inside a ``guarded_balance_write`` block the guard's session already
+        holds the row lock, so this is a flush on the transaction that will
+        commit: nothing to re-lock and nothing to write blind. The block's
+        exit commits (unbound path) or leaves the commit to the trading
+        transaction (bound path).
         """
-        bound_db = _bound_balance_session_ctx.get()
+        guard = active_guarded_write.get()
+        if guard is not None:
+            await guard.write_balances(self.balances)
+            return
+
+        bound_db = bound_balance_session.get()
         if bound_db is not None:
-            result = await bound_db.execute(
-                select(Account).where(Account.id == self.account_id)
-            )
-            account = result.scalar_one_or_none()
+            account = await read_account_row(bound_db, self.account_id)
             if account:
                 account.paper_balances = json.dumps(self.balances)
                 await bound_db.flush()
             return
 
-        import random
-        from app.database import async_session_maker as _default_sm
-        sm = self._session_maker or _default_sm
-        max_attempts = 10
-        for attempt in range(max_attempts):
-            try:
-                async with sm() as db:
-                    result = await db.execute(
-                        select(Account).where(Account.id == self.account_id)
-                    )
-                    account = result.scalar_one_or_none()
-                    if account:
-                        account.paper_balances = json.dumps(self.balances)
-                        await db.commit()
-                return
-            except Exception as e:
-                err_str = str(e).lower()
-                if ("database is locked" in err_str or "not persistent" in err_str) and attempt < max_attempts - 1:
-                    delay = min(3.0, 0.25 * (2 ** attempt)) + random.uniform(0, 0.25)
-                    logger.warning(
-                        f"Paper balance save failed (attempt {attempt + 1}/{max_attempts},"
-                        f" retry in {delay:.2f}s): {e}"
-                    )
-                    await asyncio.sleep(delay)
-                else:
-                    raise
+        sm = self._session_maker or default_session_maker()
+        async with sm() as db:
+            account = await lock_account_row(db, self.account_id)
+            if account:
+                account.paper_balances = json.dumps(self.balances)
+                await db.commit()
 
     async def _calculate_vwap_fill_price(
         self,
@@ -340,9 +320,11 @@ class PaperTradingClient(ExchangeClient):
         return price
 
     async def get_all_balances(self) -> Dict[str, float]:
-        """Get all virtual balances (re-reads from DB for consistency)."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        """Get all virtual balances (plain re-read from DB, no row lock).
+
+        READ path: no lock at all. See ``_read_balances``.
+        """
+        await self._read_balances()
         return self.balances.copy()
 
     async def place_order(
@@ -386,57 +368,62 @@ class PaperTradingClient(ExchangeClient):
                 product_id, side, current_price, size=size, funds=funds,
             )
 
-        # Serialize all balance mutations for this account.
-        # Inside the lock: re-read fresh balances → check → modify → save.
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        # Serialize all balance mutations for this account: re-read fresh
+        # balances under the row lock → check → modify → save. The dialect
+        # split (process-local lock on SQLite only, nothing extra on a
+        # row-lock dialect) lives in balance_write_lock; guarded_balance_write
+        # keeps that row lock held from the read through the commit on THIS
+        # task's single session, which is the whole point on the unbound path.
+        async with balance_write_lock(self._lock_target(), self.account_id):
+            async with guarded_balance_write(self.account_id, self._session_maker):
+                await self._reload_balances()
 
-            # Calculate order size
-            if side == "buy":
-                if funds:
-                    # Market buy with funds
-                    actual_size = funds / fill_price
-                    actual_funds = funds
-                elif size:
-                    # Buy specific size
+                # Calculate order size
+                if side == "buy":
+                    if funds:
+                        # Market buy with funds
+                        actual_size = funds / fill_price
+                        actual_funds = funds
+                    elif size:
+                        # Buy specific size
+                        actual_size = size
+                        actual_funds = size * fill_price
+                    else:
+                        raise ValueError("Must specify either size or funds for buy order")
+
+                    # Check sufficient quote currency
+                    available_quote = self.balances.get(quote_currency, 0.0)
+                    if available_quote < actual_funds:
+                        raise Exception(
+                            f"Insufficient {quote_currency} balance. "
+                            f"Available: {available_quote}, Required: {actual_funds}"
+                        )
+
+                    # Execute simulated buy
+                    self.balances[quote_currency] -= actual_funds
+                    self.balances[base_currency] = self.balances.get(base_currency, 0.0) + actual_size
+
+                else:  # sell
+                    if not size:
+                        raise ValueError("Must specify size for sell order")
+
                     actual_size = size
                     actual_funds = size * fill_price
-                else:
-                    raise ValueError("Must specify either size or funds for buy order")
 
-                # Check sufficient quote currency
-                available_quote = self.balances.get(quote_currency, 0.0)
-                if available_quote < actual_funds:
-                    raise Exception(
-                        f"Insufficient {quote_currency} balance. "
-                        f"Available: {available_quote}, Required: {actual_funds}"
-                    )
+                    # Check sufficient base currency
+                    available_base = self.balances.get(base_currency, 0.0)
+                    if available_base < actual_size:
+                        raise Exception(
+                            f"Insufficient {base_currency} balance. "
+                            f"Available: {available_base}, Required: {actual_size}"
+                        )
 
-                # Execute simulated buy
-                self.balances[quote_currency] -= actual_funds
-                self.balances[base_currency] = self.balances.get(base_currency, 0.0) + actual_size
+                    # Execute simulated sell
+                    self.balances[base_currency] -= actual_size
+                    self.balances[quote_currency] = self.balances.get(quote_currency, 0.0) + actual_funds
 
-            else:  # sell
-                if not size:
-                    raise ValueError("Must specify size for sell order")
-
-                actual_size = size
-                actual_funds = size * fill_price
-
-                # Check sufficient base currency
-                available_base = self.balances.get(base_currency, 0.0)
-                if available_base < actual_size:
-                    raise Exception(
-                        f"Insufficient {base_currency} balance. "
-                        f"Available: {available_base}, Required: {actual_size}"
-                    )
-
-                # Execute simulated sell
-                self.balances[base_currency] -= actual_size
-                self.balances[quote_currency] = self.balances.get(quote_currency, 0.0) + actual_funds
-
-            # Save updated balances
-            await self._save_balances()
+                # Save updated balances
+                await self._save_balances()
 
         # Generate fake order ID
         order_id = f"paper-{uuid.uuid4()}"
@@ -599,10 +586,12 @@ class PaperTradingClient(ExchangeClient):
     # ========================================
 
     async def get_accounts(self, force_fresh: bool = False) -> List[Dict[str, Any]]:
-        """Get virtual accounts (returns single paper trading account)."""
+        """Get virtual accounts (returns single paper trading account).
+
+        READ path: ``force_fresh`` re-reads with a plain SELECT, no row lock.
+        """
         if force_fresh:
-            async with _account_balance_lock(self.account.id):
-                await self._reload_balances()
+            await self._read_balances()
         accounts = []
         for currency, balance in self.balances.items():
             if balance > 0:
@@ -646,9 +635,8 @@ class PaperTradingClient(ExchangeClient):
         return self.balances.get("USDT", 0.0)
 
     async def get_balance(self, currency: str) -> Dict[str, Any]:
-        """Get balance for specific currency (reloads from DB for freshness)."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        """Get balance for specific currency (plain re-read, no row lock)."""
+        await self._read_balances()
         balance = self.balances.get(currency.upper(), 0.0)
         return {
             "currency": currency.upper(),
@@ -658,11 +646,12 @@ class PaperTradingClient(ExchangeClient):
 
     async def adjust_balance(self, currency: str, amount: float):
         """Add or subtract from a paper trading balance (for position reconciliation)."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
-            currency = currency.upper()
-            self.balances[currency] = self.balances.get(currency, 0.0) + amount
-            await self._save_balances()
+        async with balance_write_lock(self._lock_target(), self.account_id):
+            async with guarded_balance_write(self.account_id, self._session_maker):
+                await self._reload_balances()
+                currency = currency.upper()
+                self.balances[currency] = self.balances.get(currency, 0.0) + amount
+                await self._save_balances()
 
     async def invalidate_balance_cache(self):
         """No-op for paper trading (balances always up-to-date in memory)."""
@@ -1084,23 +1073,26 @@ class PaperTradingClient(ExchangeClient):
         self, from_currency: str, to_currency: str, amount: float
     ) -> Dict[str, Any]:
         """Simulate USD↔USDC 1:1 conversion for paper trading."""
-        async with _account_balance_lock(self.account.id):
-            await self._reload_balances()
+        async with balance_write_lock(self._lock_target(), self.account_id):
+            async with guarded_balance_write(self.account_id, self._session_maker):
+                await self._reload_balances()
 
-            available = self.balances.get(from_currency, 0.0)
-            if available < amount:
-                return {
-                    "error_response": {
-                        "message": (
-                            f"Insufficient {from_currency} balance. "
-                            f"Available: {available}, Required: {amount}"
-                        )
+                available = self.balances.get(from_currency, 0.0)
+                if available < amount:
+                    return {
+                        "error_response": {
+                            "message": (
+                                f"Insufficient {from_currency} balance. "
+                                f"Available: {available}, Required: {amount}"
+                            )
+                        }
                     }
-                }
 
-            self.balances[from_currency] = available - amount
-            self.balances[to_currency] = self.balances.get(to_currency, 0.0) + amount
-            await self._save_balances()
+                self.balances[from_currency] = available - amount
+                self.balances[to_currency] = (
+                    self.balances.get(to_currency, 0.0) + amount
+                )
+                await self._save_balances()
 
         order_id = f"paper-convert-{uuid.uuid4()}"
         logger.info(

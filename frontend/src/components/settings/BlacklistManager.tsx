@@ -24,10 +24,12 @@ import {
   Coins,
   RotateCcw,
 } from 'lucide-react'
-import { blacklistApi, BlacklistEntry, marketDataApi, CategorySettings, AIProviderSettings } from '../../services/api'
+import { blacklistApi, BlacklistEntry, marketDataApi, CategorySettings, AIProviderSettings, CollapseRiskEntry } from '../../services/api'
+import { CollapseRiskBadge } from './CollapseRiskBadge'
 import { useAuth } from '../../contexts/AuthContext'
 import { useAccount } from '../../contexts/AccountContext'
 import CoinIcon from '../shared/CoinIcon'
+import { useHasPermission } from '../../hooks/usePermission'
 
 // Category display config
 const CATEGORY_CONFIG: Record<string, { color: string; bgColor: string; borderColor: string; label: string; description: string }> = {
@@ -49,12 +51,14 @@ interface CoinInfo {
 }
 
 export function BlacklistManager() {
+  const canWritePrefs = useHasPermission('preferences:write')
   const { user } = useAuth()
   const { selectedAccount } = useAccount()
   // When viewing a shared account, show that account owner's overrides (read-only)
   const sharedAccountId = selectedAccount?.membership_role ? selectedAccount.id : undefined
   const isSharedView = !!sharedAccountId
   const [blacklistedCoins, setBlacklistedCoins] = useState<BlacklistEntry[]>([])
+  const [collapseRisk, setCollapseRisk] = useState<Record<string, CollapseRiskEntry>>({})
   const [allCoins, setAllCoins] = useState<CoinInfo[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -93,6 +97,8 @@ export function BlacklistManager() {
       setBlacklistedCoins(blacklist)
       setCategorySettings(categories)
       setIsLoading(false)
+      // Advisory badge data; a failure just hides the badges.
+      blacklistApi.getCollapseRisk().then((r) => setCollapseRisk(r.coins)).catch(() => setCollapseRisk({}))
 
       // Phase 2: Supplementary — coins list (external API) + AI provider
       // These load in background without blocking the UI
@@ -574,6 +580,7 @@ export function BlacklistManager() {
                                 e.stopPropagation()
                                 setOverride(coin.symbol, cat)
                               }}
+                              disabled={!canWritePrefs}
                               className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-700 transition-colors ${
                                 isSelected ? catConfig.bgColor : ''
                               }`}
@@ -592,6 +599,7 @@ export function BlacklistManager() {
                               e.stopPropagation()
                               removeOverride(coin.symbol)
                             }}
+                            disabled={!canWritePrefs}
                             className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-red-900/30 text-slate-400 border-t border-slate-700"
                           >
                             <RotateCcw className="w-3 h-3" />
@@ -614,7 +622,7 @@ export function BlacklistManager() {
                             onClick={() => removeOverride(coin.symbol)}
                             className="p-0.5 text-slate-500 hover:text-red-400 transition-colors"
                             title="Remove override"
-                            disabled={isSaving}
+                            disabled={isSaving || !canWritePrefs}
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -656,6 +664,7 @@ export function BlacklistManager() {
                       </div>
                     ) : (
                       <>
+                        <CollapseRiskBadge risk={collapseRisk[coin.symbol]} />
                         <span className="text-sm text-slate-400 truncate flex-1" title={coin.reasonText}>
                           {coin.reasonText || <span className="text-slate-600 italic">No reason</span>}
                         </span>

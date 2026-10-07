@@ -13,11 +13,11 @@ beforeEach(() => localStorage.clear())
 describe('priceBarEffects', () => {
   test('defaults: master OFF, screenshot values', () => {
     expect(getPriceBarEffects()).toEqual(D)
-    expect(D).toMatchObject({ enabled: false, heat: 70, flameHeight: 4, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6 })
+    expect(D).toMatchObject({ enabled: false, heat: 100, flameHeight: 7, tipHeat: 100, speed: 0.4, pixelSize: 4, iceLength: 6, fullFreezePct: 20, freezeMode: 'percent', fullFreezeAtr: 3, fireMode: 'atr' })
   })
   test('clamps out-of-range numbers', () => {
-    const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0 })
-    expect(s).toMatchObject({ heat: 100, flameHeight: 1, tipHeat: 100, speed: 2, iceLength: 3 })
+    const s = sanitizePriceBarEffects({ heat: 999, flameHeight: -3, tipHeat: 101, speed: 50, iceLength: 0, fullFreezePct: 99 })
+    expect(s).toMatchObject({ heat: 100, flameHeight: 1, tipHeat: 100, speed: 2, iceLength: 3, fullFreezePct: 30 })
   })
   test('garbage falls back to defaults', () => {
     const s = sanitizePriceBarEffects({
@@ -45,4 +45,32 @@ describe('priceBarEffects', () => {
     expect(getPriceBarEffects()).toMatchObject({ enabled: true, heat: 100 })
     expect(JSON.parse(localStorage.getItem(PRICE_BAR_EFFECTS_KEY) ?? '{}').heat).toBe(100)
   })
+})
+
+test('fullFreezePct clamps to 2-30 and rejects non-numbers', () => {
+  expect(sanitizePriceBarEffects({ fullFreezePct: 0 }).fullFreezePct).toBe(2)
+  expect(sanitizePriceBarEffects({ fullFreezePct: 12.4 }).fullFreezePct).toBe(12)
+  expect(sanitizePriceBarEffects({ fullFreezePct: 'x' }).fullFreezePct).toBe(20)
+})
+
+test('freeze mode and ATR multiple default, persist, normalize and clamp', () => {
+  expect(sanitizePriceBarEffects({ freezeMode: 'atr' }).freezeMode).toBe('atr')
+  expect(sanitizePriceBarEffects({ freezeMode: '<script>' }).freezeMode).toBe('percent')
+  expect(sanitizePriceBarEffects({ fullFreezeAtr: 0 }).fullFreezeAtr).toBe(0.5)
+  expect(sanitizePriceBarEffects({ fullFreezeAtr: 99 }).fullFreezeAtr).toBe(6)
+  expect(sanitizePriceBarEffects({ fullFreezeAtr: 2.7 }).fullFreezeAtr).toBe(2.5)
+  expect(sanitizePriceBarEffects({ fullFreezeAtr: 'x' }).fullFreezeAtr).toBe(3)
+})
+
+test('fire mode / full-fire settings default, persist, normalize and clamp; old saves load defaults', () => {
+  const d = sanitizePriceBarEffects({ enabled: true })
+  expect(d).toMatchObject({ fireMode: 'atr', fullFireTarget: 2, fullFireAtr: 3 })
+  expect(sanitizePriceBarEffects({ fireMode: 'target' }).fireMode).toBe('target')
+  expect(sanitizePriceBarEffects({ fireMode: '<script>' }).fireMode).toBe('atr')
+  expect(sanitizePriceBarEffects({ fullFireTarget: 0 }).fullFireTarget).toBe(1.25)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 99 }).fullFireTarget).toBe(5)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 2.6 }).fullFireTarget).toBe(2.5)
+  expect(sanitizePriceBarEffects({ fullFireTarget: 'x' }).fullFireTarget).toBe(2)
+  expect(sanitizePriceBarEffects({ fullFireAtr: 0 }).fullFireAtr).toBe(0.5)
+  expect(sanitizePriceBarEffects({ fullFireAtr: 99 }).fullFireAtr).toBe(6)
 })

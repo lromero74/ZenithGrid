@@ -19,7 +19,7 @@ from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
 from app.market_stream.pipeline_external import StreamExternalApplyMixin
 from app.market_stream.pipeline_history import StreamHistoryPersistenceMixin
 from app.market_stream.pipeline_narrowing import StreamNarrowingMixin
-from app.market_stream.pipeline_quarantine import StreamQuarantineMixin
+from app.market_stream.pipeline_quarantine import QuarantinedBuckets, StreamQuarantineMixin
 from app.market_stream.pipeline_readiness import StreamPipelineReadinessMixin
 from app.market_stream.models import (
     AsOfCandleSnapshot,
@@ -103,7 +103,7 @@ class StreamCandlePipeline(
         self._pending_live_checkpoints: dict[tuple[str, str], ClosedCandle] = {}
         self._inflight_live_checkpoints: dict[tuple[str, str], ClosedCandle] = {}
         self._checkpoint_flush_task: asyncio.Task | None = None
-        self._quarantined_buckets: set[tuple[str, int]] = set()
+        self._quarantined_buckets = QuarantinedBuckets()
         self._restart_quarantined_buckets: set[tuple[str, int]] = set()
         self._reconnect_inherited_gap_buckets: dict[tuple[str, str], set[int]] = {}
         self._reconnect_live_gap_buckets: dict[tuple[str, str], set[int]] = {}
@@ -213,9 +213,7 @@ class StreamCandlePipeline(
         self._requirements_configured = True
         removed_products = previous_products - set(self._required_timeframes)
         self.builder.remove_products(removed_products)
-        self._quarantined_buckets = {
-            key for key in self._quarantined_buckets if key[0] not in removed_products
-        }
+        self._quarantined_buckets.remove_products(removed_products)
         self._restart_quarantined_buckets = {
             key for key in self._restart_quarantined_buckets if key[0] not in removed_products
         }

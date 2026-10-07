@@ -10,6 +10,7 @@ from typing import Optional
 from sqlalchemy import inspect as sa_inspect
 
 from app.models import Bot, Position
+from app.services.pnl_service import resolve_take_profit_mode, tp_min_profit_price
 from app.trading_engine.position_manager import (
     calculate_expected_position_budget,
     calculate_max_deal_cost,
@@ -54,3 +55,21 @@ def compute_resize_budget(position: Position, bot: Optional[Bot], base_order_siz
         return 0.0
 
     return calculate_max_deal_cost(config, base_order_size)
+
+
+def live_strategy_config(position: Position, bot: Optional[Bot]) -> dict:
+    """The config the engine reads for a deal: the bot's live config, else the snapshot."""
+    return (bot.strategy_config if bot else None) or position.strategy_config_snapshot or {}
+
+
+def compute_tp_min_profit_price(position: Position, bot: Optional[Bot]) -> Optional[float]:
+    """Net-of-fees take-profit threshold price for an open long, or None.
+
+    Reads the same config the sell gate reads (the bot's live strategy_config, else the
+    position's snapshot) and the gate's own fee floor via ``tp_min_profit_price``.
+    """
+    config = live_strategy_config(position, bot)
+    target = config.get("take_profit_percentage")
+    if target is None and resolve_take_profit_mode(config) == "minimum":
+        target = 3.0  # the gate's own default for minimum mode
+    return tp_min_profit_price(position, target)

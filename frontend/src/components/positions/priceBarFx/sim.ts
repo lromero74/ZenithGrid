@@ -73,7 +73,12 @@ export interface FxFrame {
 interface Ember { x: number; y: number; vx: number; vy: number; life: number }
 interface Glint { x: number; y: number; life: number }
 interface Drop { x: number; y: number; v: number }
-interface Mote { x: number; y: number; vx: number; vy: number }
+interface Mote { x0: number; y: number; vy: number; phase: number }
+
+/** Snow flake column: falls straight down x0, swinging gently about it (never drifts away). */
+export function snowSwayX(x0: number, y: number, phase: number): number {
+  return x0 + 0.75 * Math.sin(y * 0.9 + phase)
+}
 
 export class FxSim {
   cols = 0
@@ -328,16 +333,16 @@ export class FxSim {
       const wantS = Math.round((snowAmt * fillSpan) / 28)
       const spawnX = (): number => cx1 - Math.pow(rng(), 0.45) * fillSpan
       while (this.motes.length < wantS) {
-        this.motes.push({ x: spawnX(), y: rng() * rows, vx: (rng() - 0.5) * 0.08, vy: 0.04 + rng() * 0.08 })
+        this.motes.push({ x0: spawnX(), y: rng() * rows, vy: 0.04 + rng() * 0.08, phase: rng() * 2 * Math.PI })
       }
       for (const mo of this.motes) {
-        mo.x += mo.vx
         mo.y += mo.vy
-        if (mo.y >= rows || mo.x < cx0 || mo.x > cx1) {
+        if (mo.y >= rows || mo.x0 < cx0 || mo.x0 > cx1) {
           mo.y = 0
-          mo.x = spawnX()
+          mo.x0 = spawnX()
         }
-        this.put(d, Math.floor(mo.x), Math.floor(mo.y), ICE[6])
+        const px = clamp(Math.floor(snowSwayX(mo.x0, mo.y, mo.phase)), cx0, cx1)
+        this.put(d, px, Math.floor(mo.y), ICE[6])
       }
     } else if (this.motes.length) this.motes = []
     // cracks, with an occasional bright flash

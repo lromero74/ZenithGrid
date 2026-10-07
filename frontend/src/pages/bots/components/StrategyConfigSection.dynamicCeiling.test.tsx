@@ -2,12 +2,12 @@ import React from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
+import { DynamicSoftCeilingControls } from './StrategyConfigSection'
 import {
   DYNAMIC_SOFT_CEILING,
   resolveDynamicWindowDays,
   getDynamicCeilingStatus,
-  DynamicSoftCeilingControls,
-} from './StrategyConfigSection'
+} from './dynamicSoftCeiling'
 import type { StrategyConfig } from '../../../types'
 
 function renderControls(

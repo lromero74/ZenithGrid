@@ -132,3 +132,16 @@ describe('QuickStartBotModal', () => {
     expect(props.onClose).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('QuickStartBotModal template permission gating', () => {
+  test('hides Save-as-template without templates:write even when bots:write', () => {
+    renderModal({ canWrite: true, canSaveTemplate: false })
+    expect(screen.getAllByText('Copy').length).toBeGreaterThan(0)
+    expect(screen.queryByTitle("Save this bot's config as a reusable template")).not.toBeInTheDocument()
+  })
+
+  test('shows Save-as-template with templates:write', () => {
+    renderModal({ canWrite: true, canSaveTemplate: true })
+    expect(screen.getByTitle("Save this bot's config as a reusable template")).toBeInTheDocument()
+  })
+})
