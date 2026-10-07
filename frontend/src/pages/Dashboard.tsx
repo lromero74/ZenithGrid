@@ -207,7 +207,6 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const totalDailyPnl = filteredBots.reduce((sum: number, bot: Bot) => sum + (bot.avg_daily_pnl_usd || 0), 0)
     const denom = rateDenominator(rateBasis, netDepositsUsd, accountValueSummary?.total_usd_value)
     const rate = (pnl: number) => projectedRatePct(pnl, denom)
-    const currentValue = accountValueSummary?.total_usd_value
     const projectPnl = (days: number) => totalDailyPnl * days
     const isPositive = totalDailyPnl > 0
     const isNegative = totalDailyPnl < 0
@@ -215,11 +214,13 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     const prefix = isPositive ? '+' : ''
     const pctPrefix = isPositive ? '+' : ''
     const fmtPct = (pct: number | null) => pct === null ? '\u2014' : `${pctPrefix}${pct.toFixed(2)}`
-    // Compounding always uses current account value (capital at work), independent of the rate basis.
-    const compoundReturn = (days: number) => compoundedReturnUsd(totalDailyPnl, currentValue, days)
+    // Compounding honors the selected rate basis (T-compound-basis): rate and
+    // percent use the same denominator as the straight row, so same-basis
+    // compounded % is always >= straight % for non-negative drift.
+    const compoundReturn = (days: number) => (denom === null ? null : compoundedReturnUsd(totalDailyPnl, denom, days))
     const compoundPct = (days: number) => {
       const c = compoundReturn(days)
-      return c === null ? null : projectedRatePct(c, rateDenominator('current_value', null, currentValue))
+      return c === null ? null : projectedRatePct(c, denom)
     }
     const fmtComp = (c: number | null) => c === null ? '\u2014' : `${prefix}$${c.toFixed(2)}`
     return {
@@ -248,7 +249,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     ? rateUnavailableReason(rateBasis, {
       basisUsd: netDepositsUsd, startValueUsd: periodStart?.total_value_usd, netTransfersUsd: netDepositSummary?.net_deposits_usd,
     }, formatUsd) : undefined
-  const compTitle = projections?.compUnavailable ? rateUnavailableReason('current_value') : undefined
+  // Same basis as the straight row now: one shared tooltip.
+  const compTitle = rateTitle
 
   const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)
   const formatCurrency = formatUsd

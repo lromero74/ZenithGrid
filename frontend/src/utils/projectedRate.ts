@@ -40,7 +40,7 @@ export function periodCapitalBasis(
   return startValueUsd + netTransfersUsd
 }
 
-/** Compounded return in USD over `days` on current account value; null when not computable. */
+/** Compounded return in USD over `days` on the given capital base; null when not computable. */
 export function compoundedReturnUsd(
   dailyPnlUsd: number,
   currentValueUsd: number | null | undefined,
