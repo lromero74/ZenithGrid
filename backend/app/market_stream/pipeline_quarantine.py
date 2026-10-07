@@ -1,10 +1,80 @@
 """Bucket-quarantine bookkeeping for the streaming candle pipeline."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 
 from app.market_stream.candle_builder import ONE_MINUTE_SECONDS
 from app.utils.candle_utils import TIMEFRAME_MAP
+
+
+class QuarantinedBuckets:
+    """Quarantined (product, minute-start) buckets indexed by minute start.
+
+    Expiry is monotone in the minute start, so the per-message sweep only
+    visits the few distinct minute starts (and the expired entries) instead of
+    rescanning every quarantined bucket on every websocket message.
+    """
+
+    def __init__(self) -> None:
+        self._by_start: dict[int, set[str]] = {}
+        self._size = 0
+
+    def __len__(self) -> int:
+        return self._size
+
+    def __bool__(self) -> bool:
+        return self._size > 0
+
+    def __contains__(self, key: object) -> bool:
+        product_id, bucket_start = key  # type: ignore[misc]
+        products = self._by_start.get(bucket_start)
+        return products is not None and product_id in products
+
+    def __iter__(self):
+        for bucket_start, products in self._by_start.items():
+            for product_id in products:
+                yield (product_id, bucket_start)
+
+    def update(self, keys: Iterable[tuple[str, int]]) -> None:
+        for product_id, bucket_start in keys:
+            products = self._by_start.setdefault(bucket_start, set())
+            if product_id not in products:
+                products.add(product_id)
+                self._size += 1
+
+    def remove_products(self, product_ids: Iterable[str]) -> None:
+        removed = set(product_ids)
+        if not removed:
+            return
+        for bucket_start in tuple(self._by_start):
+            products = self._by_start[bucket_start]
+            before = len(products)
+            products -= removed
+            self._size -= before - len(products)
+            if not products:
+                del self._by_start[bucket_start]
+
+    def pop_expired(
+        self,
+        permitted: set[str],
+        deadline_of: Callable[[int], float],
+        now_epoch: float,
+    ) -> set[tuple[str, int]]:
+        """Remove and return permitted-product buckets whose final-close deadline has passed."""
+        expired: set[tuple[str, int]] = set()
+        for bucket_start in tuple(self._by_start):
+            if deadline_of(bucket_start) > now_epoch:
+                continue
+            products = self._by_start[bucket_start]
+            hit = products & permitted
+            if not hit:
+                continue
+            products -= hit
+            self._size -= len(hit)
+            expired.update((product_id, bucket_start) for product_id in hit)
+            if not products:
+                del self._by_start[bucket_start]
+        return expired
 
 
 class StreamQuarantineMixin:
@@ -54,11 +124,9 @@ class StreamQuarantineMixin:
             return len(self.builder.quarantine_buckets(requested))
 
     def _expire_quarantined_buckets(self, product_ids: Iterable[str], now: datetime) -> None:
-        permitted = set(product_ids)
-        expired = {
-            key for key in self._quarantined_buckets
-            if key[0] in permitted and self.builder.final_close_deadline(key[1]) <= now.timestamp()
-        }
+        expired = self._quarantined_buckets.pop_expired(
+            set(product_ids), self.builder.final_close_deadline, now.timestamp(),
+        )
         for product_id, bucket_start in expired:
             restart_bucket = (product_id, bucket_start) in self._restart_quarantined_buckets
             reconnect_bucket = (product_id, bucket_start) in self._reconnect_quarantined_buckets
@@ -74,12 +142,8 @@ class StreamQuarantineMixin:
                             (product_id, timeframe),
                             affected_start,
                         )
-        self._quarantined_buckets = {
-            key for key in self._quarantined_buckets
-            if key[0] not in permitted or self.builder.final_close_deadline(key[1]) > now.timestamp()
-        }
-        self._restart_quarantined_buckets &= self._quarantined_buckets
-        self._reconnect_quarantined_buckets &= self._quarantined_buckets
+        self._restart_quarantined_buckets -= expired
+        self._reconnect_quarantined_buckets -= expired
 
     def _record_restart_gap_bucket(
         self,

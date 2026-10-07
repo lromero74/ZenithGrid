@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 import pytest
 
 import seed
+from harness import RBAC_GAP
 
 LIST = "GET /api/bots/"
 CREATE = "POST /api/bots/"
@@ -598,9 +599,10 @@ def test_ai_log_create(pair):
     (seed.USER_ID, seed.ADMIN_BOT),
 ])
 def test_ai_log_create_access(pair, user_id, bot_id):
-    pair.call("POST", f"/api/bots/{bot_id}/logs",
-              token=seed.token(user_id),
-              json_body={"thinking": "t", "decision": "d"}).assert_same()
+    res = pair.call("POST", f"/api/bots/{bot_id}/logs",
+                    token=seed.token(user_id),
+                    json_body={"thinking": "t", "decision": "d"})
+    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
 
 
 @pytest.mark.covers(AI_POST)
@@ -775,10 +777,11 @@ def test_scanner_log_create(pair):
     (seed.USER_ID, 999),
 ])
 def test_scanner_log_create_access(pair, user_id, bot_id):
-    pair.call("POST", f"/api/bots/{bot_id}/scanner-logs",
-              token=seed.token(user_id),
-              json_body={"product_id": "ETH-USD", "scan_type": "s",
-                         "decision": "d", "reason": "r"}).assert_same()
+    res = pair.call("POST", f"/api/bots/{bot_id}/scanner-logs",
+                    token=seed.token(user_id),
+                    json_body={"product_id": "ETH-USD", "scan_type": "s",
+                               "decision": "d", "reason": "r"})
+    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
@@ -840,8 +843,9 @@ def test_scanner_log_clear(pair, params):
     (seed.USER_ID, 999),
 ])
 def test_scanner_log_clear_access(pair, user_id, bot_id):
-    pair.call("DELETE", f"/api/bots/{bot_id}/scanner-logs",
-              token=seed.token(user_id)).assert_same()
+    res = pair.call("DELETE", f"/api/bots/{bot_id}/scanner-logs",
+                    token=seed.token(user_id))
+    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
@@ -972,7 +976,7 @@ def test_rebalancer_save_forbidden(pair):
     pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.OTHER_ID),
               json_body={"account_id": seed.USER_ACCOUNT,
                          "base_currency": "USD", "max_total_pct": 100.0,
-                         "bots": []}).assert_same()
+                         "bots": []}).assert_rbac_gap(RBAC_GAP)
 
 
 @pytest.mark.covers(REBAL_PUT)

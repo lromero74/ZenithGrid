@@ -168,14 +168,18 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-2 sm:p-4 z-50">
-      <div className="bg-slate-800 rounded-lg w-full max-w-lg max-h-[95vh] sm:max-h-[90vh] overflow-y-auto mx-1 sm:mx-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between p-6 border-b border-slate-700">
+      <div className="bg-slate-800 rounded-lg w-full max-w-lg max-h-[95vh] flex flex-col mx-1 sm:mx-auto">
+        {/* Header — pinned above the scroll region so the close button stays
+            reachable on a short (landscape) phone viewport */}
+        <div className="flex items-center justify-between p-6 border-b border-slate-700 shrink-0">
           <h2 className="text-xl font-bold text-white">Add Account</h2>
           <ModalClose onClose={onClose} label="Close add account" />
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        {/* The form is the flex column: the fields scroll, the action row is
+            pinned at the bottom so Cancel / Add Account stay reachable. */}
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
           {/* Account Type Selection */}
           <div>
             <label className="block text-sm font-medium text-slate-300 mb-3">
@@ -562,8 +566,10 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
             </div>
           )}
 
-          {/* Actions */}
-          <div className="flex items-center justify-end space-x-3 pt-4 border-t border-slate-700">
+          </div>
+
+          {/* Actions — pinned below the scroll region */}
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 p-6 pt-4 border-t border-slate-700 shrink-0">
             <button
               type="button"
               onClick={onClose}

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import Query
 from app.database import get_db
 from app.models import Account, PropFirmState, PropFirmEquitySnapshot
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, Perm, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +123,7 @@ async def get_propguard_status(
 async def reset_kill_switch(
     account_id: int,
     db: AsyncSession = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_permission(Perm.BOTS_WRITE)),
 ):
     """Reset kill switch (manual resume after review)."""
     await _get_prop_account(db, account_id, user)
@@ -181,7 +181,7 @@ async def reset_kill_switch(
 async def manual_kill(
     account_id: int,
     db: AsyncSession = Depends(get_db),
-    user=Depends(get_current_user),
+    user=Depends(require_permission(Perm.BOTS_WRITE)),
 ):
     """Manual emergency kill — close all positions."""
     account = await _get_prop_account(db, account_id, user)

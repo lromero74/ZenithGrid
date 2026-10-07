@@ -21,7 +21,7 @@ Migration from old strategies:
 import logging
 import math
 from app.utils.timeutil import utcnow
-from app.services.pnl_service import fee_adjusted_tp_floor
+from app.services.pnl_service import fee_adjusted_tp_floor, resolve_take_profit_mode
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.indicators.indicator_calculator import IndicatorCalculator
@@ -369,6 +369,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         if candles_by_timeframe is None:
             candles_by_timeframe = {"FIVE_MINUTE": candles}
 
+        self._cache_product_id = kwargs.get("product_id")
         # Load previous_indicators for crossing detection
         self._load_previous_indicators(position, **kwargs)
 
@@ -976,15 +977,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
 
         # Determine take profit mode (with legacy fallback)
         tp_pct = self.config.get("take_profit_percentage")
-        tp_mode = self.config.get("take_profit_mode")
-        if tp_mode is None:
-            # Legacy: infer mode from old fields
-            if self.config.get("trailing_take_profit", False):
-                tp_mode = "trailing"
-            elif self.config.get("min_profit_for_conditions") is not None:
-                tp_mode = "minimum"
-            else:
-                tp_mode = "fixed"
+        tp_mode = resolve_take_profit_mode(self.config)
 
         # --- FIXED mode: hard sell at TP% ---
         if tp_mode == "fixed":

@@ -10,6 +10,7 @@ Also owns the task-local exchange contextvar used by ``monitor.exchange``.
 import asyncio
 import contextvars
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
@@ -17,6 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import (
     BOT_PAIR_SLICE_MAX,
+    EXIT_PHASE_TIMEOUT_SECONDS,
+    NEW_PAIR_SCAN_TIMEOUT_SECONDS,
     PAIR_TASK_TIMEOUT_SECONDS,
     compute_pair_processing_delay,
 )
@@ -32,6 +35,7 @@ from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
 from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
+from app.services.loop_health import bot_cycles
 from app.services.realmoney_audit import set_subsystem
 from app.strategies import StrategyRegistry
 from app.trading_engine.cancel_safe import pair_deadline_ctx
@@ -316,6 +320,7 @@ class BotRunnerMixin:
                 await db.commit()
 
                 logger.debug(f"Calling process_bot for {local_bot.name} (AI: {needs_ai_analysis})...")
+                cycle_started = time.monotonic()
                 await self.process_bot(db, local_bot, skip_ai_analysis=not needs_ai_analysis)
                 logger.debug(f"Finished processing {local_bot.name}")
 
@@ -325,6 +330,9 @@ class BotRunnerMixin:
                 current_timestamp = int(utcnow().timestamp())
                 next_check_timestamp = next_check_time_aligned(bot_check_interval, current_timestamp)
                 self._bot_next_check[bot_id] = next_check_timestamp
+                bot_cycles.record_cycle(
+                    bot_id, duration=time.monotonic() - cycle_started, interval=bot_check_interval,
+                )
                 next_check_in = next_check_timestamp - current_timestamp
                 logger.debug(
                     f"📅 {local_bot.name}: Next check in {next_check_in}s "
@@ -448,6 +456,37 @@ def _apply_fair_pair_slice(runner, bot: Bot, trading_pairs, pairs_with_positions
     return trading_pairs
 
 
+async def _run_pair_phase(label, pairs, task_factory, results: Dict[str, Any], budget_seconds: float) -> None:
+    """Run one phase of pair tasks under its own wall-clock budget.
+
+    Results are written into ``results`` as each task finishes, so a budget expiry
+    (which cancels unfinished tasks) keeps everything already completed.
+    """
+    if not pairs:
+        return
+
+    async def _collect(pid: str) -> None:
+        product_id, result = await task_factory(pid)
+        results[product_id] = result
+
+    try:
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(*[_collect(pid) for pid in pairs], return_exceptions=True),
+            timeout=budget_seconds,
+        )
+    except asyncio.TimeoutError:
+        logger.warning(
+            f"  ⏱ {label} phase budget of {budget_seconds}s exhausted: "
+            f"{sum(1 for p in pairs if p in results)}/{len(pairs)} pairs completed"
+        )
+        return
+    for item in outcomes:
+        if isinstance(item, asyncio.CancelledError):
+            logger.warning("  Pair task was cancelled before producing a result")
+        elif isinstance(item, Exception):
+            logger.error(f"  Pair task raised unexpected exception: {item}")
+
+
 async def _process_pairs_sequentially(
     runner, bot: Bot, trading_pairs, open_positions, skip_ai_analysis: bool,
 ) -> Dict[str, Any]:
@@ -508,17 +547,16 @@ async def _process_pairs_sequentially(
                 await asyncio.sleep(compute_pair_processing_delay())
                 return product_id, result
 
-    task_list = [_process_pair_task(pid) for pid in trading_pairs]
-    pair_results = await asyncio.gather(*task_list, return_exceptions=True)
+    # Exits first: open-position pairs (take-profit / safety orders) are evaluated in
+    # their own phase with their own budget BEFORE the scan for new base orders, so a
+    # slow or timing-out new-pair scan can never starve exits.
+    held = {p.product_id for p in open_positions if p.product_id}
+    exit_pairs = [pid for pid in trading_pairs if pid in held]
+    scan_pairs = [pid for pid in trading_pairs if pid not in held]
 
-    results = {}
-    for item in pair_results:
-        if isinstance(item, asyncio.CancelledError):
-            logger.warning("  Pair task was cancelled before producing a result")
-        elif isinstance(item, Exception):
-            logger.error(f"  Pair task raised unexpected exception: {item}")
-        else:
-            product_id, result = item
-            results[product_id] = result
-
+    results: Dict[str, Any] = {}
+    await _run_pair_phase("exits", exit_pairs, _process_pair_task, results, EXIT_PHASE_TIMEOUT_SECONDS)
+    await _run_pair_phase(
+        "new-pair scan", scan_pairs, _process_pair_task, results, NEW_PAIR_SCAN_TIMEOUT_SECONDS,
+    )
     return results

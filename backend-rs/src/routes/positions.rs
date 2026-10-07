@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -28,6 +29,8 @@ use crate::params::PyInt;
 use crate::params::{Params, form_urlencoded_pairs, parse_py_datetime, parse_py_int};
 use crate::pyfmt::{py_repr_float, py_round, py_str, py_title, trade_type_display};
 use crate::pytime::{isoformat, opt_iso, utcnow};
+use crate::stream::checkpoint::{CandleCheckpointStore, Namespace};
+use crate::stream::models::ClosedCandle;
 
 pub const POSITIONS_WRITE: &str = "positions:write";
 
@@ -145,7 +148,7 @@ async fn readable_position(
 }
 
 const POSITION_COLUMNS: &str = "p.id, p.bot_id, p.account_id, p.user_attempt_number, p.user_deal_number, \
-     p.product_id, p.status, p.opened_at, p.closed_at, p.strategy_config_snapshot, \
+     p.product_id, p.status, p.opened_at, p.closed_at, p.direction, p.strategy_config_snapshot, \
      p.initial_quote_balance, p.max_quote_allowed, p.total_quote_spent, p.total_base_acquired, \
      p.average_buy_price, p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, \
      p.entry_fees_quote, p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, \
@@ -191,6 +194,7 @@ struct PositionRow {
     status: Option<String>,
     opened_at: Option<NaiveDateTime>,
     closed_at: Option<NaiveDateTime>,
+    direction: Option<String>,
     strategy_config_snapshot: Option<Value>,
     initial_quote_balance: Option<f64>,
     max_quote_allowed: Option<f64>,
@@ -294,6 +298,216 @@ fn pending_summary(po: &PendingOrderRow) -> Value {
     })
 }
 
+/// Port of pnl_service.DEFAULT_TAKER_FEE_RATE (Coinbase low-volume taker tier).
+const DEFAULT_TAKER_FEE_RATE: f64 = 0.006;
+/// Port of position_atr.DEFAULT_TIMEFRAME (same default as candle_requirements).
+const ATR_DEFAULT_TIMEFRAME: &str = "FIVE_MINUTE";
+/// Port of safety_order_spacing.ATR_PERIOD.
+const ATR_PERIOD: usize = 14;
+/// Port of position_atr.ATR_HISTORY_CAPACITY.
+const ATR_HISTORY_CAPACITY: usize = 100;
+/// Port of position_atr.ATR_LOAD_TIMEOUT_SECONDS: a stalled Redis must not
+/// stall the positions list.
+const ATR_LOAD_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Port of position_routers.helpers.live_strategy_config: the config the
+/// engine reads for a deal (the bot's live config, else the snapshot).
+fn live_config<'a>(
+    snapshot: Option<&'a Value>,
+    bot_config: Option<&'a Value>,
+) -> Option<&'a Value> {
+    bot_config
+        .filter(|v| crate::engine::pyconfig::truthy(v))
+        .or_else(|| snapshot.filter(|v| crate::engine::pyconfig::truthy(v)))
+}
+
+/// Port of position_atr.atr_timeframe: the bot's own candle timeframe.
+/// Python's `or` falls back on any falsy value; truthy scalars stringify
+/// into the history key exactly like its f-string does.
+fn atr_timeframe(config: Option<&Value>) -> String {
+    match config
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("timeframe"))
+    {
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        Some(Value::Number(n)) if !n.as_f64().is_some_and(|f| f == 0.0) => n.to_string(),
+        Some(Value::Bool(true)) => "True".to_string(),
+        _ => ATR_DEFAULT_TIMEFRAME.to_string(),
+    }
+}
+
+/// JSON number (or numeric string, like Python float()) or None.
+fn json_float(v: &Value) -> Option<f64> {
+    match v {
+        Value::Number(n) => n.as_f64(),
+        Value::Bool(b) => Some(f64::from(*b as u8)),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// Port of pnl_service.resolve_take_profit_mode (the single authority for
+/// both the sell gate and the price-bar threshold).
+fn resolve_take_profit_mode(config: Option<&Value>) -> &str {
+    let Some(obj) = config.and_then(Value::as_object) else {
+        return "fixed";
+    };
+    // An explicit non-null mode wins immediately (no inference, like
+    // Python); a non-string compares unequal to every known mode downstream.
+    if let Some(mode) = obj.get("take_profit_mode").and_then(Value::as_str) {
+        return mode;
+    }
+    if obj.get("take_profit_mode").is_some_and(|v| !v.is_null()) {
+        return "";
+    }
+    if obj
+        .get("trailing_take_profit")
+        .is_some_and(crate::engine::pyconfig::truthy)
+    {
+        return "trailing";
+    }
+    if obj
+        .get("min_profit_for_conditions")
+        .is_some_and(|v| !v.is_null())
+    {
+        return "minimum";
+    }
+    "fixed"
+}
+
+/// Port of pnl_service.position_exit_fee_rate for a long (tp_min_profit_price
+/// returns None for shorts before any fee math, so the short
+/// short_total_sold_quote fallback never observes here).
+fn position_exit_fee_rate(spent: f64, entry_fee: f64) -> f64 {
+    if spent > 0.0 && entry_fee > 0.0 {
+        return entry_fee / spent;
+    }
+    DEFAULT_TAKER_FEE_RATE
+}
+
+/// Port of pnl_service.fee_adjusted_tp_floor: gross profit-% a position must
+/// reach so the realized net profit is at least target_pct.
+fn fee_adjusted_tp_floor(fee_rate: f64, target_pct: f64) -> f64 {
+    if !(0.0 <= fee_rate && fee_rate < 1.0) {
+        return target_pct;
+    }
+    let t = target_pct / 100.0;
+    ((1.0 + fee_rate) * (1.0 + t) / (1.0 - fee_rate) - 1.0) * 100.0
+}
+
+/// Port of pnl_service.tp_min_profit_price: price at which the take-profit
+/// gate's net-of-fees floor clears (long only; None = not computable).
+fn tp_min_profit_price(
+    direction: Option<&str>,
+    spent: f64,
+    base: f64,
+    entry_fee: f64,
+    target_pct: Option<f64>,
+) -> Option<f64> {
+    if direction != Some("long") || target_pct.is_none() {
+        return None;
+    }
+    if !(spent > 0.0) || !(base > 0.0) {
+        return None;
+    }
+    let fee_rate = position_exit_fee_rate(spent, entry_fee);
+    if !(0.0 <= fee_rate && fee_rate < 1.0) {
+        return None;
+    }
+    let floor_pct = fee_adjusted_tp_floor(fee_rate, target_pct.unwrap_or_default());
+    Some(spent * (1.0 + floor_pct / 100.0) / base)
+}
+
+/// Port of position_routers.helpers.compute_tp_min_profit_price: net-of-fees
+/// take-profit threshold price for an open long, or None.
+fn compute_tp_min_profit_price(
+    direction: Option<&str>,
+    spent: f64,
+    base: f64,
+    entry_fee: f64,
+    snapshot: Option<&Value>,
+    bot_config: Option<&Value>,
+) -> Option<f64> {
+    let config = live_config(snapshot, bot_config);
+    let mut target = config
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("take_profit_percentage"))
+        .and_then(json_float);
+    if target.is_none() && resolve_take_profit_mode(config) == "minimum" {
+        target = Some(3.0); // the gate's own default for minimum mode
+    }
+    tp_min_profit_price(direction, spent, base, entry_fee, target)
+}
+
+/// Port of position_atr.atr_14_from_candles: ATR(14) from chronological
+/// stream candles, None when too few. Decimal prices round-trip through
+/// their decimal text so each leg is the same nearest double Python's
+/// float() computes.
+fn atr_14_from_candles(candles: &[ClosedCandle]) -> Option<f64> {
+    let n = candles.len();
+    if n < ATR_PERIOD + 1 {
+        return None;
+    }
+    let num = |d: &rust_decimal::Decimal| d.to_string().parse::<f64>().ok();
+    let mut atr = 0.0;
+    let mut count = 0;
+    for w in candles.windows(2) {
+        let (high, low, prev_close) = (num(&w[1].high)?, num(&w[1].low)?, num(&w[0].close)?);
+        let tr = (high - low)
+            .max((high - prev_close).abs())
+            .max((low - prev_close).abs());
+        count += 1;
+        if count <= ATR_PERIOD {
+            atr += tr;
+        } else {
+            atr = (atr * (ATR_PERIOD as f64 - 1.0) + tr) / ATR_PERIOD as f64;
+        }
+        if count == ATR_PERIOD {
+            atr /= ATR_PERIOD as f64;
+        }
+    }
+    if !atr.is_finite() || atr < 0.0 {
+        return None;
+    }
+    Some(atr)
+}
+
+/// Port of position_atr.load_atr_14_map: ATR(14) per unique
+/// (product_id, timeframe) from Redis stream history; no network. Fail-soft
+/// exactly like Python: any per-pair failure is None, and a stalled Redis
+/// resolves every pair to None.
+async fn load_atr_14_map(
+    redis_url: &str,
+    pairs: &[(String, String)],
+) -> HashMap<(String, String), Option<f64>> {
+    let mut unique: Vec<(String, String)> = pairs.to_vec();
+    unique.sort();
+    unique.dedup();
+    if unique.is_empty() {
+        return HashMap::new();
+    }
+    let all_none = || unique.iter().cloned().map(|k| (k, None)).collect();
+    let load = async {
+        let client = redis::Client::open(redis_url).ok()?;
+        let conn = client.get_multiplexed_async_connection().await.ok()?;
+        let mut store = CandleCheckpointStore::new(conn, 3600, Namespace::python()).ok()?;
+        let mut out = HashMap::with_capacity(unique.len());
+        for (product_id, timeframe) in &unique {
+            let atr = store
+                .load_history(product_id, timeframe, ATR_HISTORY_CAPACITY)
+                .await
+                .ok()
+                .and_then(|history| atr_14_from_candles(&history));
+            out.insert((product_id.clone(), timeframe.clone()), atr);
+        }
+        Some(out)
+    };
+    match tokio::time::timeout(ATR_LOAD_TIMEOUT, load).await {
+        Ok(Some(map)) => map,
+        _ => all_none(),
+    }
+}
+
 /// GET /api/positions/
 async fn get_positions(
     State(state): State<AppState>,
@@ -333,7 +547,7 @@ async fn get_positions(
     };
     let sql = format!(
         "SELECT p.id, p.bot_id, p.account_id, p.user_attempt_number, p.user_deal_number, p.product_id, \
-           p.status, p.opened_at, p.closed_at, p.strategy_config_snapshot, p.initial_quote_balance, \
+           p.status, p.opened_at, p.closed_at, p.direction, p.strategy_config_snapshot, p.initial_quote_balance, \
            p.max_quote_allowed, p.total_quote_spent, p.total_base_acquired, p.average_buy_price, \
            p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, p.entry_fees_quote, \
            p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, p.profit_usd, \
@@ -461,16 +675,48 @@ async fn get_positions(
         bot_configs.extend(rows);
     }
 
+    // ATR(14) on each open Coinbase deal's own timeframe (None when not
+    // computable), exactly like Python's _load_atr_by_position.
+    let atr_pair_by_pos: HashMap<i32, (String, String)> = positions
+        .iter()
+        .filter(|p| p.status.as_deref() == Some("open"))
+        .filter(|p| {
+            p.account_id
+                .and_then(|id| exchange_by_account.get(&id))
+                .map(String::as_str)
+                .unwrap_or("coinbase")
+                == "coinbase"
+        })
+        .filter_map(|p| {
+            let bot_config = p
+                .bot_id
+                .and_then(|id| bot_configs.get(&id))
+                .and_then(|c| c.as_ref());
+            Some((
+                p.id,
+                (
+                    p.product_id.clone()?,
+                    atr_timeframe(live_config(
+                        p.strategy_config_snapshot.as_ref(),
+                        bot_config,
+                    )),
+                ),
+            ))
+        })
+        .collect();
+    let atr_pairs: Vec<(String, String)> = atr_pair_by_pos.values().cloned().collect();
+    let atr_by_pair = load_atr_14_map(&state.settings.redis_url, &atr_pairs).await;
+
     let open_list = status.as_deref() == Some("open");
     let mut out = Vec::with_capacity(positions.len());
     for pos in positions {
         let product_id = required(pos.product_id, "product_id")?;
         let mut snapshot = pos.strategy_config_snapshot;
+        let bot_config = pos
+            .bot_id
+            .and_then(|id| bot_configs.get(&id))
+            .and_then(|c| c.as_ref());
         let computed_max_budget = if pos.status.as_deref() == Some("open") {
-            let bot_config = pos
-                .bot_id
-                .and_then(|id| bot_configs.get(&id))
-                .and_then(|c| c.as_ref());
             let computed =
                 compute_resize_budget(snapshot.as_ref(), bot_config, pos.first_buy_quote_amount)
                     .map_err(|e| ApiError::internal(e.0))?;
@@ -478,6 +724,24 @@ async fn get_positions(
         } else {
             None
         };
+        // Net-of-fees take-profit threshold (open longs only) and ATR(14) on
+        // the deal's own timeframe (open Coinbase deals only), or None.
+        let tp_min_profit_price = if pos.status.as_deref() == Some("open") {
+            compute_tp_min_profit_price(
+                pos.direction.as_deref(),
+                pos.total_quote_spent.unwrap_or(0.0),
+                pos.total_base_acquired.unwrap_or(0.0),
+                pos.entry_fees_quote,
+                snapshot.as_ref(),
+                bot_config,
+            )
+        } else {
+            None
+        };
+        let atr_14 = atr_pair_by_pos
+            .get(&pos.id)
+            .and_then(|pair| atr_by_pair.get(pair).copied())
+            .flatten();
         if open_list && let Some(Value::Object(map)) = &mut snapshot {
             map.retain(|k, _| LIST_SAFE_STRATEGY_CONFIG_KEYS.contains(&k.as_str()));
         }
@@ -569,6 +833,8 @@ async fn get_positions(
             exit_order_id: pos.exit_order_id,
             closing_via_limit: required(pos.closing_via_limit, "closing_via_limit")?,
             tp_condition_armed: pos.tp_condition_armed,
+            tp_min_profit_price,
+            atr_14,
             limit_close_order_id: if open_list {
                 None
             } else {
@@ -645,6 +911,8 @@ struct PositionOut {
     exit_order_id: Option<String>,
     closing_via_limit: bool,
     tp_condition_armed: Option<bool>,
+    tp_min_profit_price: Option<f64>,
+    atr_14: Option<f64>,
     limit_close_order_id: Option<String>,
     limit_order_details: Option<LimitOrderDetails>,
     execution_override: Option<String>,
@@ -667,6 +935,64 @@ async fn get_position(
     p.finish()?;
     let position_id = position_id.expect("validated");
     let pos = readable_position(&state, user.user.id, position_id).await?;
+
+    // Net-of-fees take-profit threshold + ATR(14), mirroring the detail
+    // branch of position_query_router.get_position (the bot row loads
+    // directly here, unlike the list's snapshot-less bots map).
+    let bot_config: Option<Value> = match pos.bot_id {
+        Some(bot_id) => {
+            sqlx::query_scalar("SELECT strategy_config FROM trading.bots WHERE id = $1")
+                .bind(bot_id)
+                .fetch_optional(&state.db)
+                .await?
+                .flatten()
+        }
+        None => None,
+    };
+    // Missing account row (or position without account) skips ATR; a present
+    // row with NULL exchange resolves to coinbase, exactly like Python.
+    let account_row: Option<Option<String>> = match pos.account_id {
+        Some(account_id) => {
+            sqlx::query_scalar("SELECT exchange FROM trading.accounts WHERE id = $1")
+                .bind(account_id)
+                .fetch_optional(&state.db)
+                .await?
+        }
+        None => None,
+    };
+    let is_open = pos.status.as_deref() == Some("open");
+    let tp_min_profit_price = if is_open {
+        compute_tp_min_profit_price(
+            pos.direction.as_deref(),
+            pos.total_quote_spent.unwrap_or(0.0),
+            pos.total_base_acquired.unwrap_or(0.0),
+            pos.entry_fees_quote,
+            pos.strategy_config_snapshot.as_ref(),
+            bot_config.as_ref(),
+        )
+    } else {
+        None
+    };
+    let atr_14 = if is_open
+        && account_row
+            .as_ref()
+            .is_some_and(|ex| normalize_exchange(ex.as_deref()) == "coinbase")
+    {
+        let pair = (
+            pos.product_id.clone().unwrap_or_default(),
+            atr_timeframe(live_config(
+                pos.strategy_config_snapshot.as_ref(),
+                bot_config.as_ref(),
+            )),
+        );
+        load_atr_14_map(&state.settings.redis_url, &[pair.clone()])
+            .await
+            .get(&pair)
+            .copied()
+            .flatten()
+    } else {
+        None
+    };
 
     let product_id = required(pos.product_id, "product_id")?;
     let base_symbol = product_id.split('-').next().unwrap_or_default().to_string();
@@ -721,6 +1047,8 @@ async fn get_position(
         exit_order_id: pos.exit_order_id,
         closing_via_limit: required(pos.closing_via_limit, "closing_via_limit")?,
         tp_condition_armed: pos.tp_condition_armed,
+        tp_min_profit_price,
+        atr_14,
         limit_close_order_id: pos.limit_close_order_id,
         limit_order_details: None,
         execution_override: pos.execution_override,

@@ -317,6 +317,7 @@ class Perm(StrEnum):
     TEMPLATES_DELETE = "templates:delete"
     SETTINGS_READ = "settings:read"
     SETTINGS_WRITE = "settings:write"
+    PREFERENCES_WRITE = "preferences:write"
     BLACKLIST_READ = "blacklist:read"
     BLACKLIST_WRITE = "blacklist:write"
     NEWS_READ = "news:read"

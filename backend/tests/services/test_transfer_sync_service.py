@@ -213,7 +213,7 @@ class TestSyncTransfers:
 
         count = await sync_transfers(db_session, user.id, account, since=None)
         assert count == 0
-        # Just verify it didn't error — the default since is calculated internally
+        # (first-sync full-history default is covered in test_transfer_sync_gaps.py)
 
 
 # ---------------------------------------------------------------------------

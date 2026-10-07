@@ -49,6 +49,11 @@ class IndicatorCalculationMixin:
             self.previous_indicators = kwargs['previous_indicators_cache']
             logger.debug("Loaded previous_indicators from monitor cache (entry conditions)")
 
+    def _prev_cache_key(self, timeframe: str):
+        """Cache key for prior-candle indicators: market data only (product, timeframe)."""
+        product_id = getattr(self, "_cache_product_id", None)
+        return (product_id, timeframe) if product_id else None
+
     def _calculate_traditional_indicators(
         self,
         candles_by_timeframe: Dict[str, List[Dict[str, Any]]],
@@ -106,18 +111,12 @@ class IndicatorCalculationMixin:
 
             # calculate_previous=True enables crossing detection by calculating
             # indicators for both current candle and previous candle (prev_ prefix)
-            # E10: Pass only this timeframe's prior values. Passing the entire
-            # multi-timeframe snapshot duplicates every prior value beneath each
-            # timeframe's prev_ namespace and can exceed bounded shadow state.
-            timeframe_prefix = f"{timeframe}_"
-            previous_for_timeframe = {
-                key.removeprefix(timeframe_prefix): value
-                for key, value in (self.previous_indicators or {}).items()
-                if key.startswith(timeframe_prefix)
-            }
+            # Crossing detection MUST compare against the PRIOR CLOSED CANDLE of this timeframe,
+            # computed from candle history. Never feed the previous evaluation's snapshot in as
+            # "prev_": with sparse evaluations (loop starvation) it spans hours and hides crosses.
             indicators_for_tf = self.indicator_calculator.calculate_all_indicators(
                 tf_candles, tf_required, calculate_previous=True,
-                previous_indicators_cache=previous_for_timeframe or None,
+                prev_cache_key=self._prev_cache_key(timeframe),
             )
 
             for key, value in indicators_for_tf.items():

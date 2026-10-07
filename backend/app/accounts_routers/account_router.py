@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Account, User
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, Perm, require_permission
 from app.auth.mfa_verification import verify_mfa
 from app.services import portfolio_conversion_service as pcs
 from app.services.account.account_access import accessible_accounts_filter
@@ -205,7 +205,7 @@ async def sell_portfolio_to_base_currency(
     account_id: Optional[int] = Query(None, description="Account ID to convert (defaults to default account)"),
     mfa_code: Optional[str] = Query(None, description="MFA code (TOTP or email) for verification"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_permission(Perm.ORDERS_WRITE))
 ):
     """
     Start portfolio conversion to BTC or USD (runs in background).

@@ -14,9 +14,9 @@ from contextlib import asynccontextmanager
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.exchange_clients.paper_balance_locking import _account_balance_locks
 from app.exchange_clients.paper_trading_client import (
     PaperTradingClient,
-    _account_balance_locks,
     simulate_slippage_ctx,
 )
 

@@ -3,6 +3,10 @@
  *
  * Tests calculateUnrealizedPnL and calculateOverallStats.
  * checkSlippageBeforeMarketClose is skipped (requires fetch mock + callback testing).
+ *
+ * calculateUnrealizedPnL is the fee-NET figure from the backend authority
+ * `calculate_profit` (backend/app/services/pnl_service.py) — the GROSS values
+ * these tests used to assert are stale by exactly the fee drag.
  */
 
 import { describe, test, expect } from 'vitest'
@@ -23,11 +27,13 @@ describe('calculateUnrealizedPnL', () => {
 
     const result = calculateUnrealizedPnL(position, 0.06, 67000)
     expect(result).not.toBeNull()
-    // currentValue = 10 * 0.06 = 0.6; costBasis = 0.5; PnL = 0.1
-    expect(result!.quote).toBeCloseTo(0.1)
+    // NET (fee-adjusted), mirroring backend calculate_profit:
+    // value = 10 * 0.06 = 0.6; feeRate = 0.006 (no recorded entry fee);
+    // exitFee = 0.0036; costBasis = 0.5; net = 0.6 - 0.0036 - 0.5 = 0.0964
+    expect(result!.quote).toBeCloseTo(0.0964)
     expect(result!.quoteCurrency).toBe('BTC')
-    expect(result!.percent).toBeCloseTo(20) // 0.1/0.5 * 100
-    expect(result!.usd).toBeCloseTo(6700) // 0.1 * 67000 (live BTC price)
+    expect(result!.percent).toBeCloseTo(19.28) // 0.0964/0.5 * 100
+    expect(result!.usd).toBeCloseTo(6458.8) // 0.0964 * 67000 (live BTC price)
     expect(result!.currentPrice).toBe(0.06)
   })
 
@@ -43,9 +49,10 @@ describe('calculateUnrealizedPnL', () => {
 
     const result = calculateUnrealizedPnL(position)
     expect(result).not.toBeNull()
-    // Uses avg buy price: value = 10 * 0.05 = 0.5, PnL = 0
-    expect(result!.quote).toBeCloseTo(0)
-    expect(result!.percent).toBeCloseTo(0)
+    // Uses avg buy price: value = 10 * 0.05 = 0.5, exitFee = 0.003,
+    // costBasis = 0.5 → net -0.003 (flat is no longer exactly zero once fees land)
+    expect(result!.quote).toBeCloseTo(-0.003)
+    expect(result!.percent).toBeCloseTo(-0.6)
   })
 
   test('returns null for non-open position', () => {
@@ -79,12 +86,15 @@ describe('calculateUnrealizedPnL', () => {
       btc_usd_price_at_open: 60000,
     } as unknown as Position
 
-    // Current BTC price is $60100 → $100 profit
+    // Current BTC price is $60100 → +$100 GROSS, but NET of both fee legs:
+    // exitFee = 60100 * 0.006 = 360.6 → 60100 - 360.6 - 60000 = -260.6.
+    // The backend authority reports this same net loss; the gross +100 is what
+    // the user must NOT see.
     const result = calculateUnrealizedPnL(position, 60100, 60100)
     expect(result).not.toBeNull()
-    expect(result!.quote).toBeCloseTo(100)
+    expect(result!.quote).toBeCloseTo(-260.6)
     expect(result!.quoteCurrency).toBe('USD')
-    expect(result!.usd).toBeCloseTo(100) // NOT 100 * 60100 = $6M!
+    expect(result!.usd).toBeCloseTo(-260.6) // NOT -260.6 * 60100!
   })
 
   test('BTC-quoted position uses live btcUsdPrice for USD conversion', () => {
@@ -97,10 +107,10 @@ describe('calculateUnrealizedPnL', () => {
       btc_usd_price_at_open: 50000,
     } as unknown as Position
 
-    // PnL = 0.1 BTC, live BTC price = 67000
+    // Net PnL = 0.0964 BTC, live BTC price = 67000
     const result = calculateUnrealizedPnL(position, 0.06, 67000)
     expect(result).not.toBeNull()
-    expect(result!.usd).toBeCloseTo(6700) // 0.1 * 67000 (live price, not 50000 at-open)
+    expect(result!.usd).toBeCloseTo(6458.8) // 0.0964 * 67000 (live price, not 50000 at-open)
   })
 
   test('BTC-quoted falls back to btc_usd_price_at_open when no live price', () => {
@@ -115,7 +125,7 @@ describe('calculateUnrealizedPnL', () => {
 
     const result = calculateUnrealizedPnL(position, 0.06) // no btcUsdPrice
     expect(result).not.toBeNull()
-    expect(result!.usd).toBeCloseTo(5000) // 0.1 * 50000 (fallback)
+    expect(result!.usd).toBeCloseTo(4820) // 0.0964 * 50000 (fallback)
   })
 
   test('returns quoteCurrency extracted from product_id', () => {
@@ -147,9 +157,9 @@ describe('calculateUnrealizedPnL', () => {
       btc_usd_price_at_open: 50000,
     } as unknown as Position
 
-    const result = calculateUnrealizedPnL(position, 110) // 20 XYZ profit
+    const result = calculateUnrealizedPnL(position, 110) // 20 XYZ gross → 18.68 net
     expect(result).not.toBeNull()
-    expect(result!.quote).toBeCloseTo(20)
+    expect(result!.quote).toBeCloseTo(18.68)
     expect(result!.quoteCurrency).toBe('XYZ')
     expect(result!.usd).toBe(0) // No conversion available
   })

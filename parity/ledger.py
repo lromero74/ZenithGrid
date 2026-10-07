@@ -201,6 +201,78 @@ PYTHON_ROUTED = {
     # Python pool visibility while Python is still the trading engine.
     # Unpin condition: retire when the Python web process is retired.
     "GET /api/performance/capacity",
+    # v3.60.0 (2026-10-04): mutations that now carry require_permission
+    # (demo lockdown); Rust lacks the checks. Remove once ported.
+    "POST /api/alert-rules",
+    "DELETE /api/alert-rules/{rule_id}",
+    "PATCH /api/alert-rules/{rule_id}",
+    "DELETE /api/blacklist/overrides/{symbol}",
+    "PUT /api/blacklist/overrides/{symbol}",
+    "PUT /api/bots/rebalancer",
+    "POST /api/bots/{bot_id}/logs",
+    "DELETE /api/bots/{bot_id}/scanner-logs",
+    "POST /api/bots/{bot_id}/scanner-logs",
+    "PUT /api/news/tts/voice-subscriptions",
+    "POST /api/positions/panic-sell-send-mfa",
+    "POST /api/propguard/{account_id}/reset",
+    "POST /api/sessions/terminate",
+    "POST /api/sessions/terminate-others",
+    "DELETE /api/sources/{source_id}",
+    "PUT /api/sources/{source_id}/settings",
+    "POST /api/sources/{source_id}/subscribe",
+    "POST /api/sources/{source_id}/unsubscribe",
+    "DELETE /api/telegram/settings",
+    "PUT /api/telegram/settings",
+    "POST /api/telegram/test",
+    "POST /api/templates",
+    "DELETE /api/templates/{template_id}",
+    "PUT /api/templates/{template_id}",
+    "POST /api/transfers",
+    "DELETE /api/transfers/{transfer_id}",
+    "PUT /api/users/display-name",
+    # v3.60.0 owner rule: trading-path routes stay on Python (see
+    # TRADING_PATH below) until Rust has a live exchange client and the
+    # route is certified.
+    "POST /api/bots/{bot_id}/cancel-all-positions",
+    "POST /api/bots/{bot_id}/force-run",
+    "POST /api/bots/{bot_id}/sell-all-positions",
+    "POST /api/bots/{bot_id}/start",
+    "POST /api/bots/{bot_id}/stop",
+    "POST /api/positions/panic-sell",
+    "POST /api/positions/resize-all-budgets",
+    "POST /api/positions/{position_id}/add-funds",
+    "POST /api/positions/{position_id}/cancel",
+    "POST /api/positions/{position_id}/cancel-limit-close",
+    "POST /api/positions/{position_id}/execution-mode",
+    "POST /api/positions/{position_id}/force-close",
+    "POST /api/positions/{position_id}/limit-close",
+    "POST /api/positions/{position_id}/resize-budget",
+    "POST /api/positions/{position_id}/update-limit-close",
+}
+
+# Owner rule (2026-10-04): any route that places, cancels or modifies a real
+# order must be served by Python unless explicitly certified. Every entry here
+# must be in PYTHON_ROUTED or PYTHON_ONLY; test_ledger.py fails if one
+# renders to zg_rust.
+TRADING_PATH = {
+    "POST /api/account/sell-portfolio-to-base",
+    "POST /api/bots/{bot_id}/cancel-all-positions",
+    "POST /api/bots/{bot_id}/force-run",
+    "POST /api/bots/{bot_id}/sell-all-positions",
+    "POST /api/bots/{bot_id}/start",
+    "POST /api/bots/{bot_id}/stop",
+    "POST /api/perps/positions/{position_id}/close",
+    "POST /api/perps/positions/{position_id}/modify-tp-sl",
+    "POST /api/positions/panic-sell",
+    "POST /api/positions/resize-all-budgets",
+    "POST /api/positions/{position_id}/add-funds",
+    "POST /api/positions/{position_id}/cancel",
+    "POST /api/positions/{position_id}/cancel-limit-close",
+    "POST /api/positions/{position_id}/execution-mode",
+    "POST /api/positions/{position_id}/force-close",
+    "POST /api/positions/{position_id}/limit-close",
+    "POST /api/positions/{position_id}/resize-budget",
+    "POST /api/positions/{position_id}/update-limit-close",
 }
 
 

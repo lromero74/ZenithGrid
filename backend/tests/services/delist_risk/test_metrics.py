@@ -176,3 +176,21 @@ async def test_compute_no_stats_leaves_has_data_false():
         m = await mod.compute_coin_metrics("BAR-USD")
     assert m.has_data is False
     assert is_metric_candidate(m)[0] is False
+
+
+@pytest.mark.asyncio
+async def test_compute_attaches_collapse_signals_without_changing_candidate_screen():
+    """Collapse signals are advisory: attached to metrics, never feed is_metric_candidate."""
+    day = 86_400
+    candles = [{"start": i * day, "close": 10.0 - 9.0 * i / 119 if i < 120 else 1.0,
+                "volume": 1_000_000.0} for i in range(150)]
+    with patch.object(mod.public_market_data, "get_product_stats",
+                      AsyncMock(return_value={"volume_24h": 1_000_000.0})), \
+         patch.object(mod.public_market_data, "get_current_price", AsyncMock(return_value=1.0)), \
+         patch.object(mod.public_market_data, "get_candles", AsyncMock(return_value=candles)), \
+         patch.object(mod.public_market_data, "get_ticker",
+                      AsyncMock(return_value={"best_bid": "0.999", "best_ask": "1.001"})):
+        m = await mod.compute_coin_metrics("FALL-USD")
+    assert m.collapse is not None and "ath_drawdown" in m.collapse.signals
+    import dataclasses
+    assert is_metric_candidate(m) == is_metric_candidate(dataclasses.replace(m, collapse=None))

@@ -26,6 +26,7 @@ Offline notes (parity blocks Python's network; seed rows carry no credentials):
 import pytest
 
 import seed
+from harness import RBAC_GAP
 
 VERSION = "GET /api/version"
 CHANGELOG = "GET /api/changelog"
@@ -325,8 +326,10 @@ def test_transfers_create_unix_timestamp(pair):
 @pytest.mark.parametrize("user", [OTHER, ADMIN])
 def test_transfers_create_not_owned(pair, user):
     """Members and strangers get the same 404: the account must be OWNED."""
-    pair.call("POST", "/api/transfers", token=user,
-              json_body=dict(GOOD_TRANSFER)).assert_same()
+    res = pair.call("POST", "/api/transfers", token=user,
+                    json_body=dict(GOOD_TRANSFER))
+    # v3.60.0: the viewer (OTHER) is denied by orders:write on Python (RBAC gap).
+    res.assert_rbac_gap(RBAC_GAP) if user == OTHER else res.assert_same()
 
 
 @pytest.mark.covers(TR_CREATE)

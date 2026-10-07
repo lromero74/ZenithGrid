@@ -692,11 +692,20 @@ class TestRebalancerSharedMemberAccess:
         from app.models.sharing import AccountMembership
 
         owner = await _create_user(db_session, email="reb_owner2@example.com")
+        from app.models import Group, Permission, Role
+
+        # Holds bots:write so the RBAC guard passes and the account-ownership
+        # check (non-owner members cannot save rebalancer settings) is what rejects.
+        write_role = Role(name="reb_writer", is_system=False)
+        write_role.permissions = [Permission(name="bots:write")]
+        write_group = Group(name="reb_writers", is_system=False)
+        write_group.roles = [write_role]
         manager = User(
             email="reb_manager@example.com",
             hashed_password="x", is_active=True, is_superuser=False,
             created_at=utcnow(),
         )
+        manager.groups = [write_group]
         db_session.add(manager)
         await db_session.flush()
 

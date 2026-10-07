@@ -1,0 +1,106 @@
+"""Guards for the event-loop starvation alarm (loop lag sampler + per-bot cycle staleness)."""
+import asyncio
+import logging
+
+import pytest
+
+from app.constants import (
+    BOT_CYCLE_STALE_INTERVAL_MULTIPLIER,
+    LOOP_LAG_SUSTAINED_SAMPLES,
+    LOOP_LAG_WARN_SECONDS,
+)
+from app.services.loop_health import BotCycleTracker, LoopLagSampler
+
+
+class TestLoopLagMath:
+    def test_lag_is_overshoot_never_negative(self):
+        s = LoopLagSampler(interval=1.0)
+        assert s.record(elapsed=1.25) == pytest.approx(0.25)
+        assert s.record(elapsed=0.9) == 0.0
+
+    def test_snapshot_reports_last_and_max(self):
+        s = LoopLagSampler(interval=1.0)
+        s.record(elapsed=3.0)
+        s.record(elapsed=1.1)
+        snap = s.snapshot()
+        assert snap["last_s"] == pytest.approx(0.1)
+        assert snap["max_s"] == pytest.approx(2.0)
+        assert snap["sustained"] is False
+
+    def test_sustained_requires_consecutive_samples_over_threshold(self):
+        s = LoopLagSampler(interval=1.0)
+        over = 1.0 + LOOP_LAG_WARN_SECONDS + 0.5
+        for _ in range(LOOP_LAG_SUSTAINED_SAMPLES - 1):
+            s.record(elapsed=over)
+        assert s.snapshot()["sustained"] is False
+        s.record(elapsed=1.0)  # a healthy sample resets the streak
+        for _ in range(LOOP_LAG_SUSTAINED_SAMPLES - 1):
+            s.record(elapsed=over)
+        assert s.snapshot()["sustained"] is False
+        s.record(elapsed=over)
+        assert s.snapshot()["sustained"] is True
+
+    def test_sustained_lag_logs_warning(self, caplog):
+        s = LoopLagSampler(interval=1.0)
+        over = 1.0 + LOOP_LAG_WARN_SECONDS + 0.5
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            for _ in range(LOOP_LAG_SUSTAINED_SAMPLES):
+                s.record(elapsed=over)
+        assert any("event loop lag" in r.message.lower() for r in caplog.records)
+
+    def test_no_warning_below_threshold(self, caplog):
+        s = LoopLagSampler(interval=1.0)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            for _ in range(LOOP_LAG_SUSTAINED_SAMPLES * 2):
+                s.record(elapsed=1.2)
+        assert not caplog.records
+
+    @pytest.mark.asyncio
+    async def test_run_loop_samples_real_sleep(self):
+        s = LoopLagSampler(interval=0.01)
+        task = asyncio.create_task(s.run())
+        await asyncio.sleep(0.1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert s.snapshot()["samples"] >= 2
+
+
+class TestBotCycleTracker:
+    def test_records_duration_and_age(self):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=2.5, interval=180, now=1000.0)
+        snap = t.snapshot(now=1100.0)
+        assert snap["7"]["last_duration_s"] == 2.5
+        assert snap["7"]["seconds_since_last_cycle"] == pytest.approx(100.0)
+        assert snap["7"]["stale"] is False
+
+    def test_stale_after_n_intervals(self):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=180, now=1000.0)
+        limit = 180 * BOT_CYCLE_STALE_INTERVAL_MULTIPLIER
+        assert t.snapshot(now=1000.0 + limit - 1)["7"]["stale"] is False
+        assert t.snapshot(now=1000.0 + limit + 1)["7"]["stale"] is True
+
+    def test_stale_warning_logged_once_per_throttle_window(self, caplog):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        late = 60 * BOT_CYCLE_STALE_INTERVAL_MULTIPLIER + 10
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=late)
+            t.check_stale(now=late + 1)
+        warnings = [r for r in caplog.records if "stale" in r.message.lower()]
+        assert len(warnings) == 1
+
+    def test_no_warning_when_fresh(self, caplog):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=61)
+        assert not caplog.records
+
+    def test_forget_removes_bot(self):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        t.forget(7)
+        assert t.snapshot(now=1.0) == {}

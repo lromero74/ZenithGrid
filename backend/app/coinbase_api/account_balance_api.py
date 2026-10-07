@@ -43,11 +43,19 @@ async def get_accounts(
 
     Coinbase API may paginate results. This function fetches all pages to ensure
     no accounts are missed.
-    """
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"accounts_list_{acct_suffix}"
 
-    if not force_fresh:
+    Cache scoping (cross-user contamination guard): `api_cache` is
+    PROCESS-WIDE, so its keys are global across every user in the process. A key
+    built as `accounts_list_none` is shared by every caller with no account_id
+    — including `POST /api/settings/test-connection`, which passes
+    CALLER-SUPPLIED credentials. Caching under such a key lets user B be served
+    user A's account list. The identity of an unscoped entry is the credential,
+    not the account, and there is no safe cache key for a credential, so
+    unscoped callers read fresh and write nothing.
+    """
+    cache_key = f"accounts_list_{account_id}" if account_id is not None else None
+
+    if cache_key is not None and not force_fresh:
         cached = await api_cache.get(cache_key)
         if cached is not None:
             logger.debug(f"Using cached accounts list ({len(cached)} accounts)")
@@ -79,11 +87,17 @@ async def get_accounts(
     if page_count >= max_pages:
         logger.warning(f"Hit max page limit ({max_pages}) when fetching accounts - some may be missing")
 
-    # Cache for 60 seconds (same as BALANCE_CACHE_TTL)
-    await api_cache.set(cache_key, all_accounts, BALANCE_CACHE_TTL)
+    # Cache for 60 seconds (same as BALANCE_CACHE_TTL) — scoped callers only
+    if cache_key is not None:
+        await api_cache.set(cache_key, all_accounts, BALANCE_CACHE_TTL)
+    else:
+        logger.debug(
+            "Skipping accounts_list cache: unscoped credential caller "
+            "(no account_id) — a shared key would leak across users"
+        )
     logger.info(
         f"Fetched {len(all_accounts)} total accounts across {page_count} page(s), "
-        f"cached for {BALANCE_CACHE_TTL}s"
+        f"{'cached for ' + str(BALANCE_CACHE_TTL) + 's' if cache_key else 'not cached (unscoped)'}"
     )
     return all_accounts
 
@@ -173,12 +187,15 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
 
     Uses portfolio breakdown for CDP auth, individual accounts for HMAC auth.
     Both methods are cached to reduce API calls.
+
+    Unscoped callers (account_id=None) are cached under NO key at all — see the
+    cross-user contamination note in get_accounts().
     """
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"balance_eth_{acct_suffix}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    cache_key = f"balance_eth_{account_id}" if account_id is not None else None
+    if cache_key is not None:
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     if auth_type == "cdp":
         # Use portfolio breakdown for CDP
@@ -188,7 +205,8 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
             for pos in spot_positions:
                 if pos.get("asset") == "ETH":
                     balance = float(pos.get("available_to_trade_crypto", 0))
-                    await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+                    if cache_key is not None:
+                        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
                     return balance
         except Exception as e:
             # A failed lookup must not masquerade as a real zero balance silently
@@ -204,17 +222,22 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
                 balance = float(available.get("value", 0))
                 break
 
-        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+        if cache_key is not None:
+            await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
         return balance
 
 
 async def get_usd_balance(request_func: Callable, account_id: Optional[int] = None) -> float:
-    """Get USD balance (cached to reduce API calls)"""
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"balance_usd_{acct_suffix}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    """Get USD balance (cached to reduce API calls).
+
+    Unscoped callers (account_id=None) are cached under NO key at all — see the
+    cross-user contamination note in get_accounts().
+    """
+    cache_key = f"balance_usd_{account_id}" if account_id is not None else None
+    if cache_key is not None:
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     accounts = await get_accounts(request_func, account_id=account_id)
     balance = 0.0
@@ -224,17 +247,22 @@ async def get_usd_balance(request_func: Callable, account_id: Optional[int] = No
             balance = float(available.get("value", 0))
             break
 
-    await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+    if cache_key is not None:
+        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
     return balance
 
 
 async def get_usdc_balance(request_func: Callable, account_id: Optional[int] = None) -> float:
-    """Get USDC balance (cached to reduce API calls)"""
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"balance_usdc_{acct_suffix}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    """Get USDC balance (cached to reduce API calls).
+
+    Unscoped callers (account_id=None) are cached under NO key at all — see the
+    cross-user contamination note in get_accounts().
+    """
+    cache_key = f"balance_usdc_{account_id}" if account_id is not None else None
+    if cache_key is not None:
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     accounts = await get_accounts(request_func, account_id=account_id)
     balance = 0.0
@@ -244,17 +272,22 @@ async def get_usdc_balance(request_func: Callable, account_id: Optional[int] = N
             balance = float(available.get("value", 0))
             break
 
-    await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+    if cache_key is not None:
+        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
     return balance
 
 
 async def get_usdt_balance(request_func: Callable, account_id: Optional[int] = None) -> float:
-    """Get USDT balance (cached to reduce API calls)"""
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"balance_usdt_{acct_suffix}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    """Get USDT balance (cached to reduce API calls).
+
+    Unscoped callers (account_id=None) are cached under NO key at all — see the
+    cross-user contamination note in get_accounts().
+    """
+    cache_key = f"balance_usdt_{account_id}" if account_id is not None else None
+    if cache_key is not None:
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     accounts = await get_accounts(request_func, account_id=account_id)
     balance = 0.0
@@ -264,7 +297,8 @@ async def get_usdt_balance(request_func: Callable, account_id: Optional[int] = N
             balance = float(available.get("value", 0))
             break
 
-    await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+    if cache_key is not None:
+        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
     return balance
 
 
@@ -284,11 +318,11 @@ async def get_currency_balance(
     Returns:
         Balance for exactly that currency (no grouping of stablecoins)
     """
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"balance_{currency.lower()}_{acct_suffix}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
+    cache_key = f"balance_{currency.lower()}_{account_id}" if account_id is not None else None
+    if cache_key is not None:
+        cached = await api_cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     accounts = await get_accounts(request_func, account_id=account_id)
     balance = 0.0
@@ -298,7 +332,8 @@ async def get_currency_balance(
             balance = float(available.get("value", 0))
             break
 
-    await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+    if cache_key is not None:
+        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
     return balance
 
 
@@ -353,9 +388,17 @@ async def calculate_aggregate_btc_value(
     """
     import asyncio
 
+    # Fail closed BEFORE any cache read: unscoped position queries sum across
+    # ALL accounts/users, and a cached `aggregate_btc_none` entry would hand an
+    # unscoped caller another scope's value instead of raising.
+    if account_id is None:
+        raise ValueError(
+            "calculate_aggregate_btc_value requires account_id — refusing unscoped "
+            "position sum (cross-account contamination guard)"
+        )
+
     # Check cache first to reduce API spam (unless bypassed for critical operations)
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"aggregate_btc_{acct_suffix}"
+    cache_key = f"aggregate_btc_{account_id}"
     if not bypass_cache:
         cached = await api_cache.get(cache_key)
         if cached is not None:
@@ -366,13 +409,6 @@ async def calculate_aggregate_btc_value(
         logger.info("📊 Calculating FRESH aggregate BTC value (cache bypassed for critical operation)...")
     else:
         logger.info("📊 Calculating aggregate BTC value for budget allocation...")
-
-    # Fail closed: unscoped position queries sum across ALL accounts/users.
-    if account_id is None:
-        raise ValueError(
-            "calculate_aggregate_btc_value requires account_id — refusing unscoped "
-            "position sum (cross-account contamination guard)"
-        )
 
     # Get available BTC balance from Coinbase
     available_btc = await get_btc_balance(request_func, auth_type, account_id=account_id)
@@ -631,8 +667,16 @@ async def calculate_market_budget(
     """
     import asyncio
 
-    acct_suffix = str(account_id) if account_id is not None else "none"
-    cache_key = f"aggregate_quote_{quote_currency.lower()}_{acct_suffix}"
+    # Fail closed BEFORE any cache read: unscoped position queries sum across
+    # ALL accounts/users, and a cached `aggregate_quote_{cur}_none` entry would
+    # hand an unscoped caller another scope's budget instead of raising.
+    if account_id is None:
+        raise ValueError(
+            f"calculate_market_budget({quote_currency}) requires account_id — "
+            "refusing unscoped position sum (cross-account contamination guard)"
+        )
+
+    cache_key = f"aggregate_quote_{quote_currency.lower()}_{account_id}"
 
     if not bypass_cache:
         cached = await api_cache.get(cache_key)
@@ -641,13 +685,6 @@ async def calculate_market_budget(
                 f"✅ Using cached aggregate {quote_currency} value: {cached}"
             )
             return cached
-
-    # Fail closed: unscoped position queries sum across ALL accounts/users.
-    if account_id is None:
-        raise ValueError(
-            f"calculate_market_budget({quote_currency}) requires account_id — "
-            "refusing unscoped position sum (cross-account contamination guard)"
-        )
 
     # 1. Get raw balance for exactly this currency
     raw_balance = await get_currency_balance(

@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from app.coinbase_api import public_market_data
+from app.services.delist_risk.coingecko_supply import SupplyInfo, usable_ratio
+from app.services.delist_risk.collapse_signals import CollapseSignals, compute_collapse_signals
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,9 @@ DELIST_RISK_THRESHOLDS = {
 RESTRICTED_BOOK_FLAGS = ("cancel_only", "limit_only", "post_only", "auction_mode", "view_only")
 
 _SECONDS_PER_DAY = 86_400
+# One daily-candle fetch (Coinbase max 350) feeds both the 90d metrics and the collapse signals.
+_CANDLE_HISTORY_DAYS = 300
+_DELIST_WINDOW_DAYS = 90
 
 
 @dataclass
@@ -67,6 +72,8 @@ class CoinMetrics:
     restricted_modes: List[str] = field(default_factory=list)
     other_online_books: Optional[int] = None
     volume_rank_pctile_24h: Optional[float] = None
+    # Advisory collapse-risk signals (warn-only; never feeds is_metric_candidate).
+    collapse: Optional[CollapseSignals] = None
     # False when we couldn't get the primary signal — NEVER flag on missing data.
     # (Exception: absent_from_catalog, which IS data — the catalog answered.)
     has_data: bool = False
@@ -195,13 +202,15 @@ def is_metric_candidate(
 
 
 async def compute_coin_metrics(
-    product_id: str, book_ctx: Optional[BookContext] = None
+    product_id: str, book_ctx: Optional[BookContext] = None,
+    supply: Optional[SupplyInfo] = None,
 ) -> CoinMetrics:
     """Best-effort metrics for a product. Primary (volume_24h_usd) drives
     has_data; secondaries (candle-derived, spread) are None on failure so a
     data hiccup never produces a false flag. book_ctx (from fetch_book_context)
     layers catalog signals on top; absence from a successfully-fetched catalog
-    IS data, so it sets has_data by itself."""
+    IS data, so it sets has_data by itself. supply (CoinGecko) feeds the
+    low_circulating collapse signal, dropped if its price contradicts ours."""
     m = CoinMetrics(product_id=product_id)
     if book_ctx is not None:
         m.absent_from_catalog = book_ctx.absent_from_catalog
@@ -227,15 +236,20 @@ async def compute_coin_metrics(
     try:
         now = int(time.time())
         candles = await public_market_data.get_candles(
-            product_id, now - 90 * _SECONDS_PER_DAY, now, granularity="ONE_DAY"
+            product_id, now - _CANDLE_HISTORY_DAYS * _SECONDS_PER_DAY, now, granularity="ONE_DAY"
         )
         # candle: {start, low, high, open, close, volume}. Order oldest→newest.
         ordered = sorted(
             (c for c in candles if c.get("close") and c.get("volume") is not None),
             key=lambda c: int(c["start"]),
         )
-        daily_usd = [float(c["volume"]) * float(c["close"]) for c in ordered]
-        closes = [float(c["close"]) for c in ordered]
+        full_daily = [(float(c["close"]), float(c["volume"]) * float(c["close"])) for c in ordered]
+        m.collapse = compute_collapse_signals(
+            full_daily, m.volume_24h_usd, supply_ratio=usable_ratio(supply, price),
+        )
+        recent = full_daily[-_DELIST_WINDOW_DAYS:]
+        daily_usd = [v for _, v in recent]
+        closes = [c for c, _ in recent]
         if len(daily_usd) >= 30:
             m.volume_30d_avg_usd = sum(daily_usd[-30:]) / 30
             avg_first = sum(daily_usd[:30]) / 30

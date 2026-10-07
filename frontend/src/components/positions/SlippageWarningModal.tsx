@@ -32,9 +32,9 @@ export function SlippageWarningModal({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-slate-800 rounded-lg w-full max-w-lg">
+      <div className="bg-slate-800 rounded-lg w-full max-w-lg max-h-[95vh] flex flex-col">
         {/* Header */}
-        <div className="p-6 border-b border-slate-700 flex items-center justify-between">
+        <div className="p-6 border-b border-slate-700 flex items-center justify-between shrink-0">
           <h2 className="text-xl font-bold text-white">
             ⚠️ High Slippage Warning
           </h2>
@@ -46,8 +46,9 @@ export function SlippageWarningModal({
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-6 space-y-6">
+        {/* Body — the scroll region, so the footer actions below stay reachable
+            on a short (landscape) phone viewport */}
+        <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
           {/* Warning Message */}
           <div className="bg-yellow-500/10 border border-yellow-500 rounded p-4">
             <p className="text-yellow-400 font-semibold mb-2">
@@ -100,8 +101,8 @@ export function SlippageWarningModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="p-6 border-t border-slate-700 flex flex-col gap-3">
+        {/* Footer — pinned outside the scroll region */}
+        <div className="p-6 border-t border-slate-700 flex flex-col gap-3 shrink-0">
           <button
             onClick={onSwitchToLimit}
             className="w-full px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg font-semibold transition-colors"

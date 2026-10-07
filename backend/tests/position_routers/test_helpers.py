@@ -5,6 +5,7 @@ Covers compute_resize_budget() which calculates the true max deal cost
 for a position from its config and trades.
 """
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from app.position_routers.helpers import compute_resize_budget
@@ -177,3 +178,31 @@ class TestComputeResizeBudget:
         result = compute_resize_budget(position, None)
         assert result == 0.02
         mock_max_deal.assert_called_once_with({}, 0.005)
+
+
+class TestComputeTpMinProfitPrice:
+    @staticmethod
+    def _pos(snapshot=None):
+        return SimpleNamespace(direction="long", total_quote_spent=1000.0, total_base_acquired=10.0,
+                               entry_fees_quote=6.0, strategy_config_snapshot=snapshot)
+
+    def test_bot_config_wins_over_snapshot(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        bot = SimpleNamespace(strategy_config={"take_profit_percentage": 2.0})
+        snap = {"take_profit_percentage": 5.0}
+        assert compute_tp_min_profit_price(self._pos(snap), bot) < compute_tp_min_profit_price(self._pos(snap), None)
+
+    def test_no_target_none_and_minimum_defaults_to_three(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        assert compute_tp_min_profit_price(self._pos({}), None) is None
+        minimum = compute_tp_min_profit_price(self._pos({"take_profit_mode": "minimum"}), None)
+        assert minimum == compute_tp_min_profit_price(self._pos({"take_profit_percentage": 3.0}), None)
+
+    def test_legacy_minimum_config_without_mode_defaults_to_three(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        legacy = compute_tp_min_profit_price(self._pos({"min_profit_for_conditions": 1.0}), None)
+        assert legacy == compute_tp_min_profit_price(self._pos({"take_profit_percentage": 3.0}), None)
+
+    def test_legacy_trailing_config_without_mode_and_target_stays_none(self):
+        from app.position_routers.helpers import compute_tp_min_profit_price
+        assert compute_tp_min_profit_price(self._pos({"trailing_take_profit": True}), None) is None
