@@ -202,7 +202,7 @@ describe('Dashboard startup query deferral', () => {
     expect(authFetch).not.toHaveBeenCalledWith('/api/propguard/7/status')
   }, 5000)
 
-  test('rate toggle: basis = window-start value + in-window transfers; compounded stays on current value', async () => {
+  test('rate toggle: basis = window-start value + in-window transfers; compounded follows the basis', async () => {
     vi.mocked(botsApi.getAll).mockResolvedValue([
       {
         id: 101, name: 'Momentum Bot', is_active: true, account_id: 7,
@@ -214,28 +214,28 @@ describe('Dashboard startup query deferral', () => {
     vi.mocked(transfersApi.getSummary).mockResolvedValue(transfers(400))
 
     const v = 1234.56
-    const monthly = v * (Math.pow(1 + 10 / v, 30) - 1)
-    const monthlyText = `+$${monthly.toFixed(2)}`
+    const monthlyOnBasis = 1000 * (Math.pow(1 + 10 / 1000, 30) - 1)
+    const monthlyOnValue = v * (Math.pow(1 + 10 / v, 30) - 1)
 
     const { unmount } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
-    // default basis: start 600 + transfers 400 = 1000 -> 10/1000 = 1.00%
-    expect(await screen.findByText('(+1.00%)', undefined, { timeout: 4000 })).toBeInTheDocument()
+    // default basis: start 600 + transfers 400 = 1000 -> 10/1000 = 1.00% on both rows (T-compound-basis)
+    expect((await screen.findAllByText('(+1.00%)', undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
     expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 7, start: '2026-01-01' })
-    expect(screen.getByText(monthlyText)).toBeInTheDocument()
-    expect(screen.getByText(`(+${((monthly / v) * 100).toFixed(2)}%)`)).toBeInTheDocument()
+    expect(screen.getByText(`+$${monthlyOnBasis.toFixed(2)}`)).toBeInTheDocument()
+    expect(screen.getByText(`(+${((monthlyOnBasis / 1000) * 100).toFixed(2)}%)`)).toBeInTheDocument()
 
-    // current value (1234.56) -> 0.81%; compounded numbers unchanged
+    // current value (1234.56) -> 0.81% on both rows; compounded follows the basis
     fireEvent.change(screen.getByLabelText('Rate based on'), { target: { value: 'current_value' } })
     expect((await screen.findAllByText('(+0.81%)')).length).toBe(2) // projected + compounded daily (both on current value)
-    expect(screen.getByText(monthlyText)).toBeInTheDocument()
+    expect(screen.getByText(`+$${monthlyOnValue.toFixed(2)}`)).toBeInTheDocument()
 
     // changing the chart range re-queries history for that window and updates the basis
     vi.mocked(accountValueApi.getHistory).mockResolvedValue(
       [{ date: '2026-09-01', timestamp: '2026-09-01T00:00:00Z', total_value_usd: 2000, total_value_btc: 0.02 }] as never)
     fireEvent.change(screen.getByLabelText('Rate based on'), { target: { value: 'net_deposits' } })
     fireEvent.click(screen.getByText('range-30d'))
-    // 2000 + 400 = 2400 -> 10/2400 = 0.42%
-    expect(await screen.findByText('(+0.42%)', undefined, { timeout: 4000 })).toBeInTheDocument()
+    // 2000 + 400 = 2400 -> 10/2400 = 0.42% on both rows
+    expect((await screen.findAllByText('(+0.42%)', undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
     expect(accountValueApi.getHistory).toHaveBeenCalledWith(30, true, 7)
     expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 7, start: '2026-09-01' })
     unmount()
@@ -252,12 +252,12 @@ describe('Dashboard startup query deferral', () => {
       { net_deposits_usd: -100 } as unknown as Awaited<ReturnType<typeof transfersApi.getSummary>>)
     localStorage.setItem('zenith-projected-rate-basis', 'net_deposits')
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
-    // 600 - 100 = 500 -> 2.00%
-    expect(await screen.findByText('(+2.00%)', undefined, { timeout: 4000 })).toBeInTheDocument()
+    // 600 - 100 = 500 -> 2.00% on both rows
+    expect((await screen.findAllByText('(+2.00%)', undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
 
-  test('basis <= 0 shows a dash with a neutral tooltip; compounded still computed', async () => {
+  test('basis <= 0 shows a dash with a neutral tooltip on both rows (T-compound-basis)', async () => {
     vi.mocked(botsApi.getAll).mockResolvedValue([
       {
         id: 101, name: 'Momentum Bot', is_active: true, account_id: 7,
@@ -270,10 +270,7 @@ describe('Dashboard startup query deferral', () => {
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     const dashes = await screen.findAllByTitle(/Not computable: capital basis .*\(start value .* \+ net transfers .*\) is \u2264 0; check Transfers/,
       undefined, { timeout: 4000 })
-    expect(dashes.length).toBeGreaterThan(0)
-    const v = 1234.56
-    const monthly = v * (Math.pow(1 + 10 / v, 30) - 1)
-    expect(screen.getByText(`+$${monthly.toFixed(2)}`)).toBeInTheDocument()
+    expect(dashes.length).toBe(8) // 4 straight + 4 compounded cells, one shared tooltip
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
 
