@@ -106,6 +106,7 @@ function setup(netDeposits = 13.18) {
 }
 const pct = (pnl: number, d: number) => `(+${((pnl / d) * 100).toFixed(2)}%)`
 const comp = (days: number, v = 204.57) => v * (Math.pow(1 + DAILY / v, days) - 1)
+const compOnBasis = (days: number, d: number) => d * (Math.pow(1 + DAILY / d, days) - 1)
 
 describe('Dashboard projected rate basis (real-account fixture, chart range 7d)', () => {
   beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); setup() })
@@ -115,28 +116,48 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
     const d = 199.83848906100002 + 13.18
-    for (const days of [1, 7, 30, 365]) {
+    for (const days of [7, 30, 365]) {
       expect(await screen.findByText(pct(DAILY * days, d), undefined, { timeout: 4000 })).toBeInTheDocument()
     }
     expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 1, start: '2026-09-28' })
     expect(screen.getAllByText(`+$${comp(1).toFixed(2)}`).length).toBeGreaterThan(1) // projected + compounded daily
-    expect(screen.getByText(pct(comp(1), 204.57))).toBeInTheDocument()
+    // Both rows divide by the selected basis now (T-compound-basis): daily cells coincide
+    expect((await screen.findAllByText(pct(DAILY, d), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
+  }, 15000)
+
+  test('REGRESSION (T-compound-basis): same-basis compounded % never below straight %', async () => {
+    // Louis screenshot: account value (204.57) above the net-deposits basis
+    // (193.48) inverted the rows — compounded divided by current value while
+    // straight divided by the basis. Both rows must honor the selected basis.
+    setup(-6.36)
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByText('range-7d'))
+    const d = 199.83848906100002 - 6.36
+    for (const days of [7, 30, 365]) {
+      expect(await screen.findByText(pct(compOnBasis(days, d), d), undefined, { timeout: 4000 })).toBeInTheDocument()
+    }
+    // Daily cells coincide on the same basis (compounding one day is identity)
+    expect((await screen.findAllByText(pct(DAILY, d), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
   }, 15000)
 
   test('switching chart range updates the basis', async () => {
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
-    expect(await screen.findByText(pct(DAILY, 199.83848906100002 + 13.18), undefined, { timeout: 4000 })).toBeInTheDocument()
+    // Daily straight + compounded cells coincide on the same basis now
+    expect((await screen.findAllByText(pct(DAILY, 199.83848906100002 + 13.18), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
     vi.mocked(accountValueApi.getHistory).mockResolvedValue([{ ...HIST[0], date: '2026-09-01', timestamp: '2026-09-01T00:00:00', total_value_usd: 300 }] as never)
     fireEvent.click(screen.getByText('range-30d'))
-    expect(await screen.findByText(pct(DAILY, 313.18), undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect((await screen.findAllByText(pct(DAILY, 313.18), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
   }, 15000)
 
-  test('compounded Daily is never a dash when current value is known (even basis unavailable)', async () => {
+  test('compounded follows the basis: dash when basis unavailable (T-compound-basis)', async () => {
+    // Old v3.59.6 design showed compounded numbers here (current value known);
+    // honoring the basis means dash, like the straight row — Louis's call.
     setup(-1000)
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
-    expect(await screen.findByText(pct(comp(1), 204.57), undefined, { timeout: 4000 })).toBeInTheDocument()
+    const dashes = await screen.findAllByTitle(/Not computable: capital basis .*start value .*net transfers/, undefined, { timeout: 4000 })
+    expect(dashes.length).toBe(8) // 4 straight + 4 compounded cells, one shared tooltip
   }, 15000)
 
   test('basis <= 0 still shows the explanatory dash', async () => {
@@ -152,9 +173,10 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
     const d = 199.83848906100002 - 6.36
-    for (const days of [1, 7, 30, 365]) {
+    for (const days of [7, 30, 365]) {
       expect(await screen.findByText(pct(DAILY * days, d), undefined, { timeout: 4000 })).toBeInTheDocument()
     }
+    expect((await screen.findAllByText(pct(DAILY, d), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
   }, 15000)
 
   test('a zero-valued earliest snapshot is not used as the period start', async () => {
@@ -163,7 +185,7 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
       [{ ...HIST[0], date: '2026-09-27', timestamp: '2026-09-27T00:00:00', total_value_usd: 0 }, ...HIST7] as never)
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
-    expect(await screen.findByText(pct(DAILY, 199.83848906100002 - 6.36), undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect((await screen.findAllByText(pct(DAILY, 199.83848906100002 - 6.36), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
     expect(transfersApi.getSummary).toHaveBeenCalledWith({ account_id: 1, start: '2026-09-28' })
   }, 15000)
 })
