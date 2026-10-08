@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.61.4] - 2026-10-08
+
+### Fixed
+
+- The trader no longer burns most of its CPU rebuilding candle-history snapshots that are immediately thrown away: when a snapshot is already known to be blocked (for example while histories are still warming up), the heavy per-candle validation is skipped while the blocked reasons stay exactly the same. This relieves the event-loop pressure that was delaying bot updates and triggering timeout warnings.
+
 ## [v3.61.3] - 2026-10-07
 
 ### Fixed
