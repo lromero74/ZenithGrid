@@ -44,6 +44,7 @@ use crate::pytime::{isoformat, utcnow};
 use crate::routes::news_static::DATA;
 
 pub const NEWS_WRITE: &str = "news:write";
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1832,6 +1833,7 @@ async fn update_tts_voice_subs(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let updates = obj.as_ref().and_then(|o| {

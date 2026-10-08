@@ -26,7 +26,9 @@ use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, require_permission};
+
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::params::Params;
@@ -319,6 +321,7 @@ async fn subscribe_to_source(
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut p = Params::new(None);
     let id = p.path_int("source_id", &raw_id);
     take_param_errors_to_result(p)?;
@@ -338,6 +341,7 @@ async fn unsubscribe_from_source(
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut p = Params::new(None);
     let id = p.path_int("source_id", &raw_id);
     take_param_errors_to_result(p)?;
@@ -379,6 +383,7 @@ async fn update_source_settings(
     Path(raw_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut p = Params::new(None);
     let id = p.path_int("source_id", &raw_id);
     let path_items = take_param_errors(p);
@@ -479,6 +484,7 @@ async fn delete_custom_source(
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut p = Params::new(None);
     let id = p.path_int("source_id", &raw_id);
     take_param_errors_to_result(p)?;

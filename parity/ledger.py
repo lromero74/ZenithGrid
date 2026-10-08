@@ -202,34 +202,22 @@ PYTHON_ROUTED = {
     # Unpin condition: retire when the Python web process is retired.
     "GET /api/performance/capacity",
     # v3.60.0 (2026-10-04): mutations that now carry require_permission
-    # (demo lockdown); Rust lacks the checks. Remove once ported.
-    "POST /api/alert-rules",
-    "DELETE /api/alert-rules/{rule_id}",
-    "PATCH /api/alert-rules/{rule_id}",
-    "DELETE /api/blacklist/overrides/{symbol}",
-    "PUT /api/blacklist/overrides/{symbol}",
+    # (demo lockdown). T-unpin-probe (2026-10-08) ported the checks to Rust
+    # for the 20 DB-local routes (alert-rules, blacklist overrides, bot
+    # logs/scanner-logs, news voice-subscriptions, sources, telegram,
+    # templates, users display-name) and unpinned them; they are gone from
+    # this set. What remains below stays pinned: engine/safety-adjacent
+    # mutations whose Rust handlers still lack the checks AND whose effects
+    # reach beyond local prefs (rebalancer config drives live trading,
+    # send-mfa is a panic-sell flow step, propguard reset re-arms a killed
+    # account, sessions terminate ends live sessions, transfers move money).
     "PUT /api/bots/rebalancer",
-    "POST /api/bots/{bot_id}/logs",
-    "DELETE /api/bots/{bot_id}/scanner-logs",
-    "POST /api/bots/{bot_id}/scanner-logs",
-    "PUT /api/news/tts/voice-subscriptions",
     "POST /api/positions/panic-sell-send-mfa",
     "POST /api/propguard/{account_id}/reset",
     "POST /api/sessions/terminate",
     "POST /api/sessions/terminate-others",
-    "DELETE /api/sources/{source_id}",
-    "PUT /api/sources/{source_id}/settings",
-    "POST /api/sources/{source_id}/subscribe",
-    "POST /api/sources/{source_id}/unsubscribe",
-    "DELETE /api/telegram/settings",
-    "PUT /api/telegram/settings",
-    "POST /api/telegram/test",
-    "POST /api/templates",
-    "DELETE /api/templates/{template_id}",
-    "PUT /api/templates/{template_id}",
     "POST /api/transfers",
     "DELETE /api/transfers/{transfer_id}",
-    "PUT /api/users/display-name",
     # v3.60.0 owner rule: trading-path routes stay on Python (see
     # TRADING_PATH below) until Rust has a live exchange client and the
     # route is certified.

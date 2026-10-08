@@ -12,7 +12,9 @@ use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::access::accessible_account_ids;
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, require_permission};
+
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::pytime::opt_iso;
@@ -134,6 +136,7 @@ async fn create_alert_rule(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let (rule_type, threshold, account_id, enabled, cooldown, notify) = match &obj {
@@ -223,6 +226,7 @@ async fn update_alert_rule(
     Path(raw_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let rule_id = jbody::path_int_param(&mut errors, "rule_id", &raw_id);
     let obj = jbody::parse_object(&body, &mut errors);
@@ -289,6 +293,7 @@ async fn delete_alert_rule(
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Response> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let rule_id = jbody::path_int_param(&mut errors, "rule_id", &raw_id);
     errors.finish()?;
