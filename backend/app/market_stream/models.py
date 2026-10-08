@@ -182,7 +182,11 @@ class AsOfCandleSeries:
         Callers must guarantee ``candles`` is a trailing slice of a window
         this module already validated (e.g. a tail of another
         ``AsOfCandleSeries.candles`` for the same timeframe) — never raw,
-        unverified input. Used only inside the market_stream pipeline to
+        unverified input. The one exception is the blocked path in
+        ``build_as_of_series``: when cheap-metadata reasons already prove the
+        snapshot blocked, validation is skipped while ``blocked_reasons`` stay
+        identical, and no consumer reads the unvalidated candles. Used only
+        inside the market_stream pipeline to
         narrow an already-validated shared snapshot per subscription without
         re-paying its O(candles) construction cost.
         """
@@ -210,7 +214,12 @@ def build_as_of_series(
     ``StreamCandlePipeline.narrow_snapshot`` (slices an already-computed
     shared window per subscription). ``trusted=True`` skips per-candle
     invariant re-validation via ``AsOfCandleSeries.from_trusted`` — only use
-    it when ``candles`` is already a validated trailing slice.
+    it when ``candles`` is already a validated trailing slice. A non-empty
+    ``reasons`` takes the same path: the snapshot is blocked, so no consumer
+    reads its candles (only counts/health/last-start metadata and the
+    reasons themselves) — paying O(candles) validation for a discarded
+    snapshot starved the event loop, so it is skipped while ``reasons`` stay
+    identical.
     """
     interval = TIMEFRAME_MAP[timeframe]
     if health is ProductStreamState.WARMING and len(candles) >= lookback:
@@ -225,7 +234,7 @@ def build_as_of_series(
         reasons.append(f"{timeframe}:latest_closed_bucket_missing")
     series = (
         AsOfCandleSeries.from_trusted(timeframe, lookback, health, candles)
-        if trusted
+        if trusted or reasons
         else AsOfCandleSeries(timeframe, lookback, health, candles)
     )
     return series, tuple(reasons)
@@ -296,7 +305,10 @@ class AsOfCandleSnapshot:
         Callers must guarantee ``series`` was built (directly or via
         ``AsOfCandleSeries.from_trusted``) from an already-validated shared
         ``AsOfCandleSnapshot`` sharing this ``as_of_end`` — never raw,
-        unverified input. Used only by ``StreamCandlePipeline.narrow_snapshot``
+        unverified input. The one exception is the blocked path in
+        ``StreamCandlePipeline.snapshot_as_of``: a snapshot proven blocked
+        from cheap metadata skips per-candle validation while carrying
+        identical ``blocked_reasons``. Used only by ``StreamCandlePipeline.narrow_snapshot``
         to give each subscription its own view of a shared batch snapshot in
         O(timeframes), not O(candles).
         """
