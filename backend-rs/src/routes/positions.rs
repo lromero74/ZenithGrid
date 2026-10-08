@@ -4,6 +4,7 @@
 //! live exchange returns the same None-client 503 Python returns (or the
 //! generic 500 on paths only reachable with a client).
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
@@ -388,7 +389,7 @@ fn position_exit_fee_rate(spent: f64, entry_fee: f64) -> f64 {
 /// Port of pnl_service.fee_adjusted_tp_floor: gross profit-% a position must
 /// reach so the realized net profit is at least target_pct.
 fn fee_adjusted_tp_floor(fee_rate: f64, target_pct: f64) -> f64 {
-    if !(0.0 <= fee_rate && fee_rate < 1.0) {
+    if !(0.0..1.0).contains(&fee_rate) {
         return target_pct;
     }
     let t = target_pct / 100.0;
@@ -407,11 +408,13 @@ fn tp_min_profit_price(
     if direction != Some("long") || target_pct.is_none() {
         return None;
     }
-    if !(spent > 0.0) || !(base > 0.0) {
+    if !matches!(spent.partial_cmp(&0.0), Some(Ordering::Greater))
+        || !matches!(base.partial_cmp(&0.0), Some(Ordering::Greater))
+    {
         return None;
     }
     let fee_rate = position_exit_fee_rate(spent, entry_fee);
-    if !(0.0 <= fee_rate && fee_rate < 1.0) {
+    if !(0.0..1.0).contains(&fee_rate) {
         return None;
     }
     let floor_pct = fee_adjusted_tp_floor(fee_rate, target_pct.unwrap_or_default());
@@ -982,7 +985,7 @@ async fn get_position(
                 bot_config.as_ref(),
             )),
         );
-        load_atr_14_map(&state.settings.redis_url, &[pair.clone()])
+        load_atr_14_map(&state.settings.redis_url, std::slice::from_ref(&pair))
             .await
             .get(&pair)
             .copied()
