@@ -96,9 +96,11 @@ tests = ["tests/test_symbol_registry.py"]
 "tests/routers/test_reports_router.py" = "walks app.routes, reached via app.main which imports every route module"
 "tests/routers/test_reports_router_uses_read_db.py" = "walks app.routes, reached via app.main which imports every route module"
 "tests/test_main_single_user_mode.py" = "walks app.routes, reached via app.main which imports every route module"
+"tests/test_demo_rbac_lockdown.py" = "walks app.routes, reached via app.main which imports every route module"
 # These load one specific script by file path, named after themselves; the
 # scripts/** rules above already select them (the direct rule for
 # select_tests.py/test_paths.toml, and the referencing rule for everything
 # else under scripts/), so there is no tree-wide gap to declare.
 "tests/test_select_tests.py" = "loads scripts/select_tests.py by name; already the direct target of its own rule"
 "tests/deployment/test_stream_execution_rollback.py" = "loads scripts/rollback_stream_execution.py by name; already covered by the scripts/** referencing rule"
+"tests/test_backfill_transfers.py" = "loads scripts/backfill_transfers.py by name; already covered by the scripts/** referencing rule"
