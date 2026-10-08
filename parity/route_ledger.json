@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 395,
-  "rust": 292,
-  "verified": 292,
+  "rust": 312,
+  "verified": 312,
   "api_routes": 394,
   "nginx_served": 1
  },
@@ -741,9 +741,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "DELETE",
@@ -751,9 +751,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "PATCH",
@@ -761,9 +761,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -1211,9 +1211,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "PUT",
@@ -1221,9 +1221,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -1441,9 +1441,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "DELETE",
@@ -1451,9 +1451,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
@@ -1471,9 +1471,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -2493,9 +2493,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
@@ -3426,9 +3426,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "PUT",
@@ -3436,9 +3436,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3446,9 +3446,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3456,9 +3456,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
@@ -3546,9 +3546,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
@@ -3566,9 +3566,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3576,9 +3576,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3604,9 +3604,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3624,9 +3624,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
@@ -3644,9 +3644,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3852,9 +3852,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
+   "rust": true,
    "covered": true,
-   "pinned": true
+   "pinned": false
   },
   {
    "method": "GET",
