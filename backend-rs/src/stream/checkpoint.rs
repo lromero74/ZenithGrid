@@ -25,6 +25,17 @@ pub const SAVE_INCREMENTAL_LUA: &str = include_str!("save_incremental.lua");
 pub const INCREMENTAL_FALLBACK: i64 = -1;
 const BATCH_SIZE: usize = 250;
 
+/// Per-flush ceiling on legacy full-window EVAL wire bytes (T-shadow-lua-hotpath):
+/// the hot path hogged single-threaded valkey (~38% CPU at ~290 EVAL/s with
+/// whole-window ARGV) because most steady-state writes miss the latest-only
+/// fast path and nothing bounded how many full-window EVALs one flush may
+/// issue. Latest-only EVALs are O(1) server-side and always flow; full-window
+/// EVALs beyond this budget wait for the next flush (deferred, never failed:
+/// the store retains the content and the caller re-dirties the series). 1 MiB
+/// fits a healthy tick (~tens of KB of legit heals) with headroom while
+/// capping a divert storm at ~1 MB/tick of EVAL traffic.
+pub const DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH: u64 = 1 << 20;
+
 /// Forced full-send cadence (C-067 req 2): bounds divergence even if a side
 /// key ever lies. Per-series jitter (hash of the series key mod the interval)
 /// spreads heals so a restart does not synchronize ~1.6k series at once; the
@@ -470,6 +481,10 @@ pub struct CheckpointFlushSummary {
     /// Series converted to a scheduled forced full-send under the jittered
     /// cadence (C-067 req 2); a subset of fallback's full-sends.
     pub forced_heals: usize,
+    /// Series held for the next flush by the full-send byte budget: NOT
+    /// failures (nothing was attempted, the store retains the content).
+    /// The caller re-dirties them so they flush when budget allows.
+    pub deferred: Vec<Series>,
     /// Every checkpoint EVAL issued (incremental + full; plain SETs excluded).
     pub evals: usize,
     /// Packed RESP wire bytes of those EVALs.
@@ -523,6 +538,8 @@ pub struct CandleCheckpointStore<C> {
     descriptors: HashMap<Series, FlushDescriptor>,
     full_send_requested: std::collections::HashSet<Series>,
     divert_reasons: DivertReasons,
+    max_full_send_bytes: u64,
+    full_send_bytes_this_call: u64,
 }
 
 /// Deterministic forced-heal phase for one series: FNV-1a of
@@ -553,7 +570,38 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             descriptors: HashMap::new(),
             full_send_requested: std::collections::HashSet::new(),
             divert_reasons: DivertReasons::default(),
+            max_full_send_bytes: DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH,
+            full_send_bytes_this_call: 0,
         })
+    }
+
+    /// Ceiling on legacy full-window EVAL wire bytes per flush call
+    /// (T-shadow-lua-hotpath throttle). Latest-only EVALs always flow;
+    /// full-window EVALs beyond the budget are deferred to the next flush.
+    /// Rejects 0: a zero budget could never drain (the first-send liveness
+    /// rule aside, configuration must state a real ceiling).
+    pub fn set_max_full_send_bytes_per_flush(&mut self, bytes: u64) -> Result<(), CheckpointError> {
+        if bytes == 0 {
+            return Err(invalid("full-send byte budget must be positive"));
+        }
+        self.max_full_send_bytes = bytes;
+        Ok(())
+    }
+
+    /// Spend `bytes` of this call's full-send budget. The first full-send of
+    /// a call always proceeds (liveness: even a single oversized window
+    /// drains instead of deferring forever); later ones only while the total
+    /// stays within budget.
+    fn full_send_allowed(&mut self, bytes: u64) -> bool {
+        if self.full_send_bytes_this_call == 0 {
+            self.full_send_bytes_this_call = bytes;
+            return true;
+        }
+        if self.full_send_bytes_this_call.saturating_add(bytes) <= self.max_full_send_bytes {
+            self.full_send_bytes_this_call = self.full_send_bytes_this_call.saturating_add(bytes);
+            return true;
+        }
+        false
     }
 
     /// Test hook: shrink the forced-heal cadence (production uses
@@ -1447,9 +1495,14 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
         self.forced_used_this_call = 0;
+        self.full_send_bytes_this_call = 0;
         // Every legacy full-send EVAL issued by this call, for the post-pass
         // side-key heal: (series, history_key, ttl).
         let mut full_sent: Vec<(Series, String, i64)> = Vec::new();
+        // Explicit full-send requests are consumed while planning; snapshot
+        // so a budget-deferred series keeps its request for the next flush
+        // instead of silently dropping a canonical correction.
+        let requested_before = self.full_send_requested.clone();
         // Per-series validation: one command per valid series, poisoned
         // series recorded without touching the rest.
         let mut pending: Vec<PendingWrite> = Vec::with_capacity(candles.len());
@@ -1464,7 +1517,27 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 Err(e) => summary.failed.push((series, e.to_string())),
             }
         }
-        for p in &pending {
+        // Throttle (T-shadow-lua-hotpath): latest-only EVALs always flow;
+        // full-window EVALs beyond the per-call byte budget wait for the
+        // next flush. Plain SETs carry no EVAL and never consume budget.
+        // Input order is kept (the service sorts), and the first full-send
+        // always proceeds so one oversized window still drains.
+        let mut direct: Vec<usize> = Vec::new();
+        for (i, p) in pending.iter().enumerate() {
+            if p.write.kind == SeriesWriteKind::Incremental {
+                continue;
+            }
+            if p.write.kind != SeriesWriteKind::Set && !self.full_send_allowed(p.write.bytes) {
+                if requested_before.contains(&p.series) {
+                    self.full_send_requested.insert(p.series.clone());
+                }
+                summary.deferred.push(p.series.clone());
+                continue;
+            }
+            direct.push(i);
+        }
+        for &i in &direct {
+            let p = &pending[i];
             if p.write.kind != SeriesWriteKind::Incremental && p.write.kind != SeriesWriteKind::Set
             {
                 self.note_full_send(&p.series);
@@ -1473,12 +1546,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 }
             }
         }
-        let direct: Vec<usize> = pending
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.write.kind != SeriesWriteKind::Incremental)
-            .map(|(i, _)| i)
-            .collect();
         let incremental: Vec<usize> = pending
             .iter()
             .enumerate()
@@ -1636,6 +1703,15 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             for &j in batch {
                 match self.fallback_command(&pending[j].candle, histories) {
                     Ok(write) => {
+                        // Heal full-sends share the throttle: a declined
+                        // series that cannot heal now retries next tick
+                        // (deferred, not failed). Plain SETs always flow.
+                        if write.kind != SeriesWriteKind::Set
+                            && !self.full_send_allowed(write.bytes)
+                        {
+                            summary.deferred.push(pending[j].series.clone());
+                            continue;
+                        }
                         cmds.push(write.cmd.clone());
                         heals.push((pending[j].series.clone(), write.kind, write.bytes));
                         if write.kind != SeriesWriteKind::Set {
@@ -1929,6 +2005,23 @@ mod tests {
         // Short windows hash whole.
         assert_eq!(suffix_token(&entries[..3]), history_hash(&entries[..3]));
         assert_eq!(suffix_token(&[]), history_hash(&[]));
+    }
+
+    /// Guard (T-shadow-lua-hotpath): the per-flush full-send budget defaults
+    /// to a safe ceiling. Raising it re-opens the valkey hog, so a bump must
+    /// update this bound deliberately, never by accident. Compile-time: a
+    /// violating default breaks the build, not prod Redis.
+    const _DEFAULT_BUDGET_IS_SAFE: () = {
+        assert!(DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH <= 1 << 20);
+        assert!(DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH >= 1 << 16);
+    };
+
+    #[test]
+    fn default_full_send_budget_is_one_mib() {
+        // The range bound above is compile-time (const-evaluated whether or
+        // not it is referenced); this pins the exact default so any change
+        // is a deliberate test edit.
+        assert_eq!(DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH, 1 << 20);
     }
 
     #[test]

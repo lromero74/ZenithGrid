@@ -26,7 +26,9 @@ use tokio_tungstenite::tungstenite::Message;
 use super::backfill::{
     BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
 };
-use super::checkpoint::{CandleCheckpointStore, FlushMode, Namespace};
+use super::checkpoint::{
+    CandleCheckpointStore, DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH, FlushMode, Namespace,
+};
 use super::close_feed::{CloseFeed, FeedKind, repair_amends};
 use super::close_finalizer::{
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
@@ -114,6 +116,10 @@ pub struct StreamConfig {
     /// legacy full-window EVAL on the live path (rollback without a binary
     /// change). Repair/resume always use full-send explicitly.
     pub checkpoint_full_send: bool,
+    /// Per-flush ceiling on legacy full-window EVAL wire bytes
+    /// (T-shadow-lua-hotpath throttle): over-budget full-sends wait for the
+    /// next flush instead of hogging valkey. Latest-only EVALs always flow.
+    pub checkpoint_max_full_send_bytes: u64,
     /// Public REST capacity shared by the stream's owners (0 disables
     /// canonical finalization AND candle-history repair: rollback switch).
     pub rest_requests_per_minute: i64,
@@ -187,6 +193,18 @@ impl StreamConfig {
             )?),
             checkpoint_ttl_seconds: 86_400,
             checkpoint_full_send: env("ZENITH_STREAM_CHECKPOINT_FULL_SEND").as_deref() == Some("1"),
+            checkpoint_max_full_send_bytes: {
+                let v = num(
+                    "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES",
+                    DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH as f64,
+                )?;
+                if !(1.0..=(u64::MAX as f64)).contains(&v) {
+                    anyhow::bail!(
+                        "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES must be a positive integer"
+                    );
+                }
+                v as u64
+            },
             rest_requests_per_minute: {
                 let rpm = num("ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE", 48.0)?;
                 if rpm != 0.0 && !(4.0..=360.0).contains(&rpm) {
@@ -589,6 +607,7 @@ struct Stats {
     checkpoint_incremental: u64,
     checkpoint_fallback: u64,
     checkpoint_forced_heals: u64,
+    checkpoint_deferred: u64,
     checkpoint_evals: u64,
     checkpoint_eval_bytes: u64,
     checkpoint_eval_usec: u64,
@@ -1202,6 +1221,7 @@ impl Actor {
         self.stats.checkpoint_incremental += summary.incremental as u64;
         self.stats.checkpoint_fallback += summary.fallback as u64;
         self.stats.checkpoint_forced_heals += summary.forced_heals as u64;
+        self.stats.checkpoint_deferred += summary.deferred.len() as u64;
         self.stats.checkpoint_evals += summary.evals as u64;
         self.stats.checkpoint_eval_bytes += summary.eval_bytes;
         self.stats.checkpoint_eval_usec += summary.eval_usecs.iter().sum::<u64>();
@@ -1214,10 +1234,11 @@ impl Actor {
         }
         tracing::debug!(
             "stream: checkpoint flush mode={mode:?} written={} incremental={} fallback={} \
-             evals={} bytes={} usec_total={}",
+             deferred={} evals={} bytes={} usec_total={}",
             summary.written.len(),
             summary.incremental,
             summary.fallback,
+            summary.deferred.len(),
             summary.evals,
             summary.eval_bytes,
             self.stats.checkpoint_eval_usec,
@@ -1226,9 +1247,11 @@ impl Actor {
             self.stats.last_error = Some(reason.clone());
         }
         // Retry next tick: the store still holds the content, but only for
-        // the series that actually failed.
+        // the series that actually failed — plus budget-deferred series,
+        // which were never attempted.
         self.dirty
             .extend(summary.failed.into_iter().map(|(s, _)| s));
+        self.dirty.extend(summary.deferred);
     }
 
     /// Nearest-rank p95 over the recent per-EVAL microsecond ring (each
@@ -1284,6 +1307,7 @@ impl Actor {
             "checkpoint_incremental": self.stats.checkpoint_incremental,
             "checkpoint_fallback": self.stats.checkpoint_fallback,
             "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
+            "checkpoint_deferred": self.stats.checkpoint_deferred,
             "checkpoint_incremental_hit_rate": hit_rate(
                 self.stats.checkpoint_incremental,
                 self.stats.checkpoint_fallback,
@@ -1461,11 +1485,15 @@ pub async fn run(
     let mut actor = Actor {
         cfg: cfg.clone(),
         pipeline: StreamCandlePipeline::new(cfg.allowed_lateness_seconds, CLOSE_SETTLE_SECONDS),
-        checkpoints: CandleCheckpointStore::new(
-            redis.clone(),
-            cfg.checkpoint_ttl_seconds,
-            cfg.namespace.clone(),
-        )?,
+        checkpoints: {
+            let mut store = CandleCheckpointStore::new(
+                redis.clone(),
+                cfg.checkpoint_ttl_seconds,
+                cfg.namespace.clone(),
+            )?;
+            store.set_max_full_send_bytes_per_flush(cfg.checkpoint_max_full_send_bytes)?;
+            store
+        },
         redis: redis.clone(),
         dirty: HashSet::new(),
         history_committed: HashSet::new(),
