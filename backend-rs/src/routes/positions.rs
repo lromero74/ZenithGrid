@@ -696,10 +696,7 @@ async fn get_positions(
                 p.id,
                 (
                     p.product_id.clone()?,
-                    atr_timeframe(live_config(
-                        p.strategy_config_snapshot.as_ref(),
-                        bot_config,
-                    )),
+                    atr_timeframe(live_config(p.strategy_config_snapshot.as_ref(), bot_config)),
                 ),
             ))
         })
