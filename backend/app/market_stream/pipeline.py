@@ -507,11 +507,25 @@ class StreamCandlePipeline(
                         and transport_ticker.best_ask is not None
                     ):
                         ticker = transport_ticker
+        reasons = tuple(dict.fromkeys(blocked_reasons))
+        if reasons:
+            # Blocked: no consumer reads the candles (only blocked_reasons,
+            # counts/health/last-start metadata), so skip the O(candles)
+            # per-candle product/boundary walks. Scalars above were already
+            # validated, so from_trusted changes nothing observable.
+            return AsOfCandleSnapshot.from_trusted(
+                product_id=product_id,
+                as_of_end=as_of_end,
+                series=tuple(series),
+                blocked_reasons=reasons,
+                best_bid=None if ticker is None else ticker.best_bid,
+                best_ask=None if ticker is None else ticker.best_ask,
+            )
         return AsOfCandleSnapshot(
             product_id=product_id,
             as_of_end=as_of_end,
             series=tuple(series),
-            blocked_reasons=tuple(dict.fromkeys(blocked_reasons)),
+            blocked_reasons=reasons,
             best_bid=None if ticker is None else ticker.best_bid,
             best_ask=None if ticker is None else ticker.best_ask,
         )
