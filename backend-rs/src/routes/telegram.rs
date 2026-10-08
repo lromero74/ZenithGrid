@@ -20,7 +20,9 @@ use chrono::NaiveDateTime;
 use serde_json::{Value, json};
 
 use crate::AppState;
-use crate::auth::CurrentUser;
+use crate::auth::{CurrentUser, require_permission};
+
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::pyfmt::py_str;
@@ -123,6 +125,7 @@ async fn update_settings(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let (bot_token, chat_id, filled, opened, closed, started, stopped, commands) = match &obj {
@@ -207,6 +210,7 @@ async fn remove_settings(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let deleted = sqlx::query("DELETE FROM system.telegram_settings WHERE user_id = $1")
         .bind(user.user.id)
         .execute(&state.db)
@@ -268,9 +272,10 @@ async fn send_telegram_message(bot_token: &str, chat_id: &str, text: &str) -> bo
 /// POST /api/telegram/test -> send_test_notification.
 async fn send_test_notification(
     State(_state): State<AppState>,
-    _user: CurrentUser,
+    user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let (bot_token, chat_id) = match &obj {

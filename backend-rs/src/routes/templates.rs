@@ -18,6 +18,7 @@ use crate::jbody::{self, Errors};
 use crate::pytime::{opt_iso, utcnow};
 
 pub const TEMPLATES_WRITE: &str = "templates:write";
+pub const TEMPLATES_DELETE: &str = "templates:delete";
 
 /// Strategy ids in app/strategies (StrategyRegistry._strategies).
 const KNOWN_STRATEGIES: [&str; 8] = [
@@ -199,6 +200,7 @@ async fn create_template(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, TEMPLATES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let (name, description, strategy_type, strategy_config, product_ids, split) = match &obj {
@@ -364,6 +366,7 @@ async fn update_template(
     Path(raw_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, TEMPLATES_WRITE)?;
     let mut errors = Errors::default();
     let template_id = jbody::path_int_param(&mut errors, "template_id", &raw_id);
     let obj = jbody::parse_object(&body, &mut errors);
@@ -476,6 +479,7 @@ async fn delete_template(
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, TEMPLATES_DELETE)?;
     let mut errors = Errors::default();
     let template_id = jbody::path_int_param(&mut errors, "template_id", &raw_id);
     errors.finish()?;

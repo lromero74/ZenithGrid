@@ -2816,6 +2816,7 @@ async fn create_ai_bot_log(
     Path(raw_bot_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut errors = Errors::default();
     let mut p = Params::new(None);
     let bot_id = p.path_int("bot_id", &raw_bot_id);
@@ -3442,6 +3443,7 @@ async fn create_scanner_log(
     Path(raw_bot_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut errors = Errors::default();
     let mut p = Params::new(None);
     let bot_id = p.path_int("bot_id", &raw_bot_id);
@@ -3614,6 +3616,7 @@ async fn clear_scanner_logs(
     Path(raw_bot_id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut p = Params::new(query.as_deref());
     let bot_id = p.path_int("bot_id", &raw_bot_id);
     let older_than_hours = p.query_opt_int("older_than_hours");
