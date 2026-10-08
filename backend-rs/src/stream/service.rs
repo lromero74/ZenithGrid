@@ -193,18 +193,10 @@ impl StreamConfig {
             )?),
             checkpoint_ttl_seconds: 86_400,
             checkpoint_full_send: env("ZENITH_STREAM_CHECKPOINT_FULL_SEND").as_deref() == Some("1"),
-            checkpoint_max_full_send_bytes: {
-                let v = num(
-                    "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES",
-                    DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH as f64,
-                )?;
-                if !(1.0..=(u64::MAX as f64)).contains(&v) {
-                    anyhow::bail!(
-                        "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES must be a positive integer"
-                    );
-                }
-                v as u64
-            },
+            checkpoint_max_full_send_bytes: parse_full_send_budget_bytes(num(
+                "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES",
+                DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH as f64,
+            )?)?,
             rest_requests_per_minute: {
                 let rpm = num("ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE", 48.0)?;
                 if rpm != 0.0 && !(4.0..=360.0).contains(&rpm) {
@@ -1757,5 +1749,38 @@ pub async fn run(
             return Ok(());
         }
         tracing::info!("stream: required products changed; re-sharding");
+    }
+}
+
+/// Parse `ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES`: must be a positive
+/// integer — fractions are rejected rather than silently truncated.
+fn parse_full_send_budget_bytes(v: f64) -> anyhow::Result<u64> {
+    if !(1.0..=(u64::MAX as f64)).contains(&v) || v.fract() != 0.0 {
+        anyhow::bail!("ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES must be a positive integer");
+    }
+    Ok(v as u64)
+}
+
+#[cfg(test)]
+mod full_send_budget_tests {
+    use super::parse_full_send_budget_bytes;
+
+    #[test]
+    fn accepts_positive_integers() {
+        assert_eq!(parse_full_send_budget_bytes(1.0).unwrap(), 1);
+        assert_eq!(
+            parse_full_send_budget_bytes(1_048_576.0).unwrap(),
+            1_048_576
+        );
+    }
+
+    #[test]
+    fn rejects_zero_negative_and_fractions() {
+        for v in [0.0, -3.0, 1_048_576.5, 0.1] {
+            assert!(
+                parse_full_send_budget_bytes(v).is_err(),
+                "{v} must be rejected"
+            );
+        }
     }
 }

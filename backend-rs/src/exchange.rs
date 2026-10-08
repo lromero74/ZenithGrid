@@ -851,6 +851,9 @@ impl<T: Transport> CoinbaseClient<T> {
         funds: Option<&str>,
         client_order_id: Option<&str>,
     ) -> Result<Value, ExchangeError> {
+        // Python truthiness: "" falls through like None (never submit empty sizes).
+        let size = size.filter(|s| !s.is_empty());
+        let funds = funds.filter(|f| !f.is_empty());
         let mut config = serde_json::Map::new();
         if let Some(s) = size {
             config.insert("base_size".to_string(), Value::String(s.to_string()));
@@ -893,6 +896,9 @@ impl<T: Transport> CoinbaseClient<T> {
         post_only: bool,
         client_order_id: Option<&str>,
     ) -> Result<Value, ExchangeError> {
+        // Python truthiness: "" falls through like None (never submit empty sizes).
+        let size = size.filter(|s| !s.is_empty());
+        let funds = funds.filter(|f| !f.is_empty());
         let base_size = if let Some(s) = size {
             s.to_string()
         } else if let (Some(f), Ok(price)) = (funds, limit_price.parse::<f64>())
@@ -1689,6 +1695,50 @@ mod tests {
         let client = hmac_client(vec![]);
         let err = client
             .create_market_order("BTC-USD", "BUY", None, None, Some("fix-id-1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_market_order_empty_size_is_missing() {
+        // Python truthiness: "" falls through like None (never submits empty base_size).
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", Some(""), None, Some("fix-id-2"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_market_order_empty_funds_is_missing() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", None, Some(""), Some("fix-id-3"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_limit_order_empty_size_is_missing() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "50000",
+                Some(""),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("fix-id-4"),
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, ExchangeError::Local(_)));
