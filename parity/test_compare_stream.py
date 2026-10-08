@@ -73,3 +73,26 @@ def test_summary_aggregates_per_timeframe_with_bounded_examples():
     assert one["ohlcv_match_pct"] == 66.667
     assert one["mismatch"] == {"price": 1} and len(one["examples"]) == 1
     assert s["FIVE_MINUTE"]["match_pct"] is None
+
+
+def test_canonical_only_keeps_rest_finalized_candles():
+    # Canonical = synthetic=false AND n=0 (REST-finalized ONE_MINUTE).
+    py = [candle(0, x=False, n=0), candle(60, x=False, n=5),
+          candle(120, x=True, n=0), candle(180, x=False, n=0)]
+    rs = [candle(0, x=False, n=0), candle(60, x=False, n=3),
+          candle(120, x=True, n=0), candle(180, x=False, n=0)]
+    r = cs.compare_series(py, rs, canonical_only=True)
+    assert (r["python"], r["rust"], r["overlap"], r["match"]) == (2, 2, 2, 2)
+
+
+def test_canonical_only_is_off_by_default():
+    py = [candle(0, x=False, n=0), candle(60, x=False, n=5)]
+    rs = [candle(0, x=False, n=0), candle(60, x=False, n=3)]
+    assert cs.compare_series(py, rs)["overlap"] == 2
+    assert cs.compare_series(py, rs, canonical_only=False)["overlap"] == 2
+
+
+def test_canonical_only_with_no_canonical_overlap():
+    r = cs.compare_series([candle(0, x=False, n=5)], [candle(0, x=False, n=0)],
+                          canonical_only=True)
+    assert (r["python"], r["rust"], r["overlap"]) == (0, 1, 0)
