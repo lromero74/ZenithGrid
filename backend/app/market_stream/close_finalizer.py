@@ -28,6 +28,27 @@ class CanonicalCloseFinalization:
     skipped: tuple[tuple[str, str, int], ...]
 
 
+def merge_canonical_finalizations(results: Iterable[CanonicalCloseFinalization]) -> CanonicalCloseFinalization:
+    """Combine passes into one publication; a later pass wins for the same candle."""
+    finalized: dict[tuple[int, str, int], ClosedCandle] = {}
+    comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
+    deferred: set[tuple[str, str, int]] = set()
+    skipped: set[tuple[str, str, int]] = set()
+    for result in results:
+        for candle in result.finalized:
+            finalized[(candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe])] = candle
+        comparisons.extend(result.comparisons)
+        deferred.update(result.deferred)
+        skipped.update(result.skipped)
+    return CanonicalCloseFinalization(
+        finalized=tuple(finalized[key] for key in sorted(finalized)),
+        comparisons=tuple(sorted(comparisons, key=lambda pair: (
+            pair[0].start, pair[0].product_id, TIMEFRAME_MAP[pair[0].timeframe]))),
+        deferred=tuple(sorted(deferred)),
+        skipped=tuple(sorted(skipped)),
+    )
+
+
 @dataclass(frozen=True)
 class _PendingCanonicalClose:
     candle: ClosedCandle

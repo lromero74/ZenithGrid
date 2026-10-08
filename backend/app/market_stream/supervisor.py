@@ -22,7 +22,9 @@ from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shad
 from app.market_stream.close_finalizer import (
     CANONICAL_CLOSE_LOOKBACK,
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
+    CanonicalCloseFinalization,
     CanonicalCloseFinalizer,
+    merge_canonical_finalizations,
 )
 from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
 from app.market_stream.external_source import ExternalSourceConfig, ExternalSourceConsumer
@@ -705,19 +707,59 @@ class CoinbaseStreamSupervisor(
         )
 
     async def _run_canonical_close_finalizer(self) -> None:
-        while True:
-            await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
-            try:
-                await self.finalize_canonical_closes(now=datetime.now(timezone.utc))
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                logger.warning("Canonical stream close finalization failed: %s", exc)
+        """Fetch canonical references continuously; publish them from a separate task.
+
+        Publication (rollups, store, parity, evaluation hand-off) can take far
+        longer than the REST pacing, so it must not gate the next fetch pass or the
+        owner's REST allowance goes unused. Results queue up and the publisher
+        merges whatever accumulated into one publication pass.
+        """
+        backlog: list[tuple[datetime, CanonicalCloseFinalization]] = []
+        wake = asyncio.Event()
+
+        async def publisher() -> None:
+            while True:
+                await wake.wait()
+                wake.clear()
+                batch, backlog[:] = list(backlog), []
+                if not batch:
+                    continue
+                merged = merge_canonical_finalizations(result for _now, result in batch)
+                try:
+                    await self._publish_canonical_closes(merged, now=batch[-1][0])
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Canonical stream close publication failed: %s", exc)
+
+        publisher_task = asyncio.create_task(publisher())
+        try:
+            while True:
+                await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
+                try:
+                    now = datetime.now(timezone.utc)
+                    result = await self._fetch_canonical_closes(now=now)
+                    if result is not None:
+                        backlog.append((now, result))
+                        wake.set()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Canonical stream close finalization failed: %s", exc)
+        finally:
+            publisher_task.cancel()
+            await asyncio.gather(publisher_task, return_exceptions=True)
 
     async def finalize_canonical_closes(self, *, now: datetime) -> None:
+        result = await self._fetch_canonical_closes(now=now)
+        if result is not None:
+            await self._publish_canonical_closes(result, now=now)
+
+    async def _fetch_canonical_closes(self, *, now: datetime) -> CanonicalCloseFinalization | None:
+        """REST stage: spend the canonical allowance and record telemetry/acceptance."""
         finalizer = self.canonical_close_finalizer
         if finalizer is None:
-            return
+            return None
         if self.requirement_loader is not None:
             watermarks = self.candle_pipeline.get_close_watermarks()
             if inspect.isawaitable(watermarks):
@@ -748,8 +790,13 @@ class CoinbaseStreamSupervisor(
                 published_at=now,
                 accrue_evidence=self.acceptance_tracker.evidence_started_at is not None,
             )
+        return result
+
+    async def _publish_canonical_closes(self, result: CanonicalCloseFinalization, *, now: datetime) -> None:
+        """Publication stage: parity, canonical rollups and evaluation hand-off."""
         if not result.finalized:
             return
+        acceptance_active = self.requirement_loader is None or bool(self._requirements)
         if self.parity_service is not None:
             await self._apply_parity_invalidations(acceptance_active=acceptance_active, observed_at=now)
             paired = {
