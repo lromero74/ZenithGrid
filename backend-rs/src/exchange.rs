@@ -856,8 +856,10 @@ impl<T: Transport> CoinbaseClient<T> {
         let funds = funds.filter(|f| !f.is_empty());
         let mut config = serde_json::Map::new();
         if let Some(s) = size {
+            parse_order_amount(s, "size")?;
             config.insert("base_size".to_string(), Value::String(s.to_string()));
         } else if let Some(f) = funds {
+            parse_order_amount(f, "funds")?;
             config.insert("quote_size".to_string(), Value::String(f.to_string()));
         } else {
             return Err(ExchangeError::Local(
@@ -880,9 +882,15 @@ impl<T: Transport> CoinbaseClient<T> {
     /// `create_limit_order`: `time_in_force == "gtd"` needs `end_time`
     /// pre-formatted as `%Y-%m-%dT%H:%M:%SZ`; anything else falls back to
     /// GTC like Python's else-branch). `funds` converts to base size via
-    /// f64 funds/price (approximate, NOT exact decimal); prefer `size`
-    /// when the caller already holds a precision-formatted base amount,
-    /// and never submit the quotient without the product-precision port.
+    /// f64 funds/price floored to 8 decimals (mirrors
+    /// `format_base_amount_for_product` quantize-DOWN + 8-decimal shape for
+    /// 8-decimal products, the Python default and seed-table norm); prefer
+    /// `size` when the caller already holds a precision-formatted base
+    /// amount. Products with coarser base increments still need the
+    /// product-precision table port before funds orders on them are safe.
+    /// `limit_price` is validated (finite, positive) but submitted verbatim,
+    /// unlike Python's per-product quote-precision formatting — the same
+    /// table port must cover it before wiring.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_limit_order(
         &self,
@@ -899,15 +907,13 @@ impl<T: Transport> CoinbaseClient<T> {
         // Python truthiness: "" falls through like None (never submit empty sizes).
         let size = size.filter(|s| !s.is_empty());
         let funds = funds.filter(|f| !f.is_empty());
+        let price = parse_order_amount(limit_price, "limit price")?;
         let base_size = if let Some(s) = size {
+            parse_order_amount(s, "size")?;
             s.to_string()
-        } else if let (Some(f), Ok(price)) = (funds, limit_price.parse::<f64>())
-            && price > 0.0
-        {
-            let quote: f64 = f
-                .parse()
-                .map_err(|_| ExchangeError::Local(format!("invalid funds amount: {f}")))?;
-            (quote / price).to_string()
+        } else if let Some(f) = funds {
+            let quote = parse_order_amount(f, "funds")?;
+            format_base_quotient(quote, price)?
         } else {
             return Err(ExchangeError::Local(
                 "Must specify either size or funds".to_string(),
@@ -1008,6 +1014,41 @@ pub fn resolve_client_order_id(client_order_id: Option<&str>) -> Result<String, 
             }
         }
     }
+}
+
+/// Fail-closed amount parse for the order write path. Mirrors Python
+/// `float()` (accepts the same spellings, rejects garbage) plus the
+/// services-layer `size <= 0` refusal and the precision formatter's inability
+/// to represent NaN/Inf (`decimal.InvalidOperation`). Market amounts stay
+/// caller-formatted strings, so this validates without reformatting.
+fn parse_order_amount(raw: &str, field: &str) -> Result<f64, ExchangeError> {
+    let amount: f64 = raw
+        .parse()
+        .map_err(|_| ExchangeError::Local(format!("invalid {field} amount: {raw}")))?;
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err(ExchangeError::Local(format!(
+            "invalid {field} amount: {raw}"
+        )));
+    }
+    Ok(amount)
+}
+
+/// Mirrors `format_base_amount_for_product` for 8-decimal products (the
+/// Python default and seed-table norm): quantize DOWN, emit 8 decimals.
+/// Products with coarser base increments still need the pending
+/// precision-table port; callers holding formatted base amounts must prefer
+/// `size` (see the `create_limit_order` docs).
+fn format_base_quotient(quote: f64, price: f64) -> Result<String, ExchangeError> {
+    let base = quote / price;
+    if !base.is_finite() || base <= 0.0 {
+        return Err(ExchangeError::Local(format!(
+            "invalid funds amount: {quote}/{price} is not a positive finite base size"
+        )));
+    }
+    // Python `floor_to_precision` epsilon: absorb binary-float error so a
+    // quotient like 0.30000030 does not floor a whole increment short.
+    let floored = (base * 1e8 + 1e-6).floor() / 1e8;
+    Ok(format!("{floored:.8}"))
 }
 
 /// One-hour per-account fee cache (mirrors `fee_summary_service._CACHE_TTL`
@@ -1765,6 +1806,161 @@ mod tests {
             .unwrap();
         assert_eq!(out["success"], false);
         assert_eq!(out["error_response"]["message"], "INSUFFICIENT_FUND");
+    }
+
+    // ===== Write-client validation guards (fail-closed, pre-wiring gate) =====
+    // Python authority (`backend/app/coinbase_api/order_api.py`): truthiness
+    // on size/funds, `float()` parse, product-precision quantize-DOWN; the
+    // services layer rejects non-positive sizes. This unwired client enforces
+    // the union at its boundary so a future wiring cannot submit
+    // NaN/Inf/negative/zero amounts or misattributed errors.
+
+    fn local_msg(err: &ExchangeError) -> &str {
+        match err {
+            ExchangeError::Local(m) => m,
+            other => panic!("expected Local error, got {other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn market_rejects_nonfinite_and_nonpositive_funds() {
+        for bad in ["nan", "inf", "-inf", "-100", "0", "0.00", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_market_order("BTC-USD", "BUY", None, Some(bad), Some("fix-id-1"))
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid funds amount"),
+                "funds {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn market_rejects_nonfinite_and_nonpositive_size() {
+        for bad in ["nan", "inf", "-5", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_market_order("BTC-USD", "BUY", Some(bad), None, Some("fix-id-1"))
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid size amount"),
+                "size {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_rejects_nonfinite_and_nonpositive_funds() {
+        for bad in ["nan", "inf", "-100", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    "50000",
+                    None,
+                    Some(bad),
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid funds amount"),
+                "funds {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_rejects_bad_price_even_when_size_given() {
+        for bad in ["nan", "inf", "-5", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    bad,
+                    Some("0.01"),
+                    None,
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid limit price"),
+                "price {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_funds_with_unparsable_price_reports_price_not_missing_size() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "abc",
+                None,
+                Some("100"),
+                "gtc",
+                None,
+                false,
+                Some("fix-id-1"),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            local_msg(&err).contains("invalid limit price"),
+            "got: {err}"
+        );
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn limit_funds_formats_base_to_product_precision() {
+        // Mirrors `format_base_amount_for_product` quantize-DOWN + 8-decimal
+        // shape for 8-decimal products (the Python default and seed norm):
+        // 10/3 floors to 3.33333333, never the raw f64 quotient.
+        for (funds, price, want) in [
+            ("100", "50000", "0.00200000"),
+            ("10", "3", "3.33333333"),
+            ("100", "333.333", "0.30000030"),
+        ] {
+            let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+            client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    price,
+                    None,
+                    Some(funds),
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                last_body(&client)["order_configuration"]["limit_limit_gtc"]["base_size"],
+                serde_json::json!(want),
+                "funds={funds} price={price}"
+            );
+        }
     }
 
     #[tokio::test]
