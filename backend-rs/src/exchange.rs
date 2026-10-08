@@ -877,8 +877,9 @@ impl<T: Transport> CoinbaseClient<T> {
     /// `create_limit_order`: `time_in_force == "gtd"` needs `end_time`
     /// pre-formatted as `%Y-%m-%dT%H:%M:%SZ`; anything else falls back to
     /// GTC like Python's else-branch). `funds` converts to base size via
-    /// the exact decimal quotient funds/price; prefer `size` when the
-    /// caller already holds a precision-formatted base amount.
+    /// f64 funds/price (approximate, NOT exact decimal); prefer `size`
+    /// when the caller already holds a precision-formatted base amount,
+    /// and never submit the quotient without the product-precision port.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_limit_order(
         &self,
