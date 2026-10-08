@@ -131,13 +131,16 @@ def main(argv=None) -> int:
         pipe.lrange(f"{PY_HISTORY}:{p}:{t}", 0, -1)
         pipe.lrange(f"{RS_HISTORY}:{p}:{t}", 0, -1)
     lists = pipe.execute()
-    per_series = {key: compare_series(lists[2 * i], lists[2 * i + 1], args.canonical_only) for i, key in enumerate(ordered)}
+    per_series = {
+        key: compare_series(lists[2 * i], lists[2 * i + 1], args.canonical_only)
+        for i, key in enumerate(ordered)
+    }
     health = r.get("zenith:market-stream-rs:health")
     print(json.dumps({
         "requirements_version": json.loads(raw).get("version"),
         "rust_health": json.loads(health) if health else None,
         "by_timeframe": summarize(per_series, args.examples),
-                "canonical_filter": args.canonical_only,
+        "canonical_filter": args.canonical_only,
     }, indent=1))
     return 0
 
