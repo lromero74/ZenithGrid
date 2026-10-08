@@ -388,6 +388,20 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-08 rust-0.9.30 (strangler): 20 local-only write routes
+  unpinned (PYTHON_ROUTED 47->27; alert-rules, blacklist overrides, bot
+  logs/scanner-logs, news voice-subscriptions, sources, telegram,
+  templates, display-name) with matching require_permission checks ported
+  to 19 Rust handlers — perms verified identical Python<->Rust per route.
+  TDD guard parity/test_unpin_local.py (fails on old ledger). Review: no
+  eligible room reviewer (escalated); human-delegated parent review, gates
+  re-run (parity 2238+1 flake, backend 11569, cargo, flake8, registry).
+  Shipped via ship-rust.sh (fmt+clippy fixes on pre-existing positions.rs
+  lints included). Live map routes all 20 to Rust (header-verified);
+  trading-path/perps/capacity/engine-adjacent stay Python. Posthoc review
+  debt owed to next independent reviewer. Remainder (T-unpin-exchange-
+  followup, seq 649) parked on Rust write exchange client (exchange.rs
+  read-only; no owner).
 - 2026-10-01 v3.57.22 (protective): auto dust-close LOCKED OFF —
   v3.57.21's re-trigger mistook full ~$1 deals dipped under the $1 order
   minimum for dust and closed 20 deals at small losses (worst -$0.43)
