@@ -602,7 +602,7 @@ def test_ai_log_create_access(pair, user_id, bot_id):
     res = pair.call("POST", f"/api/bots/{bot_id}/logs",
                     token=seed.token(user_id),
                     json_body={"thinking": "t", "decision": "d"})
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(AI_POST)
@@ -781,7 +781,7 @@ def test_scanner_log_create_access(pair, user_id, bot_id):
                     token=seed.token(user_id),
                     json_body={"product_id": "ETH-USD", "scan_type": "s",
                                "decision": "d", "reason": "r"})
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
@@ -845,7 +845,7 @@ def test_scanner_log_clear(pair, params):
 def test_scanner_log_clear_access(pair, user_id, bot_id):
     res = pair.call("DELETE", f"/api/bots/{bot_id}/scanner-logs",
                     token=seed.token(user_id))
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
