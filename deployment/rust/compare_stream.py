@@ -57,7 +57,7 @@ def compare_series(py_entries, rs_entries, canonical_only=False) -> dict:
     """Overlap statistics for one series. Equality is exact on the encoded
     fields (values AND their decimal formatting)."""
     py, rs = decode(py_entries), decode(rs_entries)
-    
+
     # Filter to canonical candles if requested (ONE_MINUTE specific logic)
     if canonical_only:
         py = {k: v for k, v in py.items() if not v.get("x", True) and v.get("n") == 0}
