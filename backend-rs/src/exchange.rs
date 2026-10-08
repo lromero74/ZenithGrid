@@ -882,15 +882,15 @@ impl<T: Transport> CoinbaseClient<T> {
     /// `create_limit_order`: `time_in_force == "gtd"` needs `end_time`
     /// pre-formatted as `%Y-%m-%dT%H:%M:%SZ`; anything else falls back to
     /// GTC like Python's else-branch). `funds` converts to base size via
-    /// f64 funds/price floored to 8 decimals (mirrors
-    /// `format_base_amount_for_product` quantize-DOWN + 8-decimal shape for
-    /// 8-decimal products, the Python default and seed-table norm); prefer
+    /// f64 funds/price floored to the product's base increment (mirrors
+    /// `format_base_amount_for_product` quantize-DOWN); prefer
     /// `size` when the caller already holds a precision-formatted base
-    /// amount. Products with coarser base increments still need the
-    /// product-precision table port before funds orders on them are safe.
-    /// `limit_price` is validated (finite, positive) but submitted verbatim,
-    /// unlike Python's per-product quote-precision formatting — the same
-    /// table port must cover it before wiring.
+    /// amount. `funds` converts via the product's own base increment and
+    /// `limit_price` formats at the product's quote precision (mirrors
+    /// `order_api.create_limit_order` through `crate::precision`); both
+    /// quantize DOWN, never up. Unknown products fall back to 8 decimals
+    /// here, while Python's `ensure_product_precision` fail-closed fetch
+    /// refuses funds orders for them — wiring must decide refuse-vs-fallback.
     #[allow(clippy::too_many_arguments)]
     pub async fn create_limit_order(
         &self,
@@ -913,7 +913,7 @@ impl<T: Transport> CoinbaseClient<T> {
             s.to_string()
         } else if let Some(f) = funds {
             let quote = parse_order_amount(f, "funds")?;
-            format_base_quotient(quote, price)?
+            format_base_quotient(quote, price, product_id)?
         } else {
             return Err(ExchangeError::Local(
                 "Must specify either size or funds".to_string(),
@@ -923,7 +923,9 @@ impl<T: Transport> CoinbaseClient<T> {
         config.insert("base_size".to_string(), Value::String(base_size));
         config.insert(
             "limit_price".to_string(),
-            Value::String(limit_price.to_string()),
+            Value::String(crate::precision::format_quote_amount_for_product(
+                price, product_id,
+            )),
         );
         config.insert("post_only".to_string(), Value::Bool(post_only));
         let key = if time_in_force == "gtd" {
@@ -1033,22 +1035,20 @@ fn parse_order_amount(raw: &str, field: &str) -> Result<f64, ExchangeError> {
     Ok(amount)
 }
 
-/// Mirrors `format_base_amount_for_product` for 8-decimal products (the
-/// Python default and seed-table norm): quantize DOWN, emit 8 decimals.
-/// Products with coarser base increments still need the pending
-/// precision-table port; callers holding formatted base amounts must prefer
-/// `size` (see the `create_limit_order` docs).
-fn format_base_quotient(quote: f64, price: f64) -> Result<String, ExchangeError> {
+/// Funds-to-base conversion at the product's own base increment (mirrors
+/// `order_api.create_limit_order`'s `format_base_amount_for_product(funds /
+/// limit_price, product_id)`: quantize DOWN, never up, so the base size
+/// cannot exceed what the funds cover).
+fn format_base_quotient(quote: f64, price: f64, product_id: &str) -> Result<String, ExchangeError> {
     let base = quote / price;
     if !base.is_finite() || base <= 0.0 {
         return Err(ExchangeError::Local(format!(
             "invalid funds amount: {quote}/{price} is not a positive finite base size"
         )));
     }
-    // Python `floor_to_precision` epsilon: absorb binary-float error so a
-    // quotient like 0.30000030 does not floor a whole increment short.
-    let floored = (base * 1e8 + 1e-6).floor() / 1e8;
-    Ok(format!("{floored:.8}"))
+    Ok(crate::precision::format_base_amount_for_product(
+        base, product_id,
+    ))
 }
 
 /// One-hour per-account fee cache (mirrors `fee_summary_service._CACHE_TTL`
@@ -1961,6 +1961,69 @@ mod tests {
                 "funds={funds} price={price}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn limit_applies_product_precision_at_both_sites() {
+        // XLM-BTC: base_increment "1" (precision 0) — funds convert to a
+        // whole number with no decimals; quote_decimals 8 pads the price.
+        let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        client
+            .create_limit_order(
+                "XLM-BTC",
+                "BUY",
+                "2",
+                None,
+                Some("10"),
+                "gtc",
+                None,
+                false,
+                Some("fix-id-1"),
+            )
+            .await
+            .unwrap();
+        let cfg = &last_body(&client)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["base_size"], serde_json::json!("5"));
+        assert_eq!(cfg["limit_price"], serde_json::json!("2.00000000"));
+
+        // DASH-BTC: quote_decimals 6 — limit price floors to 6, never up.
+        // `size` passthrough is untouched by this port.
+        let dash = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        dash.create_limit_order(
+            "DASH-BTC",
+            "BUY",
+            "0.00010174",
+            Some("1.0"),
+            None,
+            "gtc",
+            None,
+            false,
+            Some("fix-id-2"),
+        )
+        .await
+        .unwrap();
+        let cfg = &last_body(&dash)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["limit_price"], serde_json::json!("0.000101"));
+        assert_eq!(cfg["base_size"], serde_json::json!("1.0"));
+
+        // Unknown product: 8-decimal fallback exactly like Python, floored.
+        let unk = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        unk.create_limit_order(
+            "FOO-BAR",
+            "BUY",
+            "3",
+            None,
+            Some("10"),
+            "gtc",
+            None,
+            false,
+            Some("fix-id-3"),
+        )
+        .await
+        .unwrap();
+        let cfg = &last_body(&unk)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["base_size"], serde_json::json!("3.33333333"));
+        assert_eq!(cfg["limit_price"], serde_json::json!("3.00000000"));
     }
 
     #[tokio::test]
