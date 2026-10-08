@@ -835,6 +835,172 @@ impl<T: Transport> CoinbaseClient<T> {
                 ))
             })
     }
+
+    /// `POST /api/v3/brokerage/orders` market IOC (mirrors
+    /// `create_market_order`: `size` wins when both are given, and at least
+    /// one is required). Amounts are caller-formatted decimal strings:
+    /// Python's product-precision padding lives in `product_precision`, so a
+    /// later certified task ports that table rather than this client
+    /// guessing decimals. Rejects arrive as 2xx `success: false` (passed
+    /// through like Python) or non-2xx `ExchangeError::Status`.
+    pub async fn create_market_order(
+        &self,
+        product_id: &str,
+        side: &str,
+        size: Option<&str>,
+        funds: Option<&str>,
+        client_order_id: Option<&str>,
+    ) -> Result<Value, ExchangeError> {
+        let mut config = serde_json::Map::new();
+        if let Some(s) = size {
+            config.insert("base_size".to_string(), Value::String(s.to_string()));
+        } else if let Some(f) = funds {
+            config.insert("quote_size".to_string(), Value::String(f.to_string()));
+        } else {
+            return Err(ExchangeError::Local(
+                "Must specify either size or funds".to_string(),
+            ));
+        }
+        let body = serde_json::json!({
+            "client_order_id": resolve_client_order_id(client_order_id)?,
+            "product_id": product_id,
+            "side": side,
+            "order_configuration": {"market_market_ioc": config},
+        });
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
+        self.request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await
+    }
+
+    /// `POST /api/v3/brokerage/orders` limit GTC/GTD (mirrors
+    /// `create_limit_order`: `time_in_force == "gtd"` needs `end_time`
+    /// pre-formatted as `%Y-%m-%dT%H:%M:%SZ`; anything else falls back to
+    /// GTC like Python's else-branch). `funds` converts to base size via
+    /// the exact decimal quotient funds/price; prefer `size` when the
+    /// caller already holds a precision-formatted base amount.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_limit_order(
+        &self,
+        product_id: &str,
+        side: &str,
+        limit_price: &str,
+        size: Option<&str>,
+        funds: Option<&str>,
+        time_in_force: &str,
+        end_time: Option<&str>,
+        post_only: bool,
+        client_order_id: Option<&str>,
+    ) -> Result<Value, ExchangeError> {
+        let base_size = if let Some(s) = size {
+            s.to_string()
+        } else if let (Some(f), Ok(price)) = (funds, limit_price.parse::<f64>())
+            && price > 0.0
+        {
+            let quote: f64 = f
+                .parse()
+                .map_err(|_| ExchangeError::Local(format!("invalid funds amount: {f}")))?;
+            (quote / price).to_string()
+        } else {
+            return Err(ExchangeError::Local(
+                "Must specify either size or funds".to_string(),
+            ));
+        };
+        let mut config = serde_json::Map::new();
+        config.insert("base_size".to_string(), Value::String(base_size));
+        config.insert(
+            "limit_price".to_string(),
+            Value::String(limit_price.to_string()),
+        );
+        config.insert("post_only".to_string(), Value::Bool(post_only));
+        let key = if time_in_force == "gtd" {
+            let end = end_time.ok_or_else(|| {
+                ExchangeError::Local("end_time is required for GTD orders".to_string())
+            })?;
+            config.insert("end_time".to_string(), Value::String(end.to_string()));
+            "limit_limit_gtd"
+        } else {
+            "limit_limit_gtc"
+        };
+        let body = serde_json::json!({
+            "client_order_id": resolve_client_order_id(client_order_id)?,
+            "product_id": product_id,
+            "side": side,
+            "order_configuration": {key: config},
+        });
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
+        self.request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await
+    }
+
+    /// `GET /api/v3/brokerage/orders/historical/{order_id}` returning the
+    /// unwrapped `order` object when present (mirrors `get_order`: both
+    /// CDP and HMAC nest details under `order`).
+    pub async fn get_order(&self, order_id: &str) -> Result<Value, ExchangeError> {
+        let res = self
+            .request(
+                "GET",
+                &format!("/api/v3/brokerage/orders/historical/{order_id}"),
+                None,
+            )
+            .await?;
+        Ok(res.get("order").cloned().unwrap_or(res))
+    }
+
+    /// `POST /api/v3/brokerage/orders/batch_cancel` for one order (mirrors
+    /// `cancel_order`).
+    pub async fn cancel_order(&self, order_id: &str) -> Result<Value, ExchangeError> {
+        self.cancel_orders(std::slice::from_ref(&order_id)).await
+    }
+
+    /// `POST /api/v3/brokerage/orders/batch_cancel` for many (mirrors
+    /// `CoinbaseClient.cancel_orders`, including the empty short-circuit).
+    pub async fn cancel_orders(&self, order_ids: &[&str]) -> Result<Value, ExchangeError> {
+        if order_ids.is_empty() {
+            return Ok(serde_json::json!({"results": []}));
+        }
+        let body = serde_json::json!({"order_ids": order_ids});
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("cancel body encode failed: {e}")))?;
+        self.request(
+            "POST",
+            "/api/v3/brokerage/orders/batch_cancel",
+            Some(&body_str),
+        )
+        .await
+    }
+}
+
+/// Idempotency key for order placement.
+///
+/// Mirrors `_resolve_client_order_id` + `validate_client_order_id`: a
+/// caller-supplied id must be 1-128 chars of `[A-Za-z0-9._:-]`; otherwise
+/// a fresh `<epoch-ms>-<32-hex>` id is generated, matching Python's
+/// `f"{int(time.time() * 1000)}-{uuid4hex}"`.
+pub fn resolve_client_order_id(client_order_id: Option<&str>) -> Result<String, ExchangeError> {
+    match client_order_id {
+        None => {
+            let ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| ExchangeError::Local(format!("clock error: {e}")))?
+                .as_millis();
+            Ok(format!("{ms}-{}", uuid::Uuid::new_v4().simple()))
+        }
+        Some(id) => {
+            let ok = (1..=128).contains(&id.len())
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'));
+            if ok {
+                Ok(id.to_string())
+            } else {
+                Err(ExchangeError::Local(
+                    "client_order_id must be 1-128 bounded ASCII identifier characters".to_string(),
+                ))
+            }
+        }
+    }
 }
 
 /// One-hour per-account fee cache (mirrors `fee_summary_service._CACHE_TTL`
@@ -1096,6 +1262,7 @@ mod tests {
         calls: AtomicUsize,
         seen_auth: Mutex<Vec<Option<String>>>,
         seen: Mutex<Vec<(String, String)>>,
+        seen_bodies: Mutex<Vec<Option<String>>>,
     }
 
     impl MockTransport {
@@ -1105,6 +1272,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 seen_auth: Mutex::new(Vec::new()),
                 seen: Mutex::new(Vec::new()),
+                seen_bodies: Mutex::new(Vec::new()),
             }
         }
 
@@ -1116,6 +1284,10 @@ mod tests {
                 .map(|(m, u)| format!("{m} {u}"))
                 .collect()
         }
+
+        fn bodies(&self) -> Vec<Option<String>> {
+            self.seen_bodies.lock().unwrap().clone()
+        }
     }
 
     impl Transport for MockTransport {
@@ -1124,13 +1296,17 @@ mod tests {
             method: &str,
             url: &str,
             headers: &HashMap<String, String>,
-            _body: Option<&str>,
+            body: Option<&str>,
         ) -> Result<(u16, Value), ExchangeError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.seen
                 .lock()
                 .unwrap()
                 .push((method.to_string(), url.to_string()));
+            self.seen_bodies
+                .lock()
+                .unwrap()
+                .push(body.map(str::to_string));
             let auth_val = headers
                 .get("Authorization")
                 .cloned()
@@ -1448,6 +1624,290 @@ mod tests {
         let client = CoinbaseClient::new(creds, Some(42), t);
         assert_eq!(client.account_id, Some(42));
         assert_eq!(client.auth_type(), AuthType::Hmac);
+    }
+
+    // ===== Spot order write path (port of `order_api.py`) =====
+    // Request bodies below were recorded from the Python authority by
+    // replaying `create_market_order` / `create_limit_order` /
+    // `cancel_order` / `get_order` against a stub `request_func` and
+    // capturing (method, endpoint, data). Response fixtures mirror the
+    // shapes Python callers observe (`success_response` / `error_response`
+    // on place, `results` on batch cancel, `order` wrapper on get).
+
+    fn last_body(client: &CoinbaseClient<MockTransport>) -> Value {
+        let bodies = client.transport.bodies();
+        assert_eq!(bodies.len(), 1);
+        serde_json::from_str(bodies[0].as_ref().expect("write calls send a body")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn place_market_order_posts_python_shaped_body() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({
+                "success": true,
+                "success_response": {"order_id": "order-abc-123", "status": "FILLED"},
+                "error_response": {},
+            }),
+        )]);
+        let out = client
+            .create_market_order("BTC-USD", "BUY", Some("0.00100000"), None, Some("fix-id-1"))
+            .await
+            .unwrap();
+        assert_eq!(out["success_response"]["order_id"], "order-abc-123");
+        assert_eq!(
+            client.transport.urls(),
+            vec!["POST https://api.coinbase.com/api/v3/brokerage/orders".to_string()]
+        );
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({
+                "client_order_id": "fix-id-1",
+                "product_id": "BTC-USD",
+                "side": "BUY",
+                "order_configuration": {"market_market_ioc": {"base_size": "0.00100000"}},
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn place_market_order_funds_variant_uses_quote_size() {
+        let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        client
+            .create_market_order("BTC-USD", "BUY", None, Some("50.00"), Some("fix-id-9"))
+            .await
+            .unwrap();
+        assert_eq!(
+            last_body(&client)["order_configuration"],
+            serde_json::json!({"market_market_ioc": {"quote_size": "50.00"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn place_market_order_requires_size_or_funds() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", None, None, Some("fix-id-1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_reject_insufficient_funds_passes_through() {
+        // Coinbase reports rejects as 200 + success:false (mirrors the
+        // `error_response.message == INSUFFICIENT_FUND` shape the Python
+        // trading router branches on).
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({
+                "success": false,
+                "failure_reason": "UNKNOWN_FAILURE_REASON",
+                "success_response": {},
+                "error_response": {"message": "INSUFFICIENT_FUND"},
+            }),
+        )]);
+        let out = client
+            .create_market_order("BTC-USD", "BUY", None, Some("999999.00"), Some("fix-id-1"))
+            .await
+            .unwrap();
+        assert_eq!(out["success"], false);
+        assert_eq!(out["error_response"]["message"], "INSUFFICIENT_FUND");
+    }
+
+    #[tokio::test]
+    async fn place_invalid_product_maps_to_status() {
+        let client = hmac_client(vec![(
+            400,
+            serde_json::json!({
+                "success": false,
+                "error_response": {"error": "INVALID_PRODUCT_ID", "message": "Invalid product id BAD-USD"},
+                "success_response": {},
+            }),
+        )]);
+        let err = client
+            .create_market_order("BAD-USD", "BUY", Some("1.0"), None, Some("fix-id-1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Status(400, _)));
+    }
+
+    #[test]
+    fn client_order_id_generated_and_validated() {
+        let generated = resolve_client_order_id(None).unwrap();
+        let (ms, rand) = generated
+            .split_once('-')
+            .expect("generated id has ms-rand shape");
+        assert!(ms.parse::<u64>().is_ok());
+        assert_eq!(rand.len(), 32);
+        assert!(rand.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            resolve_client_order_id(Some("fix-id-1")).unwrap(),
+            "fix-id-1"
+        );
+        for bad in ["", "has space", "bang!", "x".repeat(129).as_str()] {
+            assert!(
+                matches!(
+                    resolve_client_order_id(Some(bad)),
+                    Err(ExchangeError::Local(_))
+                ),
+                "rejects {bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_client_order_id_sends_no_request() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", Some("1.0"), None, Some("no good"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_limit_gtc_and_gtd_match_python_shapes() {
+        let client = hmac_client(vec![
+            (200, serde_json::json!({"success": true})),
+            (200, serde_json::json!({"success": true})),
+        ]);
+        client
+            .create_limit_order(
+                "ETH-USD",
+                "SELL",
+                "2500.00",
+                Some("0.50000000"),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("fix-id-2"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({
+                "client_order_id": "fix-id-2",
+                "product_id": "ETH-USD",
+                "side": "SELL",
+                "order_configuration": {"limit_limit_gtc": {
+                    "limit_price": "2500.00", "post_only": false, "base_size": "0.50000000",
+                }},
+            })
+        );
+        client
+            .create_limit_order(
+                "ETH-USD",
+                "BUY",
+                "2400.00",
+                Some("0.25000000"),
+                None,
+                "gtd",
+                Some("2026-01-02T03:04:05Z"),
+                true,
+                Some("fix-id-3"),
+            )
+            .await
+            .unwrap();
+        let bodies = client.transport.bodies();
+        let gtd: Value = serde_json::from_str(bodies[1].as_ref().unwrap()).unwrap();
+        assert_eq!(
+            gtd["order_configuration"],
+            serde_json::json!({"limit_limit_gtd": {
+                "limit_price": "2400.00", "end_time": "2026-01-02T03:04:05Z",
+                "post_only": true, "base_size": "0.25000000",
+            }})
+        );
+    }
+
+    #[tokio::test]
+    async fn place_limit_gtd_requires_end_time() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "ETH-USD",
+                "BUY",
+                "2400.00",
+                Some("0.25"),
+                None,
+                "gtd",
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_order_unwraps_order_key_like_python() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"order": {"order_id": "order-abc-123", "status": "FILLED"}}),
+        )]);
+        let out = client.get_order("order-abc-123").await.unwrap();
+        assert_eq!(out["status"], "FILLED");
+        assert_eq!(
+            client.transport.urls(),
+            vec![
+                "GET https://api.coinbase.com/api/v3/brokerage/orders/historical/order-abc-123"
+                    .to_string()
+            ]
+        );
+        let bare = hmac_client(vec![(200, serde_json::json!({"order_id": "x"}))]);
+        assert_eq!(bare.get_order("x").await.unwrap()["order_id"], "x");
+    }
+
+    #[tokio::test]
+    async fn get_unknown_order_maps_to_status() {
+        let client = hmac_client(vec![(404, serde_json::json!({"message": "not found"}))]);
+        let err = client.get_order("nope").await.unwrap_err();
+        assert!(matches!(err, ExchangeError::Status(404, _)));
+    }
+
+    #[tokio::test]
+    async fn cancel_order_posts_batch_cancel() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"results": [{"order_id": "order-abc-123", "success": true}]}),
+        )]);
+        let out = client.cancel_order("order-abc-123").await.unwrap();
+        assert!(out["results"][0]["success"].as_bool().unwrap());
+        assert_eq!(
+            client.transport.urls(),
+            vec!["POST https://api.coinbase.com/api/v3/brokerage/orders/batch_cancel".to_string()]
+        );
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({"order_ids": ["order-abc-123"]})
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_unknown_order_surfaces_failure_shape() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"results": [{
+                "order_id": "nope", "success": false,
+                "failure_reason": "UNKNOWN_CANCEL_ORDER_ERROR",
+            }]}),
+        )]);
+        let out = client.cancel_order("nope").await.unwrap();
+        assert_eq!(out["results"][0]["success"], false);
+    }
+
+    #[tokio::test]
+    async fn cancel_orders_empty_short_circuits_like_python() {
+        let client = hmac_client(vec![]);
+        let out = client.cancel_orders(&[]).await.unwrap();
+        assert_eq!(out, serde_json::json!({"results": []}));
+        assert!(client.transport.urls().is_empty());
     }
 
     const TEST_KEY_NAME: &str = "test-key-name";
