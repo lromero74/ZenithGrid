@@ -1961,7 +1961,9 @@
         "seed_canonical_priors"
       ]
     },
-    "functions": []
+    "functions": [
+      "merge_canonical_finalizations"
+    ]
   },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
@@ -2864,7 +2866,9 @@
         "_acceptance_requirements_for",
         "_apply_parity_invalidations",
         "_drain_pipeline_provisional_closes",
+        "_fetch_canonical_closes",
         "_observe_task",
+        "_publish_canonical_closes",
         "_reconcile_subscriptions",
         "_reconcile_subscriptions_locked",
         "_record_candle_health",
