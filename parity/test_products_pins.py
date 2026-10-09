@@ -1,8 +1,9 @@
 """Certification: GET /api/products stays Python (T-cert-products).
 
-Product listing + filtering (tradeable pairs only) is served live from the
-Coinbase exchange client on every call, so parity (which blocks network)
-could never prove a port live. It places no order, so it is NOT
+Product listing + filtering (tradeable pairs only) comes from the Coinbase
+exchange client (network-dependent, cached up to 1h), so parity (which
+blocks network) could never prove a port live. It places no order, so it
+is NOT
 trading-path. The STAY marker on the ledger entry is machine-checked below
 (same line, 120-char flake8 gate) so a dropped or overlong marker fails.
 
