@@ -141,6 +141,12 @@ PYTHON_ONLY = {
     "POST /api/sources/check-robots",
     # Live Coinbase exchange client (ticker/prices/candles/products/coins/
     # order book); parity blocks network so green proves nothing live.
+    # GET /api/ticker additionally serves the HMAC last-trade `price` field
+    # via the authenticated endpoint (system-credential path in
+    # market_data_router.get_coinbase) — NOT the public mid-price. A port
+    # serving ticker_mid_price would silently diverge; re-porting requires
+    # an HMAC-signed fetch plus last-trade parity proof. Pinned by
+    # backend/tests/exchange_clients/test_hmac_current_price.py (2026-10-09).
     "GET /api/ticker/{product_id}",
     "GET /api/prices/batch",
     "GET /api/candles",
