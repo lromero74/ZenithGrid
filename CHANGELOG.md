@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.62.0] - 2026-10-09
+
+### Added
+
+- The Bot Budget Rebalancer can now tighten its max total allocation automatically when deals run deep into their safety orders, and loosen back up after recovery once there is idle cash on hand. It ships in preview mode: it computes and shows the effective max without enforcing it, so you can watch it match your manual calls before switching enforcement on.
+
 ## [v3.61.4] - 2026-10-08
 
 ### Fixed
