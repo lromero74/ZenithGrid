@@ -22,9 +22,15 @@ field — the slider target lives in ``bot_rebalancer_target_pct``).
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Awaitable, Callable, Optional, Sequence
 
+from app.services.rebalance.dynamic_max import (
+    compute_group_stress,
+    position_so_depth,
+    resolve_dynamic_max,
+    scale_targets_to_effective_max,
+)
 from app.trading_engine.dynamic_ceiling import apply_stored_dynamic_cap
 
 logger = logging.getLogger(__name__)
@@ -246,9 +252,17 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
 
     states: list[AdaptiveBotState] = []
     live_by_id: dict[int, float] = {}
+    so_depths: list[float] = []
     for bot in participants:
         try:
             open_positions = await get_active_positions(db, bot)
+            # Group-wide SO-depth stress: every open deal with a locked plan
+            # contributes; grid bots never reach here (excluded above), and
+            # plan-less deals are skipped (fail closed). Never raises.
+            for position in open_positions or []:
+                depth = position_so_depth(position)
+                if depth is not None:
+                    so_depths.append(depth)
             config = bot.strategy_config or {}
             target_pct = float(bot.bot_rebalancer_target_pct)
             live_pct = float(bot.budget_percentage or 0.0)
@@ -311,7 +325,41 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
 
     if not states:
         return 0
-    allocations = compute_adaptive_allocations(states, max_total_pct, intensity)
+    # Dynamic max throttle: scale slider targets to fit the stress-derived
+    # effective max BEFORE the lender/borrower move (conservation then holds
+    # at the scaled total). Suggest-only computes/surfaces/logs but enforces
+    # scale 1.0. Any failure here fails closed to today's behavior.
+    # getattr keeps pre-migration rows working (disabled, floor = ceiling).
+    scaled_states = states
+    cap_pct = max_total_pct
+    try:
+        dynamic_enabled = bool(getattr(group, "dynamic_max_enabled", False))
+        suggest_only = getattr(group, "dynamic_max_suggest_only", True)
+        if suggest_only is None:
+            suggest_only = True
+        floor_pct = getattr(group, "max_floor_pct", None) or max_total_pct
+        stress = compute_group_stress(so_depths)
+        try:
+            reserved = sum(float(aggregate) * float(live) / 100.0 for live in live_by_id.values())
+            idle_cash: Optional[float] = float(aggregate) - reserved
+        except (TypeError, ValueError):
+            idle_cash = None
+        status = resolve_dynamic_max(
+            account_id, base_currency,
+            ceiling_pct=max_total_pct, floor_pct=floor_pct,
+            stress=stress, idle_cash=idle_cash, enabled=dynamic_enabled,
+        )
+        if dynamic_enabled:
+            cap_pct = status.effective_max_pct
+            if not suggest_only:
+                targets = {s.bot_id: s.target_pct for s in states}
+                scaled_map, _ = scale_targets_to_effective_max(targets, status.effective_max_pct)
+                scaled_states = [replace(s, target_pct=scaled_map[s.bot_id]) for s in states]
+    except Exception as exc:
+        logger.warning("Dynamic max skipped for account %s: %s", account_id, exc)
+        scaled_states = states
+        cap_pct = max_total_pct
+    allocations = compute_adaptive_allocations(scaled_states, cap_pct, intensity)
     by_id = {b.id: b for b in participants}
     rewritten = 0
     for bot_id, effective in allocations.items():

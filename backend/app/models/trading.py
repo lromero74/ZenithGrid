@@ -404,6 +404,13 @@ class BotRebalancerGroup(Base):
     # (borrowers ask two deals per pass). Unknown values fail closed to
     # medium in the engine; default medium preserves current behavior.
     adaptive_intensity = Column(String(10), default="medium")
+    # Dynamic max allocation: group-wide SO-depth stress throttle. Ceiling is
+    # max_total_pct; floor defaults to the ceiling (= no-op) until set.
+    # getattr fallbacks keep pre-migration rows behaving as today (disabled,
+    # floor = ceiling, suggest-only on).
+    max_floor_pct = Column(Float, default=None)
+    dynamic_max_enabled = Column(Boolean, default=False)
+    dynamic_max_suggest_only = Column(Boolean, default=True)
     created_at = Column(DateTime, default=utcnow)
 
 
