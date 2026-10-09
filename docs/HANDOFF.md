@@ -393,6 +393,17 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 ticker certification (T-ticker-port, muse): CERTIFY-STAY
+  verdict for `GET /api/ticker/{product_id}` — the live route serves the
+  HMAC last-trade `price` via the authenticated endpoint, not the public
+  mid-price, so a mid-price port would silently diverge (plus parity blocks
+  network, so green could never prove it live). Pinned by 7 mocked tests
+  (`backend/tests/exchange_clients/test_hmac_current_price.py`,
+  red-proofed vs a mid-price regression) + PYTHON_ONLY reason recorded in
+  `parity/ledger.py`. Independent subagent review GO; merged as 9ace7be64.
+  Pre-existing (not from this bite, proven on pristine main): 3
+  `test_ledger.py` standalone failures — coverage-collection artifact plus
+  full-suite-env needs; next full ship-gate run will exercise them.
 - 2026-10-09 rust-0.9.32 (strangler): carries exchange write-client guards
   (parse_order_amount/format_base_quotient, fail-closed, still unwired) +
   product-precision table port (830-product static snapshot + drift test,
