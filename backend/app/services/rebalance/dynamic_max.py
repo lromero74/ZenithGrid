@@ -250,3 +250,64 @@ def get_dynamic_max_status(
         calm_streak=int(entry.get("streak", 0)),
         state=str(entry.get("state", HOLDING)),
     )
+
+
+def stored_dynamic_max_status(group: Any) -> Optional[DynamicMaxStatus]:
+    """Last persisted pass status, or None when the pass never ran.
+
+    All five dm_* columns must be non-NULL; any single NULL means "never
+    computed" and the caller falls back to cold defaults. Never raises —
+    unparsable stored values fail closed to None.
+    """
+    try:
+        effective = getattr(group, "dm_effective_max_pct", None)
+        stress = getattr(group, "dm_stress", None)
+        streak = getattr(group, "dm_calm_streak", None)
+        state = getattr(group, "dm_state", None)
+        computed = getattr(group, "dm_computed_at", None)
+        if effective is None or stress is None or streak is None or state is None or computed is None:
+            return None
+        return DynamicMaxStatus(
+            effective_max_pct=float(effective),
+            stress=float(stress),
+            calm_streak=int(streak),
+            state=str(state),
+        )
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_visible_dynamic_max_status(
+    group: Any,
+    account_id: int,
+    base_currency: str,
+    *,
+    ceiling_pct: Any,
+    floor_pct: Any = None,
+) -> DynamicMaxStatus:
+    """Status for visibility (GET): stored values when the pass ran, else
+    today's cold defaults (exact same shape either way)."""
+    stored = stored_dynamic_max_status(group) if group is not None else None
+    if stored is not None:
+        return stored
+    return get_dynamic_max_status(
+        account_id, base_currency, ceiling_pct=ceiling_pct, floor_pct=floor_pct,
+    )
+
+
+def stamp_dynamic_max_status(group: Any, status: DynamicMaxStatus, *, now: Any = None) -> None:
+    """Record one pass's computed status on the group row.
+
+    The caller commits (the adaptive pass's existing commit — never a
+    second commit path). Never raises; stamping must not break the pass.
+    """
+    from app.utils.timeutil import utcnow
+
+    try:
+        group.dm_effective_max_pct = float(status.effective_max_pct)
+        group.dm_stress = float(status.stress)
+        group.dm_calm_streak = int(status.calm_streak)
+        group.dm_state = str(status.state)
+        group.dm_computed_at = now if now is not None else utcnow()
+    except Exception as exc:
+        logger.warning("Dynamic max status stamp skipped: %s", exc)

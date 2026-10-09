@@ -411,6 +411,15 @@ class BotRebalancerGroup(Base):
     max_floor_pct = Column(Float, default=None)
     dynamic_max_enabled = Column(Boolean, default=False)
     dynamic_max_suggest_only = Column(Boolean, default=True)
+    # Persisted dynamic-max pass status (migration 110): the last computed
+    # effective max / stress / calm streak / state, plus when it was
+    # computed. All NULL = the pass never ran; web GETs serve these stored
+    # values when all five are non-NULL, else cold defaults.
+    dm_effective_max_pct = Column(Float, nullable=True)
+    dm_stress = Column(Float, nullable=True)
+    dm_calm_streak = Column(Integer, nullable=True)
+    dm_state = Column(String(10), nullable=True)
+    dm_computed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
 
