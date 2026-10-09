@@ -104,6 +104,31 @@ class TestUpdateAvailability:
 
             assert is_update_available("v2.167.1", "v2.167.2") is True
 
+    def test_frontend_only_tag_has_no_update(self):
+        from app.routers.system_router import is_update_available
+
+        with patch("app.routers.system_router._git_ref_is_ancestor") as is_ancestor:
+            is_ancestor.side_effect = lambda ancestor, descendant: (
+                ancestor == "HEAD" and descendant == "v3.62.2"
+            )
+
+            # v3.62.2 is frontend-only (no backend/ or backend-rs/ changes
+            # since v3.62.1): nothing for this backend to update to, so no
+            # banner even though the tag is newer.
+            assert is_update_available("v3.62.1", "v3.62.2") is False
+
+    def test_backend_tag_has_update(self):
+        from app.routers.system_router import is_update_available
+
+        with patch("app.routers.system_router._git_ref_is_ancestor") as is_ancestor:
+            is_ancestor.side_effect = lambda ancestor, descendant: (
+                ancestor == "HEAD" and descendant == "v3.62.1"
+            )
+
+            # v3.62.1 ships backend changes (migration 109 + engine): the
+            # update banner must still fire for real backend releases.
+            assert is_update_available("v3.62.0", "v3.62.1") is True
+
 
 # =============================================================================
 # Public endpoints (no auth required)
