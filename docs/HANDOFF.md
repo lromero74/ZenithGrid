@@ -393,6 +393,14 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 perps-pins certification (T-cert-perps-pins, muse): STAY
+  for the 4 perps routes + sell-portfolio-to-base
+  (`parity/test_perps_pins.py`): close/modify trading-path, products/
+  portfolio resolve-then-500 (not trading-path); sell-portfolio is
+  PYTHON_ONLY on the process-local task registry and uncoverable by
+  parity (recorded). 5 passed, flake clean, review GO; merged as
+  684a1dc88. All policy pins now certified except capacity (grok's
+  T-cert-capacity claim, grok out of usage).
 - 2026-10-09 perms-pins certification (T-cert-perms-pins, muse): STAY
   pins for sessions-terminate (x2), transfers (POST + DELETE) and
   propguard-reset (`parity/test_perms_pins.py`): engine-adjacent
