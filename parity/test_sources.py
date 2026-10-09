@@ -5,10 +5,11 @@ see parity/ledger.py PYTHON_ONLY):
 - POST /api/sources/add + POST /api/sources/check-robots (live robots.txt
   fetch; parity blocks network and Rust has no fetch counterpart — a Rust
   copy would silently allow what robots.txt blocks in production)
-- GET /api/ticker/{product_id}, /api/prices/batch, /api/candles,
-  /api/products, /api/coins, /api/orderbook/{product_id},
-  /api/market/btc-usd-price, /api/market/eth-usd-price (live signed/public
-  exchange client; parity has no network so green proves nothing live)
+- GET /api/ticker/{product_id}, GET /api/prices/batch, GET /api/candles,
+  GET /api/products, GET /api/coins, GET /api/orderbook/{product_id},
+  GET /api/market/btc-usd-price, GET /api/market/eth-usd-price (live
+  signed/public exchange client; parity has no network so green proves
+  nothing live)
 - GET /api/coin-icons/{symbol} (live CoinCap fetch + disk cache)
 - GET /api/market-stream/health + /warmup (Redis-published trader state;
   backend-rs has no Redis client)
