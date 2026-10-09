@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.62.2] - 2026-10-09
+
+### Added
+
+- The Bot Budget Rebalancer now shows the dynamic-max preview per currency group: effective max versus ceiling, stress level, and whether it is holding, tightening, or loosening. A floor setting and an enable switch (with an explicit confirmation, since enforcement moves real money sizing) are in the same panel.
+
 ## [v3.62.1] - 2026-10-09
 
 ### Fixed
