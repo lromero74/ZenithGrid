@@ -393,6 +393,12 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 bots-pins certification (T-cert-bots-pins, muse): STAY pins
+  for the 6 trading-path bot mutations (`parity/test_bots_pins.py`: set
+  membership + scenario presence + committed-ledger flags). Authentic
+  red→green: first run caught that rebalancer config is NOT trading-path
+  (places no order; stays pinned via the engine-adjacent reason). Review
+  GO; merged as 01d568708.
 - 2026-10-09 market-prices certification (T-cert-market-prices, muse):
   CERTIFY-STAY for batch/candles/btc-eth-usd-price with per-route reasons
   in `parity/ledger.py` PYTHON_ONLY comments; pins are the pre-existing
