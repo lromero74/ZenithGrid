@@ -5103,6 +5103,21 @@
       "run_due_adaptive_passes"
     ]
   },
+  "backend/app/services/rebalance/dynamic_max.py": {
+    "classes": {},
+    "functions": [
+      "_is_finite_number",
+      "compute_effective_max",
+      "compute_group_stress",
+      "deal_so_depth",
+      "get_dynamic_max_status",
+      "planned_levels_from_plan",
+      "position_so_depth",
+      "reset_dynamic_max_state",
+      "resolve_dynamic_max",
+      "scale_targets_to_effective_max"
+    ]
+  },
   "backend/app/services/rebalance/rebalance_monitor.py": {
     "classes": {
       "RebalanceMonitor": [
