@@ -3891,26 +3891,6 @@ struct RebalancerGroupRow {
     enabled: bool,
     adaptive_enabled: bool,
     adaptive_intensity: String,
-    // Dynamic max allocation (migrations 109/110): stored config plus the
-    // last computed pass status (dm_*). The trader pass stamps dm_* every
-    // run; GETs serve them when all five are non-NULL, else the same
-    // cold-start defaults Python serves with no pass history (effective =
-    // ceiling, stress 0, streak 0, holding). No hysteresis is recomputed
-    // here — that would split-brain the trader's (one-source-of-truth
-    // rule, backend/app/services/rebalance/dynamic_max.py).
-    max_floor_pct: Option<f64>,
-    dynamic_max_enabled: bool,
-    dynamic_max_suggest_only: bool,
-    // Persisted dynamic-max pass status (migration 110): the trader pass
-    // stamps these every run it computes them. All five non-NULL = serve
-    // the stored values; any NULL = the pass never ran, serve the same
-    // cold defaults Python serves (effective = ceiling, stress 0, streak
-    // 0, holding). Mirrors resolve_visible_dynamic_max_status.
-    dm_effective_max_pct: Option<f64>,
-    dm_stress: Option<f64>,
-    dm_calm_streak: Option<i32>,
-    dm_state: Option<String>,
-    dm_computed_at: Option<NaiveDateTime>,
 }
 
 /// GET /api/bots/rebalancer: currency groups for an accessible account.
@@ -3937,9 +3917,7 @@ async fn get_rebalancer_state(
     .await?;
     let groups: Vec<RebalancerGroupRow> = sqlx::query_as(
         "SELECT base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
-         adaptive_intensity, max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only, \
-         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at \
-         FROM trading.bot_rebalancer_groups WHERE account_id = $1",
+         adaptive_intensity FROM trading.bot_rebalancer_groups WHERE account_id = $1",
     )
     .bind(account_id)
     .fetch_all(&state.db)
@@ -3967,29 +3945,6 @@ async fn get_rebalancer_state(
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
             bot_list.push(bot_response(bot, &junction, 0, 0, 0, 0, false, None)?);
         }
-        // Mirror app/bot_routers/bot_rebalancer_router.py::get_rebalancer_state:
-        // floor falls back to the ceiling unless it is a finite number > 0.
-        let ceiling = group.map_or(100.0, |g| g.max_total_pct);
-        let floor = group
-            .and_then(|g| g.max_floor_pct)
-            .filter(|f| f.is_finite() && *f > 0.0)
-            .unwrap_or(ceiling);
-        // Stored pass status when all five dm_* columns are non-NULL, else
-        // the same cold defaults Python serves with no pass history.
-        let stored: Option<(f64, f64, i32, String)> = group.and_then(|g| {
-            match (
-                g.dm_effective_max_pct,
-                g.dm_stress,
-                g.dm_calm_streak,
-                g.dm_state.clone(),
-                g.dm_computed_at,
-            ) {
-                (Some(eff), Some(stress), Some(streak), Some(state), Some(_)) => {
-                    Some((eff, stress, streak, state))
-                }
-                _ => None,
-            }
-        });
         out.push(json!({
             "base_currency": currency,
             "max_total_pct": group.map_or(100.0, |g| g.max_total_pct),
@@ -3997,13 +3952,6 @@ async fn get_rebalancer_state(
             "enabled": group.is_none_or(|g| g.enabled),
             "adaptive_enabled": group.is_some_and(|g| g.adaptive_enabled),
             "adaptive_intensity": group.map_or("medium".to_string(), |g| g.adaptive_intensity.clone()),
-            "max_floor_pct": floor,
-            "dynamic_max_enabled": group.is_some_and(|g| g.dynamic_max_enabled),
-            "dynamic_max_suggest_only": group.is_none_or(|g| g.dynamic_max_suggest_only),
-            "effective_max_pct": stored.as_ref().map_or(ceiling, |(eff, _, _, _)| *eff),
-            "stress": stored.as_ref().map_or(0.0, |(_, stress, _, _)| *stress),
-            "calm_streak": stored.as_ref().map_or(0, |(_, _, streak, _)| *streak),
-            "dynamic_max_state": stored.as_ref().map_or("holding".to_string(), |(_, _, _, s)| s.clone()),
             "bots": bot_list,
         }));
     }
