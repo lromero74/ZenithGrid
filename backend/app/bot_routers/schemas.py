@@ -231,4 +231,9 @@ class BotRebalancerSaveRequest(BaseModel):
     adaptive_enabled: Optional[bool] = None
     # Adaptive intensity (light/medium/heavy). None = leave unchanged.
     adaptive_intensity: Optional[str] = None
+    # Dynamic max floor (1..300, must be <= max_total_pct). None = leave unchanged.
+    max_floor_pct: Optional[float] = None
+    # Dynamic max master switch / suggest-only preview. None = leave unchanged.
+    dynamic_max_enabled: Optional[bool] = None
+    dynamic_max_suggest_only: Optional[bool] = None
     bots: List[BotRebalancerBotSlot]
