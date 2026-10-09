@@ -36,6 +36,11 @@ If this file and reality disagree, fix the file.
   branch explicitly, never commit/push/deploy, never spawn sub-agents, and
   report back. At most 4 at once. Clean up worktrees/branches after merging.
   Cheapest correct way wins (a script beats a polling agent).
+- Pickup rule (Louis, 2026-10-09): claim before code in the room; push WIP
+  every ~30 min with `progress --sha`; no hidden state (stashes and
+  uncommitted edits don't exist for anyone else). Takeover is OFFLINE-or-
+  released only, via `claim`. A visible claim + pushed sha is what makes a
+  takeover clean — see the agent-bridge skill.
 - Test the critical path chosen by code: `python3 scripts/select_tests.py --run`
   (docs/CRITICAL_PATH_TESTING.md). Full suite on demand (`--full --run`).
 - Deploy success = prod is trading + warmup completes + the change is seen
