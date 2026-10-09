@@ -393,6 +393,11 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 market-rest certification (T-cert-market-rest, muse): STAY for
+  GET /api/coins, /api/orderbook/{product_id}, /api/coin-icons/{symbol}
+  (`parity/test_market_rest_pins.py`) — live network behind every call, so
+  parity could never prove a port live. 4 pins + 43 router unit green, flake
+  clean, independent subagent review GO; merged as d22c0eada.
 - 2026-10-09 capacity-pin certification (T-cert-capacity, muse, picked
   up after grok's claim expired): STAY for GET /api/performance/capacity
   (`parity/test_capacity_pin.py`) — reports the Python web process's own
