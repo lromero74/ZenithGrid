@@ -6435,6 +6435,19 @@ ALTER TABLE ONLY trading.trades
 
 
 --
+-- Migration 109 (v3.62.0): dynamic max allocation throttle per rebalancer
+-- group. Appended at refresh time; mirrors
+-- backend/migrations/109_rebalancer_dynamic_max.py (Postgres DDL).
+-- Refresh note: re-run the schema-only pg_dump of prod instead of hand-editing
+-- when more than one migration is missing (see parity/README.md).
+--
+
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN max_floor_pct double precision;
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_enabled boolean DEFAULT false NOT NULL;
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_suggest_only boolean DEFAULT true NOT NULL;
+
+
+--
 -- PostgreSQL database dump complete
 --
 

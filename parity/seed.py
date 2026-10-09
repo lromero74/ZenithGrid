@@ -242,12 +242,23 @@ async def _populate(url: str) -> None:
             f"(3, {BULK_REVOKED_ID}, 'bulktoken', '555', true, true, true, true, true, true, "
             f"'parity-secret-bulk', '{T0}', '{T0}')",
             "SELECT setval('system.telegram_settings_id_seq', 100)",
-            # Backfill ADMIN_BOT's non-nullable BotResponse columns so the admin
-            # list returns 200 (both backends validate the same row).
+            # Backfill ADMIN_BOT's and USER_BOT's non-nullable BotResponse
+            # columns so bot-validating routes return 200 (both backends
+            # validate the same row; without this both sides 500 identically
+            # and assert_same passes vacuously — see T-rust-rebalancer-dynamic-max).
             f"UPDATE trading.bots SET market_type = 'spot', split_budget_across_pairs = false, "
             f"reserved_btc_balance = 0.0, reserved_usd_balance = 0.0, budget_percentage = 0.0, "
             f"check_interval_seconds = 300, bot_rebalancer_enabled = false, "
-            f"bot_rebalancer_target_pct = 0.0 WHERE id = {ADMIN_BOT}",
+            f"bot_rebalancer_target_pct = 0.0 WHERE id IN ({ADMIN_BOT}, {USER_BOT})",
+            # Dynamic-max-enabled USD group for USER_ACCOUNT: the GET port must
+            # surface stored dynamic_max_* columns (T-rust-rebalancer-dynamic-max
+            # — prod showed the toggle snapping off because the Rust GET omitted
+            # them). Values mirror a live prod row (ceiling 120, floor 50).
+            f"INSERT INTO trading.bot_rebalancer_groups (account_id, base_currency, max_total_pct, "
+            f"overweight_tolerance_pct, enabled, adaptive_enabled, adaptive_intensity, "
+            f"max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only) VALUES "
+            f"({USER_ACCOUNT}, 'USD', 120.0, 5.0, true, false, 'medium', 50.0, true, true)",
+            "SELECT setval('trading.bot_rebalancer_groups_id_seq', 100)",
             # Fully populated stats-scenario bots (distinct created_at values
             # keep ORDER BY created_at DESC total; never start dev bots).
             "INSERT INTO trading.bots (id, user_id, name, account_id, exchange_type, market_type, "
