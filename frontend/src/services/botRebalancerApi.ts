@@ -30,6 +30,13 @@ export interface RebalancerCurrencyGroup {
   enabled: boolean
   adaptive_enabled: boolean
   adaptive_intensity?: string
+  max_floor_pct?: number
+  dynamic_max_enabled?: boolean
+  dynamic_max_suggest_only?: boolean
+  effective_max_pct?: number
+  stress?: number
+  calm_streak?: number
+  dynamic_max_state?: string
   bots: RebalancerBot[]
 }
 
@@ -40,6 +47,9 @@ export interface RebalancerSavePayload {
   overweight_tolerance_pct: number
   adaptive_enabled: boolean
   adaptive_intensity: AdaptiveIntensity
+  max_floor_pct: number
+  dynamic_max_enabled: boolean
+  dynamic_max_suggest_only: boolean
   bots: Array<{ bot_id: number; enabled: boolean; target_pct: number }>
 }
 
