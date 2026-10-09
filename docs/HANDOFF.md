@@ -393,6 +393,15 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 market-prices certification (T-cert-market-prices, muse):
+  CERTIFY-STAY for batch/candles/btc-eth-usd-price with per-route reasons
+  in `parity/ledger.py` PYTHON_ONLY comments; pins are the pre-existing
+  TestGetPricesBatch/TestGetCandles/TestGetBtcUsdPrice/TestGetEthUsdPrice
+  (33 router tests, verified green) + delegation tests. Independent
+  subagent review GO; merged as bde4fc6db. Room note: hermes-1 briefly
+  double-claimed this task with a set-membership-only cross-check
+  (consistent, kept as corroboration); first-claim stands, hermes
+  redirected to T-cert-market-list (products/coins/orderbook/coin-icons).
 - 2026-10-09 ticker certification (T-ticker-port, muse): CERTIFY-STAY
   verdict for `GET /api/ticker/{product_id}` — the live route serves the
   HMAC last-trade `price` via the authenticated endpoint, not the public
