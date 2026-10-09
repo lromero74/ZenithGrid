@@ -393,6 +393,16 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 DEPLOYED v3.62.1 (backend) + v3.62.2 (frontend): dynamic max
+  ships to prod. v3.62.0 deploy blocked by migration 109 psycopg2
+  `.execute` bug (columns added, backfill pending, services stopped) —
+  fixed red-first (cursor pattern per migration 070 + fake-conn regression
+  test), released v3.62.1, backup verified, migrated (8/8 groups backfilled
+  floor=ceiling/disabled/suggest-only), both roles report v3.62.1, warmup
+  monitor running. v3.62.2 frontend (effective-max display + floor input +
+  confirm-gated enable toggle, tsc clean, 27 tests, subagent GO) built from
+  tag off-host, uploaded, activated, live bundle hash-verified. Post-hoc
+  review debt: migration-109 fix (expedited while prod was down).
 - 2026-10-09 dynamic max allocation (T-dynamic-max-alloc, Louis spec):
   group-wide SO-depth stress throttle for the Budget Rebalancer
   (`docs/DYNAMIC_MAX_ALLOCATION.md`, `dynamic_max.py` + migration 109) —
