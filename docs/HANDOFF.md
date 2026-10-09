@@ -393,6 +393,11 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 perms-pins certification (T-cert-perms-pins, muse): STAY
+  pins for sessions-terminate (x2), transfers (POST + DELETE) and
+  propguard-reset (`parity/test_perms_pins.py`): engine-adjacent
+  perms reason, explicitly NOT trading-path (none places orders).
+  4 passed, flake clean, independent review GO; merged as 2071fe10e.
 - 2026-10-09 positions-pins certification (T-cert-pos-pins, muse): STAY
   pins for 11 position mutations (`parity/test_pos_pins.py`): 10
   order-driving in TRADING_PATH + send-mfa (MFA-code only,
