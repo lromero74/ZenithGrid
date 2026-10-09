@@ -393,6 +393,33 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 DEPLOYED v3.62.3 (backend) + rust-0.9.34: dynamic-max live
+  status + banner fix. Root causes: Rust served rebalancer GET without
+  migration-109 columns (toggle defaulted OFF); banner fired on
+  frontend-only tags. Fixes: persist dm_* pass status (migration 110,
+  calm passes commit via rewritten-or-stamped), backend-diff-aware
+  update banner (fail-open), Rust mirrors both. TDD red-first throughout,
+  adversarial subagent reviews (one NO-GO caught the lost-stamp bug,
+  fixed + re-reviewed GO). ORDERING LESSON: ship-rust smoke failed
+  127/129 and rolled back because prod DB lacked the 110 columns and
+  backend was still v3.62.1 — backend deploys FIRST, then Rust.
+  Deployed: backup 148MB, migrated 5 cols, both roles v3.62.3, Rust
+  0.9.34 active (smoke green, bench merged 2ce127ba2),
+  update_available:false, USDC group live (enabled, eff 95.58, stress
+  0.35). Trading live (63 trades/2h). Warmup oscillates 87-93% for
+  hours, no 429s/gaps, evals advancing — likely dead-product series
+  never warming; see P1D note (docs/P1D_DEAD_PRODUCTS_DESIGN.md,
+  stranded in rust-ship-0.9.20 worktree, needs rescue).
+- 2026-10-09 worktree takeover triage (Louis: assume no one returns):
+  33 -> 14 worktrees. Landed: banner + dm-status (above). Removed as
+  redundant/junk: rel-3620, codex-finalizer-throughput, rev-v360 (content
+  already on main — landing it would REGRESS 3 fixed bugs), fwd-3592
+  (superseded), integrate-scattered (duplicate). All merge candidates
+  verified NO-GO as-is (stale bases): pool (novel idea, needs fresh
+  rebase + callers), reader (needs rebase onto main's newer split),
+  finalizer-tdd (only test hunk salvageable), agent-a139/a552/a75e
+  (unassessed), grok docs (verify factual first), scattered test file.
+  Fresh branches required for all — never land stale trees.
 - 2026-10-09 DEPLOYED v3.62.1 (backend) + v3.62.2 (frontend): dynamic max
   ships to prod. v3.62.0 deploy blocked by migration 109 psycopg2
   `.execute` bug (columns added, backfill pending, services stopped) —
