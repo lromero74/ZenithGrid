@@ -393,6 +393,11 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 positions-pins certification (T-cert-pos-pins, muse): STAY
+  pins for 11 position mutations (`parity/test_pos_pins.py`): 10
+  order-driving in TRADING_PATH + send-mfa (MFA-code only,
+  engine-adjacent pin, correctly NOT trading-path). 4 passed, flake
+  clean, independent review GO; merged as 577aa8b1b.
 - 2026-10-09 bots-pins certification (T-cert-bots-pins, muse): STAY pins
   for the 6 trading-path bot mutations (`parity/test_bots_pins.py`: set
   membership + scenario presence + committed-ledger flags). Authentic
