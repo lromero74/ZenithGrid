@@ -1,5 +1,11 @@
 # Changelog
 
+## [v3.62.1] - 2026-10-09
+
+### Fixed
+
+- Fixed the new rebalancer-preview migration, which used a database call the production database driver does not support and blocked the v3.62.0 deploy. The migration now issues statements through a cursor like the other migrations, with a regression test that reproduces the production failure exactly.
+
 ## [v3.62.0] - 2026-10-09
 
 ### Added
