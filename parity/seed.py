@@ -254,10 +254,29 @@ async def _populate(url: str) -> None:
             # surface stored dynamic_max_* columns (T-rust-rebalancer-dynamic-max
             # — prod showed the toggle snapping off because the Rust GET omitted
             # them). Values mirror a live prod row (ceiling 120, floor 50).
+            # Migration 110 columns (persisted pass status): schema.sql is a
+            # prod dump that predates them, so add idempotently here.
+            "ALTER TABLE trading.bot_rebalancer_groups "
+            "ADD COLUMN IF NOT EXISTS dm_effective_max_pct double precision",
+            "ALTER TABLE trading.bot_rebalancer_groups "
+            "ADD COLUMN IF NOT EXISTS dm_stress double precision",
+            "ALTER TABLE trading.bot_rebalancer_groups "
+            "ADD COLUMN IF NOT EXISTS dm_calm_streak integer",
+            "ALTER TABLE trading.bot_rebalancer_groups "
+            "ADD COLUMN IF NOT EXISTS dm_state character varying(10)",
+            "ALTER TABLE trading.bot_rebalancer_groups "
+            "ADD COLUMN IF NOT EXISTS dm_computed_at timestamp without time zone",
             f"INSERT INTO trading.bot_rebalancer_groups (account_id, base_currency, max_total_pct, "
             f"overweight_tolerance_pct, enabled, adaptive_enabled, adaptive_intensity, "
             f"max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only) VALUES "
             f"({USER_ACCOUNT}, 'USD', 120.0, 5.0, true, false, 'medium', 50.0, true, true)",
+            # A computed pass stamped this status: both GETs must serve these
+            # stored values instead of cold defaults (effective=ceiling,
+            # stress 0, streak 0, holding).
+            f"UPDATE trading.bot_rebalancer_groups SET dm_effective_max_pct = 95.5, "
+            f"dm_stress = 0.25, dm_calm_streak = 2, dm_state = 'tightening', "
+            f"dm_computed_at = '{T0}' "
+            f"WHERE account_id = {USER_ACCOUNT} AND base_currency = 'USD'",
             "SELECT setval('trading.bot_rebalancer_groups_id_seq', 100)",
             # Fully populated stats-scenario bots (distinct created_at values
             # keep ORDER BY created_at DESC total; never start dev bots).
