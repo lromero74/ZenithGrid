@@ -393,6 +393,13 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 dynamic max allocation (T-dynamic-max-alloc, Louis spec):
+  group-wide SO-depth stress throttle for the Budget Rebalancer
+  (`docs/DYNAMIC_MAX_ALLOCATION.md`, `dynamic_max.py` + migration 109) —
+  tighten-next-pass, loosen needs 3 calm passes AND idle cash, suggest-only
+  default (inert until flipped). Red-first 14 tests + migration test, flake
+  clean, independent subagent review GO; merged as 7344415f. NOT deployed;
+  preview first, enforcement later per Louis.
 - 2026-10-09 account-reads certification (T-cert-account-reads, subagent
   implementer + independent subagent review GO): STAY for 7 account reads
   (`parity/test_account_reads_pins.py`, 5 tests incl machine-checked
