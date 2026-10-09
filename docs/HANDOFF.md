@@ -393,6 +393,11 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 account-reads certification (T-cert-account-reads, subagent
+  implementer + independent subagent review GO): STAY for 7 account reads
+  (`parity/test_account_reads_pins.py`, 5 tests incl machine-checked
+  same-line markers) — live per-account aggregation, places no order.
+  Red-first, flake clean; merged as adeb72304.
 - 2026-10-09 products certification (T-cert-products, muse takeover after
   hermes-1's claim expired with 4 byte-identical submissions): STAY for
   GET /api/products (`parity/test_products_pins.py`, 5 tests incl a
