@@ -393,6 +393,12 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 products certification (T-cert-products, muse takeover after
+  hermes-1's claim expired with 4 byte-identical submissions): STAY for
+  GET /api/products (`parity/test_products_pins.py`, 5 tests incl a
+  machine-checked same-line marker) — listing+filter is network-dependent
+  (cached up to 1h), places no order. 5 pins + 13 product unit green, flake
+  clean, subagent review GO on bite + delta; merged as 37ff4f3af.
 - 2026-10-09 market-rest certification (T-cert-market-rest, muse): STAY for
   GET /api/coins, /api/orderbook/{product_id}, /api/coin-icons/{symbol}
   (`parity/test_market_rest_pins.py`) — live network behind every call, so
