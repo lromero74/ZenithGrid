@@ -121,3 +121,51 @@ class TestDynamicMaxColumns:
             assert {"max_floor_pct", "dynamic_max_enabled", "dynamic_max_suggest_only"} <= _columns(db_path)
         finally:
             os.remove(db_path)
+
+
+class _FakeCursor:
+    def __init__(self, statements):
+        self._statements = statements
+
+    def execute(self, sql, params=None):
+        self._statements.append(sql)
+
+    def close(self):
+        pass
+
+
+class _FakePostgresConnection:
+    """psycopg2-shaped: cursor() works, .execute does NOT exist.
+
+    Regression guard for the v3.62.0 prod failure, where run() called
+    conn.execute() (a sqlite3-ism) and died on psycopg2 with
+    AttributeError, leaving the backfill unapplied with services stopped.
+    """
+
+    def __init__(self):
+        self.statements = []
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self):
+        return _FakeCursor(self.statements)
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+    def close(self):
+        pass
+
+
+class TestPostgresDbapiShape:
+    def test_run_uses_cursor_not_connection_execute(self):
+        conn = _FakePostgresConnection()
+        with patch.object(migration, "is_postgres", return_value=True), patch.object(
+            migration, "get_migration_connection", return_value=conn
+        ), patch.object(migration, "safe_add_column", return_value=False):
+            migration.run()
+        assert conn.committed
+        assert any("UPDATE" in s and "max_floor_pct" in s for s in conn.statements)
