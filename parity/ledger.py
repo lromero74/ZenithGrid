@@ -148,11 +148,22 @@ PYTHON_ONLY = {
     # an HMAC-signed fetch plus last-trade parity proof. Pinned by
     # backend/tests/exchange_clients/test_hmac_current_price.py (2026-10-09).
     "GET /api/ticker/{product_id}",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): batch blends
+    # the cached public product list with a bounded (20) per-product HMAC
+    # fallback fanout — live network on both paths. Pinned by
+    # TestGetPricesBatch (bulk-before-fallback, dedup, fanout cap, 400s).
     "GET /api/prices/batch",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): synthetic
+    # intervals aggregate natively-fetched candles with a shared cache.
+    # Pinned by TestGetCandles (native/synthetic, cache-hit, 400s, 500).
     "GET /api/candles",
     "GET /api/products",
     "GET /api/coins",
     "GET /api/orderbook/{product_id}",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): thin wrappers
+    # over HMAC get_current_price (last-trade, same divergence reason as
+    # /api/ticker). Pinned by TestGetBtcUsdPrice/TestGetEthUsdPrice plus
+    # test_get_{btc,eth}_usd_price_delegates in test_coinbase_unified_client.
     "GET /api/market/btc-usd-price",
     "GET /api/market/eth-usd-price",
     # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
