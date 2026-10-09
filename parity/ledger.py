@@ -56,7 +56,7 @@ PYTHON_ONLY = {
     # reproduced without a client. Re-porting one requires a working Rust
     # exchange client (or shared state) AND removing it from this set.
     "POST /api/account-value/capture",
-    "GET /api/account-value/reservations",
+    "GET /api/account-value/reservations",  # STAY 2026-10-09 (T-cert-account-reads): live balances+budget
     # NOTE (2026-10-01): balances + aggregate-value were re-ported onto the
     # Rust signed exchange client (backend-rs/src/exchange.rs, batch 1 of
     # the signed-client rollout) with parity scenarios in
@@ -65,7 +65,7 @@ PYTHON_ONLY = {
     # order-independence). Live-Coinbase success bytes cannot be proven in
     # the sandbox (no outbound network); success shaping is pinned by
     # recorded-response unit tests on both sides instead.
-    "GET /api/account/portfolio",
+    "GET /api/account/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live CEX/DEX/paper agg
     "POST /api/account/sell-portfolio-to-base",
     "POST /api/transfers/sync",
     "POST /api/propguard/{account_id}/kill",
@@ -77,9 +77,9 @@ PYTHON_ONLY = {
     "GET /api/system/pair-monitor/status",
     "POST /api/system/pair-monitor/sync",
     "GET /api/positions/page-summary",
-    "GET /api/accounts/{account_id}/account-value-summary",
+    "GET /api/accounts/{account_id}/account-value-summary",  # STAY 2026-10-09 (T-cert-account-reads): live value agg
     "POST /api/accounts/{account_id}/dust-sweep",
-    "GET /api/accounts/{account_id}/dust-sweep-settings",
+    "GET /api/accounts/{account_id}/dust-sweep-settings",  # STAY 2026-10-09 (T-cert-account-reads): live dust balances
     # NOTE (2026-09-30): fee-summary was re-ported onto the Rust signed
     # exchange client (backend-rs/src/exchange.rs) with parity scenarios in
     # parity/test_exchange_client.py covering every sandbox-reachable path
@@ -89,9 +89,9 @@ PYTHON_ONLY = {
     # (normalize + retry + headers) is pinned by recorded-response unit
     # tests on both sides instead.
     "POST /api/accounts/{account_id}/link-perps-portfolio",
-    "GET /api/accounts/{account_id}/portfolio",
-    "GET /api/accounts/{account_id}/rebalance-status",
-    "GET /api/accounts/{account_id}/speculative-bucket",
+    "GET /api/accounts/{account_id}/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live per-account agg
+    "GET /api/accounts/{account_id}/rebalance-status",  # STAY 2026-10-09 (T-cert-account-reads): live allocation math
+    "GET /api/accounts/{account_id}/speculative-bucket",  # STAY 2026-10-09 (T-cert-account-reads): live prices+budget
     "GET /api/admin/users",
     "GET /api/settings",
     "POST /api/settings",

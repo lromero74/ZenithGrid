@@ -15,6 +15,14 @@ see parity/ledger.py PYTHON_ONLY):
   backend-rs has no Redis client)
 - GET /api/product-precision/{product_id} (runtime-mutated JSON file
   product_precision.json; a Rust copy goes stale like /api/settings)
+- GET /api/account/portfolio, GET /api/accounts/{account_id}/portfolio,
+  GET /api/accounts/{account_id}/account-value-summary,
+  GET /api/accounts/{account_id}/speculative-bucket,
+  GET /api/accounts/{account_id}/rebalance-status,
+  GET /api/accounts/{account_id}/dust-sweep-settings,
+  GET /api/account-value/reservations (read-only per-account aggregation
+  over live exchange balances/prices; parity has no network so green
+  proves nothing live — T-cert-account-reads)
 
 Reads run against module-seeded rows (fresh clone per side); writes also
 snapshot the touched tables. Seed inserts are deliberately out of id order
