@@ -162,6 +162,36 @@ def _git_ref_is_ancestor(ancestor: str, descendant: str) -> Optional[bool]:
     return None
 
 
+# TTL cache for backend diff checks, keyed by (current, latest).
+_backend_diff_cache: dict = {}
+
+
+def _backend_diff_nonempty(current: str, latest: str) -> bool:
+    """Return whether current..latest touches backend/ or backend-rs/.
+
+    `git diff --quiet` exits 1 when the range differs, 0 when it is empty.
+    Any other nonzero exit or exception fails open (True), preserving the
+    pre-fix banner verdict when the diff cannot be determined.
+    """
+    now = time.time()
+    cached = _backend_diff_cache.get((current, latest))
+    if cached and now - cached[0] < _VERSION_TTL:
+        return cached[1]
+    try:
+        result = subprocess.run(
+            ["git", "diff", "--quiet", current, latest, "--", "backend", "backend-rs"],
+            capture_output=True,
+            cwd=str(get_repo_root()),
+            timeout=5,
+        )
+        nonempty = result.returncode != 0
+    except Exception:
+        logger.debug("best-effort git query failed", exc_info=True)
+        nonempty = True
+    _backend_diff_cache[(current, latest)] = (now, nonempty)
+    return nonempty
+
+
 def is_update_available(current_version: str, latest_version: str) -> bool:
     """Return True only when the latest tag is actually ahead of this checkout."""
     if not latest_version or current_version == "dev" or latest_version == current_version:
@@ -169,7 +199,9 @@ def is_update_available(current_version: str, latest_version: str) -> bool:
 
     head_behind_latest = _git_ref_is_ancestor("HEAD", latest_version)
     if head_behind_latest is not None:
-        return head_behind_latest
+        if head_behind_latest:
+            return _backend_diff_nonempty(current_version, latest_version)
+        return False
 
     latest_behind_head = _git_ref_is_ancestor(latest_version, "HEAD")
     if latest_behind_head is True:
