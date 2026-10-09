@@ -30,6 +30,7 @@ from app.services.rebalance.dynamic_max import (
     position_so_depth,
     resolve_dynamic_max,
     scale_targets_to_effective_max,
+    stamp_dynamic_max_status,
 )
 from app.trading_engine.dynamic_ceiling import apply_stored_dynamic_cap
 
@@ -332,6 +333,7 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     # getattr keeps pre-migration rows working (disabled, floor = ceiling).
     scaled_states = states
     cap_pct = max_total_pct
+    stamped = False
     try:
         dynamic_enabled = bool(getattr(group, "dynamic_max_enabled", False))
         suggest_only = getattr(group, "dynamic_max_suggest_only", True)
@@ -349,6 +351,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
             ceiling_pct=max_total_pct, floor_pct=floor_pct,
             stress=stress, idle_cash=idle_cash, enabled=dynamic_enabled,
         )
+        # Persist the computed status on the group row so web GETs serve
+        # live values; rides the existing commit below, never a new one.
+        stamp_dynamic_max_status(group, status)
+        stamped = True
         if dynamic_enabled:
             cap_pct = status.effective_max_pct
             if not suggest_only:
@@ -367,8 +373,9 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         if abs(effective - live_by_id[bot_id]) > ADAPTIVE_WRITE_EPSILON_PCT:
             bot.budget_percentage = round(effective, 2)
             rewritten += 1
-    if rewritten:
+    if rewritten or stamped:
         await db.commit()
+    if rewritten:
         moved = {bid: round(eff, 2) for bid, eff in allocations.items() if abs(eff - live_by_id[bid]) > 0}
         logger.info(
             "Adaptive budgets account=%s %s (%s): %s", account_id, base_currency, intensity, moved

@@ -3861,6 +3861,7 @@
   "backend/app/routers/system_router.py": {
     "classes": {},
     "functions": [
+      "_backend_diff_nonempty",
       "_git_ref_is_ancestor",
       "_published_stream_health",
       "build_changelog_cache",
@@ -5119,7 +5120,10 @@
       "position_so_depth",
       "reset_dynamic_max_state",
       "resolve_dynamic_max",
-      "scale_targets_to_effective_max"
+      "resolve_visible_dynamic_max_status",
+      "scale_targets_to_effective_max",
+      "stamp_dynamic_max_status",
+      "stored_dynamic_max_status"
     ]
   },
   "backend/app/services/rebalance/rebalance_monitor.py": {
