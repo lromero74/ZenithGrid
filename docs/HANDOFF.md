@@ -388,6 +388,16 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 rust-0.9.32 (strangler): carries exchange write-client guards
+  (parse_order_amount/format_base_quotient, fail-closed, still unwired) +
+  product-precision table port (830-product static snapshot + drift test,
+  native-width sizes numerically identical to Python). Shipped via
+  ship-rust.sh SHIP_EXIT=0 (gates+parity green, 129/129 activation checks),
+  312/395 routes on Rust, :8200 healthy, current symlink verified.
+  Bench files (docs/rust_perf/rust-0.9.32.json + RUST_PERF.md) merged to
+  main with this note. Wiring still gated: size validation, unknown-product
+  refuse-vs-fallback, one live preview of native-width size; table-staleness
+  automation open. Posthoc review debt (parent reviews) owed to Claude.
 - 2026-10-08 rust-0.9.30 (strangler): 20 local-only write routes
   unpinned (PYTHON_ROUTED 47->27; alert-rules, blacklist overrides, bot
   logs/scanner-logs, news voice-subscriptions, sources, telegram,
