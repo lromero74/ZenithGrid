@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.62.3] - 2026-10-09
+
+### Fixed
+
+- The rebalancer panel now shows the live dynamic-max status saved by the latest trader pass instead of stale cold defaults,
+  and calm passes with no budget moves still save their status.
+- The update banner no longer reports an update when only frontend files changed; it now checks whether backend code differs.
+
 ## [v3.62.2] - 2026-10-09
 
 ### Added
