@@ -393,6 +393,12 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 bench-gap fix (T-bench-gap, muse): `ship-rust.sh` now
+  validates the bench JSON (tag match, routes non-empty, loud abort) and
+  auto-commits bench files to pushed `bench/<tag>` on detached HEAD —
+  closing the manual tail that lost 15 past tags' records. Verified:
+  `bash -n` + 7/7 scratch-proof; independent review GO; merged as
+  72578dcd6. Past missing JSONs are unrecoverable (noted, not rewritten).
 - 2026-10-09 perps-pins certification (T-cert-perps-pins, muse): STAY
   for the 4 perps routes + sell-portfolio-to-base
   (`parity/test_perps_pins.py`): close/modify trading-path, products/
