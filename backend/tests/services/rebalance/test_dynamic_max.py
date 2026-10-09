@@ -171,6 +171,65 @@ def test_visibility_defaults_to_ceiling_before_first_pass(_clean_dynamic_max_sta
     assert status.state == "holding"
 
 
+def test_stored_status_served_when_all_five_set():
+    from app.services.rebalance.dynamic_max import (
+        resolve_visible_dynamic_max_status,
+        stored_dynamic_max_status,
+    )
+
+    group = SimpleNamespace(
+        dm_effective_max_pct=95.5,
+        dm_stress=0.25,
+        dm_calm_streak=2,
+        dm_state="tightening",
+        dm_computed_at=utcnow(),
+    )
+    stored = stored_dynamic_max_status(group)
+    assert stored is not None
+    assert stored.effective_max_pct == pytest.approx(95.5)
+    assert stored.stress == pytest.approx(0.25)
+    assert stored.calm_streak == 2
+    assert stored.state == "tightening"
+
+    visible = resolve_visible_dynamic_max_status(group, 1, "USDC", ceiling_pct=CEILING, floor_pct=FLOOR)
+    assert visible.effective_max_pct == pytest.approx(95.5)
+    assert visible.stress == pytest.approx(0.25)
+    assert visible.calm_streak == 2
+    assert visible.state == "tightening"
+
+
+def test_null_stored_status_falls_back_to_cold_defaults(_clean_dynamic_max_state):
+    from app.services.rebalance.dynamic_max import (
+        resolve_visible_dynamic_max_status,
+        stored_dynamic_max_status,
+    )
+
+    # All NULL = the pass never ran.
+    empty = SimpleNamespace(
+        dm_effective_max_pct=None,
+        dm_stress=None,
+        dm_calm_streak=None,
+        dm_state=None,
+        dm_computed_at=None,
+    )
+    assert stored_dynamic_max_status(empty) is None
+    visible = resolve_visible_dynamic_max_status(empty, 7, "USDC", ceiling_pct=CEILING, floor_pct=FLOOR)
+    assert visible.effective_max_pct == pytest.approx(CEILING)
+    assert visible.stress == pytest.approx(0.0)
+    assert visible.calm_streak == 0
+    assert visible.state == "holding"
+
+    # Any single NULL keeps NULL (four of five is still "never computed").
+    partial = SimpleNamespace(
+        dm_effective_max_pct=95.5,
+        dm_stress=0.25,
+        dm_calm_streak=2,
+        dm_state="tightening",
+        dm_computed_at=None,
+    )
+    assert stored_dynamic_max_status(partial) is None
+
+
 # ---------------------------------------------------------------------------
 # Integration: scaled targets through compute_adaptive_allocations
 # ---------------------------------------------------------------------------
@@ -394,3 +453,64 @@ async def test_pass_never_raises_on_unknown_so_data(db_session, _clean_pass_stat
     assert rewritten == 2
     await db_session.refresh(borrower)
     assert borrower.budget_percentage == pytest.approx(52.0)
+
+
+@pytest.mark.asyncio
+async def test_pass_persists_dynamic_max_status_on_group(db_session, _clean_pass_state):
+    """The stressed enforcing pass stamps the computed status on the group
+    row (same commit as the budget writes); NULL before the first pass."""
+    user = await _make_user(db_session, "dynmaxpersist@example.com")
+    account = await _make_account(db_session, user)
+    group = await _make_group(db_session, account, enforce=True)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    assert group.dm_effective_max_pct is None
+    assert group.dm_computed_at is None
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [_deep_deal() for _ in range(9)]},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    await db_session.refresh(group)
+    assert group.dm_effective_max_pct == pytest.approx(FLOOR)
+    assert group.dm_stress == pytest.approx(1.0)
+    assert group.dm_calm_streak == 0
+    assert group.dm_state == "tightening"
+    assert group.dm_computed_at is not None
+
+
+@pytest.mark.asyncio
+async def test_calm_pass_with_zero_moves_still_persists_dynamic_max_status(db_session, _clean_pass_state):
+    """A calm pass rewrites zero budgets but must still commit the stamped
+    dm_* status; otherwise the UI freezes on stale stored values during
+    long calm stretches (the only commit was gated on rewritten)."""
+    user = await _make_user(db_session, "dynmaxcalmpersist@example.com")
+    account = await _make_account(db_session, user)
+    group = await _make_group(db_session, account, enforce=True)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
+    await db_session.commit()
+
+    assert group.dm_effective_max_pct is None
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: []},
+        {lender.id: 0.0, borrower.id: 0.0},
+    )
+    with p1, p2, p3:
+        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert rewritten == 0
+    # Drop in-memory state: only a real commit survives this.
+    db_session.expire_all()
+    await db_session.refresh(group)
+    assert group.dm_effective_max_pct == pytest.approx(CEILING)
+    assert group.dm_stress == pytest.approx(0.0)
+    assert group.dm_computed_at is not None

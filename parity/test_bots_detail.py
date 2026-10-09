@@ -934,6 +934,22 @@ def test_rebalancer_get_requires_auth(pair):
               params={"account_id": seed.USER_ACCOUNT}).assert_same()
 
 
+@pytest.mark.covers(REBAL_GET)
+def test_rebalancer_get_serves_stored_dynamic_max(pair):
+    # Seed stamps a computed pass status on the USD group (see seed.py):
+    # both GETs must serve those stored values, not cold defaults.
+    result = pair.call("GET", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+                       params={"account_id": seed.USER_ACCOUNT})
+    result.assert_same()
+    for side in (result.py.json, result.rs.json):
+        groups = {g["base_currency"]: g for g in side}
+        usd = groups["USD"]
+        assert usd["effective_max_pct"] == pytest.approx(95.5)
+        assert usd["stress"] == pytest.approx(0.25)
+        assert usd["calm_streak"] == 2
+        assert usd["dynamic_max_state"] == "tightening"
+
+
 @pytest.mark.covers(REBAL_PUT)
 def test_rebalancer_save(pair):
     pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
