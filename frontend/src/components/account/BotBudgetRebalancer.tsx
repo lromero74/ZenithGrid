@@ -58,6 +58,14 @@ interface GroupState {
   // Raw string drafts while user is typing — avoids clamping fighting backspace
   maxTotalDraft: string
   toleranceDraft: string
+  max_floor_pct: number
+  dynamicMaxEnabled: boolean
+  dynamicMaxSuggestOnly: boolean
+  effectiveMaxPct: number | null
+  stress: number | null
+  calmStreak: number
+  dynamicMaxState: string | null
+  floorDraft: string
 }
 
 // A live-vs-target gap worth showing (percentage points).
@@ -106,20 +114,35 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         currentScopeRef.current !== requestScope
       ) return
       setGroups(
-        res.map((g) => ({
-          base_currency: g.base_currency,
-          max_total_pct: g.max_total_pct,
-          overweight_tolerance_pct: g.overweight_tolerance_pct,
-          enabled: g.enabled,
-          adaptiveEnabled: g.adaptive_enabled ?? false,
-          adaptiveIntensity: normalizeAdaptiveIntensity(g.adaptive_intensity),
-          bots: g.bots,
-          slots: buildSlots(g),
-          expanded: false,
-          saving: false,
-          maxTotalDraft: String(g.max_total_pct),
-          toleranceDraft: String(g.overweight_tolerance_pct),
-        }))
+        res.map((g) => {
+          const floor =
+            typeof g.max_floor_pct === 'number' && g.max_floor_pct > 0
+              ? g.max_floor_pct
+              : g.max_total_pct
+          return {
+            base_currency: g.base_currency,
+            max_total_pct: g.max_total_pct,
+            overweight_tolerance_pct: g.overweight_tolerance_pct,
+            enabled: g.enabled,
+            adaptiveEnabled: g.adaptive_enabled ?? false,
+            adaptiveIntensity: normalizeAdaptiveIntensity(g.adaptive_intensity),
+            bots: g.bots,
+            slots: buildSlots(g),
+            expanded: false,
+            saving: false,
+            maxTotalDraft: String(g.max_total_pct),
+            toleranceDraft: String(g.overweight_tolerance_pct),
+            max_floor_pct: floor,
+            dynamicMaxEnabled: g.dynamic_max_enabled ?? false,
+            dynamicMaxSuggestOnly: g.dynamic_max_suggest_only ?? true,
+            effectiveMaxPct:
+              typeof g.effective_max_pct === 'number' ? g.effective_max_pct : null,
+            stress: typeof g.stress === 'number' ? g.stress : null,
+            calmStreak: typeof g.calm_streak === 'number' ? g.calm_streak : 0,
+            dynamicMaxState: typeof g.dynamic_max_state === 'string' ? g.dynamic_max_state : null,
+            floorDraft: String(floor),
+          }
+        })
       )
     } catch (err) {
       if (
@@ -148,20 +171,25 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
     )
   }
 
-  function updateDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft', raw: string) {
+  function updateDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft' | 'floorDraft', raw: string) {
     setGroups((prev) =>
       prev.map((g, i) => (i === idx ? { ...g, [field]: raw } : g))
     )
   }
 
-  function commitDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft') {
+  function commitDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft' | 'floorDraft') {
     const before = groups[idx]
     setGroups((prev) =>
       prev.map((g, i) => {
         if (i !== idx) return g
         if (field === 'maxTotalDraft') {
           const v = Math.min(300, Math.max(1, parseFloat(g.maxTotalDraft) || 100))
-          return { ...g, max_total_pct: v, maxTotalDraft: String(v) }
+          // The floor can never sit above the ceiling — pull it down with it.
+          const floor = Math.min(g.max_floor_pct, v)
+          return { ...g, max_total_pct: v, maxTotalDraft: String(v), max_floor_pct: floor, floorDraft: String(floor) }
+        } else if (field === 'floorDraft') {
+          const v = Math.min(g.max_total_pct, Math.min(300, Math.max(1, parseFloat(g.floorDraft) || g.max_total_pct)))
+          return { ...g, max_floor_pct: v, floorDraft: String(v) }
         } else {
           const v = Math.min(50, Math.max(0, parseFloat(g.toleranceDraft) || 5))
           return { ...g, overweight_tolerance_pct: v, toleranceDraft: String(v) }
@@ -237,6 +265,52 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
       prev.map((g, i) => {
         if (i !== groupIdx) return g
         return { ...g, adaptiveIntensity: intensity }
+      })
+    )
+  }
+
+  async function toggleDynamicMax(groupIdx: number) {
+    if (!canWrite) return
+    const g = groups[groupIdx]
+    if (!g) return
+    // Turning enforcement ON (enabling while not in suggest-only preview)
+    // lets the rebalancer move live bot budgets — confirm the money at stake.
+    if (!g.dynamicMaxEnabled && !g.dynamicMaxSuggestOnly) {
+      const ok = await confirm({
+        title: 'Enforce dynamic max?',
+        message: `This lets the rebalancer automatically scale ${g.base_currency} bot budgets between the ${g.max_floor_pct}% floor and the ${g.max_total_pct}% ceiling when safety-order depth rises. This moves real money on the next monitor cycle. Nothing is saved until you press Save.`,
+        confirmLabel: 'Enforce',
+        variant: 'danger',
+      })
+      if (!ok) return
+    }
+    setGroups((prev) =>
+      prev.map((grp, i) => {
+        if (i !== groupIdx) return grp
+        return { ...grp, dynamicMaxEnabled: !grp.dynamicMaxEnabled }
+      })
+    )
+  }
+
+  async function toggleDynamicMaxSuggestOnly(groupIdx: number) {
+    if (!canWrite) return
+    const g = groups[groupIdx]
+    if (!g) return
+    // Turning enforcement ON (leaving suggest-only preview) lets the
+    // rebalancer move live bot budgets — confirm the money at stake.
+    if (g.dynamicMaxSuggestOnly && g.dynamicMaxEnabled) {
+      const ok = await confirm({
+        title: 'Enforce dynamic max?',
+        message: `This stops previewing and lets the rebalancer automatically scale ${g.base_currency} bot budgets between the ${g.max_floor_pct}% floor and the ${g.max_total_pct}% ceiling when safety-order depth rises. This moves real money on the next monitor cycle. Nothing is saved until you press Save.`,
+        confirmLabel: 'Enforce',
+        variant: 'danger',
+      })
+      if (!ok) return
+    }
+    setGroups((prev) =>
+      prev.map((grp, i) => {
+        if (i !== groupIdx) return grp
+        return { ...grp, dynamicMaxSuggestOnly: !grp.dynamicMaxSuggestOnly }
       })
     )
   }
@@ -350,6 +424,9 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         overweight_tolerance_pct: g.overweight_tolerance_pct,
         adaptive_enabled: g.adaptiveEnabled,
         adaptive_intensity: g.adaptiveIntensity,
+        max_floor_pct: g.max_floor_pct,
+        dynamic_max_enabled: g.dynamicMaxEnabled,
+        dynamic_max_suggest_only: g.dynamicMaxSuggestOnly,
         bots: g.slots.map((s) => ({
           bot_id: s.bot_id,
           enabled: s.enabled,
@@ -697,6 +774,90 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                           {level.charAt(0).toUpperCase() + level.slice(1)}
                         </button>
                       ))}
+                    </div>
+                  )}
+
+                  {/* Dynamic max */}
+                  <div className="flex items-center gap-3 rounded border border-slate-600/50 bg-slate-700/30 px-3 py-2.5">
+                    <button
+                      role="switch"
+                      aria-checked={group.dynamicMaxEnabled}
+                      aria-label={`Dynamic max for ${group.base_currency} group`}
+                      onClick={() => void toggleDynamicMax(groupIdx)}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        group.dynamicMaxEnabled ? 'bg-emerald-600' : 'bg-slate-600'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                          group.dynamicMaxEnabled ? 'left-[18px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-slate-200">
+                        Dynamic max
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        Tighten the ceiling toward the floor when safety-order depth
+                        rises. Suggest-only previews without moving budgets.
+                      </p>
+                    </div>
+                  </div>
+
+                  {group.dynamicMaxEnabled && (
+                    <div className="space-y-3 rounded border border-slate-600/50 bg-slate-700/30 px-3 py-2.5">
+                      <p className="text-xs text-slate-400">
+                        Dynamic max {group.effectiveMaxPct !== null ? `${group.effectiveMaxPct.toFixed(1)}%` : '—'} of {group.max_total_pct.toFixed(0)}% ceiling · stress {group.stress !== null ? group.stress.toFixed(2) : '—'} · {group.dynamicMaxState ?? '—'} · calm streak {group.calmStreak}
+                        {group.dynamicMaxSuggestOnly && (
+                          <span className="ml-1 px-1.5 py-0.5 rounded bg-slate-700 text-slate-300 border border-slate-600/60">
+                            suggest-only
+                          </span>
+                        )}
+                      </p>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-300 mb-1">
+                          Dynamic Max Floor (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={300}
+                          step={1}
+                          value={group.floorDraft}
+                          onChange={(e) => updateDraft(groupIdx, 'floorDraft', e.target.value)}
+                          onBlur={() => commitDraft(groupIdx, 'floorDraft')}
+                          className="w-full rounded border border-slate-600 bg-slate-700 px-2 py-1.5 text-white text-sm font-mono"
+                        />
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          1–300%, at most the ceiling.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <button
+                          role="switch"
+                          aria-checked={group.dynamicMaxSuggestOnly}
+                          aria-label={`Suggest-only preview for ${group.base_currency} group`}
+                          onClick={() => void toggleDynamicMaxSuggestOnly(groupIdx)}
+                          className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                            group.dynamicMaxSuggestOnly ? 'bg-emerald-600' : 'bg-slate-600'
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+                              group.dynamicMaxSuggestOnly ? 'left-[18px]' : 'left-0.5'
+                            }`}
+                          />
+                        </button>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-slate-200">
+                            Suggest-only preview
+                          </p>
+                          <p className="text-xs text-slate-500">
+                            Off means the rebalancer enforces the dynamic max on live budgets.
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   )}
 
