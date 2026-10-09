@@ -2,6 +2,7 @@
 //! `git describe --tags --always` in the repo root, cached for 30 seconds,
 //! "dev" when git is unavailable.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ pub struct GitVersion {
     repo_root: PathBuf,
     cache: Mutex<Option<(Instant, String)>>,
     latest_cache: Mutex<Option<(Instant, String)>>,
+    diff_cache: Mutex<HashMap<(String, String), (Instant, bool)>>,
 }
 
 /// system_router.release_tags: only `vX.Y.Z` tags are app versions.
@@ -32,6 +34,7 @@ impl GitVersion {
             repo_root,
             cache: Mutex::new(None),
             latest_cache: Mutex::new(None),
+            diff_cache: Mutex::new(HashMap::new()),
         }
     }
 
@@ -101,13 +104,47 @@ impl GitVersion {
         }
     }
 
+    /// Whether `current..latest` touches `backend/` or `backend-rs/`.
+    /// `git diff --quiet` exits 1 when the range differs, 0 when empty;
+    /// any other outcome (error, unknown exit code) fails open to true,
+    /// preserving the pre-fix banner verdict. Results are TTL-cached per
+    /// (current, latest) pair like `latest_release_tag`.
+    pub fn backend_diff_nonempty(&self, current: &str, latest: &str) -> bool {
+        let key = (current.to_string(), latest.to_string());
+        {
+            let cache = self.diff_cache.lock().expect("backend diff cache poisoned");
+            if let Some((at, v)) = cache.get(&key)
+                && at.elapsed() < VERSION_TTL
+            {
+                return *v;
+            }
+        }
+        let nonempty = match self.git(&[
+            "diff",
+            "--quiet",
+            current,
+            latest,
+            "--",
+            "backend",
+            "backend-rs",
+        ]) {
+            Some(o) => !o.status.success(),
+            None => true,
+        };
+        self.diff_cache
+            .lock()
+            .expect("backend diff cache poisoned")
+            .insert(key, (Instant::now(), nonempty));
+        nonempty
+    }
+
     /// system_router.is_update_available.
     pub fn is_update_available(&self, current: &str, latest: &str) -> bool {
         if latest.is_empty() || current == "dev" || latest == current {
             return false;
         }
         if let Some(head_behind) = self.is_ancestor("HEAD", latest) {
-            return head_behind;
+            return head_behind && self.backend_diff_nonempty(current, latest);
         }
         if self.is_ancestor(latest, "HEAD") == Some(true) {
             return false;
@@ -131,7 +168,32 @@ impl GitVersion {
 
 #[cfg(test)]
 mod tests {
-    use super::is_release_tag;
+    use std::path::PathBuf;
+
+    use super::{GitVersion, is_release_tag};
+
+    fn workspace_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("backend-rs has a parent dir")
+            .to_path_buf()
+    }
+
+    #[test]
+    fn frontend_only_tag_has_no_backend_diff() {
+        // v3.62.2 is frontend-only: no backend/ or backend-rs/ changes since
+        // v3.62.1, so a backend on v3.62.1 has nothing to update to.
+        let v = GitVersion::new(workspace_root());
+        assert!(!v.backend_diff_nonempty("v3.62.1", "v3.62.2"));
+    }
+
+    #[test]
+    fn backend_tag_has_backend_diff() {
+        // v3.62.1 ships backend changes (migration 109 + engine): the update
+        // banner must still fire for real backend releases.
+        let v = GitVersion::new(workspace_root());
+        assert!(v.backend_diff_nonempty("v3.62.0", "v3.62.1"));
+    }
 
     #[test]
     fn only_vxyz_tags_are_releases() {
