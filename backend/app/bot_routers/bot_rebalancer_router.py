@@ -24,7 +24,7 @@ from app.database import get_db
 from app.models import Account, Bot, User
 from app.models.trading import BotRebalancerGroup
 from app.services.rebalance.adaptive_budgets import ADAPTIVE_INTENSITIES
-from app.services.rebalance.dynamic_max import get_dynamic_max_status
+from app.services.rebalance.dynamic_max import resolve_visible_dynamic_max_status
 from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
 from app.services.account.account_access import accessible_accounts_filter
 
@@ -87,8 +87,10 @@ async def get_rebalancer_state(
         if not isinstance(floor, (int, float)) or isinstance(floor, bool) or floor <= 0:
             floor = ceiling
         suggest_raw = getattr(group, "dynamic_max_suggest_only", True) if group else True
-        status = get_dynamic_max_status(
-            account_id, currency, ceiling_pct=ceiling, floor_pct=floor,
+        # Stored pass status when all five dm_* columns are non-NULL, else
+        # today's cold defaults (exact same shape either way).
+        status = resolve_visible_dynamic_max_status(
+            group, account_id, currency, ceiling_pct=ceiling, floor_pct=floor,
         )
         result.append({
             "base_currency": currency,
