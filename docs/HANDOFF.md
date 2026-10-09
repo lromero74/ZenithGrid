@@ -393,6 +393,12 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 capacity-pin certification (T-cert-capacity, muse, picked
+  up after grok's claim expired): STAY for GET /api/performance/capacity
+  (`parity/test_capacity_pin.py`) — reports the Python web process's own
+  pool/counters; unpin when the Python web retires. 4 passed, flake
+  clean, independent review GO; merged as 35c5e052e. Every policy pin is
+  now certified.
 - 2026-10-09 bench-gap fix (T-bench-gap, muse): `ship-rust.sh` now
   validates the bench JSON (tag match, routes non-empty, loud abort) and
   auto-commits bench files to pushed `bench/<tag>` on detached HEAD —
