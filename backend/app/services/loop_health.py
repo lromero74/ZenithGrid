@@ -25,6 +25,10 @@ from app.constants import (
 
 logger = logging.getLogger(__name__)
 
+#: A bot that never completed a cycle reads stale once it has burned this many
+#: full task-timeout budgets -- alive-yet-slow (or wedged) rather than merely young.
+NEVER_COMPLETED_STALE_TIMEOUTS = 3
+
 
 class LoopLagSampler:
     """Measures event-loop lag as the overshoot of a periodic ``asyncio.sleep``."""
@@ -124,7 +128,7 @@ class BotCycleTracker:
             duration = c.get("duration")
             if completed_at is None:
                 age = None
-                stale = False
+                stale = int(c.get("timeout_count", 0)) >= NEVER_COMPLETED_STALE_TIMEOUTS
             else:
                 age = now - completed_at
                 stale = age > self._stale_after(c["interval"])
@@ -161,6 +165,23 @@ class BotCycleTracker:
                 continue
             self._last_warned[bid] = now
             timeout_age = self._recent_timeout_age(bid, now)
+            if info["seconds_since_last_cycle"] is None:
+                # Never completed a cycle (stale via repeated timeouts): the
+                # %.0fs template below cannot format a None age, so warn here.
+                if timeout_age is not None:
+                    logger.warning(
+                        "Bot %s never completed a cycle (%s timeouts, check interval %ss) "
+                        "but a task timeout fired %.0fs ago -- bot is slow and backing off",
+                        bid, info["timeout_count"], info["interval_s"],
+                        timeout_age,
+                    )
+                    continue
+                logger.warning(
+                    "Bot %s never completed a cycle (%s timeouts, check interval %ss) -- "
+                    "possible event-loop starvation",
+                    bid, info["timeout_count"], info["interval_s"],
+                )
+                continue
             if timeout_age is not None:
                 logger.warning(
                     "Bot %s cycle is stale: last completed %.0fs ago (check interval %ss) "
