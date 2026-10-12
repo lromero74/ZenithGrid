@@ -225,4 +225,16 @@ class CandleCacheMixin:
 
         except Exception as e:
             logger.error(f"Error fetching candles for {product_id} ({granularity}): {e}")
+            # A 400-class "no such product" failure (e.g. delisted COMP-BTC)
+            # observes exactly like an empty response: it ticks the
+            # consecutive-failure count toward a known-dead mark and is
+            # briefly suppressed like other empties. Anything transient
+            # (transport, 429, generic 400s) stays neutral — it must never
+            # park a live pair. Lazy import: market_stream must not be a
+            # module-level dependency of the monitor mixins.
+            from app.market_stream.repair_coordination import is_unfillable_error
+            response_text = getattr(getattr(e, "response", None), "text", "")
+            if is_unfillable_error(e) or is_unfillable_error(response_text):
+                self._record_pair_quality(product_id, empty=True, granularity=granularity)
+                self._record_empty_candle_response(cache_key)
             return []
