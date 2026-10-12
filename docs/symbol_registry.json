@@ -1951,11 +1951,14 @@
     "classes": {
       "CanonicalCloseFinalizer": [
         "__init__",
+        "_attested_empty_native_close",
+        "_ordered_close_ends",
         "_ready_close_batches",
         "finalization_telemetry",
         "finalize_ready_candles",
         "pending_series",
         "queue_canonical_closes",
+        "queue_native_closes",
         "queue_quiet_closes",
         "ready_at",
         "seed_canonical_priors"
@@ -2497,6 +2500,16 @@
     "classes": {
       "StreamNarrowingMixin": [
         "narrow_snapshot"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_native.py": {
+    "classes": {
+      "StreamNativeCanonicalMixin": [
+        "apply_native_backfill",
+        "latest_native_closes",
+        "native_close_snapshot"
       ]
     },
     "functions": []

@@ -75,9 +75,13 @@ class BoundedCandleBackfill:
         request_owner: str = "repair",
         rate_limit_observer: Callable[[], None] | None = None,
         priority: bool = False,
+        native_canonical_enabled: bool = False,
     ) -> None:
         if max_concurrency <= 0 or max_requests_per_run <= 0:
             raise ValueError("backfill concurrency and request budget must be positive")
+        if not isinstance(native_canonical_enabled, bool):
+            raise ValueError("backfill native-canonical flag must be boolean")
+        self._native_canonical_enabled = native_canonical_enabled
         if max_requests_per_batch is not None and (
             not isinstance(max_requests_per_batch, int) or isinstance(max_requests_per_batch, bool)
             or max_requests_per_batch <= 0
@@ -477,7 +481,14 @@ class BoundedCandleBackfill:
                 anchored_gap = True
         if aligned_end <= 0:
             raise ValueError("backfill end does not contain a closed target timeframe")
-        if anchored_gap and target_interval <= MAX_COINBASE_CANDLES_PER_REQUEST * TIMEFRAME_MAP["ONE_MINUTE"]:
+        # T-cutover2: with native-canonical on, the 1m override is gone:
+        # repair fetches the native granularity, synthetics their rollup base
+        # (e.g. 10m from 5m). Flag off keeps the historical 1m override.
+        if (
+            anchored_gap
+            and target_interval <= MAX_COINBASE_CANDLES_PER_REQUEST * TIMEFRAME_MAP["ONE_MINUTE"]
+            and not self._native_canonical_enabled
+        ):
             source_timeframe = "ONE_MINUTE"
             factor = target_interval // TIMEFRAME_MAP[source_timeframe]
             source_interval = TIMEFRAME_MAP[source_timeframe]

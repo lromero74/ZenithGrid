@@ -108,6 +108,7 @@ def test_stream_config_maps_all_application_settings():
         "reconnect_max_seconds": 90,
         "parity_sample_size": 12,
         "canonical_close_requests_per_minute": 48,
+        "native_canonical_enabled": False,
         "rest_profile": "standard",
         "canary_bot_ids": (41, 42),
         "canary_routes": ((10, 41, 7), (11, 42, 8)),
