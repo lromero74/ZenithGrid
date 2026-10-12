@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.62.5] - 2026-10-12
+
+### Fixed
+
+- Bots that never completed a cycle now correctly report stale after 3 consecutive task timeouts instead of reading
+  healthy forever (staleness visibility follow-up).
+
 ## [v3.62.4] - 2026-10-12
 
 ### Fixed
