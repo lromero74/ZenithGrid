@@ -865,3 +865,16 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   (`c02757f84`). Deployed via zgctl (loop_health only), verified web+
   trader v3.62.5 fresh, no orphans. Worktrees/branches cleaned.
 - Queued: fail-closed KNOWN-dead spec (seq1074) + F1 60-90min judgment.
+
+## 2026-10-12 ~10:37Z (muse) — v3.62.6 SHIPPED
+- T-failclosed-known-dead (`972e8e927`): KNOWN products with 3 consecutive
+  400/empty REST failures marked dead (24h cooldown, re-probe, held kept).
+  Independent review zero findings (seq1120); reviewer session lost posting
+  rights → parent-take GO seq1128. POSTHOC DEBT owed (second one).
+- Gates: 7007 passed/12 skipped. Tag v3.62.6 → release/v3.x → main
+  (`212251a97`). Deployed via zgctl, verified web+trader v3.62.6 fresh,
+  no orphans. Worktrees/branches cleaned.
+- T-cutover2 (`e92e6c2a9`, +1063/-18 flag-off native-canonical): independent
+  GO-recommendation seq1130 (1926+27 passed, pipeline 1059<=cap, flag-off
+  traced byte-identical); review-assign ESCALATED (no eligible reviewer);
+  parent-take eligible ~10:46Z → then v3.62.7.
