@@ -34,6 +34,21 @@ class CanonicalCloseFinalization:
     skipped: tuple[tuple[str, str, int], ...]
 
 
+def _canonical_pass_budgets(available: int, *, native_ends_pending: bool) -> tuple[int, int]:
+    """Per-pass request budgets as (one-minute cap, native cap).
+
+    Slow natives share at most half of a pass so 1m (which feeds every
+    evaluation) is never starved; conversely one-minute ends leave that
+    half untouched while native ends wait, so a large 1m backlog cannot
+    starve natives either. Without pending native ends the 1m cap is the
+    whole pass, exactly as before.
+    """
+    native_budget = available // 2
+    if native_ends_pending:
+        return available - native_budget, native_budget
+    return available, native_budget
+
+
 def merge_canonical_finalizations(results: Iterable[CanonicalCloseFinalization]) -> CanonicalCloseFinalization:
     """Combine passes into one publication; a later pass wins for the same candle."""
     finalized: dict[tuple[int, str, int], ClosedCandle] = {}
@@ -376,10 +391,18 @@ class CanonicalCloseFinalizer:
         skipped: list[tuple[str, str, int]] = []
         ordered_ends = self._ordered_close_ends(by_end)
         # T-cutover2: slow natives share at most half of this pass so 1m (which
-        # feeds every evaluation) is never starved. Quota-skipped ends stay
-        # pending untouched for the next pass.
-        native_budget = available // 2
+        # feeds every evaluation) is never starved; while native ends wait,
+        # 1m ends are capped at the other half so natives drain too.
+        # Quota-skipped ends stay pending untouched for the next pass.
+        native_ends_pending = self._native_canonical_enabled and any(
+            all(candidate.candle.timeframe != "ONE_MINUTE" for candidate in batch)
+            for batch in by_end.values()
+        )
+        one_minute_cap, native_budget = _canonical_pass_budgets(
+            available, native_ends_pending=native_ends_pending,
+        )
         native_spent = 0
+        one_minute_spent = 0
         stop_finalization = False
         for end in ordered_ends:
             if available <= 0:
@@ -390,6 +413,8 @@ class CanonicalCloseFinalizer:
             )
             if native_end and native_spent >= native_budget:
                 continue
+            if not native_end and one_minute_spent >= one_minute_cap:
+                continue
             spent_before = self._request_count
             priority_candidates = [
                 candidate for candidate in by_end[end] if candidate.authoritative_empty_reference
@@ -399,6 +424,8 @@ class CanonicalCloseFinalizer:
             ]
             for candidates in (priority_candidates, fresh_candidates):
                 if not candidates or available <= 0:
+                    continue
+                if not native_end and one_minute_spent >= one_minute_cap:
                     continue
                 requirements = {}
                 for candidate in candidates:
@@ -439,16 +466,22 @@ class CanonicalCloseFinalizer:
                     (candidate.candle.product_id, candidate.candle.timeframe)
                     for candidate in candidates if candidate.reference_only
                 }
+                if native_end:
+                    end_limit = min(available, backfill_limit)
+                else:
+                    end_limit = min(available, backfill_limit, one_minute_cap - one_minute_spent)
                 result = await self.backfill.backfill_requirements(
                     requirements,
                     end=end,
-                    request_limit=min(available, backfill_limit),
+                    request_limit=end_limit,
                     **({"prior_candles": prior_candles} if prior_candles else {}),
                     **({"priority_keys": hole_keys} if hole_keys else {}),
                 )
                 self._window_requests += result.request_count
                 self._request_count += result.request_count
                 available = max(0, available - result.request_count)
+                if not native_end:
+                    one_minute_spent += result.request_count
                 capacity_deferred = set(result.deferred)
                 # Retain validated intermediate minutes as well as queued raw
                 # closes. Quiet minutes have no raw event to queue, but their
