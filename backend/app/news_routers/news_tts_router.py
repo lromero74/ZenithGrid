@@ -387,7 +387,7 @@ async def _generate_tts(
     """
     can_fallback = tts_fallback.fallback_available()
     if can_fallback and not tts_fallback.EDGE_BREAKER.allow():
-        return await _generate_fallback_tts(text, voice_name, rate, voice_id)
+        return await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
     try:
         result = await _generate_edge_tts(text, voice_name, rate, disconnect_check)
     except Exception as exc:
@@ -400,18 +400,44 @@ async def _generate_tts(
             raise
         tts_fallback.EDGE_BREAKER.record_failure()
         logger.warning("edge-tts failed (%s); using local TTS fallback", exc)
-        return await _generate_fallback_tts(text, voice_name, rate, voice_id)
+        return await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
     tts_fallback.EDGE_BREAKER.record_success()
     return result
 
 
 async def _generate_fallback_tts(
     text: str, voice_name: str, rate: str, voice_id: Optional[str],
+    disconnect_check=None,
 ) -> tuple:
-    """Run the blocking local engine in the TTS thread pool."""
+    """Run the blocking local engine in the TTS thread pool.
+
+    When disconnect_check is provided (an async callable returning bool),
+    a watcher task polls it and trips the worker's cancel event, so a
+    mid-synthesis client disconnect aborts at the next sentence boundary
+    with asyncio.CancelledError — mirroring the edge-tts path.
+    """
     cancel = threading.Event()
     male = voice_id in _MALE_VOICE_IDS
     loop = asyncio.get_running_loop()
+
+    async def _watch_disconnect() -> None:
+        try:
+            while not cancel.is_set():
+                try:
+                    if await disconnect_check():
+                        logger.info("Client disconnected during fallback TTS generation")
+                        cancel.set()
+                        return
+                except asyncio.CancelledError:
+                    return
+                except Exception:
+                    logger.warning("disconnect_check failed; ignoring", exc_info=True)
+                    return
+                await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            pass
+
+    watcher = asyncio.create_task(_watch_disconnect()) if disconnect_check else None
     try:
         return await loop.run_in_executor(
             _get_tts_executor(), tts_fallback.synthesize_fallback,
@@ -420,6 +446,13 @@ async def _generate_fallback_tts(
     except BaseException:
         cancel.set()  # stop the worker thread at the next sentence boundary
         raise
+    finally:
+        if watcher is not None:
+            watcher.cancel()
+            try:
+                await watcher
+            except asyncio.CancelledError:
+                pass
 
 
 async def _generate_edge_tts(
