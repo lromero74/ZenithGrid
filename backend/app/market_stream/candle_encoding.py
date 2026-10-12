@@ -47,7 +47,7 @@ def _encode_candle(candle: ClosedCandle) -> str:
     return _encode_fields(
         candle.start, str(candle.open), str(candle.high), str(candle.low), str(candle.close),
         str(candle.volume), candle.trade_count, candle._synthetic, candle._synthetic_count,
-        candle._synthetic_total,
+        candle._synthetic_total, candle._exchange_native,
     )
 
 
@@ -55,6 +55,7 @@ def _encode_candle(candle: ClosedCandle) -> str:
 def _encode_fields(
     start: int, open_: str, high: str, low: str, close: str, volume: str,
     trade_count: int, synthetic: bool, synthetic_count: int, synthetic_total: int,
+    exchange_native: bool = False,
 ) -> str:
     """JSON for already-formatted fields; retry-heavy paths re-encode the same
     retained candles on every flush, so repeats are cached."""
@@ -71,6 +72,8 @@ def _encode_fields(
         "xn": synthetic_count,
         "xt": synthetic_total,
     }
+    if exchange_native:
+        payload["e"] = True
     return json.dumps(payload, separators=(",", ":"))
 
 
