@@ -43,6 +43,7 @@ from app.trading_engine.signal_processor._shared import (
 from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
 from app.trading_engine.trade_context import TradeContext
 from app.trading_engine.signal_processor.post_admission_checks import (
+    _enforce_sellable_floor,
     _run_post_admission_checks,
 )
 from app.trading_engine.signal_processor.buy_ceiling_reservation import (
@@ -615,6 +616,12 @@ async def _execute_buy_trade_locked(
     logger.info(f"  💰 BUY DECISION: will buy {quote_formatted} worth of {product_id}")
 
     hold_result = await _prevalidate_buy_order(ctx, quote_amount, signal_data)
+    if hold_result is not None:
+        return hold_result
+
+    quote_amount, hold_result = await _enforce_sellable_floor(
+        ctx, quote_amount, quote_balance, signal_data,
+    )
     if hold_result is not None:
         return hold_result
 

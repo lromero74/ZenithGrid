@@ -2420,9 +2420,7 @@
         "__init__",
         "_load_checkpoint",
         "_load_history",
-        "_mature_missing_candle_window",
         "_remember_authoritative_history",
-        "_repair_gap_buckets",
         "_rollup_ready_candles",
         "_seed_alias_history_from_transports",
         "_settle_repaired_restart_gaps",
@@ -2435,13 +2433,6 @@
         "drain_parity_invalidations",
         "drain_provisional_closes",
         "get_close_watermarks",
-        "get_gap_requirements",
-        "get_repair_fences",
-        "get_repair_gap_anchors",
-        "get_repair_gap_windows",
-        "get_repair_requirements",
-        "get_restart_repair_prior_candles",
-        "get_warming_requirements",
         "latest_one_minute_closes",
         "mark_products_gap",
         "process_tickers",
@@ -2538,6 +2529,22 @@
         "get_acceptance_state_for",
         "get_initial_evidence_gap_baseline_for",
         "get_restart_quarantine_state_for"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_repair.py": {
+    "classes": {
+      "StreamRepairIntrospectionMixin": [
+        "_mature_missing_candle_window",
+        "_repair_gap_buckets",
+        "get_gap_requirements",
+        "get_repair_fences",
+        "get_repair_gap_anchors",
+        "get_repair_gap_windows",
+        "get_repair_requirements",
+        "get_restart_repair_prior_candles",
+        "get_warming_requirements"
       ]
     },
     "functions": []
@@ -4711,10 +4718,12 @@
     "classes": {
       "BotCycleTracker": [
         "__init__",
+        "_recent_timeout_age",
         "_stale_after",
         "check_stale",
         "forget",
         "record_cycle",
+        "record_timeout",
         "snapshot"
       ],
       "LoopLagSampler": [
@@ -6227,7 +6236,10 @@
   "backend/app/trading_engine/signal_processor/post_admission_checks.py": {
     "classes": {},
     "functions": [
-      "_run_post_admission_checks"
+      "_enforce_sellable_floor",
+      "_run_post_admission_checks",
+      "apply_sellable_floor",
+      "min_sellable_quote"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {
