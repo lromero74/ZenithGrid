@@ -30,7 +30,7 @@ redis = { version = "1.7.1", default-features = false, features = ["tokio-comp",
 regex = "1"
 ring = "0.17"
 sha2 = "0.10"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "system-proxy"] }
 rust_decimal = "1"
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }

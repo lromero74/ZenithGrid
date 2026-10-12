@@ -16,6 +16,7 @@ pub mod error;
 pub mod exchange;
 pub mod friend_limiter;
 pub mod jbody;
+pub mod news_metrics;
 pub mod params;
 pub mod performance;
 pub mod portfolio_cache;
