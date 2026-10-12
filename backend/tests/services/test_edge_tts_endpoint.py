@@ -7,7 +7,7 @@ import urllib.request
 from json import JSONDecodeError
 
 import pytest
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 import edge_tts.communicate as cm
 from edge_tts.constants import TRUSTED_CLIENT_TOKEN, WSS_URL as EDGE_TTS_WSS_URL
@@ -85,6 +85,7 @@ def _upstream_fixed(version: str, default_url: str) -> bool:
     ("7.2.9", "wss://speech.platform.bing.com/consumer/...", True),
     ("7.3.0rc1", "wss://speech.platform.bing.com/consumer/...", True),
     ("7.3.0.post1", "wss://speech.platform.bing.com/consumer/...", True),
+    ("not-a-valid-version", "wss://speech.platform.bing.com/consumer/...", False),
 ])
 def test_upstream_fixed_decision_function(version, url, expected):
     """Prove both branches of _upstream_fixed work: version check and URL check."""
@@ -133,7 +134,10 @@ def test_pypi_edge_tts_release_watch():
     if not pypi_version_str:
         pytest.skip("PyPI response missing version info")
 
-    pypi = Version(pypi_version_str)
+    try:
+        pypi = Version(pypi_version_str)
+    except InvalidVersion:
+        pytest.skip(f"unparseable PyPI version: {pypi_version_str}")
 
     if pypi > installed:
         raise AssertionError(
