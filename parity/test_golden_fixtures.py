@@ -93,3 +93,14 @@ def test_rust_checkpoint_lua_is_pythons():
 
     rust = Path(__file__).resolve().parents[1] / "backend-rs" / "src" / "stream" / "save_history.lua"
     assert rust.read_text() == _SAVE_HISTORY_LUA, "backend-rs/src/stream/save_history.lua drifted from Python"
+
+
+def test_email_fixture_is_current():
+    """Rendered transactional emails + SES form body (Rust: tests/golden_email.rs)."""
+    committed = (GOLDEN / "email.json").read_text()
+    try:
+        subprocess.run([sys.executable, str(GOLDEN / "gen_email.py")], check=True, capture_output=True)
+        regenerated = (GOLDEN / "email.json").read_text()
+    finally:
+        (GOLDEN / "email.json").write_text(committed)
+    assert json.loads(regenerated) == json.loads(committed), "parity/golden/email.json is stale: rerun gen_email.py"

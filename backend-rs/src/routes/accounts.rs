@@ -3309,7 +3309,8 @@ pub(crate) fn validate_invite_email(errors: &mut Errors, raw: &Value) -> Option<
 
 /// POST /api/accounts/{account_id}/sharing/invite -> 201 (owner-only).
 /// Rate-limited per account and per inviter; the invitation email and the
-/// websocket push are non-fatal in Python and skipped here.
+/// websocket push are non-fatal in Python; the email is sent here, the
+/// websocket push is not ported.
 async fn invite_member(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -3434,6 +3435,43 @@ async fn invite_member(
         Some(&normalized),
     )
     .await?;
+    // Invitation email is non-fatal (Python logs and continues). The
+    // websocket push to a connected invitee is NOT ported (see module docs).
+    let acct: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, type FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let account_name = acct.map_or_else(
+        || "your account".to_string(),
+        |(n, t)| {
+            let label = if t.as_deref() == Some("cex") {
+                "CEX"
+            } else {
+                "DEX"
+            };
+            format!("{n} ({label})")
+        },
+    );
+    let inviter = user
+        .user
+        .display_name
+        .clone()
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| user.user.email.clone());
+    crate::email::send_invitation(
+        state.mailer.as_ref(),
+        &state.brand,
+        &state.settings.frontend_url,
+        &crate::email::Invite {
+            to: &email,
+            token: &token,
+            inviter_name: &inviter,
+            role: &role,
+            account_name: &account_name,
+        },
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({

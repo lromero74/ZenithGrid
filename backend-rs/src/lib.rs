@@ -11,6 +11,7 @@ pub mod brand;
 pub mod config;
 pub mod db;
 pub mod dotenv;
+pub mod email;
 pub mod engine;
 pub mod error;
 pub mod exchange;
