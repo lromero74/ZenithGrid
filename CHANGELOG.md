@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.62.9] - 2026-10-12
+
+### Fixed
+
+- Test-suite hygiene: declared the tz-skew tree-walking test in the selector registry and recalibrated a stale
+  selector blast budget. No production behavior change — this release keeps the zero-failures gate green.
+
 ## [v3.62.8] - 2026-10-12
 
 ### Fixed
