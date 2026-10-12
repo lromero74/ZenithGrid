@@ -21,7 +21,7 @@ from app.utils.candle_utils import (
     fill_candle_gaps,
     timeframe_to_seconds,
 )
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +93,7 @@ class CandleCacheMixin:
         slice so smaller callers can reuse the same fresh data."""
         if cache_key not in self._candle_cache:
             return None
-        now = utcnow().timestamp()
+        now = utcnow_epoch()
         cached_entry = self._candle_cache[cache_key]
         cached_time = cached_entry[0]
         cached_candles = cached_entry[1]
@@ -132,7 +132,7 @@ class CandleCacheMixin:
         self, cache_key: str, product_id: str, granularity: str, lookback_candles: int
     ) -> List[Dict[str, Any]]:
         """Fetch candles from the exchange (or aggregate a synthetic timeframe) and cache them."""
-        now = utcnow().timestamp()
+        now = utcnow_epoch()
         try:
             # Check if this is a synthetic timeframe that needs aggregation
             if granularity in SYNTHETIC_TIMEFRAMES:
