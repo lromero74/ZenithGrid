@@ -1,0 +1,294 @@
+From e30f3beb9a6f0f70992cd945eb5fd6772dec4676 Mon Sep 17 00:00:00 2001
+From: lromero74 <lromero@romerotechsolutions.com>
+Date: Sun, 4 Oct 2026 19:01:47 -0700
+Subject: [PATCH] WIP checkpoint: sellable-minimum buy floor (preserve agent
+ work)
+
+Uncommitted work from a prior agent on a v3.59.5 base, committed so it survives
+this worktree being reused. Not yet ported to current release/v3.x.
+
+Incident (bot 42, AERO-USDC): a 1.023 USDC base order cleared the $1 buy minimum,
+the fee came out of the quote, base floored to the 0.1 increment, leaving $0.936 -
+below the $1 sell minimum, so take-profit could never sell it.
+
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+---
+ backend/app/monitor/bull_flag_processor.py    |  2 +-
+ backend/app/services/order_validation.py      | 73 +++++++++++++++
+ backend/app/trading_engine/buy_executor.py    |  2 +-
+ .../signal_processor/buy_decision.py          | 39 +++++++-
+ .../tests/services/test_sellable_minimum.py   | 88 +++++++++++++++++++
+ 5 files changed, 201 insertions(+), 3 deletions(-)
+ create mode 100644 backend/tests/services/test_sellable_minimum.py
+
+diff --git a/backend/app/monitor/bull_flag_processor.py b/backend/app/monitor/bull_flag_processor.py
+index 3f17fedac..66721456f 100644
+--- a/backend/app/monitor/bull_flag_processor.py
++++ b/backend/app/monitor/bull_flag_processor.py
+@@ -568,7 +568,7 @@ async def _execute_bull_flag_entry_order(
+         product_id=product_id,
+         max_retries=10,
+         adjust_btc_fees=True,
+-        round_base_to_precision=True,
++        round_base_to_precision=False,  # buys record the true filled base; only SELLs floor
+     )
+     filled_base = float(fill_data.filled_size or 0)
+     filled_quote = float(fill_data.filled_value or 0)
+diff --git a/backend/app/services/order_validation.py b/backend/app/services/order_validation.py
+index 779b31be6..66bed2ce1 100644
+--- a/backend/app/services/order_validation.py
++++ b/backend/app/services/order_validation.py
+@@ -185,6 +185,79 @@ async def validate_order_size(
+     return (True, None)
+ 
+ 
++# --- Sellable minimum -------------------------------------------------------
++# The exchange applies the same quote_min_size to SELLS as to BUYS. A buy that
++# merely clears the buy minimum can still leave a position worth less than the
++# sell minimum (fee comes out of the quote, base floors to base_increment), which
++# take-profit can then never sell. Buys are therefore sized so the *post-fee,
++# post-floor* position still clears the minimum with SELLABLE_SAFETY_BUFFER to
++# spare (price can drift down before the sell).
++SELLABLE_SAFETY_BUFFER = 0.15
++# Assumed taker fee for the floor (Coinbase low-volume taker ~0.6-0.9%); slightly
++# above observed so a rounding/tier difference never makes the floor too low.
++SELLABLE_ASSUMED_FEE_RATE = 0.012
++
++
++def min_sellable_quote(
++    quote_min_size: float, base_min_size: float, base_increment: float,
++    quote_increment: float, price: float,
++    fee_rate: float = SELLABLE_ASSUMED_FEE_RATE,
++    safety_buffer: float = SELLABLE_SAFETY_BUFFER,
++) -> float:
++    """Smallest quote buy whose resulting position is still sellable.
++
++    Position base = floor_to_increment(quote * (1 - fee) / price). Requires
++    base * price * (1 - safety_buffer) >= max(quote_min_size, base_min_size * price).
++    Returns 0.0 when inputs are unusable (caller then applies no floor).
++    """
++    if price <= 0 or not 0 <= fee_rate < 1 or not 0 <= safety_buffer < 1:
++        return 0.0
++    p, fee, buf = Decimal(str(price)), Decimal(str(fee_rate)), Decimal(str(safety_buffer))
++    needed = max(Decimal(str(quote_min_size)), Decimal(str(base_min_size)) * p)
++    base_needed = needed / (Decimal(1) - buf) / p
++    inc = Decimal(str(base_increment))
++    if inc > 0:
++        base_needed = ((base_needed / inc).to_integral_value(rounding="ROUND_CEILING")) * inc
++    quote = base_needed * p / (Decimal(1) - fee)
++    q_inc = Decimal(str(quote_increment))
++    if q_inc > 0:
++        quote = ((quote / q_inc).to_integral_value(rounding="ROUND_CEILING")) * q_inc
++    return float(quote)
++
++
++async def apply_sellable_floor(
++    exchange, product_id: str, price: float, quote_amount: float, budget_available: float,
++) -> Tuple[Optional[float], Optional[str]]:
++    """Raise a too-small buy to the sellable floor, or refuse it.
++
++    Returns (amount, None) when the amount is fine / was rounded up within
++    budget_available, or (None, reason) when the floor exceeds the budget.
++    Fails open (amount unchanged) if product minimums can't be read: the
++    ordinary buy-minimum check still runs after this.
++    """
++    if not quote_amount or quote_amount <= 0:
++        return quote_amount, None
++    try:
++        mins = await get_product_minimums(exchange, product_id)
++        floor = min_sellable_quote(
++            float(mins["quote_min_size"]), float(mins["base_min_size"]),
++            float(mins["base_increment"]), float(mins["quote_increment"]), price,
++        )
++    except Exception as exc:
++        logger.warning("Sellable floor unavailable for %s: %s", product_id, exc)
++        return quote_amount, None
++    if quote_amount >= floor:
++        return quote_amount, None
++    if floor <= budget_available:
++        logger.info(
++            "  Order raised to sellable minimum for %s: %.8f -> %.8f", product_id, quote_amount, floor,
++        )
++        return floor, None
++    return None, (
++        f"order below sellable minimum: needs ${floor:.2f}, budget allows ${budget_available:.2f}"
++    )
++
++
+ async def calculate_minimum_budget_percentage(exchange, product_id: str, quote_balance: float) -> float:
+     """
+     Calculate minimum budget percentage needed to meet order minimums
+diff --git a/backend/app/trading_engine/buy_executor.py b/backend/app/trading_engine/buy_executor.py
+index 8468026e2..6d4824935 100644
+--- a/backend/app/trading_engine/buy_executor.py
++++ b/backend/app/trading_engine/buy_executor.py
+@@ -173,7 +173,7 @@ async def _reconcile_buy_fill(
+         product_id=product_id,
+         max_retries=10,
+         adjust_btc_fees=True,
+-        round_base_to_precision=True,
++        round_base_to_precision=False,  # buys record the true filled base; only SELLs floor
+     )
+ 
+     return fill_data.filled_size, fill_data.filled_value, fill_data.average_price, fill_data.total_fees
+diff --git a/backend/app/trading_engine/signal_processor/buy_decision.py b/backend/app/trading_engine/signal_processor/buy_decision.py
+index ed841061f..27031d415 100644
+--- a/backend/app/trading_engine/signal_processor/buy_decision.py
++++ b/backend/app/trading_engine/signal_processor/buy_decision.py
+@@ -34,7 +34,9 @@ from app.trading_engine.position_manager import (
+     get_open_positions_count,
+ )
+ from app.trading_engine.sell_executor_short import execute_sell_short
+-from app.services.order_validation import get_product_minimums, validate_order_size
++from app.services.order_validation import (
++    apply_sellable_floor, get_product_minimums, validate_order_size,
++)
+ from app.trading_engine.signal_processor._shared import (
+     _is_duplicate_failed_order,
+     _record_signal,
+@@ -614,6 +616,12 @@ async def _execute_buy_trade_locked(
+     quote_formatted = format_with_usd(quote_amount, product_id, btc_usd_price)
+     logger.info(f"  💰 BUY DECISION: will buy {quote_formatted} worth of {product_id}")
+ 
++    quote_amount, hold_result = await _enforce_sellable_floor(
++        ctx, quote_amount, quote_balance, signal_data,
++    )
++    if hold_result is not None:
++        return hold_result
++
+     hold_result = await _prevalidate_buy_order(ctx, quote_amount, signal_data)
+     if hold_result is not None:
+         return hold_result
+@@ -827,6 +835,35 @@ async def _prevalidate_new_entry_slippage(
+     }
+ 
+ 
++async def _enforce_sellable_floor(
++    ctx: TradeContext, quote_amount: float, quote_balance: float,
++    signal_data: Dict[str, Any],
++) -> tuple:
++    """Raise a base/safety/grace buy to the sellable floor, or hold.
++
++    A buy that clears only the BUY minimum can leave a position worth less than
++    the SELL minimum after fee + base_increment flooring (take-profit could never
++    sell it). Rounds up when the remaining budget (quote_balance) allows, else
++    holds with a clear reason. Spot longs only. Returns (quote_amount, hold_result).
++    """
++    if (
++        signal_data.get("direction", "long") == "short"
++        or getattr(ctx.bot, "market_type", "spot") == "perps"
++    ):
++        return quote_amount, None
++    amount, reason = await apply_sellable_floor(
++        ctx.exchange, ctx.product_id, ctx.current_price, quote_amount, quote_balance,
++    )
++    if reason is None:
++        return amount, None
++    logger.warning("  🚫 %s", reason)
++    return quote_amount, {
++        "action": "hold",
++        "reason": reason[0].upper() + reason[1:],
++        "signal": signal_data,
++    }
++
++
+ async def _prevalidate_buy_order(
+     ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
+ ) -> Optional[Dict[str, Any]]:
+diff --git a/backend/tests/services/test_sellable_minimum.py b/backend/tests/services/test_sellable_minimum.py
+new file mode 100644
+index 000000000..fe1f9d0be
+--- /dev/null
++++ b/backend/tests/services/test_sellable_minimum.py
+@@ -0,0 +1,88 @@
++"""Sellable-minimum floor: a buy must leave a position that can later be SOLD.
++
++Incident (bot 42, AERO-USDC): a 1.023 USDC base order passed the $1 buy minimum,
++the fee came out of the quote, base was floored to the 0.1 increment and the
++position was worth $0.936 -- below the $1 sell minimum, so take-profit could
++never sell it.
++"""
++from unittest.mock import AsyncMock, patch
++
++import pytest
++
++from app.product_precision import floor_to_precision
++from app.services.order_validation import (
++    SELLABLE_SAFETY_BUFFER,
++    apply_sellable_floor,
++    min_sellable_quote,
++)
++
++FEE = 0.009
++PRICE = 0.78031
++
++
++def _sellable_value(quote, price, fee, inc_decimals):
++    base = floor_to_precision(quote * (1 - fee) / price, inc_decimals)
++    return base * price
++
++
++class TestMinSellableQuote:
++    def test_aero_floor_survives_fee_floor_and_buffer(self):
++        q = min_sellable_quote(1.0, 0.00000001, 0.1, 0.01, PRICE, FEE)
++        assert q > 1.023
++        assert _sellable_value(q, PRICE, FEE, 1) * (1 - SELLABLE_SAFETY_BUFFER) >= 1.0
++
++    def test_incident_amount_was_not_sellable(self):
++        assert _sellable_value(1.023, PRICE, FEE, 1) < 1.0
++
++    @pytest.mark.parametrize("quote_min,base_min,inc,price,dec", [
++        (1.0, 1e-8, 0.01, 50000.0, 2),       # USD pair, coarse increment vs price
++        (1.0, 1e-8, 1e-8, 2.5, 8),           # USDC, fine increment
++        (0.0001, 1e-8, 1.0, 0.00000321, 0),  # BTC quote, whole-unit base
++        (1.0, 5.0, 1.0, 0.5, 0),             # base_min dominates
++    ])
++    def test_floor_always_sellable(self, quote_min, base_min, inc, price, dec):
++        q = min_sellable_quote(quote_min, base_min, inc, 1e-8, price, FEE)
++        value = _sellable_value(q, price, FEE, dec)
++        needed = max(quote_min, base_min * price)
++        assert value * (1 - SELLABLE_SAFETY_BUFFER) >= needed * (1 - 1e-9)
++
++    def test_bad_inputs_return_zero(self):
++        assert min_sellable_quote(1.0, 0.1, 0.1, 0.01, 0.0, FEE) == 0.0
++        assert min_sellable_quote(1.0, 0.1, 0.1, 0.01, PRICE, 1.0) == 0.0
++
++
++MINS = {"quote_min_size": "1.0", "base_min_size": "0.00000001",
++        "base_increment": "0.1", "quote_increment": "0.01",
++        "quote_currency": "USDC", "base_currency": "AERO"}
++
++
++@pytest.mark.asyncio
++class TestApplySellableFloor:
++    async def _run(self, amount, budget):
++        with patch("app.services.order_validation.get_product_minimums",
++                   new=AsyncMock(return_value=MINS)):
++            return await apply_sellable_floor(AsyncMock(), "AERO-USDC", PRICE, amount, budget)
++
++    async def test_rounds_up_within_budget(self):
++        amt, reason = await self._run(1.023, 50.0)
++        assert reason is None
++        assert amt > 1.023
++        assert _sellable_value(amt, PRICE, FEE, 1) * (1 - SELLABLE_SAFETY_BUFFER) >= 1.0
++
++    async def test_skips_when_budget_insufficient(self):
++        amt, reason = await self._run(1.023, 1.1)
++        assert amt is None
++        assert "below sellable minimum" in reason
++        assert "needs $" in reason and "budget allows $1.10" in reason
++
++    async def test_unchanged_when_already_above_floor(self):
++        assert await self._run(25.0, 100.0) == (25.0, None)
++
++    async def test_minimums_failure_leaves_amount_unchanged(self):
++        with patch("app.services.order_validation.get_product_minimums",
++                   new=AsyncMock(side_effect=RuntimeError("x"))):
++            result = await apply_sellable_floor(AsyncMock(), "AERO-USDC", PRICE, 1.023, 50.0)
++        assert result == (1.023, None)
++
++    async def test_zero_amount_untouched(self):
++        assert await self._run(0.0, 50.0) == (0.0, None)
+-- 
+2.50.1 (Apple Git-155)
+
