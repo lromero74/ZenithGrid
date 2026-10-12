@@ -9,7 +9,7 @@ IMPORTANT: Respects bot reservations - only converts funds that are truly free
 (not reserved by any bot's budget or tied up in open positions).
 """
 import logging
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utc_epoch, utcnow
 import threading
 from dataclasses import dataclass
 from datetime import datetime
@@ -81,7 +81,7 @@ class AutoBuyMonitor(SessionMakerMixin):
         stale_orders = [
             oid for oid, order in self._pending_orders.items()
             if order.account_id not in active_account_ids
-            or (now - order.placed_at.timestamp() > 1800)
+            or (now - utc_epoch(order.placed_at) > 1800)
         ]
         for oid in stale_orders:
             del self._pending_orders[oid]

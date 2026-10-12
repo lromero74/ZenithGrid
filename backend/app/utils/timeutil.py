@@ -47,3 +47,20 @@ def to_naive_utc(value: Optional[datetime]) -> Optional[datetime]:
 #: Use for every datetime that arrives from a client (query params, request
 #: bodies): accepts anything pydantic accepts, always yields naive UTC.
 NaiveUtcDatetime = Annotated[datetime, AfterValidator(to_naive_utc)]
+
+
+def utc_epoch(dt: datetime) -> float:
+    """POSIX epoch seconds for ``dt``, treating a NAIVE value as UTC.
+
+    ``naive.timestamp()`` interprets the value as *host-local* time, so on a
+    host that is not on UTC it is off by the UTC offset for this codebase's
+    naive-UTC datetimes. Aware values are honoured as-is.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def utcnow_epoch() -> float:
+    """Current POSIX epoch seconds (true UTC epoch, independent of host TZ)."""
+    return utc_epoch(utcnow())
