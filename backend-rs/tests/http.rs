@@ -22,6 +22,7 @@ fn state() -> AppState {
         version: Arc::new(GitVersion::new(PathBuf::from("."))),
         started_at: pytime::utcnow(),
         resource_plan: Arc::new(ResourcePlan::compute(25, "web")),
+        mailer: Arc::new(zenith::email::NullMailer),
     }
 }
 

@@ -49,6 +49,19 @@ pub struct Settings {
     pub macd_slow_period: i64,
     pub macd_signal_period: i64,
     pub candle_interval: String,
+    /// Email transport (backend/app/config.py). Credentials are explicit
+    /// IAM-user keys only; the Rust mailer never uses a default chain.
+    pub email_provider: String,
+    pub email_from_email: String,
+    pub ses_sender_email: String,
+    pub ses_region: String,
+    pub ses_enabled: bool,
+    pub aws_access_key_id: String,
+    pub aws_secret_access_key: String,
+    pub frontend_url: String,
+    /// Rust-only override of the SES endpoint (parity capture server). Empty
+    /// = https://email.{ses_region}.amazonaws.com.
+    pub ses_endpoint_url: String,
 }
 
 /// Parse a pydantic-style boolean ("1/true/yes/on" true, "0/false/no/off" false).
@@ -162,6 +175,17 @@ impl Settings {
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(9),
             candle_interval: var("candle_interval").unwrap_or_else(|| "FIVE_MINUTE".into()),
+            email_provider: var("email_provider").unwrap_or_else(|| "ses".into()),
+            email_from_email: var("email_from_email").unwrap_or_default(),
+            ses_sender_email: var("ses_sender_email").unwrap_or_default(),
+            ses_region: var("ses_region").unwrap_or_else(|| "us-east-1".into()),
+            ses_enabled: var("ses_enabled")
+                .and_then(|v| parse_bool(&v))
+                .unwrap_or(true),
+            aws_access_key_id: var("aws_access_key_id").unwrap_or_default(),
+            aws_secret_access_key: var("aws_secret_access_key").unwrap_or_default(),
+            frontend_url: var("frontend_url").unwrap_or_default(),
+            ses_endpoint_url: var("ses_endpoint_url").unwrap_or_default(),
         }
     }
 }

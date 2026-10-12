@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
         .and_then(|v: String| v.parse().ok())
         .unwrap_or(25);
     let role = settings.process_role.clone();
+    let email_config = zenith::email::EmailConfig::from_settings(&settings);
     let state = AppState {
         settings: Arc::new(settings),
         db,
@@ -71,6 +72,10 @@ async fn main() -> anyhow::Result<()> {
         version: Arc::new(GitVersion::new(repo_root)),
         started_at: pytime::utcnow(),
         resource_plan: Arc::new(zenith::performance::ResourcePlan::compute(pg_max, &role)),
+        mailer: Arc::new(zenith::email::SesMailer::new(
+            email_config,
+            zenith::email::ReqwestSesHttp::new(),
+        )),
     };
 
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
