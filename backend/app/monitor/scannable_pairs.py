@@ -172,8 +172,28 @@ class ScannablePairsMixin:
         """
         # Skip configured products Coinbase no longer lists before reaching candle
         # fetches. Existing positions are preserved so they can still be managed.
+        # An empty listing means UNKNOWN, not confirmed-empty: the cache layer
+        # returns None when cold and the live fetch returns set() on every
+        # failure path (no account, no client, exception) — a genuinely empty
+        # exchange listing never happens. Fail closed per bot: only pairs with
+        # open positions still need scanning, so dead pairs never burn the
+        # full candle-miss + fallback path every cycle.
         available_products = await get_available_trading_products(db)
-        if available_products:
+        if not available_products:
+            held_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+            if not held_pairs:
+                logger.warning(
+                    "  Skipping %s scan: product listing unknown and no open positions",
+                    bot.name,
+                )
+                return [], {"action": "skip", "reason": "Unknown product listing with no open positions"}
+            if len(held_pairs) != len(trading_pairs):
+                logger.warning(
+                    "  Product listing unknown — scanning only %d pair(s) with open positions for %s",
+                    len(held_pairs), bot.name,
+                )
+            trading_pairs = held_pairs
+        else:
             before_count = len(trading_pairs)
             trading_pairs = [
                 p for p in trading_pairs

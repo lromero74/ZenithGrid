@@ -38,9 +38,15 @@ from app.monitor.candle_cache import CandleCacheMixin
 from app.monitor.scannable_pairs import ScannablePairsMixin
 from app.performance_metrics import record_server_timing
 from app.services.exchange_paper import exchange_is_paper
+from app.services.loop_health import bot_cycles
 from app.utils.candle_utils import calculate_bot_check_interval
 
 logger = logging.getLogger(__name__)
+
+# Backoff applied when a bot task exhausts its wait_for budget: the success
+# path never ran, so _bot_next_check would otherwise still be due and the bot
+# would hot-retry on the next 10s tick. Bounded by the bot's own interval.
+BOT_TASK_TIMEOUT_BACKOFF_SECONDS = 60
 
 # Module-level reference to the active monitor instance (set in __init__)
 _active_monitor_instance: Optional["MultiBotMonitor"] = None
@@ -704,6 +710,18 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                         f"⏱ Bot task timed out after {task_timeout}s (budgeted): "
                         f"bot-{bot_id}-{bot_name}"
                     )
+                    # The success path never ran, so neither a cycle nor a next
+                    # check was recorded — without this the bot is due again on
+                    # the next 10s tick and burns another full task_timeout
+                    # (hot-retry). Back off instead, bounded by the bot's own
+                    # check interval, and leave a timed-out cycle marker so
+                    # check_stale reads slow-vs-dead. Timeout budgets unchanged.
+                    backoff = min(
+                        bot_check_interval or BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
+                        BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
+                    )
+                    self._bot_next_check[bot_id] = int(utcnow().timestamp()) + backoff
+                    bot_cycles.record_timeout(bot_id, interval=bot_check_interval)
 
         tasks = [
             asyncio.create_task(
