@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.62.11] - 2026-10-12
+
+### Fixed
+
+- News read-aloud with the local fallback voice now stops promptly when the reader disconnects mid-article,
+  instead of synthesizing the rest of the audio for nobody. Disconnections during Microsoft-voice synthesis
+  already behaved this way.
+
 ## [v3.62.10] - 2026-10-12
 
 ### Fixed
