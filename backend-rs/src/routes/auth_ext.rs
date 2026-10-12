@@ -14,10 +14,8 @@
 //!   like the `mfa` batch's limiter. Python also persists attempts to the DB
 //!   and warms cold caches from it; the Rust side keeps memory only (same
 //!   trade-off the landed `mfa` batch made). Limits and messages match.
-//! - Outbound mail (signup/verify/resend/forgot/MFA-challenge emails) is
-//!   skipped: Python treats send failures as non-fatal (logs and continues),
-//!   and the parity sandbox has no network, so both sides behave identically
-//!   there. Same documented debt as `mfa_resend_email` (no SES client yet).
+//! - Outbound mail (signup/verify/resend/forgot/MFA-challenge emails) goes
+//!   through `crate::email` (SES); send failures are non-fatal, like Python.
 //! - `GET /api/sessions/active` expires stale sessions with a flush but no
 //!   commit, so Python rolls the expiry back — the Rust side filters expired
 //!   rows in the query and writes nothing. `POST /terminate-others` DOES
@@ -575,19 +573,31 @@ async fn login(
                 methods.push("email_code");
                 methods.push("email_link");
                 let now = utcnow();
+                let mfa_tok = uuid::Uuid::new_v4().simple().to_string();
+                let mfa_code = six_digit_code();
                 sqlx::query(
                     "INSERT INTO auth.email_verification_tokens \
                      (user_id, token, verification_code, token_type, created_at, expires_at) \
                      VALUES ($1, $2, $3, 'mfa_email', $4, $5)",
                 )
                 .bind(user.id)
-                .bind(uuid::Uuid::new_v4().simple().to_string())
-                .bind(six_digit_code())
+                .bind(&mfa_tok)
+                .bind(&mfa_code)
                 .bind(now)
                 .bind(now + chrono::Duration::minutes(s.mfa_email_code_lifetime_minutes))
                 .execute(&state.db)
                 .await?;
-                // The MFA email send is skipped (see module docs).
+                // Non-fatal, like Python's try/except around the send.
+                crate::email::send_mfa_verification(
+                    state.mailer.as_ref(),
+                    &state.brand,
+                    &s.frontend_url,
+                    &user.email,
+                    user.display_name.as_deref(),
+                    &mfa_tok,
+                    &mfa_code,
+                )
+                .await;
             }
             return Ok(Json(json!({
                 "access_token": Value::Null,
@@ -1232,7 +1242,7 @@ fn is_suspicious_signup_email(email: &str) -> bool {
 }
 
 /// POST /api/auth/signup — public registration (201 + immediate tokens).
-/// The verification email send is skipped (see module docs).
+/// The verification email is sent non-fatally (crate::email).
 async fn signup(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1300,19 +1310,31 @@ async fn signup(
     create_default_paper_account(&state.db, new_id, now).await?;
     assign_paper_traders(&state.db, new_id).await?;
 
+    let verify_tok = uuid::Uuid::new_v4().simple().to_string();
+    let verify_code = six_digit_code();
     sqlx::query(
         "INSERT INTO auth.email_verification_tokens \
          (user_id, token, verification_code, token_type, created_at, expires_at) \
          VALUES ($1, $2, $3, 'email_verify', $4, $5)",
     )
     .bind(new_id)
-    .bind(uuid::Uuid::new_v4().simple().to_string())
-    .bind(six_digit_code())
+    .bind(&verify_tok)
+    .bind(&verify_code)
     .bind(now)
     .bind(now + chrono::Duration::hours(24))
     .execute(&state.db)
     .await?;
-    // The verification email send is skipped (see module docs).
+    // Fire-and-forget in Python: a send failure never fails signup.
+    crate::email::send_verification(
+        state.mailer.as_ref(),
+        &state.brand,
+        &state.settings.frontend_url,
+        &email_lower,
+        display_name.as_deref(),
+        &verify_tok,
+        &verify_code,
+    )
+    .await;
 
     let s = &state.settings;
     let fresh = load_mfa_user(&state.db, new_id)
@@ -1342,7 +1364,7 @@ const FORGOT_MESSAGE: &str =
     "If an account exists with that email, we've sent a password reset link.";
 
 /// POST /api/auth/forgot-password — always the same message (no email
-/// existence oracle). The reset email send is skipped (see module docs).
+/// existence oracle). The reset email is sent non-fatally.
 async fn forgot_password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1399,17 +1421,27 @@ async fn forgot_password(
     .execute(&state.db)
     .await?;
     let now = utcnow();
+    let reset_tok = uuid::Uuid::new_v4().simple().to_string();
     sqlx::query(
         "INSERT INTO auth.email_verification_tokens \
          (user_id, token, token_type, created_at, expires_at) \
          VALUES ($1, $2, 'password_reset', $3, $4)",
     )
     .bind(user.id)
-    .bind(uuid::Uuid::new_v4().simple().to_string())
+    .bind(&reset_tok)
     .bind(now)
     .bind(now + chrono::Duration::hours(1))
     .execute(&state.db)
     .await?;
+    crate::email::send_password_reset(
+        state.mailer.as_ref(),
+        &state.brand,
+        &state.settings.frontend_url,
+        &user.email,
+        user.display_name.as_deref(),
+        &reset_tok,
+    )
+    .await;
     Ok(success)
 }
 
@@ -1561,7 +1593,7 @@ async fn verify_email(
 }
 
 /// POST /api/auth/resend-verification — mint a fresh link+code (authed,
-/// 3 per user per hour). The email send is skipped (see module docs).
+/// 3 per user per hour).
 async fn resend_verification(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -1581,18 +1613,30 @@ async fn resend_verification(
     .execute(&state.db)
     .await?;
     let now = utcnow();
+    let verify_tok = uuid::Uuid::new_v4().simple().to_string();
+    let verify_code = six_digit_code();
     sqlx::query(
         "INSERT INTO auth.email_verification_tokens \
          (user_id, token, verification_code, token_type, created_at, expires_at) \
          VALUES ($1, $2, $3, 'email_verify', $4, $5)",
     )
     .bind(u.id)
-    .bind(uuid::Uuid::new_v4().simple().to_string())
-    .bind(six_digit_code())
+    .bind(&verify_tok)
+    .bind(&verify_code)
     .bind(now)
     .bind(now + chrono::Duration::hours(24))
     .execute(&state.db)
     .await?;
+    crate::email::send_verification(
+        state.mailer.as_ref(),
+        &state.brand,
+        &state.settings.frontend_url,
+        &u.email,
+        u.display_name.as_deref(),
+        &verify_tok,
+        &verify_code,
+    )
+    .await;
     Ok(Json(json!(
         {"message": "Verification email sent. Please check your inbox."}
     )))

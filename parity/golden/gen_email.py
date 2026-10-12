@@ -1,0 +1,87 @@
+"""Golden fixture for transactional emails, generated from the authoritative
+Python email_service (SES never contacted; boto3 serializer only).
+
+Run: backend/venv/bin/python3 parity/golden/gen_email.py  (rewrites email.json)
+Rust (backend-rs/tests/golden_email.rs) must reproduce rendered subject/html/text
+and the SES SendEmail form body exactly.
+"""
+
+import json
+import sys
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+OUT = Path(__file__).with_name("email.json")
+
+import boto3  # noqa: E402
+from botocore import serialize  # noqa: E402
+
+from app.services import email_service as es  # noqa: E402
+
+SENDER = "noreply@example.test"
+
+
+def capture(fn, *args, **kwargs):
+    sent = {}
+
+    def fake_send(to, subject, html, text):
+        sent.update(to=to, subject=subject, html=html, text=text)
+        return True
+
+    with mock.patch.object(es, "_send_email", fake_send), \
+            mock.patch.object(es, "_email_enabled", lambda: True):
+        fn(*args, **kwargs)
+    return sent
+
+
+def ses_form(to, subject, html, text):
+    """Real boto3 query serialization of what _send_email passes to send_email."""
+    client = boto3.client("ses", region_name="us-east-1",
+                          aws_access_key_id="AKIDEXAMPLE", aws_secret_access_key="x")
+    op = client.meta.service_model.operation_model("SendEmail")
+    params = dict(
+        Source=SENDER,
+        Destination={"ToAddresses": [to]},
+        Message={
+            "Subject": {"Data": subject, "Charset": "UTF-8"},
+            "Body": {"Html": {"Data": html, "Charset": "UTF-8"},
+                     "Text": {"Data": text, "Charset": "UTF-8"}},
+        },
+    )
+    req = serialize.create_serializer("query").serialize_to_request(params, op)
+    return {k: v for k, v in req["body"].items()}
+
+
+def main():
+    cases = []
+    for to, url, name, code in [
+        ("a@example.test", "https://app.test/verify-email?token=abc", "Alice", "123456"),
+        ("b@example.test", "https://app.test/verify-email?token=def", "", ""),
+        ("c@example.test", "https://app.test/v?a=1&b=2", "Bob <b>&", "000042"),
+    ]:
+        cases.append(dict(kind="verification", args=dict(to=to, url=url, name=name, code=code),
+                          out=capture(es.send_verification_email, to, url, name, code)))
+    for to, url, name in [("d@example.test", "https://app.test/reset-password?token=t", "Dee"),
+                          ("e@example.test", "https://app.test/reset-password?token=u", "")]:
+        cases.append(dict(kind="reset", args=dict(to=to, url=url, name=name),
+                          out=capture(es.send_password_reset_email, to, url, name)))
+    for to, code, url, name in [("f@example.test", "654321", "https://app.test/mfa-email-verify?token=m", "Fay"),
+                                ("g@example.test", "000001", "https://app.test/mfa-email-verify?token=n", "")]:
+        cases.append(dict(kind="mfa", args=dict(to=to, code=code, url=url, name=name),
+                          out=capture(es.send_mfa_verification_email, to, code, url, name)))
+    for role, inviter, acct in [("manager", "Hank", "Main Coinbase"), ("observer", "Ivy & Co", "Paper \"1\"")]:
+        to, url = "h@example.test", "https://app.test/accept-invite?token=i"
+        cases.append(dict(kind="invitation", args=dict(to=to, url=url, inviter=inviter, role=role, account=acct),
+                          out=capture(es.send_invitation_email, to, url, inviter, role, acct)))
+    for c in cases:
+        o = c["out"]
+        c["ses_form"] = ses_form(o["to"], o["subject"], o["html"], o["text"])
+    brand = es._brand()
+    OUT.write_text(json.dumps({"brand": brand, "sender": SENDER, "cases": cases}, indent=1, sort_keys=True) + "\n")
+    print(f"wrote {len(cases)} cases")
+
+
+if __name__ == "__main__":
+    main()

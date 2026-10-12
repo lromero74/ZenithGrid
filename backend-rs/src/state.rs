@@ -4,6 +4,7 @@ use chrono::NaiveDateTime;
 use sqlx::PgPool;
 
 use crate::config::Settings;
+use crate::email::Mailer;
 use crate::performance::ResourcePlan;
 use crate::version::GitVersion;
 
@@ -18,4 +19,6 @@ pub struct AppState {
     pub brand: Arc<serde_json::Value>,
     /// Resource plan computed once at startup (server_resources.py port).
     pub resource_plan: Arc<ResourcePlan>,
+    /// Outbound transactional email (SES). Tests inject a fake.
+    pub mailer: Arc<dyn Mailer>,
 }

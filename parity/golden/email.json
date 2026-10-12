@@ -1,0 +1,266 @@
+{
+ "brand": {
+  "colors": {
+   "primary": "#3b82f6",
+   "primaryHover": "#2563eb"
+  },
+  "company": "",
+  "companyLine": "",
+  "copyright": "Zenith Grid",
+  "defaultTheme": "classic",
+  "images": {
+   "loginBackground": ""
+  },
+  "loginTagline": "Multi-Strategy Trading Platform",
+  "loginTitle": "Zenith Grid",
+  "name": "Zenith Grid",
+  "shortName": "Zenith Grid",
+  "tagline": "Multi-Strategy Trading Platform"
+ },
+ "cases": [
+  {
+   "args": {
+    "code": "123456",
+    "name": "Alice",
+    "to": "a@example.test",
+    "url": "https://app.test/verify-email?token=abc"
+   },
+   "kind": "verification",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, Alice!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/verify-email?token=abc\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Or enter this verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">123456</p></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/verify-email?token=abc</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Verify your email - Zenith Grid",
+    "text": "Welcome to Zenith Grid, Alice!\n\nPlease verify your email by visiting:\nhttps://app.test/verify-email?token=abc\n\nOr enter this verification code: 123456\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "to": "a@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "a@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, Alice!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/verify-email?token=abc\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Or enter this verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">123456</p></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/verify-email?token=abc</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Welcome to Zenith Grid, Alice!\n\nPlease verify your email by visiting:\nhttps://app.test/verify-email?token=abc\n\nOr enter this verification code: 123456\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Verify your email - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "code": "",
+    "name": "",
+    "to": "b@example.test",
+    "url": "https://app.test/verify-email?token=def"
+   },
+   "kind": "verification",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, b@example.test!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/verify-email?token=def\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/verify-email?token=def</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Verify your email - Zenith Grid",
+    "text": "Welcome to Zenith Grid, b@example.test!\n\nPlease verify your email by visiting:\nhttps://app.test/verify-email?token=def\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "to": "b@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "b@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, b@example.test!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/verify-email?token=def\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/verify-email?token=def</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Welcome to Zenith Grid, b@example.test!\n\nPlease verify your email by visiting:\nhttps://app.test/verify-email?token=def\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Verify your email - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "code": "000042",
+    "name": "Bob <b>&",
+    "to": "c@example.test",
+    "url": "https://app.test/v?a=1&b=2"
+   },
+   "kind": "verification",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, Bob <b>&!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/v?a=1&b=2\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Or enter this verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">000042</p></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/v?a=1&b=2</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Verify your email - Zenith Grid",
+    "text": "Welcome to Zenith Grid, Bob <b>&!\n\nPlease verify your email by visiting:\nhttps://app.test/v?a=1&b=2\n\nOr enter this verification code: 000042\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "to": "c@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "c@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, Bob <b>&!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/v?a=1&b=2\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Email Address</a></div><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Or enter this verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">000042</p></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/v?a=1&b=2</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Welcome to Zenith Grid, Bob <b>&!\n\nPlease verify your email by visiting:\nhttps://app.test/v?a=1&b=2\n\nOr enter this verification code: 000042\n\nThis link and code expire in 24 hours.\nIf you didn't create this account, ignore this email.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Verify your email - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "name": "Dee",
+    "to": "d@example.test",
+    "url": "https://app.test/reset-password?token=t"
+   },
+   "kind": "reset",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi Dee, we received a request to reset your password. Click the button below to choose a new one.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/reset-password?token=t\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Reset Password</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/reset-password?token=t</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Reset your password - Zenith Grid",
+    "text": "Hi Dee,\n\nWe received a request to reset your password.\nVisit this link to set a new password:\nhttps://app.test/reset-password?token=t\n\nThis link expires in 1 hour.\nIf you didn't request this, ignore this email.",
+    "to": "d@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "d@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi Dee, we received a request to reset your password. Click the button below to choose a new one.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/reset-password?token=t\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Reset Password</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/reset-password?token=t</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Hi Dee,\n\nWe received a request to reset your password.\nVisit this link to set a new password:\nhttps://app.test/reset-password?token=t\n\nThis link expires in 1 hour.\nIf you didn't request this, ignore this email.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Reset your password - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "name": "",
+    "to": "e@example.test",
+    "url": "https://app.test/reset-password?token=u"
+   },
+   "kind": "reset",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi e@example.test, we received a request to reset your password. Click the button below to choose a new one.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/reset-password?token=u\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Reset Password</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/reset-password?token=u</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Reset your password - Zenith Grid",
+    "text": "Hi e@example.test,\n\nWe received a request to reset your password.\nVisit this link to set a new password:\nhttps://app.test/reset-password?token=u\n\nThis link expires in 1 hour.\nIf you didn't request this, ignore this email.",
+    "to": "e@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "e@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi e@example.test, we received a request to reset your password. Click the button below to choose a new one.</p><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/reset-password?token=u\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Reset Password</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/reset-password?token=u</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Hi e@example.test,\n\nWe received a request to reset your password.\nVisit this link to set a new password:\nhttps://app.test/reset-password?token=u\n\nThis link expires in 1 hour.\nIf you didn't request this, ignore this email.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Reset your password - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "code": "654321",
+    "name": "Fay",
+    "to": "f@example.test",
+    "url": "https://app.test/mfa-email-verify?token=m"
+   },
+   "kind": "mfa",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi Fay, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Your verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">654321</p></div><div style=\"text-align: center; padding: 20px 0;\"><a href=\"https://app.test/mfa-email-verify?token=m\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/mfa-email-verify?token=m</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Login verification code - Zenith Grid",
+    "text": "Hi Fay,\n\nA login attempt was made on your Zenith Grid account.\n\nYour verification code: 654321\n\nOr click this link to verify: https://app.test/mfa-email-verify?token=m\n\nThis code and link expire in 5 minutes.\nIf you didn't attempt to log in, please change your password immediately.",
+    "to": "f@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "f@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi Fay, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Your verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">654321</p></div><div style=\"text-align: center; padding: 20px 0;\"><a href=\"https://app.test/mfa-email-verify?token=m\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/mfa-email-verify?token=m</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Hi Fay,\n\nA login attempt was made on your Zenith Grid account.\n\nYour verification code: 654321\n\nOr click this link to verify: https://app.test/mfa-email-verify?token=m\n\nThis code and link expire in 5 minutes.\nIf you didn't attempt to log in, please change your password immediately.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Login verification code - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "code": "000001",
+    "name": "",
+    "to": "g@example.test",
+    "url": "https://app.test/mfa-email-verify?token=n"
+   },
+   "kind": "mfa",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi g@example.test, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Your verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">000001</p></div><div style=\"text-align: center; padding: 20px 0;\"><a href=\"https://app.test/mfa-email-verify?token=n\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/mfa-email-verify?token=n</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Login verification code - Zenith Grid",
+    "text": "Hi g@example.test,\n\nA login attempt was made on your Zenith Grid account.\n\nYour verification code: 000001\n\nOr click this link to verify: https://app.test/mfa-email-verify?token=n\n\nThis code and link expire in 5 minutes.\nIf you didn't attempt to log in, please change your password immediately.",
+    "to": "g@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "g@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi g@example.test, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p><div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">Your verification code:</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">000001</p></div><div style=\"text-align: center; padding: 20px 0;\"><a href=\"https://app.test/mfa-email-verify?token=n\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p><p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: https://app.test/mfa-email-verify?token=n</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Hi g@example.test,\n\nA login attempt was made on your Zenith Grid account.\n\nYour verification code: 000001\n\nOr click this link to verify: https://app.test/mfa-email-verify?token=n\n\nThis code and link expire in 5 minutes.\nIf you didn't attempt to log in, please change your password immediately.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Login verification code - Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "account": "Main Coinbase",
+    "inviter": "Hank",
+    "role": "manager",
+    "to": "h@example.test",
+    "url": "https://app.test/accept-invite?token=i"
+   },
+   "kind": "invitation",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as Manager</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">Hank</strong> has invited you to manage bots, view positions, and run reports on their account <strong style=\"color: #f1f5f9;\">Main Coinbase</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">Manager</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/accept-invite?token=i\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Hank invited you to co-manage Main Coinbase on Zenith Grid",
+    "text": "Hank has invited you to manage bots, view positions, and run reports on Main Coinbase (Zenith Grid) as Manager.\n\nView invitation: https://app.test/accept-invite?token=i\n\nYou must log in as the invited email address to accept. This link expires in 7 days and can only be used once.",
+    "to": "h@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "h@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as Manager</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">Hank</strong> has invited you to manage bots, view positions, and run reports on their account <strong style=\"color: #f1f5f9;\">Main Coinbase</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">Manager</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/accept-invite?token=i\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Hank has invited you to manage bots, view positions, and run reports on Main Coinbase (Zenith Grid) as Manager.\n\nView invitation: https://app.test/accept-invite?token=i\n\nYou must log in as the invited email address to accept. This link expires in 7 days and can only be used once.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Hank invited you to co-manage Main Coinbase on Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  },
+  {
+   "args": {
+    "account": "Paper \"1\"",
+    "inviter": "Ivy & Co",
+    "role": "observer",
+    "to": "h@example.test",
+    "url": "https://app.test/accept-invite?token=i"
+   },
+   "kind": "invitation",
+   "out": {
+    "html": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as Observer</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">Ivy & Co</strong> has invited you to view account activity in read-only mode on their account <strong style=\"color: #f1f5f9;\">Paper \"1\"</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">Observer</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/accept-invite?token=i\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "subject": "Ivy & Co invited you to co-manage Paper \"1\" on Zenith Grid",
+    "text": "Ivy & Co has invited you to view account activity in read-only mode on Paper \"1\" (Zenith Grid) as Observer.\n\nView invitation: https://app.test/accept-invite?token=i\n\nYou must log in as the invited email address to accept. This link expires in 7 days and can only be used once.",
+    "to": "h@example.test"
+   },
+   "ses_form": {
+    "Action": "SendEmail",
+    "Destination.ToAddresses.member.1": "h@example.test",
+    "Message.Body.Html.Charset": "UTF-8",
+    "Message.Body.Html.Data": "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\"><div style=\"text-align: center; padding: 20px 0; border-bottom: 1px solid #334155;\"><h1 style=\"color: #3b82f6; margin: 0; font-size: 24px;\">Zenith Grid</h1><p style=\"color: #94a3b8; margin: 5px 0 0 0; font-size: 14px;\">Multi-Strategy Trading Platform</p></div><div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as Observer</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">Ivy & Co</strong> has invited you to view account activity in read-only mode on their account <strong style=\"color: #f1f5f9;\">Paper \"1\"</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">Observer</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"https://app.test/accept-invite?token=i\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div><div style=\"border-top: 1px solid #334155; padding: 15px 0; text-align: center;\"><p style=\"color: #64748b; font-size: 12px; margin: 0;\">&copy; Zenith Grid</p></div></div>",
+    "Message.Body.Text.Charset": "UTF-8",
+    "Message.Body.Text.Data": "Ivy & Co has invited you to view account activity in read-only mode on Paper \"1\" (Zenith Grid) as Observer.\n\nView invitation: https://app.test/accept-invite?token=i\n\nYou must log in as the invited email address to accept. This link expires in 7 days and can only be used once.",
+    "Message.Subject.Charset": "UTF-8",
+    "Message.Subject.Data": "Ivy & Co invited you to co-manage Paper \"1\" on Zenith Grid",
+    "Source": "noreply@example.test",
+    "Version": "2010-12-01"
+   }
+  }
+ ],
+ "sender": "noreply@example.test"
+}
