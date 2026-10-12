@@ -4580,8 +4580,6 @@
       "_email_footer",
       "_email_header",
       "_email_provider",
-      "_esc",
-      "_esc_url",
       "_get_ses_client",
       "_render_proposal_block",
       "_send_email",
@@ -5342,6 +5340,7 @@
       "_render_single_ai_section",
       "_report_footer",
       "_report_header",
+      "_safe_url_attr",
       "_transfer_label",
       "build_report_html"
     ]
@@ -6368,6 +6367,13 @@
     "classes": {},
     "functions": [
       "is_db_corruption_error"
+    ]
+  },
+  "backend/app/utils/html_escape.py": {
+    "classes": {},
+    "functions": [
+      "esc",
+      "esc_url"
     ]
   },
   "backend/app/utils/resource_paths.py": {
