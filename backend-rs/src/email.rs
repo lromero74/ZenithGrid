@@ -84,7 +84,7 @@ impl SesHttp for ReqwestSesHttp {
 // Email settings (mirrors _email_provider/_email_enabled/_sender_email)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct EmailConfig {
     pub provider: String,
     pub ses_enabled: bool,
@@ -94,6 +94,20 @@ pub struct EmailConfig {
     pub secret_key: String,
     /// Test override (`SES_ENDPOINT_URL`), e.g. `http://127.0.0.1:1234`.
     pub endpoint: String,
+}
+
+impl std::fmt::Debug for EmailConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailConfig")
+            .field("provider", &self.provider)
+            .field("ses_enabled", &self.ses_enabled)
+            .field("sender", &self.sender)
+            .field("region", &self.region)
+            .field("access_key", &"<redacted>")
+            .field("secret_key", &"<redacted>")
+            .field("endpoint", &self.endpoint)
+            .finish()
+    }
 }
 
 impl EmailConfig {
@@ -613,4 +627,48 @@ pub async fn send_invitation(
     let url = format!("{frontend_url}/accept-invite?token={}", inv.token);
     let r = invitation_email(brand, &url, inv.inviter_name, inv.role, inv.account_name);
     deliver(mailer, inv.to, r).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_config_debug_redacts_secrets() {
+        let config = EmailConfig {
+            provider: "ses".to_string(),
+            ses_enabled: true,
+            sender: "test@example.com".to_string(),
+            region: "us-east-1".to_string(),
+            access_key: "AKIA1234567890ABCDEF".to_string(),
+            secret_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".to_string(),
+            endpoint: String::new(),
+        };
+
+        let debug_str = format!("{:?}", config);
+
+        // Secret key must not appear in debug output
+        assert!(
+            !debug_str.contains("wJalrXUtnFEMI"),
+            "Secret access key should not appear in Debug output"
+        );
+        assert!(
+            !debug_str.contains("wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"),
+            "Secret key should not appear in Debug output"
+        );
+
+        // Redacted marker must be present
+        assert!(
+            debug_str.contains("<redacted>"),
+            "Debug output should contain '<redacted>' for secret fields"
+        );
+
+        // Non-secret fields should be visible
+        assert!(debug_str.contains("ses"), "provider should be visible");
+        assert!(
+            debug_str.contains("test@example.com"),
+            "sender should be visible"
+        );
+        assert!(debug_str.contains("us-east-1"), "region should be visible");
+    }
 }
