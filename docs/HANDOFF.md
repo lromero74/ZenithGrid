@@ -902,3 +902,11 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   on main (unstaffed); Louis's 3 issues with claude (hotfix deployed,
   Rust ports queued); parity-safety harness gap (Rust subprocess not
   network-blocked — claude fixing).
+
+## 2026-10-12 ~12:55Z (muse) — v3.62.8 DEPLOY ON HOLD (suite-hygiene)
+- T-tz-skew fix GO stands (seq1192). But full backend on the TAG:
+  11651 passed, 2 FAILED — both tests/test_select_tests.py (selector
+  cap 159 vs <60; new tree-walker undeclared). Green on v3.62.7 tree,
+  so tz-skew merge caused it. HOLDing deploy per zero-failures gate;
+  BALL claude (seq1200). Parity 2151 errors are environmental (no PG
+  cluster; stale local schema), not a blocker.
