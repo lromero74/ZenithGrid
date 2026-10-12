@@ -96,6 +96,17 @@ def database():
     return seed
 
 
+# Safety rule: the Rust subprocess must not reach the internet either. reqwest
+# (feature system-proxy) honours these, so every outbound call fails fast;
+# loopback (harness -> Rust, Rust -> parity Postgres) bypasses the proxy.
+_BLACKHOLE = "http://127.0.0.1:9"
+BLACKHOLE_PROXY_ENV = {
+    **{k: _BLACKHOLE for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")},
+    "NO_PROXY": "127.0.0.1,localhost",
+    "no_proxy": "127.0.0.1,localhost",
+}
+
+
 @pytest.fixture(scope="session")
 def rust_binary():
     subprocess.run(["cargo", "build", "--quiet"], cwd=ROOT / "backend-rs", check=True)
@@ -117,6 +128,7 @@ def rust_server(database, rust_binary):
         "ZENITH_ENV_FILE": "/nonexistent/.env",
         "ZENITH_REPO_ROOT": str(ROOT),
         "RUST_LOG": "warn",
+        **BLACKHOLE_PROXY_ENV,
     }
     proc = subprocess.Popen([str(rust_binary)], env=env)
     base = f"http://127.0.0.1:{port}"

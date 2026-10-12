@@ -424,6 +424,15 @@ def test_metrics_unavailable_without_cache(pair):
         get(pair, path).assert_same()
 
 
+def test_rust_process_cannot_reach_the_internet(pair):
+    """Safety guard: the Rust subprocess must have outbound network blocked
+    like Python (conftest blackhole proxy). With no cache, a live-fetching
+    metric route must fail closed (503), never serve live upstream data."""
+    for path in ("/api/news/fear-greed", "/api/news/btc-block-height"):
+        res = get(pair, path)
+        assert res.rs.status == 503, f"{path}: Rust reached the network? {res.rs.status}"
+
+
 @pytest.mark.covers(DEBT_HIST)
 def test_debt_ceiling_history(pair):
     get(pair, "/api/news/debt-ceiling-history").assert_same()
