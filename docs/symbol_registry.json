@@ -4570,6 +4570,13 @@
     },
     "functions": []
   },
+  "backend/app/services/edge_tts_endpoint.py": {
+    "classes": {},
+    "functions": [
+      "apply_edge_tts_endpoint",
+      "wss_url"
+    ]
+  },
   "backend/app/services/email_service.py": {
     "classes": {},
     "functions": [
