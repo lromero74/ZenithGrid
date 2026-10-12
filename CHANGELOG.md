@@ -1,5 +1,18 @@
 # Changelog
 
+## [v3.62.4] - 2026-10-12
+
+### Fixed
+
+- New buys now respect a sellable-minimum floor, so the bot no longer opens dust-size positions it cannot later sell
+  (for example the undersized AERO-USDC buy on bot 42); underfloor signals are skipped with a clear reason.
+- Trader hot-retries now back off while the exchange is still failing, and scan results go fail-closed when scannable
+  data is missing, cutting down on stale-cycle passes that left bot data out of date.
+
+### Changed
+
+- The market-stream repair introspection was split into a separate pipeline module; behavior is unchanged.
+
 ## [v3.62.3] - 2026-10-09
 
 ### Fixed

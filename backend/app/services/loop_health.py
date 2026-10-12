@@ -77,14 +77,34 @@ class BotCycleTracker:
     """Per-bot last-completed-cycle bookkeeping and staleness detection."""
 
     def __init__(self) -> None:
-        self._cycles: Dict[int, Dict[str, float]] = {}
+        self._cycles: Dict[int, Dict[str, Any]] = {}
         self._last_warned: Dict[int, float] = {}
 
     def record_cycle(self, bot_id: int, duration: float, interval: float, now: float | None = None) -> None:
+        prev = self._cycles.get(bot_id, {})
         self._cycles[bot_id] = {
             "completed_at": time.time() if now is None else now,
             "duration": duration,
             "interval": interval,
+            "timeout_count": 0,
+            "completed_cycles": int(prev.get("completed_cycles", 0)) + 1,
+            "last_timeout_at": None,
+        }
+        self._last_warned.pop(bot_id, None)
+
+    def record_timeout(self, bot_id: int, interval: float, now: float | None = None) -> None:
+        """Record a budgeted bot-task timeout: no cycle completed, but the bot
+        provably burned its full wait_for budget this wave — alive-yet-slow,
+        not loop-starved. Re-arms the stale warning so the next check_stale
+        re-reads the bot as slow rather than dead."""
+        prev = self._cycles.get(bot_id, {})
+        self._cycles[bot_id] = {
+            "completed_at": prev.get("completed_at"),
+            "duration": prev.get("duration"),
+            "interval": prev.get("interval", 0) if interval is None else interval,
+            "timeout_count": int(prev.get("timeout_count", 0)) + 1,
+            "completed_cycles": int(prev.get("completed_cycles", 0)),
+            "last_timeout_at": time.time() if now is None else now,
         }
         self._last_warned.pop(bot_id, None)
 
@@ -100,14 +120,35 @@ class BotCycleTracker:
         now = time.time() if now is None else now
         out: Dict[str, Dict[str, Any]] = {}
         for bot_id, c in self._cycles.items():
-            age = now - c["completed_at"]
+            completed_at = c.get("completed_at")
+            duration = c.get("duration")
+            if completed_at is None:
+                age = None
+                stale = False
+            else:
+                age = now - completed_at
+                stale = age > self._stale_after(c["interval"])
             out[str(bot_id)] = {
-                "last_duration_s": round(c["duration"], 3),
+                "last_duration_s": None if duration is None else round(duration, 3),
                 "interval_s": c["interval"],
-                "seconds_since_last_cycle": round(age, 1),
-                "stale": age > self._stale_after(c["interval"]),
+                "seconds_since_last_cycle": None if age is None else round(age, 1),
+                "stale": stale,
+                "timeout_count": c.get("timeout_count", 0),
+                "completed_cycles": c.get("completed_cycles", 0),
             }
         return out
+
+    def _recent_timeout_age(self, bot_id: int, now: float) -> float | None:
+        """Seconds since the bot's last recorded timeout, or None when there is
+        none recent enough to explain staleness (older than one stale window)."""
+        entry = self._cycles.get(bot_id, {})
+        last_timeout_at = entry.get("last_timeout_at")
+        if last_timeout_at is None:
+            return None
+        age = now - last_timeout_at
+        if age > self._stale_after(entry.get("interval") or 0):
+            return None
+        return age
 
     def check_stale(self, now: float | None = None) -> None:
         """Log a (throttled) WARNING for each bot whose last completed cycle is too old."""
@@ -119,6 +160,15 @@ class BotCycleTracker:
             if now - self._last_warned.get(bid, float("-inf")) < BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS:
                 continue
             self._last_warned[bid] = now
+            timeout_age = self._recent_timeout_age(bid, now)
+            if timeout_age is not None:
+                logger.warning(
+                    "Bot %s cycle is stale: last completed %.0fs ago (check interval %ss) "
+                    "but a task timeout fired %.0fs ago -- bot is slow and backing off",
+                    bid, info["seconds_since_last_cycle"], info["interval_s"],
+                    timeout_age,
+                )
+                continue
             logger.warning(
                 "Bot %s cycle is stale: last completed %.0fs ago (check interval %ss, limit %dx) -- "
                 "possible event-loop starvation",

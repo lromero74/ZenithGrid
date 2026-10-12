@@ -104,3 +104,58 @@ class TestBotCycleTracker:
         t.record_cycle(7, duration=1.0, interval=60, now=0.0)
         t.forget(7)
         assert t.snapshot(now=1.0) == {}
+
+
+class TestTimeoutMarkers:
+    """Timed-out cycles must read as slow (backing off), not loop starvation."""
+
+    def test_stale_with_recent_timeout_warns_slow_not_starvation(self, caplog):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        t.record_timeout(7, interval=60, now=100.0)
+        late = 60 * BOT_CYCLE_STALE_INTERVAL_MULTIPLIER + 10
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=late)
+        assert any("slow" in r.message.lower() for r in caplog.records)
+        assert not any("starvation" in r.message.lower() for r in caplog.records)
+
+    def test_stale_without_timeout_warns_starvation(self, caplog):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        late = 60 * BOT_CYCLE_STALE_INTERVAL_MULTIPLIER + 10
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=late)
+        assert any("starvation" in r.message.lower() for r in caplog.records)
+
+    def test_old_timeouts_read_as_dead_not_slow(self, caplog):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        t.record_timeout(7, interval=60, now=10.0)
+        much_later = 60 * BOT_CYCLE_STALE_INTERVAL_MULTIPLIER + 10_000.0
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=much_later)
+        assert any("starvation" in r.message.lower() for r in caplog.records)
+        assert not any("slow" in r.message.lower() for r in caplog.records)
+
+    def test_successful_cycle_clears_timeout_streak(self):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        t.record_timeout(7, interval=60, now=10.0)
+        t.record_cycle(7, duration=1.0, interval=60, now=20.0)
+        snap = t.snapshot(now=30.0)
+        assert snap["7"]["timeout_count"] == 0
+        assert snap["7"]["stale"] is False
+
+    def test_timeout_only_bot_visible_with_zero_completed_cycles(self):
+        t = BotCycleTracker()
+        t.record_timeout(7, interval=60, now=100.0)
+        snap = t.snapshot(now=110.0)
+        assert snap["7"]["timeout_count"] == 1
+        assert snap["7"]["completed_cycles"] == 0
+
+    def test_forget_clears_timeouts(self):
+        t = BotCycleTracker()
+        t.record_cycle(7, duration=1.0, interval=60, now=0.0)
+        t.record_timeout(7, interval=60, now=10.0)
+        t.forget(7)
+        assert t.snapshot(now=20.0) == {}
