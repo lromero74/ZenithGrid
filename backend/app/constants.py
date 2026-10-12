@@ -162,6 +162,17 @@ CANDLE_CACHE_DEFAULT_TTL = 300  # 5 minutes default for unknown timeframes
 # cycles, short enough that we retry quickly if liquidity appears.
 EMPTY_CANDLE_CACHE_TTL = 20
 
+# Fail-closed for KNOWN-dead pairs: a listed product whose REST candles keep
+# failing (400/empty) is excluded from scannable scans after this many
+# consecutive failures, re-probed once per cooldown expiry, and cleared by
+# any success. N=3 mirrors the existing consecutive-failure conventions
+# (staleness needs 3 task timeouts; dead pairs park "after a few rounds"),
+# so one transient blip can never exclude a live pair. 24h cooldown: delists
+# never come back intraday and empty backfills recover slowly, so one
+# fetch/pair/day bounds the waste; a relist clears on the next re-probe.
+KNOWN_DEAD_REST_FAILURE_THRESHOLD = 3
+KNOWN_DEAD_PAIR_COOLDOWN_SECONDS = 86400  # 24 hours
+
 # Throttling for low-resource environments (t2.micro)
 # These delays are critical for allowing HTTP API requests to be processed
 # during bot monitoring (single uvicorn worker shares event loop with monitor)
