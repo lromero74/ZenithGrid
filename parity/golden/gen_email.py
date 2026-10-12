@@ -60,18 +60,23 @@ def main():
         ("a@example.test", "https://app.test/verify-email?token=abc", "Alice", "123456"),
         ("b@example.test", "https://app.test/verify-email?token=def", "", ""),
         ("c@example.test", "https://app.test/v?a=1&b=2", "Bob <b>&", "000042"),
+        ("x@example.test", "https://app.test/v?t=\"x'", '"><img src=x onerror=alert(1)>', "1<2"),
+        ("y@example.test", "javascript:alert(1)", "Eve", "9"),
     ]:
         cases.append(dict(kind="verification", args=dict(to=to, url=url, name=name, code=code),
                           out=capture(es.send_verification_email, to, url, name, code)))
     for to, url, name in [("d@example.test", "https://app.test/reset-password?token=t", "Dee"),
-                          ("e@example.test", "https://app.test/reset-password?token=u", "")]:
+                          ("e@example.test", "https://app.test/reset-password?token=u", ""),
+                          ("e2@example.test", "HTTPS://app.test/r?a=1&b=2", "<script>x</script>")]:
         cases.append(dict(kind="reset", args=dict(to=to, url=url, name=name),
                           out=capture(es.send_password_reset_email, to, url, name)))
     for to, code, url, name in [("f@example.test", "654321", "https://app.test/mfa-email-verify?token=m", "Fay"),
-                                ("g@example.test", "000001", "https://app.test/mfa-email-verify?token=n", "")]:
+                                ("g@example.test", "000001", "https://app.test/mfa-email-verify?token=n", ""),
+                                ("g2@example.test", "<1>", "data:text/html,x", "\"><b>")]:
         cases.append(dict(kind="mfa", args=dict(to=to, code=code, url=url, name=name),
                           out=capture(es.send_mfa_verification_email, to, code, url, name)))
-    for role, inviter, acct in [("manager", "Hank", "Main Coinbase"), ("observer", "Ivy & Co", "Paper \"1\"")]:
+    for role, inviter, acct in [("manager", "Hank", "Main Coinbase"), ("observer", "Ivy & Co", "Paper \"1\""),
+                               ("manager", '"><img src=x onerror=alert(1)>', "<b>Acct</b>'s")]:
         to, url = "h@example.test", "https://app.test/accept-invite?token=i"
         cases.append(dict(kind="invitation", args=dict(to=to, url=url, inviter=inviter, role=role, account=acct),
                           out=capture(es.send_invitation_email, to, url, inviter, role, acct)))
