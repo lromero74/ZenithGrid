@@ -7,6 +7,9 @@ backend/venv/bin/python3 -m pytest parity -q                 # run everything
 backend/venv/bin/python3 -m pytest parity -q --write-ledger  # after porting routes
 ```
 
+- Narrowing by file (`pytest parity/test_ledger.py`) is fine: route coverage is
+  taken from a collect-only child run of the whole suite (conftest `all_items`),
+  so the ledger tests give the same verdict as the full run.
 - Needs PostgreSQL 16 binaries (Homebrew `postgresql@16` on the Mac) and cargo.
   A throwaway cluster is created in `~/.zenith-parity-pg` on port 55432.
 - `schema.sql`: schema-only dump of prod. Refresh after v3 migrations.

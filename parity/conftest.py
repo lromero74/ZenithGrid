@@ -15,6 +15,7 @@ Run: ``backend/venv/bin/python3 -m pytest parity -q`` (see parity/README.md).
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -191,7 +192,20 @@ def _close_shared_http_sessions():
     asyncio.run(close_shared_session())
 
 
+_COVERS_DUMP_ENV = "PARITY_COVERS_DUMP"
+
+
+class _CoveredOnly(list):
+    """Stand-in for the item list: carries precomputed covers() routes."""
+
+    def __init__(self, routes: set[str]):
+        super().__init__()
+        self.routes = routes
+
+
 def covered_routes(session_items) -> set[str]:
+    if isinstance(session_items, _CoveredOnly):
+        return set(session_items.routes)
     covered: set[str] = set()
     for item in session_items:
         for mark in item.iter_markers("covers"):
@@ -201,12 +215,41 @@ def covered_routes(session_items) -> set[str]:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(session, config, items):
-    # Remember the FULL collection before -k / file selection deselects anything:
-    # route coverage comes from every scenario's covers() markers, so a subset run
-    # must not compute (or --write-ledger) a ledger from only the selected tests.
+    # Remember the FULL collection before -k deselects anything: route coverage
+    # comes from every scenario's covers() markers, so a subset run must not
+    # compute (or --write-ledger) a ledger from only the selected tests.
     config._parity_all_items = list(items)
+    # Child of _full_suite_covered_routes(): report coverage instead of testing.
+    dump = os.environ.get(_COVERS_DUMP_ENV)
+    if dump:
+        Path(dump).write_text(json.dumps(sorted(covered_routes(items))))
+
+
+def _full_suite_covered_routes(tmp_dir: Path) -> set[str]:
+    """covers() routes of the WHOLE parity suite, via a collect-only child.
+
+    Needed when the run was narrowed by file (`pytest parity/test_ledger.py`):
+    only that file is collected, so coverage computed from the live items
+    would be empty and every ledger test would misreport (the old
+    "pre-existing" red trio)."""
+    out = tmp_dir / "covers.json"
+    env = {**os.environ, _COVERS_DUMP_ENV: str(out)}
+    subprocess.run(
+        [sys.executable, "-m", "pytest", str(Path(__file__).parent), "--collect-only", "-q"],
+        check=True, env=env, capture_output=True, cwd=str(Path(__file__).parent),
+    )
+    return set(json.loads(out.read_text()))
 
 
 @pytest.fixture(scope="session")
-def all_items(request):
-    return getattr(request.config, "_parity_all_items", request.session.items)
+def all_items(request, tmp_path_factory):
+    """Full-suite collection, or (when narrowed by file) a stand-in carrying
+    the full suite's covers() routes. Consumers only call covered_routes()."""
+    items = getattr(request.config, "_parity_all_items", request.session.items)
+    if os.environ.get(_COVERS_DUMP_ENV):
+        return items
+    args = [a for a in request.config.args if a not in ("", ".")]
+    root = Path(__file__).parent.resolve()
+    if any(Path(a.split("::")[0]).resolve() != root for a in args):
+        return _CoveredOnly(_full_suite_covered_routes(tmp_path_factory.mktemp("covers")))
+    return items
