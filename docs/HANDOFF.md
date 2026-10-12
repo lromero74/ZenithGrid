@@ -884,7 +884,7 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   Full critical path: 10576 passed / 71 skipped, zero failures.
 - NOT shipped: review-assign escalated to HUMAN (#1125, twice); parent-take
   refused (nothing PENDING). Ship = one GO, then push/tag/deploy/verify.
-- To ship on GO: `git push origin rel-3626... rel-3627:release/v3.x`
-  from release-3627 worktree, `git tag -a v3.62.7 <bump-sha>`, push tag,
+- To ship on GO: `git push origin rel-3627:release/v3.x`
+  from the release-3627 worktree, `git tag -a v3.62.7 8d95a88a`, push tag,
   forward-merge main, remove worktrees, `zgctl.py deploy v3.62.7 --yes`,
   verify both health endpoints + orphans + stream + trades.
