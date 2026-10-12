@@ -65,6 +65,8 @@ class StreamMarketDataConfig(BaseModel):
     reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     parity_sample_size: int = Field(default=20, ge=0, le=200)
     canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
+    # T-cutover2 native-canonical behind a flag, default OFF.
+    native_canonical_enabled: bool = False
     rest_profile: Literal["conservative", "standard"] = "conservative"
     canary_bot_ids: tuple[PositiveInt, ...] = ()  # Stopped subscription-only validation; never execution.
     canary_routes: tuple[tuple[PositiveInt, PositiveInt, PositiveInt], ...] = ()
@@ -104,6 +106,7 @@ class StreamMarketDataConfig(BaseModel):
             reconnect_max_seconds=settings.stream_reconnect_max_seconds,
             parity_sample_size=settings.stream_parity_sample_size,
             canonical_close_requests_per_minute=settings.stream_canonical_close_requests_per_minute,
+            native_canonical_enabled=getattr(settings, "stream_native_canonical", False),
             rest_profile=settings.stream_rest_profile,
             canary_bot_ids=tuple(settings.get_stream_canary_bot_ids()),
             canary_routes=tuple(settings.get_stream_canary_routes()),
