@@ -50,7 +50,7 @@ pub fn jwt_uri(method: &str, request_path: &str) -> String {
 
 /// Raw HMAC-SHA256 (RFC 2104) over `sha2`, avoiding a second `hmac`-crate
 /// version next to the one already paired with `sha1` elsewhere.
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     let mut kb = [0u8; BLOCK];
     if key.len() > BLOCK {

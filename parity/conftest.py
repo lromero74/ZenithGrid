@@ -117,8 +117,57 @@ def rust_binary():
     return target / "debug" / "zenith-server"
 
 
+class SesCapture:
+    """Loopback stand-in for SES: records every SendEmail form the Rust server
+    posts (the Rust process has no other route out). ``status`` can be flipped
+    to exercise the send-failure paths."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from urllib.parse import parse_qsl
+
+        self.sent: list[dict] = []
+        self.status = 200
+        cap = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+                cap.sent.append({"form": dict(parse_qsl(body)), "auth": self.headers.get("Authorization", "")})
+                self.send_response(cap.status)
+                self.end_headers()
+                self.wfile.write(b"<SendEmailResponse/>")
+
+            def log_message(self, *a):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def reset(self):
+        self.sent.clear()
+        self.status = 200
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 @pytest.fixture(scope="session")
-def rust_server(database, rust_binary):
+def ses_capture():
+    cap = SesCapture()
+    yield cap
+    cap.close()
+
+
+FRONTEND_URL = "https://parity.test"
+SES_SENDER = "noreply@parity.test"
+
+
+@pytest.fixture(scope="session")
+def rust_server(database, rust_binary, ses_capture):
     port = _free_port()
     env = {
         **os.environ,
@@ -128,6 +177,15 @@ def rust_server(database, rust_binary):
         "ZENITH_ENV_FILE": "/nonexistent/.env",
         "ZENITH_REPO_ROOT": str(ROOT),
         "RUST_LOG": "warn",
+        # Rust-only SES wiring: fake keys + loopback capture endpoint, so the
+        # email sends are observable without any real network or credential.
+        "EMAIL_PROVIDER": "ses",
+        "SES_ENABLED": "true",
+        "SES_SENDER_EMAIL": SES_SENDER,
+        "AWS_ACCESS_KEY_ID": "AKIDPARITYFAKE",
+        "AWS_SECRET_ACCESS_KEY": "parity-fake-secret",
+        "SES_ENDPOINT_URL": ses_capture.url,
+        "FRONTEND_URL": FRONTEND_URL,
         **BLACKHOLE_PROXY_ENV,
     }
     proc = subprocess.Popen([str(rust_binary)], env=env)

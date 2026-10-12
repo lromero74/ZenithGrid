@@ -1611,10 +1611,8 @@ async fn mfa_email_disable(
 /// POST /api/auth/mfa/resend-email — invalidate old MFA email tokens, mint
 /// a new one. The token arrives in the JSON body or as a query parameter.
 ///
-/// NOTE: Python sends the new code/link through SES here. The Rust port
-/// records the identical token row and returns the identical response but
-/// does not send mail (no SES client on the Rust side yet) — tracked debt
-/// for the phase-2 email cutover.
+/// Records the new token row and sends the code/link via SES (non-fatal on
+/// failure, like Python).
 async fn mfa_resend_email(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1668,6 +1666,16 @@ async fn mfa_resend_email(
     .bind(now + chrono::Duration::minutes(s.mfa_email_code_lifetime_minutes))
     .execute(&state.db)
     .await?;
+    crate::email::send_mfa_verification(
+        state.mailer.as_ref(),
+        &state.brand,
+        &s.frontend_url,
+        &u.email,
+        u.display_name.as_deref(),
+        &token_str,
+        &verify_code,
+    )
+    .await;
     Ok(Json(
         json!({"message": "Verification email sent. Please check your inbox."}),
     ))
