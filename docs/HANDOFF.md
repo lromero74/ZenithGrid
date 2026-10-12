@@ -836,3 +836,21 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   cap 1130 vs 1140 lines). Next: review split report, merge
   sellable (`27f879b80`) + stale-retry (`1abf42471`) + split to `release/v3.x`,
   cut/tag/deploy v3.62.4, verify.
+
+## 2026-10-12 ~08:15Z (muse) — v3.62.4 SHIPPED
+- Release batch merged to `origin/release/v3.x` (`77d7e4591`→`5c6651bdf`):
+  sellable-min floor + stale-retry F1+F2 + pipeline split (1010 lines).
+  Gates: 3866 passed/12 skipped critical path; system_router `-W error`
+  collection failure verified third-party (starlette 1.6 testclient +
+  anyio alias drift), already mitigated in-repo (`backend/pytest.ini`
+  scoped ignore `46327a1ed`); project-gate run 57/57.
+- Tag `v3.62.4` pushed; forward-merged to main (`78f370c2d`), pushed.
+- Deploy: `zgctl.py deploy v3.62.4 --from v3.62.3 --yes` (record still said
+  v3.61.4; migrations 109/110 already live in prod). No migrations in range.
+- Verified: web+trader both `v3.62.4` (fresh PIDs, no orphans), stream
+  11.6k msgs/0 gaps, 29 trades/15min, log only known STORJ-404 + warmup
+  repair noise. TODO: judge F1+F2 stale-cycle improvement after warmup.
+- Cleanup: 4 merged worktrees removed, branches deleted local+origin.
+  Left: new `fetch-rule` worktree (`f470628f8`, claude's Haiku active) —
+  do not touch. Orphan partial-split patch: /tmp/zg-orphan/ (superseded
+  by landed split; delete at will).
