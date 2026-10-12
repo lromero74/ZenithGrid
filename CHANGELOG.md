@@ -1,5 +1,14 @@
 # Changelog
 
+## [v3.62.8] - 2026-10-12
+
+### Fixed
+
+- Time-zone skew on the production host: the bot treated "now" as 7-8 hours in the future when deciding whether a
+  candle had closed, so entries and indicators could run on a still-forming candle. Candle windows for the bull-flag
+  scanner, stable-pair and BTC RSI lookups, the auto-buy stale-order cleanup, and the Fear & Greed timestamp now all use
+  true UTC time. A guard test prevents the mistake from coming back.
+
 ## [v3.62.7] - 2026-10-12
 
 ### Added

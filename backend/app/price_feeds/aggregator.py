@@ -6,7 +6,7 @@ Used by arbitrage strategies to identify profitable opportunities.
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -277,7 +277,7 @@ class PriceAggregator:
 
             # Create opportunity
             return ArbitrageOpportunity(
-                id=f"{base}-{quote}-{utcnow().timestamp()}",
+                id=f"{base}-{quote}-{utcnow_epoch()}",
                 timestamp=utcnow(),
                 product_id=f"{base}-{quote}",
                 base=base,
