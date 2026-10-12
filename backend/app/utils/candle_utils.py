@@ -44,6 +44,11 @@ SYNTHETIC_TIMEFRAMES = {
     "ONE_MONTH": ("ONE_DAY", 30),
 }
 
+# Timeframes Coinbase serves natively: every timeframe that is not a
+# synthetic rollup. Exchange-native candles are canonical for these; rolled
+# candles are provisional (T-cutover2 native-canonical).
+NATIVE_TIMEFRAMES = frozenset(TIMEFRAME_MAP) - frozenset(SYNTHETIC_TIMEFRAMES)
+
 MAX_COINBASE_CANDLES_PER_REQUEST = 300
 SYNTHETIC_LOOKBACK_LIMITS = {
     timeframe: (MAX_COINBASE_CANDLES_PER_REQUEST - aggregation_factor + 1) // aggregation_factor
