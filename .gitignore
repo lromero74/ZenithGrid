@@ -46,6 +46,9 @@ backend/coin_icons_cache/
 # TTS audio cache (generated at runtime)
 backend/tts_cache/
 
+# Local TTS fallback model files (downloaded, ~120MB)
+backend/tts_models/
+
 # Domain blacklist cache (downloaded at runtime)
 backend/blacklists/
 

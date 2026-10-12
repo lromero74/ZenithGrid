@@ -16,6 +16,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -34,6 +35,7 @@ from app.models import (
 )
 from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.paths import TTS_CACHE_DIR
+from app.services import tts_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -374,8 +376,57 @@ async def _stream_one_tts(
 async def _generate_tts(
     text: str, voice_name: str, rate: str,
     disconnect_check=None,
+    voice_id: Optional[str] = None,
 ) -> tuple:
-    """Generate TTS audio and word boundaries. Returns (audio_bytes, words).
+    """Engine chain: edge-tts first, local Kokoro fallback. Returns (audio, words).
+
+    edge-tts being blocked (HTTP 403 handshake) or exhausting its retries
+    counts toward a circuit breaker; while it is open edge is skipped so
+    requests don't pay the timeout, and one probe per cooldown re-tests it.
+    With no fallback model installed, behavior is unchanged (edge only, 503).
+    """
+    can_fallback = tts_fallback.fallback_available()
+    if can_fallback and not tts_fallback.EDGE_BREAKER.allow():
+        return await _generate_fallback_tts(text, voice_name, rate, voice_id)
+    try:
+        result = await _generate_edge_tts(text, voice_name, rate, disconnect_check)
+    except Exception as exc:
+        blocked = tts_fallback.is_edge_blocked_error(exc)
+        if not (blocked or isinstance(exc, TransientTTSError)):
+            raise
+        if not can_fallback:
+            if blocked:
+                raise TransientTTSError(f"edge-tts blocked: {exc}") from exc
+            raise
+        tts_fallback.EDGE_BREAKER.record_failure()
+        logger.warning("edge-tts failed (%s); using local TTS fallback", exc)
+        return await _generate_fallback_tts(text, voice_name, rate, voice_id)
+    tts_fallback.EDGE_BREAKER.record_success()
+    return result
+
+
+async def _generate_fallback_tts(
+    text: str, voice_name: str, rate: str, voice_id: Optional[str],
+) -> tuple:
+    """Run the blocking local engine in the TTS thread pool."""
+    cancel = threading.Event()
+    male = voice_id in _MALE_VOICE_IDS
+    loop = asyncio.get_running_loop()
+    try:
+        return await loop.run_in_executor(
+            _get_tts_executor(), tts_fallback.synthesize_fallback,
+            text, voice_name, male, rate, cancel,
+        )
+    except BaseException:
+        cancel.set()  # stop the worker thread at the next sentence boundary
+        raise
+
+
+async def _generate_edge_tts(
+    text: str, voice_name: str, rate: str,
+    disconnect_check=None,
+) -> tuple:
+    """Generate TTS audio and word boundaries via edge-tts.
 
     Retries once on empty audio / Microsoft websocket blips. If
     disconnect_check is provided (an async callable returning bool),
@@ -395,6 +446,8 @@ async def _generate_tts(
                 return audio, words
             last_error = TransientTTSError("edge-tts returned no audio")
         except Exception as exc:
+            if tts_fallback.is_edge_blocked_error(exc):
+                raise  # retrying a blocked handshake is pointless
             if not _is_retryable_edge_tts_error(exc):
                 raise
             last_error = exc
@@ -475,6 +528,7 @@ async def _get_or_create_tts(
         audio_data, words = await _generate_tts(
             text, voice_name, rate,
             disconnect_check=disconnect_check,
+            voice_id=voice,
         )
         if not audio_data:
             raise TransientTTSError("edge-tts returned no audio")
@@ -630,6 +684,7 @@ async def text_to_speech_with_sync(
                         audio_data, words = await _generate_tts(
                             text, voice_name, rate,
                             disconnect_check=_check_disconnect,
+                            voice_id=voice,
                         )
                         audio_base64 = base64.b64encode(
                             audio_data
