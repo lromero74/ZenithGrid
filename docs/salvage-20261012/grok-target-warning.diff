@@ -1,0 +1,113 @@
+commit f632b6a9250c91e067122e351a5b7ca0d77dbe8c
+Author: lromero74 <lromero@romerotechsolutions.com>
+Date:   Fri Oct 2 22:12:31 2026 -0700
+
+    docs: warn against zenithgrid-local restart with per-service layout
+    
+    Documents that zenithgrid.target and component units define Conflicts=zenithgrid-local.service,
+    meaning starting the legacy zenithgrid-local kills the whole per-service stack and causes
+    an outage. Directs developers to use zenithgrid.target or zgctl.
+
+diff --git a/AGENTS.md b/AGENTS.md
+index 88a7f86f8..04a0ccd2c 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -184,15 +184,15 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
+ ## Environment note
+ 
+ - **Production is fedora.local** (as of 2026-09-24, failed back from Lightsail
+-  for cost). One fedora **user** unit, `zenithgrid-local.service`, runs
+-  `deployment/run-zenithgrid-local.sh` inside the `zenith-box` distrobox:
+-  PostgreSQL 16 (`127.0.0.1:5433`), valkey (`:6379`), a web Uvicorn
+-  (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn
+-  (`PROCESS_ROLE=trader`, `127.0.0.1:8101`). Ingress is the Cloudflare Tunnel
+-  (`cloudflared` user unit) → nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`),
+-  which serves `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`,
+-  `/static/` to `:8100`. SSH with
+-  `ssh fedora.local`. (History: Lightsail 2026-06-13 → fedora.local
++  for cost). Services run in the `zenith-box` distrobox under systemd user
++  units grouped by `zenithgrid.target`: `zenithgrid-postgres.service`
++  (PostgreSQL 16 on `127.0.0.1:5433`), `zenithgrid-redis.service` (Valkey on
++  `:6379`), `zenithgrid-web.service` (`PROCESS_ROLE=web` on `127.0.0.1:8100`),
++  and `zenithgrid-trader.service` (`PROCESS_ROLE=trader` on `127.0.0.1:8101`).
++  Ingress is the Cloudflare Tunnel (`cloudflared` user unit) → nginx `:80`
++  (`/etc/nginx/conf.d/zenithgrid.conf`), which serves
++  `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`, `/static/` to `:8100`.
++  SSH with `ssh fedora.local`. (History: Lightsail 2026-06-13 → fedora.local
+   2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local
+   2026-09-24.)
+ - **Per-service layout (v3.57.0+, after `deployment/zgctl.py adopt --yes`):**
+@@ -200,18 +200,26 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
+   `zenithgrid-trader` user units grouped by `zenithgrid.target` replace
+   `zenithgrid-local` (check: `systemctl --user is-enabled zenithgrid.target`).
+   Then deploy with `python3 deployment/zgctl.py deploy vX.Y.Z [--yes]` on the
+-  host instead of the restart below: it restarts only what the release changed
+-  (`deployment/services.toml`), gates readiness and kills orphans. Rollback to
+-  the combined unit: `zgctl.py adopt --rollback --yes`. See docs/DEPLOYMENT.md.
++  host: it restarts only what the release changed (`deployment/services.toml`),
++  gates readiness and kills orphans. Rollback to the combined unit:
++  `zgctl.py adopt --rollback --yes`. See docs/DEPLOYMENT.md.
++
++  **⚠️ NEVER RUN `systemctl --user {start|restart} zenithgrid-local`:**
++  `zenithgrid.target` and all per-service units define `Conflicts=zenithgrid-local.service`.
++  Starting `zenithgrid-local` causes systemd to immediately kill `zenithgrid.target`
++  and all 4 component units (DB, Valkey, web, trader). The monolithic script then crashes
++  on Redis connection failure, leaving the entire stack offline.
++  - To restart the entire stack: `systemctl --user restart zenithgrid.target`
++  - To restart specific services: `python3 deployment/zgctl.py restart <services...>`
+ - **Canonical deploy (fedora):** on the host, `cd ~/ZenithGrid && git fetch
+   --tags origin && git checkout vX.Y.Z` (a v3 tag from `release/v3.x`; the host has
+   GitHub credentials), then verify `git describe --tags --exact-match`. Build
+   the frontend off-host into `frontend/releases/vX.Y.Z/`, rsync it to the
+   host, and activate with `bash deployment/activate-frontend-release.sh
+   vX.Y.Z` (symlink swap + nginx root publish; rollback with `--rollback`).
+-  Then `systemctl --user restart zenithgrid-local`,
+-  which also restarts Postgres/valkey (batch releases). **After every restart,
+-  check for distrobox orphans**
++  Then deploy with `python3 deployment/zgctl.py deploy vX.Y.Z [--yes]` (or
++  `systemctl --user restart zenithgrid.target` if doing a full stack restart;
++  NEVER `zenithgrid-local`). **After every restart, check for distrobox orphans**
+   (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
+   process that predates the restart. Never build into the live `dist` target.
+ - **Lightsail `zenithgrid-large` is the warm standby** (us-east-1a, static IP
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 3fa11c0a4..313a93337 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -267,12 +267,13 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
+ 
+ ## Environment Detection
+ 
+-**⚠️ Production is fedora.local as of 2026-09-24** (failed back from Lightsail for cost; history: Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local 2026-09-24). Before trusting any topology description, verify with `ssh fedora.local "systemctl --user is-active zenithgrid-local"`, then check both process roles at `http://127.0.0.1:8100/api/health` (`web`) and `http://127.0.0.1:8101/api/health` (`trader`) on that host.
++**⚠️ Production is fedora.local as of 2026-09-24** (failed back from Lightsail for cost; history: Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail 2026-09-23 after a fedora outage → fedora.local 2026-09-24). Before trusting any topology description, verify with `ssh fedora.local "systemctl --user is-active zenithgrid.target"`, then check both process roles at `http://127.0.0.1:8100/api/health` (`web`) and `http://127.0.0.1:8101/api/health` (`trader`) on that host.
+ 
+ **If hostname is `fedora`**: you are ON the production host.
+-- One user unit, `zenithgrid-local.service`, runs `deployment/run-zenithgrid-local.sh` in `zenith-box`: PostgreSQL 16 `:5433`, valkey `:6379`, web Uvicorn `:8100`, trader Uvicorn `:8101`.
++- Services run in `zenith-box` under `zenithgrid.target`: `zenithgrid-postgres.service` (`:5433`), `zenithgrid-redis.service` (`:6379`), `zenithgrid-web.service` (`:8100`), `zenithgrid-trader.service` (`:8101`).
++- **CRITICAL:** NEVER run `systemctl --user {start|restart} zenithgrid-local`. The component units define `Conflicts=zenithgrid-local.service`; starting the legacy unit will immediately kill `zenithgrid.target` and shut down Postgres, Valkey, and trading. Use `systemctl --user restart zenithgrid.target` or `python3 deployment/zgctl.py restart ...`.
+ - Public ingress: Cloudflare Tunnel (`cloudflared` user unit) → nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`, plain HTTP; TLS terminates at the Cloudflare edge) for `bigtruckincrypto.com`, `bigtruckincryptobot.com` (each +www) and `tradebot.romerotechsolutions.com`. nginx serves the frontend from `/var/www/zenithgrid/current` and proxies `/api/`, `/ws`, `/static/` to `:8100`. There are no inbound ports.
+-- Logs: `journalctl --user -u zenithgrid-local -f`. Mind the distrobox orphan-process caveat after every restart.
++- Logs: `journalctl --user -u zenithgrid.target -u zenithgrid-web -u zenithgrid-trader -f`. Mind the distrobox orphan-process caveat after every restart.
+ - fedora is also a workstation. Watch for CPU/memory contention; the steal-watch scripts live under `scripts/`.
+ 
+ **Lightsail `zenithgrid-large` is the warm standby** (us-east-1a, Ubuntu 24.04, `large_3_0`, static IP `REDACTED-IP`, SSH `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@REDACTED-IP`). It is stopped with its units disabled, and a clean idle snapshot `zenithgrid-large-fedora-failback-20260924` is retained. It has no GitHub credentials, so trees ship out-of-band. Its topology is native system units, nginx with the self-signed origin cert, and Cloudflare A records when active. It is documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) so it can be promoted again. Never start its trader while fedora is trading: each host has its own Redis, so the leader lease does not protect across hosts. The `zenithgrid-ls` alias and `~/.ssh/lightsail/zenithgrid_us-east-1.pem` key are dead historical references.
+@@ -283,8 +284,8 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
+ 
+ | Item | Value |
+ |------|-------|
+-| **Prod host** | fedora.local (as of 2026-09-24), `zenith-box` distrobox, user unit `zenithgrid-local.service`. SSH: `ssh fedora.local`. |
+-| **Service** | Web Uvicorn `:8100` + trader Uvicorn `:8101` + PostgreSQL 16 `:5433` + valkey `:6379`, all in one unit. `systemctl --user restart zenithgrid-local` (then run the orphan check). |
++| **Prod host** | fedora.local (as of 2026-09-24), `zenith-box` distrobox, user target `zenithgrid.target`. SSH: `ssh fedora.local`. |
++| **Service** | Web Uvicorn `:8100` (`zenithgrid-web`), trader Uvicorn `:8101` (`zenithgrid-trader`), PostgreSQL 16 `:5433` (`zenithgrid-postgres`), valkey `:6379` (`zenithgrid-redis`). Restart stack: `systemctl --user restart zenithgrid.target` or `zgctl restart` (NEVER `zenithgrid-local`). |
+ | **URL** | https://bigtruckincrypto.com / https://bigtruckincryptobot.com (each +www; tradebot.romerotechsolutions.com unchanged) |
+ | **Ingress** | Cloudflare Tunnel (`cloudflared` user unit, CF edge TLS) → nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`) → serves `/var/www/zenithgrid/current`, proxies `/api/`, `/ws`, `/static/` to `:8100`. |
+ | **DNS** | Tunnel CNAMEs for `@`+`www` on both domains. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`, 600, never committed to git). |
+@@ -313,7 +314,7 @@ Use `/shipit` or follow the equivalent steps below for the full process. No sepa
+ 7. Deploy to **fedora.local** using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
+    - On the host: `cd ~/ZenithGrid && git fetch --tags origin && git checkout vX.Y.Z`, then verify `git describe --tags --exact-match` prints the new tag.
+    - Build the frontend off-host (`npm run build -- --outDir releases/vX.Y.Z --emptyOutDir`), rsync it to `~/ZenithGrid/frontend/releases/vX.Y.Z/`, and activate with `bash deployment/activate-frontend-release.sh vX.Y.Z` on the host. Never build into the live `dist` target.
+-   - Backend changes: `systemctl --user restart zenithgrid-local`, then run the distrobox orphan check. For migrations: `pg_dump -Fc` first, stop the unit, migrate against the DB alone, then start it. Never migrate against a running process.
++   - Backend changes: `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (or `systemctl --user restart zenithgrid.target`; NEVER `zenithgrid-local`), then run the distrobox orphan check. For migrations: `pg_dump -Fc` first, stop the target/units, migrate against the DB alone, then start. Never migrate against a running process.
+    - Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback` on the host.
+    - (Lightsail standby deploys use the off-host artifact procedure in DEPLOYMENT.md.)
+ 8. Delete dev branch (local + remote)

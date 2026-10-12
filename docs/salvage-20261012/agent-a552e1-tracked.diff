@@ -1,0 +1,339 @@
+diff --git a/backend-rs/src/auth.rs b/backend-rs/src/auth.rs
+index 125d622b1..120e4ff5e 100644
+--- a/backend-rs/src/auth.rs
++++ b/backend-rs/src/auth.rs
+@@ -319,6 +319,17 @@ impl FromRequestParts<AppState> for Superuser {
+     }
+ }
+ 
++/// Permission names guarding the demo-RBAC lockdown routes (mirrors
++/// `app.auth.dependencies.Perm`).
++pub mod perm {
++    pub const BOTS_WRITE: &str = "bots:write";
++    pub const ORDERS_WRITE: &str = "orders:write";
++    pub const POSITIONS_WRITE: &str = "positions:write";
++    pub const TEMPLATES_WRITE: &str = "templates:write";
++    pub const TEMPLATES_DELETE: &str = "templates:delete";
++    pub const PREFERENCES_WRITE: &str = "preferences:write";
++}
++
+ /// `require_permission(perm)` check for handlers.
+ pub fn require_permission(user: &CurrentUser, perm: &str) -> Result<(), ApiError> {
+     if user.has_permission(perm) {
+diff --git a/backend-rs/src/routes/alert_rules.rs b/backend-rs/src/routes/alert_rules.rs
+index 461dbacca..03caba024 100644
+--- a/backend-rs/src/routes/alert_rules.rs
++++ b/backend-rs/src/routes/alert_rules.rs
+@@ -134,6 +134,7 @@ async fn create_alert_rule(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Response> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let (rule_type, threshold, account_id, enabled, cooldown, notify) = match &obj {
+@@ -223,6 +224,7 @@ async fn update_alert_rule(
+     Path(raw_id): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let rule_id = jbody::path_int_param(&mut errors, "rule_id", &raw_id);
+     let obj = jbody::parse_object(&body, &mut errors);
+@@ -289,6 +291,7 @@ async fn delete_alert_rule(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Response> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let rule_id = jbody::path_int_param(&mut errors, "rule_id", &raw_id);
+     errors.finish()?;
+diff --git a/backend-rs/src/routes/auth_ext.rs b/backend-rs/src/routes/auth_ext.rs
+index 52b13ea4d..49fbf24e7 100644
+--- a/backend-rs/src/routes/auth_ext.rs
++++ b/backend-rs/src/routes/auth_ext.rs
+@@ -1835,6 +1835,7 @@ async fn terminate_sessions(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let session_ids = match &obj {
+@@ -1872,6 +1873,7 @@ async fn terminate_others(
+     State(state): State<AppState>,
+     user: CurrentUser,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let now = utcnow();
+     let mut tx = state.db.begin().await?;
+     // Expire stale rows first (persisted: ended_at = the expiry time).
+diff --git a/backend-rs/src/routes/blacklist.rs b/backend-rs/src/routes/blacklist.rs
+index f253d5997..c8252892f 100644
+--- a/backend-rs/src/routes/blacklist.rs
++++ b/backend-rs/src/routes/blacklist.rs
+@@ -380,6 +380,7 @@ async fn set_user_override(
+     Path(symbol): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let (category, reason) = match &obj {
+@@ -445,6 +446,7 @@ async fn remove_user_override(
+     user: CurrentUser,
+     Path(symbol): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let normalized = symbol.to_uppercase().trim().to_string();
+     let existing: Option<(i32,)> = sqlx::query_as(
+         "SELECT id FROM trading.blacklisted_coins WHERE symbol = $1 AND user_id = $2",
+diff --git a/backend-rs/src/routes/bots.rs b/backend-rs/src/routes/bots.rs
+index e9a46a847..2a895509c 100644
+--- a/backend-rs/src/routes/bots.rs
++++ b/backend-rs/src/routes/bots.rs
+@@ -2816,6 +2816,7 @@ async fn create_ai_bot_log(
+     Path(raw_bot_id): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Response> {
++    crate::auth::require_permission(&user, crate::auth::perm::BOTS_WRITE)?;
+     let mut errors = Errors::default();
+     let mut p = Params::new(None);
+     let bot_id = p.path_int("bot_id", &raw_bot_id);
+@@ -3442,6 +3443,7 @@ async fn create_scanner_log(
+     Path(raw_bot_id): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Response> {
++    crate::auth::require_permission(&user, crate::auth::perm::BOTS_WRITE)?;
+     let mut errors = Errors::default();
+     let mut p = Params::new(None);
+     let bot_id = p.path_int("bot_id", &raw_bot_id);
+@@ -3614,6 +3616,7 @@ async fn clear_scanner_logs(
+     Path(raw_bot_id): Path<String>,
+     RawQuery(query): RawQuery,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::BOTS_WRITE)?;
+     let mut p = Params::new(query.as_deref());
+     let bot_id = p.path_int("bot_id", &raw_bot_id);
+     let older_than_hours = p.query_opt_int("older_than_hours");
+@@ -3964,6 +3967,7 @@ async fn save_rebalancer(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::BOTS_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     struct Slot {
+diff --git a/backend-rs/src/routes/news.rs b/backend-rs/src/routes/news.rs
+index 6bc98bb9f..ee65ae6e6 100644
+--- a/backend-rs/src/routes/news.rs
++++ b/backend-rs/src/routes/news.rs
+@@ -1832,6 +1832,7 @@ async fn update_tts_voice_subs(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let updates = obj.as_ref().and_then(|o| {
+diff --git a/backend-rs/src/routes/positions.rs b/backend-rs/src/routes/positions.rs
+index fe182a7dc..95252465e 100644
+--- a/backend-rs/src/routes/positions.rs
++++ b/backend-rs/src/routes/positions.rs
+@@ -2473,6 +2473,7 @@ async fn panic_sell_send_mfa(
+     State(state): State<AppState>,
+     user: CurrentUser,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::POSITIONS_WRITE)?;
+     type MfaUser = (
+         Option<bool>,
+         Option<String>,
+diff --git a/backend-rs/src/routes/sources.rs b/backend-rs/src/routes/sources.rs
+index 584b5895a..3e397be57 100644
+--- a/backend-rs/src/routes/sources.rs
++++ b/backend-rs/src/routes/sources.rs
+@@ -319,6 +319,7 @@ async fn subscribe_to_source(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("source_id", &raw_id);
+     take_param_errors_to_result(p)?;
+@@ -338,6 +339,7 @@ async fn unsubscribe_from_source(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("source_id", &raw_id);
+     take_param_errors_to_result(p)?;
+@@ -379,6 +381,7 @@ async fn update_source_settings(
+     Path(raw_id): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("source_id", &raw_id);
+     let path_items = take_param_errors(p);
+@@ -479,6 +482,7 @@ async fn delete_custom_source(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("source_id", &raw_id);
+     take_param_errors_to_result(p)?;
+diff --git a/backend-rs/src/routes/system.rs b/backend-rs/src/routes/system.rs
+index 67f5836ba..4430e8c78 100644
+--- a/backend-rs/src/routes/system.rs
++++ b/backend-rs/src/routes/system.rs
+@@ -1170,6 +1170,7 @@ async fn create_manual_transfer(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::ORDERS_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     // A missing/unparseable body short-circuits to its single error —
+@@ -1246,6 +1247,7 @@ async fn delete_transfer(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::ORDERS_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("transfer_id", &raw_id);
+     p.finish()?;
+@@ -1792,6 +1794,7 @@ async fn reset_kill_switch(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::BOTS_WRITE)?;
+     let mut p = Params::new(None);
+     let id = p.path_int("account_id", &raw_id);
+     p.finish()?;
+diff --git a/backend-rs/src/routes/telegram.rs b/backend-rs/src/routes/telegram.rs
+index 8a588a69d..8b9d5fff7 100644
+--- a/backend-rs/src/routes/telegram.rs
++++ b/backend-rs/src/routes/telegram.rs
+@@ -123,6 +123,7 @@ async fn update_settings(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let (bot_token, chat_id, filled, opened, closed, started, stopped, commands) = match &obj {
+@@ -207,6 +208,7 @@ async fn remove_settings(
+     State(state): State<AppState>,
+     user: CurrentUser,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let deleted = sqlx::query("DELETE FROM system.telegram_settings WHERE user_id = $1")
+         .bind(user.user.id)
+         .execute(&state.db)
+@@ -268,9 +270,10 @@ async fn send_telegram_message(bot_token: &str, chat_id: &str, text: &str) -> bo
+ /// POST /api/telegram/test -> send_test_notification.
+ async fn send_test_notification(
+     State(_state): State<AppState>,
+-    _user: CurrentUser,
++    user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let (bot_token, chat_id) = match &obj {
+diff --git a/backend-rs/src/routes/templates.rs b/backend-rs/src/routes/templates.rs
+index 3bcc8943d..1616001ee 100644
+--- a/backend-rs/src/routes/templates.rs
++++ b/backend-rs/src/routes/templates.rs
+@@ -199,6 +199,7 @@ async fn create_template(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Response> {
++    crate::auth::require_permission(&user, crate::auth::perm::TEMPLATES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let (name, description, strategy_type, strategy_config, product_ids, split) = match &obj {
+@@ -364,6 +365,7 @@ async fn update_template(
+     Path(raw_id): Path<String>,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::TEMPLATES_WRITE)?;
+     let mut errors = Errors::default();
+     let template_id = jbody::path_int_param(&mut errors, "template_id", &raw_id);
+     let obj = jbody::parse_object(&body, &mut errors);
+@@ -476,6 +478,7 @@ async fn delete_template(
+     user: CurrentUser,
+     Path(raw_id): Path<String>,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::TEMPLATES_DELETE)?;
+     let mut errors = Errors::default();
+     let template_id = jbody::path_int_param(&mut errors, "template_id", &raw_id);
+     errors.finish()?;
+diff --git a/backend-rs/src/routes/users.rs b/backend-rs/src/routes/users.rs
+index a0870eaef..662bb4a95 100644
+--- a/backend-rs/src/routes/users.rs
++++ b/backend-rs/src/routes/users.rs
+@@ -89,6 +89,7 @@ async fn set_display_name(
+     user: CurrentUser,
+     body: Bytes,
+ ) -> ApiResult<Json<Value>> {
++    crate::auth::require_permission(&user, crate::auth::perm::PREFERENCES_WRITE)?;
+     let mut errors = Errors::default();
+     let obj = jbody::parse_object(&body, &mut errors);
+     let raw = match &obj {
+diff --git a/parity/seed.py b/parity/seed.py
+index 572e721eb..1c2aaeec9 100644
+--- a/parity/seed.py
++++ b/parity/seed.py
+@@ -14,6 +14,8 @@ PASSWORD = "Parity-Passw0rd!"
+ 
+ ADMIN_ID, USER_ID, INACTIVE_ID, OTHER_ID, BULK_REVOKED_ID, EXPIRED_MEMBER_ID = 1, 2, 3, 4, 5, 6
+ BLOCKED_TARGET_ID = 7
++# RBAC-lockdown parity: member of the paper_trader role (same write grants as trader).
++PAPER_ID = 8
+ USER_ACCOUNT, ADMIN_ACCOUNT, INACTIVE_ACCOUNT = 1, 2, 3
+ # System-batch PropGuard scenarios: admin-owned prop firm accounts. PROP_ACCOUNT
+ # has kill-switch state + equity snapshots; PROP_NOSTATE_ACCOUNT has neither
+@@ -57,6 +59,7 @@ async def _populate(url: str) -> None:
+             (BULK_REVOKED_ID, "bulk@parity.test", False, True),
+             (EXPIRED_MEMBER_ID, "expired@parity.test", False, True),
+             (BLOCKED_TARGET_ID, "blockedtarget@parity.test", False, True),
++            (PAPER_ID, "paper@parity.test", False, True),
+         ):
+             db.add(User(
+                 id=uid, email=email, hashed_password=hashed, is_active=active,
+@@ -89,22 +92,25 @@ async def _populate(url: str) -> None:
+             "INSERT INTO auth.permissions (id, name, description) VALUES "
+             "(1, 'bots:read', 'Read bots'), (2, 'bots:write', NULL), (3, 'reports:read', 'Reports'), "
+             "(4, 'games:play', NULL), (5, 'social:chat', NULL), (6, 'games:multiplayer', NULL), "
+-            "(7, 'admin:users', NULL)",
++            "(7, 'admin:users', NULL), (8, 'preferences:write', NULL), (9, 'orders:write', NULL), "
++            "(10, 'positions:write', NULL), (11, 'templates:write', NULL), (12, 'templates:delete', NULL)",
+             f"INSERT INTO auth.roles (id, name, description, is_system, requires_mfa, created_at) VALUES "
+             f"(1, 'trader', 'Trades', true, false, '{T0}'), (2, 'viewer', NULL, false, true, '{T0}'), "
+-            f"(10, 'ephemeral', NULL, false, false, '{T0}')",
++            f"(3, 'paper_trader', NULL, true, false, '{T0}'), (10, 'ephemeral', NULL, false, false, '{T0}')",
+             f"INSERT INTO auth.groups (id, name, description, is_system, created_at) VALUES "
+             f"(1, 'Traders', 'People who trade', true, '{T0}'), (2, 'Observers', NULL, false, '{T0}'), "
+-            f"(10, 'Ephemeral', NULL, false, '{T0}')",
++            f"(3, 'PaperTraders', NULL, true, '{T0}'), (10, 'Ephemeral', NULL, false, '{T0}')",
+             # Trader role (user 2) also gets games:multiplayer + admin:users so
+             # game-history/donations-admin happy paths and the viewer role
+             # (user 4: bots:read + games:play only) exercise the 403 branch.
+             # Inserted out of id order on purpose: physical order differs from
+             # id order, so any unordered nested-collection read diverges.
+             "INSERT INTO auth.role_permissions (role_id, permission_id) VALUES "
+-            "(1,7),(1,5),(1,3),(1,2),(1,6),(1,1),(2,4),(2,1)",
+-            "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2)",
+-            f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2)",
++            "(1,7),(1,5),(1,3),(1,2),(1,6),(1,1),(2,4),(2,1),"
++            "(1,8),(1,9),(1,10),(1,11),(1,12),"
++            "(3,2),(3,8),(3,9),(3,10),(3,11),(3,12)",
++            "INSERT INTO auth.group_roles (group_id, role_id) VALUES (1,1),(2,2),(3,3)",
++            f"INSERT INTO auth.user_groups (user_id, group_id) VALUES ({USER_ID},1),({USER_ID},2),({OTHER_ID},2),({PAPER_ID},3)",
+             f"INSERT INTO auth.revoked_tokens (jti, user_id, revoked_at, expires_at) VALUES "
+             f"('{REVOKED_JTI}', {USER_ID}, '{T0}', '{FAR_FUTURE}')",
+             f"INSERT INTO auth.active_sessions (user_id, session_id, created_at, expires_at, is_active) VALUES "

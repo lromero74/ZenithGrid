@@ -1,0 +1,224 @@
+diff --git a/backend-rs/src/routes/system.rs b/backend-rs/src/routes/system.rs
+index f3c789518..45898cff3 100644
+--- a/backend-rs/src/routes/system.rs
++++ b/backend-rs/src/routes/system.rs
+@@ -14,9 +14,16 @@
+ //!   suite compares the stored TEXT, not just the parsed object.
+ //! - `recent-summary` emits int `0` (not `0.0`) when both sides are empty:
+ //!   Python's `sum([])` starts from int `0`.
++//! - `GET /api/trades` is a pure DB listing scoped to the caller's
++//!   accessible accounts (`accessible_account_ids` on `account_id`, never
++//!   bare user_id), ordered by `timestamp DESC` exactly like Python (the
++//!   seed proves it: row id order differs from timestamp order). An empty
++//!   scope matches nothing. `trade_type_display` mirrors the Pydantic
++//!   computed field, including Python `str.title()` on the fallback branch.
+ //! - Deliberately NOT ported here (need a live signed exchange client, live
+ //!   network, or in-process Python state — named, not dropped; see ledger
+-//!   PYTHON_ONLY): `POST /api/account-value/capture`, `GET
++//!   PYTHON_ONLY): `POST /api/monitor/start`, `POST /api/monitor/stop`
++//!   (in-process `MultiBotMonitor` singleton), `POST /api/account-value/capture`, `GET
+ //!   /api/account-value/reservations`, `GET /api/account/aggregate-value`,
+ //!   `GET /api/account/balances`, `GET /api/account/portfolio`, `POST
+ //!   /api/account/sell-portfolio-to-base`, `POST /api/transfers/sync`, `POST
+@@ -85,6 +92,105 @@ pub fn router() -> Router<AppState> {
+             "/api/propguard/{account_id}/history",
+             get(get_propguard_history),
+         )
++        .route("/api/trades", get(get_trades))
++}
++
++/// One `trading.trades` row shaped like `TradeResponse` (`from_attributes`
++/// plus the `trade_type_display` computed field). Non-nullable columns stay
++/// non-nullable: a NULL decodes to a 500, matching Python's response-model
++/// validation failure.
++#[derive(sqlx::FromRow)]
++struct TradeRow {
++    id: i32,
++    position_id: i32,
++    timestamp: NaiveDateTime,
++    side: String,
++    quote_amount: f64,
++    base_amount: f64,
++    price: f64,
++    trade_type: String,
++    order_id: Option<String>,
++    dca_levels: i32,
++    trigger_reason: Option<String>,
++}
++
++/// Mirror of `TradeResponse.trade_type_display`.
++fn trade_type_display(side: &str, trade_type: &str) -> String {
++    if side.eq_ignore_ascii_case("sell") {
++        if trade_type.to_lowercase().contains("limit") {
++            return "Take Profit (Limit)".to_string();
++        }
++        return "Take Profit".to_string();
++    }
++    match trade_type {
++        "initial" => "Base Order".to_string(),
++        "dca" => "Safety Order".to_string(),
++        _ if trade_type.starts_with("safety_order_") => {
++            format!(
++                "Safety Order {}",
++                trade_type.rsplit('_').next().unwrap_or("")
++            )
++        }
++        _ => trade_type
++            .replace('_', " ")
++            .split_whitespace()
++            .map(|w| {
++                let mut c = w.chars();
++                match c.next() {
++                    None => String::new(),
++                    Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
++                }
++            })
++            .collect::<Vec<_>>()
++            .join(" "),
++    }
++}
++
++fn trade_json(r: &TradeRow) -> Value {
++    json!({
++        "id": r.id,
++        "position_id": r.position_id,
++        "timestamp": isoformat(&r.timestamp),
++        "side": r.side,
++        "quote_amount": r.quote_amount,
++        "base_amount": r.base_amount,
++        "price": r.price,
++        "trade_type": r.trade_type,
++        "order_id": r.order_id,
++        "dca_levels": r.dca_levels,
++        "trigger_reason": r.trigger_reason,
++        "trade_type_display": trade_type_display(&r.side, &r.trade_type),
++    })
++}
++
++/// GET /api/trades — recent trades on the caller's accessible accounts,
++/// newest first. Python scopes through the account's positions and pins
++/// `ORDER BY timestamp DESC` with `Query(100, ge=1, le=1000)`.
++async fn get_trades(
++    State(state): State<AppState>,
++    user: CurrentUser,
++    RawQuery(query): RawQuery,
++) -> ApiResult<Json<Value>> {
++    let mut p = Params::new(query.as_deref());
++    let limit = p.query_int("limit", 100, Some(1), Some(1000));
++    p.finish()?;
++
++    let acc_ids = accessible_account_ids(&state.db, user.user.id).await?;
++    if acc_ids.is_empty() {
++        return Ok(Json(Value::Array(vec![])));
++    }
++    let rows: Vec<TradeRow> = sqlx::query_as(
++        "SELECT t.id, t.position_id, t.timestamp, t.side, t.quote_amount, t.base_amount, \
++         t.price, t.trade_type, t.order_id, t.dca_levels, t.trigger_reason \
++         FROM trading.trades t WHERE t.position_id IN ( \
++           SELECT p.id FROM trading.positions p WHERE p.account_id = ANY($1)) \
++         ORDER BY t.timestamp DESC LIMIT $2",
++    )
++    .bind(&acc_ids)
++    .bind(limit)
++    .fetch_all(&state.db)
++    .await?;
++    Ok(Json(Value::Array(rows.iter().map(trade_json).collect())))
+ }
+ 
+ /// GET /api/health, /api/health/version
+diff --git a/parity/ledger.py b/parity/ledger.py
+index 3d0d440ea..231eef515 100644
+--- a/parity/ledger.py
++++ b/parity/ledger.py
+@@ -135,6 +135,40 @@ PYTHON_ONLY = {
+     # mutated at runtime by ensure_product_precision(); a Rust copy goes stale
+     # after every update (same reason GET/POST /api/settings stay here).
+     "GET /api/product-precision/{product_id}",
++    # -- scattered batch (2026-10-01): success needs a live signed exchange
++    # client, live upstream/AI, or in-process Python state. Re-porting any of
++    # these requires the missing counterpart AND removing the key here.
++    # POST /api/automation/rules/{rule_id}/test: evaluate_rule executes live
++    # actions (sell_all_positions / cancel_open_orders) through the account's
++    # signed exchange client and commits rule.last_fired_at / fire_count.
++    "POST /api/automation/rules/{rule_id}/test",
++    # POST /api/blacklist/ai-review: run_weekly_review analyzes every tracked
++    # coin through the configured AI provider and writes categorizations.
++    "POST /api/blacklist/ai-review",
++    # POST /api/reports/preview: runs the full synchronous generation
++    # pipeline (market-data gathering, HTML render, fpdf2 PDF, AI summary,
++    # email) with save=False / send_email=False.
++    "POST /api/reports/preview",
++    # POST /api/monitor/start|stop: flip the in-process MultiBotMonitor
++    # singleton (main.py override_get_price_monitor); no Rust counterpart.
++    "POST /api/monitor/start",
++    "POST /api/monitor/stop",
++    # POST /api/trading/market-sell: resolves the trading account, clamps to
++    # the live exchange balance, and submits a real market order
++    # (exchange.create_market_order). Moves money — highest scrutiny.
++    "POST /api/trading/market-sell",
++    # POST /api/webhooks/tradingview: builds a live exchange client and runs
++    # StrategyTradingEngine.process_signal (real fills); rate limiting is
++    # process-local module state with no Rust counterpart.
++    "POST /api/webhooks/tradingview",
++    # WS /ws: authenticated by token query into the in-process websocket
++    # manager (presence + game-room state live there).
++    "WS /ws",
++    # NOTE: GET /{full_path:path} (SPA fallback serving frontend/dist from
++    # disk; backend-rs ships no static assets) stays python-side with no
++    # entry here: the route only exists when frontend/dist is built, so
++    # naming it would go stale in dev worktrees (and the Rust fallback
++    # already marks it unrouted).
+ }
+ 
+ 
+diff --git a/parity/route_ledger.json b/parity/route_ledger.json
+index 3427296e2..00c5fe331 100644
+--- a/parity/route_ledger.json
++++ b/parity/route_ledger.json
+@@ -1,10 +1,18 @@
+ {
+  "summary": {
+   "routes": 394,
+-  "rust": 326,
+-  "verified": 326
++  "rust": 327,
++  "verified": 327
+  },
+  "routes": [
++  {
++   "method": "GET",
++   "path": "/",
++   "auth": [],
++   "rust": false,
++   "covered": false,
++   "pinned": false
++  },
+   {
+    "method": "GET",
+    "path": "/api/",
+@@ -3750,8 +3758,8 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": false,
+-   "covered": false,
++   "rust": true,
++   "covered": true,
+    "pinned": false
+   },
+   {
+@@ -3889,14 +3897,6 @@
+    "rust": false,
+    "covered": false,
+    "pinned": false
+-  },
+-  {
+-   "method": "GET",
+-   "path": "/{full_path:path}",
+-   "auth": [],
+-   "rust": false,
+-   "covered": false,
+-   "pinned": false
+   }
+  ]
+ }

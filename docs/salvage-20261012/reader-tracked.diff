@@ -1,0 +1,228 @@
+diff --git a/frontend/src/contexts/ArticleReaderContext.tsx b/frontend/src/contexts/ArticleReaderContext.tsx
+index ecbf25a8c..be8592ade 100644
+--- a/frontend/src/contexts/ArticleReaderContext.tsx
++++ b/frontend/src/contexts/ArticleReaderContext.tsx
+@@ -10,6 +10,8 @@ import { markdownToPlainText } from '../utils/newsHelpers'
+ import { isNetworkTtsError, isOffline, isTransientTtsError } from '../utils/ttsRetry'
+ import { isEditableHotkeyTarget, isMediaSpaceKey } from '../utils/mediaHotkeys'
+ import { registerArticleReader, stopVideoPlayer } from './mediaCoordinator'
++import { useArticleReaderKeepalive } from './articleReaderKeepalive'
++import { buildSessionSnapshot, clearSavedSession, loadPendingSession, saveSessionSnapshot, type TTSSession } from './articleReaderSession'
+ import { devLog } from '../utils/devLog'
+ import {
+   CHILD_VOICE_IDS,
+@@ -138,17 +140,6 @@ interface ArticleReaderProviderProps {
+ // Storage keys
+ const VOICE_CACHE_KEY = 'article-reader-voice-cache'
+ const VOICE_CYCLE_ENABLED_KEY = 'article-reader-voice-cycle-enabled'
+-const TTS_SESSION_KEY = 'article-reader-session'
+-
+-interface TTSSession {
+-  playlist: ArticleItem[]
+-  currentIndex: number
+-  timestamp: number
+-  continuousPlay: boolean
+-  currentTime?: number    // Playback position in seconds
+-  voice?: string          // Voice ID used for the current article
+-  playbackRate?: number   // Playback speed
+-}
+ 
+ // Offline wait bounds: a dead zone freezes the playlist (same article retried
+ // with backoff) but never loops forever — after OFFLINE_WAIT_MAX_MS the
+@@ -180,8 +171,6 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps)
+   const playlistRef = useRef<ArticleItem[]>([])
+   const continuousPlayRef = useRef(true)
+   const hasPlaybackStartedRef = useRef(false)  // Track if audio ever started for current article
+-  const wakeLockRef = useRef<WakeLockSentinel | null>(null)
+-  const keepaliveAudioRef = useRef<HTMLAudioElement | null>(null)
+   const autoResumeTriggeredRef = useRef(false)
+   const prefetchAbortRef = useRef<AbortController | null>(null)
+   const retriedArticlesRef = useRef<Set<string>>(new Set())  // Track articles that already got a retry
+@@ -550,142 +539,24 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps)
+     loadAndPlayRef.current = loadAndPlayArticle
+   }, [loadAndPlayArticle])
+ 
+-  // ===========================================================================
+-  // Playback Keep-Alive: Wake Lock + Silent Audio + Auto-Resume
+-  // Prevents iPad/mobile browsers from discarding the tab during TTS playback.
+-  // ===========================================================================
+-
+-  // Acquire screen wake lock to signal active media use
+-  const acquireWakeLock = useCallback(async () => {
+-    try {
+-      if ('wakeLock' in navigator && !wakeLockRef.current) {
+-        wakeLockRef.current = await navigator.wakeLock.request('screen')
+-        wakeLockRef.current?.addEventListener('release', () => {
+-          wakeLockRef.current = null
+-        })
+-      }
+-    } catch {
+-      // Wake lock request can fail (low battery, unsupported, etc.)
+-    }
+-  }, [])
+-
+-  const releaseWakeLock = useCallback(() => {
+-    try {
+-      wakeLockRef.current?.release()
+-    } catch { /* ignore */ }
+-    wakeLockRef.current = null
+-  }, [])
+-
+-  // Acquire wake lock when playing, release when stopped
+-  useEffect(() => {
+-    if (isPlaying) {
+-      acquireWakeLock()
+-    } else {
+-      releaseWakeLock()
+-    }
+-    return () => releaseWakeLock()
+-  }, [isPlaying, acquireWakeLock, releaseWakeLock])
+-
+-  // Re-acquire wake lock and keepalive audio when tab becomes visible.
+-  // Wake lock auto-releases on visibility:hidden; keepalive can get paused by iOS.
+-  useEffect(() => {
+-    const handleVisibility = () => {
+-      if (!document.hidden && isPlaying) {
+-        acquireWakeLock()
+-        // Re-start keepalive if iOS paused it while backgrounded
+-        const keepalive = keepaliveAudioRef.current
+-        if (keepalive && keepalive.paused && (tts.isLoading || (!tts.isPlaying && !tts.isPaused))) {
+-          keepalive.play().catch(() => {})
+-        }
+-      }
+-    }
+-    document.addEventListener('visibilitychange', handleVisibility)
+-    return () => document.removeEventListener('visibilitychange', handleVisibility)
+-  }, [isPlaying, acquireWakeLock, tts.isLoading, tts.isPlaying, tts.isPaused])
+-
+-  // Create keepalive audio element (silent, looped) to prevent tab discard.
+-  // Browsers avoid killing tabs with active audio playback.
+-  useEffect(() => {
+-    // Generate a tiny silent WAV (0.5s, 8kHz, 8-bit mono)
+-    const sampleRate = 8000
+-    const numSamples = sampleRate * 0.5
+-    const buffer = new ArrayBuffer(44 + numSamples)
+-    const view = new DataView(buffer)
+-    const writeStr = (offset: number, str: string) => {
+-      for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i))
+-    }
+-    writeStr(0, 'RIFF')
+-    view.setUint32(4, 36 + numSamples, true)
+-    writeStr(8, 'WAVE')
+-    writeStr(12, 'fmt ')
+-    view.setUint32(16, 16, true)
+-    view.setUint16(20, 1, true)
+-    view.setUint16(22, 1, true)
+-    view.setUint32(24, sampleRate, true)
+-    view.setUint32(28, sampleRate, true)
+-    view.setUint16(32, 1, true)
+-    view.setUint16(34, 8, true)
+-    writeStr(36, 'data')
+-    view.setUint32(40, numSamples, true)
+-    for (let i = 0; i < numSamples; i++) view.setUint8(44 + i, 128) // 128 = silence for 8-bit WAV
+-    const blob = new Blob([buffer], { type: 'audio/wav' })
+-    const url = URL.createObjectURL(blob)
+-    const audio = new Audio()
+-    audio.loop = true
+-    audio.volume = 0.01 // Near-silent (some browsers optimize away volume=0)
+-    keepaliveAudioRef.current = audio
+-    // Delay src assignment so React Strict Mode cleanup can prevent the load
+-    // (avoids ERR_FILE_NOT_FOUND when the blob URL is revoked during unmount)
+-    const srcTimer = setTimeout(() => { audio.src = url }, 0)
+-    return () => {
+-      clearTimeout(srcTimer)
+-      audio.pause()
+-      audio.removeAttribute('src')
+-      audio.load()
+-      URL.revokeObjectURL(url)
+-      keepaliveAudioRef.current = null
+-    }
+-  }, [])
+-
+-  // Play keepalive audio during gaps between articles (no active TTS audio)
+-  useEffect(() => {
+-    const keepalive = keepaliveAudioRef.current
+-    if (!keepalive) return
+-    if (isPlaying && (tts.isLoading || (!tts.isPlaying && !tts.isPaused))) {
+-      // Gap between articles — play silence to maintain audio session
+-      keepalive.play().catch(() => {})
+-    } else {
+-      keepalive.pause()
+-    }
+-  }, [isPlaying, tts.isLoading, tts.isPlaying, tts.isPaused])
++  // Playback Keep-Alive (wake lock + silent audio) — see articleReaderKeepalive.ts
++  useArticleReaderKeepalive(isPlaying, tts)
+ 
+   // Persist TTS session to localStorage for auto-resume after tab kill.
+   // Saves every 5s while playing to capture current position accurately.
+-  // Only saves a window around the current position to stay within localStorage quota.
+-  const SESSION_WINDOW = 50
+   const saveSessionRef = useRef<() => void>(() => {})
+   saveSessionRef.current = () => {
+     if (!isPlaying || playlist.length === 0) return
+     try {
+-      const windowStart = currentIndex
+-      const windowEnd = Math.min(playlist.length, currentIndex + SESSION_WINDOW + 1)
+-      const windowPlaylist = playlist.slice(windowStart, windowEnd).map(
+-        ({ id, title, url, source, source_name, published, thumbnail, summary, has_issue }) =>
+-          ({ id, title, url, source, source_name, published, thumbnail, summary, has_issue })
+-      )
+-      const currentArticleUrl = playlist[currentIndex]?.url
+-      const currentVoice = currentArticleUrl ? voiceCache[currentArticleUrl] : undefined
+-      const { currentTime } = tts.getPlaybackState()
+-      const session: TTSSession = {
+-        playlist: windowPlaylist,
+-        currentIndex: 0,
+-        timestamp: Date.now(),
++      saveSessionSnapshot(buildSessionSnapshot({
++        playlist,
++        currentIndex,
+         continuousPlay,
+-        currentTime,
+-        voice: currentVoice || tts.currentVoice,
++        voiceCache,
++        currentTime: tts.getPlaybackState().currentTime,
++        currentVoice: tts.currentVoice,
+         playbackRate: tts.playbackRate,
+-      }
+-      localStorage.setItem(TTS_SESSION_KEY, JSON.stringify(session))
++      }))
+     } catch { /* ignore quota errors */ }
+   }
+   useEffect(() => {
+@@ -701,23 +572,10 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps)
+     if (autoResumeTriggeredRef.current) return
+     autoResumeTriggeredRef.current = true
+ 
+-    try {
+-      const saved = localStorage.getItem(TTS_SESSION_KEY)
+-      if (!saved) return
+-
+-      // Clear session BEFORE showing prompt to prevent crash loops
+-      localStorage.removeItem(TTS_SESSION_KEY)
+-
+-      const session: TTSSession = JSON.parse(saved)
+-      // Only offer resume if saved within last 10 minutes and has content
+-      if (Date.now() - session.timestamp > 10 * 60 * 1000 || session.playlist.length === 0) {
+-        return
+-      }
+-
+-      devLog('[TTS] Found saved session:', session.playlist.length, 'articles, index', session.currentIndex)
++    const session = loadPendingSession()
++    if (session) {
+       setPendingResume(session)
+-    } catch { /* ignore parse errors */ }
+-   
++    }
+   }, []) // Mount only — intentionally omit deps
+ 
+   // ===========================================================================
+@@ -787,7 +645,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps)
+     retriedArticlesRef.current.clear()
+     retryBrokenRef.current = false
+     // Clear saved session so auto-resume doesn't trigger after intentional stop
+-    try { localStorage.removeItem(TTS_SESSION_KEY) } catch { /* ignore */ }
++    clearSavedSession()
+   }, [tts, exitOfflineWait])
+ 
+   // Register with media coordinator for mutual exclusion with video player

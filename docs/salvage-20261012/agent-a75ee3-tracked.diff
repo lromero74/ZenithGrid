@@ -1,0 +1,483 @@
+diff --git a/backend/tests/deployment/test_nginx_rust_map.py b/backend/tests/deployment/test_nginx_rust_map.py
+index 7d7b0d3cb..0e97d7c88 100644
+--- a/backend/tests/deployment/test_nginx_rust_map.py
++++ b/backend/tests/deployment/test_nginx_rust_map.py
+@@ -57,6 +57,45 @@ def test_method_mismatch_gets_no_entry():
+     assert '"POST /api/positions/page-summary"' not in rendered
+ 
+ 
++def pinned(method, path):
++    return {**route(method, path, False), "pinned": True}
++
++
++def _first_upstream(rendered, request):
++    """Upstream of the first matching entry: exact strings win, then regexes in order."""
++    import re
++
++    entries = []
++    for ln in rendered.splitlines():
++        ln = ln.strip()
++        if ln.startswith('"'):
++            key, upstream = ln.rsplit(None, 1)
++            entries.append((key.strip('"'), upstream.rstrip(";")))
++    for key, upstream in entries:
++        if not key.startswith("~") and key == request:
++            return upstream
++    for key, upstream in entries:
++        if key.startswith("~") and re.match(key[1:], request):
++            return upstream
++    return "zg_python"
++
++
++def test_pinned_templated_route_gets_regex_pin_before_rust_regexes():
++    ledger = {"routes": [
++        route("PUT", "/api/bots/{bot_id}", True),
++        pinned("PUT", "/api/bots/rebalancer"),
++        pinned("POST", "/api/bots/{bot_id}/logs"),
++        route("POST", "/api/bots/{bot_id}/{x}", True),
++    ]}
++    rendered = rust_map.render(ledger)
++    assert '"~^POST /api/bots/[^/]+/logs$" zg_python;' in rendered
++    assert rendered.index('/logs$" zg_python') < rendered.index("zg_rust")
++    assert _first_upstream(rendered, "POST /api/bots/7/logs") == "zg_python"
++    assert _first_upstream(rendered, "PUT /api/bots/rebalancer") == "zg_python"
++    assert _first_upstream(rendered, "PUT /api/bots/7") == "zg_rust"
++    assert _first_upstream(rendered, "POST /api/bots/7/other") == "zg_rust"
++
++
+ def test_rust_routes_unchanged():
+     rendered = rust_map.render(LEDGER)
+     assert '"~^GET /api/positions/[^/]+$" zg_rust;' in rendered
+diff --git a/deployment/rust/nginx_rust_map.py b/deployment/rust/nginx_rust_map.py
+index 6954de585..c4d270f7c 100755
+--- a/deployment/rust/nginx_rust_map.py
++++ b/deployment/rust/nginx_rust_map.py
+@@ -90,6 +90,12 @@ def render(ledger: dict) -> str:
+     # regardless of position, so these pin shadowed python-side paths.
+     for r in shadowed_python_routes(ledger):
+         lines.append(f'    "{r["method"]} {r["path"]}" zg_python;')
++    # Templated pinned routes cannot be exact entries; emit regex pins ahead of
++    # every zg_rust regex (regexes match in file order) so a broader Rust capture
++    # pattern can never take them.
++    for r in ledger["routes"]:
++        if r.get("pinned") and r["method"] != "WS" and "{" in r["path"]:
++            lines.append(f'    "{route_regex(r["method"], r["path"])}" zg_python;')
+     for r in ledger["routes"]:
+         if r["rust"] and r["covered"] and r["method"] != "WS":
+             lines.append(f'    "{route_regex(r["method"], r["path"])}" zg_rust;')
+diff --git a/parity/ledger.py b/parity/ledger.py
+index 8c165b77f..6a0c377d2 100644
+--- a/parity/ledger.py
++++ b/parity/ledger.py
+@@ -189,8 +189,46 @@ PYTHON_ROUTED = {
+     # Perps batch (2026-10-01): products/portfolio resolve-then-500 without
+     # a live INTX fetch; close always-500s without a confirmed market fill
+     # (success would be invented); modify-tp-sl commits only the DB half
+-    # (bracket cancel/replace skipped). Positions list is fully DB-ported
+-    # and stays live-routable, so it is NOT in this set.
++    # (bracket cancel/replace skipped).
++    #
++    # GET /api/positions/ (2026-10-03): Python v3.59.1 added tp_min_profit_price
++    # and atr_14 to the list response; Rust lacked them, so prod nginx served
++    # the UI a response without them. Interim pin until the Rust handler's
++    # parity test for both fields is live-verified. To remove: delete the key
++    # here, run `pytest parity --write-ledger`, regenerate the nginx map.
++    "GET /api/positions/",
++    # Demo-RBAC lockdown (2026-10-03, Python v3.60.0): these mutating routes
++    # carry demo-account guards that Rust does not implement. Pinned so prod
++    # nginx keeps them on Python. Remove a key only after Rust ports the guard
++    # with a parity scenario for the demo user.
++    "PUT /api/bots/rebalancer",
++    "POST /api/bots/{bot_id}/logs",
++    "POST /api/bots/{bot_id}/scanner-logs",
++    "DELETE /api/bots/{bot_id}/scanner-logs",
++    "POST /api/propguard/{account_id}/reset",
++    "POST /api/transfers",
++    "DELETE /api/transfers/{transfer_id}",
++    "POST /api/positions/panic-sell-send-mfa",
++    "POST /api/templates",
++    "POST /api/templates/seed-defaults",
++    "PUT /api/templates/{template_id}",
++    "DELETE /api/templates/{template_id}",
++    "PUT /api/telegram/settings",
++    "DELETE /api/telegram/settings",
++    "POST /api/telegram/test",
++    "POST /api/sessions/terminate",
++    "POST /api/sessions/terminate-others",
++    "PUT /api/users/display-name",
++    "POST /api/alert-rules",
++    "PATCH /api/alert-rules/{rule_id}",
++    "DELETE /api/alert-rules/{rule_id}",
++    "PUT /api/blacklist/overrides/{symbol}",
++    "DELETE /api/blacklist/overrides/{symbol}",
++    "DELETE /api/sources/{source_id}",
++    "PUT /api/sources/{source_id}/settings",
++    "POST /api/sources/{source_id}/subscribe",
++    "POST /api/sources/{source_id}/unsubscribe",
++    "PUT /api/news/tts/voice-subscriptions",
+     "GET /api/perps/products",
+     "GET /api/perps/portfolio",
+     "POST /api/perps/positions/{position_id}/close",
+diff --git a/parity/route_ledger.json b/parity/route_ledger.json
+index 5374eb2eb..60b96d9df 100644
+--- a/parity/route_ledger.json
++++ b/parity/route_ledger.json
+@@ -1,8 +1,8 @@
+ {
+  "summary": {
+   "routes": 394,
+-  "rust": 334,
+-  "verified": 334,
++  "rust": 305,
++  "verified": 305,
+   "api_routes": 393,
+   "nginx_served": 1
+  },
+@@ -741,9 +741,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "DELETE",
+@@ -751,9 +751,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "PATCH",
+@@ -761,9 +761,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -1201,9 +1201,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "PUT",
+@@ -1211,9 +1211,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -1291,9 +1291,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -1431,9 +1431,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "DELETE",
+@@ -1441,9 +1441,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -1461,9 +1461,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -2483,9 +2483,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -2705,9 +2705,9 @@
+    "auth": [
+     "get_current_user_cached"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -2755,9 +2755,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3011,9 +3011,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3303,9 +3303,9 @@
+     "get_current_session_id",
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3314,9 +3314,9 @@
+     "get_current_session_id",
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3416,9 +3416,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "PUT",
+@@ -3426,9 +3426,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3436,9 +3436,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3446,9 +3446,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3536,9 +3536,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3556,9 +3556,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3566,9 +3566,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3594,9 +3594,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3604,9 +3604,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "DELETE",
+@@ -3614,9 +3614,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3634,9 +3634,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "POST",
+@@ -3782,9 +3782,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",
+@@ -3822,9 +3822,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "PUT",
+@@ -3842,9 +3842,9 @@
+    "auth": [
+     "get_current_user"
+    ],
+-   "rust": true,
++   "rust": false,
+    "covered": true,
+-   "pinned": false
++   "pinned": true
+   },
+   {
+    "method": "GET",

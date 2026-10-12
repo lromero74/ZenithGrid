@@ -1,0 +1,187 @@
+diff --git a/backend/app/market_stream/close_finalizer.py b/backend/app/market_stream/close_finalizer.py
+index 871dd9840..f96f180e6 100644
+--- a/backend/app/market_stream/close_finalizer.py
++++ b/backend/app/market_stream/close_finalizer.py
+@@ -28,6 +28,27 @@ class CanonicalCloseFinalization:
+     skipped: tuple[tuple[str, str, int], ...]
+ 
+ 
++def merge_canonical_finalizations(results: Iterable[CanonicalCloseFinalization]) -> CanonicalCloseFinalization:
++    """Combine passes into one publication; a later pass wins for the same candle."""
++    finalized: dict[tuple[int, str, int], ClosedCandle] = {}
++    comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
++    deferred: set[tuple[str, str, int]] = set()
++    skipped: set[tuple[str, str, int]] = set()
++    for result in results:
++        for candle in result.finalized:
++            finalized[(candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe])] = candle
++        comparisons.extend(result.comparisons)
++        deferred.update(result.deferred)
++        skipped.update(result.skipped)
++    return CanonicalCloseFinalization(
++        finalized=tuple(finalized[key] for key in sorted(finalized)),
++        comparisons=tuple(sorted(comparisons, key=lambda pair: (
++            pair[0].start, pair[0].product_id, TIMEFRAME_MAP[pair[0].timeframe]))),
++        deferred=tuple(sorted(deferred)),
++        skipped=tuple(sorted(skipped)),
++    )
++
++
+ @dataclass(frozen=True)
+ class _PendingCanonicalClose:
+     candle: ClosedCandle
+diff --git a/backend/app/market_stream/supervisor.py b/backend/app/market_stream/supervisor.py
+index a52501e48..5bcb6ff62 100644
+--- a/backend/app/market_stream/supervisor.py
++++ b/backend/app/market_stream/supervisor.py
+@@ -22,7 +22,9 @@ from app.market_stream.close_capture import ShadowCloseCaptureWriter, queue_shad
+ from app.market_stream.close_finalizer import (
+     CANONICAL_CLOSE_LOOKBACK,
+     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
++    CanonicalCloseFinalization,
+     CanonicalCloseFinalizer,
++    merge_canonical_finalizations,
+ )
+ from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
+ from app.market_stream.external_source import ExternalSourceConfig, ExternalSourceConsumer
+@@ -705,19 +707,53 @@ class CoinbaseStreamSupervisor(
+         )
+ 
+     async def _run_canonical_close_finalizer(self) -> None:
+-        while True:
+-            await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
+-            try:
+-                await self.finalize_canonical_closes(now=datetime.now(timezone.utc))
+-            except asyncio.CancelledError:
+-                raise
+-            except Exception as exc:
+-                logger.warning("Canonical stream close finalization failed: %s", exc)
++        """Fetch canonical references continuously; publish them from a separate task."""
++        backlog: list[tuple[datetime, CanonicalCloseFinalization]] = []
++        wake = asyncio.Event()
++
++        async def publisher() -> None:
++            while True:
++                await wake.wait()
++                wake.clear()
++                batch, backlog[:] = list(backlog), []
++                if not batch:
++                    continue
++                merged = merge_canonical_finalizations(result for _now, result in batch)
++                try:
++                    await self._publish_canonical_closes(merged, now=batch[-1][0])
++                except asyncio.CancelledError:
++                    raise
++                except Exception as exc:
++                    logger.warning("Canonical stream close publication failed: %s", exc)
++
++        publisher_task = asyncio.create_task(publisher())
++        try:
++            while True:
++                await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
++                try:
++                    now = datetime.now(timezone.utc)
++                    result = await self._fetch_canonical_closes(now=now)
++                    if result is not None:
++                        backlog.append((now, result))
++                        wake.set()
++                except asyncio.CancelledError:
++                    raise
++                except Exception as exc:
++                    logger.warning("Canonical stream close finalization failed: %s", exc)
++        finally:
++            publisher_task.cancel()
++            await asyncio.gather(publisher_task, return_exceptions=True)
+ 
+     async def finalize_canonical_closes(self, *, now: datetime) -> None:
++        result = await self._fetch_canonical_closes(now=now)
++        if result is not None:
++            await self._publish_canonical_closes(result, now=now)
++
++    async def _fetch_canonical_closes(self, *, now: datetime) -> CanonicalCloseFinalization | None:
++        """REST stage: spend the canonical allowance and record telemetry/acceptance."""
+         finalizer = self.canonical_close_finalizer
+         if finalizer is None:
+-            return
++            return None
+         if self.requirement_loader is not None:
+             watermarks = self.candle_pipeline.get_close_watermarks()
+             if inspect.isawaitable(watermarks):
+@@ -748,8 +784,13 @@ class CoinbaseStreamSupervisor(
+                 published_at=now,
+                 accrue_evidence=self.acceptance_tracker.evidence_started_at is not None,
+             )
++        return result
++
++    async def _publish_canonical_closes(self, result: CanonicalCloseFinalization, *, now: datetime) -> None:
++        """Publication stage: parity, canonical rollups and evaluation hand-off."""
+         if not result.finalized:
+             return
++        acceptance_active = self.requirement_loader is None or bool(self._requirements)
+         if self.parity_service is not None:
+             await self._apply_parity_invalidations(acceptance_active=acceptance_active, observed_at=now)
+             paired = {
+diff --git a/backend/tests/market_stream/test_supervisor.py b/backend/tests/market_stream/test_supervisor.py
+index 4dfb36c82..d7578b191 100644
+--- a/backend/tests/market_stream/test_supervisor.py
++++ b/backend/tests/market_stream/test_supervisor.py
+@@ -25,6 +25,7 @@ from app.market_stream.repair_coordination import publish_parity_forever, select
+ from app.market_stream.close_finalizer import (
+     CANONICAL_CLOSE_LOOKBACK,
+     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
++    CanonicalCloseFinalization,
+ )
+ from app.market_stream.supervisor import CoinbaseStreamSupervisor
+ from app.market_stream.supervisor_runtime import COINBASE_MARKET_DATA_URL
+@@ -729,6 +730,51 @@ async def test_canonical_finalizer_uses_its_dedicated_budget_not_the_parity_lane
+     finalizer.finalization_telemetry.assert_called_once_with(now=published_at)
+ 
+ 
++@pytest.mark.asyncio
++async def test_slow_canonical_publication_does_not_gate_next_rest_fetch_pass():
++    """REST finalization keeps using its allowance while publication is slow."""
++    second_fetch = asyncio.Event()
++    block_later_sweeps = asyncio.Event()
++    sleep_calls = 0
++
++    async def sleep(_seconds):
++        nonlocal sleep_calls
++        sleep_calls += 1
++        if sleep_calls <= 2:
++            await asyncio.sleep(0)
++            return
++        await block_later_sweeps.wait()
++
++    supervisor = CoinbaseStreamSupervisor(
++        StreamMarketDataConfig(enabled=True),
++        redis=AsyncMock(),
++        candle_pipeline=AsyncMock(),
++        sleep=sleep,
++    )
++    fetched = []
++
++    async def fetch(*, now):
++        candle = _closed_candle(start=60 * (len(fetched) + 1))
++        fetched.append(candle)
++        if len(fetched) == 2:
++            second_fetch.set()
++        return CanonicalCloseFinalization((candle,), (), (), ())
++
++    async def publish(_result, *, now):
++        await asyncio.sleep(0.2)
++
++    supervisor._fetch_canonical_closes = fetch
++    supervisor._publish_canonical_closes = publish
++    task = asyncio.create_task(supervisor._run_canonical_close_finalizer())
++    try:
++        await asyncio.wait_for(second_fetch.wait(), timeout=0.1)
++    finally:
++        task.cancel()
++        await asyncio.gather(task, return_exceptions=True)
++
++    assert len(fetched) >= 2
++
++
+ @pytest.mark.asyncio
+ async def test_parity_runs_ready_series_while_other_history_is_warming():
+     pipeline = MagicMock()

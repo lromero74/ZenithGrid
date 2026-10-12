@@ -1,0 +1,660 @@
+diff --git a/backend/app/database.py b/backend/app/database.py
+index c1b250aa5..7e5e1ac96 100644
+--- a/backend/app/database.py
++++ b/backend/app/database.py
+@@ -1,6 +1,7 @@
++import asyncio
+ import logging
+ import os
+-from typing import Any
++from typing import Any, Awaitable, Callable
+ 
+ from sqlalchemy import create_engine, event
+ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+@@ -101,6 +102,102 @@ read_async_session_maker = async_sessionmaker(
+     read_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
+ )
+ 
++# Non-critical write pool for telemetry-class writes: candle checkpoint
++# delivery, shadow captures, metric snapshots, telemetry. Prod 2026-10-01
++# (position #5160): these holders sat on the shared write pool through the
++# warmup-rebuild surge and starved a trading-critical fail-mark commit
++# (QueuePool 12+7, 10s checkout timeout). Isolating them on their own small
++# pool means a telemetry backlog can delay telemetry — never trading.
++#
++# Budget (per process): NONCRITICAL max = 2+1 = 3.
++#   split prod (pg_max=100): trader 19(write)+3(read)+3+1(sync steady)=26,
++#     web 17+7+3+1=28 → 54 total + 4 reserved = 58 ≤ 100.
++#   small box (pg_max=25, combined): 18+3+3+1 = 25 ≤ 25 exactly.
++# Absolute worst-case burst adds the sync-engine overflow (+3); the sync
++# pool is capped below (was an unbounded 5+10 default) so the ceiling is
++# explicit and strictly lower than before.
++NONCRITICAL_POOL_SIZE = 2
++NONCRITICAL_POOL_OVERFLOW = 1
++NONCRITICAL_POOL_MAX = NONCRITICAL_POOL_SIZE + NONCRITICAL_POOL_OVERFLOW
++NONCRITICAL_POOL_TIMEOUT = 5  # fail fast, then bounded-retry below
++
++_noncritical_engine_kwargs = {
++    "echo": False,
++    "pool_pre_ping": True,
++    "pool_recycle": 3600,
++}
++
++if settings.is_postgres:
++    _noncritical_engine_kwargs["pool_size"] = NONCRITICAL_POOL_SIZE
++    _noncritical_engine_kwargs["max_overflow"] = NONCRITICAL_POOL_OVERFLOW
++    _noncritical_engine_kwargs["pool_timeout"] = NONCRITICAL_POOL_TIMEOUT
++    _noncritical_engine_kwargs["connect_args"] = {"server_settings": _pg_server_settings}
++else:
++    _noncritical_engine_kwargs["connect_args"] = {"check_same_thread": False}
++    _noncritical_engine_kwargs["execution_options"] = {"schema_translate_map": _sqlite_schema_translate_map}
++
++noncritical_engine = create_async_engine(settings.database_url, **_noncritical_engine_kwargs)
++
++noncritical_async_session_maker = async_sessionmaker(
++    noncritical_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
++)
++
++#: Steady-state sync-engine connection assumption used in the budget above.
++SYNC_POOL_SIZE = 2
++SYNC_POOL_MAX_OVERFLOW = 2
++SYNC_POOL_MAX = SYNC_POOL_SIZE + SYNC_POOL_MAX_OVERFLOW
++
++
++async def run_noncritical_write(
++    label: str,
++    work: Callable[[AsyncSession], Awaitable[Any]],
++    *,
++    session_factory: Callable[[], AsyncSession] | None = None,
++    max_attempts: int = 3,
++    base_delay_seconds: float = 0.2,
++) -> bool:
++    """Run a NON-critical write in a dedicated short session with bounded retry.
++
++    Each attempt opens a fresh session from the non-critical pool, runs
++    ``work``, commits, and closes; backoff sleeps run with NO connection
++    checked out. Returns True on commit. Returns False after exhausting
++    attempts — logged CRITICAL plus an audit event (a dropped telemetry
++    write shouts; it never silently vanishes and never touches the trading
++    write pool). Never raises (except CancelledError, which propagates).
++    Trading-critical writes (orders, marks) must NOT use this — they get
++    the write pool plus mark_position_failed_durable-style hard guarantees.
++    """
++    sm = session_factory or noncritical_async_session_maker
++    for attempt in range(1, max_attempts + 1):
++        try:
++            async with sm() as session:
++                await work(session)
++                await session.commit()
++            return True
++        except asyncio.CancelledError:
++            raise
++        except Exception as exc:
++            if attempt >= max_attempts:
++                logger.critical(
++                    "DROPPED non-critical write %s after %d attempts: %s",
++                    label, max_attempts, exc, exc_info=True,
++                )
++                try:
++                    from app.services.realmoney_audit import record_event
++                    record_event(
++                        "noncritical_write_dropped",
++                        write_label=label, attempts=max_attempts, error=str(exc),
++                    )
++                except Exception:
++                    logger.debug("non-critical drop audit emit failed", exc_info=True)
++                return False
++            logger.warning(
++                "Non-critical write %s failed (attempt %d/%d): %s",
++                label, attempt, max_attempts, exc,
++            )
++        await asyncio.sleep(base_delay_seconds * attempt)
++    return False  # unreachable: loop returns on final attempt
++
+ 
+ def _pool_metric(pool: Any, method_name: str) -> int | None:
+     method = getattr(pool, method_name, None)
+@@ -176,6 +273,7 @@ def get_pool_capacity_snapshot() -> dict[str, Any]:
+         "host": host,
+         "write": _pool_snapshot(engine, "write"),
+         "read": _pool_snapshot(read_engine, "read"),
++        "noncritical": _pool_snapshot(noncritical_engine, "noncritical"),
+     }
+ 
+ 
+@@ -195,8 +293,14 @@ def get_sync_engine():
+         else:
+             # Long-running prod: validate/recycle pooled conns so a stale one doesn't
+             # raise OperationalError on the next use after an idle period.
++            # Explicitly capped (was create_engine's 5+10 default): every
++            # pooled connection counts against pg max_connections — see the
++            # non-critical pool budget above.
+             kwargs["pool_pre_ping"] = True
+             kwargs["pool_recycle"] = 3600
++            kwargs["pool_size"] = SYNC_POOL_SIZE
++            kwargs["max_overflow"] = SYNC_POOL_MAX_OVERFLOW
++            kwargs["pool_timeout"] = 10
+             kwargs["connect_args"] = {
+                 "options": "-c search_path=auth,trading,reporting,social,content,system,public",
+                 "application_name": f"zenithgrid-{_process_role}-sync",
+diff --git a/backend/app/trading_engine/buy_executor.py b/backend/app/trading_engine/buy_executor.py
+index 72d01e197..3d2304953 100644
+--- a/backend/app/trading_engine/buy_executor.py
++++ b/backend/app/trading_engine/buy_executor.py
+@@ -4,8 +4,9 @@ Handles market and limit buy orders
+ """
+ 
+ from app.utils.timeutil import utcnow
++import asyncio
+ import logging
+-from typing import Any, Dict, Optional, Tuple
++from typing import Any, Callable, Dict, Optional, Tuple
+ 
+ from sqlalchemy import select
+ from sqlalchemy.ext.asyncio import AsyncSession
+@@ -32,6 +33,193 @@ from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
+ 
+ logger = logging.getLogger(__name__)
+ 
++#: Trading-critical fail-mark durability plan (prod position #5160: the
++#: "marking as failed" log printed but the commit was lost to SQLAlchemy
++#: QueuePool exhaustion, leaving the row `open`). Attempt 1 commits on the
++#: caller's session; attempt 2 retries there after rollback (doomed-tx
++#: transient); later attempts each open a FRESH short session from the
++#: write-pool factory, commit, and close. Backoff sleeps run with NO
++#: connection checked out, so retries never squat pool slots.
++FAIL_MARK_MAX_ATTEMPTS = 4
++FAIL_MARK_RETRY_DELAYS = (0.2, 0.5, 1.0)
++
++
++def _stamp_position_failed(position: Position, message: str) -> None:
++    """Stamp fail-mark fields. Idempotent — safe to re-apply on retry."""
++    position.status = "failed"
++    position.last_error_message = message
++    position.last_error_timestamp = utcnow()
++    position.closed_at = utcnow()
++
++
++def _audit_fail_mark(event: str, position_id: Any, **fields: Any) -> None:
++    """Best-effort structured audit emit for fail-mark outcomes (never raises)."""
++    try:
++        from app.services.realmoney_audit import record_event
++        record_event(event, position_id=position_id, **fields)
++    except Exception:
++        logger.debug("fail-mark audit emit failed", exc_info=True)
++
++
++async def _commit_fail_mark(session: AsyncSession, protect: bool) -> None:
++    if protect:
++        await asyncio.shield(session.commit())
++    else:
++        await session.commit()
++
++
++async def _verify_position_failed(session: AsyncSession, position: Position) -> bool:
++    """Read-your-write: re-read the just-committed row and confirm `failed`."""
++    try:
++        await session.refresh(position)
++    except Exception:
++        logger.error(
++            "Fail-mark verification read for position %s failed",
++            getattr(position, "id", "?"), exc_info=True,
++        )
++        return False
++    return getattr(position, "status", None) == "failed"
++
++
++async def _rewrite_failed_in_fresh_session(
++    session_factory: Callable[[], AsyncSession],
++    position_id: Any,
++    message: str,
++    protect: bool,
++) -> bool:
++    """One dedicated short transaction: load by id, stamp, commit, verify, close."""
++    try:
++        async with session_factory() as session:
++            fresh = await session.get(Position, position_id)
++            if fresh is None:
++                logger.critical(
++                    "DROPPED fail-mark for position %s: row not found in fresh session",
++                    position_id,
++                )
++                _audit_fail_mark("position_fail_mark_dropped", position_id, reason="row-not-found")
++                return False
++            _stamp_position_failed(fresh, message)
++            await _commit_fail_mark(session, protect)
++            if await _verify_position_failed(session, fresh):
++                return True
++            logger.critical(
++                "DROPPED fail-mark for position %s: committed but row does not read back as failed",
++                position_id,
++            )
++            _audit_fail_mark("position_fail_mark_dropped", position_id, reason="verify-mismatch")
++            return False
++    except asyncio.CancelledError:
++        raise
++    except Exception:
++        logger.error(
++            "Dedicated fail-mark transaction for position %s failed",
++            position_id, exc_info=True,
++        )
++        return False
++
++
++async def mark_position_failed_durable(
++    db: AsyncSession,
++    position: Position,
++    message: str,
++    *,
++    session_factory: Optional[Callable[[], AsyncSession]] = None,
++    max_attempts: int = FAIL_MARK_MAX_ATTEMPTS,
++    protect_commit_from_cancellation: bool = False,
++) -> bool:
++    """Persist a new-position fail-mark durably. Fail-closed: never silently lost.
++
++    Returns True only when the row verifiably reads back `failed` AFTER the
++    success log is emitted (the incident bug was logging "marking as failed"
++    BEFORE the commit, then losing the commit). Returns False when every
++    attempt failed — logged CRITICAL plus an audit event, never a silent
++    `open` row. Never raises (except CancelledError, which shielded callers
++    already handle).
++    """
++    pid = getattr(position, "id", "?")
++    if session_factory is None:
++        from app.database import async_session_maker
++        session_factory = async_session_maker
++
++    _stamp_position_failed(position, message)
++    try:
++        await _commit_fail_mark(db, protect_commit_from_cancellation)
++    except asyncio.CancelledError:
++        raise
++    except Exception:
++        logger.error(
++            "Fail-mark commit for position %s failed on caller session; retrying",
++            pid, exc_info=True,
++        )
++    else:
++        if await _verify_position_failed(db, position):
++            logger.warning("Position %s marked failed (initial buy failed)", pid)
++            _audit_fail_mark("position_fail_marked", pid, attempts=1)
++            return True
++        logger.error(
++            "Fail-mark for position %s did not verify on caller session; retrying",
++            pid,
++        )
++
++    attempts = 1
++    try:
++        await db.rollback()
++    except Exception:
++        logger.critical(
++            "Rollback before fail-mark retry for position %s failed", pid, exc_info=True,
++        )
++    _stamp_position_failed(position, message)
++    attempts += 1
++    try:
++        await _commit_fail_mark(db, protect_commit_from_cancellation)
++    except asyncio.CancelledError:
++        raise
++    except Exception:
++        logger.error(
++            "Fail-mark retry commit for position %s failed; falling back to dedicated transactions",
++            pid, exc_info=True,
++        )
++    else:
++        if await _verify_position_failed(db, position):
++            logger.warning("Position %s marked failed (initial buy failed)", pid)
++            _audit_fail_mark("position_fail_marked", pid, attempts=attempts)
++            return True
++        logger.error(
++            "Fail-mark for position %s did not verify on retry; falling back to dedicated transactions",
++            pid,
++        )
++
++    delay_idx = 0
++    while attempts < max_attempts:
++        if delay_idx < len(FAIL_MARK_RETRY_DELAYS):
++            delay = FAIL_MARK_RETRY_DELAYS[delay_idx]
++            delay_idx += 1
++            if protect_commit_from_cancellation:
++                await asyncio.shield(asyncio.sleep(delay))
++            else:
++                await asyncio.sleep(delay)
++        attempts += 1
++        try:
++            await db.rollback()
++        except Exception:
++            logger.critical(
++                "Rollback before fail-mark retry for position %s failed", pid, exc_info=True,
++            )
++        if await _rewrite_failed_in_fresh_session(
++            session_factory, pid, message, protect_commit_from_cancellation,
++        ):
++            logger.warning("Position %s marked failed (initial buy failed)", pid)
++            _audit_fail_mark("position_fail_marked", pid, attempts=attempts, dedicated_tx=True)
++            return True
++
++    logger.critical(
++        "DROPPED fail-mark for position %s after %d attempts: row may still read `open` — "
++        "manual reconciliation required",
++        pid, attempts,
++    )
++    _audit_fail_mark("position_fail_mark_dropped", pid, reason="attempts-exhausted", attempts=attempts)
++    return False
++
+ 
+ def _validate_stable_order_account(bot: Bot, position: Position) -> int:
+     account_id = getattr(bot, "account_id", None)
+@@ -473,7 +661,18 @@ async def _submit_buy_market_order(
+             try:
+                 await db.commit()
+             except Exception:
+-                pass  # Don't mask the original error
++                # Fail-closed: the error state on the position was NOT
++                # persisted. Shout (the original exception still propagates),
++                # never silently drop the write.
++                logger.error(
++                    "DROPPED buy-error state for position %s: commit failed",
++                    getattr(position, "id", "?"), exc_info=True,
++                )
++                _audit_fail_mark(
++                    "buy_error_state_dropped",
++                    getattr(position, "id", "?"),
++                    error=str(e),
++                )
+         raise
+ 
+     finally:
+diff --git a/backend/app/trading_engine/signal_processor/buy_decision.py b/backend/app/trading_engine/signal_processor/buy_decision.py
+index b4b65dd6f..78bd56d0f 100644
+--- a/backend/app/trading_engine/signal_processor/buy_decision.py
++++ b/backend/app/trading_engine/signal_processor/buy_decision.py
+@@ -8,7 +8,6 @@ code-quality Phase 5.1.
+ import asyncio
+ import logging
+ import weakref
+-from app.utils.timeutil import utcnow
+ from typing import Any, Dict, Optional, Tuple
+ 
+ from sqlalchemy import select
+@@ -51,6 +50,7 @@ async def _fail_new_position(
+     message: str,
+     *,
+     protect_commit_from_cancellation: bool = False,
++    session_factory=None,
+ ) -> None:
+     """Mark a newly-created position as failed instead of leaving it
+     orphaned open with zero fill and no recorded reason.
+@@ -66,59 +66,21 @@ async def _fail_new_position(
+     fedora.local: position #3942, stuck 17+ hours after Coinbase rejected
+     the base order ("Orderbook is in limit only mode").
+ 
+-    protect_commit_from_cancellation=True shields the commit itself with
+-    asyncio.shield — use from inside a CancelledError handler (or anywhere a
+-    watchdog cancellation may land mid-cleanup), where a second cancellation
+-    could otherwise interrupt the commit and leave the position stuck open
+-    anyway (prod position #5056: executor-committed error, status open).
+-
+-    Never raises: a failed commit is rolled back and retried once (a doomed
+-    transaction or transient connection loss right after the executor's own
+-    error commit must not orphan the position), and a still-failing marking
+-    is logged critically. Anything else pending on this session was already
+-    uncommittable once the first commit failed, so the fallback rollback
+-    loses nothing salvageable (e.g. a pending AI log row is only discarded
+-    when it could not have been committed anyway).
+-    """
+-    pid = getattr(position, "id", "?")
++    Durability (prod position #5160: the mark log printed but the commit
++    was lost to QueuePool exhaustion, leaving the row `open`): delegates to
++    buy_executor.mark_position_failed_durable — bounded retry with dedicated
++    short transactions, then a read-your-write verification. The success log
++    is emitted only AFTER the verified commit; a total failure is logged
++    critically (never a silent `open` row).
+ 
+-    async def _rollback_remark_and_commit() -> None:
+-        try:
+-            await db.rollback()
+-        except Exception:
+-            logger.critical(
+-                "Rollback before fail-marking position %s failed", pid, exc_info=True,
+-            )
+-        db.add(position)
+-        position.status = "failed"
+-        position.last_error_message = message
+-        position.last_error_timestamp = utcnow()
+-        position.closed_at = utcnow()
+-        await db.commit()
+-
+-    position.status = "failed"
+-    position.last_error_message = message
+-    position.last_error_timestamp = utcnow()
+-    position.closed_at = utcnow()
+-    try:
+-        if protect_commit_from_cancellation:
+-            await asyncio.shield(db.commit())
+-        else:
+-            await db.commit()
+-    except Exception:
+-        logger.critical(
+-            "Fail-marking commit for position %s failed; rolling back and retrying",
+-            pid, exc_info=True,
+-        )
+-        try:
+-            if protect_commit_from_cancellation:
+-                await asyncio.shield(_rollback_remark_and_commit())
+-            else:
+-                await _rollback_remark_and_commit()
+-        except Exception:
+-            logger.critical(
+-                "Could not fail position %s", pid, exc_info=True,
+-            )
++    Never raises: see mark_position_failed_durable.
++    """
++    from app.trading_engine.buy_executor import mark_position_failed_durable
++    await mark_position_failed_durable(
++        db, position, message,
++        session_factory=session_factory,
++        protect_commit_from_cancellation=protect_commit_from_cancellation,
++    )
+ 
+ 
+ # Per-bot locks to prevent concurrent pair tasks from exceeding
+@@ -699,7 +661,9 @@ async def _execute_buy_trade(
+         # If this was a new position and trade failed, mark it as failed (don't leave orphaned)
+         if is_new_position:
+             if position:
+-                logger.warning(f"  🗑️ Marking position {position.id} as failed (initial buy failed)")
++                # The "marked failed" log is emitted by _fail_new_position
++                # itself, only AFTER the commit verifies (prod #5160 logged
++                # the mark before the commit, then lost the commit).
+                 await _fail_new_position(
+                     db, position, f"Initial buy failed: {str(e)}",
+                     protect_commit_from_cancellation=True,
+diff --git a/backend/tests/trading_engine/test_empty_open_position_regression.py b/backend/tests/trading_engine/test_empty_open_position_regression.py
+index 9aaf8def4..2bc4858c1 100644
+--- a/backend/tests/trading_engine/test_empty_open_position_regression.py
++++ b/backend/tests/trading_engine/test_empty_open_position_regression.py
+@@ -9,11 +9,13 @@ Uses a REAL SQLite session and the REAL position-create → dispatch →
+ preflight checks are stubbed) so session/transaction behavior matches prod.
+ """
+ import asyncio
++import logging
+ from unittest.mock import AsyncMock, MagicMock, patch
+ 
+ import httpx
+ import pytest
+ from sqlalchemy import select
++from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+ 
+ from app.market_stream.entry_authorizer import (
+     EntryAttemptCompleteOutcome,
+@@ -26,6 +28,7 @@ from app.market_stream.entry_authorizer import (
+ from app.market_stream.execution_fence import ExecutionDecision
+ from app.market_stream.route_ownership import OwnershipEngine
+ from app.models import OrderHistory, Position
++from app.trading_engine.buy_executor import mark_position_failed_durable
+ from app.trading_engine.signal_processor.buy_decision import (
+     _execute_buy_trade,
+     _fail_new_position,
+@@ -264,3 +267,120 @@ async def test_cancellation_during_fail_commit_still_lands_marking(db_session):
+     # would discard its unflushed marking).
+     await asyncio.wait_for(committed.wait(), timeout=10)
+     await _assert_single_failed_empty_position(db_session)
++
++
++_SCHEMA_MAP = {
++    "auth": None, "trading": None, "reporting": None,
++    "social": None, "content": None, "system": None,
++}
++
++
++async def _file_backed_maker(tmp_path):
++    """Dedicated file-backed SQLite engine (mirrors conftest's schema map).
++
++    File-backed so a row committed through one session is visible to the
++    dedicated short sessions the durable fail-mark opens — the same
++    cross-session visibility prod gets from Postgres.
++    """
++    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
++
++    from app.models import Base
++
++    engine = create_async_engine(
++        f"sqlite+aiosqlite:///{tmp_path}/failmark.db",
++        echo=False,
++        execution_options={"schema_translate_map": _SCHEMA_MAP},
++    )
++    async with engine.begin() as conn:
++        await conn.run_sync(Base.metadata.create_all)
++    maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
++    return engine, maker
++
++
++async def _insert_open_position(maker):
++    async with maker() as session:
++        position = Position(
++            bot_id=41, account_id=10, user_id=7, product_id="XSGD-USDC",
++            status="open", initial_quote_balance=100.0, max_quote_allowed=25.0,
++            total_quote_spent=0.0, total_base_acquired=0.0,
++        )
++        session.add(position)
++        await session.commit()
++        return position.id
++
++
++def _doomed_commit():
++    raise PoolTimeoutError("QueuePool limit of size 12 overflow 7 reached, connection timed out")
++
++
++@pytest.mark.asyncio
++async def test_pool_exhaustion_fail_mark_survives_via_dedicated_tx(tmp_path, caplog):
++    """Prod #5160: the caller session's commit is lost to QueuePool
++    exhaustion (every commit on it raises the pool timeout). The mark must
++    still land via a dedicated short transaction — the row reads back
++    failed, and the success log is emitted only after that verification.
++    """
++    engine, maker = await _file_backed_maker(tmp_path)
++    try:
++        pid = await _insert_open_position(maker)
++        async with maker() as db:
++            position = await db.get(Position, pid)
++            assert position.status == "open"
++            db.commit = _doomed_commit
++            with caplog.at_level(logging.DEBUG):
++                ok = await mark_position_failed_durable(
++                    db, position, "Initial buy failed: pool exhausted",
++                    session_factory=maker,
++                )
++            assert ok is True
++            success_logs = [
++                r for r in caplog.records
++                if "marked failed" in r.message and str(pid) in r.message
++            ]
++            assert len(success_logs) == 1
++            assert success_logs[0].levelno == logging.WARNING
++
++        async with maker() as check:
++            row = await check.get(Position, pid)
++            assert row.status == "failed"
++            assert row.last_error_message == "Initial buy failed: pool exhausted"
++            assert row.closed_at is not None
++    finally:
++        await engine.dispose()
++
++
++@pytest.mark.asyncio
++async def test_fail_mark_total_loss_shouts_never_silent(tmp_path, caplog):
++    """When every commit path is dead (caller session AND fresh sessions),
++    the mark must be LOUDLY reported (CRITICAL + False) — never a silent
++    `open` row.
++    """
++    engine, maker = await _file_backed_maker(tmp_path)
++    try:
++        pid = await _insert_open_position(maker)
++
++        def _refusing_factory():
++            raise PoolTimeoutError("QueuePool limit of size 12 overflow 7 reached")
++
++        async with maker() as db:
++            position = await db.get(Position, pid)
++            db.commit = _doomed_commit
++            with caplog.at_level(logging.DEBUG):
++                ok = await mark_position_failed_durable(
++                    db, position, "Initial buy failed: pool exhausted",
++                    session_factory=_refusing_factory, max_attempts=3,
++                )
++            assert ok is False
++
++        dropped = [
++            r for r in caplog.records
++            if r.levelno == logging.CRITICAL and "DROPPED fail-mark" in r.message
++        ]
++        assert dropped, "total fail-mark loss must be logged CRITICAL, never silent"
++        assert any(str(pid) in r.message for r in dropped)
++
++        async with maker() as check:
++            row = await check.get(Position, pid)
++            assert row.status == "open"  # the loss is real — but it shouted
++    finally:
++        await engine.dispose()
+diff --git a/docs/symbol_registry.json b/docs/symbol_registry.json
+index b62e049f0..aa9ff69d9 100644
+--- a/docs/symbol_registry.json
++++ b/docs/symbol_registry.json
+@@ -694,7 +694,8 @@
+       "get_pool_capacity_snapshot",
+       "get_read_db",
+       "get_sync_engine",
+-      "init_db"
++      "init_db",
++      "run_noncritical_write"
+     ]
+   },
+   "backend/app/encryption.py": {
+@@ -5675,6 +5676,8 @@
+   "backend/app/trading_engine/buy_executor.py": {
+     "classes": {},
+     "functions": [
++      "_audit_fail_mark",
++      "_commit_fail_mark",
+       "_create_buy_trade_record",
+       "_find_existing_paper_buy_replay",
+       "_find_existing_stable_buy_trade",
+@@ -5683,11 +5686,15 @@
+       "_post_buy_operations",
+       "_reconcile_buy_fill",
+       "_resolve_buy_order_identity",
++      "_rewrite_failed_in_fresh_session",
++      "_stamp_position_failed",
+       "_submit_buy_market_order",
+       "_validate_and_reject",
+       "_validate_stable_order_account",
++      "_verify_position_failed",
+       "execute_buy",
+-      "execute_limit_buy"
++      "execute_limit_buy",
++      "mark_position_failed_durable"
+     ]
+   },
+   "backend/app/trading_engine/buy_executor_close_short.py": {

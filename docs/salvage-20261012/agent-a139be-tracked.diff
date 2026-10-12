@@ -1,0 +1,337 @@
+diff --git a/backend/app/trading_engine/signal_processor/buy_decision.py b/backend/app/trading_engine/signal_processor/buy_decision.py
+index 27031d415..f9cb7f5df 100644
+--- a/backend/app/trading_engine/signal_processor/buy_decision.py
++++ b/backend/app/trading_engine/signal_processor/buy_decision.py
+@@ -35,7 +35,7 @@ from app.trading_engine.position_manager import (
+ )
+ from app.trading_engine.sell_executor_short import execute_sell_short
+ from app.services.order_validation import (
+-    apply_sellable_floor, get_product_minimums, validate_order_size,
++    get_product_minimums, validate_order_size,
+ )
+ from app.trading_engine.signal_processor._shared import (
+     _is_duplicate_failed_order,
+@@ -46,6 +46,9 @@ from app.trading_engine.soft_ceiling_config import is_soft_ceiling_enabled
+ from app.trading_engine.trade_context import TradeContext
+ from app.trading_engine.signal_processor.post_admission_checks import (
+     _run_post_admission_checks,
++    _enforce_sellable_floor,
++    _prevalidate_buy_order,
++    _verify_buy_balance_toctou,
+ )
+ from app.trading_engine.signal_processor.buy_ceiling_reservation import (
+     _bot_ceiling_reservations,
+@@ -835,118 +838,6 @@ async def _prevalidate_new_entry_slippage(
+     }
+ 
+ 
+-async def _enforce_sellable_floor(
+-    ctx: TradeContext, quote_amount: float, quote_balance: float,
+-    signal_data: Dict[str, Any],
+-) -> tuple:
+-    """Raise a base/safety/grace buy to the sellable floor, or hold.
+-
+-    A buy that clears only the BUY minimum can leave a position worth less than
+-    the SELL minimum after fee + base_increment flooring (take-profit could never
+-    sell it). Rounds up when the remaining budget (quote_balance) allows, else
+-    holds with a clear reason. Spot longs only. Returns (quote_amount, hold_result).
+-    """
+-    if (
+-        signal_data.get("direction", "long") == "short"
+-        or getattr(ctx.bot, "market_type", "spot") == "perps"
+-    ):
+-        return quote_amount, None
+-    amount, reason = await apply_sellable_floor(
+-        ctx.exchange, ctx.product_id, ctx.current_price, quote_amount, quote_balance,
+-    )
+-    if reason is None:
+-        return amount, None
+-    logger.warning("  🚫 %s", reason)
+-    return quote_amount, {
+-        "action": "hold",
+-        "reason": reason[0].upper() + reason[1:],
+-        "signal": signal_data,
+-    }
+-
+-
+-async def _prevalidate_buy_order(
+-    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
+-) -> Optional[Dict[str, Any]]:
+-    """Pre-validate order size against exchange minimums BEFORE creating position.
+-
+-    This prevents a flood of failed positions when the budget is too thin
+-    (e.g., 15% of $12 split by 20 deals = $0.09, below Coinbase's $1 minimum).
+-    Returns a "hold" result dict when validation fails, else None.
+-    """
+-    db, exchange = ctx.db, ctx.exchange
+-    bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
+-    is_valid, validation_error = await validate_order_size(
+-        exchange, product_id, quote_amount=quote_amount,
+-    )
+-    if not is_valid:
+-        logger.warning(f"  🚫 Order size pre-validation failed: {validation_error}")
+-        # Log to indicator_logs so the user can see why buys are being skipped
+-        await log_indicator_evaluation(
+-            db=db,
+-            bot_id=bot.id,
+-            product_id=product_id,
+-            phase="order_size_prevalidation",
+-            conditions_met=False,
+-            conditions_detail=[{
+-                "type": "order_minimum",
+-                "indicator": "quote_amount",
+-                "operator": ">=",
+-                "threshold": None,  # min is in validation_error string
+-                "actual_value": quote_amount,
+-                "result": False,
+-                "reason": validation_error,
+-            }],
+-            indicators_snapshot=signal_data.get("indicators", {}),
+-            current_price=current_price,
+-        )
+-        return {
+-            "action": "hold",
+-            "reason": f"Order size below exchange minimum: {validation_error}",
+-            "signal": signal_data,
+-        }
+-    return None
+-
+-
+-async def _verify_buy_balance_toctou(
+-    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
+-) -> Optional[Dict[str, Any]]:
+-    """Re-validate available balance just before order execution to guard
+-    against TOCTOU: a concurrent pair task for the same bot could have
+-    consumed part of the budget between _calculate_budget() and here.
+-
+-    Returns a "hold" result dict when the balance is short/unverifiable, else None.
+-    """
+-    exchange, product_id = ctx.exchange, ctx.product_id
+-    quote_currency = get_quote_currency(product_id)
+-    try:
+-        balance_info = await exchange.get_balance(quote_currency)
+-        fresh_available = float(balance_info.get("available", 0))
+-        if fresh_available < quote_amount:
+-            logger.warning(
+-                f"  🚫 Budget TOCTOU guard: available {quote_currency} balance "
+-                f"({fresh_available:.8f}) < quote_amount ({quote_amount:.8f}) — "
+-                f"another pair task likely consumed the budget"
+-            )
+-            return {
+-                "action": "hold",
+-                "reason": f"Insufficient {quote_currency} balance at execution time "
+-                          f"({fresh_available:.8f} < {quote_amount:.8f})",
+-                "signal": signal_data,
+-            }
+-    except Exception as e:
+-        # Fail CLOSED: if we can't verify the balance, hold rather than risk
+-        # overdrawing the account.  Multiple concurrent pair tasks could all
+-        # proceed with stale balance assumptions, collectively over-spending.
+-        logger.warning(
+-            f"  🚫 Budget TOCTOU guard: could not verify {quote_currency} balance ({e}) — holding"
+-        )
+-        return {
+-            "action": "hold",
+-            "reason": f"Balance verification failed for {quote_currency}: {e}",
+-            "signal": signal_data,
+-        }
+-    return None
+-
+ 
+ async def _create_position_for_buy(
+     ctx: TradeContext, quote_balance: float, quote_amount: float,
+diff --git a/backend/app/trading_engine/signal_processor/post_admission_checks.py b/backend/app/trading_engine/signal_processor/post_admission_checks.py
+index ec5dfef49..a89df0d29 100644
+--- a/backend/app/trading_engine/signal_processor/post_admission_checks.py
++++ b/backend/app/trading_engine/signal_processor/post_admission_checks.py
+@@ -8,10 +8,15 @@ ratchets down one slot per rejected cycle.
+ from __future__ import annotations
+ 
+ import logging
+-from typing import Optional, Tuple
++from typing import Any, Dict, Optional, Tuple
+ 
++from app.services.order_validation import (
++    apply_sellable_floor,
++    validate_order_size,
++)
+ from app.trading_engine.position_manager import get_deal_cooldown_remaining
+ from app.trading_engine.trade_context import TradeContext
++from app.utils.product_helpers import get_quote_currency
+ 
+ from .buy_ceiling_reservation import _release_ceiling_reservation
+ 
+@@ -66,3 +71,117 @@ async def _run_post_admission_checks(
+             return True, spec_reason, open_positions_count
+ 
+     return False, "", open_positions_count
++
++
++async def _enforce_sellable_floor(
++    ctx: TradeContext, quote_amount: float, quote_balance: float,
++    signal_data: Dict[str, Any],
++) -> Tuple[float, Optional[Dict[str, Any]]]:
++    """Raise a base/safety/grace buy to the sellable floor, or hold.
++
++    A buy that clears only the BUY minimum can leave a position worth less than
++    the SELL minimum after fee + base_increment flooring (take-profit could never
++    sell it). Rounds up when the remaining budget (quote_balance) allows, else
++    holds with a clear reason. Spot longs only. Returns (quote_amount, hold_result).
++    """
++    if (
++        signal_data.get("direction", "long") == "short"
++        or getattr(ctx.bot, "market_type", "spot") == "perps"
++    ):
++        return quote_amount, None
++    amount, reason = await apply_sellable_floor(
++        ctx.exchange, ctx.product_id, ctx.current_price, quote_amount, quote_balance,
++    )
++    if reason is None:
++        return amount, None
++    logger.warning("  🚫 %s", reason)
++    return quote_amount, {
++        "action": "hold",
++        "reason": reason[0].upper() + reason[1:],
++        "signal": signal_data,
++    }
++
++
++async def _prevalidate_buy_order(
++    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
++) -> Optional[Dict[str, Any]]:
++    """Pre-validate order size against exchange minimums BEFORE creating position.
++
++    This prevents a flood of failed positions when the budget is too thin
++    (e.g., 15% of $12 split by 20 deals = $0.09, below Coinbase's $1 minimum).
++    Returns a "hold" result dict when validation fails, else None.
++    """
++    db, exchange = ctx.db, ctx.exchange
++    bot, product_id, current_price = ctx.bot, ctx.product_id, ctx.current_price
++    is_valid, validation_error = await validate_order_size(
++        exchange, product_id, quote_amount=quote_amount,
++    )
++    if not is_valid:
++        logger.warning(f"  🚫 Order size pre-validation failed: {validation_error}")
++        # Log to indicator_logs so the user can see why buys are being skipped
++        from app.trading_engine.signal_processor.buy_decision import log_indicator_evaluation
++        await log_indicator_evaluation(
++            db=db,
++            bot_id=bot.id,
++            product_id=product_id,
++            phase="order_size_prevalidation",
++            conditions_met=False,
++            conditions_detail=[{
++                "type": "order_minimum",
++                "indicator": "quote_amount",
++                "operator": ">=",
++                "threshold": None,  # min is in validation_error string
++                "actual_value": quote_amount,
++                "result": False,
++                "reason": validation_error,
++            }],
++            indicators_snapshot=signal_data.get("indicators", {}),
++            current_price=current_price,
++        )
++        return {
++            "action": "hold",
++            "reason": f"Order size below exchange minimum: {validation_error}",
++            "signal": signal_data,
++        }
++    return None
++
++
++async def _verify_buy_balance_toctou(
++    ctx: TradeContext, quote_amount: float, signal_data: Dict[str, Any],
++) -> Optional[Dict[str, Any]]:
++    """Re-validate available balance just before order execution to guard
++    against TOCTOU: a concurrent pair task for the same bot could have
++    consumed part of the budget between _calculate_budget() and here.
++
++    Returns a "hold" result dict when the balance is short/unverifiable, else None.
++    """
++    exchange, product_id = ctx.exchange, ctx.product_id
++    quote_currency = get_quote_currency(product_id)
++    try:
++        balance_info = await exchange.get_balance(quote_currency)
++        fresh_available = float(balance_info.get("available", 0))
++        if fresh_available < quote_amount:
++            logger.warning(
++                f"  🚫 Budget TOCTOU guard: available {quote_currency} balance "
++                f"({fresh_available:.8f}) < quote_amount ({quote_amount:.8f}) — "
++                f"another pair task likely consumed the budget"
++            )
++            return {
++                "action": "hold",
++                "reason": f"Insufficient {quote_currency} balance at execution time "
++                          f"({fresh_available:.8f} < {quote_amount:.8f})",
++                "signal": signal_data,
++            }
++    except Exception as e:
++        # Fail CLOSED: if we can't verify the balance, hold rather than risk
++        # overdrawing the account.  Multiple concurrent pair tasks could all
++        # proceed with stale balance assumptions, collectively over-spending.
++        logger.warning(
++            f"  🚫 Budget TOCTOU guard: could not verify {quote_currency} balance ({e}) — holding"
++        )
++        return {
++            "action": "hold",
++            "reason": f"Balance verification failed for {quote_currency}: {e}",
++            "signal": signal_data,
++        }
++    return None
+diff --git a/backend/tests/trading_engine/test_buy_decision_prevalidation.py b/backend/tests/trading_engine/test_buy_decision_prevalidation.py
+index ecc184eb9..25bf69bd4 100644
+--- a/backend/tests/trading_engine/test_buy_decision_prevalidation.py
++++ b/backend/tests/trading_engine/test_buy_decision_prevalidation.py
+@@ -230,51 +230,4 @@ async def test_toctou_reads_the_quote_currency_of_the_traded_pair():
+     assert "Insufficient BTC balance at execution time" in result["reason"]
+ 
+ 
+-# --------------------------------------------------------------------------
+-# Call-through: the guards must actually stop a real _execute_buy_trade
+-# --------------------------------------------------------------------------
+-
+-@pytest.mark.asyncio
+-async def test_call_through_toctou_hold_blocks_order_submission_for_real():
+-    """Drive _execute_buy_trade with NEITHER guard patched, so the production
+-    bodies run on the real money path. A racing pair task that already spent
+-    the budget must stop the order before any position is created."""
+-    from app.trading_engine.signal_processor.buy_decision import _execute_buy_trade
+-
+-    exchange = _exchange(quote_min_size="1.00", balance=9.50)
+-    exchange.get_btc_usd_price.return_value = 60_000.0
+-    ctx = _context(exchange)
+-    signal_data = {"signal_type": "buy", "direction": "long"}
+-
+-    with patch(_LOG_TARGET, new_callable=AsyncMock):
+-        result = await _execute_buy_trade(
+-            ctx, None, 25.0, 100.0, signal_data, 100.0, "entry matched",
+-        )
+-
+-    assert result["action"] == "hold"
+-    assert "Insufficient USD balance at execution time" in result["reason"]
+-    # Held before anything downstream could size, create, or submit an order.
+-    exchange.get_balance.assert_awaited_once_with(QUOTE)
+ 
+-
+-@pytest.mark.asyncio
+-async def test_call_through_order_size_hold_blocks_order_submission_for_real():
+-    """Same call-through for the exchange-minimum guard: a $0.09 order on a
+-    $1-minimum pair must never reach order submission."""
+-    from app.trading_engine.signal_processor.buy_decision import _execute_buy_trade
+-
+-    exchange = _exchange(quote_min_size="1.00", balance=100.0)
+-    exchange.get_btc_usd_price.return_value = 60_000.0
+-    ctx = _context(exchange)
+-    signal_data = {"signal_type": "buy", "direction": "long"}
+-
+-    with patch(_LOG_TARGET, new_callable=AsyncMock) as log_eval:
+-        result = await _execute_buy_trade(
+-            ctx, None, 0.09, 100.0, signal_data, 100.0, "entry matched",
+-        )
+-
+-    assert result["action"] == "hold"
+-    assert "below exchange minimum" in result["reason"]
+-    # Balance was never re-checked: the size guard short-circuited first.
+-    exchange.get_balance.assert_not_awaited()
+-    log_eval.assert_awaited_once()
