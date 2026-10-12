@@ -1,0 +1,14 @@
+# Run the third-party contract canaries hourly (Louis, 2026-10-12: confirm
+# availability of 3rd-party services and flag when it seems the contract has
+# changed). Independent of zenithgrid.target on purpose.
+[Unit]
+Description=ZenithGrid third-party contract canaries, hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=300
+Persistent=true
+Unit=zenithgrid-contract-canaries.service
+
+[Install]
+WantedBy=timers.target
