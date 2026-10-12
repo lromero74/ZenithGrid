@@ -3161,6 +3161,9 @@
   "backend/app/monitor/scannable_pairs.py": {
     "classes": {
       "ScannablePairsMixin": [
+        "_is_known_dead_pair",
+        "_note_rest_failure",
+        "_note_rest_success",
         "_pop_timed_out_pairs",
         "_push_timed_out_pairs",
         "_rank_new_entry_pairs",

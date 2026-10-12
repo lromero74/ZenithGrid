@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.62.6] - 2026-10-12
+
+### Fixed
+
+- Scannable scans now skip listed-but-dead products after 3 consecutive REST failures (400/empty) with a 24h cooldown
+  and re-probe, so dead pairs (e.g. COMP-BTC, XTZ-BTC) stop burning full fetch timeouts every cycle; pairs with open
+  positions are always still scanned.
+
 ## [v3.62.5] - 2026-10-12
 
 ### Fixed
