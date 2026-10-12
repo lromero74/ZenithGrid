@@ -1965,6 +1965,7 @@
       ]
     },
     "functions": [
+      "_canonical_pass_budgets",
       "merge_canonical_finalizations"
     ]
   },

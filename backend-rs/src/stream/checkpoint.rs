@@ -396,6 +396,18 @@ pub fn decode_candle(
     timeframe: &str,
     raw: &str,
 ) -> Result<ClosedCandle, CheckpointError> {
+    decode_candle_native(product_id, timeframe, raw).map(|(candle, _)| candle)
+}
+
+/// checkpoint._decode_candle with T-cutover2 provenance: the decoded candle
+/// plus its exchange-native flag (absent `e` == provisional, like Python).
+/// The ClosedCandle shape is frozen by golden tests, so provenance travels
+/// alongside, byte-identically.
+pub fn decode_candle_native(
+    product_id: &str,
+    timeframe: &str,
+    raw: &str,
+) -> Result<(ClosedCandle, bool), CheckpointError> {
     decode_inner(product_id, timeframe, raw).map_err(|reason| CheckpointError::Corrupt {
         product_id: product_id.into(),
         timeframe: timeframe.into(),
@@ -403,7 +415,25 @@ pub fn decode_candle(
     })
 }
 
-fn decode_inner(product_id: &str, timeframe: &str, raw: &str) -> Result<ClosedCandle, String> {
+/// checkpoint._encode_fields with T-cutover2 provenance: byte-identical to
+/// Python, emitting the optional v2 `e` key only when native.
+pub fn encode_candle_native(
+    candle: &ClosedCandle,
+    exchange_native: bool,
+) -> Result<String, CheckpointError> {
+    let mut encoded = encode_candle(candle)?;
+    if exchange_native {
+        encoded.pop();
+        encoded.push_str(",\"e\":true}");
+    }
+    Ok(encoded)
+}
+
+fn decode_inner(
+    product_id: &str,
+    timeframe: &str,
+    raw: &str,
+) -> Result<(ClosedCandle, bool), String> {
     let payload: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let obj = payload.as_object();
     let version = obj.and_then(|o| o.get("v")).and_then(strict_int);
@@ -430,6 +460,8 @@ fn decode_inner(product_id: &str, timeframe: &str, raw: &str) -> Result<ClosedCa
         *slot = parse_py_decimal(v)?;
     }
     let (mut synthetic, mut synthetic_count, mut synthetic_total) = (false, 0, 0);
+    // T-cutover2 provenance: absent == provisional, exactly like Python.
+    let mut exchange_native = false;
     if version == 2 {
         synthetic = field("x")?
             .as_bool()
@@ -438,6 +470,11 @@ fn decode_inner(product_id: &str, timeframe: &str, raw: &str) -> Result<ClosedCa
         match counts {
             [Some(c), Some(t)] if c >= 0 && t >= 0 => (synthetic_count, synthetic_total) = (c, t),
             _ => return Err("checkpoint synthetic counts must be non-negative integers".into()),
+        }
+        if let Some(e) = obj.get("e") {
+            exchange_native = e
+                .as_bool()
+                .ok_or("checkpoint exchange-native flag must be boolean")?;
         }
     }
     let [open, high, low, close, volume] = prices;
@@ -456,7 +493,7 @@ fn decode_inner(product_id: &str, timeframe: &str, raw: &str) -> Result<ClosedCa
         synthetic_total,
     };
     candle.validate()?;
-    Ok(candle)
+    Ok((candle, exchange_native))
 }
 
 pub type Series = (String, String);
@@ -1885,6 +1922,61 @@ mod tests {
     #[test]
     fn fnv_second_basis_is_documented() {
         assert_eq!(FNV_BASIS_2, FNV_BASIS_1 ^ 0x9E37_79B9);
+    }
+
+    /// T-cutover2 provenance bytes: Python==Rust on the optional v2 `e` key.
+    /// The encoded literal was produced by Python `_encode_fields`.
+    #[test]
+    fn exchange_native_codec_matches_python_bytes() {
+        use rust_decimal::Decimal;
+
+        let candle = ClosedCandle {
+            product_id: "BTC-USD".into(),
+            timeframe: "FIVE_MINUTE".into(),
+            start: 1767268800,
+            open: Decimal::from(99),
+            high: Decimal::from(101),
+            low: Decimal::from(98),
+            close: Decimal::from(100),
+            volume: Decimal::from(2),
+            trade_count: 1,
+            synthetic: false,
+            synthetic_count: 0,
+            synthetic_total: 0,
+        };
+        // Flag off: byte-identical to before (no `e` key).
+        assert_eq!(
+            encode_candle_native(&candle, false).unwrap(),
+            "{\"v\":2,\"s\":1767268800,\"o\":\"99\",\"h\":\"101\",\"l\":\"98\",\
+             \"c\":\"100\",\"q\":\"2\",\"n\":1,\"x\":false,\"xn\":0,\"xt\":0}"
+        );
+        // Flag on: the optional `e` key, exactly as Python emits it.
+        let native_bytes = "{\"v\":2,\"s\":1767268800,\"o\":\"99\",\"h\":\"101\",\"l\":\"98\",\
+            \"c\":\"100\",\"q\":\"2\",\"n\":1,\"x\":false,\"xn\":0,\"xt\":0,\"e\":true}";
+        assert_eq!(encode_candle_native(&candle, true).unwrap(), native_bytes);
+        // Decode round-trips provenance alongside; absent `e` is provisional.
+        let (back, native) = decode_candle_native("BTC-USD", "FIVE_MINUTE", native_bytes).unwrap();
+        assert_eq!(back, candle);
+        assert!(native);
+        let (legacy, provisional) = decode_candle_native(
+            "BTC-USD",
+            "FIVE_MINUTE",
+            "{\"v\":2,\"s\":1767268800,\"o\":\"99\",\"h\":\"101\",\"l\":\"98\",\
+             \"c\":\"100\",\"q\":\"2\",\"n\":1,\"x\":false,\"xn\":0,\"xt\":0}",
+        )
+        .unwrap();
+        assert_eq!(legacy, candle);
+        assert!(!provisional);
+        // A non-boolean `e` fails closed, like Python.
+        assert!(
+            decode_candle_native(
+                "BTC-USD",
+                "FIVE_MINUTE",
+                "{\"v\":2,\"s\":1767268800,\"o\":\"99\",\"h\":\"101\",\"l\":\"98\",\
+                 \"c\":\"100\",\"q\":\"2\",\"n\":1,\"x\":false,\"xn\":0,\"xt\":0,\"e\":1}"
+            )
+            .is_err()
+        );
     }
 
     /// Independent vectors (computed with a throwaway Python FNV-1a, also

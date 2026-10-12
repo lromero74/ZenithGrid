@@ -93,6 +93,12 @@ impl ClosedCandle {
     }
 }
 
+/// utils/candle_utils.NATIVE_TIMEFRAMES: every known timeframe that is not a
+/// synthetic rollup (ONE_MINUTE included, exactly like Python).
+pub fn is_native_timeframe(timeframe: &str) -> bool {
+    super::timeframes::seconds(timeframe).is_some() && !super::timeframes::is_synthetic(timeframe)
+}
+
 /// `datetime.timestamp()` exactly as CPython computes it for aware values:
 /// total microseconds / 10**6, one correctly rounded division.
 pub fn ts(dt: &DateTime<Utc>) -> f64 {
