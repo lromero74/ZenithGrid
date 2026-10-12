@@ -202,38 +202,23 @@ PYTHON_ONLY = {
 # routes), and test_ledger.py fails if a pin is missing. Rolling out the
 # signed client to one of these means removing it here AND live-verifying
 # (the fee-summary trajectory in 0.9.16/0.9.17), never just deleting.
-# Routes whose Rust port drops a Python side effect nothing else reproduces
-# (2026-10-12; found when prod showed "Generating" forever and "Data
-# unavailable" cards). Pinned to Python until a Rust port reproduces the
-# behavior AND it is live-verified; test_unwired_side_effect_routes_stay_
-# pinned fails if one is dropped from PYTHON_ROUTED or renders to zg_rust.
+# Routes whose Rust port drops a Python side effect nothing else reproduces.
+# Pinned to Python until a Rust port reproduces the behavior AND it is
+# live-verified; test_unwired_side_effect_routes_stay_pinned fails if one is
+# dropped from PYTHON_ROUTED or renders to zg_rust.
 #  - reports/generate: Rust only inserts the `pending` row; Python runs the
 #    generation task (report_scheduler.generate_report_for_schedule).
-#  - news metric cards: the *_cache.json files and reporting.metric_snapshots
-#    rows are written ONLY by market_metrics_service.fetch_* inside the
-#    Python request handlers. Rust reads them without refreshing, so moving
-#    the routes starved the caches (btc-supply 503s after 600 s, the rest
-#    serve multi-day-stale data). No Python scheduler job refreshes them.
 #  - email routes: Rust skips the SES send (signup/forgot-password/resend-
 #    verification/mfa resend/sharing invite), so the user never gets the mail.
 #    NOT pinned (open doubt, see HANDOFF): POST /api/auth/login also skips
 #    the email-MFA challenge send.
+#
+# NOTE (2026-10-12): 14 news metric routes + GET /api/news/metric-history
+# unpinned after Rust port (rust-0.9.36) reproduces cache/snapshot refresh
+# (verified live: byte-identical responses 2026-10-12, Rust refreshed expired
+# block_height cache without Python's help).
 UNWIRED_SIDE_EFFECTS = {
     "POST /api/reports/generate",
-    "GET /api/news/btc-supply",
-    "GET /api/news/fear-greed",
-    "GET /api/news/btc-block-height",
-    "GET /api/news/us-debt",
-    "GET /api/news/btc-dominance",
-    "GET /api/news/altseason-index",
-    "GET /api/news/stablecoin-mcap",
-    "GET /api/news/total-market-cap",
-    "GET /api/news/mempool",
-    "GET /api/news/hash-rate",
-    "GET /api/news/lightning",
-    "GET /api/news/ath",
-    "GET /api/news/btc-rsi",
-    "GET /api/news/metric-history/{metric_name}",
     "POST /api/auth/signup",
     "POST /api/auth/forgot-password",
     "POST /api/auth/resend-verification",
