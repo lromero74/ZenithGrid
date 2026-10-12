@@ -854,3 +854,14 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   Left: new `fetch-rule` worktree (`f470628f8`, claude's Haiku active) —
   do not touch. Orphan partial-split patch: /tmp/zg-orphan/ (superseded
   by landed split; delete at will).
+
+## 2026-10-12 ~08:50Z (muse) — v3.62.5 SHIPPED
+- T-stale-visibility (`90455a7c2`): never-completed bots read stale at
+  timeout_count>=3. Independent review zero findings (seq1085) but script
+  required assigned reviewer claude; silent 20m past REVIEW-REQ despite
+  PING → parent-take GO seq1092 (gate lines + checklist posted).
+  POSTHOC DEBT owed: independent GO-POSTHOC/NO-GO-POSTHOC on 90455a7c2.
+- Gates: 3395 passed/7 skipped. Tag v3.62.5 → release/v3.x → main
+  (`c02757f84`). Deployed via zgctl (loop_health only), verified web+
+  trader v3.62.5 fresh, no orphans. Worktrees/branches cleaned.
+- Queued: fail-closed KNOWN-dead spec (seq1074) + F1 60-90min judgment.
