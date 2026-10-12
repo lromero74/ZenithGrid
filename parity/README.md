@@ -14,7 +14,7 @@ backend/venv/bin/python3 -m pytest parity -q --write-ledger  # after porting rou
 - `harness.py`: `pair.call(method, path, token=..., json_body=..., tables=[...])`
   then `.assert_same()`.
 - Mark each scenario with `@pytest.mark.covers("METHOD /path", ...)`.
-- `safety.py`: hard guards so tests can never reach a live exchange account.
+- `safety.py`: hard guards so tests can never reach a live exchange account. Outbound network is blocked for BOTH backends (Python in-process; the Rust subprocess via a blackhole proxy env in `conftest.py`). Never remove it.
 
 Porting a route (TDD): add a scenario with `covers(...)` (red: Rust 404s),
 implement it in `backend-rs/`, go green, regenerate the ledger, commit.

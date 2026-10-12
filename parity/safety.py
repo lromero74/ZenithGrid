@@ -6,9 +6,13 @@
 2. Database: the suite refuses to start unless DATABASE_URL points at the
    throwaway parity cluster (127.0.0.1:PARITY_PG_PORT) — never a real DB,
    which holds encrypted live exchange keys.
-3. Network: in-process, every non-loopback connection or DNS lookup raises.
-   The Rust subprocess receives no credentials and only the parity DB, and
-   the seed contains no exchange accounts with keys.
+3. Network blocked for BOTH backends: in-process, every non-loopback
+   connection or DNS lookup raises (Python); the Rust subprocess gets a
+   blackhole HTTP(S)_PROXY (conftest.BLACKHOLE_PROXY_ENV, honoured via
+   reqwest's system-proxy feature) so outbound calls fail fast, with
+   loopback exempt. It also receives no credentials and only the parity DB,
+   and the seed contains no exchange accounts with keys.
+   test_news.py::test_rust_process_cannot_reach_the_internet guards this.
 """
 
 from __future__ import annotations

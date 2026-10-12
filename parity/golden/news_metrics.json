@@ -1,0 +1,1920 @@
+[
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "{\"data\": [{\"value\": \"25\", \"value_classification\": \"Extreme Fear\", \"timestamp\": \"1760227200\", \"time_until_update\": \"43200\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "data": {
+     "value": 25,
+     "value_classification": "Extreme Fear",
+     "timestamp": "2025-10-12T00:00:00",
+     "time_until_update": "43200"
+    },
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T13:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "fear_greed",
+     25
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg happy"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "{\"data\": [{\"value\": 61, \"timestamp\": 1760000000}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "data": {
+     "value": 61,
+     "value_classification": "Neutral",
+     "timestamp": "2025-10-09T08:53:20",
+     "time_until_update": null
+    },
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T13:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "fear_greed",
+     61
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg defaults int fields"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "{}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "data": {
+     "value": 50,
+     "value_classification": "Neutral",
+     "timestamp": "1970-01-01T00:00:00",
+     "time_until_update": null
+    },
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T13:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "fear_greed",
+     50
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg missing data defaults"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "{\"data\": []}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg empty list"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    500,
+    "{}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg upstream 500"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "not json"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg malformed body"
+ },
+ {
+  "metric": "fear_greed",
+  "responses": {
+   "https://api.alternative.me/fng/": [
+    200,
+    "{\"data\": [{\"value\": \"abc\", \"timestamp\": \"1\"}]}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.alternative.me/fng/"
+  ],
+  "name": "fg bad value"
+ },
+ {
+  "metric": "block_height",
+  "responses": {
+   "https://blockchain.info/q/getblockcount": [
+    200,
+    "850123\n"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "height": 850123,
+    "timestamp": "2026-10-12T12:00:00.123456",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://blockchain.info/q/getblockcount"
+  ],
+  "name": "bh happy"
+ },
+ {
+  "metric": "block_height",
+  "responses": {
+   "https://blockchain.info/q/getblockcount": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://blockchain.info/q/getblockcount"
+  ],
+  "name": "bh 500"
+ },
+ {
+  "metric": "block_height",
+  "responses": {
+   "https://blockchain.info/q/getblockcount": [
+    200,
+    "<html>"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://blockchain.info/q/getblockcount"
+  ],
+  "name": "bh malformed"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"38500000000000.5\"}, {\"record_date\": \"2026-10-09\", \"tot_pub_debt_out_amt\": \"38498000000000.5\"}, {\"record_date\": \"2026-10-08\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-07\", \"tot_pub_debt_out_amt\": \"38497000000000.5\"}, {\"record_date\": \"2026-10-06\", \"tot_pub_debt_out_amt\": \"38492000000000.5\"}, {\"record_date\": \"2026-10-05\", \"tot_pub_debt_out_amt\": \"38485000000000.5\"}, {\"record_date\": \"2026-10-04\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-03\", \"tot_pub_debt_out_amt\": \"38486000000000.5\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"date\": \"2026-04-01\", \"value\": \"30485.729\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 38500000000000.5,
+    "debt_per_second": 50154.320987654326,
+    "gdp": 30485729000000.0,
+    "debt_to_gdp_ratio": 126.29,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 2599999999999.5
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt happy"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"38500000000000.5\"}, {\"record_date\": \"2026-10-09\", \"tot_pub_debt_out_amt\": \"38498000000000.5\"}, {\"record_date\": \"2026-10-08\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-07\", \"tot_pub_debt_out_amt\": \"38497000000000.5\"}, {\"record_date\": \"2026-10-06\", \"tot_pub_debt_out_amt\": \"38492000000000.5\"}, {\"record_date\": \"2026-10-05\", \"tot_pub_debt_out_amt\": \"38485000000000.5\"}, {\"record_date\": \"2026-10-04\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-03\", \"tot_pub_debt_out_amt\": \"38486000000000.5\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    500,
+    "{}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 38500000000000.5,
+    "debt_per_second": 50154.320987654326,
+    "gdp": 28000000000000.0,
+    "debt_to_gdp_ratio": 137.5,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 2599999999999.5
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt fred 500 fallback"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"38500000000000.5\"}, {\"record_date\": \"2026-10-09\", \"tot_pub_debt_out_amt\": \"38498000000000.5\"}, {\"record_date\": \"2026-10-08\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-07\", \"tot_pub_debt_out_amt\": \"38497000000000.5\"}, {\"record_date\": \"2026-10-06\", \"tot_pub_debt_out_amt\": \"38492000000000.5\"}, {\"record_date\": \"2026-10-05\", \"tot_pub_debt_out_amt\": \"38485000000000.5\"}, {\"record_date\": \"2026-10-04\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-03\", \"tot_pub_debt_out_amt\": \"38486000000000.5\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"value\": \".\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 38500000000000.5,
+    "debt_per_second": 50154.320987654326,
+    "gdp": 28000000000000.0,
+    "debt_to_gdp_ratio": 137.5,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 2599999999999.5
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt fred dot fallback"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"38500000000000.5\"}, {\"record_date\": \"2026-10-09\", \"tot_pub_debt_out_amt\": \"38498000000000.5\"}, {\"record_date\": \"2026-10-08\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-07\", \"tot_pub_debt_out_amt\": \"38497000000000.5\"}, {\"record_date\": \"2026-10-06\", \"tot_pub_debt_out_amt\": \"38492000000000.5\"}, {\"record_date\": \"2026-10-05\", \"tot_pub_debt_out_amt\": \"38485000000000.5\"}, {\"record_date\": \"2026-10-04\", \"tot_pub_debt_out_amt\": \"38494000000000.5\"}, {\"record_date\": \"2026-10-03\", \"tot_pub_debt_out_amt\": \"38486000000000.5\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 38500000000000.5,
+    "debt_per_second": 50154.320987654326,
+    "gdp": 28000000000000.0,
+    "debt_to_gdp_ratio": 137.5,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 2599999999999.5
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt fred unreachable fallback"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"38500000000000.5\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"date\": \"2026-04-01\", \"value\": \"30485.729\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 38500000000000.5,
+    "debt_per_second": 31710.0,
+    "gdp": 30485729000000.0,
+    "debt_to_gdp_ratio": 126.29,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 2599999999999.5
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt single record default rate"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"100\"}, {\"record_date\": \"2026-10-09\", \"tot_pub_debt_out_amt\": \"100\"}, {\"record_date\": \"2026-10-08\", \"tot_pub_debt_out_amt\": \"100\"}, {\"record_date\": \"2026-10-07\", \"tot_pub_debt_out_amt\": \"100\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"date\": \"2026-04-01\", \"value\": \"30485.729\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 100.0,
+    "debt_per_second": 31710.0,
+    "gdp": 30485729000000.0,
+    "debt_to_gdp_ratio": 0.0,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 41099999999900.0
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt non-positive rates default"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"record_date\": \"2026-10-10\", \"tot_pub_debt_out_amt\": \"200\"}, {\"record_date\": \"2026-10-03\", \"tot_pub_debt_out_amt\": \"100\"}, {\"record_date\": \"\", \"tot_pub_debt_out_amt\": \"50\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"date\": \"2026-04-01\", \"value\": \"30485.729\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_debt": 200.0,
+    "debt_per_second": 0.00016534391534391533,
+    "gdp": 30485729000000.0,
+    "debt_to_gdp_ratio": 0.0,
+    "record_date": "2026-10-10",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-13T12:00:00.123456",
+    "debt_ceiling": 41100000000000.0,
+    "debt_ceiling_suspended": false,
+    "debt_ceiling_note": "Raised by $5T (One Big Beautiful Bill)",
+    "headroom": 41099999999800.0
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8",
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+  ],
+  "name": "debt gap and blank date"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": []}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8"
+  ],
+  "name": "debt empty data"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    503,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8"
+  ],
+  "name": "debt treasury 503"
+ },
+ {
+  "metric": "us_debt",
+  "responses": {
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8": [
+    200,
+    "{\"data\": [{\"tot_pub_debt_out_amt\": \"oops\"}]}"
+   ],
+   "https://api.stlouisfed.org/fred/series/observations?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1": [
+    200,
+    "{\"observations\": [{\"date\": \"2026-04-01\", \"value\": \"30485.729\"}]}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8"
+  ],
+  "name": "debt malformed amount"
+ },
+ {
+  "metric": "btc_dominance",
+  "responses": {
+   "https://api.coingecko.com/api/v3/global": [
+    200,
+    "{\"data\": {\"market_cap_percentage\": {\"btc\": 58.123456, \"eth\": 12.3456}, \"total_market_cap\": {\"usd\": 3900000000000.0}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "btc_dominance": 58.12,
+    "eth_dominance": 12.35,
+    "others_dominance": 29.53,
+    "total_market_cap": 3900000000000.0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_dominance",
+     58.12
+    ],
+    [
+     "total_market_cap",
+     3900000000000.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/global"
+  ],
+  "name": "dom happy floats"
+ },
+ {
+  "metric": "btc_dominance",
+  "responses": {
+   "https://api.coingecko.com/api/v3/global": [
+    200,
+    "{\"data\": {\"market_cap_percentage\": {\"btc\": 58, \"eth\": 12}, \"total_market_cap\": {\"usd\": 3900000000000}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "btc_dominance": 58,
+    "eth_dominance": 12,
+    "others_dominance": 30,
+    "total_market_cap": 3900000000000,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_dominance",
+     58
+    ],
+    [
+     "total_market_cap",
+     3900000000000
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/global"
+  ],
+  "name": "dom ints"
+ },
+ {
+  "metric": "btc_dominance",
+  "responses": {
+   "https://api.coingecko.com/api/v3/global": [
+    200,
+    "{\"data\": {}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "btc_dominance": 0,
+    "eth_dominance": 0,
+    "others_dominance": 100,
+    "total_market_cap": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_dominance",
+     0
+    ],
+    [
+     "total_market_cap",
+     0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/global"
+  ],
+  "name": "dom empty data defaults"
+ },
+ {
+  "metric": "btc_dominance",
+  "responses": {
+   "https://api.coingecko.com/api/v3/global": [
+    200,
+    "{\"data\": null}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/global"
+  ],
+  "name": "dom null data"
+ },
+ {
+  "metric": "btc_dominance",
+  "responses": {
+   "https://api.coingecko.com/api/v3/global": [
+    429,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/global"
+  ],
+  "name": "dom 429"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "[{\"id\": \"bitcoin\", \"price_change_percentage_30d_in_currency\": 4.567}, {\"id\": \"tether\", \"price_change_percentage_30d_in_currency\": 0.01}, {\"id\": \"alt0\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt1\", \"price_change_percentage_30d_in_currency\": -0.285}, {\"id\": \"alt2\", \"price_change_percentage_30d_in_currency\": -5.475}, {\"id\": \"alt3\", \"price_change_percentage_30d_in_currency\": 9.528}, {\"id\": \"alt4\", \"price_change_percentage_30d_in_currency\": -7.827}, {\"id\": \"alt5\", \"price_change_percentage_30d_in_currency\": 6.076}, {\"id\": \"alt6\", \"price_change_percentage_30d_in_currency\": 0.971}, {\"id\": \"alt7\", \"price_change_percentage_30d_in_currency\": -8.26}, {\"id\": \"alt8\", \"price_change_percentage_30d_in_currency\": 5.223}, {\"id\": \"alt9\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt10\", \"price_change_percentage_30d_in_currency\": -8.875}, {\"id\": \"alt11\", \"price_change_percentage_30d_in_currency\": 3.009}, {\"id\": \"alt12\", \"price_change_percentage_30d_in_currency\": -7.904}, {\"id\": \"alt13\", \"price_change_percentage_30d_in_currency\": -7.279}, {\"id\": \"alt14\", \"price_change_percentage_30d_in_currency\": 2.736}, {\"id\": \"alt15\", \"price_change_percentage_30d_in_currency\": 14.806}, {\"id\": \"alt16\", \"price_change_percentage_30d_in_currency\": -6.286}, {\"id\": \"alt17\", \"price_change_percentage_30d_in_currency\": -3.303}, {\"id\": \"alt18\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt19\", \"price_change_percentage_30d_in_currency\": 8.823}, {\"id\": \"alt20\", \"price_change_percentage_30d_in_currency\": 18.431}, {\"id\": \"alt21\", \"price_change_percentage_30d_in_currency\": 7.313}, {\"id\": \"alt22\", \"price_change_percentage_30d_in_currency\": 1.9}, {\"id\": \"alt23\", \"price_change_percentage_30d_in_currency\": 19.288}, {\"id\": \"alt24\", \"price_change_percentage_30d_in_currency\": -8.603}, {\"id\": \"alt25\", \"price_change_percentage_30d_in_currency\": 15.754}, {\"id\": \"alt26\", \"price_change_percentage_30d_in_currency\": -1.312}, {\"id\": \"alt27\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt28\", \"price_change_percentage_30d_in_currency\": -5.672}, {\"id\": \"alt29\", \"price_change_percentage_30d_in_currency\": -6.466}, {\"id\": \"alt30\", \"price_change_percentage_30d_in_currency\": -0.746}, {\"id\": \"alt31\", \"price_change_percentage_30d_in_currency\": 14.484}, {\"id\": \"alt32\", \"price_change_percentage_30d_in_currency\": -4.578}, {\"id\": \"alt33\", \"price_change_percentage_30d_in_currency\": 7.448}, {\"id\": \"alt34\", \"price_change_percentage_30d_in_currency\": 9.167}, {\"id\": \"alt35\", \"price_change_percentage_30d_in_currency\": 1.172}, {\"id\": \"alt36\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt37\", \"price_change_percentage_30d_in_currency\": 6.432}, {\"id\": \"alt38\", \"price_change_percentage_30d_in_currency\": -8.116}, {\"id\": \"alt39\", \"price_change_percentage_30d_in_currency\": -8.212}, {\"id\": \"alt40\", \"price_change_percentage_30d_in_currency\": -3.821}, {\"id\": \"alt41\", \"price_change_percentage_30d_in_currency\": 10.412}, {\"id\": \"alt42\", \"price_change_percentage_30d_in_currency\": 2.828}, {\"id\": \"alt43\", \"price_change_percentage_30d_in_currency\": -0.576}, {\"id\": \"alt44\", \"price_change_percentage_30d_in_currency\": 7.567}, {\"id\": \"alt45\", \"price_change_percentage_30d_in_currency\": null}, {\"id\": \"alt46\", \"price_change_percentage_30d_in_currency\": 3.596}, {\"id\": \"alt47\", \"price_change_percentage_30d_in_currency\": -1.007}, {\"id\": \"alt48\", \"price_change_percentage_30d_in_currency\": 13.831}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "altseason_index": 33,
+    "season": "Neutral",
+    "outperformers": 16,
+    "total_altcoins": 49,
+    "btc_30d_change": 4.57,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "altseason_index",
+     33
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt mixed"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "[{\"id\": \"bitcoin\", \"price_change_percentage_30d_in_currency\": -50}, {\"id\": \"a0\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a1\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a2\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a3\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a4\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a5\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a6\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a7\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a8\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a9\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a10\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a11\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a12\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a13\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a14\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a15\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a16\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a17\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a18\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a19\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a20\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a21\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a22\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a23\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a24\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a25\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a26\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a27\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a28\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a29\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a30\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a31\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a32\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a33\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a34\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a35\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a36\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a37\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a38\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a39\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a40\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a41\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a42\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a43\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a44\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a45\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a46\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a47\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a48\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a49\", \"price_change_percentage_30d_in_currency\": 5}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "altseason_index": 100,
+    "season": "Altcoin Season",
+    "outperformers": 50,
+    "total_altcoins": 50,
+    "btc_30d_change": -50,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "altseason_index",
+     100
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt season"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "[{\"id\": \"bitcoin\", \"price_change_percentage_30d_in_currency\": 50}, {\"id\": \"a0\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a1\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a2\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a3\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a4\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a5\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a6\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a7\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a8\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a9\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a10\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a11\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a12\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a13\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a14\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a15\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a16\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a17\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a18\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a19\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a20\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a21\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a22\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a23\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a24\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a25\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a26\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a27\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a28\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a29\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a30\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a31\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a32\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a33\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a34\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a35\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a36\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a37\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a38\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a39\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a40\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a41\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a42\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a43\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a44\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a45\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a46\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a47\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a48\", \"price_change_percentage_30d_in_currency\": 5}, {\"id\": \"a49\", \"price_change_percentage_30d_in_currency\": 5}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "altseason_index": 0,
+    "season": "Bitcoin Season",
+    "outperformers": 0,
+    "total_altcoins": 50,
+    "btc_30d_change": 50,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "altseason_index",
+     0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt bitcoin season"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "[{\"id\": \"bitcoin\", \"price_change_percentage_30d_in_currency\": 1}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "altseason_index": 50,
+    "season": "Neutral",
+    "outperformers": 0,
+    "total_altcoins": 0,
+    "btc_30d_change": 1,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "altseason_index",
+     50
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt no altcoins"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "[{\"id\": \"bitcoin\"}, {\"id\": \"a0\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a1\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a2\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a3\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a4\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a5\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a6\", \"price_change_percentage_30d_in_currency\": 1}, {\"id\": \"a7\", \"price_change_percentage_30d_in_currency\": 1}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "altseason_index": 100,
+    "season": "Altcoin Season",
+    "outperformers": 8,
+    "total_altcoins": 8,
+    "btc_30d_change": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "altseason_index",
+     100
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt btc change missing"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    200,
+    "{\"error\": \"rate\"}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt not a list"
+ },
+ {
+  "metric": "altseason",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d": [
+    429,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=51&sparkline=false&price_change_percentage=30d"
+  ],
+  "name": "alt 429"
+ },
+ {
+  "metric": "stablecoin_mcap",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false": [
+    200,
+    "[{\"id\": \"tether\", \"market_cap\": 180000000000}, {\"id\": \"usd-coin\", \"market_cap\": 75000000000}, {\"id\": \"dai\", \"market_cap\": 5500000000.0}, {\"id\": \"usde\", \"market_cap\": 6000000000}, {\"id\": \"fdusd\", \"market_cap\": null}, {\"id\": \"x\"}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_stablecoin_mcap": 266500000000.0,
+    "usdt_mcap": 180000000000,
+    "usdc_mcap": 75000000000,
+    "dai_mcap": 5500000000.0,
+    "others_mcap": 6000000000,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "stablecoin_mcap",
+     266500000000.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false"
+  ],
+  "name": "stable mixed"
+ },
+ {
+  "metric": "stablecoin_mcap",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false": [
+    200,
+    "[]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_stablecoin_mcap": 0,
+    "usdt_mcap": 0,
+    "usdc_mcap": 0,
+    "dai_mcap": 0,
+    "others_mcap": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "stablecoin_mcap",
+     0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false"
+  ],
+  "name": "stable empty"
+ },
+ {
+  "metric": "stablecoin_mcap",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false": [
+    200,
+    "[{\"id\": \"tether\", \"market_cap\": 1}, {\"id\": \"tether\", \"market_cap\": 2}]"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "total_stablecoin_mcap": 3,
+    "usdt_mcap": 2,
+    "usdc_mcap": 0,
+    "dai_mcap": 0,
+    "others_mcap": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "stablecoin_mcap",
+     3
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false"
+  ],
+  "name": "stable duplicate tether last wins"
+ },
+ {
+  "metric": "stablecoin_mcap",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false"
+  ],
+  "name": "stable 500"
+ },
+ {
+  "metric": "stablecoin_mcap",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false": [
+    200,
+    "[{\"id\": \"tether\", \"market_cap\": \"big\"}]"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&category=stablecoins&order=market_cap_desc&per_page=20&sparkline=false"
+  ],
+  "name": "stable malformed cap"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 60000, \"vsize\": 1234567, \"total_fee\": 987654, \"extra\": 1}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 60000,
+    "vsize": 1234567,
+    "total_fee": 987654,
+    "fee_fastest": 12,
+    "fee_half_hour": 10,
+    "fee_hour": 8,
+    "fee_economy": 3,
+    "congestion": "High",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     60000
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool high"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 30000, \"vsize\": 1234567, \"total_fee\": 987654, \"extra\": 1}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 30000,
+    "vsize": 1234567,
+    "total_fee": 987654,
+    "fee_fastest": 12,
+    "fee_half_hour": 10,
+    "fee_hour": 8,
+    "fee_economy": 3,
+    "congestion": "Medium",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     30000
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool medium"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 500, \"vsize\": 1234567, \"total_fee\": 987654, \"extra\": 1}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 500,
+    "vsize": 1234567,
+    "total_fee": 987654,
+    "fee_fastest": 12,
+    "fee_half_hour": 10,
+    "fee_hour": 8,
+    "fee_economy": 3,
+    "congestion": "Low",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     500
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool low"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 50000, \"vsize\": 1234567, \"total_fee\": 987654, \"extra\": 1}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 50000,
+    "vsize": 1234567,
+    "total_fee": 987654,
+    "fee_fastest": 12,
+    "fee_half_hour": 10,
+    "fee_hour": 8,
+    "fee_economy": 3,
+    "congestion": "Medium",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     50000
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool boundary 50000"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 100}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 100,
+    "vsize": 0,
+    "total_fee": 0,
+    "fee_fastest": 0,
+    "fee_half_hour": 0,
+    "fee_hour": 0,
+    "fee_economy": 0,
+    "congestion": "Low",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     100
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool fees 500 zeros"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": 100}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool fees unreachable"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "tx_count": 0,
+    "vsize": 0,
+    "total_fee": 0,
+    "fee_fastest": 12,
+    "fee_half_hour": 10,
+    "fee_hour": 8,
+    "fee_economy": 3,
+    "congestion": "Low",
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "mempool_tx_count",
+     0
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool empty body defaults"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/mempool"
+  ],
+  "name": "mempool 500"
+ },
+ {
+  "metric": "mempool",
+  "responses": {
+   "https://mempool.space/api/mempool": [
+    200,
+    "{\"count\": \"many\"}"
+   ],
+   "https://mempool.space/api/v1/fees/recommended": [
+    200,
+    "{\"fastestFee\": 12, \"halfHourFee\": 10, \"hourFee\": 8, \"economyFee\": 3, \"minimumFee\": 1}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/mempool",
+   "https://mempool.space/api/v1/fees/recommended"
+  ],
+  "name": "mempool malformed count"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    200,
+    "{\"hashrates\": [{\"avgHashrate\": 8.1e+20}, {\"avgHashrate\": 9.123456e+20}]}"
+   ],
+   "https://mempool.space/api/v1/difficulty-adjustment": [
+    200,
+    "{\"difficultyChange\": 2.3456789}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "hash_rate_eh": 912.35,
+    "difficulty": 2.3456789,
+    "difficulty_t": 2.35,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "hash_rate",
+     912.35
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d",
+   "https://mempool.space/api/v1/difficulty-adjustment"
+  ],
+  "name": "hash happy"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    200,
+    "{\"hashrates\": []}"
+   ],
+   "https://mempool.space/api/v1/difficulty-adjustment": [
+    200,
+    "{}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "hash_rate_eh": 0,
+    "difficulty": 0,
+    "difficulty_t": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "hash_rate",
+     0
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d",
+   "https://mempool.space/api/v1/difficulty-adjustment"
+  ],
+  "name": "hash empty list and no change"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    200,
+    "{\"hashrates\": [{\"avgHashrate\": 5}]}"
+   ],
+   "https://mempool.space/api/v1/difficulty-adjustment": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "cache": {
+    "hash_rate_eh": 0.0,
+    "difficulty": 0,
+    "difficulty_t": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "hash_rate",
+     0.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d",
+   "https://mempool.space/api/v1/difficulty-adjustment"
+  ],
+  "name": "hash difficulty 500"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    200,
+    "{\"hashrates\": [{\"avgHashrate\": 5}]}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d",
+   "https://mempool.space/api/v1/difficulty-adjustment"
+  ],
+  "name": "hash difficulty unreachable"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d"
+  ],
+  "name": "hash 500"
+ },
+ {
+  "metric": "hash_rate",
+  "responses": {
+   "https://mempool.space/api/v1/mining/hashrate/3d": [
+    200,
+    "{\"hashrates\": [1]}"
+   ],
+   "https://mempool.space/api/v1/difficulty-adjustment": [
+    200,
+    "{}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/v1/mining/hashrate/3d"
+  ],
+  "name": "hash malformed entry"
+ },
+ {
+  "metric": "lightning",
+  "responses": {
+   "https://mempool.space/api/v1/lightning/statistics/latest": [
+    200,
+    "{\"latest\": {\"channel_count\": 48000, \"node_count\": 12000, \"total_capacity\": 478912345678, \"avg_capacity\": 9500000, \"avg_fee_rate\": 321}, \"previous\": {}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "channel_count": 48000,
+    "node_count": 12000,
+    "total_capacity_btc": 4789.12,
+    "avg_capacity_sats": 9500000,
+    "avg_fee_rate": 321,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "lightning_capacity",
+     4789.12
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/lightning/statistics/latest"
+  ],
+  "name": "ln latest wrapper"
+ },
+ {
+  "metric": "lightning",
+  "responses": {
+   "https://mempool.space/api/v1/lightning/statistics/latest": [
+    200,
+    "{\"channel_count\": 48000, \"node_count\": 12000, \"total_capacity\": 478912345678, \"avg_capacity\": 9500000, \"avg_fee_rate\": 321}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "channel_count": 48000,
+    "node_count": 12000,
+    "total_capacity_btc": 4789.12,
+    "avg_capacity_sats": 9500000,
+    "avg_fee_rate": 321,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "lightning_capacity",
+     4789.12
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/lightning/statistics/latest"
+  ],
+  "name": "ln flat"
+ },
+ {
+  "metric": "lightning",
+  "responses": {
+   "https://mempool.space/api/v1/lightning/statistics/latest": [
+    200,
+    "{\"latest\": {}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "channel_count": 0,
+    "node_count": 0,
+    "total_capacity_btc": 0.0,
+    "avg_capacity_sats": 0,
+    "avg_fee_rate": 0,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": [
+    [
+     "lightning_capacity",
+     0.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://mempool.space/api/v1/lightning/statistics/latest"
+  ],
+  "name": "ln empty latest"
+ },
+ {
+  "metric": "lightning",
+  "responses": {
+   "https://mempool.space/api/v1/lightning/statistics/latest": [
+    404,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/v1/lightning/statistics/latest"
+  ],
+  "name": "ln 404"
+ },
+ {
+  "metric": "lightning",
+  "responses": {
+   "https://mempool.space/api/v1/lightning/statistics/latest": [
+    200,
+    "[1, 2]"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://mempool.space/api/v1/lightning/statistics/latest"
+  ],
+  "name": "ln malformed list"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 104321.987}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2025-10-06T18:57:42.558Z\"}, \"ath_change_percentage\": {\"usd\": -17.2345}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 104321.99,
+    "ath": 126080,
+    "ath_date": "2025-10-06",
+    "days_since_ath": 370,
+    "drawdown_pct": -17.23,
+    "recovery_pct": 82.77,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath happy"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 130000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2026-10-11T12:00:00.000Z\"}, \"ath_change_percentage\": {\"usd\": 3.1}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 130000,
+    "ath": 126080,
+    "ath_date": "2026-10-11",
+    "days_since_ath": 1,
+    "drawdown_pct": 3.1,
+    "recovery_pct": 100,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath above ath recovery 100"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 100000}, \"ath_date\": {\"usd\": \"2026-10-11T12:00:00.123456Z\"}, \"ath_change_percentage\": {\"usd\": 0}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 100000,
+    "ath_date": "2026-10-11",
+    "days_since_ath": 1,
+    "drawdown_pct": 0,
+    "recovery_pct": 100,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath exactly zero change"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"\"}, \"ath_change_percentage\": {\"usd\": -20.5}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "",
+    "days_since_ath": 0,
+    "drawdown_pct": -20.5,
+    "recovery_pct": 79.5,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath no date"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"garbage\"}, \"ath_change_percentage\": {\"usd\": -20.5}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "garbage",
+    "days_since_ath": 0,
+    "drawdown_pct": -20.5,
+    "recovery_pct": 79.5,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath bad date"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2025-10-06T18:57:42\"}, \"ath_change_percentage\": {\"usd\": -20.5}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "2025-10-06",
+    "days_since_ath": 370,
+    "drawdown_pct": -20.5,
+    "recovery_pct": 79.5,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath naive date"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2025-10-06\"}, \"ath_change_percentage\": {\"usd\": -20.5}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "2025-10-06",
+    "days_since_ath": 371,
+    "drawdown_pct": -20.5,
+    "recovery_pct": 79.5,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath date only"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2026-10-12T12:00:01.000Z\"}, \"ath_change_percentage\": {\"usd\": -1}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "2026-10-12",
+    "days_since_ath": -1,
+    "drawdown_pct": -1,
+    "recovery_pct": 99,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath future date negative days"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": 100000}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2025-10-06T18:57:42.558Z\"}, \"ath_change_percentage\": {\"usd\": -20}}}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 100000,
+    "ath": 126080,
+    "ath_date": "2025-10-06",
+    "days_since_ath": 370,
+    "drawdown_pct": -20,
+    "recovery_pct": 80,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath int change"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "current_price": 0,
+    "ath": 0,
+    "ath_date": "",
+    "days_since_ath": 0,
+    "drawdown_pct": 0,
+    "recovery_pct": 100,
+    "cached_at": "2026-10-12T12:00:00.123456"
+   },
+   "snapshots": []
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath empty defaults"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    200,
+    "{\"market_data\": {\"current_price\": {\"usd\": null}, \"ath\": {\"usd\": 126080}, \"ath_date\": {\"usd\": \"2025-10-06T18:57:42.558Z\"}, \"ath_change_percentage\": {\"usd\": -1}}}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath null price"
+ },
+ {
+  "metric": "ath",
+  "responses": {
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false": [
+    429,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coingecko.com/api/v3/coins/bitcoin?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false"
+  ],
+  "name": "ath 429"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"1761382400\", \"close\": \"100551.59\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760432000\", \"close\": \"102992.85\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760777600\", \"close\": \"103695.72\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760172800\", \"close\": \"102618.98\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760950400\", \"close\": \"99977.06\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760691200\", \"close\": \"101904.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760259200\", \"close\": \"102407.48\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761123200\", \"close\": \"99333.47\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761036800\", \"close\": \"97521.64\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760086400\", \"close\": \"100071.89\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761468800\", \"close\": \"103355.52\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761728000\", \"close\": \"102874.84\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761296000\", \"close\": \"97724.27\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760345600\", \"close\": \"102455.66\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761555200\", \"close\": \"104310.05\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761900800\", \"close\": \"100051.27\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761987200\", \"close\": \"97407.22\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761814400\", \"close\": \"99881.18\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760864000\", \"close\": \"101170.46\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761209600\", \"close\": \"100486.36\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760000000\", \"close\": \"99714.28\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761641600\", \"close\": \"105033.31\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760604800\", \"close\": \"101116.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760518400\", \"close\": \"101044.18\", \"low\": \"1\", \"high\": \"2\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "rsi": 42.7,
+    "zone": "neutral",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T12:15:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_rsi",
+     42.7
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi shuffled candles"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"1760000000\", \"close\": \"100\"}, {\"start\": \"1760086400\", \"close\": \"101\"}, {\"start\": \"1760172800\", \"close\": \"102\"}, {\"start\": \"1760259200\", \"close\": \"103\"}, {\"start\": \"1760345600\", \"close\": \"104\"}, {\"start\": \"1760432000\", \"close\": \"105\"}, {\"start\": \"1760518400\", \"close\": \"106\"}, {\"start\": \"1760604800\", \"close\": \"107\"}, {\"start\": \"1760691200\", \"close\": \"108\"}, {\"start\": \"1760777600\", \"close\": \"109\"}, {\"start\": \"1760864000\", \"close\": \"110\"}, {\"start\": \"1760950400\", \"close\": \"111\"}, {\"start\": \"1761036800\", \"close\": \"112\"}, {\"start\": \"1761123200\", \"close\": \"113\"}, {\"start\": \"1761209600\", \"close\": \"114\"}, {\"start\": \"1761296000\", \"close\": \"115\"}, {\"start\": \"1761382400\", \"close\": \"116\"}, {\"start\": \"1761468800\", \"close\": \"117\"}, {\"start\": \"1761555200\", \"close\": \"118\"}, {\"start\": \"1761641600\", \"close\": \"119\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "rsi": 100.0,
+    "zone": "overbought",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T12:15:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_rsi",
+     100.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi all up -> 100"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"1760000000\", \"close\": \"200\"}, {\"start\": \"1760086400\", \"close\": \"199\"}, {\"start\": \"1760172800\", \"close\": \"198\"}, {\"start\": \"1760259200\", \"close\": \"197\"}, {\"start\": \"1760345600\", \"close\": \"196\"}, {\"start\": \"1760432000\", \"close\": \"195\"}, {\"start\": \"1760518400\", \"close\": \"194\"}, {\"start\": \"1760604800\", \"close\": \"193\"}, {\"start\": \"1760691200\", \"close\": \"192\"}, {\"start\": \"1760777600\", \"close\": \"191\"}, {\"start\": \"1760864000\", \"close\": \"190\"}, {\"start\": \"1760950400\", \"close\": \"189\"}, {\"start\": \"1761036800\", \"close\": \"188\"}, {\"start\": \"1761123200\", \"close\": \"187\"}, {\"start\": \"1761209600\", \"close\": \"186\"}, {\"start\": \"1761296000\", \"close\": \"185\"}, {\"start\": \"1761382400\", \"close\": \"184\"}, {\"start\": \"1761468800\", \"close\": \"183\"}, {\"start\": \"1761555200\", \"close\": \"182\"}, {\"start\": \"1761641600\", \"close\": \"181\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "rsi": 0.0,
+    "zone": "oversold",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T12:15:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_rsi",
+     0.0
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi all down -> oversold"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"1760000000\", \"close\": \"99714.28\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760086400\", \"close\": \"100071.89\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760172800\", \"close\": \"102618.98\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760259200\", \"close\": \"102407.48\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760345600\", \"close\": \"102455.66\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760432000\", \"close\": \"102992.85\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760518400\", \"close\": \"101044.18\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760604800\", \"close\": \"101116.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760691200\", \"close\": \"101904.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760777600\", \"close\": \"103695.72\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760864000\", \"close\": \"101170.46\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760950400\", \"close\": \"99977.06\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761036800\", \"close\": \"97521.64\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761123200\", \"close\": \"99333.47\", \"low\": \"1\", \"high\": \"2\"}]}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi 14 candles too few"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"1760000000\", \"close\": \"99714.28\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760086400\", \"close\": \"100071.89\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760172800\", \"close\": \"102618.98\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760259200\", \"close\": \"102407.48\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760345600\", \"close\": \"102455.66\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760432000\", \"close\": \"102992.85\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760518400\", \"close\": \"101044.18\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760604800\", \"close\": \"101116.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760691200\", \"close\": \"101904.38\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760777600\", \"close\": \"103695.72\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760864000\", \"close\": \"101170.46\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1760950400\", \"close\": \"99977.06\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761036800\", \"close\": \"97521.64\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761123200\", \"close\": \"99333.47\", \"low\": \"1\", \"high\": \"2\"}, {\"start\": \"1761209600\", \"close\": \"100486.36\", \"low\": \"1\", \"high\": \"2\"}]}"
+   ]
+  },
+  "expected": {
+   "cache": {
+    "rsi": 52.21,
+    "zone": "neutral",
+    "cached_at": "2026-10-12T12:00:00.123456",
+    "cache_expires_at": "2026-10-12T12:15:00.123456"
+   },
+   "snapshots": [
+    [
+     "btc_rsi",
+     52.21
+    ]
+   ]
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi exactly 15 candles"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi no candles key"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    500,
+    ""
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi 500"
+ },
+ {
+  "metric": "btc_rsi",
+  "responses": {
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY": [
+    200,
+    "{\"candles\": [{\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}, {\"start\": \"x\", \"close\": \"1\"}]}"
+   ]
+  },
+  "expected": {
+   "error": "ExchangeUnavailableError"
+  },
+  "urls": [
+   "https://api.coinbase.com/api/v3/brokerage/market/products/BTC-USD/candles?start=1789646400&end=1791806400&granularity=ONE_DAY"
+  ],
+  "name": "rsi malformed start"
+ }
+]
