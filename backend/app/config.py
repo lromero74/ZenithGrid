@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     # For production DEX use, set this to an Infura/Alchemy/etc. endpoint via env.
     ethereum_rpc_url: str = ""
 
+    # Local TTS fallback (Kokoro ONNX) used when Microsoft edge-tts is blocked.
+    # Empty dir = backend/tts_models. Fetch files with scripts/fetch_tts_fallback_model.py.
+    tts_fallback_model_dir: str = ""
+    tts_fallback_threads: int = 2  # onnxruntime intra-op threads (keep trader CPU free)
+
     # Security
     # CORS origins as comma-separated string (parsed to list via validator)
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
