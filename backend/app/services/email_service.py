@@ -19,6 +19,7 @@ from botocore.exceptions import ClientError
 
 from app.config import settings
 from app.services.brand_service import get_brand
+from app.utils.html_escape import esc, esc_url
 
 logger = logging.getLogger(__name__)
 
@@ -108,19 +109,6 @@ def _smtp_send_message(message, recipients: list[str]) -> bool:
     return True
 
 
-def _esc(value) -> str:
-    """HTML-escape a user-controlled value (& < > " ') for HTML bodies."""
-    return _html.escape(str(value), quote=True)
-
-
-def _esc_url(url) -> str:
-    """Escape a URL for an href/text; non-http(s) schemes collapse to '#'."""
-    u = str(url)
-    if not u.lower().startswith(("http://", "https://")):
-        u = "#"
-    return _html.escape(u, quote=True)
-
-
 def _clean_subject(subject: str) -> str:
     """Strip CR/LF from a subject line (header-injection guard)."""
     return str(subject).replace("\r", "").replace("\n", "")
@@ -181,7 +169,7 @@ def send_verification_email(
             ' margin: 0 0 8px 0;">Or enter this verification code:</p>'
             '<p style="color: #f1f5f9; font-size: 32px; font-weight: 700;'
             ' letter-spacing: 8px; margin: 0; font-family: monospace;">'
-            f'{_esc(verification_code)}</p>'
+            f'{esc(verification_code)}</p>'
             '</div>'
         )
         code_text = f"\nOr enter this verification code: {verification_code}\n"
@@ -193,12 +181,12 @@ def send_verification_email(
         ' background-color: #0f172a; color: #e2e8f0;">'
         f'{_email_header()}'
         '<div style="padding: 30px 0;">'
-        f'<h2 style="color: #f1f5f9; margin: 0 0 15px 0;">Welcome, {_esc(name)}!</h2>'
+        f'<h2 style="color: #f1f5f9; margin: 0 0 15px 0;">Welcome, {esc(name)}!</h2>'
         '<p style="color: #cbd5e1; line-height: 1.6;">'
         'Thanks for creating an account.'
         ' Please verify your email address to get started.</p>'
         '<div style="text-align: center; padding: 25px 0;">'
-        f'<a href="{_esc_url(verification_url)}" style="display: inline-block;'
+        f'<a href="{esc_url(verification_url)}" style="display: inline-block;'
         ' background-color: #3b82f6; color: #ffffff;'
         ' text-decoration: none; padding: 14px 32px;'
         ' border-radius: 8px; font-weight: 600; font-size: 16px;">'
@@ -210,7 +198,7 @@ def send_verification_email(
         ' you can safely ignore this email.</p>'
         '<p style="color: #64748b; font-size: 12px;'
         ' margin-top: 20px; word-break: break-all;">'
-        f'Or copy this link: {_esc_url(verification_url)}</p>'
+        f'Or copy this link: {esc_url(verification_url)}</p>'
         '</div>'
         f'{_email_footer()}'
         '</div>'
@@ -244,10 +232,10 @@ def send_password_reset_email(to: str, reset_url: str, display_name: str) -> boo
         '<div style="padding: 30px 0;">'
         '<h2 style="color: #f1f5f9; margin: 0 0 15px 0;">Password Reset</h2>'
         '<p style="color: #cbd5e1; line-height: 1.6;">'
-        f'Hi {_esc(name)}, we received a request to reset your password.'
+        f'Hi {esc(name)}, we received a request to reset your password.'
         ' Click the button below to choose a new one.</p>'
         '<div style="text-align: center; padding: 25px 0;">'
-        f'<a href="{_esc_url(reset_url)}" style="display: inline-block;'
+        f'<a href="{esc_url(reset_url)}" style="display: inline-block;'
         ' background-color: #3b82f6; color: #ffffff;'
         ' text-decoration: none; padding: 14px 32px;'
         ' border-radius: 8px; font-weight: 600; font-size: 16px;">'
@@ -258,7 +246,7 @@ def send_password_reset_email(to: str, reset_url: str, display_name: str) -> boo
         ' you can safely ignore this email.</p>'
         '<p style="color: #64748b; font-size: 12px;'
         ' margin-top: 20px; word-break: break-all;">'
-        f'Or copy this link: {_esc_url(reset_url)}</p>'
+        f'Or copy this link: {esc_url(reset_url)}</p>'
         '</div>'
         f'{_email_footer()}'
         '</div>'
@@ -296,7 +284,7 @@ def send_mfa_verification_email(
         '<h2 style="color: #f1f5f9; margin: 0 0 15px 0;">'
         'Login Verification</h2>'
         '<p style="color: #cbd5e1; line-height: 1.6;">'
-        f'Hi {_esc(name)}, a login attempt was made on your account.'
+        f'Hi {esc(name)}, a login attempt was made on your account.'
         ' Use the code below or click the button'
         ' to verify your identity.</p>'
         '<div style="text-align: center; padding: 20px 0; margin: 15px 0;'
@@ -306,9 +294,9 @@ def send_mfa_verification_email(
         ' margin: 0 0 8px 0;">Your verification code:</p>'
         '<p style="color: #f1f5f9; font-size: 32px; font-weight: 700;'
         f' letter-spacing: 8px; margin: 0; font-family: monospace;">'
-        f'{_esc(code)}</p></div>'
+        f'{esc(code)}</p></div>'
         '<div style="text-align: center; padding: 20px 0;">'
-        f'<a href="{_esc_url(link_url)}" style="display: inline-block;'
+        f'<a href="{esc_url(link_url)}" style="display: inline-block;'
         ' background-color: #3b82f6; color: #ffffff;'
         ' text-decoration: none; padding: 14px 32px;'
         ' border-radius: 8px; font-weight: 600; font-size: 16px;">'
@@ -319,7 +307,7 @@ def send_mfa_verification_email(
         ' please change your password immediately.</p>'
         '<p style="color: #64748b; font-size: 12px;'
         ' margin-top: 20px; word-break: break-all;">'
-        f'Or copy this link: {_esc_url(link_url)}</p>'
+        f'Or copy this link: {esc_url(link_url)}</p>'
         '</div>'
         f'{_email_footer()}'
         '</div>'
@@ -467,9 +455,9 @@ def send_invitation_email(
         f'<h2 style="color: #f1f5f9; margin: 0 0 15px 0;">'
         f"You've been invited as {role_label}</h2>"
         '<p style="color: #cbd5e1; line-height: 1.6;">'
-        f'<strong style="color: #f1f5f9;">{_esc(inviter_name)}</strong> has invited you to '
+        f'<strong style="color: #f1f5f9;">{esc(inviter_name)}</strong> has invited you to '
         f'{role_description} on their account '
-        f'<strong style="color: #f1f5f9;">{_esc(account_name)}</strong>.</p>'
+        f'<strong style="color: #f1f5f9;">{esc(account_name)}</strong>.</p>'
         '<div style="background-color: #1e293b; border-radius: 8px;'
         ' border: 1px solid #334155; padding: 16px; margin: 20px 0;">'
         f'<p style="color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;">ROLE</p>'
@@ -477,7 +465,7 @@ def send_invitation_email(
         f'{role_label}</p>'
         '</div>'
         '<div style="text-align: center; padding: 25px 0;">'
-        f'<a href="{_esc_url(accept_url)}" style="display: inline-block;'
+        f'<a href="{esc_url(accept_url)}" style="display: inline-block;'
         ' background-color: #3b82f6; color: #ffffff; text-decoration: none;'
         ' padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">'
         'View Invitation &rarr;</a></div>'

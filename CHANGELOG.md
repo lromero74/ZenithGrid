@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+
+- Performance report emails, the in-app report view and AI summaries no longer render user-supplied names (goals,
+  expenses, categories, schedule, account, display name) or AI-written text as raw HTML, and report links are
+  restricted to http(s), so crafted text can't inject markup or scripts.
+
 ## [v3.62.12] - 2026-10-12
 
 ### Security
