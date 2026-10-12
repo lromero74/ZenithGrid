@@ -15,7 +15,10 @@ use chrono::{DateTime, Utc};
 use super::candle_builder::{ONE_MINUTE_SECONDS, OneMinuteCandleBuilder};
 use super::candle_store::{CandleStore, Series, StoreError, StreamState};
 use super::close_finalizer::CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS;
-use super::models::{ClosedCandle, TradeEvent, contiguous_candle_suffix, is_valid_product_id, ts};
+use super::models::{
+    ClosedCandle, TradeEvent, contiguous_candle_suffix, is_native_timeframe, is_valid_product_id,
+    ts,
+};
 use super::rollups::rollup_closed_candles;
 use super::timeframes::{SYNTHETIC, seconds};
 use crate::pyfmt::py_floordiv;
@@ -92,6 +95,11 @@ pub struct StreamCandlePipeline {
     provisional_closes: BTreeMap<(String, String, i64), ClosedCandle>,
     /// REST proof per series: start -> the retained candle REST verified.
     authoritative_candles: HashMap<Series, BTreeMap<i64, ClosedCandle>>,
+    /// T-cutover2 native provenance (Python ClosedCandle._exchange_native; the
+    /// struct shape is frozen by golden tests, so provenance travels
+    /// alongside): starts whose STORED candle is the exchange's own.
+    exchange_native_candles: BTreeSet<(String, String, i64)>,
+    native_canonical_enabled: bool,
     /// logical -> transport, in configuration order.
     product_transports: Vec<(String, String)>,
 }
@@ -127,12 +135,30 @@ impl StreamCandlePipeline {
             last_published_rollup_start: HashMap::new(),
             provisional_closes: BTreeMap::new(),
             authoritative_candles: HashMap::new(),
+            exchange_native_candles: BTreeSet::new(),
+            native_canonical_enabled: false,
             product_transports: Vec::new(),
         }
     }
 
     pub fn requirements(&self) -> &HashMap<Series, i64> {
         &self.requirements
+    }
+
+    /// T-cutover2: enable the dormant native-canonical path. Off by default;
+    /// nothing is enabled by constructing the pipeline.
+    pub fn set_native_canonical_enabled(&mut self, enabled: bool) {
+        self.native_canonical_enabled = enabled;
+    }
+
+    /// Whether the STORED candle at (product, timeframe, start) is the
+    /// exchange's own (Python `stored._exchange_native`).
+    pub fn is_exchange_native(&self, product_id: &str, timeframe: &str, start: i64) -> bool {
+        self.exchange_native_candles.contains(&(
+            product_id.to_string(),
+            timeframe.to_string(),
+            start,
+        ))
     }
 
     /// configure_requirements: every target pulls its rollup source chain in
@@ -562,6 +588,11 @@ impl StreamCandlePipeline {
                 .unwrap_or_default();
             targets.sort_by_key(|t| seconds(t).unwrap());
             for timeframe in targets {
+                if canonical && self.native_canonical_enabled && is_native_timeframe(&timeframe) {
+                    // Native targets are never re-rolled from 1m (seq1031);
+                    // their synthetic children roll from native finals instead.
+                    continue;
+                }
                 let interval = seconds(&timeframe).unwrap();
                 let current_end = py_floordiv(horizon, interval as f64) as i64 * interval;
                 let current_start = current_end - interval;
@@ -669,7 +700,16 @@ impl StreamCandlePipeline {
                         continue;
                     };
                     let stored = match existing {
-                        Some(e) if canonical || (e.synthetic && !candidate.synthetic) => {
+                        Some(e)
+                            if (canonical || (e.synthetic && !candidate.synthetic))
+                                // The exchange's own candle always wins (seq1031).
+                                && !(self.native_canonical_enabled
+                                    && self.is_exchange_native(
+                                        &product_id,
+                                        &timeframe,
+                                        e.start,
+                                    )) =>
+                        {
                             let replacement: Vec<ClosedCandle> = self
                                 .store
                                 .history(&product_id, &timeframe)
@@ -741,6 +781,62 @@ impl StreamCandlePipeline {
             .into_iter()
             .filter_map(|p| self.store.history(p, "ONE_MINUTE").last().cloned())
             .collect()
+    }
+
+    /// Restored/latest native slow closes, for seeding restart-safe priors
+    /// (Python pipeline_native.latest_native_closes).
+    pub fn latest_native_closes(&self, products: &[String]) -> Vec<ClosedCandle> {
+        let mut closes = Vec::new();
+        let unique: BTreeSet<&String> = products.iter().collect();
+        for product in unique {
+            let Some(timeframes) = self.required_timeframes.get(product) else {
+                continue;
+            };
+            for timeframe in timeframes
+                .iter()
+                .filter(|t| *t != "ONE_MINUTE" && is_native_timeframe(t))
+            {
+                if let Some(last) = self.store.history(product, timeframe).last().cloned() {
+                    closes.push(last);
+                }
+            }
+        }
+        closes
+    }
+
+    /// Stored candle at each required native slow series' last closed window,
+    /// with provenance alongside (Python pipeline_native.native_close_snapshot).
+    /// None when the window was never built.
+    pub fn native_close_snapshot(
+        &self,
+        products: &[String],
+        now: DateTime<Utc>,
+    ) -> HashMap<Series, Option<(ClosedCandle, bool)>> {
+        let wanted: HashSet<&String> = products.iter().collect();
+        let mut snapshot = HashMap::new();
+        for (product_id, timeframe) in self.requirements.keys() {
+            if !wanted.contains(product_id)
+                || timeframe == "ONE_MINUTE"
+                || !is_native_timeframe(timeframe)
+            {
+                continue;
+            }
+            let interval = seconds(timeframe).unwrap();
+            let window_start = py_floordiv(ts(&now), interval as f64) as i64 * interval - interval;
+            if window_start < 0 {
+                continue;
+            }
+            let candle = self
+                .store
+                .candle_at(product_id, timeframe, window_start)
+                .cloned();
+            let slot = candle.map(|c| {
+                let native = self.is_exchange_native(product_id, timeframe, c.start);
+                (c, native)
+            });
+            snapshot.insert((product_id.clone(), timeframe.clone()), slot);
+        }
+        snapshot
     }
 
     /// A canonical rollup window is proven only when every source bucket is
@@ -827,13 +923,47 @@ impl StreamCandlePipeline {
             let mut merged: BTreeMap<i64, ClosedCandle> =
                 existing.iter().map(|c| (c.start, c.clone())).collect();
             merged.extend(candles.iter().map(|c| (c.start, c.clone())));
+            // REST candles of a native slow granularity ARE the exchange
+            // candle: stamp provenance before they merge.
+            let native_key = self.native_canonical_enabled
+                && key.1 != "ONE_MINUTE"
+                && is_native_timeframe(&key.1);
+            let native_interval = native_key.then(|| seconds(&key.1).unwrap());
             let fence = repair_fences.get(key).copied().flatten();
             let mut kept_live = BTreeSet::new();
             for candle in &existing {
                 if fence.is_none_or(|f| candle.start > f) {
-                    merged.insert(candle.start, candle.clone());
-                    if repaired.get(&candle.start).is_some_and(|r| *r != candle) {
-                        kept_live.insert(candle.start);
+                    let rest = repaired.get(&candle.start);
+                    // Settled native window (seq1031): the exchange's own
+                    // candle beats the provisional live candle. Unsettled
+                    // windows keep the fence semantics: a close that landed
+                    // during the fetch still wins.
+                    let rest_wins_settled_native = native_key
+                        && rest.is_some_and(|r| *r != candle)
+                        && !self.is_exchange_native(&key.0, &key.1, candle.start)
+                        && (candle.start
+                            + native_interval.unwrap()
+                            + CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS)
+                            as f64
+                            <= ts(&recorded_at);
+                    if !rest_wins_settled_native {
+                        merged.insert(candle.start, candle.clone());
+                        if rest.is_some_and(|r| *r != candle) {
+                            kept_live.insert(candle.start);
+                        }
+                    }
+                }
+            }
+            if native_key {
+                // Provenance follows the merge winner: REST natives that the
+                // merge kept are the exchange candle; starts where the live
+                // candle won back are provisional again.
+                for rest in candles {
+                    let slot = (key.0.clone(), key.1.clone(), rest.start);
+                    if kept_live.contains(&rest.start) {
+                        self.exchange_native_candles.remove(&slot);
+                    } else {
+                        self.exchange_native_candles.insert(slot);
                     }
                 }
             }
@@ -936,6 +1066,51 @@ impl StreamCandlePipeline {
             self.rollup_ready_candles(&canonical, recorded_at, Some(recorded_at), &[], true)?;
         canonical.extend(rollups);
         Ok(canonical)
+    }
+
+    /// Apply native slow-candle REST results and roll their synthetic children
+    /// (Python pipeline_native.apply_native_backfill). Slow targets are NOT
+    /// re-rolled from 1m; synthetic children of the fresh natives roll from
+    /// canonical sources instead.
+    pub fn apply_native_backfill(
+        &mut self,
+        completed: &BTreeMap<Series, Vec<ClosedCandle>>,
+        recorded_at: DateTime<Utc>,
+    ) -> Result<Vec<ClosedCandle>, PipelineError> {
+        if completed
+            .keys()
+            .any(|(_, timeframe)| timeframe == "ONE_MINUTE" || !is_native_timeframe(timeframe))
+        {
+            return Err("native backfill must contain only exchange-native slow candles".into());
+        }
+        let fences: BTreeMap<Series, Option<i64>> = completed
+            .iter()
+            .filter_map(|(k, cs)| {
+                cs.iter()
+                    .map(|c| c.start)
+                    .max()
+                    .map(|m| (k.clone(), Some(m)))
+            })
+            .collect();
+        let empties: BTreeMap<Series, BTreeSet<i64>> = completed
+            .iter()
+            .map(|(k, cs)| {
+                (
+                    k.clone(),
+                    cs.iter().filter(|c| c.synthetic).map(|c| c.start).collect(),
+                )
+            })
+            .collect();
+        self.apply_backfill(completed, recorded_at, &fences, &BTreeMap::new(), &empties)?;
+        let natives: Vec<ClosedCandle> = completed.values().flatten().cloned().collect();
+        if natives.is_empty() {
+            return Ok(natives);
+        }
+        let children =
+            self.rollup_ready_candles(&natives, recorded_at, Some(recorded_at), &[], true)?;
+        let mut out = natives;
+        out.extend(children);
+        Ok(out)
     }
 
     fn settle_repaired_restart_gaps(&mut self, keys: &BTreeSet<Series>) {
@@ -1485,5 +1660,209 @@ impl StreamCandlePipeline {
 
     pub fn health(&mut self, product_id: &str, timeframe: &str) -> StreamState {
         self.store.health(product_id, timeframe, None, true)
+    }
+}
+
+#[cfg(test)]
+mod native_canonical_parity_tests {
+    //! Python==Rust parity for the pipeline half of the native-canonical
+    //! mirror (T-native-mirror). Vectors mirror
+    //! backend/tests/market_stream/test_native_canonical.py's
+    //! apply-backfill/rollup contract; the Python side pins the same
+    //! expectations in test_native_canonical_parity.py.
+
+    use std::collections::BTreeMap;
+
+    use chrono::DateTime;
+    use rust_decimal::Decimal;
+
+    use super::*;
+
+    const PRODUCT: &str = "BTC-USD";
+    const WS1: i64 = 1791114600;
+    const WS2: i64 = 1791114900;
+
+    fn candle(timeframe: &str, start: i64, close: &str, synthetic: bool) -> ClosedCandle {
+        let price: Decimal = close.parse().unwrap();
+        ClosedCandle {
+            product_id: PRODUCT.into(),
+            timeframe: timeframe.into(),
+            start,
+            open: price,
+            high: price,
+            low: price,
+            close: price,
+            volume: Decimal::ONE,
+            trade_count: 1,
+            synthetic,
+            synthetic_count: 0,
+            synthetic_total: 0,
+        }
+    }
+
+    fn pipeline_with_provisional_fives() -> StreamCandlePipeline {
+        let mut p = StreamCandlePipeline::new(1.5, 3.5);
+        p.set_native_canonical_enabled(true);
+        p.configure_requirements(&vec![
+            ((PRODUCT.into(), "ONE_MINUTE".into()), 2),
+            ((PRODUCT.into(), "FIVE_MINUTE".into()), 2),
+        ])
+        .unwrap();
+        let recorded = DateTime::from_timestamp(WS2 + 300, 0).unwrap();
+        for i in 0..10 {
+            p.store
+                .append(candle("ONE_MINUTE", WS1 + 60 * i, "100", false), recorded)
+                .unwrap();
+        }
+        p.store
+            .append(candle("FIVE_MINUTE", WS1, "100", false), recorded)
+            .unwrap();
+        p.store
+            .append(candle("FIVE_MINUTE", WS2, "102", false), recorded)
+            .unwrap();
+        p
+    }
+
+    #[test]
+    fn apply_native_backfill_rejects_non_native_input() {
+        let mut p = pipeline_with_provisional_fives();
+        let recorded = DateTime::from_timestamp(WS2 + 600, 0).unwrap();
+        let mut bad = BTreeMap::new();
+        bad.insert(
+            (PRODUCT.to_string(), "ONE_MINUTE".to_string()),
+            vec![candle("ONE_MINUTE", WS2, "100", false)],
+        );
+        assert!(p.apply_native_backfill(&bad, recorded).is_err());
+    }
+
+    #[test]
+    fn native_rest_is_stamped_and_wins_the_settled_window() {
+        // Mirrors test_apply_backfill_stamps_native_rest_and_wins_settled_window:
+        // REST close 105 settles over provisional 102 and is marked native.
+        let mut p = pipeline_with_provisional_fives();
+        let settled = DateTime::from_timestamp(WS2 + 300 + 125, 0).unwrap();
+        let mut completed = BTreeMap::new();
+        completed.insert(
+            (PRODUCT.to_string(), "FIVE_MINUTE".to_string()),
+            vec![candle("FIVE_MINUTE", WS2, "105", false)],
+        );
+        let mut fences = BTreeMap::new();
+        fences.insert((PRODUCT.to_string(), "FIVE_MINUTE".to_string()), Some(WS1));
+        p.apply_backfill(
+            &completed,
+            settled,
+            &fences,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let stored = p.store.history(PRODUCT, "FIVE_MINUTE").to_vec();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[1].close, Decimal::from(105));
+        assert!(p.is_exchange_native(PRODUCT, "FIVE_MINUTE", WS2));
+        assert!(!p.is_exchange_native(PRODUCT, "FIVE_MINUTE", WS1));
+    }
+
+    #[test]
+    fn canonical_rollups_skip_native_targets_and_never_replace_natives() {
+        let mut p = pipeline_with_provisional_fives();
+        let settled = DateTime::from_timestamp(WS2 + 300 + 125, 0).unwrap();
+        // A synthetic REST native (the attested-quiet shape) settles window 2.
+        let mut completed = BTreeMap::new();
+        completed.insert(
+            (PRODUCT.to_string(), "FIVE_MINUTE".to_string()),
+            vec![candle("FIVE_MINUTE", WS2, "105", true)],
+        );
+        let mut fences = BTreeMap::new();
+        fences.insert((PRODUCT.to_string(), "FIVE_MINUTE".to_string()), Some(WS1));
+        p.apply_backfill(
+            &completed,
+            settled,
+            &fences,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        let before = p.store.history(PRODUCT, "FIVE_MINUTE").to_vec();
+        assert!(p.is_exchange_native(PRODUCT, "FIVE_MINUTE", WS2));
+        let last_1m = p
+            .store
+            .history(PRODUCT, "ONE_MINUTE")
+            .last()
+            .cloned()
+            .unwrap();
+        let at = DateTime::from_timestamp(WS2 + 300 + 200, 0).unwrap();
+        // Canonical path: 5m is never re-rolled from 1m.
+        let out = p
+            .rollup_ready_candles(
+                std::slice::from_ref(&last_1m),
+                at,
+                Some(at),
+                &[PRODUCT.to_string()],
+                true,
+            )
+            .unwrap();
+        assert!(out.iter().all(|c| c.timeframe != "FIVE_MINUTE"));
+        assert_eq!(p.store.history(PRODUCT, "FIVE_MINUTE").to_vec(), before);
+        // Live path: the roll still must not replace the exchange candle
+        // (the kept candle may echo in the output; the store must not move).
+        let _out_live = p
+            .rollup_ready_candles(&[last_1m], at, Some(at), &[PRODUCT.to_string()], false)
+            .unwrap();
+        assert_eq!(p.store.history(PRODUCT, "FIVE_MINUTE").to_vec(), before);
+    }
+
+    #[test]
+    fn snapshot_reports_the_last_closed_window_with_provenance() {
+        // Python native_close_snapshot vector at now=2026-10-04T12:00:00Z:
+        // the 11:55 window is filed, provisional (not yet stamped).
+        let p = pipeline_with_provisional_fives();
+        let now = DateTime::from_timestamp(1791115200, 0).unwrap();
+        let snapshot = p.native_close_snapshot(&[PRODUCT.to_string()], now);
+        let slot = snapshot
+            .get(&(PRODUCT.to_string(), "FIVE_MINUTE".to_string()))
+            .unwrap();
+        let (stored, native) = slot.as_ref().unwrap();
+        assert_eq!(stored.start, WS2);
+        assert!(!native);
+        assert!(!snapshot.keys().any(|(_, tf)| tf == "ONE_MINUTE"));
+    }
+
+    #[test]
+    fn latest_native_closes_returns_one_close_per_slow_series() {
+        let p = pipeline_with_provisional_fives();
+        let closes = p.latest_native_closes(&[PRODUCT.to_string()]);
+        assert_eq!(closes.len(), 1);
+        assert_eq!(closes[0].timeframe, "FIVE_MINUTE");
+        assert_eq!(closes[0].start, WS2);
+    }
+
+    #[test]
+    fn disabled_flag_leaves_history_and_provenance_untouched() {
+        let mut p = pipeline_with_provisional_fives();
+        p.set_native_canonical_enabled(false);
+        let settled = DateTime::from_timestamp(WS2 + 300 + 125, 0).unwrap();
+        let mut completed = BTreeMap::new();
+        completed.insert(
+            (PRODUCT.to_string(), "FIVE_MINUTE".to_string()),
+            vec![candle("FIVE_MINUTE", WS2, "105", false)],
+        );
+        let mut fences = BTreeMap::new();
+        fences.insert((PRODUCT.to_string(), "FIVE_MINUTE".to_string()), Some(WS1));
+        p.apply_backfill(
+            &completed,
+            settled,
+            &fences,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        // Flag off: the live close still wins over REST, nothing is stamped.
+        assert_eq!(
+            p.store.history(PRODUCT, "FIVE_MINUTE")[1].close,
+            Decimal::from(102)
+        );
+        assert!(!p.is_exchange_native(PRODUCT, "FIVE_MINUTE", WS2));
+        assert!(p.exchange_native_candles.is_empty());
     }
 }
