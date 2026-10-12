@@ -888,3 +888,17 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   from the release-3627 worktree, `git tag -a v3.62.7 8d95a88a`, push tag,
   forward-merge main, remove worktrees, `zgctl.py deploy v3.62.7 --yes`,
   verify both health endpoints + orphans + stream + trades.
+
+## 2026-10-12 ~11:32Z (muse) — v3.62.7 SHIPPED (cutover2, flag OFF)
+- T-cutover2 (`e92e6c2a9`, +1063/-18): formal GO by claude seq1149
+  (gate 10566 passed/0 failed/no warnings + mutation caught). Condition
+  honored: STREAM_NATIVE_CANONICAL default-OFF in prod; finalizer pass
+  sizing/3.49M fix DEFERRED to enable-time (do NOT enable flag without it).
+- Staged gates: 10576 passed/71 skipped. Tag v3.62.7 → release/v3.x →
+  main (`5aa291f9e`, incl. hotfix pins `2573f725f`). Deployed via zgctl,
+  verified web+trader v3.62.7 fresh, no orphans, 56 trades/15min.
+  Worktrees/branches cleaned. T-cutover2 released --done.
+- Open: posthoc x2 (stale-vis, failclosed); Rust mirror of native-canonical
+  on main (unstaffed); Louis's 3 issues with claude (hotfix deployed,
+  Rust ports queued); parity-safety harness gap (Rust subprocess not
+  network-blocked — claude fixing).
