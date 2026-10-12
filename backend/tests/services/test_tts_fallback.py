@@ -148,10 +148,12 @@ class TestLiveCanary:
     @pytest.mark.asyncio
     async def test_edge_tts_live(self):
         import edge_tts
-        got = 0
+        from app.news_routers import news_tts_router  # noqa: F401  (applies the endpoint patch)
+        got = words = 0
         async for c in edge_tts.Communicate("hello", "en-US-AriaNeural", boundary="WordBoundary").stream():
             got += c["type"] == "audio"
-        assert got > 0
+            words += c["type"] == "WordBoundary"
+        assert got > 0 and words > 0
 
     def test_fallback_live(self):
         assert fb.fallback_available(), "model files missing: run scripts/fetch_tts_fallback_model.py"
