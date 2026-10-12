@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- News read-aloud with the Microsoft voices works again: Microsoft retired the server address the voice library used
+  (it answered "403" in most regions), so articles were falling back to the local voice. The app now uses Microsoft's
+  new address. The local voice remains the automatic fallback.
+
 ## [v3.62.13] - 2026-10-12
 
 ### Security
