@@ -2418,9 +2418,7 @@
         "__init__",
         "_load_checkpoint",
         "_load_history",
-        "_mature_missing_candle_window",
         "_remember_authoritative_history",
-        "_repair_gap_buckets",
         "_rollup_ready_candles",
         "_seed_alias_history_from_transports",
         "_settle_repaired_restart_gaps",
@@ -2433,13 +2431,6 @@
         "drain_parity_invalidations",
         "drain_provisional_closes",
         "get_close_watermarks",
-        "get_gap_requirements",
-        "get_repair_fences",
-        "get_repair_gap_anchors",
-        "get_repair_gap_windows",
-        "get_repair_requirements",
-        "get_restart_repair_prior_candles",
-        "get_warming_requirements",
         "latest_one_minute_closes",
         "mark_products_gap",
         "process_tickers",
@@ -2536,6 +2527,22 @@
         "get_acceptance_state_for",
         "get_initial_evidence_gap_baseline_for",
         "get_restart_quarantine_state_for"
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/market_stream/pipeline_repair.py": {
+    "classes": {
+      "StreamRepairIntrospectionMixin": [
+        "_mature_missing_candle_window",
+        "_repair_gap_buckets",
+        "get_gap_requirements",
+        "get_repair_fences",
+        "get_repair_gap_anchors",
+        "get_repair_gap_windows",
+        "get_repair_requirements",
+        "get_restart_repair_prior_candles",
+        "get_warming_requirements"
       ]
     },
     "functions": []
