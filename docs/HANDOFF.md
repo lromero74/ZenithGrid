@@ -910,3 +910,12 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   so tz-skew merge caused it. HOLDing deploy per zero-failures gate;
   BALL claude (seq1200). Parity 2151 errors are environmental (no PG
   cluster; stale local schema), not a blocker.
+
+## 2026-10-12 ~14:40Z (muse) — v3.62.9 SHIPPED (tz-skew + hygiene)
+- Batch: tz-skew fix (GO seq1192) + 6826a8b1e cap recalibration (cherry-pick)
+  + tz-walker declaration (GO seq1228, posthoc owed). Gates: 11651 passed
+  + 29 selector green. Tag v3.62.9 → release/v3.x → main (`9563702d8`).
+- Deployed via zgctl (Louis: deploy approved test-passing code; always fix,
+  never waive — recorded as standing rules). Verified web+trader v3.62.9
+  fresh, no orphans. Worktrees/branches cleaned.
+- Warmup tracking open (restart 14:36Z).
