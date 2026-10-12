@@ -6,6 +6,7 @@ Part of the report_generator_service package.
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.utils.html_escape import esc
 from app.services.reports.report_generator_service.expense_schedule import (
     _fmt_coverage_pct,
 )
@@ -33,7 +34,7 @@ def _build_expense_card_header(
                 <div style="display: flex; justify-content: space-between; align-items: center;
                             margin: 0 0 8px 0;">
                     <span style="color: #f1f5f9; font-weight: 600; font-size: 14px;">
-                        {g.get('name', '')}
+                        {esc(g.get('name', ''))}
                         <span style="color: #94a3b8; font-weight: 400; font-size: 12px;
                                      margin-left: 6px;">Expenses / {period.capitalize()}</span>
                     </span>
@@ -110,7 +111,8 @@ def _build_expenses_goal_card(
     currency = g.get("target_currency", "USD")
     fmt = ".8f" if currency == "BTC" else ",.2f"
     prefix = "" if currency == "BTC" else "$"
-    period = g.get("expense_period", "monthly")
+    currency = esc(currency)
+    period = esc(g.get("expense_period", "monthly"))
     tax_pct = g.get("tax_withholding_pct", 0)
     goal_id = g.get("goal_id") or g.get("id") or 0
     items = coverage.get("items", [])
