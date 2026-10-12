@@ -878,3 +878,13 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   GO-recommendation seq1130 (1926+27 passed, pipeline 1059<=cap, flag-off
   traced byte-identical); review-assign ESCALATED (no eligible reviewer);
   parent-take eligible ~10:46Z → then v3.62.7.
+
+## 2026-10-12 ~11:05Z (muse) — v3.62.7 STAGED-GREEN, awaiting HUMAN GO
+- Staged `rel-3627` = cutover2 (`e92e6c2a9`) + bump (`8d95a88a`).
+  Full critical path: 10576 passed / 71 skipped, zero failures.
+- NOT shipped: review-assign escalated to HUMAN (#1125, twice); parent-take
+  refused (nothing PENDING). Ship = one GO, then push/tag/deploy/verify.
+- To ship on GO: `git push origin rel-3626... rel-3627:release/v3.x`
+  from release-3627 worktree, `git tag -a v3.62.7 <bump-sha>`, push tag,
+  forward-merge main, remove worktrees, `zgctl.py deploy v3.62.7 --yes`,
+  verify both health endpoints + orphans + stream + trades.
