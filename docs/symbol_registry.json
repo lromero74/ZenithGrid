@@ -4579,10 +4579,13 @@
     "functions": [
       "_brand",
       "_build_speculative_calibration_html_body",
+      "_clean_subject",
       "_email_enabled",
       "_email_footer",
       "_email_header",
       "_email_provider",
+      "_esc",
+      "_esc_url",
       "_get_ses_client",
       "_render_proposal_block",
       "_send_email",
