@@ -159,3 +159,32 @@ class TestTimeoutMarkers:
         t.record_timeout(7, interval=60, now=10.0)
         t.forget(7)
         assert t.snapshot(now=20.0) == {}
+
+
+class TestNeverCompletedStaleness:
+    """Bots that never completed a cycle must not read stale:false forever."""
+
+    def test_never_completed_with_3_timeouts_is_stale(self):
+        t = BotCycleTracker()
+        t.record_timeout(7, interval=60, now=100.0)
+        t.record_timeout(7, interval=60, now=200.0)
+        t.record_timeout(7, interval=60, now=300.0)
+        snap = t.snapshot(now=310.0)
+        assert snap["7"]["completed_cycles"] == 0
+        assert snap["7"]["seconds_since_last_cycle"] is None
+        assert snap["7"]["stale"] is True
+
+    def test_never_completed_with_fewer_than_3_timeouts_not_stale(self):
+        t = BotCycleTracker()
+        t.record_timeout(7, interval=60, now=100.0)
+        t.record_timeout(7, interval=60, now=200.0)
+        assert t.snapshot(now=210.0)["7"]["stale"] is False
+
+    def test_never_completed_stale_warning_logged(self, caplog):
+        t = BotCycleTracker()
+        t.record_timeout(7, interval=60, now=100.0)
+        t.record_timeout(7, interval=60, now=200.0)
+        t.record_timeout(7, interval=60, now=300.0)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            t.check_stale(now=310.0)
+        assert any("stale" in r.message.lower() or "never completed" in r.message.lower() for r in caplog.records)
