@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.62.12] - 2026-10-12
+
+### Security
+
+- Emails no longer render user-supplied names (display name, inviter, account name), codes, or links as raw HTML,
+  so a crafted name can't inject markup or scripts into verification, password-reset, login-code and invitation
+  emails. Links must be http(s), and line breaks are stripped from subjects.
+
 ## [v3.62.11] - 2026-10-12
 
 ### Fixed

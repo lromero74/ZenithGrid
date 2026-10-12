@@ -796,3 +796,57 @@ class TestSendReportEmail:
         call_kwargs = patch_ses.send_raw_email.call_args[1]
         raw_msg = call_kwargs["RawMessage"]["Data"]
         assert "multipart/related" not in raw_msg
+
+
+# ── HTML escaping / header-injection hardening ───────────────────────────────
+
+XSS = '"><img src=x onerror=alert(1)>'
+XSS_ESC = "&quot;&gt;&lt;img src=x onerror=alert(1)&gt;"
+
+
+def _capture_send(fn, *args, **kwargs):
+    """Run an email fn with _send_email stubbed; return (subject, html, text)."""
+    with patch("app.services.email_service._email_enabled", return_value=True), \
+            patch("app.services.email_service._send_email", return_value=True) as m:
+        fn(*args, **kwargs)
+    return m.call_args[0][1:]
+
+
+class TestEmailHtmlEscaping:
+    def test_verification_escapes_name_and_url_text_unchanged(self):
+        from app.services.email_service import send_verification_email
+        _, html, text = _capture_send(
+            send_verification_email, "a@b.c", "https://x/v?a=1&b=2", XSS, "12<3")
+        assert XSS not in html and f"Welcome, {XSS_ESC}!" in html
+        assert "12&lt;3" in html and "a=1&amp;b=2" in html
+        assert XSS in text
+
+    def test_reset_escapes_name(self):
+        from app.services.email_service import send_password_reset_email
+        _, html, text = _capture_send(
+            send_password_reset_email, "a@b.c", "https://x/r", XSS)
+        assert XSS not in html and XSS_ESC in html and XSS in text
+
+    def test_mfa_escapes_name_and_blocks_js_url(self):
+        from app.services.email_service import send_mfa_verification_email
+        _, html, _t = _capture_send(
+            send_mfa_verification_email, "a@b.c", "123456", "javascript:alert(1)", XSS)
+        assert XSS not in html and XSS_ESC in html
+        assert "javascript:" not in html and 'href="#"' in html
+
+    def test_invitation_escapes_inviter_and_account(self):
+        from app.services.email_service import send_invitation_email
+        _, html, text = _capture_send(
+            send_invitation_email, "a@b.c", 'https://x/i?t="x', XSS, "manager", "<b>Acct</b>")
+        assert XSS not in html and "<b>Acct</b>" not in html
+        assert "&lt;b&gt;Acct&lt;/b&gt;" in html and "t=&quot;x" in html
+        assert XSS in text and "<b>Acct</b>" in text
+
+    def test_clean_subject_applied_on_wire(self, mock_ses_client):
+        from app.services.email_service import _send_email
+        with patch("app.services.email_service._email_enabled", return_value=True), \
+                patch("app.services.email_service._email_provider", return_value="ses"), \
+                patch("app.services.email_service._get_ses_client", return_value=mock_ses_client):
+            _send_email("a@b.c", "Hi\r\nBcc: x@y.z", "<p>h</p>", "t")
+        sent = mock_ses_client.send_email.call_args.kwargs["Message"]["Subject"]["Data"]
+        assert "\n" not in sent and "\r" not in sent
