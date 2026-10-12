@@ -6369,8 +6369,10 @@
     "classes": {},
     "functions": [
       "to_naive_utc",
+      "utc_epoch",
       "utcfromtimestamp",
-      "utcnow"
+      "utcnow",
+      "utcnow_epoch"
     ]
   },
   "backend/app/utils/url_utils.py": {

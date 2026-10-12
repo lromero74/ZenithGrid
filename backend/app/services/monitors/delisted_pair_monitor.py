@@ -7,7 +7,7 @@ Daily background job that:
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 import json
 import logging
 from datetime import datetime
@@ -209,7 +209,7 @@ class TradingPairMonitor(SessionMakerMixin):
             )
             return set()
 
-        now = int(utcnow().timestamp())
+        now = int(utcnow_epoch())
         start = now - (_AUTO_ADD_DAILY_LOOKBACK_DAYS * 86400)
         eligible: Set[str] = set()
 
@@ -296,7 +296,7 @@ class TradingPairMonitor(SessionMakerMixin):
             return False
 
         try:
-            now = int(utcnow().timestamp())
+            now = int(utcnow_epoch())
             one_day_ago = now - 86400
 
             candles = await self._exchange_client.get_candles(
