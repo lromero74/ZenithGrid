@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.62.7] - 2026-10-12
+
+### Added
+
+- Native-candle canonical support behind the STREAM_NATIVE_CANONICAL flag (default OFF — behavior unchanged
+  unless enabled): exchange-native slow candles win over 1-minute rollups and are fetched at close when the flag is on.
+
 ## [v3.62.6] - 2026-10-12
 
 ### Fixed
