@@ -818,3 +818,21 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   `T-finalizer-throughput`, `T-demo-rbac` etc. still OPEN.
 - Root untracked `trader_health.json`/`web_health.json` are agent probe
   snapshots, not Louis's — remove when convenient (left in place).
+
+## 2026-10-12 ~07:55Z (muse, post-compaction session)
+- Root was left on stale `fix/pipeline-size` branch with DIRTY
+  `backend/app/market_stream/pipeline.py` (-131/+2) + untracked
+  `pipeline_repair.py` (148 lines) — partial split work done IN ROOT by the
+  pre-compaction spawn, never committed. Preserved verbatim at
+  `/tmp/zg-orphan/pipeline-root-partial.patch` + `/tmp/zg-orphan/pipeline_repair.py`,
+  root reverted; reference for the pipeline-split worker, not to be applied blindly.
+- Root re-based onto `origin/main`: found cloud-evolution advance to `4e528084b`
+  (T-cmp-groundtruth merge), ff'd, then merged `docs/fetch-rule` (`f2d40ed98`,
+  1-line CLAUDE.md fetch-discipline tweak) after own adversarial review — pushed
+  as `dd5ea51bd`. `docs/fetch-rule` worktree removed, branch deleted.
+- ACTIVE: fresh pipeline-split worker in
+  `.claude/worktrees/fix-pipeline-size` (detached @ `77d7e4591`, branch
+  `fix/pipeline-size` to be cut by worker) — blocks v3.62.4 (`test_file_sizes`
+  cap 1130 vs 1140 lines). Next: review split report, merge
+  sellable (`27f879b80`) + stale-retry (`1abf42471`) + split to `release/v3.x`,
+  cut/tag/deploy v3.62.4, verify.
