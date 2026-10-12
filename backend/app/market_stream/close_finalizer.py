@@ -2,12 +2,13 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import zlib
 
 from app.market_stream.gap_repair import BoundedCandleBackfill
 from app.market_stream.models import ClosedCandle, is_valid_product_id
-from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, TIMEFRAME_MAP
+from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, NATIVE_TIMEFRAMES, TIMEFRAME_MAP
 
 
 CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS = 120
@@ -16,6 +17,11 @@ CANONICAL_CLOSE_CONFIRMATION_LOOKBACK = 1
 # Publish between small request batches instead of holding an entire minute's
 # allocation behind the shared REST rate limiter.
 CANONICAL_CLOSE_REQUESTS_PER_PASS = 24
+# T-cutover2 native-canonical (seq1038 "Exchange at close"): slow natives
+# settle slower (>=1h waits longer for Coinbase publication) and spread their
+# ready_at over a jitter window so HH:00 closes do not burst at once.
+NATIVE_CANONICAL_SLOW_SETTLE_SECONDS = 180
+NATIVE_CANONICAL_JITTER_SPREAD_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,7 @@ class CanonicalCloseFinalizer:
         retry_delay_seconds: float = 5,
         max_requests_per_minute: int = 20,
         max_reference_attempts: int = 3,
+        native_canonical_enabled: bool = False,
     ) -> None:
         if (
             settle_delay_seconds < 0
@@ -59,6 +66,7 @@ class CanonicalCloseFinalizer:
             or not isinstance(max_reference_attempts, int)
             or isinstance(max_reference_attempts, bool)
             or max_reference_attempts <= 0
+            or not isinstance(native_canonical_enabled, bool)
         ):
             raise ValueError("canonical close delays must be positive")
         self.backfill = backfill
@@ -66,6 +74,7 @@ class CanonicalCloseFinalizer:
         self.retry_delay_seconds = retry_delay_seconds
         self.max_requests_per_minute = max_requests_per_minute
         self.max_reference_attempts = max_reference_attempts
+        self._native_canonical_enabled = native_canonical_enabled
         self._pending: dict[tuple[str, str, int], _PendingCanonicalClose] = {}
         self._canonical_priors: dict[tuple[str, str], ClosedCandle] = {}
         self._window_minute: int | None = None
@@ -110,7 +119,9 @@ class CanonicalCloseFinalizer:
         for candle in candles:
             if not isinstance(candle, ClosedCandle):
                 raise ValueError("canonical prior seed requires closed candles")
-            if candle.timeframe != "ONE_MINUTE":
+            if candle.timeframe != "ONE_MINUTE" and not (
+                self._native_canonical_enabled and candle.timeframe in NATIVE_TIMEFRAMES
+            ):
                 continue
             key = (candle.product_id, candle.timeframe)
             previous = self._canonical_priors.get(key)
@@ -137,6 +148,110 @@ class CanonicalCloseFinalizer:
             existing = self._pending.get(key)
             if existing is None or existing.reference_only:
                 self._pending[key] = _PendingCanonicalClose(candle, ready_at)
+
+    def queue_native_closes(
+        self,
+        closes: Mapping[tuple[str, str], ClosedCandle | None],
+        *,
+        now: datetime,
+    ) -> None:
+        """Queue the last closed window of each native slow series for REST fetch.
+
+        T-cutover2 seq1038 ("Exchange at close"): with native-canonical on, the
+        supervisor calls this each tick with its pipeline snapshot: the stored
+        candle at each series' last closed window (provisional) or None when the
+        window was never built. Already exchange-native windows and pending
+        windows are skipped; anything else gets a provisional-or-marker entry
+        whose ready_at spreads load past publication.
+        """
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("native close queue time must be timezone-aware")
+        for (product_id, timeframe), candle in closes.items():
+            if timeframe not in TIMEFRAME_MAP:
+                raise ValueError("canonical close timeframe is invalid")
+            if timeframe == "ONE_MINUTE" or timeframe not in NATIVE_TIMEFRAMES:
+                continue
+            interval = TIMEFRAME_MAP[timeframe]
+            window_start = int(now.timestamp() // interval) * interval - interval
+            if window_start < 0:
+                continue
+            key = (product_id, timeframe, window_start)
+            if key in self._pending:
+                continue
+            if (
+                candle is not None
+                and candle.product_id == product_id
+                and candle.timeframe == timeframe
+                and candle.start == window_start
+                and candle._exchange_native
+            ):
+                continue
+            if (
+                candle is None
+                or candle.product_id != product_id
+                or candle.timeframe != timeframe
+                or candle.start != window_start
+            ):
+                # The candidate identifies a window, not a market observation.
+                candle = ClosedCandle(
+                    product_id=product_id, timeframe=timeframe, start=window_start,
+                    open=Decimal(1), high=Decimal(1), low=Decimal(1), close=Decimal(1),
+                    volume=Decimal(0), trade_count=0, _synthetic=True,
+                )
+                reference_only = True
+            else:
+                reference_only = False
+            if interval >= 3600:
+                settle = NATIVE_CANONICAL_SLOW_SETTLE_SECONDS
+            else:
+                settle = CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
+            jitter = zlib.crc32(f"{product_id}:{timeframe}".encode()) % NATIVE_CANONICAL_JITTER_SPREAD_SECONDS
+            ready_at = datetime.fromtimestamp(window_start + interval + settle + jitter, tz=timezone.utc)
+            self._pending[key] = _PendingCanonicalClose(candle, ready_at, reference_only=reference_only)
+
+    def _attested_empty_native_close(
+        self, product_id: str, timeframe: str, start: int,
+    ) -> ClosedCandle | None:
+        """Flat exchange-attested candle for a quiet native window.
+
+        Returns None without a directly preceding exchange-native close: only
+        the prior NATIVE close may attest emptiness, never a rolled candle.
+        """
+        prior = self._canonical_priors.get((product_id, timeframe))
+        interval = TIMEFRAME_MAP[timeframe]
+        if prior is None or not prior._exchange_native or prior.start != start - interval:
+            return None
+        return ClosedCandle(
+            product_id=product_id, timeframe=timeframe, start=start,
+            open=prior.close, high=prior.close, low=prior.close, close=prior.close,
+            volume=Decimal(0), trade_count=0, _synthetic=True, _exchange_native=True,
+        )
+
+    def _ordered_close_ends(
+        self, by_end: dict[int, list[_PendingCanonicalClose]],
+    ) -> list[int]:
+        """Finalize 1m ends first so slow natives can never starve them.
+
+        Within native-only ends, slowest timeframe first (1d > 1h > 15m > 5m).
+        With the flag off every end sorts exactly as before.
+        """
+        def sort_key(end: int) -> tuple[bool, bool, int, int]:
+            batch = by_end[end]
+            native_only = self._native_canonical_enabled and all(
+                candidate.candle.timeframe != "ONE_MINUTE" for candidate in batch
+            )
+            slowest = max(
+                (TIMEFRAME_MAP[candidate.candle.timeframe] for candidate in batch),
+                default=0,
+            )
+            return (
+                native_only,
+                not any(candidate.authoritative_empty_reference for candidate in batch),
+                -slowest if native_only else 0,
+                -end,
+            )
+
+        return sorted(by_end, key=sort_key)
 
     def queue_quiet_closes(
         self,
@@ -238,17 +353,23 @@ class CanonicalCloseFinalizer:
         comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
         deferred: list[tuple[str, str, int]] = []
         skipped: list[tuple[str, str, int]] = []
-        ordered_ends = sorted(
-            by_end,
-            key=lambda end: (
-                not any(candidate.authoritative_empty_reference for candidate in by_end[end]),
-                -end,
-            ),
-        )
+        ordered_ends = self._ordered_close_ends(by_end)
+        # T-cutover2: slow natives share at most half of this pass so 1m (which
+        # feeds every evaluation) is never starved. Quota-skipped ends stay
+        # pending untouched for the next pass.
+        native_budget = available // 2
+        native_spent = 0
         stop_finalization = False
         for end in ordered_ends:
             if available <= 0:
                 break
+            end_batch = by_end[end]
+            native_end = self._native_canonical_enabled and all(
+                candidate.candle.timeframe != "ONE_MINUTE" for candidate in end_batch
+            )
+            if native_end and native_spent >= native_budget:
+                continue
+            spent_before = self._request_count
             priority_candidates = [
                 candidate for candidate in by_end[end] if candidate.authoritative_empty_reference
             ]
@@ -268,6 +389,9 @@ class CanonicalCloseFinalizer:
                     )
                 prior_candles = {}
                 for key, count in tuple(requirements.items()):
+                    if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
+                        # Native continuity is window-anchored, not 1m-anchored.
+                        continue
                     prior = self._canonical_priors.get(key)
                     continuity = (end - prior.start - 60) // 60 if prior is not None else 0
                     if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
@@ -341,6 +465,22 @@ class CanonicalCloseFinalizer:
                     authoritative_empty_reference = (
                         error is not None and error.startswith("REST backfill returned no candles")
                     )
+                    if (
+                        authoritative_empty_reference
+                        and self._native_canonical_enabled
+                        and key[1] in NATIVE_TIMEFRAMES
+                        and key[1] != "ONE_MINUTE"
+                    ):
+                        # Quiet native window attested by the prior NATIVE close.
+                        attested = self._attested_empty_native_close(key[0], key[1], raw.start)
+                        if attested is not None:
+                            self._finalized_closes += 1
+                            finalized.append(attested)
+                            previous = self._canonical_priors.get(key)
+                            if previous is None or attested.start >= previous.start:
+                                self._canonical_priors[key] = attested
+                            self._pending.pop(pending_key, None)
+                            continue
                     reference_attempts = candidate.reference_attempts + int(authoritative_empty_reference)
                     if (
                         authoritative_empty_reference
@@ -373,6 +513,8 @@ class CanonicalCloseFinalizer:
                 if result.request_count == 0:
                     stop_finalization = True
                     break
+            if native_end:
+                native_spent += self._request_count - spent_before
             if stop_finalization:
                 break
 

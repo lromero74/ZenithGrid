@@ -101,6 +101,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         canonical_requests_per_minute=canonical_owner_capacity,
     )
     rest_profile = resolve_stream_rest_profile(getattr(config, "rest_profile", "conservative"))
+    native_canonical = getattr(config, "native_canonical_enabled", False) is True
     repair = BoundedCandleBackfill(
         max_concurrency=rest_profile.repair_max_concurrency,
         max_requests_per_run=rest_budget.max_requests_per_minute,
@@ -108,6 +109,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         request_permit=rest_budget.reserve_request,
         request_owner="repair",
         priority=True,
+        native_canonical_enabled=native_canonical,
     )
     canonical_backfill = BoundedCandleBackfill(
         max_concurrency=1,
@@ -115,6 +117,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         request_permit=rest_budget.reserve_request,
         request_owner="canonical",
         priority=True,
+        native_canonical_enabled=native_canonical,
     )
     parity_backfill = (
         BoundedCandleBackfill(

@@ -124,6 +124,9 @@ class Settings(BaseSettings):
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
     stream_canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
+    # T-cutover2 native-canonical: exchange-native slow candles win over 1m
+    # rollups and are fetched at close. Default OFF: flag-off is byte-identical.
+    stream_native_canonical: bool = False
     # Shared public-REST spending profile: "conservative" (default) preserves
     # the historical 1-request/minute history-repair trickle for burstable
     # hosts (Lightsail); "standard" spends spare capacity on warming histories

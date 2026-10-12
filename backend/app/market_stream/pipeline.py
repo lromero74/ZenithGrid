@@ -14,10 +14,12 @@ from app.market_stream.candle_builder import (
 )
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.checkpoint import CandleCheckpointStore
+from app.market_stream.close_finalizer import CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
 from app.market_stream.pipeline_checkpoints import StreamCheckpointWriterMixin
 from app.market_stream.pipeline_external import StreamExternalApplyMixin
 from app.market_stream.pipeline_history import StreamHistoryPersistenceMixin
 from app.market_stream.pipeline_narrowing import StreamNarrowingMixin
+from app.market_stream.pipeline_native import StreamNativeCanonicalMixin
 from app.market_stream.pipeline_quarantine import QuarantinedBuckets, StreamQuarantineMixin
 from app.market_stream.pipeline_readiness import StreamPipelineReadinessMixin
 from app.market_stream.pipeline_repair import StreamRepairIntrospectionMixin
@@ -32,7 +34,7 @@ from app.market_stream.models import (
     contiguous_candle_suffix,
 )
 from app.market_stream.rollups import rollup_closed_candles
-from app.utils.candle_utils import SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
+from app.utils.candle_utils import NATIVE_TIMEFRAMES, SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
 
 
 logger = logging.getLogger(__name__)
@@ -52,7 +54,7 @@ class SnapshotCapacityError(RuntimeError):
 class StreamCandlePipeline(
     StreamPipelineReadinessMixin, StreamCheckpointWriterMixin, StreamQuarantineMixin,
     StreamNarrowingMixin, StreamHistoryPersistenceMixin, StreamExternalApplyMixin,
-    StreamRepairIntrospectionMixin,
+    StreamRepairIntrospectionMixin, StreamNativeCanonicalMixin,
 ):
     def __init__(
         self,
@@ -65,6 +67,7 @@ class StreamCandlePipeline(
         checkpoint_retry_delay_seconds: float = DEFAULT_CHECKPOINT_RETRY_DELAY_SECONDS,
         checkpoint_shutdown_timeout_seconds: float = DEFAULT_CHECKPOINT_SHUTDOWN_TIMEOUT_SECONDS,
         restore_concurrency: int = 20,
+        native_canonical_enabled: bool = False,
     ) -> None:
         checkpoint_timings = (
             checkpoint_timeout_seconds,
@@ -84,6 +87,9 @@ class StreamCandlePipeline(
             or restore_concurrency <= 0
         ):
             raise ValueError("checkpoint timeout and restore concurrency must be positive")
+        if not isinstance(native_canonical_enabled, bool):
+            raise ValueError("pipeline native-canonical flag must be boolean")
+        self._native_canonical_enabled = native_canonical_enabled
         self.builder = OneMinuteCandleBuilder(
             allowed_lateness_seconds=allowed_lateness_seconds,
             close_settle_delay_seconds=close_settle_delay_seconds,
@@ -437,6 +443,17 @@ class StreamCandlePipeline(
             for key, candles in completed.items():
                 if key not in self._requirements:
                     continue
+                if (
+                    self._native_canonical_enabled
+                    and key[1] in NATIVE_TIMEFRAMES
+                    and key[1] != "ONE_MINUTE"
+                ):
+                    # REST candles of a native slow granularity ARE the
+                    # exchange candle: stamp provenance before they merge.
+                    candles = tuple(
+                        candle if candle._exchange_native else replace(candle, _exchange_native=True)
+                        for candle in candles
+                    )
                 repaired_candles.extend(candles)
                 existing = self.store.get_history(*key)
                 repaired = {candle.start: candle for candle in candles}
@@ -446,6 +463,23 @@ class StreamCandlePipeline(
                 kept_live = set()
                 for candle in existing:
                     if fence is None or candle.start > fence:
+                        rest = repaired.get(candle.start)
+                        if (
+                            rest is not None
+                            and rest != candle
+                            and not candle._exchange_native
+                            and self._native_canonical_enabled
+                            and key[1] in NATIVE_TIMEFRAMES
+                            and key[1] != "ONE_MINUTE"
+                            and candle.start + TIMEFRAME_MAP[key[1]]
+                            + CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS
+                            <= recorded_at.timestamp()
+                        ):
+                            # Settled native window (seq1031): the exchange's
+                            # own candle beats the provisional live candle.
+                            # Unsettled windows keep the fence semantics: a
+                            # close that landed during the fetch still wins.
+                            continue
                         merged[candle.start] = candle
                         if repaired.get(candle.start, candle) != candle:
                             kept_live.add(candle.start)
@@ -602,6 +636,14 @@ class StreamCandlePipeline(
                 self.builder.restore_closed(newest)
             restored += 1
         self._seed_alias_history_from_transports()
+        if self._native_canonical_enabled:
+            # Re-bind REST proof to restored exchange-native candles, else
+            # every restored native would roll as unverified after restart.
+            for key in checkpoint_keys:
+                self._remember_authoritative_history(
+                    key,
+                    tuple(candle for candle in self.store.get_history(*key) if candle._exchange_native),
+                )
         return restored
 
     async def _load_history(self, product_id: str, timeframe: str) -> tuple[ClosedCandle, ...]:
@@ -823,6 +865,10 @@ class StreamCandlePipeline(
                 self._rollup_targets.get(product_id, {}).get(source_timeframe, set()),
                 key=TIMEFRAME_MAP.__getitem__,
             ):
+                if canonical_source and self._native_canonical_enabled and timeframe in NATIVE_TIMEFRAMES:
+                    # Native targets are never re-rolled from 1m (seq1031);
+                    # their synthetic children roll from native finals instead.
+                    continue
                 interval = TIMEFRAME_MAP[timeframe]
                 current_target_end = int(
                     (
@@ -911,6 +957,9 @@ class StreamCandlePipeline(
                         continue
                     if existing is not None and (
                         canonical_source or (existing._synthetic and not candidate._synthetic)
+                    ) and not (
+                        # The exchange's own candle always wins (seq1031).
+                        self._native_canonical_enabled and existing._exchange_native
                     ):
                         replacement = tuple(
                             candidate if stored.start == candidate.start else stored
