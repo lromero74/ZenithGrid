@@ -342,6 +342,12 @@ async def startup_event():
 
     logger.info("========================================")
     logger.info("FastAPI startup event triggered")
+    from app.services import tts_fallback  # noqa: PLC0415
+    if not tts_fallback.fallback_available():
+        logger.warning(
+            "TTS fallback model files missing in %s — if edge-tts is blocked, read-aloud "
+            "returns 503. Run scripts/fetch_tts_fallback_model.py", tts_fallback.model_dir(),
+        )
 
     # Security: Refuse to start with default JWT secret
     if settings.jwt_secret_key == "jwt-secret-key-change-in-production" or not settings.jwt_secret_key:

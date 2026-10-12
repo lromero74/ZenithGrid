@@ -1,5 +1,13 @@
 # Changelog
 
+## [v3.62.10] - 2026-10-12
+
+### Fixed
+
+- News read-aloud no longer fails when Microsoft blocks its speech service (every request returned "TTS service
+  busy"). A local voice engine now takes over automatically, with the same word-by-word highlighting, and the
+  app returns to the Microsoft voices on its own once they work again.
+
 ## [v3.62.9] - 2026-10-12
 
 ### Fixed
