@@ -3281,6 +3281,8 @@
   "backend/app/news_routers/news_tts_router.py": {
     "classes": {},
     "functions": [
+      "_generate_edge_tts",
+      "_generate_fallback_tts",
       "_generate_tts",
       "_get_generation_lock",
       "_get_or_create_tts",
@@ -5670,6 +5672,29 @@
       "run_transfer_sync_once",
       "sync_all_user_transfers",
       "sync_transfers"
+    ]
+  },
+  "backend/app/services/tts_fallback.py": {
+    "classes": {
+      "EdgeCircuitBreaker": [
+        "__init__",
+        "allow",
+        "record_failure",
+        "record_success",
+        "reset"
+      ]
+    },
+    "functions": [
+      "_get_engine",
+      "_split_sentences",
+      "encode_mp3",
+      "estimate_word_timings",
+      "fallback_available",
+      "fallback_voice",
+      "is_edge_blocked_error",
+      "model_dir",
+      "rate_to_speed",
+      "synthesize_fallback"
     ]
   },
   "backend/app/services/user_rate_limit.py": {

@@ -44,6 +44,9 @@ pytest-cov>=7.0.0
 
 # Text-to-speech
 edge-tts>=6.1.0
+# Local fallback engine when edge-tts is blocked (model files fetched separately)
+kokoro-onnx==0.6.1
+lameenc==1.8.4
 
 # TOTP MFA (Two-Factor Authentication)
 pyotp>=2.9.0
