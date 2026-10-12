@@ -139,3 +139,28 @@ def test_no_python_route_disappears(generated):
     committed = {f"{r['method']} {r['path']}" for r in ledger.load().get("routes", [])}
     current = {f"{r['method']} {r['path']}" for r in generated["routes"]}
     assert committed <= current, f"routes vanished from Python: {sorted(committed - current)}"
+
+
+def test_unwired_side_effect_routes_stay_pinned():
+    """Routes whose Rust port drops a Python side effect (report generation,
+    metric-cache refresh, SES mail) must stay on Python until reproduced."""
+    import re as _re
+
+    committed = ledger.load()
+    by_key = {f"{r['method']} {r['path']}": r for r in committed["routes"]}
+    missing = sorted(ledger.UNWIRED_SIDE_EFFECTS - set(by_key))
+    assert not missing, f"UNWIRED_SIDE_EFFECTS names routes Python lacks: {missing}"
+    unpinned = sorted(ledger.UNWIRED_SIDE_EFFECTS - ledger.PYTHON_ROUTED)
+    assert not unpinned, f"not in PYTHON_ROUTED: {unpinned}"
+    rendered = rust_map.render(committed)
+    rust_regexes = [
+        line.split('"')[1][1:]
+        for line in rendered.splitlines()
+        if line.rstrip().endswith("zg_rust;") and line.split('"')[1].startswith("~")
+    ]
+    for key in sorted(ledger.UNWIRED_SIDE_EFFECTS):
+        row = by_key[key]
+        assert row["pinned"] and not row["rust"], f"ledger row not pinned/python: {key}"
+        concrete = f"{row['method']} {ledger.probe_path(row['path'])}"
+        hitting = [rx for rx in rust_regexes if _re.match(rx, concrete)]
+        assert not hitting, f"side-effect route renders to zg_rust: {key} matched {hitting}"
