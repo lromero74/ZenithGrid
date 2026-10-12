@@ -109,6 +109,12 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # scores mean the pair has been producing more empty candle windows
         # recently, so the fair slice can deprioritize it.
         self._pair_quality_cache: Dict[str, Dict[str, Any]] = {}
+        # Fail-closed for KNOWN-dead pairs: consecutive 400/empty REST
+        # failures per product_id, plus the dead-mark cooldown expiry
+        # (monotonic) per marked product. In-memory only — a restart
+        # re-detects within a few cycles. See ScannablePairsMixin.
+        self._known_dead_rest_failures: Dict[str, int] = {}
+        self._known_dead_pair_until: Dict[str, float] = {}
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -215,12 +221,21 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                         except RuntimeError:
                             logger.debug("stale exchange client close skipped (no running loop)")
 
+        expired_dead_marks = [
+            product_id for product_id, expiry in self._known_dead_pair_until.items()
+            if now_monotonic >= expiry
+        ]
+        for product_id in expired_dead_marks:
+            del self._known_dead_pair_until[product_id]
+
         return {
             "candles_evicted": len(stale_candles),
             "candles_remaining": len(self._candle_cache),
             "empty_candles_evicted": len(stale_empty_candles),
             "empty_candles_remaining": len(self._empty_candle_cache),
             "pair_quality_remaining": len(self._pair_quality_cache),
+            "known_dead_expired": len(expired_dead_marks),
+            "known_dead_remaining": len(self._known_dead_pair_until),
             "indicators_evicted": len(stale_indicators),
             "indicators_remaining": len(self._previous_indicators_cache),
             "pair_cursors_evicted": len(stale_pair_cursors),
@@ -252,7 +267,17 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
         Higher scores mean the product has been returning more empty candle
         windows recently, so it should be scanned later within the fair slice.
+
+        This is also the single funnel for known-dead REST bookkeeping: an
+        empty observation ticks the consecutive-failure count (a dead mark at
+        the threshold), any success resets it and clears the mark. Suppressed
+        duplicates inside the negative-cache TTL never reach here, so they
+        stay neutral — neither strike nor reset.
         """
+        if empty:
+            self._note_rest_failure(product_id)
+        else:
+            self._note_rest_success(product_id)
         stats = self._pair_quality_cache.get(product_id)
         if stats is None:
             stats = {
