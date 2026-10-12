@@ -17,7 +17,7 @@ from app.monitor.pair_processor import (
 )
 from app.market_stream.decision_comparison import candle_input_fingerprint, decision_state_fingerprint
 from app.market_stream.entry_authorizer import FinalEntryAuthorizer
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow_epoch
 
 
 # ---------------------------------------------------------------------------
@@ -692,7 +692,7 @@ class TestRestDecisionComparisonObservation:
         )
         interval = 600
         lookback = 149
-        end = (int(utcnow().timestamp()) // interval) * interval
+        end = (int(utcnow_epoch()) // interval) * interval
         candles = [
             {
                 "start": end - ((lookback - index) * interval),
@@ -909,8 +909,7 @@ class TestPairProcessorSimultaneousDeals:
         monitor._final_entry_authorizer = FinalEntryAuthorizer(AsyncMock())
         bot = _make_bot(account_id=10, user_id=7)
 
-        with patch("app.monitor.pair_processor.utcnow") as now:
-            now.return_value.timestamp.return_value = 1_784_067_090
+        with patch("app.monitor.pair_processor.utcnow_epoch", return_value=1_784_067_090):
             session = _rest_entry_authorization(
                 monitor,
                 bot,

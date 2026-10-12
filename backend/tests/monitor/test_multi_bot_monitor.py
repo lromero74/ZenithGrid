@@ -7,7 +7,7 @@ and the clear_monitor_exchange_cache() helper.
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -551,7 +551,7 @@ class TestGetCandlesCached:
         monitor = MultiBotMonitor(exchange=exchange)
         cached = [{"close": 99}]
         # Set a fresh timestamp
-        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow().timestamp(), cached, 100)
+        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow_epoch(), cached, 100)
 
         result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
         assert result is cached
@@ -566,7 +566,7 @@ class TestGetCandlesCached:
         exchange = _make_exchange()
         monitor = MultiBotMonitor(exchange=exchange)
         small = [{"close": 1}] * 100
-        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow().timestamp(), small, 100)
+        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow_epoch(), small, 100)
         big = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 5}] * 200
         exchange.get_candles = AsyncMock(return_value=big)
 
@@ -585,7 +585,7 @@ class TestGetCandlesCached:
         exchange = _make_exchange()
         monitor = MultiBotMonitor(exchange=exchange)
         large = [{"close": i} for i in range(200)]
-        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow().timestamp(), large, 200)
+        monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (utcnow_epoch(), large, 200)
 
         result = await monitor.get_candles_cached("ETH-BTC", "FIVE_MINUTE", 100)
 
@@ -601,7 +601,7 @@ class TestGetCandlesCached:
         monitor = MultiBotMonitor(exchange=exchange)
         old_candles = [{"close": 99}]
         # Set an old timestamp (10 minutes ago)
-        expired_time = utcnow().timestamp() - 600
+        expired_time = utcnow_epoch() - 600
         monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (expired_time, old_candles, 100)
 
         new_candles = [{"open": 1, "high": 2, "low": 0.5, "close": 2, "volume": 50}]
@@ -1545,7 +1545,7 @@ class TestCleanupCaches:
 
     def test_cleanup_evicts_expired_candles(self):
         monitor = MultiBotMonitor()
-        now = utcnow().timestamp()
+        now = utcnow_epoch()
         # Fresh entry: should stay
         monitor._candle_cache["ETH-BTC:FIVE_MINUTE"] = (now, [{"close": 1}], 100)
         # Old entry: should evict (TTL is CANDLE_CACHE_DEFAULT_TTL; use huge age)
@@ -1872,7 +1872,7 @@ class TestMonitorLoop:
         due_bot = _make_bot(bot_id=1, name="Due")
         not_due_bot = _make_bot(bot_id=2, name="NotDue")
 
-        current_ts = int(utcnow().timestamp())
+        current_ts = int(utcnow_epoch())
         monitor._bot_next_check = {
             due_bot.id: current_ts - 60,        # 60s overdue
             not_due_bot.id: current_ts + 600,   # 10min in the future
@@ -2194,7 +2194,7 @@ class TestMonitorLoop:
         monitor.running = True
 
         active_bot = _make_bot(bot_id=1, name="Active", product_ids=["ETH-BTC"])
-        current_ts = int(utcnow().timestamp())
+        current_ts = int(utcnow_epoch())
 
         # Seed caches with stale entries that no active bot references
         monitor._previous_indicators_cache = {
@@ -2537,7 +2537,7 @@ class TestBotTaskTimeoutBackoff:
             await hung.wait()  # never set — the task_timeout budget fires
 
         bot = _make_bot(bot_id=1, name="Slow", strategy_config={"max_concurrent_deals": 1})
-        before = int(utcnow().timestamp())
+        before = int(utcnow_epoch())
         try:
             with patch.object(monitor, "_process_single_bot", side_effect=_hang_forever):
                 await monitor._run_bot_wave([(bot.id, bot.name, False, 300, 0.05)])

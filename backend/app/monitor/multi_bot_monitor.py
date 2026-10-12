@@ -13,7 +13,7 @@ Processing logic is split into focused modules:
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -157,7 +157,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
     def cleanup_caches(self) -> dict:
         """Evict expired/stale entries from all in-memory caches. Returns counts."""
-        now = utcnow().timestamp()
+        now = utcnow_epoch()
 
         # Candle cache — remove expired entries (and their fetch locks). Use the
         # PER-GRANULARITY TTL so still-valid hourly/daily candles are not evicted
@@ -539,7 +539,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                         # On first iteration after restart, stagger bots to avoid
                         # SQLite lock contention from all bots writing at once.
                         if not self._bot_next_check and len(bots) > 5:
-                            current_ts = int(utcnow().timestamp())
+                            current_ts = int(utcnow_epoch())
                             for i, bot in enumerate(bots):
                                 # Spread bots across the first 30 seconds (groups of 5 every 2s)
                                 delay = (i // 5) * 2
@@ -645,7 +645,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
 
                 # Phase 2 Optimization: Smart check scheduling
                 bot_check_interval = calculate_bot_check_interval(bot.strategy_config or {})
-                current_timestamp = int(utcnow().timestamp())
+                current_timestamp = int(utcnow_epoch())
 
                 # Check if this bot is due for a check
                 if bot.id in self._bot_next_check:
@@ -745,7 +745,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                         bot_check_interval or BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
                         BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
                     )
-                    self._bot_next_check[bot_id] = int(utcnow().timestamp()) + backoff
+                    self._bot_next_check[bot_id] = int(utcnow_epoch()) + backoff
                     bot_cycles.record_timeout(bot_id, interval=bot_check_interval)
 
         tasks = [

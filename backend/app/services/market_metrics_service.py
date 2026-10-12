@@ -14,7 +14,7 @@ Also includes metric snapshot recording and pruning.
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcfromtimestamp, utcnow, utcnow_epoch
 import logging
 import time
 from datetime import datetime, timedelta
@@ -340,7 +340,7 @@ async def fetch_fear_greed_index() -> Dict[str, Any]:
                 "data": {
                     "value": int(fng_data.get("value", 50)),
                     "value_classification": fng_data.get("value_classification", "Neutral"),
-                    "timestamp": datetime.fromtimestamp(int(fng_data.get("timestamp", 0))).isoformat(),
+                    "timestamp": utcfromtimestamp(int(fng_data.get("timestamp", 0))).isoformat(),
                     "time_until_update": fng_data.get("time_until_update"),
                 },
                 "cached_at": now.isoformat(),
@@ -719,7 +719,7 @@ async def fetch_ath_data() -> Dict[str, Any]:
 async def fetch_btc_rsi() -> Dict[str, Any]:
     """Fetch BTC-USD daily candles from Coinbase and calculate RSI(14)."""
     try:
-        now = int(utcnow().timestamp())
+        now = int(utcnow_epoch())
         start = now - (25 * 24 * 60 * 60)
 
         session = await get_shared_session()
