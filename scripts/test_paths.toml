@@ -78,7 +78,7 @@ suites = {}
 # violation, or an unsafe use of the cached-auth dependency, can be introduced
 # by ANY app module, not just ones already imported by the changed file.
 globs = ["backend/app/**"]
-tests = ["tests/test_file_sizes.py", "tests/test_import_graph.py", "tests/test_auth_dependencies.py"]
+tests = ["tests/test_file_sizes.py", "tests/test_import_graph.py", "tests/test_auth_dependencies.py", "tests/test_tz_skew_epoch.py"]
 
 [[aggregate]]
 # Re-derives the symbol registry snapshot live from backend/app plus the
