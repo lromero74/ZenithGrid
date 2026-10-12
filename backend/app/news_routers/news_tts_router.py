@@ -36,8 +36,12 @@ from app.models import (
 from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.paths import TTS_CACHE_DIR
 from app.services import tts_fallback
+from app.services.edge_tts_endpoint import apply_edge_tts_endpoint
 
 logger = logging.getLogger(__name__)
+
+# edge-tts 7.2.8 targets Microsoft's retired v1 host; see edge_tts_endpoint.py (remove when upstream ships).
+apply_edge_tts_endpoint()
 
 router = APIRouter(tags=["news-tts"])
 
