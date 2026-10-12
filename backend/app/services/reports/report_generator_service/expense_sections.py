@@ -5,6 +5,7 @@ Part of the report_generator_service package.
 """
 
 from datetime import datetime
+from app.utils.html_escape import esc, esc_url
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional
 
@@ -101,7 +102,7 @@ def _build_savings_targets_html(
 
     rows = ""
     for entry in savings_targets:
-        name = entry.get("name", "")
+        name = esc(entry.get("name", ""))
         target_amt = entry.get("target_amount", 0)
         gross_target = entry.get("gross_target", target_amt)
         target_date = entry.get("target_date", "")
@@ -254,7 +255,7 @@ def _build_expense_changes_html(
 
         rows = ""
         for item in items:
-            name = item.get("name", "")
+            name = esc(item.get("name", ""))
             amount = item.get("amount", 0)
 
             if show_delta:
@@ -308,11 +309,11 @@ def _build_expense_changes_html(
 
 def _expense_name_html(item: dict, color: str = "#f1f5f9") -> str:
     """Render expense name, linked to login_url if set."""
-    name = item.get("name", "")
+    name = esc(item.get("name", ""))
     url = item.get("login_url")
     if url:
         return (
-            f'<a href="{url}" target="_blank" rel="noopener noreferrer"'
+            f'<a href="{esc_url(url)}" target="_blank" rel="noopener noreferrer"'
             f' style="color: {color}; text-decoration: underline;'
             f' text-decoration-color: #475569;">{name}</a>'
         )
@@ -340,7 +341,7 @@ def _build_expense_coverage_html(
     for row_type, row_item in _all_rows:
         if row_type == "savings":
             # Condensed savings target row — full detail is in the Savings Targets section
-            st_name = row_item.get("name", "")
+            st_name = esc(row_item.get("name", ""))
             recur = " ↻" if row_item.get("is_recurring") else ""
             st_status = row_item.get("status", "")
             cap_req = row_item.get("capital_required", 0) or 0
@@ -389,7 +390,7 @@ def _build_expense_coverage_html(
             item_rows += f"""
             <tr>
                 <td style="padding: 4px 0; color: #94a3b8; font-size: 11px;">
-                    {row_item.get('category', '')}</td>
+                    {esc(row_item.get('category', ''))}</td>
                 <td style="padding: 4px 0; color: #f1f5f9; font-size: 12px;">
                     {_expense_name_html(row_item)}</td>
                 <td style="padding: 4px 0; color: #f1f5f9; text-align: right; font-size: 12px;">
@@ -499,22 +500,22 @@ def _build_deposit_hints_html(
         savings_gap = coverage.get("first_gap_savings_cap_gap")
         if savings_gap and savings_gap > 0 and partial_name == g.get("deposit_partial_label"):
             dep_parts.append(
-                f"Fund <strong>{partial_name}</strong> savings goal: "
+                f"Fund <strong>{esc(partial_name)}</strong> savings goal: "
                 f"deposit ~{prefix}{dep_partial:{fmt}} {currency}"
             )
         else:
             dep_parts.append(
-                f"Finish covering <strong>{partial_name}</strong>: "
+                f"Finish covering <strong>{esc(partial_name)}</strong>: "
                 f"deposit ~{prefix}{dep_partial:{fmt}} {currency}"
             )
         if next_name and dep_next is not None:
             dep_parts.append(
-                f"Also cover <strong>{next_name}</strong>: "
+                f"Also cover <strong>{esc(next_name)}</strong>: "
                 f"deposit ~{prefix}{dep_next:{fmt}} {currency} total"
             )
     elif next_name and dep_next is not None:
         dep_parts.append(
-            f"Cover <strong>{next_name}</strong>: "
+            f"Cover <strong>{esc(next_name)}</strong>: "
             f"deposit ~{prefix}{dep_next:{fmt}} {currency}"
         )
 
@@ -577,7 +578,7 @@ def _build_expense_upcoming_html(
                     <td style="padding: 4px 0; color: #e2e8f0; font-size: 12px;
                                font-weight: 600;">{due_label}</td>
                     <td style="padding: 4px 0; color: #94a3b8; font-size: 11px;">
-                        {item.get('category', '')}</td>
+                        {esc(item.get('category', ''))}</td>
                     <td style="padding: 4px 0; color: #f1f5f9; font-size: 12px;">
                         {_expense_name_html(item)}</td>
                     <td style="padding: 4px 0; color: #f1f5f9; text-align: right; font-size: 12px;">
@@ -645,7 +646,7 @@ def _build_expense_lookahead_html(
                         <td style="padding: 4px 0; color: #94a3b8; font-size: 12px;
                                    font-weight: 600;">{due_label}</td>
                         <td style="padding: 4px 0; color: #64748b; font-size: 11px;">
-                            {la_item.get('category', '')}</td>
+                            {esc(la_item.get('category', ''))}</td>
                         <td style="padding: 4px 0; color: #94a3b8; font-size: 12px;">
                             {_expense_name_html(la_item, color="#94a3b8")}</td>
                         <td style="padding: 4px 0; color: #94a3b8; text-align: right;

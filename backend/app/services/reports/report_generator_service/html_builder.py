@@ -5,6 +5,8 @@ Part of the report_generator_service package.
 """
 
 import json
+import re
+from app.utils.html_escape import esc
 from app.utils.timeutil import utcnow
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -81,6 +83,19 @@ def _apply_clean_theme(html: str) -> str:
     return html
 
 
+# "extra" minus attr_list and md_in_html (both let markdown inject raw attributes/HTML).
+_MD_EXTENSIONS = ["tables", "fenced_code", "footnotes", "def_list", "abbr"]
+_URL_ATTR_RE = re.compile(r'\b(href|src)="([^"]*)"')
+
+
+def _safe_url_attr(m: "re.Match") -> str:
+    """Keep http(s)/mailto/relative-anchor URLs; collapse any other scheme to '#'."""
+    url = m.group(2)
+    if url.lower().startswith(("http://", "https://", "mailto:", "#")):
+        return m.group(0)
+    return f'{m.group(1)}="#"'
+
+
 def _md_to_styled_html(text: str, brand_color: str) -> str:
     """Convert markdown text to dark-theme styled HTML for report display.
 
@@ -88,7 +103,12 @@ def _md_to_styled_html(text: str, brand_color: str) -> str:
     inline styles for the dark theme (slate backgrounds, light text).
     Old plain-text summaries pass through fine — plain text gets <p> wrapped.
     """
-    raw_html = _md.markdown(text.strip(), extensions=["extra"])
+    # Untrusted (AI) text: neutralise raw HTML before rendering, drop the
+    # attr_list/md_in_html parts of "extra" (they inject attributes/blocks),
+    # then restrict link/image URLs to http(s)/mailto.
+    safe_text = text.strip().replace("<", "&lt;")
+    raw_html = _md.markdown(safe_text, extensions=_MD_EXTENSIONS)
+    raw_html = _URL_ATTR_RE.sub(_safe_url_attr, raw_html)
 
     # Apply inline styles via string replacement
     styled = raw_html
@@ -359,7 +379,7 @@ def _build_tabbed_ai_section(
             f'<label for="ai-tab-{tier}" style="padding: 10px 18px; '
             f'cursor: pointer; font-size: 13px; font-weight: 600; '
             f'font-family: inherit; border-bottom: 2px solid transparent; '
-            f'color: #64748b; transition: all 0.2s;">{label}</label>'
+            f'color: #64748b; transition: all 0.2s;">{esc(label)}</label>'
         )
 
     # Content panels (hidden by default, shown via CSS when radio checked)
@@ -430,10 +450,10 @@ def _report_header(
     schedule_name: Optional[str] = None, account_name: Optional[str] = None,
 ) -> str:
     """Report header with brand name, report title, account, and period."""
-    title = schedule_name or "Performance Report"
-    prepared_for = user_name
+    title = esc(schedule_name or "Performance Report")
+    prepared_for = esc(user_name)
     if account_name:
-        prepared_for += f" &mdash; {account_name}"
+        prepared_for += f" &mdash; {esc(account_name)}"
     return f"""
     <div style="text-align: center; padding: 25px 0; border-bottom: 1px solid #334155;">
         <h1 style="color: {brand_color}; margin: 0; font-size: 26px;">{brand['shortName']}</h1>
@@ -444,7 +464,7 @@ def _report_header(
         <h2 style="color: #f1f5f9; margin: 0 0 5px 0; font-size: 20px;">
             {title}</h2>
         <p style="color: #94a3b8; margin: 0; font-size: 14px;">
-            {period_label} &mdash; Prepared for {prepared_for}</p>
+            {esc(period_label)} &mdash; Prepared for {prepared_for}</p>
     </div>"""
 
 
@@ -769,6 +789,7 @@ def _build_standard_goal_card(
     bar_width = min(pct, 100)
     currency = g.get("target_currency", "USD")
     fmt = ".8f" if currency == "BTC" else ",.2f"
+    currency_html = esc(currency)
     current = f"{g.get('current_value', 0):{fmt}}"
     target = f"{g.get('target_value', 0):{fmt}}"
     prefix = "" if currency == "BTC" else "$"
@@ -817,7 +838,7 @@ def _build_standard_goal_card(
             <div style="display: flex; justify-content: space-between; align-items: center;
                         margin: 0 0 8px 0;">
                 <span style="color: #f1f5f9; font-weight: 600; font-size: 14px;">
-                    {g.get('name', '')}</span>
+                    {esc(g.get('name', ''))}</span>
                 <span style="color: {track_color}; font-size: 12px; font-weight: 600;">
                     {track_label}</span>
             </div>
@@ -828,7 +849,7 @@ def _build_standard_goal_card(
             </div>
             <div style="display: flex; justify-content: space-between; margin-top: 6px;">
                 <span style="color: #94a3b8; font-size: 12px;">
-                    {prefix}{current} / {prefix}{target} {currency}</span>
+                    {prefix}{current} / {prefix}{target} {currency_html}</span>
                 <span style="color: #94a3b8; font-size: 12px;">{pct:.1f}%</span>
             </div>
             {trend_html}
@@ -844,7 +865,8 @@ def _build_income_goal_card(g: Dict[str, Any]) -> str:
     currency = g.get("target_currency", "USD")
     fmt = ".8f" if currency == "BTC" else ",.2f"
     prefix = "" if currency == "BTC" else "$"
-    period = g.get("income_period", "monthly")
+    currency = esc(currency)
+    period = esc(g.get("income_period", "monthly"))
     track_label = "On Track" if g.get("on_track") else "Behind"
     track_color = "#10b981" if g.get("on_track") else "#f59e0b"
 
@@ -867,7 +889,7 @@ def _build_income_goal_card(g: Dict[str, Any]) -> str:
             <div style="display: flex; justify-content: space-between; align-items: center;
                         margin: 0 0 8px 0;">
                 <span style="color: #f1f5f9; font-weight: 600; font-size: 14px;">
-                    {g.get('name', '')}
+                    {esc(g.get('name', ''))}
                     <span style="color: #94a3b8; font-weight: 400; font-size: 12px;
                                  margin-left: 6px;">Income / {period.capitalize()}</span>
                 </span>
