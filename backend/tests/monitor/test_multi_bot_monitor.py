@@ -852,7 +852,11 @@ class TestProcessBot:
             "app.monitor.bot_runner._process_bot_batch",
             new_callable=AsyncMock,
             return_value={"ETH-BTC": {}, "SOL-BTC": {}},
-        ) as mock_batch:
+        ) as mock_batch, patch(
+            "app.monitor.scannable_pairs.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value={"ETH-BTC", "SOL-BTC"},
+        ):
             result = await monitor.process_bot(db_session, bot)
 
         mock_batch.assert_called_once()
@@ -880,6 +884,10 @@ class TestProcessBot:
         ) as mock_pair, patch(
             "app.monitor.multi_bot_monitor.asyncio.sleep",
             new_callable=AsyncMock,
+        ), patch(
+            "app.monitor.scannable_pairs.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value={"ETH-BTC"},
         ):
             result = await monitor.process_bot(db_session, bot)
 
@@ -1348,6 +1356,8 @@ class TestConcurrentPairProcessing:
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.scannable_pairs.get_available_trading_products",
+                   new_callable=AsyncMock, return_value=set(pairs)), \
              patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             # Each pair call to async_session_maker yields a usable session context manager
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
@@ -1398,6 +1408,8 @@ class TestConcurrentPairProcessing:
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.monitor.bot_runner.compute_pair_processing_delay", return_value=0), \
+             patch("app.monitor.scannable_pairs.get_available_trading_products",
+                   new_callable=AsyncMock, return_value=set(pairs)), \
              patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -1435,6 +1447,8 @@ class TestConcurrentPairProcessing:
         with patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.scannable_pairs.get_available_trading_products",
+                   new_callable=AsyncMock, return_value=set(pairs)), \
              patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -1506,6 +1520,8 @@ class TestConcurrentPairProcessing:
              patch("app.monitor.bot_runner.StrategyRegistry.get_strategy", return_value=mock_strategy), \
              patch("app.monitor.bot_runner._process_bot_pair", side_effect=fake_pair), \
              patch("app.monitor.multi_bot_monitor.asyncio.sleep", new_callable=AsyncMock), \
+             patch("app.monitor.scannable_pairs.get_available_trading_products",
+                   new_callable=AsyncMock, return_value=set(pairs)), \
              patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_session_maker:
             mock_session_maker.return_value.__aenter__ = AsyncMock(return_value=db_session)
             mock_session_maker.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -2498,3 +2514,81 @@ class TestBotRebalancerUtil:
             await monitor.process_bot(db_session, bot)
 
         assert bot._monitor_budget_utilization is None
+
+
+# ===========================================================================
+# Class: TestBotTaskTimeoutBackoff
+# ===========================================================================
+
+
+class TestBotTaskTimeoutBackoff:
+    """A bot task that exhausts its wait_for budget must back off, not hot-retry."""
+
+    @pytest.mark.asyncio
+    async def test_timeout_advances_next_check_and_skips_next_due_list(self, db_session):
+        """RED: the TimeoutError arm must advance _bot_next_check, record a
+        timed-out cycle marker, and keep the bot out of the next due-work list."""
+        from app.services.loop_health import bot_cycles
+
+        monitor = MultiBotMonitor()
+        hung = asyncio.Event()
+
+        async def _hang_forever(bot_id, bot_name, needs_ai_analysis, **_kwargs):
+            await hung.wait()  # never set — the task_timeout budget fires
+
+        bot = _make_bot(bot_id=1, name="Slow", strategy_config={"max_concurrent_deals": 1})
+        before = int(utcnow().timestamp())
+        try:
+            with patch.object(monitor, "_process_single_bot", side_effect=_hang_forever):
+                await monitor._run_bot_wave([(bot.id, bot.name, False, 300, 0.05)])
+
+            # Backed off: not due again on the next 10s loop tick ...
+            assert monitor._bot_next_check[bot.id] > before
+            # ... but not parked past its own check interval either.
+            assert monitor._bot_next_check[bot.id] <= before + 300
+            # Absent from the next due-work list.
+            due = await monitor._collect_due_bots(db_session, [bot])
+            assert [entry[0] for entry in due] == []
+            # Timed-out cycle marker recorded for slow-vs-dead triage.
+            assert bot_cycles.snapshot()[str(bot.id)]["timeout_count"] == 1
+        finally:
+            bot_cycles.forget(bot.id)
+
+
+# ===========================================================================
+# Class: TestUnknownListingFailClosed
+# ===========================================================================
+
+
+class TestUnknownListingFailClosed:
+    """An empty product listing (unknown, not confirmed-empty) must fail closed."""
+
+    @pytest.mark.asyncio
+    async def test_unknown_listing_keeps_only_pairs_with_positions(self, db_session):
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        bot = _make_bot(product_ids=["STORJ-USD", "OMNI-USD", "ETH-USD"])
+        with patch(
+            "app.monitor.scannable_pairs.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value=set(),
+        ):
+            pairs, early = await monitor._resolve_scannable_pairs(
+                db_session, bot, ["STORJ-USD", "OMNI-USD", "ETH-USD"], {"ETH-USD"}
+            )
+        assert set(pairs) == {"ETH-USD"}
+        assert early is None
+
+    @pytest.mark.asyncio
+    async def test_unknown_listing_without_positions_skips_bot(self, db_session):
+        monitor = MultiBotMonitor(exchange=_make_exchange())
+        bot = _make_bot(product_ids=["STORJ-USD", "OMNI-USD"])
+        with patch(
+            "app.monitor.scannable_pairs.get_available_trading_products",
+            new_callable=AsyncMock,
+            return_value=set(),
+        ):
+            pairs, early = await monitor._resolve_scannable_pairs(
+                db_session, bot, ["STORJ-USD", "OMNI-USD"], set()
+            )
+        assert pairs == []
+        assert early is not None and early["action"] == "skip"

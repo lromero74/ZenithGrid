@@ -4707,10 +4707,12 @@
     "classes": {
       "BotCycleTracker": [
         "__init__",
+        "_recent_timeout_age",
         "_stale_after",
         "check_stale",
         "forget",
         "record_cycle",
+        "record_timeout",
         "snapshot"
       ],
       "LoopLagSampler": [
