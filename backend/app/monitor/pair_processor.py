@@ -53,7 +53,7 @@ from app.strategies.safety_order_calculator import (
 )
 from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 from app.utils.candle_utils import TIMEFRAME_MAP
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -371,7 +371,7 @@ def _submit_rest_decision_observation(
             category_user_id=bot.user_id,
             product_id=product_id,
             candles_by_timeframe=candles_by_timeframe,
-            as_of_timestamp=int(utcnow().timestamp()),
+            as_of_timestamp=int(utcnow_epoch()),
             allow_trailing_open=True,
         )
         trigger_timeframe = execution_decision.timeframe
@@ -578,7 +578,7 @@ async def _log_indicator_evaluations(
                 category_user_id=bot.user_id,
                 product_id=product_id,
                 candles_by_timeframe=candles_by_timeframe,
-                as_of_timestamp=int(utcnow().timestamp()),
+                as_of_timestamp=int(utcnow_epoch()),
                 allow_trailing_open=True,
             )
             candle_start = datetime.fromtimestamp(decision.candle_start, tz=timezone.utc).replace(tzinfo=None)
@@ -650,7 +650,7 @@ def _rest_entry_authorization(
         category_user_id=bot.user_id,
         product_id=product_id,
         candles_by_timeframe=candles_by_timeframe,
-        as_of_timestamp=int(utcnow().timestamp()),
+        as_of_timestamp=int(utcnow_epoch()),
         allow_trailing_open=True,
     )
     return build_rest_entry_authorization_session(

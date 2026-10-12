@@ -44,7 +44,7 @@ from app.utils.candle_utils import (
     get_timeframes_for_phases,
     next_check_time_aligned,
 )
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +327,7 @@ class BotRunnerMixin:
                 # Calculate and store next check time (aligned to candle boundaries)
                 if bot_check_interval is None:
                     bot_check_interval = calculate_bot_check_interval(local_bot.strategy_config or {})
-                current_timestamp = int(utcnow().timestamp())
+                current_timestamp = int(utcnow_epoch())
                 next_check_timestamp = next_check_time_aligned(bot_check_interval, current_timestamp)
                 self._bot_next_check[bot_id] = next_check_timestamp
                 bot_cycles.record_cycle(

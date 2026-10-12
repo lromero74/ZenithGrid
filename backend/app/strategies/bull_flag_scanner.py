@@ -6,7 +6,7 @@ Used by the BullFlagStrategy to find entry opportunities.
 """
 
 import asyncio
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utc_epoch, utcnow, utcnow_epoch
 import logging
 import random
 from datetime import datetime, timedelta
@@ -106,8 +106,8 @@ async def calculate_volume_sma_50(
     try:
         # Fetch 55 days of daily candles (extra buffer for calculation)
         # Calculate start/end timestamps (Coinbase API requires these, not limit)
-        end_time = int(utcnow().timestamp())
-        start_time = int((utcnow() - timedelta(days=55)).timestamp())
+        end_time = int(utcnow_epoch())
+        start_time = int(utc_epoch(utcnow() - timedelta(days=55)))
         candles = await exchange_client.get_candles(
             product_id=product_id,
             granularity="ONE_DAY",
@@ -730,8 +730,8 @@ async def _scan_phase2_patterns(
         vol_ratio = vol_data["vol_ratio"]
 
         try:
-            pattern_end_time = int(utcnow().timestamp())
-            pattern_start_time = int((utcnow() - timedelta(minutes=lookback_minutes)).timestamp())
+            pattern_end_time = int(utcnow_epoch())
+            pattern_start_time = int(utc_epoch(utcnow() - timedelta(minutes=lookback_minutes)))
             candles = await exchange_client.get_candles(
                 product_id=product_id,
                 granularity=timeframe,
