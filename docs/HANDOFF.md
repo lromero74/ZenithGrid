@@ -786,3 +786,35 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   now lives once in `backend-rs/src/pyfmt.rs` with a unit test, shared by
   the positions and trades routes — SELL+`dust` renders "Dust Close"
   everywhere, matching Python.
+
+## 2026-10-12 worktree triage (muse; room empty, all peers OFFLINE)
+
+- All 10 remaining `.claude/worktrees/*` removed (were 33 on Oct 9).
+  Every branch tip was already merged into `origin/main`; what survived is
+  archived on `origin/archive/worktree-salvage-20261012`
+  (`docs/salvage-20261012/MANIFEST.md` + per-worktree diffs + untracked
+  tests + 2 commit patches). Future work starts on BRAND-NEW branches.
+- Deleted local branches: feature/rust-rbac-parity,
+  fix/rust-positions-fields (merge-only, content in main),
+  codex/finalizer-throughput-tdd, fix/pool-pressure, fix/reader-size,
+  release-prep/v3.60.0, ship/rust-0.9.20, feature/rust-scattered,
+  grok-evidence-audit (docs patch archived). Kept local
+  `fix/sellable-min-orders` (WIP commit e30f3beb9 is LOCAL-ONLY, not on
+  origin) until the salvage below lands. Many older `tmp/*`/`fix/*`
+  branches remain — dedicated pass still owed; do not assume merged.
+- ACTIVE (2 cheap subagents, reports pending): (a) salvage sellable-min
+  buy floor onto fresh `salvage/sellable-min-orders` from
+  `origin/release/v3.x` (bot 42 AERO-USDC dust incident); (b) read-only
+  diagnosis of slow bot cycles (see prod note). Merge nothing without
+  adversarial review of the reports.
+- Prod note (read-only, 05:38Z): web/trader/Rust all `v3.62.3`, healthy;
+  trader restarted Oct 11 11:16Z (cause unknown — not by this session).
+  30/30 bots `is_active=t` but 28/30 cycles stale (5x limit), durations
+  300-850s, 107 trades/24h, loop lag NOT sustained; 690 stale-warnings/2h.
+  Log: dead-product 404s (STORJ/OMNI/IP-USD, P1D-linked) + 'shadow close
+  capture capacity exhausted'. Trading alive but degraded — diagnosis above.
+- Standing debts: posthoc `T-exchange-write-client@1ba74a78b` (needs an
+  independent reviewer — muse is parent, cannot clear); room tasks
+  `T-finalizer-throughput`, `T-demo-rbac` etc. still OPEN.
+- Root untracked `trader_health.json`/`web_health.json` are agent probe
+  snapshots, not Louis's — remove when convenient (left in place).
