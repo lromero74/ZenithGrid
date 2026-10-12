@@ -6,6 +6,7 @@ serve_tts_audio, voice subscriptions, TTS voices, history, and prepare_tts.
 """
 
 import asyncio
+import threading
 import pytest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -530,3 +531,90 @@ class TestUserTTSSemaphore:
         sem1 = _get_user_tts_semaphore(88888)
         sem2 = _get_user_tts_semaphore(88888)
         assert sem1 is sem2
+
+
+# =============================================================================
+# Engine chain: edge-tts -> local Kokoro fallback
+# =============================================================================
+
+def _blocked_exc():
+    from aiohttp import WSServerHandshakeError
+    return WSServerHandshakeError(MagicMock(), (), status=403, message="Invalid response status")
+
+
+class TestEngineChain:
+    @pytest.fixture(autouse=True)
+    def _fresh_breaker(self):
+        from app.services import tts_fallback as fb
+        fb.EDGE_BREAKER.reset()
+        yield
+        fb.EDGE_BREAKER.reset()
+
+    @pytest.mark.asyncio
+    async def test_edge_403_uses_fallback_same_shape(self):
+        from app.news_routers import news_tts_router as r
+        words = [{"text": "Hi", "startTime": 0.0, "endTime": 0.2}]
+        with patch.object(r, "_stream_one_tts", AsyncMock(side_effect=_blocked_exc())), \
+                patch.object(r.tts_fallback, "fallback_available", return_value=True), \
+                patch.object(r.tts_fallback, "synthesize_fallback",
+                             return_value=(b"mp3", words)) as synth:
+            audio, got = await r._generate_tts("Hi", "en-US-GuyNeural", "+0%", voice_id="guy")
+        assert audio == b"mp3" and got == words
+        assert synth.call_args.args[2] is True  # guy is male
+        assert set(got[0]) == {"text", "startTime", "endTime"}
+
+    @pytest.mark.asyncio
+    async def test_403_without_fallback_is_transient_503_path(self):
+        from app.news_routers import news_tts_router as r
+        with patch.object(r, "_stream_one_tts", AsyncMock(side_effect=_blocked_exc())), \
+                patch.object(r.tts_fallback, "fallback_available", return_value=False):
+            with pytest.raises(r.TransientTTSError):
+                await r._generate_tts("Hi", "en-US-AriaNeural", "+0%")
+
+    @pytest.mark.asyncio
+    async def test_breaker_opens_and_skips_edge(self):
+        from app.news_routers import news_tts_router as r
+        edge = AsyncMock(side_effect=_blocked_exc())
+        with patch.object(r, "_stream_one_tts", edge), \
+                patch.object(r.tts_fallback, "fallback_available", return_value=True), \
+                patch.object(r.tts_fallback, "synthesize_fallback", return_value=(b"m", [])):
+            for _ in range(r.tts_fallback.EDGE_BREAKER.threshold):
+                await r._generate_tts("Hi", "en-US-AriaNeural", "+0%")
+            calls = edge.call_count
+            await r._generate_tts("Hi", "en-US-AriaNeural", "+0%")
+        assert edge.call_count == calls  # edge skipped while open
+
+    @pytest.mark.asyncio
+    async def test_edge_success_unchanged_and_fallback_untouched(self):
+        from app.news_routers import news_tts_router as r
+        with patch.object(r, "_stream_one_tts",
+                          AsyncMock(return_value=(b"edge", [{"text": "a"}]))), \
+                patch.object(r.tts_fallback, "synthesize_fallback") as synth:
+            audio, words = await r._generate_tts("a", "en-US-AriaNeural", "+0%")
+        assert audio == b"edge" and words == [{"text": "a"}]
+        synth.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_fallback_runs_in_executor_not_on_loop(self):
+        from app.news_routers import news_tts_router as r
+        seen = {}
+
+        def fake_synth(*a, **k):
+            seen["thread"] = threading.current_thread()
+            return b"m", []
+
+        with patch.object(r, "_stream_one_tts", AsyncMock(side_effect=_blocked_exc())), \
+                patch.object(r.tts_fallback, "fallback_available", return_value=True), \
+                patch.object(r.tts_fallback, "synthesize_fallback", side_effect=fake_synth):
+            await r._generate_tts("Hi", "en-US-AriaNeural", "+0%")
+        assert seen["thread"] is not threading.main_thread()
+
+    @pytest.mark.asyncio
+    async def test_non_edge_error_still_raises_not_fallback(self):
+        from app.news_routers import news_tts_router as r
+        with patch.object(r, "_stream_one_tts", AsyncMock(side_effect=ValueError("bad"))), \
+                patch.object(r.tts_fallback, "fallback_available", return_value=True), \
+                patch.object(r.tts_fallback, "synthesize_fallback") as synth:
+            with pytest.raises(ValueError):
+                await r._generate_tts("Hi", "en-US-AriaNeural", "+0%")
+        synth.assert_not_called()
