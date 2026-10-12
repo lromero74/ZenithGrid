@@ -6223,7 +6223,10 @@
   "backend/app/trading_engine/signal_processor/post_admission_checks.py": {
     "classes": {},
     "functions": [
-      "_run_post_admission_checks"
+      "_enforce_sellable_floor",
+      "_run_post_admission_checks",
+      "apply_sellable_floor",
+      "min_sellable_quote"
     ]
   },
   "backend/app/trading_engine/signal_processor/sell_decision.py": {
