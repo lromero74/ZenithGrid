@@ -406,21 +406,57 @@ fn footer(brand: &Value) -> String {
 
 const WRAP_OPEN: &str = "<div style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #0f172a; color: #e2e8f0;\">";
 
+/// HTML-escape a user-controlled value exactly like Python's
+/// `html.escape(s, quote=True)`: & < > " ' -> &amp; &lt; &gt; &quot; &#x27;.
+pub fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escape a URL for HTML; anything that is not http(s) collapses to "#"
+/// (mirrors Python `_esc_url`).
+pub fn esc_url(url: &str) -> String {
+    let l = url.to_lowercase();
+    if l.starts_with("http://") || l.starts_with("https://") {
+        esc(url)
+    } else {
+        "#".to_string()
+    }
+}
+
+/// Strip CR/LF from a subject (header-injection guard; Python `_clean_subject`).
+pub fn clean_subject(subject: &str) -> String {
+    subject.replace(['\r', '\n'], "")
+}
+
 fn button(url: &str, label: &str) -> String {
     format!(
-        "<div style=\"text-align: center; padding: 25px 0;\"><a href=\"{url}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">{label}</a></div>"
+        "<div style=\"text-align: center; padding: 25px 0;\"><a href=\"{url}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">{label}</a></div>",
+        url = esc_url(url)
     )
 }
 
 fn code_box(label: &str, code: &str) -> String {
     format!(
-        "<div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">{label}</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">{code}</p></div>"
+        "<div style=\"text-align: center; padding: 20px 0; margin: 15px 0; background-color: #1e293b; border-radius: 8px; border: 1px solid #334155;\"><p style=\"color: #94a3b8; font-size: 13px; margin: 0 0 8px 0;\">{label}</p><p style=\"color: #f1f5f9; font-size: 32px; font-weight: 700; letter-spacing: 8px; margin: 0; font-family: monospace;\">{code}</p></div>",
+        code = esc(code)
     )
 }
 
 fn copy_link(url: &str) -> String {
     format!(
-        "<p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: {url}</p>"
+        "<p style=\"color: #64748b; font-size: 12px; margin-top: 20px; word-break: break-all;\">Or copy this link: {url}</p>",
+        url = esc_url(url)
     )
 }
 
@@ -445,8 +481,9 @@ pub fn verification_email(
             format!("\nOr enter this verification code: {code}\n"),
         )
     };
+    let name_h = esc(name);
     let html = format!(
-        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, {name}!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p>{}{code_section}<p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p>{}</div>{}</div>",
+        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Welcome, {name_h}!</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Thanks for creating an account. Please verify your email address to get started.</p>{}{code_section}<p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link and code expire in 24 hours. If you didn't create this account, you can safely ignore this email.</p>{}</div>{}</div>",
         header(brand),
         button(verification_url, "Verify Email Address"),
         copy_link(verification_url),
@@ -474,8 +511,9 @@ pub fn password_reset_email(
     } else {
         display_name
     };
+    let name_h = esc(name);
     let html = format!(
-        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi {name}, we received a request to reset your password. Click the button below to choose a new one.</p>{}<p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p>{}</div>{}</div>",
+        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Password Reset</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi {name_h}, we received a request to reset your password. Click the button below to choose a new one.</p>{}<p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This link expires in 1 hour. If you didn't request a password reset, you can safely ignore this email.</p>{}</div>{}</div>",
         header(brand),
         button(reset_url, "Reset Password"),
         copy_link(reset_url),
@@ -504,8 +542,9 @@ pub fn mfa_verification_email(
     } else {
         display_name
     };
+    let (name_h, link_h) = (esc(name), esc_url(link_url));
     let html = format!(
-        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi {name}, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p>{}<div style=\"text-align: center; padding: 20px 0;\"><a href=\"{link_url}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p>{}</div>{}</div>",
+        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">Login Verification</h2><p style=\"color: #cbd5e1; line-height: 1.6;\">Hi {name_h}, a login attempt was made on your account. Use the code below or click the button to verify your identity.</p>{}<div style=\"text-align: center; padding: 20px 0;\"><a href=\"{link_h}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">Verify Login</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">This code and link expire in 5 minutes. If you didn't attempt to log in, please change your password immediately.</p>{}</div>{}</div>",
         header(brand),
         code_box("Your verification code:", code),
         copy_link(link_url),
@@ -536,8 +575,10 @@ pub fn invitation_email(
     } else {
         "view account activity in read-only mode"
     };
+    let (inviter_h, account_h, accept_h) =
+        (esc(inviter_name), esc(account_name), esc_url(accept_url));
     let html = format!(
-        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as {role_label}</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">{inviter_name}</strong> has invited you to {role_description} on their account <strong style=\"color: #f1f5f9;\">{account_name}</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">{role_label}</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"{accept_url}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div>{}</div>",
+        "{WRAP_OPEN}{}<div style=\"padding: 30px 0;\"><h2 style=\"color: #f1f5f9; margin: 0 0 15px 0;\">You've been invited as {role_label}</h2><p style=\"color: #cbd5e1; line-height: 1.6;\"><strong style=\"color: #f1f5f9;\">{inviter_h}</strong> has invited you to {role_description} on their account <strong style=\"color: #f1f5f9;\">{account_h}</strong>.</p><div style=\"background-color: #1e293b; border-radius: 8px; border: 1px solid #334155; padding: 16px; margin: 20px 0;\"><p style=\"color: #94a3b8; margin: 0 0 4px 0; font-size: 12px;\">ROLE</p><p style=\"color: #3b82f6; margin: 0; font-size: 18px; font-weight: 600;\">{role_label}</p></div><div style=\"text-align: center; padding: 25px 0;\"><a href=\"{accept_h}\" style=\"display: inline-block; background-color: #3b82f6; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;\">View Invitation &rarr;</a></div><p style=\"color: #94a3b8; font-size: 13px; line-height: 1.5;\">You must be logged in as the account that received this invitation to accept it. This link expires in 7 days and can only be used once. If you were not expecting this invitation, you can safely ignore this email.</p></div>{}</div>",
         header(brand),
         footer(brand)
     );
@@ -558,7 +599,9 @@ pub fn invitation_email(
 // ---------------------------------------------------------------------------
 
 async fn deliver(mailer: &dyn Mailer, to: &str, r: Rendered) -> bool {
-    mailer.send(to, &r.subject, &r.html, &r.text).await
+    mailer
+        .send(to, &clean_subject(&r.subject), &r.html, &r.text)
+        .await
 }
 
 pub async fn send_verification(
@@ -670,5 +713,40 @@ mod tests {
             "sender should be visible"
         );
         assert!(debug_str.contains("us-east-1"), "region should be visible");
+    }
+
+    fn brand() -> Value {
+        serde_json::json!({"shortName": "T", "tagline": "t", "copyright": "c"})
+    }
+
+    const XSS: &str = "\"><img src=x onerror=alert(1)>";
+
+    #[test]
+    fn esc_matches_python_html_escape() {
+        assert_eq!(esc("&<>\"'"), "&amp;&lt;&gt;&quot;&#x27;");
+    }
+
+    #[test]
+    fn invitation_escapes_html_but_not_text() {
+        let r = invitation_email(&brand(), "https://x/i?a=1&b=\"", XSS, "manager", "<b>A</b>");
+        assert!(!r.html.contains(XSS) && !r.html.contains("<b>A</b>"));
+        assert!(r.html.contains("&lt;b&gt;A&lt;/b&gt;") && r.html.contains("a=1&amp;b=&quot;"));
+        assert!(r.text.contains(XSS) && r.text.contains("<b>A</b>"));
+    }
+
+    #[test]
+    fn verification_reset_mfa_escape_name_code_and_block_js_url() {
+        let v = verification_email(&brand(), "https://x/v", XSS, "a@b.c", "1<2");
+        assert!(!v.html.contains(XSS) && v.html.contains("1&lt;2"));
+        let r = password_reset_email(&brand(), "https://x/r", XSS, "a@b.c");
+        assert!(!r.html.contains(XSS) && r.text.contains(XSS));
+        let m = mfa_verification_email(&brand(), "1", "javascript:alert(1)", XSS, "a@b.c");
+        assert!(!m.html.contains("javascript:") && m.html.contains("href=\"#\""));
+        assert!(!m.html.contains(XSS));
+    }
+
+    #[test]
+    fn clean_subject_strips_crlf() {
+        assert_eq!(clean_subject("a\r\nBcc: x"), "aBcc: x");
     }
 }
