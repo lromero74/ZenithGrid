@@ -7,11 +7,16 @@ stopped-bot and rebalancer/overweight gates) plus the wide-bot fair slice.
 """
 
 import logging
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants import BOT_PAIR_SLICE_MAX
+from app.constants import (
+    BOT_PAIR_SLICE_MAX,
+    KNOWN_DEAD_PAIR_COOLDOWN_SECONDS,
+    KNOWN_DEAD_REST_FAILURE_THRESHOLD,
+)
 from app.models import Bot
 from app.monitor.pair_filters import get_available_trading_products
 from app.services.coin_category_filter import filter_pairs_by_allowed_categories, get_account_exchange
@@ -138,6 +143,72 @@ class ScannablePairsMixin:
             "priority_pairs_remaining": remaining_priority_pairs,
         }
 
+    def _note_rest_failure(self, product_id: str) -> None:
+        """Record one consecutive 400/empty REST failure for a product.
+
+        Fed by _record_pair_quality(empty=True) plus the unfillable-error arm
+        of the candle-fetch except path, so every observed REST failure funnels
+        through here exactly once. Transient errors (transport, 429, generic
+        400s) never reach this method. At the threshold the pair is marked
+        dead with a fresh cooldown. State is in-memory only: a restart
+        re-detects within a few cycles, so nothing can get stuck excluded.
+        """
+        if not product_id:
+            return
+        failures = getattr(self, "_known_dead_rest_failures", None)
+        if failures is None:
+            failures = self._known_dead_rest_failures = {}
+        count = failures.get(product_id, 0) + 1
+        failures[product_id] = count
+        if count >= KNOWN_DEAD_REST_FAILURE_THRESHOLD:
+            until = getattr(self, "_known_dead_pair_until", None)
+            if until is None:
+                until = self._known_dead_pair_until = {}
+            now = time.monotonic()
+            # Log only on a new mark (or a re-mark after a re-probe), not on
+            # every repeated failure while the mark is already active — held
+            # dead pairs keep failing every cycle and must not spam the log.
+            if until.get(product_id, 0) <= now:
+                logger.warning(
+                    "  Marked %s known-dead after %d consecutive REST failures"
+                    " (cooldown %ds)",
+                    product_id, count, KNOWN_DEAD_PAIR_COOLDOWN_SECONDS,
+                )
+            until[product_id] = now + KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
+
+    def _note_rest_success(self, product_id: str) -> None:
+        """Record one successful REST observation: any sign of life wins.
+
+        Resets the consecutive-failure count and clears the dead mark, so a
+        relisted product or a recovered feed is scannable immediately.
+        """
+        if not product_id:
+            return
+        failures = getattr(self, "_known_dead_rest_failures", None)
+        if failures is not None:
+            failures.pop(product_id, None)
+        until = getattr(self, "_known_dead_pair_until", None)
+        if until is not None and until.pop(product_id, None) is not None:
+            logger.info("  Cleared known-dead mark for %s after successful fetch", product_id)
+
+    def _is_known_dead_pair(self, product_id: str) -> bool:
+        """Whether a product is currently excluded as known-dead.
+
+        An expired cooldown consumes itself (returns False) so the pair is let
+        through for a single re-probe; that pass's outcome then decides —
+        failure re-marks with a fresh cooldown, success clears.
+        """
+        if not product_id:
+            return False
+        until = getattr(self, "_known_dead_pair_until", None) or {}
+        expiry = until.get(product_id)
+        if expiry is None:
+            return False
+        if time.monotonic() >= expiry:
+            until.pop(product_id, None)
+            return False
+        return True
+
     def _record_timed_out_pair(self, bot_id: int, product_id: str) -> None:
         """Remember a timed-out pair so the next cycle retries it first."""
         if not product_id:
@@ -208,6 +279,25 @@ class ScannablePairsMixin:
             if not trading_pairs:
                 logger.info("  No listed trading pairs to scan after availability filter")
                 return trading_pairs, {"action": "skip", "reason": "No listed trading pairs to scan"}
+            # Fail closed for KNOWN-dead pairs: a listed product whose REST
+            # candles failed N consecutive times (400/empty) stays out of the
+            # scan until its cooldown expires (single re-probe) or a fetch
+            # succeeds. Pairs with open positions are always kept so risk
+            # management never goes blind.
+            before_count = len(trading_pairs)
+            trading_pairs = [
+                p for p in trading_pairs
+                if p in pairs_with_positions or not self._is_known_dead_pair(p)
+            ]
+            skipped = before_count - len(trading_pairs)
+            if skipped:
+                logger.warning(
+                    "  Skipped %d known-dead pair(s) for %s (cooldown; re-probe on expiry)",
+                    skipped, bot.name,
+                )
+            if not trading_pairs:
+                logger.info("  No scannable trading pairs left after known-dead filter")
+                return trading_pairs, {"action": "skip", "reason": "No scannable trading pairs to scan"}
 
         # Filter out stable/pegged pairs if bot config says to skip them
         skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True
