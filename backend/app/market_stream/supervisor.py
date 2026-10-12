@@ -138,6 +138,7 @@ class CoinbaseStreamSupervisor(
                 None if external_source is None
                 else CandleCheckpointStore(redis, namespace=external_source.namespace, read_only=True)
             ),
+            native_canonical_enabled=getattr(config, "native_canonical_enabled", False) is True,
         )
         self._external: ExternalSourceConsumer | None = (
             None if external_source is None else ExternalSourceConsumer(
@@ -272,6 +273,7 @@ class CoinbaseStreamSupervisor(
                 canonical_backfill or parity_service.canonical_reference_backfill,
                 settle_delay_seconds=CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS,
                 max_requests_per_minute=config.canonical_close_requests_per_minute,
+                native_canonical_enabled=getattr(config, "native_canonical_enabled", False) is True,
             )
             if backfill is not None and (canonical_backfill is not None or parity_service is not None)
             and external_source is None  # external mode: no REST finalization
@@ -339,6 +341,10 @@ class CoinbaseStreamSupervisor(
             self.canonical_close_finalizer.seed_canonical_priors(
                 self.candle_pipeline.latest_one_minute_closes(products)
             )
+            if getattr(self.config, "native_canonical_enabled", False) is True:
+                self.canonical_close_finalizer.seed_canonical_priors(
+                    self.candle_pipeline.latest_native_closes(products)
+                )
         self._initial_evidence_restart_backlog_sealed = not fresh_evidence_generation
         if self.backfill is not None and self._requirements:
             if self.rest_budget is not None:
@@ -768,6 +774,15 @@ class CoinbaseStreamSupervisor(
                 {product for product, timeframe in self._requirements if timeframe == "ONE_MINUTE"},
                 queued_at=now, close_watermarks=watermarks if isinstance(watermarks, dict) else {},
             )
+        if getattr(self.config, "native_canonical_enabled", False) is True:
+            # T-cutover2 seq1038: fetch each native slow series' own candle at
+            # close. Queued after the quiet sweep so its entries survive it.
+            snapshot = self.candle_pipeline.native_close_snapshot(
+                {product for product, _timeframe in self._requirements}, now=now,
+            )
+            if inspect.isawaitable(snapshot):
+                snapshot = await snapshot
+            finalizer.queue_native_closes(snapshot, now=now)
         request_limit = None
         if self.rest_budget is not None:
             owner_limit = self.rest_budget.snapshot().get("owner_limits", {}).get("canonical")
@@ -812,10 +827,23 @@ class CoinbaseStreamSupervisor(
         completed: dict[tuple[str, str], list[Any]] = {}
         for candle in result.finalized:
             completed.setdefault((candle.product_id, candle.timeframe), []).append(candle)
-        published = await self.candle_pipeline.apply_canonical_backfill(
-            {key: tuple(candles) for key, candles in completed.items()},
-            recorded_at=now,
-        )
+        one_minute_completed = {
+            key: tuple(candles) for key, candles in completed.items() if key[1] == "ONE_MINUTE"
+        }
+        native_completed = {
+            key: tuple(candles) for key, candles in completed.items() if key[1] != "ONE_MINUTE"
+        }
+        published: tuple[Any, ...] = ()
+        if one_minute_completed:
+            published += await self.candle_pipeline.apply_canonical_backfill(
+                one_minute_completed,
+                recorded_at=now,
+            )
+        if native_completed:
+            published += await self.candle_pipeline.apply_native_backfill(
+                native_completed,
+                recorded_at=now,
+            )
         await self.handle_published_candles(
             published,
             published_at=now,

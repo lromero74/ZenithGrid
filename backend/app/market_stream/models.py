@@ -108,6 +108,9 @@ class ClosedCandle:
     _synthetic: bool = False
     _synthetic_count: int = 0
     _synthetic_total: int = 0
+    # Exchange-native provenance (T-cutover2): True when this candle IS the
+    # exchange's own candle of its granularity. Absent/False == provisional.
+    _exchange_native: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.start, int) or isinstance(self.start, bool) or self.start < 0:
@@ -125,6 +128,8 @@ class ClosedCandle:
             raise ValueError("trade_count cannot be negative")
         if not isinstance(self._synthetic, bool):
             raise ValueError("candle synthetic flag must be boolean")
+        if not isinstance(self._exchange_native, bool):
+            raise ValueError("candle exchange-native flag must be boolean")
         metadata_counts = (self._synthetic_count, self._synthetic_total)
         if any(not isinstance(value, int) or isinstance(value, bool) or value < 0 for value in metadata_counts):
             raise ValueError("candle synthetic counts must be non-negative integers")

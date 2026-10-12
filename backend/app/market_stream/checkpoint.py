@@ -525,6 +525,7 @@ def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
         synthetic = False
         synthetic_count = 0
         synthetic_total = 0
+        exchange_native = False
         if version == 2:
             synthetic = payload["x"]
             synthetic_count = payload["xn"]
@@ -536,6 +537,12 @@ def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
                 for value in (synthetic_count, synthetic_total)
             ):
                 raise ValueError("checkpoint synthetic counts must be non-negative integers")
+            # Optional provenance (T-cutover2): absent == provisional, so all
+            # legacy payloads decode exactly as before.
+            if "e" in payload:
+                exchange_native = payload["e"]
+                if not isinstance(exchange_native, bool):
+                    raise ValueError("checkpoint exchange-native flag must be boolean")
         return ClosedCandle(
             product_id=product_id,
             timeframe=timeframe,
@@ -549,6 +556,7 @@ def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
             _synthetic=synthetic,
             _synthetic_count=synthetic_count,
             _synthetic_total=synthetic_total,
+            _exchange_native=exchange_native,
         )
     except (InvalidOperation, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise CheckpointError(f"invalid candle checkpoint for {product_id} {timeframe}: {exc}") from exc
