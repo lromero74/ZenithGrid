@@ -961,6 +961,88 @@ class TestShouldBuy:
         assert "Neutral zone" in reason
 
 
+class TestBudgetBlockerQuoteLabel:
+    """The BUDGET BLOCKER amount label must name the traded pair's quote
+    currency (USD/USDC/BTC), never a hardcoded BTC."""
+
+    @pytest.mark.asyncio
+    async def test_insufficient_balance_label_uses_the_pair_quote_currency(self, caplog):
+        strategy = _make_strategy({"base_order_type": "fixed", "base_order_fixed": 10.0})
+        signal = {"price": 100.0, "base_order_signal": True, "safety_order_signal": False}
+
+        with caplog.at_level(logging.WARNING):
+            should, amount, reason = await strategy.should_buy(
+                signal, position=None, balance=5.0, quote_currency="USD",
+            )
+
+        assert should is False
+        assert amount == 0.0
+        assert "10.00000000 USD" in reason
+        assert "BTC" not in reason
+        assert any(
+            "Required amount: 10.00000000 USD" in record.message for record in caplog.records
+        )
+
+    @pytest.mark.asyncio
+    async def test_pool_exhausted_note_is_included_in_the_blocker_reason(self, caplog):
+        """A shared-pool exhaustion (sibling deals used the pool) must be named
+        in the blocker, not just reported as a generic zero balance."""
+        strategy = _make_strategy({"base_order_type": "fixed", "base_order_fixed": 10.0})
+        signal = {"price": 100.0, "base_order_signal": True, "safety_order_signal": False}
+        note = "pair pool exhausted by sibling deal(s) (incl. grace-SO over-allocation)"
+
+        with caplog.at_level(logging.WARNING):
+            should, _amount, reason = await strategy.should_buy(
+                signal, position=None, balance=0.0, quote_currency="USD", budget_note=note,
+            )
+
+        assert should is False
+        assert note in reason
+        assert any(note in record.message for record in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_bidirectional_insufficient_balance_label_uses_quote_currency(self):
+        strategy = _make_strategy({
+            "enable_bidirectional": True,
+            "enable_neutral_zone": False,
+            "base_order_type": "fixed",
+            "base_order_fixed": 10.0,
+        })
+        signal = {"price": 100.0, "base_order_signal": True, "safety_order_signal": False}
+
+        should, _amount, reason = await strategy.should_buy(
+            signal, position=None, balance=5.0, quote_currency="USDC",
+        )
+
+        assert should is False
+        assert "10.00000000 USDC" in reason
+        assert "BTC" not in reason
+
+    @pytest.mark.asyncio
+    async def test_label_falls_back_to_the_configured_quote_currency(self):
+        """Callers that don't pass a quote yet still get the bot's own quote."""
+        strategy = _make_strategy({
+            "quote_currency": "USDC", "base_order_type": "fixed", "base_order_fixed": 10.0,
+        })
+        signal = {"price": 100.0, "base_order_signal": True, "safety_order_signal": False}
+
+        should, _amount, reason = await strategy.should_buy(signal, position=None, balance=5.0)
+
+        assert should is False
+        assert "10.00000000 USDC" in reason
+
+    @pytest.mark.asyncio
+    async def test_label_defaults_to_btc_when_the_quote_is_unknown(self):
+        """No regression for BTC-quoted bots / older callers: still BTC."""
+        strategy = _make_strategy({"base_order_type": "fixed", "base_order_fixed": 10.0})
+        signal = {"price": 100.0, "base_order_signal": True, "safety_order_signal": False}
+
+        should, _amount, reason = await strategy.should_buy(signal, position=None, balance=5.0)
+
+        assert should is False
+        assert "10.00000000 BTC" in reason
+
+
 # =====================================================================
 # should_sell  (async)
 # =====================================================================
