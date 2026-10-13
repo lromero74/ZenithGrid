@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 
-use super::pyconfig::{Num, PyConfig, PyResult, TypeError, pow_num, truthy};
+use super::pyconfig::{Num, PyConfig, PyResult, TypeError, pow_num, py_int, truthy};
 
 fn lt(a: Num, b: Num) -> bool {
     a.f() < b.f()
@@ -23,6 +23,22 @@ pub fn resolve_fixed_base_order_size(c: &PyConfig) -> PyResult<Num> {
     } else {
         Ok(fixed)
     }
+}
+
+/// Port of `safety_order_calculator.effective_max_safety_orders`: the placement
+/// ceiling for safety orders = configured count + grace bonus (`grace` is never
+/// part of any up-front budget/sizing calc). `int(x or 0)` so a null/`false`/`""`
+/// value reads as 0 while a numeric string truncates like Python's `int`.
+pub fn effective_max_safety_orders(config: &Map<String, Value>) -> PyResult<i64> {
+    let read = |key: &str| -> PyResult<i64> {
+        match config.get(key).filter(|v| truthy(v)) {
+            None => Ok(0),
+            Some(v) => py_int(v),
+        }
+    };
+    let configured = read("max_safety_orders")?;
+    let grace = read("grace_safety_orders")?;
+    Ok(configured + grace.max(0))
 }
 
 pub fn calculate_safety_order_size(c: &PyConfig, base: f64, order_number: u32) -> PyResult<f64> {

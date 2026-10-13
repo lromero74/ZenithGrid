@@ -84,6 +84,30 @@ def test_strategy_helpers_fixture_is_current_and_hash_seed_independent():
         "parity/golden/strategy_helpers.json is stale: rerun gen_strategy_helpers.py")
 
 
+def test_strategy_decisions_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The fixture drives the strategy's condition machinery, whose
+    required-indicator extraction returns sets; regenerate under two seeds,
+    restore the committed bytes, and require all three to match.
+    """
+    path = GOLDEN / "strategy_decisions.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_strategy_decisions.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], (
+        "gen_strategy_decisions.py output depends on PYTHONHASHSEED")
+    assert outputs[0] == committed, (
+        "parity/golden/strategy_decisions.json is stale: rerun gen_strategy_decisions.py")
+
+
 def test_sizing_fixture_is_current(tmp_path):
     committed = json.loads((GOLDEN / "sizing.json").read_text())
     subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)
