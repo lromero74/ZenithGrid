@@ -6,9 +6,35 @@ These functions compute order sizes based on config values only (no ORM, no I/O)
 """
 
 import logging
+import math
 from typing import Dict
 
 logger = logging.getLogger(__name__)
+
+
+def numeric_config_value(config: Dict, key: str, default):
+    """A numeric strategy-config value, rejecting non-numbers instead of passing
+    them through.
+
+    Returns ``default`` when ``key`` is absent, matching ``config.get(key, default)``.
+    When the key is present but not a finite number (``None``/``null``, a string
+    like ``"10"``, a bool) it raises ``ValueError`` — the raw value used to flow
+    straight into arithmetic/ordering and blow up later as an opaque ``TypeError``
+    (or, for a string base_order_btc with fixed_btc, get returned verbatim and fail
+    at the first multiplication). Numeric strings are deliberately NOT coerced:
+    no accepted config stores these keys as strings (UI types, prod data and the
+    parity fixtures are all JSON numbers), so coercing would add behavior the Rust
+    port does not have. The trading callers (``process_bot_pair``) catch the
+    exception per pair, so a bad config skips its pair instead of crashing the loop.
+    """
+    if key not in config:
+        return default
+    value = config[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{key} must be a number, got {value!r}")
+    if not math.isfinite(value):
+        raise ValueError(f"{key} must be a finite number, got {value!r}")
+    return value
 
 
 def effective_max_safety_orders(config: Dict) -> int:
@@ -72,8 +98,10 @@ def resolve_fixed_base_order_size(config: Dict) -> float:
     when it's explicitly set below ``base_order_fixed`` (or the order type is
     ``fixed_btc``), otherwise ``base_order_fixed``.
     """
-    base_order_btc = config.get("base_order_btc", 0.0001)
-    base_order_fixed = config.get("base_order_fixed", 0.001)
+    # Both values are validated eagerly (Rust's c.num reads both before the
+    # branch), so a non-numeric one raises regardless of which type wins.
+    base_order_btc = numeric_config_value(config, "base_order_btc", 0.0001)
+    base_order_fixed = numeric_config_value(config, "base_order_fixed", 0.001)
     if config.get("base_order_type", "percentage") == "fixed_btc" or (
         base_order_btc != 0.0001 and base_order_btc < base_order_fixed
     ):
@@ -140,7 +168,7 @@ def calculate_safety_order_size(config: Dict, base_order_size: float, order_numb
         if config.get("auto_calculate_order_sizes", False):
             base_safety_size = base_order_size
         else:
-            base_safety_size = config.get("safety_order_btc", 0.0001)
+            base_safety_size = numeric_config_value(config, "safety_order_btc", 0.0001)
     else:
         base_safety_size = config.get("safety_order_fixed", 0.0005)
 
