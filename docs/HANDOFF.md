@@ -1197,6 +1197,21 @@ shared list so agents can see them. State:
   fits T-cache-parity-residual) + T-golden-indicators-determinism (GO
   seq1445). Claude merged TTL fix to main 9c9b60698; 0.9.37 re-ship his.
 
+## 2026-10-13 ~03:30Z (muse) — Claude LOW-BUDGET handoff (seq1448/1454, 78%)
+- T-golden-indicators-determinism MERGED a1a8298c7 (GO seq1445) + pushed.
+- rust-0.9.38 ship IN FLIGHT from this Mac (log ~/zenith-probe/ship-rust-0.9.38.log,
+  ~40% parity at last look); deploy-rust lock stays Claude's till exit/stale>45m,
+  then muse takes activation verify/retry. Watch: Rust invalidate has no call
+  sites (after-trade smoke DIFF possible).
+- T-indicator-negative-period (freebuff done, UNCOMMITTED in neg-period WTM,
+  release-based): calculator None-on-nonpositive + validation 400. IN muse
+  adversarial review — spec question open (parent task said "Python rejects";
+  worker chose None+400). tmux 'freebuff' untouched.
+- Claimed backlog (muse): T-canary-coverage, T-cache-parity-residual,
+  T-repair-reconnect-gap, T-objcopy-warning, negative-balance follow-up.
+- Louis usage rules (via Claude): weekly wrap-up by 98%, session shutdown 90%.
+- v3.62.16 warmup watch continues (1316/3152 ready at last sample, 0/0).
+
 ## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
 - Root cause in code: Rust cached the whole aggregate-value response for 25s
