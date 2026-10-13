@@ -349,7 +349,8 @@ async def _calculate_budget(
         else:
             per_position_budget = reserved_balance
 
-        # Calculate how much is available for THIS position (per-position budget - already spent in this position)
+        # Quote already deployed into open positions on THIS pair (the
+        # existing-deal remainder below, and reported for context).
         from sqlalchemy import func as sa_func, case
         # Direction-aware deployed quote (SQL mirror of position_quote.deployed_quote):
         # longs accumulate total_quote_spent, shorts accumulate short_total_sold_quote
@@ -364,8 +365,52 @@ async def _calculate_budget(
                 Position.bot_id == bot.id, Position.status == "open", Position.product_id == product_id
             )
         )
-        total_in_positions = sum_result.scalar()
-        quote_balance = per_position_budget - total_in_positions
+        # float(): the SQL SUM can come back as Decimal (and as a non-numeric
+        # stand-in from a mocked session); the remainder math below compares it.
+        total_in_positions = float(sum_result.scalar() or 0.0)
+        if position is not None:
+            # Existing deal without its own per-deal cap: pair budget minus what
+            # is already deployed on the pair.
+            quote_balance = per_position_budget - total_in_positions
+        elif bot.split_budget_across_pairs:
+            # SPLIT mode: per_position_budget is THIS deal's own share
+            # (reserved_balance / max_deals). Sibling deals on the pair each
+            # fund their own share, so their deployment must NOT be subtracted.
+            # Subtracting it was the prod bug: the first deal's deployment —
+            # including its grace-SO over-allocation — reduced the second deal's
+            # share and drove it negative (prod bot 50: -14.938 USD), blocking
+            # the deal. The aggregate budget still caps the share: it derives
+            # from the aggregate-derived reserved_balance.
+            quote_balance = min(per_position_budget, reserved_balance)
+        else:
+            # FULL mode: per_position_budget is the pool the whole pair draws
+            # from — sibling deals spend from that same pool, so their
+            # deployment MUST be subtracted, or N simultaneous same-pair deals
+            # would each take the full pool and deploy N× the budget on a real
+            # account.
+            pool_remaining = per_position_budget - total_in_positions
+            if pool_remaining > 0:
+                quote_balance = pool_remaining
+            else:
+                # Never negative: the pool is simply exhausted.
+                quote_balance = 0.0
+                if total_in_positions > 0:
+                    # Name the cause so the blocker isn't read as a generic
+                    # "insufficient balance" (a sibling's grace safety order can
+                    # push its own deployment past the pool).
+                    ctx.budget_note = (
+                        f"pair pool exhausted by sibling deal(s) on {product_id}"
+                        f" ({total_in_positions:.8f} {quote_currency} deployed ≥ this"
+                        f" deal's {per_position_budget:.8f} {quote_currency} pool;"
+                        f" incl. grace-SO over-allocation)"
+                    )
+                    logger.warning(
+                        f"  💰 BUDGET BLOCKER: pair pool for {product_id} exhausted by"
+                        f" sibling deal(s): {total_in_positions:.8f} {quote_currency}"
+                        f" already deployed ≥ this deal's"
+                        f" {per_position_budget:.8f} {quote_currency} pool"
+                        f" (incl. grace-SO over-allocation) — available clamped to 0"
+                    )
 
         # For safety orders (position already exists), use the position's own allocated budget
         # instead of pair-level budget which can over-subtract when multiple positions share a pair
@@ -408,6 +453,15 @@ async def _calculate_budget(
                     quote_balance = position.max_quote_allowed - _deployed_quote
 
         split_mode = "SPLIT" if bot.split_budget_across_pairs else "FULL"
+        # Say how a new deal's budget relates to the siblings, or the log reads
+        # as if the two lines were subtracted (this is the log that diagnosed
+        # the prod bug).
+        if position is not None:
+            available_label = ""
+        elif bot.split_budget_across_pairs:
+            available_label = " for new deal (own share; siblings not deducted)"
+        else:
+            available_label = " for new deal (shared pair pool; siblings deducted)"
         if bot.budget_percentage > 0:
             logger.info(
                 f"  💰 Bot budget ({split_mode}):"
@@ -415,7 +469,7 @@ async def _calculate_budget(
                 f" Max deals: {deals_for_split},"
                 f" Per-position: {per_position_budget:.8f},"
                 f" In positions: {total_in_positions:.8f},"
-                f" Available: {quote_balance:.8f}"
+                f" Available{available_label}: {quote_balance:.8f}"
             )
         else:
             logger.info(
@@ -423,7 +477,7 @@ async def _calculate_budget(
                 f" Max deals: {deals_for_split},"
                 f" Per-position: {per_position_budget:.8f},"
                 f" In positions: {total_in_positions},"
-                f" Available: {quote_balance}"
+                f" Available{available_label}: {quote_balance}"
             )
     else:
         # No reserved balance - use total portfolio balance (backward compatibility)

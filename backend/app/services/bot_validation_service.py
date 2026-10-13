@@ -65,6 +65,35 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
             if value not in param.options:
                 errors.append(f"{label}: must be one of {param.options}")
 
+    # ── Fixed-amount sizing keys with no declared StrategyParameter ──────────
+    # base_order_btc / safety_order_btc are legacy JSON keys that the sizing math
+    # (safety_order_calculator) reads verbatim — a non-numeric value (null,
+    # "10", true) otherwise flows into arithmetic/ordering mid-deal and raises
+    # in the trading loop. Rust rejects it immediately; reject it at save time.
+    # (base_order_fixed / safety_order_fixed DO have declarations with bounds, so
+    # the loop above already covers the fixed_usd / quote-based variants.)
+    from app.strategies.safety_order_calculator import numeric_config_value
+    auto_calc = bool(config.get("auto_calculate_order_sizes", False))
+    for order_type_key, value_key, label in (
+        ("base_order_type", "base_order_btc", "Base Order (BTC)"),
+        ("safety_order_type", "safety_order_btc", "Safety Order (BTC)"),
+    ):
+        try:
+            amount = numeric_config_value(config, value_key, None)
+        except ValueError as exc:
+            errors.append(f"{label}: {exc}")
+            continue
+        # Selected when the matching order type is fixed_btc; auto-calc safety
+        # orders size off the base order, so safety_order_btc is unused then.
+        selected = config.get(order_type_key) == "fixed_btc"
+        if value_key == "safety_order_btc" and auto_calc:
+            selected = False
+        if selected and (not isinstance(amount, (int, float)) or amount <= 0):
+            errors.append(
+                f"{label}: a positive number is required when "
+                f"{order_type_key} is fixed_btc"
+            )
+
     if errors:
         raise ValidationError("Invalid strategy configuration: " + "; ".join(errors))
 

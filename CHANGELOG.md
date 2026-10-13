@@ -1,5 +1,39 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Bot configs that request a fixed BTC order size (`base_order_type` = "fixed_btc") are now rejected with a clear
+  validation error at save time when the amount is missing, blank, not a number, or not positive. Previously such a
+  value could be saved and only blew up later inside the trading loop. The order-sizing math also refuses a
+  non-numeric amount (e.g. the legacy `base_order_btc` / `safety_order_btc` keys) with a clear error instead of
+  passing it through — the affected pair is skipped for that cycle and the bot keeps running.
+
+## [v3.62.16] - 2026-10-13
+
+### Fixed
+
+- Bots that split the budget across deals (the setting the live bots use) can open a second deal on the same pair
+  again. The first deal's deployment — including any bonus (grace) safety orders it over-allocated — was being
+  subtracted from the next deal's separate share, which pushed its available amount negative (a bot showed
+  -14.94 USD) and blocked the deal. A new deal in that mode now keeps its whole own share, and the bot's overall
+  budget (its percentage of the account's market value) still caps every deal.
+- Bots that use the whole budget as one shared pool are deliberately unchanged: a second deal on the same pair still
+  draws from whatever the first one left, so simultaneous deals can never add up to more than the pool. When a deal
+  is blocked because the pool is used up, the available amount is now reported as 0 instead of a negative number,
+  and the log says the pool was exhausted by same-pair deals (including grace safety-order over-allocation).
+- Safety orders on an existing deal are sized exactly as before (only that deal's own deployment is subtracted),
+  and budget-blocker messages in the logs now name the pair's real quote currency (e.g. USD) instead of always
+  saying BTC.
+
+## [v3.62.15] - 2026-10-13
+
+### Fixed
+
+- Fixed high CPU use when closing trades: the app no longer re-runs expensive market analysis on a
+  closed position, so closing a trade stays fast and no longer slows down the rest of the app.
+
 ## [v3.62.14] - 2026-10-12
 
 ### Fixed
