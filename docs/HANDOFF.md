@@ -1219,12 +1219,13 @@ shared list so agents can see them. State:
   validation-400 stays, Rust already raises = zero Rust change). HELD from
   release for batching.
 - TAKEOVER (Louis): muse + subagents own everything till Claude returns,
-  then Claude reviews all changes since. Staffed (2 max): neg-period
-  raise-revision (release WTM) + T-cache-parity-residual (main WTM
-  cache-residual: Rust invalidate call sites, 1h product-list, 60s price
-  caches; Louis fix-wrong-place-first rule in brief). Ship 0.9.38 ~71%.
-  Queued: canary-coverage, repair-reconnect-gap, objcopy-warning,
-  neg-balance follow-up.
+  then Claude reviews all changes since.
+- [x] rust-0.9.39 SHIPPED + ACTIVATED: residual merged (fac123551), tag
+  pushed, ship gates 2305 green, live parity 129/129 (offset gone),
+  :8200 on 0.9.39, shadow healthy, 306/395 routes on Rust. Bench phase
+  running; merge bench + clean ship trees on exit.
+- Queued: raise-parity review verdict (reviewer running), canary-coverage,
+  repair-reconnect-gap, objcopy-warning, neg-balance follow-up.
 
 ## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
