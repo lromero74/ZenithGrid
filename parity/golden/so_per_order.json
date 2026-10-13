@@ -1,0 +1,1061 @@
+{
+ "cascade": [
+  {
+   "expected": {
+    "amount": 10.0,
+    "diagnostics": {
+     "first_so": 1,
+     "last_so": 1,
+     "levels": [
+      {
+       "order": 1,
+       "source": "global",
+       "timeframes": [
+        "FIVE_MINUTE"
+       ]
+      }
+     ]
+    },
+    "reason": "Safety order #1",
+    "should": true
+   },
+   "name": "cascade_stops_at_failing_custom"
+  },
+  {
+   "expected": {
+    "amount": 20.0,
+    "diagnostics": {
+     "first_so": 2,
+     "last_so": 3,
+     "levels": [
+      {
+       "order": 2,
+       "source": "custom",
+       "timeframes": [
+        "FIVE_MINUTE"
+       ]
+      },
+      {
+       "order": 3,
+       "source": "custom",
+       "timeframes": [
+        "FIVE_MINUTE"
+       ]
+      }
+     ]
+    },
+    "reason": "Safety order #2-#3 (cascade: 2 orders)",
+    "should": true
+   },
+   "name": "cascade_covers_passing_custom"
+  }
+ ],
+ "grace": [
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_budget_pct": 10.0,
+    "grace_safety_orders": 2,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 2,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "expected": {
+    "amount": 0.0,
+    "position_after": {
+     "grace_baseline": 30.0,
+     "max_quote_allowed": 30.0
+    },
+    "reason": "BUDGET: safety order #3 blocked by cap on extra grace spend (extra 10.00000000 > 3.00000000 allowed on 30.00000000 original budget)",
+    "should": false
+   },
+   "name": "grace_cap_blocks"
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_budget_pct": 50.0,
+    "grace_safety_orders": 2,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 2,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "expected": {
+    "amount": 10.0,
+    "position_after": {
+     "grace_baseline": 30.0,
+     "max_quote_allowed": 40.0
+    },
+    "reason": "Safety order #3",
+    "should": true
+   },
+   "name": "grace_cap_within"
+  }
+ ],
+ "phase": [
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 1,
+   "direction": "long",
+   "expected": {
+    "level_signals": {},
+    "safety_details": [
+     {
+      "actual_value": 25.0,
+      "operator": "less_than",
+      "result": true,
+      "threshold": 30,
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 97.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 98.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": true
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0
+   },
+   "name": "unset_next1",
+   "price": 97.0
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_overrides": [
+     {
+      "conditions": [
+       {
+        "id": "c1",
+        "operator": "less_than",
+        "timeframe": "ONE_HOUR",
+        "type": "rsi",
+        "value": 30
+       }
+      ],
+      "mode": "escalate",
+      "order_number": 2
+     }
+    ],
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 1,
+   "direction": "long",
+   "expected": {
+    "level_signals": {
+     "1": {
+      "has_conditions": true,
+      "signal": true,
+      "source": "global",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     },
+     "2": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "escalated",
+      "timeframes": [
+       "ONE_HOUR"
+      ]
+     },
+     "3": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "escalated",
+      "timeframes": [
+       "ONE_HOUR"
+      ]
+     }
+    },
+    "safety_details": [
+     {
+      "actual_value": 25.0,
+      "operator": "less_than",
+      "result": true,
+      "threshold": 30,
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 97.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 98.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": true
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0,
+    "ONE_HOUR_rsi_14": 80.0
+   },
+   "name": "escalated_next1_global",
+   "price": 97.0
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_overrides": [
+     {
+      "conditions": [
+       {
+        "id": "c1",
+        "operator": "less_than",
+        "timeframe": "ONE_HOUR",
+        "type": "rsi",
+        "value": 30
+       }
+      ],
+      "mode": "escalate",
+      "order_number": 2
+     }
+    ],
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 2,
+   "direction": "long",
+   "expected": {
+    "level_signals": {
+     "2": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "escalated",
+      "timeframes": [
+       "ONE_HOUR"
+      ]
+     },
+     "3": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "escalated",
+      "timeframes": [
+       "ONE_HOUR"
+      ]
+     }
+    },
+    "safety_details": [
+     {
+      "actual_value": 80.0,
+      "operator": "less_than",
+      "result": false,
+      "threshold": 30,
+      "timeframe": "ONE_HOUR",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 95.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 96.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": false
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0,
+    "ONE_HOUR_rsi_14": 80.0
+   },
+   "name": "escalated_next2_one_hour",
+   "price": 95.0
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_overrides": [
+     {
+      "conditions": [
+       {
+        "id": "c1",
+        "operator": "greater_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 70
+       }
+      ],
+      "mode": "custom",
+      "order_number": 2
+     }
+    ],
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 2,
+   "direction": "long",
+   "expected": {
+    "level_signals": {
+     "2": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "custom",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     },
+     "3": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "custom",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     }
+    },
+    "safety_details": [
+     {
+      "actual_value": 25.0,
+      "operator": "greater_than",
+      "result": false,
+      "threshold": 70,
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 95.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 96.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": false
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0
+   },
+   "name": "custom_next2_replaces",
+   "price": 95.0
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_overrides": [
+     {
+      "conditions": [
+       {
+        "id": "c1",
+        "operator": "greater_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 70
+       }
+      ],
+      "mode": "custom",
+      "order_number": 2
+     }
+    ],
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 3,
+   "direction": "long",
+   "expected": {
+    "level_signals": {
+     "3": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "custom",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     }
+    },
+    "safety_details": [
+     {
+      "actual_value": 25.0,
+      "operator": "greater_than",
+      "result": false,
+      "threshold": 70,
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 90.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 94.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": false
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0
+   },
+   "name": "custom_gap_inherits_so3",
+   "price": 90.0
+  },
+  {
+   "config": {
+    "ai_min_confidence": 60,
+    "ai_model": "claude",
+    "ai_model_override": "",
+    "ai_timeframe": "15m",
+    "auto_calculate_order_sizes": false,
+    "auto_mirror_conditions": true,
+    "base_execution_type": "market",
+    "base_order_conditions": [],
+    "base_order_fixed": 0.001,
+    "base_order_logic": "and",
+    "base_order_percentage": 10.0,
+    "base_order_type": "percentage",
+    "bull_flag_min_pole_gain": 3.0,
+    "bull_flag_timeframe": "FIFTEEN_MINUTE",
+    "dca_execution_type": "market",
+    "dca_target_reference": "average_price",
+    "deal_cooldown_seconds": 0,
+    "dynamic_soft_ceiling": false,
+    "dynamic_soft_ceiling_window_days": 30,
+    "enable_bidirectional": false,
+    "enable_buy_prefilter": true,
+    "enable_neutral_zone": true,
+    "enable_soft_ceiling": false,
+    "grace_safety_orders": 0,
+    "long_budget_percentage": 50.0,
+    "max_buy_slippage_pct": 0.5,
+    "max_concurrent_deals": 1,
+    "max_safety_orders": 3,
+    "max_sell_slippage_pct": 0.5,
+    "max_simultaneous_same_pair": 1,
+    "neutral_zone_percentage": 5.0,
+    "price_deviation": 2.0,
+    "qfl_base_timeframe": "ONE_HOUR",
+    "qfl_bounce_pct": 3.0,
+    "qfl_crack_pct": 2.0,
+    "qfl_crack_timeframe": "FIFTEEN_MINUTE",
+    "qfl_lookback_candles": 100,
+    "safety_order_conditions": [
+     {
+      "id": "c1",
+      "operator": "less_than",
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi",
+      "value": 30
+     }
+    ],
+    "safety_order_fixed": 0.0005,
+    "safety_order_logic": "and",
+    "safety_order_overrides": [
+     {
+      "conditions": [
+       {
+        "id": "c1",
+        "operator": "greater_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 70
+       }
+      ],
+      "mode": "custom",
+      "order_number": 2
+     }
+    ],
+    "safety_order_percentage": 100.0,
+    "safety_order_step_scale": 1.0,
+    "safety_order_type": "percentage_of_base",
+    "safety_order_volume_scale": 1.0,
+    "short_budget_percentage": 50.0,
+    "simulate_slippage": true,
+    "slippage_guard": false,
+    "stop_loss_enabled": false,
+    "stop_loss_percentage": -10.0,
+    "take_profit_conditions": [],
+    "take_profit_logic": "and",
+    "take_profit_mode": "fixed",
+    "take_profit_order_type": "market",
+    "take_profit_percentage": 3.0,
+    "trailing_deviation": 1.0,
+    "trailing_stop_deviation": 5.0,
+    "trailing_stop_loss": false,
+    "volatility_multiplier": 0.5
+   },
+   "deployed": 1,
+   "direction": "short",
+   "expected": {
+    "level_signals": {
+     "1": {
+      "has_conditions": true,
+      "signal": true,
+      "source": "global",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     },
+     "2": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "custom",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     },
+     "3": {
+      "has_conditions": true,
+      "signal": false,
+      "source": "custom",
+      "timeframes": [
+       "FIVE_MINUTE"
+      ]
+     }
+    },
+    "safety_details": [
+     {
+      "actual_value": 25.0,
+      "operator": "less_than",
+      "result": true,
+      "threshold": 30,
+      "timeframe": "FIVE_MINUTE",
+      "type": "rsi"
+     },
+     {
+      "actual_value": 103.0,
+      "operator": "less_equal",
+      "result": true,
+      "threshold": 102.0,
+      "timeframe": "required",
+      "type": "price_drop"
+     }
+    ],
+    "safety_signal": true
+   },
+   "indicators": {
+    "FIVE_MINUTE_rsi_14": 25.0
+   },
+   "name": "custom_short_unmirrored",
+   "price": 103.0
+  }
+ ],
+ "preview": [
+  {
+   "expected": {
+    "orders": [
+     {
+      "fills": [
+       {
+        "id": "c1",
+        "index": 0,
+        "label": "rsi less_than 30 @ FIVE_MINUTE",
+        "operator": "less_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 30
+       }
+      ],
+      "inherited": false,
+      "order_number": 1,
+      "source": "global",
+      "summary": "SO1 - global - 1 condition(s) [FIVE_MINUTE]"
+     },
+     {
+      "fills": [
+       {
+        "id": "c1",
+        "index": 0,
+        "label": "rsi greater_than 70 @ FIVE_MINUTE",
+        "operator": "greater_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 70
+       }
+      ],
+      "inherited": false,
+      "order_number": 2,
+      "source": "custom",
+      "summary": "SO2 - custom - 1 condition(s) [FIVE_MINUTE]"
+     },
+     {
+      "fills": [
+       {
+        "id": "c1",
+        "index": 0,
+        "label": "rsi greater_than 70 @ FIVE_MINUTE",
+        "operator": "greater_than",
+        "timeframe": "FIVE_MINUTE",
+        "type": "rsi",
+        "value": 70
+       }
+      ],
+      "inherited": true,
+      "order_number": 3,
+      "source": "custom",
+      "summary": "SO3 - custom - 1 condition(s) [FIVE_MINUTE] - inherits SO2"
+     }
+    ]
+   },
+   "name": "preview_inheritance"
+  }
+ ],
+ "rejections": [
+  {
+   "expected": {
+    "bad_budget": [
+     {
+      "code": "GRACE_BUDGET_INVALID",
+      "message": "[GRACE_BUDGET_INVALID] grace_budget_pct must be a number > 0 (got -5); null/omitted means unbounded grace."
+     }
+    ],
+    "clean": [],
+    "duplicate": [
+     {
+      "code": "SO_OVERRIDE_DUPLICATE_ORDER",
+      "message": "[SO_OVERRIDE_DUPLICATE_ORDER] order_number 2 appears more than once; each customized order gets one entry.",
+      "order_number": 2
+     }
+    ],
+    "non_list": [
+     {
+      "code": "SO_OVERRIDE_BAD_EXPRESSION",
+      "message": "[SO_OVERRIDE_BAD_EXPRESSION] safety_order_overrides must be a list of {order_number, mode, conditions} records."
+     }
+    ],
+    "order_zero": [
+     {
+      "code": "SO_OVERRIDE_ORDER_INVALID",
+      "message": "[SO_OVERRIDE_ORDER_INVALID] order_number must be an integer 1..3 (max + grace safety orders), got 0.",
+      "order_number": 0
+     }
+    ]
+   },
+   "name": "rejections"
+  }
+ ]
+}

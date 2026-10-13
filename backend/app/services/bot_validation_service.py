@@ -8,12 +8,277 @@ bot_crud_router create_bot() and update_bot() to deduplicate logic.
 
 import logging
 import math
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.exceptions import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
+
+
+# ── Per-safety-order overrides + grace-budget cap (T-so-per-order-backend) ──
+# Wire contract owned by the frontend lane
+# (DCABudgetConfigForm.helpers.ts "Wire contract" header — read it first):
+#   safety_order_overrides: [{order_number, mode: 'escalate'|'custom',
+#                             conditions}] (customized orders only)
+#   grace_budget_pct: number | null (null = unbounded = today)
+#   grace_budget_pct_by_market: Record<string, number | null>
+# Every rejection below carries its named [CODE] in the ValidationError
+# message; SoServerWarning = {code, order_number?, message} lets the UI map
+# each warning onto its per-order row. The preview builder shapes the exact
+# POST /bots/so-condition-preview response so the router is a one-liner.
+
+SO_OVERRIDE_ORDER_INVALID = "SO_OVERRIDE_ORDER_INVALID"
+SO_OVERRIDE_DUPLICATE_ORDER = "SO_OVERRIDE_DUPLICATE_ORDER"
+SO_OVERRIDE_MODE_INVALID = "SO_OVERRIDE_MODE_INVALID"
+SO_OVERRIDE_BAD_EXPRESSION = "SO_OVERRIDE_BAD_EXPRESSION"
+SO_OVERRIDE_FIELD_REJECTED = "SO_OVERRIDE_FIELD_REJECTED"
+SO_UI_STATE_REFUSED = "SO_UI_STATE_REFUSED"
+GRACE_BUDGET_INVALID = "GRACE_BUDGET_INVALID"
+
+SO_ERROR_CODES = (
+    SO_OVERRIDE_ORDER_INVALID,
+    SO_OVERRIDE_DUPLICATE_ORDER,
+    SO_OVERRIDE_MODE_INVALID,
+    SO_OVERRIDE_BAD_EXPRESSION,
+    SO_OVERRIDE_FIELD_REJECTED,
+    SO_UI_STATE_REFUSED,
+    GRACE_BUDGET_INVALID,
+)
+
+#: Fields allowed inside one safety_order_overrides entry. Per-order
+#: sizing/spacing/deviation keys are NOT part of the contract and are rejected.
+SO_OVERRIDE_ALLOWED_FIELDS = frozenset({"order_number", "mode", "conditions"})
+SO_OVERRIDE_MODES = ("escalate", "custom")
+
+#: UI-state keys are never valid on the wire (the OFF transition strips them;
+#: the UI renders backend state). Exact editor keys plus the so_custom_ prefix.
+SO_UI_STATE_KEYS = frozenset({"so_custom_enabled", "so_mode", "so_draft"})
+SO_UI_STATE_PREFIX = "so_custom_"
+
+
+def _so_error(code: str, message: str, order_number: Any = None) -> Dict[str, Any]:
+    error: Dict[str, Any] = {"code": code, "message": message}
+    if isinstance(order_number, int) and not isinstance(order_number, bool):
+        error["order_number"] = order_number
+    return error
+
+
+def _is_valid_expression(expression: Any) -> bool:
+    """Shape check for a safety conditions expression (flat list or groups)."""
+    if isinstance(expression, list):
+        return all(isinstance(cond, dict) for cond in expression)
+    if isinstance(expression, dict):
+        groups = expression.get("groups")
+        return (
+            isinstance(groups, list)
+            and all(
+                isinstance(group, dict)
+                and isinstance(group.get("conditions", []), list)
+                for group in groups
+            )
+        )
+    return False
+
+
+def _is_valid_pct(value: Any) -> bool:
+    """A grace-budget percent: a finite number > 0 (bool rejected; null
+    handled by the caller as unbounded, never passed here)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value > 0
+
+
+def collect_safety_order_config_errors(config: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every per-order/grace save rejection as SoServerWarnings.
+
+    Pure (no DB). order_number is set whenever the offending entry carried a
+    usable one, so validate-config warnings map onto per-order rows.
+    """
+    errors: List[Dict[str, Any]] = []
+    if not config:
+        return errors
+
+    for key in config:
+        if key in SO_UI_STATE_KEYS or key.startswith(SO_UI_STATE_PREFIX):
+            errors.append(_so_error(
+                SO_UI_STATE_REFUSED,
+                f"[{SO_UI_STATE_REFUSED}] '{key}' is UI state and is refused "
+                f"on the wire; send safety_order_overrides instead."))
+
+    overrides = config.get("safety_order_overrides")
+    if overrides is not None:
+        from app.strategies.safety_order_calculator import effective_max_safety_orders
+        if not isinstance(overrides, list):
+            errors.append(_so_error(
+                SO_OVERRIDE_BAD_EXPRESSION,
+                f"[{SO_OVERRIDE_BAD_EXPRESSION}] safety_order_overrides must be "
+                f"a list of {{order_number, mode, conditions}} records."))
+        else:
+            ceiling = effective_max_safety_orders({
+                "max_safety_orders": config.get("max_safety_orders", 5),
+                "grace_safety_orders": config.get("grace_safety_orders", 0),
+            })
+            seen = set()
+            for entry in overrides:
+                if not isinstance(entry, dict):
+                    errors.append(_so_error(
+                        SO_OVERRIDE_BAD_EXPRESSION,
+                        f"[{SO_OVERRIDE_BAD_EXPRESSION}] every safety_order_overrides "
+                        f"item must be an {{order_number, mode, conditions}} record."))
+                    continue
+                raw_number = entry.get("order_number")
+                number = (raw_number if isinstance(raw_number, int)
+                          and not isinstance(raw_number, bool) else None)
+                if number is None or number <= 0 or number > ceiling:
+                    errors.append(_so_error(
+                        SO_OVERRIDE_ORDER_INVALID,
+                        f"[{SO_OVERRIDE_ORDER_INVALID}] order_number must be an "
+                        f"integer 1..{ceiling} (max + grace safety orders), "
+                        f"got {raw_number!r}.", number))
+                    continue
+                if number in seen:
+                    errors.append(_so_error(
+                        SO_OVERRIDE_DUPLICATE_ORDER,
+                        f"[{SO_OVERRIDE_DUPLICATE_ORDER}] order_number {number} "
+                        f"appears more than once; each customized order gets one entry.",
+                        number))
+                    continue
+                seen.add(number)
+                unknown = sorted(set(entry) - SO_OVERRIDE_ALLOWED_FIELDS)
+                if unknown:
+                    errors.append(_so_error(
+                        SO_OVERRIDE_FIELD_REJECTED,
+                        f"[{SO_OVERRIDE_FIELD_REJECTED}] SO#{number} rejects "
+                        f"per-order keys {unknown}; only "
+                        f"{sorted(SO_OVERRIDE_ALLOWED_FIELDS)} are allowed "
+                        f"(no per-order sizing/spacing/deviation).", number))
+                    continue
+                mode = entry.get("mode")
+                if mode not in SO_OVERRIDE_MODES:
+                    errors.append(_so_error(
+                        SO_OVERRIDE_MODE_INVALID,
+                        f"[{SO_OVERRIDE_MODE_INVALID}] SO#{number} mode must be "
+                        f"one of {list(SO_OVERRIDE_MODES)} (got {mode!r}).", number))
+                    continue
+                conditions = entry.get("conditions")
+                if not _is_valid_expression(conditions):
+                    errors.append(_so_error(
+                        SO_OVERRIDE_BAD_EXPRESSION,
+                        f"[{SO_OVERRIDE_BAD_EXPRESSION}] SO#{number} conditions "
+                        f"must be a condition list or {{groups: [...]}} expression.",
+                        number))
+                    continue
+                from app.strategies.safety_order_calculator import (
+                    count_expression_conditions,
+                )
+                if count_expression_conditions(conditions) == 0:
+                    errors.append(_so_error(
+                        SO_OVERRIDE_BAD_EXPRESSION,
+                        f"[{SO_OVERRIDE_BAD_EXPRESSION}] SO#{number} {mode} entry "
+                        f"has no conditions and would never fill; remove it or "
+                        f"add conditions.", number))
+
+    if config.get("grace_budget_pct") is not None:
+        if not _is_valid_pct(config["grace_budget_pct"]):
+            errors.append(_so_error(
+                GRACE_BUDGET_INVALID,
+                f"[{GRACE_BUDGET_INVALID}] grace_budget_pct must be a number > 0 "
+                f"(got {config['grace_budget_pct']!r}); null/omitted means unbounded grace."))
+    for map_key in ("grace_budget_pct_by_market", "grace_budget_pct_by_pair"):
+        mapping = config.get(map_key)
+        if mapping is None:
+            continue
+        if not isinstance(mapping, dict):
+            errors.append(_so_error(
+                GRACE_BUDGET_INVALID,
+                f"[{GRACE_BUDGET_INVALID}] {map_key} must be a "
+                f"{{market: percent|null}} record (got {mapping!r})."))
+            continue
+        for market, pct in mapping.items():
+            if pct is None:
+                continue  # per-market null = unbounded for that market
+            if not isinstance(market, str) or not market or not _is_valid_pct(pct):
+                errors.append(_so_error(
+                    GRACE_BUDGET_INVALID,
+                    f"[{GRACE_BUDGET_INVALID}] {map_key}['{market}'] must be a "
+                    f"number > 0 or null (got {pct!r})."))
+    return errors
+
+
+def validate_safety_order_config(config: Optional[Dict[str, Any]]) -> None:
+    """Reject invalid per-order/grace config at save time (→ HTTP 400).
+
+    Raises ValidationError joining every named-code rejection. No-op when none
+    of the additive keys are present, so old bots load unchanged.
+    """
+    errors = collect_safety_order_config_errors(config)
+    if errors:
+        raise ValidationError("Invalid safety-order configuration: "
+                              + "; ".join(e["message"] for e in errors))
+
+
+def build_so_condition_preview(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Backend-resolved per-order preview (SoConditionPreviewResponse shape).
+
+    Inheritance is resolved here so the UI only renders: every order
+    1..ceiling gets {order_number, source, summary, inherited, fills}.
+    Grace-range orders without their own entry report source 'grace'.
+    Pure (no DB) — the POST /bots/so-condition-preview router returns this
+    verbatim, and validate-config embeds it as its preview block.
+    """
+    from app.strategies.safety_order_calculator import (
+        SO_SOURCE_GRACE,
+        flatten_so_conditions,
+        index_override_entries,
+        resolve_safety_order_sets,
+        timeframes_of_expression,
+    )
+    config = config or {}
+    configured = int(config.get("max_safety_orders", 5) or 0)
+    grace = int(config.get("grace_safety_orders", 0) or 0)
+    ceiling = configured + max(0, grace)
+    global_conditions = config.get("safety_order_conditions", [])
+    entries = index_override_entries(
+        config.get("safety_order_overrides"), ceiling)
+    resolved = resolve_safety_order_sets(config)
+    orders = []
+    last_explicit: Optional[int] = None
+    for order in range(1, ceiling + 1):
+        explicit = order in entries
+        entry = resolved.get(order)
+        conditions = entry["conditions"] if entry is not None else global_conditions
+        set_source = entry["source"] if entry is not None else "global"
+        if explicit:
+            source, inherited = set_source, False
+            last_explicit = order
+        elif order > configured:
+            source, inherited = SO_SOURCE_GRACE, True
+        else:
+            source, inherited = set_source, last_explicit is not None
+        flat = flatten_so_conditions(conditions)
+        timeframes = timeframes_of_expression(conditions)
+        fills = []
+        for index, cond in enumerate(flat):
+            timeframe = cond.get("timeframe", "FIVE_MINUTE")
+            fills.append({
+                "label": f"{cond.get('type', '?')} {cond.get('operator', '?')} "
+                         f"{cond.get('value', '?')} @ {timeframe}",
+                "index": index,
+                "id": cond.get("id"),
+                "type": cond.get("type"),
+                "operator": cond.get("operator"),
+                "value": cond.get("value"),
+                "timeframe": timeframe,
+            })
+        summary = (f"SO{order} - {source} - {len(flat)} condition(s)"
+                   + (f" [{', '.join(timeframes)}]" if timeframes else ""))
+        if inherited and last_explicit is not None:
+            summary += f" - inherits SO{last_explicit}"
+        orders.append({"order_number": order, "source": source,
+                       "summary": summary, "inherited": inherited,
+                       "fills": fills})
+    return {"orders": orders}
 
 
 def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) -> None:
@@ -115,6 +380,11 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
                 "enable_dynamic_allocation is not implemented yet; "
                 "remove it from strategy_config or set it to false."
             )
+
+    # Per-safety-order overrides + grace-budget cap: every rejection carries a
+    # named error code shared with the UI (no-op when the additive keys are
+    # absent, so old bots load unchanged).
+    validate_safety_order_config(config)
 
 
 def validate_quote_currency(pairs: List[str]) -> Optional[str]:
