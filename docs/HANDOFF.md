@@ -1226,6 +1226,10 @@ shared list so agents can see them. State:
   running; merge bench + clean ship trees on exit.
 - Queued: raise-parity review verdict (reviewer running), canary-coverage,
   repair-reconnect-gap, objcopy-warning, neg-balance follow-up.
+- T-trader-stale part 2 (staffed): timeouts gone but 2x2 caps serialize 30
+  bots into ~40min rounds vs 60/180s intervals (19-24 stale, oscillating).
+  Implementer raising caps within DB-pool budget on release line
+  (fix/trader-concurrency), TDD + review to follow.
 
 ## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
