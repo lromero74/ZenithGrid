@@ -156,6 +156,30 @@ def test_signal_sell_fixture_is_current_and_hash_seed_independent():
         "parity/golden/signal_sell.json is stale: rerun gen_signal_sell.py")
 
 
+def test_signal_buy_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The buy-decision fixture drives the real signal-processor buy path, whose
+    strategy/condition machinery and blacklist walks depend on set/dict order;
+    regenerate under two seeds, restore the committed bytes, and require all
+    three to match.
+    """
+    path = GOLDEN / "signal_buy.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_signal_buy.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_signal_buy.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/signal_buy.json is stale: rerun gen_signal_buy.py")
+
+
 def test_sizing_fixture_is_current(tmp_path):
     committed = json.loads((GOLDEN / "sizing.json").read_text())
     subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)
