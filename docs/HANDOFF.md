@@ -1226,9 +1226,10 @@ shared list so agents can see them. State:
   running; merge bench + clean ship trees on exit.
 - Queued: canary-coverage, repair-reconnect-gap, objcopy-warning,
   neg-balance follow-up.
-- [x] T-rs-conditions GO (seq1483, muse reviewer): unwired, golden
-  byte-identical both seeds, all gates green, both divergences verified
-  live vs Python + justified, prewire notes passed. Merge is Claude's.
+- [x] T-rs-conditions GO (seq1483, muse reviewer) + MERGED by Claude
+  (34055e166); prewire scan clean (divergences unreachable in prod).
+- [x] T-asyncio-plugin-deprecation GO (seq1491, muse reviewer): ini-only,
+  backend match, zero async tests, 16 green. Merge is Claude's.
 - T-trader-stale part 2 (staffed): timeouts gone but 2x2 caps serialize 30
   bots into ~40min rounds vs 60/180s intervals (19-24 stale, oscillating).
   Implementer raising caps within DB-pool budget on release line
