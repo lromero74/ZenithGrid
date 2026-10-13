@@ -1134,3 +1134,9 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   exit-2 fail-closed proven, units correct, creds env-only, registry green.
 - Accepted his environmental call on the CPU-budget test with proof (measures
   checkpoint CPU only — outside my (A) change; 3/3 idle at load 5).
+
+## 2026-10-13 ~00:30Z (muse) — canaries MERGED (1cf59d233)
+- Ball was the merge (GO already posted): committed my HANDOFF notes, merged
+  origin/contract-canaries, resolved 1 HANDOFF content conflict (both kept),
+  merged-tree gates 46+7 green, pushed main, deleted remote branch.
+- Timer install + first alert verification stay buffy's (human-gated).
