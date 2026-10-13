@@ -28,19 +28,63 @@ impl Num {
     }
     /// Python `**` for a non-negative integer exponent.
     pub fn pow_int(self, exp: u32) -> f64 {
-        match self {
-            Num::Int(b) => b
-                .checked_pow(exp)
-                .map(|v| v as f64)
-                .unwrap_or_else(|| (b as f64).powf(exp as f64)),
-            Num::Float(b) => b.powf(exp as f64),
-        }
+        pow_num(self, Num::Int(exp as i64))
+    }
+}
+
+/// Python `base ** exp`. Python ints are exact, so `int ** int` (non-negative
+/// exponent) is computed as an integer before the float conversion; everything
+/// else goes through `pow()` on doubles, like `float ** float` / `float ** int`.
+/// An integer power too large for the machine falls back to `pow()` too — the
+/// golden pins that the two agree for the sizes real configs reach.
+pub fn pow_num(base: Num, exp: Num) -> f64 {
+    match (base, exp) {
+        (Num::Int(b), Num::Int(e)) if (0..=u32::MAX as i64).contains(&e) => b
+            .checked_pow(e as u32)
+            .map(|v| v as f64)
+            .unwrap_or_else(|| (b as f64).powf(e as f64)),
+        (b, e) => b.f().powf(e.f()),
     }
 }
 
 pub struct PyConfig<'a>(pub &'a Map<String, Value>);
 
-fn as_num(v: &Value, key: &str) -> PyResult<Num> {
+/// Python `float(v)`: numbers pass through, bools are 0/1, and numeric strings
+/// parse (whitespace stripped, `inf`/`nan` accepted).
+pub fn py_float(v: &Value) -> PyResult<f64> {
+    match v {
+        Value::Number(n) => n
+            .as_f64()
+            .ok_or_else(|| TypeError("float(): not a number".into())),
+        Value::Bool(b) => Ok(*b as i64 as f64),
+        Value::String(s) => s
+            .trim()
+            .parse()
+            .map_err(|_| TypeError(format!("float({s:?})"))),
+        other => Err(TypeError(format!("float({other})"))),
+    }
+}
+
+/// Python `int(v)`: bools are 0/1, floats truncate toward zero, integer strings
+/// parse. (Python's underscore-separated digit strings and its arbitrary-
+/// precision results for huge floats are not reproduced — a plan's
+/// `order_number` is written by `build_safety_order_plan` as a plain int.)
+pub fn py_int(v: &Value) -> PyResult<i64> {
+    match v {
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => Ok(i),
+            None => Ok(n.as_f64().unwrap_or(f64::NAN) as i64),
+        },
+        Value::Bool(b) => Ok(*b as i64),
+        Value::String(s) => s
+            .trim()
+            .parse()
+            .map_err(|_| TypeError(format!("int({s:?})"))),
+        other => Err(TypeError(format!("int({other})"))),
+    }
+}
+
+pub fn as_num(v: &Value, key: &str) -> PyResult<Num> {
     match v {
         Value::Bool(b) => Ok(Num::Int(*b as i64)),
         Value::Number(n) => Ok(match n.as_i64() {
