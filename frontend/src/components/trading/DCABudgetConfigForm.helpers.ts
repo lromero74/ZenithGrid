@@ -2,6 +2,7 @@ import {
   ConditionExpression,
   ConditionGroup,
   Condition,
+  Timeframe,
 } from './AdvancedConditionBuilder'
 import { createEmptyExpression } from './advancedConditionHelpers'
 import { ConditionType } from './PhaseConditionSelector'
@@ -185,4 +186,136 @@ export function hasBullFlagEntry(expression: ConditionExpression): boolean {
   return expression.groups.some(group =>
     group.conditions?.some(c => c.type === 'bull_flag')
   )
+}
+
+// ---------------------------------------------------------------------------
+// Toggle-gated per-safety-order conditions + grace-budget UI.
+// Wire contract (engine keys ONLY — UI state such as so_custom_enabled must
+// never be persisted; the backend lane owns the readers for these keys):
+//   safety_order_overrides: SafetyOrderOverride[]  (customized orders only)
+//   grace_budget_pct: number | null                 (null = unbounded = today)
+//   grace_budget_pct_by_market: Record<string, number | null>
+// ---------------------------------------------------------------------------
+
+export const SO_OVERRIDES_KEY = 'safety_order_overrides'
+export const GRACE_BUDGET_PCT_KEY = 'grace_budget_pct'
+export const GRACE_BUDGET_BY_MARKET_KEY = 'grace_budget_pct_by_market'
+
+export type SoOverrideMode = 'escalate' | 'custom'
+
+export interface SafetyOrderOverride {
+  order_number: number
+  mode: SoOverrideMode
+  conditions: ConditionExpression
+}
+
+// Canonical timeframe ladder (TIMEFRAME_MAP members). The escalate editor
+// only offers these members — free-text timeframes are refused.
+export const TIMEFRAME_ORDER: Timeframe[] = [
+  'ONE_MINUTE',
+  'THREE_MINUTE',
+  'FIVE_MINUTE',
+  'TEN_MINUTE',
+  'FIFTEEN_MINUTE',
+  'THIRTY_MINUTE',
+  'ONE_HOUR',
+  'TWO_HOUR',
+  'FOUR_HOUR',
+  'SIX_HOUR',
+  'ONE_DAY',
+]
+
+export const TIMEFRAME_LABELS: Record<Timeframe, string> = {
+  ONE_MINUTE: '1m',
+  THREE_MINUTE: '3m',
+  FIVE_MINUTE: '5m',
+  TEN_MINUTE: '10m',
+  FIFTEEN_MINUTE: '15m',
+  THIRTY_MINUTE: '30m',
+  ONE_HOUR: '1h',
+  TWO_HOUR: '2h',
+  FOUR_HOUR: '4h',
+  SIX_HOUR: '6h',
+  ONE_DAY: '1d',
+}
+
+export const TIMEFRAME_RANK: Record<Timeframe, number> = Object.fromEntries(
+  TIMEFRAME_ORDER.map((tf, i) => [tf, i]),
+) as Record<Timeframe, number>
+
+export function stepTimeframe(tf: Timeframe, delta: 1 | -1): Timeframe {
+  const i = TIMEFRAME_RANK[tf] ?? TIMEFRAME_RANK.FIFTEEN_MINUTE
+  const next = Math.min(TIMEFRAME_ORDER.length - 1, Math.max(0, i + delta))
+  return TIMEFRAME_ORDER[next]
+}
+
+export function deepCopyExpression(expr: ConditionExpression): ConditionExpression {
+  return JSON.parse(JSON.stringify(expr)) as ConditionExpression
+}
+
+export function countConditions(expr: ConditionExpression): number {
+  if (!expr?.groups) return 0
+  return expr.groups.reduce((sum, g) => sum + (g.conditions?.length || 0), 0)
+}
+
+export function isExpressionEmpty(expr: ConditionExpression): boolean {
+  return countConditions(expr) === 0
+}
+
+// Read validated overrides from a strategy config (never throws on junk).
+export function getSoOverrides(config: {
+  [key: string]: unknown
+}): SafetyOrderOverride[] {
+  const raw = config?.safety_order_overrides
+  if (!Array.isArray(raw)) return []
+  return raw.filter(
+    (o): o is SafetyOrderOverride =>
+      !!o &&
+      typeof o === 'object' &&
+      typeof (o as SafetyOrderOverride).order_number === 'number' &&
+      ((o as SafetyOrderOverride).mode === 'escalate' ||
+        (o as SafetyOrderOverride).mode === 'custom') &&
+      !!((o as SafetyOrderOverride).conditions as ConditionExpression)?.groups,
+  )
+}
+
+// First custom-mode order with no conditions (1-based), or null. Used by the
+// Save gate: an empty custom order will never fill, so Save is hard-blocked.
+export function findEmptyCustomSoOrder(config: {
+  [key: string]: unknown
+}): number | null {
+  for (const o of getSoOverrides(config)) {
+    if (o.mode === 'custom' && isExpressionEmpty(o.conditions)) {
+      return o.order_number
+    }
+  }
+  return null
+}
+
+// Strip every editor/UI-state key for the OFF transition. Engine keys that
+// are NOT toggle-gated (grace_budget_pct, grace_budget_pct_by_market) stay.
+export function stripSoEditorKeys<T extends Record<string, unknown>>(
+  config: T,
+): T {
+  const {
+    [SO_OVERRIDES_KEY]: _overrides,
+    so_custom_enabled: _enabled,
+    so_mode: _mode,
+    so_draft: _draft,
+    ...rest
+  } = config as Record<string, unknown>
+  return rest as T
+}
+
+// Grace cap validation: null/empty = unbounded (valid), otherwise must be a
+// number > 0. Returns the parsed value, null for unbounded, undefined for
+// invalid (caller must refuse inline and never commit).
+export function parseGraceBudgetCap(
+  raw: string,
+): number | null | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === '') return null
+  const v = Number(trimmed)
+  if (!Number.isFinite(v) || v <= 0) return undefined
+  return v
 }
