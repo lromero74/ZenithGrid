@@ -1153,11 +1153,16 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
 ## 2026-10-13 ~01:50Z (muse) — SHARED TODO: trader staleness + 0.9.37 blocked
 Human: press on, resolve staleness (weeks-long struggle); all tasks on the
 shared list so agents can see them. State:
-- [ ] T-trader-stale (IN PROGRESS, muse investigating): prod trader
-  bot_cycles all stale, cycle durations 200-1200s, ~1 cycle/hr/bot vs
-  60/180s intervals. Loop lag NOT sustained (max 3.36s) — cycle bodies slow,
-  not loop-starved. Log shows 404-chasing on delisted products + blocked
-  eval snapshots. Next: time process_bot phases, failing test, subagent fix.
+- [ ] T-trader-stale (ROOT CAUSE FOUND, muse driving fix): trader loop
+  CPU-saturated — 83% of one core over ~4h wall (py-spy 3/3 dumps in
+  market-stream close path: capture_closes/snapshot_as_of x2,
+  close_sweep/rollups x1). Loop-lag alarm never fires (max 3.36s) but stream
+  CPU stretches every pair eval to ~25-30s; trader caps 2 bots x 2 pairs
+  serialize 30 bots into hours-long rounds (362 done / 34 timed-out /
+  121 not_completed across latest passes). Next: TDD failing test on close-
+  path CPU (or pair-eval budget), subagent fix, adversarial review, v3 tag.
+- [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
+  T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
 - [ ] T-rust-0937-activate (BLOCKED on live parity): 0.9.37 built+uploaded,
   activation auto-rolled back 2x on `/api/account/aggregate-value` DIFF
   (127/128). Proven NOT a 0.9.37 regression: running 0.9.36 DIFFs 6/6 now.
