@@ -42,6 +42,18 @@ pub fn portfolio_acct_key(account_id: i32) -> String {
     format!("portfolio_acct_{account_id}")
 }
 
+/// Mirror of the 3600s TTL on `public_market_data.list_products` (a literal
+/// `ttl_seconds=3600` in Python, pinned here beside its key).
+pub const PRODUCTS_TTL: Duration = Duration::from_secs(3600);
+
+/// Mirror of Python's global `public_all_products` catalog key.
+/// Deliberately account-free (same precedent as the account-free `price_`
+/// keys): the product catalog is identical for every account, so scoping it
+/// per account would only duplicate one shared value under N keys.
+pub fn products_key() -> String {
+    "public_all_products".to_string()
+}
+
 /// Env switch that disables the cache process-wide (parity/test only).
 pub const CACHE_OFF_ENV: &str = "ZENITH_PORTFOLIO_CACHE_OFF";
 
@@ -184,12 +196,19 @@ impl PortfolioCache {
         if let Ok(mut values) = self.values.write() {
             values.remove(key);
         }
+        if let Ok(mut bodies) = self.bodies.write() {
+            bodies.remove(key);
+        }
     }
 
-    /// Mirror of `SimpleCache.delete_prefix` (covers the negative set too).
+    /// Mirror of `SimpleCache.delete_prefix` (covers the negative set too,
+    /// plus response bodies: invalidation must drop every representation).
     pub fn delete_prefix(&self, prefix: &str) {
         if let Ok(mut values) = self.values.write() {
             values.retain(|k, _| !k.starts_with(prefix));
+        }
+        if let Ok(mut bodies) = self.bodies.write() {
+            bodies.retain(|k, _| !k.starts_with(prefix));
         }
         if let Ok(mut negative) = self.negative.write() {
             negative.retain(|k, _| !k.starts_with(prefix));
@@ -277,6 +296,20 @@ impl PortfolioCache {
             self.delete(&key);
         }
         self.delete_prefix("aggregate_quote_");
+        self.delete("portfolio_response");
+        self.delete_prefix("portfolio_response_");
+    }
+
+    /// Mirror of `invalidate_balance_cache(account_id=None)`: clear every
+    /// account's scoped balance/aggregate keys at once. Global market data
+    /// (`price_`) is untouched — exactly like Python's account-less branch,
+    /// which clears only the `balance_` / `accounts_list_` / `aggregate_`
+    /// prefixes plus the portfolio-response keys. A trade never moves the
+    /// market, so prices stay cached.
+    pub fn invalidate_all(&self) {
+        self.delete_prefix("balance_");
+        self.delete_prefix("accounts_list_");
+        self.delete_prefix("aggregate_");
         self.delete("portfolio_response");
         self.delete_prefix("portfolio_response_");
     }
@@ -522,5 +555,59 @@ mod tests {
         assert!(!PortfolioCache::disabled_by_env(Some("")));
         assert!(!PortfolioCache::disabled_by_env(Some("0")));
         assert!(PortfolioCache::disabled_by_env(Some("1")));
+    }
+
+    #[test]
+    fn invalidate_account_clears_cached_bodies() {
+        // `invalidate_account` promises to drop cached portfolio responses
+        // too — bodies live in a separate map, so a values-only delete would
+        // keep serving the pre-trade response.
+        use serde_json::json;
+        let cache = PortfolioCache::new();
+        cache.set_body(
+            "portfolio_response",
+            json!({"total_usd_value": 100.0}),
+            PORTFOLIO_ACCT_TTL,
+        );
+        cache.set_body(
+            "portfolio_response_7",
+            json!({"total_usd_value": 50.0}),
+            PORTFOLIO_ACCT_TTL,
+        );
+        cache.invalidate_account(7);
+        assert_eq!(cache.get_body("portfolio_response"), None);
+        assert_eq!(cache.get_body("portfolio_response_7"), None);
+    }
+
+    #[test]
+    fn invalidate_all_clears_every_account_like_python_none() {
+        // Mirror of `invalidate_balance_cache(account_id=None)`: every
+        // account's scoped balance/aggregate keys go, while global market
+        // data (`price_`) is untouched — a trade never moves the market.
+        let cache = PortfolioCache::new();
+        cache.set(balance_key("BTC", 7), 1.0, BALANCE_TTL);
+        cache.set(balance_key("BTC", 8), 8.0, BALANCE_TTL);
+        cache.set(aggregate_usd_key(7), 2.0, AGGREGATE_TTL);
+        cache.set(aggregate_usd_key(8), 5.0, AGGREGATE_TTL);
+        cache.set(aggregate_quote_key("USD", 8), 4.0, AGGREGATE_TTL);
+        cache.set(price_key("BTC-USD"), 64000.0, PRICE_TTL);
+        cache.invalidate_all();
+        assert_eq!(cache.get(&balance_key("BTC", 7)), None);
+        assert_eq!(cache.get(&balance_key("BTC", 8)), None);
+        assert_eq!(cache.get(&aggregate_usd_key(7)), None);
+        assert_eq!(cache.get(&aggregate_usd_key(8)), None);
+        assert_eq!(cache.get(&aggregate_quote_key("USD", 8)), None);
+        assert_eq!(cache.get(&price_key("BTC-USD")), Some(64000.0));
+    }
+
+    #[test]
+    fn products_key_and_ttl_match_python_catalog_cache() {
+        // Pins the `list_products` parity: Python caches the catalog 1h
+        // under the global `public_all_products` key
+        // (`public_market_data.list_products`). Global by design — the
+        // catalog is identical for every account (same precedent as the
+        // account-free `price_` keys).
+        assert_eq!(products_key(), "public_all_products");
+        assert_eq!(PRODUCTS_TTL, Duration::from_secs(3600));
     }
 }

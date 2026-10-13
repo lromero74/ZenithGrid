@@ -700,17 +700,36 @@ impl<T: Transport> CoinbaseClient<T> {
     }
 
     /// `GET /api/v3/brokerage/market/products` (mirrors
-    /// `public_market_data.list_products` without the 1-hour cache: the
-    /// caller owns caching, like the fee-summary `FeeCache`).
-    pub async fn list_products(&self) -> Result<Vec<Value>, ExchangeError> {
+    /// `public_market_data.list_products`, including its 1-hour cache: the
+    /// catalog is served from the global `public_all_products` entry when
+    /// fresh, exactly like Python; `bypass_cache` forces a fresh fetch like
+    /// Python's `bypass_cache` / the router's `force_refresh`. Fetch errors
+    /// propagate and store nothing, like Python's get-then-set pattern.)
+    pub async fn list_products(&self, bypass_cache: bool) -> Result<Vec<Value>, ExchangeError> {
+        let cache = crate::portfolio_cache::global();
+        let key = crate::portfolio_cache::products_key();
+        if !bypass_cache
+            && let Some(cached) = cache.get_body(&key)
+            && let Some(products) = cached.as_array()
+        {
+            return Ok(products.clone());
+        }
         let res = self
             .request("GET", "/api/v3/brokerage/market/products", None)
             .await?;
-        Ok(res
+        let out = res
             .get("products")
             .and_then(|p| p.as_array())
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default();
+        if !bypass_cache {
+            cache.set_body(
+                &key,
+                Value::Array(out.clone()),
+                crate::portfolio_cache::PRODUCTS_TTL,
+            );
+        }
+        Ok(out)
     }
 
     /// `GET /api/v3/brokerage/market/products/{product_id}` (mirrors
@@ -813,27 +832,50 @@ impl<T: Transport> CoinbaseClient<T> {
 
     /// Mirrors `get_current_price` / `_hmac_current_price`: stable pairs
     /// resolve to 1.0 without a ticker; HMAC keeps the legacy last-trade
-    /// `price` field (refusing 0.0); CDP uses the mid-price with the
-    /// most-recent-trade fallback.
+    /// `price` field (refusing 0.0, deliberately uncached like Python's
+    /// `_hmac_current_price`); CDP uses the mid-price with the
+    /// most-recent-trade fallback, cached `PRICE_TTL` under `price_` exactly
+    /// like Python's CDP `get_current_price` path.
     pub async fn current_price(&self, product_id: &str) -> Result<f64, ExchangeError> {
         if let Some(p) = stable_pair_price(product_id) {
             return Ok(p);
         }
-        let ticker = self.get_ticker(product_id).await?;
         if self.auth_type() == AuthType::Hmac {
+            let ticker = self.get_ticker(product_id).await?;
             return ticker_last_price(&ticker).ok_or_else(|| {
                 ExchangeError::Local(format!(
                     "Invalid/missing price for {product_id}; refusing to return 0.0"
                 ))
             });
         }
-        ticker_mid_price(&ticker)
-            .or_else(|| ticker_trade_price(&ticker))
-            .ok_or_else(|| {
-                ExchangeError::Local(format!(
-                    "Invalid/missing price for {product_id}; refusing to return 0.0"
-                ))
+        let key = crate::portfolio_cache::price_key(product_id);
+        crate::portfolio_cache::global()
+            .get_or_fetch(&key, crate::portfolio_cache::PRICE_TTL, || async {
+                let ticker = self.get_ticker(product_id).await?;
+                ticker_mid_price(&ticker)
+                    .or_else(|| ticker_trade_price(&ticker))
+                    .ok_or_else(|| {
+                        ExchangeError::Local(format!(
+                            "Invalid/missing price for {product_id}; refusing to return 0.0"
+                        ))
+                    })
             })
+            .await
+    }
+
+    /// Mirror of the post-trade `trading_client.invalidate_balance_cache()`
+    /// calls in `buy_executor` / `sell_bookkeeping`: a placed order may fill
+    /// and move balances, so drop the cached balances/aggregates
+    /// (best-effort, like Python's try/except around the call). Scoped to
+    /// this client's account; an unscoped client falls back to Python's
+    /// account-less branch (clear every scoped balance/aggregate key).
+    /// Call on Ok responses only — rejects never reach the exchange.
+    fn note_trade(&self) {
+        let cache = crate::portfolio_cache::global();
+        match self.account_id {
+            Some(id) => cache.invalidate_account(id),
+            None => cache.invalidate_all(),
+        }
     }
 
     /// `POST /api/v3/brokerage/orders` market IOC (mirrors
@@ -874,8 +916,16 @@ impl<T: Transport> CoinbaseClient<T> {
         });
         let body_str = serde_json::to_string(&body)
             .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
-        self.request("POST", "/api/v3/brokerage/orders", Some(&body_str))
-            .await
+        let res = self
+            .request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await;
+        // A placed order may fill: drop this account's cached
+        // balances/aggregates so the next aggregate read re-prices
+        // (mirrors the post-trade `invalidate_balance_cache`).
+        if res.is_ok() {
+            self.note_trade();
+        }
+        res
     }
 
     /// `POST /api/v3/brokerage/orders` limit GTC/GTD (mirrors
@@ -945,8 +995,16 @@ impl<T: Transport> CoinbaseClient<T> {
         });
         let body_str = serde_json::to_string(&body)
             .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
-        self.request("POST", "/api/v3/brokerage/orders", Some(&body_str))
-            .await
+        let res = self
+            .request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await;
+        // Same post-trade invalidation as market orders (limit fills move
+        // balances too). Cancels are excluded — Python invalidates only
+        // after fills, never after cancel.
+        if res.is_ok() {
+            self.note_trade();
+        }
+        res
     }
 
     /// `GET /api/v3/brokerage/orders/historical/{order_id}` returning the
@@ -1523,7 +1581,7 @@ mod tests {
             200,
             serde_json::json!({"products": [{"product_id": "BTC-USD", "price": "50000"}]}),
         )]);
-        let out = client.list_products().await.unwrap();
+        let out = client.list_products(true).await.unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["product_id"], "BTC-USD");
         assert_eq!(
@@ -1531,7 +1589,33 @@ mod tests {
             vec!["GET https://api.coinbase.com/api/v3/brokerage/market/products".to_string()]
         );
         let empty = hmac_client(vec![(200, serde_json::json!({}))]);
-        assert!(empty.list_products().await.unwrap().is_empty());
+        assert!(empty.list_products(true).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_products_serves_1h_catalog_cache() {
+        // Item 2: Python's `list_products` caches the catalog 1h under the
+        // global `public_all_products` key — a second call must not hit the
+        // wire (the script holds no second response: a refetch errors), and
+        // `bypass_cache` forces a fresh fetch like Python's `force_refresh`.
+        let client = hmac_client(vec![
+            (
+                200,
+                serde_json::json!({"products": [{"product_id": "BTC-USD"}]}),
+            ),
+            (
+                200,
+                serde_json::json!({"products": [{"product_id": "ETH-USD"}]}),
+            ),
+        ]);
+        let first = client.list_products(false).await.unwrap();
+        assert_eq!(first[0]["product_id"], "BTC-USD");
+        let second = client.list_products(false).await.unwrap();
+        assert_eq!(second[0]["product_id"], "BTC-USD");
+        let fresh = client.list_products(true).await.unwrap();
+        assert_eq!(fresh[0]["product_id"], "ETH-USD");
+        assert_eq!(client.transport.calls.load(Ordering::SeqCst), 2);
+        crate::portfolio_cache::global().delete(&crate::portfolio_cache::products_key());
     }
 
     #[tokio::test]
@@ -1638,12 +1722,159 @@ mod tests {
             serde_json::json!({"best_bid": "100", "best_ask": "102"}),
         )]);
         assert_eq!(client.current_price("ETH-BTC").await.unwrap(), 101.0);
-        // Most-recent-trade fallback when bid/ask are missing.
+        // Most-recent-trade fallback when bid/ask are missing (a different
+        // product: the CDP price cache is global, so reusing ETH-BTC here
+        // would serve the leg above's cached mid instead of this fixture).
         let trades = cdp_client(vec![(
             200,
             serde_json::json!({"trades": [{"price": "99.5"}]}),
         )]);
-        assert_eq!(trades.current_price("ETH-BTC").await.unwrap(), 99.5);
+        assert_eq!(trades.current_price("LTC-BTC").await.unwrap(), 99.5);
+    }
+
+    /// Serializes the tests that assert against the process-global cache:
+    /// trade invalidation clears shared prefixes, so two such tests must
+    /// never interleave. Async-aware mutex: the guard is held across the
+    /// mocked order calls below (clippy `await_holding_lock` clean).
+    async fn cache_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        LOCK.lock().await
+    }
+
+    #[tokio::test]
+    async fn market_order_invalidates_account_aggregate() {
+        // Item 1: a trade between two aggregate reads must not serve the
+        // 300s-stale value — placing an order drops this account's cached
+        // balances and aggregates, like Python's post-trade
+        // `invalidate_balance_cache` (buy_executor / sell_bookkeeping).
+        let _guard = cache_test_lock().await;
+        let acct = 200_001; // unique: the global cache is process-shared
+        let cache = crate::portfolio_cache::global();
+        let agg = crate::portfolio_cache::aggregate_usd_key(acct);
+        let bal = crate::portfolio_cache::balance_key("BTC", acct);
+        cache.set(agg.clone(), 100.0, crate::portfolio_cache::AGGREGATE_TTL);
+        cache.set(bal.clone(), 1.5, crate::portfolio_cache::BALANCE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            Some(acct),
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_market_order("BTC-USD", "BUY", Some("0.001"), None, Some("t-1"))
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&agg), None);
+        assert_eq!(cache.get(&bal), None);
+    }
+
+    #[tokio::test]
+    async fn limit_order_invalidates_account_balances() {
+        // Limit placements fill too — same post-trade invalidation.
+        let _guard = cache_test_lock().await;
+        let acct = 200_002;
+        let cache = crate::portfolio_cache::global();
+        let bal = crate::portfolio_cache::balance_key("USD", acct);
+        let agg = crate::portfolio_cache::aggregate_btc_key(acct);
+        cache.set(bal.clone(), 500.0, crate::portfolio_cache::BALANCE_TTL);
+        cache.set(agg.clone(), 0.01, crate::portfolio_cache::AGGREGATE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            Some(acct),
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "50000",
+                Some("0.001"),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("t-2"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&bal), None);
+        assert_eq!(cache.get(&agg), None);
+    }
+
+    #[tokio::test]
+    async fn unscoped_order_clears_global_scopes() {
+        // No account scope: mirror Python's account-less
+        // `invalidate_balance_cache(None)` — every scoped balance/aggregate
+        // key goes, global market prices stay.
+        let _guard = cache_test_lock().await;
+        let cache = crate::portfolio_cache::global();
+        let bal = crate::portfolio_cache::balance_key("BTC", 7);
+        let agg = crate::portfolio_cache::aggregate_usd_key(8);
+        let price = crate::portfolio_cache::price_key("BTC-USD");
+        cache.set(bal.clone(), 1.0, crate::portfolio_cache::BALANCE_TTL);
+        cache.set(agg.clone(), 2.0, crate::portfolio_cache::AGGREGATE_TTL);
+        cache.set(price.clone(), 64000.0, crate::portfolio_cache::PRICE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            None,
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_market_order("BTC-USD", "BUY", Some("0.001"), None, Some("t-3"))
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&bal), None);
+        assert_eq!(cache.get(&agg), None);
+        assert_eq!(cache.get(&price), Some(64000.0));
+        cache.delete(&price);
+    }
+
+    #[tokio::test]
+    async fn rejected_order_keeps_cache() {
+        // Validation rejects never reach the exchange (no trade), so the
+        // cache is untouched — invalidation happens on Ok only.
+        let _guard = cache_test_lock().await;
+        let acct = 200_004;
+        let cache = crate::portfolio_cache::global();
+        let agg = crate::portfolio_cache::aggregate_usd_key(acct);
+        cache.set(agg.clone(), 100.0, crate::portfolio_cache::AGGREGATE_TTL);
+        let client = hmac_client(vec![]);
+        let _ = client
+            .create_market_order("BTC-USD", "BUY", None, Some("0"), Some("t-4"))
+            .await
+            .unwrap_err();
+        assert!(client.transport.urls().is_empty());
+        assert_eq!(cache.get(&agg), Some(100.0));
+        cache.delete(&agg);
+    }
+
+    #[tokio::test]
+    async fn current_price_cdp_serves_60s_price_cache() {
+        // Item 3: Python's CDP `get_current_price` caches 60s under
+        // `price_`; a second read must not hit the wire even when upstream
+        // moved (the script holds no second response — a refetch errors).
+        let client = cdp_client(vec![(
+            200,
+            serde_json::json!({"best_bid": "100", "best_ask": "102"}),
+        )]);
+        assert_eq!(client.current_price("AVAX-USD").await.unwrap(), 101.0);
+        assert_eq!(client.current_price("AVAX-USD").await.unwrap(), 101.0);
+        assert_eq!(client.transport.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            crate::portfolio_cache::global().get(&crate::portfolio_cache::price_key("AVAX-USD")),
+            Some(101.0)
+        );
     }
 
     #[test]
