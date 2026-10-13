@@ -384,6 +384,18 @@ class StreamCandlePipeline(
                     ):
                         ticker = transport_ticker
         reasons = tuple(dict.fromkeys(blocked_reasons))
+        if ticker is not None and (
+            (ticker.best_bid is not None and (not ticker.best_bid.is_finite() or ticker.best_bid <= 0))
+            or (ticker.best_ask is not None and (not ticker.best_ask.is_finite() or ticker.best_ask <= 0))
+        ):
+            raise ValueError("snapshot ticker quotes must be finite and positive")
+        if (
+            ticker is not None
+            and ticker.best_bid is not None
+            and ticker.best_ask is not None
+            and ticker.best_bid > ticker.best_ask
+        ):
+            raise ValueError("snapshot best_bid cannot exceed best_ask")
         if reasons:
             # Blocked: no consumer reads the candles (only blocked_reasons,
             # counts/health/last-start metadata), so skip the O(candles)
@@ -397,7 +409,13 @@ class StreamCandlePipeline(
                 best_bid=None if ticker is None else ticker.best_bid,
                 best_ask=None if ticker is None else ticker.best_ask,
             )
-        return AsOfCandleSnapshot(
+        # Ready: every series was just built by build_as_of_series from this
+        # store's own validated, ordered history — product match and the
+        # as-of boundary hold by construction of window_ending_before, and
+        # empty reasons prove health/length/contiguity/latest agreement — so
+        # the snapshot-level O(candles) re-walks would re-prove what the
+        # series already guarantee. Quotes are re-checked above (O(1)).
+        return AsOfCandleSnapshot.from_trusted(
             product_id=product_id,
             as_of_end=as_of_end,
             series=tuple(series),
@@ -788,14 +806,11 @@ class StreamCandlePipeline(
             )
             reconciled_closed = []
             for candle in closed:
-                existing = next(
-                    (
-                        stored
-                        for stored in reversed(self.store.get_history(candle.product_id, candle.timeframe))
-                        if stored.start == candle.start
-                    ),
-                    None,
-                )
+                # Starts are unique per history (append rejects non-newest,
+                # replace_history rejects duplicates), so a bisection finds
+                # the same stored candle as a full-history reversed scan
+                # without copying the whole retained series per close.
+                existing = self.store.candle_at(candle.product_id, candle.timeframe, candle.start)
                 if existing is not None and existing._synthetic:
                     history = tuple(
                         candle if stored.start == candle.start else stored
@@ -838,6 +853,19 @@ class StreamCandlePipeline(
         canonical_source: bool = False,
     ) -> tuple[ClosedCandle, ...]:
         close_clock = close_observed_at or recorded_at
+        # Clock-derived rollup bounds are identical for every product (they
+        # depend only on the close clock, the timeframe interval, and builder
+        # delays), so compute them once per call instead of per product per
+        # target — the close sweep runs this scan every 100ms over every
+        # product. Histories cannot change inside this synchronous block, so
+        # each pending item's source bounds are also read once, not per
+        # target.
+        now_epoch = close_clock.timestamp()
+        settle_offset = self.builder.allowed_lateness_seconds + self.builder.close_settle_delay_seconds
+        due_target_starts = {
+            timeframe: int((now_epoch - settle_offset) // interval) * interval - interval
+            for timeframe, interval in TIMEFRAME_MAP.items()
+        }
         published = []
         pending = list(one_minute_candles)
         pending_keys = {
@@ -861,6 +889,9 @@ class StreamCandlePipeline(
             source_health = self.store.get_health(product_id, source_timeframe)
             if source_health is ProductStreamState.GAP:
                 continue
+            source_bounds = self.store.bounds(product_id, source_timeframe)
+            if source_bounds is None:
+                continue
             for timeframe in sorted(
                 self._rollup_targets.get(product_id, {}).get(source_timeframe, set()),
                 key=TIMEFRAME_MAP.__getitem__,
@@ -870,18 +901,8 @@ class StreamCandlePipeline(
                     # their synthetic children roll from native finals instead.
                     continue
                 interval = TIMEFRAME_MAP[timeframe]
-                current_target_end = int(
-                    (
-                        close_clock.timestamp()
-                        - self.builder.allowed_lateness_seconds
-                        - self.builder.close_settle_delay_seconds
-                    ) // interval
-                ) * interval
-                current_target_start = current_target_end - interval
+                current_target_start = due_target_starts[timeframe]
                 if current_target_start < 0:
-                    continue
-                source_bounds = self.store.bounds(product_id, source_timeframe)
-                if source_bounds is None:
                     continue
                 source_first = source_bounds[0]
                 aligned = (source_first.start // interval) * interval
