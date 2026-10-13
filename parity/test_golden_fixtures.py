@@ -37,6 +37,28 @@ def test_indicators_fixture_is_current_and_hash_seed_independent():
     assert outputs[0] == committed, "parity/golden/indicators.json is stale: rerun gen_indicators.py"
 
 
+def test_conditions_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    Required-indicator extraction returns sets (sorted explicitly in the
+    generator); regenerate under two seeds, restore the committed bytes, and
+    require all three to match.
+    """
+    path = GOLDEN / "conditions.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_conditions.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_conditions.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, "parity/golden/conditions.json is stale: rerun gen_conditions.py"
+
+
 def test_sizing_fixture_is_current(tmp_path):
     committed = json.loads((GOLDEN / "sizing.json").read_text())
     subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)
