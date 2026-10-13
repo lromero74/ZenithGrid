@@ -10,13 +10,21 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use zenith::engine::condition_mirror::mirror_condition_group;
 use zenith::engine::phase_conditions::IndicatorValues;
-use zenith::engine::strategy::{
-    DecisionConfig, PhaseSignals, Position, build_signal_response,
-    calculate_bidirectional_order_amount, check_base_order_conditions, check_dca_conditions,
-    check_entry_conditions, check_pattern_exit, check_percentage_exit, check_speculative_max_hold,
-    dca_reference_price, entry_trades_for_position, evaluate_dca_price_condition,
-    evaluate_phase_conditions, should_buy, should_sell,
+use zenith::engine::strategy::dca::{
+    check_dca_conditions, dca_reference_price, entry_trades_for_position,
+    evaluate_dca_price_condition,
 };
+use zenith::engine::strategy::entry::{
+    calculate_bidirectional_order_amount, check_base_order_conditions, check_entry_conditions,
+    should_buy,
+};
+use zenith::engine::strategy::exits::{
+    check_pattern_exit, check_percentage_exit, check_speculative_max_hold, should_sell,
+};
+use zenith::engine::strategy::signal::{
+    PhaseSignals, build_signal_response, evaluate_phase_conditions,
+};
+use zenith::engine::strategy::types::{DecisionConfig, Position};
 
 fn load() -> Value {
     let path = concat!(
