@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.exceptions import ValidationError
 from app.models import Account, User
 from app.auth.dependencies import get_current_user
 from app.encryption import decrypt_value, is_encrypted
@@ -177,7 +178,10 @@ async def validate_bot_config(
             else:
                 quote_balance = 100.0  # Default fallback
 
-    so_preview = build_so_condition_preview(request.strategy_config)
+    try:
+        so_preview = build_so_condition_preview(request.strategy_config)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not quote_balance or quote_balance <= 0:
         return ValidateBotConfigResponse(
             is_valid=False,
@@ -255,6 +259,10 @@ async def get_so_condition_preview(request: SoConditionPreviewRequest):
 
     Drop-in builder for the frontend's SoConditionPreviewResponse shape —
     inheritance resolved backend-side so the UI only renders. Pure (no DB,
-    no exchange): product_ids ride along for future use.
+    no exchange): product_ids ride along for future use. Malformed counts
+    are a 400 (named code), never a 500.
     """
-    return build_so_condition_preview(request.strategy_config)
+    try:
+        return build_so_condition_preview(request.strategy_config)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
