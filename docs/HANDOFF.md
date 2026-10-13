@@ -1190,32 +1190,18 @@ shared list so agents can see them. State:
   blocks any native-canonical ENABLE.
 - [ ] Claude return backlog (seq1396): tag move, (A) landing, canary merge,
   4 GOs, timer HOLD, cleanup — queued, his WTMs untouched.
-- Prod: web/trader v3.62.14, Rust :8200 0.9.36, all ok. deploy-rust LOCK held
-  by Claude; 0.9.37 activation covered by Louis takeover authority.
+- Prod: web/trader v3.62.16, Rust :8200 0.9.36, all ok.
+- [x] Double GO (muse reviewers): T-aggregate-ttl-parity (GO seq1444,
+  field-by-field cache equivalence + pins bite; watch: Rust
+  invalidate_account has zero call sites — after-trade smoke DIFF possible,
+  fits T-cache-parity-residual) + T-golden-indicators-determinism (GO
+  seq1445). Claude merged TTL fix to main 9c9b60698; 0.9.37 re-ship his.
 
-## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (uncommitted)
+## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
-Branch `fix/aggregate-ttl-parity` (base origin/main), worktree
-`.claude/worktrees/agg-ttl`. NOT committed, NOT deployed — for review/integration.
-- Root cause confirmed in code: the Rust port cached the **whole aggregate-value
-  response** for 25s under Python's *portfolio* key (`portfolio_acct_{id}`,
-  `PORTFOLIO_ACCT_TTL`), while Python caches each aggregate **value** for
-  `AGGREGATE_VALUE_CACHE_TTL` = 300s under `aggregate_btc_{id}` /
-  `aggregate_usd_{id}` / `aggregate_quote_{quote}_{id}`. Rust therefore re-priced
-  while Python kept serving its 300s-cached body (the live-parity DIFF).
-- Fix: Rust now mirrors Python exactly — per-value cache-aside
-  (`portfolio_cache::get_or_fetch_aggregate`, `aggregate_ttl()`, new
-  `aggregate_quote_key`) with Python's keys/TTLs; the invented 25s
-  response-body cache is gone. Invalidation unchanged and already matches Python
-  (`invalidate_account` clears `aggregate_btc_`/`aggregate_usd_`/`aggregate_quote_`).
-- Pins: Rust unit test reads `AGGREGATE_VALUE_CACHE_TTL` from
-  `backend/app/constants.py`; `parity/test_exchange_reads.py` pins the Rust
-  constant/`aggregate_ttl()`/key formats back to Python. Mutation (TTL → 25s)
-  fails both, restore is green.
-- Gates: fmt/clippy(-D warnings)/`cargo test --lib` 191 passed;
-  `parity/test_exchange_reads.py` 23 passed (cluster 55479, stopped after).
-- Next for whoever picks this up: re-attempt the 0.9.37 activation (bench + smoke),
-  and if `/api/account/aggregate-value` still DIFFs, the remaining candidates are
-  outside this change: Python's 1h-cached `public_all_products` product list (Rust
-  re-fetches `list_products` per request) and Python's 60s price cache for
-  BTC/ETH-USD (CDP clients; Rust tickers uncached).
+- Root cause in code: Rust cached the whole aggregate-value response for 25s
+  under Python's portfolio key, while Python caches each value for 300s.
+- Fix: per-value cache-aside with Python's keys/TTLs; 25s response cache gone.
+- Pins both ways (mutation-tested); gates 191 lib + 23 parity green.
+- Ship-watch: after-trade staleness (Rust invalidate has no call sites) +
+  1h product-list / 60s price cache divergences (T-cache-parity-residual).
