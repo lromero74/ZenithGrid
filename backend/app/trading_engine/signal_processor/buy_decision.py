@@ -462,6 +462,11 @@ async def _decide_buy(
             aggregate_value=aggregate_value,
             effective_max_deals=effective_max_deals,
             soft_ceiling_enabled=is_soft_ceiling_enabled(bot),
+            # Pair quote currency for the strategy's budget-blocker label
+            # (a USD bot's amounts are USD, not BTC), and why the budget came
+            # out as it did (e.g. FULL-mode pair pool used up by siblings).
+            quote_currency=get_quote_currency(ctx.product_id),
+            budget_note=ctx.budget_note,
         )
         logger.debug(
             f"Should buy result: {should_buy},"
