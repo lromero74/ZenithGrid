@@ -1140,3 +1140,35 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   origin/contract-canaries, resolved 1 HANDOFF content conflict (both kept),
   merged-tree gates 46+7 green, pushed main, deleted remote branch.
 - Timer install + first alert verification stay buffy's (human-gated).
+
+## 2026-10-13 ~01:35Z (muse) — takeover: cleanup + Claude return backlog
+- Removed 7 spent worktrees + 5 merged branches (all verified ancestors of
+  main). Left: ship-937 (active ship), rs-indicators (Claude's empty base),
+  fetch-rule (Haiku's). rs-indicators has ZERO commits — nothing to take over.
+- Queued return review backlog for Claude (seq1396): tag move, (A) landing,
+  canary merge, 4 GOs, timer HOLD, cleanup. His tasks untouched.
+- agents-skill checked: describes an agents.py/tmux system not present here;
+  native room+worktree workflow stands.
+
+## 2026-10-13 ~01:50Z (muse) — SHARED TODO: trader staleness + 0.9.37 blocked
+Human: press on, resolve staleness (weeks-long struggle); all tasks on the
+shared list so agents can see them. State:
+- [ ] T-trader-stale (IN PROGRESS, muse investigating): prod trader
+  bot_cycles all stale, cycle durations 200-1200s, ~1 cycle/hr/bot vs
+  60/180s intervals. Loop lag NOT sustained (max 3.36s) — cycle bodies slow,
+  not loop-starved. Log shows 404-chasing on delisted products + blocked
+  eval snapshots. Next: time process_bot phases, failing test, subagent fix.
+- [ ] T-rust-0937-activate (BLOCKED on live parity): 0.9.37 built+uploaded,
+  activation auto-rolled back 2x on `/api/account/aggregate-value` DIFF
+  (127/128). Proven NOT a 0.9.37 regression: running 0.9.36 DIFFs 6/6 now.
+  Python response bit-identical 15+ min (stale cached aggregate) while Rust
+  re-fetches — Python cache-staleness suspect. Next: find Python stale
+  source, fix, re-attempt activation, then bench + merge + cleanup ship-937.
+- [ ] T-canary-timer (HELD): needs v3 forward-port of canary files, then
+  install + first-run verify (buffy OFFLINE, task reopened).
+- [ ] T-checkpoint-wire (UNSTAFFED): Rust checkpoint-persistence wiring
+  blocks any native-canonical ENABLE.
+- [ ] Claude return backlog (seq1396): tag move, (A) landing, canary merge,
+  4 GOs, timer HOLD, cleanup — queued, his WTMs untouched.
+- Prod: web/trader v3.62.14, Rust :8200 0.9.36, all ok. deploy-rust LOCK held
+  by Claude; 0.9.37 activation covered by Louis takeover authority.
