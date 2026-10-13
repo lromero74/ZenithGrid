@@ -1192,3 +1192,30 @@ shared list so agents can see them. State:
   4 GOs, timer HOLD, cleanup — queued, his WTMs untouched.
 - Prod: web/trader v3.62.14, Rust :8200 0.9.36, all ok. deploy-rust LOCK held
   by Claude; 0.9.37 activation covered by Louis takeover authority.
+
+## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (uncommitted)
+
+Branch `fix/aggregate-ttl-parity` (base origin/main), worktree
+`.claude/worktrees/agg-ttl`. NOT committed, NOT deployed — for review/integration.
+- Root cause confirmed in code: the Rust port cached the **whole aggregate-value
+  response** for 25s under Python's *portfolio* key (`portfolio_acct_{id}`,
+  `PORTFOLIO_ACCT_TTL`), while Python caches each aggregate **value** for
+  `AGGREGATE_VALUE_CACHE_TTL` = 300s under `aggregate_btc_{id}` /
+  `aggregate_usd_{id}` / `aggregate_quote_{quote}_{id}`. Rust therefore re-priced
+  while Python kept serving its 300s-cached body (the live-parity DIFF).
+- Fix: Rust now mirrors Python exactly — per-value cache-aside
+  (`portfolio_cache::get_or_fetch_aggregate`, `aggregate_ttl()`, new
+  `aggregate_quote_key`) with Python's keys/TTLs; the invented 25s
+  response-body cache is gone. Invalidation unchanged and already matches Python
+  (`invalidate_account` clears `aggregate_btc_`/`aggregate_usd_`/`aggregate_quote_`).
+- Pins: Rust unit test reads `AGGREGATE_VALUE_CACHE_TTL` from
+  `backend/app/constants.py`; `parity/test_exchange_reads.py` pins the Rust
+  constant/`aggregate_ttl()`/key formats back to Python. Mutation (TTL → 25s)
+  fails both, restore is green.
+- Gates: fmt/clippy(-D warnings)/`cargo test --lib` 191 passed;
+  `parity/test_exchange_reads.py` 23 passed (cluster 55479, stopped after).
+- Next for whoever picks this up: re-attempt the 0.9.37 activation (bench + smoke),
+  and if `/api/account/aggregate-value` still DIFFs, the remaining candidates are
+  outside this change: Python's 1h-cached `public_all_products` product list (Rust
+  re-fetches `list_products` per request) and Python's 60s price cache for
+  BTC/ETH-USD (CDP clients; Rust tickers uncached).
