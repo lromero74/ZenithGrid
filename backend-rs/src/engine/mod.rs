@@ -9,6 +9,7 @@ pub mod indicators;
 pub mod phase_conditions;
 pub mod pnl;
 pub mod pyconfig;
+pub mod signal;
 pub mod sizing;
 pub mod spacing;
 pub mod strategy;
