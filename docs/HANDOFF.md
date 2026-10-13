@@ -1211,6 +1211,11 @@ shared list so agents can see them. State:
   T-repair-reconnect-gap, T-objcopy-warning, negative-balance follow-up.
 - Louis usage rules (via Claude): weekly wrap-up by 98%, session shutdown 90%.
 - v3.62.16 warmup watch continues (1316/3152 ready at last sample, 0/0).
+- [x] T-indicator-negative-period GO (muse reviewer, MSG seq1459 — no
+  REVIEW-REQ existed): committed 0c6319eaa on fix/indicator-negative-period.
+  Direction (muse): None-at-calculator + 400-at-validation supersedes
+  raise-parity; Rust None/omit follow-up. HELD from release for batching
+  (no live change for valid configs; mid-warmup).
 
 ## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
