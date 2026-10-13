@@ -1192,7 +1192,9 @@ async fn build_aggregate_response(
     db: &sqlx::PgPool,
     account_id: i32,
 ) -> Value {
-    let products: Option<Vec<Value>> = client.list_products().await.ok();
+    // 1h-cached catalog, like Python's `list_products()` on this route
+    // (no `force_refresh` here — the aggregate route never bypasses).
+    let products: Option<Vec<Value>> = client.list_products(false).await.ok();
     let mut quotes = std::collections::BTreeSet::from(
         ["USD", "BTC", "ETH", "USDC", "USDT", "EUR"].map(str::to_string),
     );
