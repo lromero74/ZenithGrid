@@ -21,8 +21,10 @@ from app.exchange_clients.factory import create_exchange_client, ExchangeClientC
 from app.exchange_clients.paper_trading_client import PaperTradingClient
 from app.services.order_validation import calculate_minimum_budget_percentage
 from app.bot_routers.schemas import (
+    SoConditionPreviewRequest,
     ValidateBotConfigRequest, ValidateBotConfigResponse, ValidationWarning,
 )
+from app.services.bot_validation_service import build_so_condition_preview
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -175,11 +177,13 @@ async def validate_bot_config(
             else:
                 quote_balance = 100.0  # Default fallback
 
+    so_preview = build_so_condition_preview(request.strategy_config)
     if not quote_balance or quote_balance <= 0:
         return ValidateBotConfigResponse(
             is_valid=False,
             warnings=[],
             message="No quote currency balance available. Cannot validate.",
+            so_condition_preview=so_preview,
         )
 
     # Extract relevant percentages from config
@@ -203,6 +207,7 @@ async def validate_bot_config(
                 "base_order_percentage, safety_order_percentage, "
                 "or initial_budget_percentage."
             ),
+            so_condition_preview=so_preview,
         )
 
     # Check each product against exchange minimums
@@ -239,5 +244,17 @@ async def validate_bot_config(
         )
 
     return ValidateBotConfigResponse(
-        is_valid=is_valid, warnings=warnings, message=message
+        is_valid=is_valid, warnings=warnings, message=message,
+        so_condition_preview=so_preview,
     )
+
+
+@router.post("/so-condition-preview")
+async def get_so_condition_preview(request: SoConditionPreviewRequest):
+    """Backend-resolved per-safety-order condition preview (render-only).
+
+    Drop-in builder for the frontend's SoConditionPreviewResponse shape —
+    inheritance resolved backend-side so the UI only renders. Pure (no DB,
+    no exchange): product_ids ride along for future use.
+    """
+    return build_so_condition_preview(request.strategy_config)

@@ -17,11 +17,16 @@
   for per-row mapping), and `build_so_condition_preview` resolves inheritance backend-side into the exact
   `POST /bots/so-condition-preview` response shape (`{orders: [{order_number, source, summary, inherited, fills}]}`,
   grace-range rows report source `grace`) so the UI only renders. Router wiring for that endpoint (and embedding
-  the preview block in validate-config responses) is left for the router lane. No migration: purely additive.
+  `POST /bots/so-condition-preview` (`{strategy_config, product_ids}` → `{orders}` verbatim) and every
+  validate-config response now embeds the same block as `so_condition_preview`. No migration: purely additive.
 - Grace-budget cap (`grace_budget_pct: number | null` + `grace_budget_pct_by_market: Record<string, number | null>`,
-  pair > market > bot precedence): bounds the just-in-time grace overallocation to a percent of the deal's original
-  configured budget. Null/omitted means today's unbounded grace (including per-market null); non-numeric or <= 0
-  values are rejected at save time.
+  market > bot precedence): bounds the just-in-time grace overallocation to a percent of the deal's original
+  configured budget. `grace_budget_pct_by_pair` was dropped (no wire key, no UI) — any presence is rejected at save
+  time as `GRACE_BUDGET_INVALID`. Null/omitted means today's unbounded grace (including per-market null); non-numeric
+  or <= 0 values are rejected at save time. The baseline is recomputed deterministically every cycle from the deal's
+  frozen `strategy_config_snapshot` (base + configured safety-order sizing, no grace) instead of a cached
+  `max_quote_allowed` snapshot, so the cap binds across cycles, restarts, and the `_shared.py` JIT expansion with no
+  transient position state.
 
 ### Fixed
 

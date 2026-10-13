@@ -255,17 +255,90 @@ class TestGraceBudgetCap:
         assert "cap on extra grace spend" in reason
 
     @pytest.mark.asyncio
-    async def test_pair_cap_beats_market_cap(self):
+    async def test_pair_key_ignored_market_beats_bot(self):
+        # grace_budget_pct_by_pair was dropped: no wire key, no UI.
+        # Precedence is market > bot even when the stale key is present.
         strategy = self._strategy(
-            grace_budget_pct=10.0,
-            grace_budget_pct_by_market={"USD": 10.0, "ETH-USD": 50.0},
+            grace_budget_pct=100.0,
+            grace_budget_pct_by_market={"USD": 10.0},
+            grace_budget_pct_by_pair={"ETH-USD": 50.0},
         )
-        pos = self._graced_position()
+        pos = self._graced_position()  # ETH-USD -> quote USD
         signal = {"price": 80.0, "base_order_signal": False,
                   "safety_order_signal": False}
-        should, amount, _ = strategy._check_dca_conditions(signal, pos, 0.0)
-        assert should is True
-        assert amount == pytest.approx(10.0)
+        should, _, reason = strategy._check_dca_conditions(signal, pos, 0.0)
+        assert should is False
+        assert "cap on extra grace spend" in reason
+
+    def _snapshotted(self, strategy, pos):
+        # Prod freezes bot.strategy_config onto the position at creation;
+        # the grace baseline recomputes from this snapshot every cycle.
+        pos.strategy_config_snapshot = dict(strategy.config)
+        return pos
+
+    @pytest.mark.asyncio
+    async def test_pre_expanded_fresh_object_still_enforces_cap(self):
+        # The _shared.py JIT expansion may already have grown
+        # max_quote_allowed before the cap is consulted: a fresh strategy
+        # object (no transient state) must still measure spend against the
+        # original configured budget, not the expanded value.
+        strategy = IndicatorBasedStrategy(
+            _base_config(max_safety_orders=2, grace_safety_orders=2,
+                         grace_budget_pct=10.0))  # cap = 3.0 on 30.0
+        pos = self._graced_position()
+        pos.max_quote_allowed = 40.0  # JIT-expanded to cover SO3
+        self._snapshotted(strategy, pos)
+        signal = {"price": 80.0, "base_order_signal": False,
+                  "safety_order_signal": False}
+        should, _, reason = strategy._check_dca_conditions(signal, pos, 0.0)
+        assert should is False
+        assert "cap on extra grace spend" in reason
+        assert pos.max_quote_allowed == pytest.approx(40.0)  # untouched
+
+    @pytest.mark.asyncio
+    async def test_restart_rebaseline_still_binds(self):
+        # Positions are re-fetched each cycle, so a restart (fresh strategy
+        # object, fresh position object carrying the expanded budget, no
+        # transient) must bind identically — the cap must not reset to the
+        # post-expansion value and let grace grow every cycle.
+        strategy = IndicatorBasedStrategy(
+            _base_config(max_safety_orders=2, grace_safety_orders=2,
+                         grace_budget_pct=50.0))  # cap = 15.0 on 30.0
+        cycle1 = self._snapshotted(strategy, self._graced_position())
+        signal = {"price": 80.0, "base_order_signal": False,
+                  "safety_order_signal": False}
+        should1, amount1, _ = strategy._check_dca_conditions(
+            signal, cycle1, 0.0)
+        assert should1 is True  # SO3's 10.0 fits the 15.0 cap
+        assert amount1 == pytest.approx(10.0)
+        assert cycle1.max_quote_allowed == pytest.approx(40.0)
+
+        # Cycle 2: SO3 filled (4 entries), budget carried over, everything
+        # re-fetched — fresh strategy, fresh position, no transient state.
+        restarted = IndicatorBasedStrategy(dict(strategy.config))
+        cycle2 = self._position_after_so3_fill(restarted)
+        assert not hasattr(cycle2, "_grace_baseline_quote")
+        should2, _, reason2 = restarted._check_dca_conditions(
+            dict(signal), cycle2, 0.0)
+        assert should2 is False  # spent 10 + SO4's 10 > 15 cap
+        assert "cap on extra grace spend" in reason2
+        assert cycle2.max_quote_allowed == pytest.approx(40.0)
+
+    def _position_after_so3_fill(self, strategy):
+        pos = _position(num_entries=4, max_quote=40.0)
+        for t in pos.trades:
+            t.quote_amount = 10.0
+        pos.total_quote_spent = 40.0
+        return self._snapshotted(strategy, pos)
+
+    @pytest.mark.asyncio
+    async def test_evaluation_sets_no_transient_baseline(self):
+        strategy = self._strategy(grace_budget_pct=50.0)
+        pos = self._snapshotted(strategy, self._graced_position())
+        signal = {"price": 80.0, "base_order_signal": False,
+                  "safety_order_signal": False}
+        strategy._check_dca_conditions(signal, pos, 0.0)
+        assert not hasattr(pos, "_grace_baseline_quote")
 
     @pytest.mark.asyncio
     async def test_unset_cap_stays_unbounded(self):

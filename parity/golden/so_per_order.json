@@ -116,7 +116,7 @@
    "expected": {
     "amount": 0.0,
     "position_after": {
-     "grace_baseline": 30.0,
+     "grace_baseline": null,
      "max_quote_allowed": 30.0
     },
     "reason": "BUDGET: safety order #3 blocked by cap on extra grace spend (extra 10.00000000 > 3.00000000 allowed on 30.00000000 original budget)",
@@ -189,7 +189,7 @@
    "expected": {
     "amount": 10.0,
     "position_after": {
-     "grace_baseline": 30.0,
+     "grace_baseline": null,
      "max_quote_allowed": 40.0
     },
     "reason": "Safety order #3",
@@ -1052,6 +1052,12 @@
       "code": "SO_OVERRIDE_ORDER_INVALID",
       "message": "[SO_OVERRIDE_ORDER_INVALID] order_number must be an integer 1..3 (max + grace safety orders), got 0.",
       "order_number": 0
+     }
+    ],
+    "pair_key_removed": [
+     {
+      "code": "GRACE_BUDGET_INVALID",
+      "message": "[GRACE_BUDGET_INVALID] grace_budget_pct_by_pair was removed (no wire key, no UI; precedence is market > bot only) \u2014 remove it from strategy_config."
      }
     ]
    },

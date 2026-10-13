@@ -579,6 +579,17 @@ class TestSafetyOrderOverridesValidation:
                 _so_cfg(grace_budget_pct_by_market=value))
         assert "GRACE_BUDGET_INVALID" in str(exc.value)
 
+    @pytest.mark.parametrize("value", [{"ETH-USD": 50.0}, {"USD": 10.0},
+                                       None, {}])
+    def test_pair_grace_budget_key_rejected(self, value):
+        # grace_budget_pct_by_pair was dropped: no wire key, no UI.
+        # Any presence is rejected fail-closed with the named code.
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds(
+                "indicator_based",
+                _so_cfg(grace_budget_pct_by_pair=value))
+        assert "GRACE_BUDGET_INVALID" in str(exc.value)
+
     def test_null_budgets_mean_unbounded(self):
         validate_strategy_config_bounds(
             "indicator_based", _so_cfg(grace_budget_pct=None,

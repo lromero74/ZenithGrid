@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 #                             conditions}] (customized orders only)
 #   grace_budget_pct: number | null (null = unbounded = today)
 #   grace_budget_pct_by_market: Record<string, number | null>
+# grace_budget_pct_by_pair was dropped (no wire key, no UI; precedence is
+# market > bot only) — any presence is rejected fail-closed below.
 # Every rejection below carries its named [CODE] in the ValidationError
 # message; SoServerWarning = {code, order_number?, message} lets the UI map
 # each warning onto its per-order row. The preview builder shapes the exact
@@ -185,7 +187,13 @@ def collect_safety_order_config_errors(config: Optional[Dict[str, Any]]) -> List
                 GRACE_BUDGET_INVALID,
                 f"[{GRACE_BUDGET_INVALID}] grace_budget_pct must be a number > 0 "
                 f"(got {config['grace_budget_pct']!r}); null/omitted means unbounded grace."))
-    for map_key in ("grace_budget_pct_by_market", "grace_budget_pct_by_pair"):
+    if "grace_budget_pct_by_pair" in config:
+        errors.append(_so_error(
+            GRACE_BUDGET_INVALID,
+            f"[{GRACE_BUDGET_INVALID}] grace_budget_pct_by_pair was removed "
+            f"(no wire key, no UI; precedence is market > bot only) — "
+            f"remove it from strategy_config."))
+    for map_key in ("grace_budget_pct_by_market",):
         mapping = config.get(map_key)
         if mapping is None:
             continue

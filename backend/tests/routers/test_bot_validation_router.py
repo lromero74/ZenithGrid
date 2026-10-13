@@ -499,3 +499,97 @@ class TestValidateBotConfig:
             )
 
         assert result.is_valid is True
+
+
+# =============================================================================
+# POST /bots/so-condition-preview + validate-config preview block
+# (T-so-per-order-backend fix round)
+# =============================================================================
+
+
+def _so_preview_config():
+    return {
+        "max_safety_orders": 3,
+        "grace_safety_orders": 1,
+        "safety_order_conditions": [
+            {"id": "c1", "type": "rsi", "operator": "less_than",
+             "value": 30, "timeframe": "FIVE_MINUTE"},
+        ],
+        "safety_order_overrides": [
+            {"order_number": 2, "mode": "custom",
+             "conditions": [
+                 {"id": "c2", "type": "rsi", "operator": "greater_than",
+                  "value": 70, "timeframe": "FIVE_MINUTE"}]},
+        ],
+    }
+
+
+class TestSoConditionPreview:
+    @pytest.mark.asyncio
+    async def test_preview_returns_backend_resolved_shape(self):
+        from app.bot_routers.bot_validation_router import (
+            get_so_condition_preview,
+        )
+        from app.bot_routers.schemas import SoConditionPreviewRequest
+        from app.services.bot_validation_service import (
+            build_so_condition_preview,
+        )
+
+        config = _so_preview_config()
+        result = await get_so_condition_preview(
+            request=SoConditionPreviewRequest(
+                strategy_config=config, product_ids=["ETH-USD"])
+        )
+        assert result == build_so_condition_preview(config)
+        assert [o["order_number"] for o in result["orders"]] == [1, 2, 3, 4]
+        assert result["orders"][1]["source"] == "custom"
+        assert result["orders"][3]["source"] == "grace"
+
+    @pytest.mark.asyncio
+    async def test_preview_without_overrides_is_all_global(self):
+        from app.bot_routers.bot_validation_router import (
+            get_so_condition_preview,
+        )
+        from app.bot_routers.schemas import SoConditionPreviewRequest
+
+        result = await get_so_condition_preview(
+            request=SoConditionPreviewRequest(
+                strategy_config={"max_safety_orders": 2}, product_ids=[])
+        )
+        assert [(o["order_number"], o["source"])
+                for o in result["orders"]] == [(1, "global"), (2, "global")]
+
+    @pytest.mark.asyncio
+    @patch("app.bot_routers.bot_validation_router._get_exchange_client", new_callable=AsyncMock)
+    async def test_validate_config_embeds_preview_block(
+            self, mock_get_exchange, db_session):
+        from app.bot_routers.bot_validation_router import validate_bot_config
+        from app.bot_routers.schemas import ValidateBotConfigRequest
+        from app.services.bot_validation_service import (
+            build_so_condition_preview,
+        )
+
+        user = _make_user()
+        db_session.add(user)
+        await db_session.flush()
+
+        mock_client = AsyncMock()
+        mock_account = MagicMock()
+        mock_account.is_paper_trading = False
+        mock_get_exchange.return_value = (mock_client, mock_account)
+
+        config = dict(_so_preview_config(), base_order_percentage=5.0)
+        request = ValidateBotConfigRequest(
+            product_ids=["ETH-USD"],
+            strategy_config=config,
+            quote_balance=10000.0,
+        )
+        with patch(
+            "app.bot_routers.bot_validation_router.calculate_minimum_budget_percentage",
+            new_callable=AsyncMock, return_value=0.5,
+        ):
+            result = await validate_bot_config(
+                request=request, db=db_session, current_user=user
+            )
+        assert result.is_valid is True
+        assert result.so_condition_preview == build_so_condition_preview(config)
