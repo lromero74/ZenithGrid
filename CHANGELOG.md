@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.62.15] - 2026-10-13
+
+### Fixed
+
+- Fixed high CPU use when closing trades: the app no longer re-runs expensive market analysis on a
+  closed position, so closing a trade stays fast and no longer slows down the rest of the app.
+
 ## [v3.62.14] - 2026-10-12
 
 ### Fixed
