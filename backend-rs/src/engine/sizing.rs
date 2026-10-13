@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 
-use super::pyconfig::{Num, PyConfig, PyResult, TypeError, truthy};
+use super::pyconfig::{Num, PyConfig, PyResult, TypeError, pow_num, truthy};
 
 fn lt(a: Num, b: Num) -> bool {
     a.f() < b.f()
@@ -40,6 +40,92 @@ pub fn calculate_safety_order_size(c: &PyConfig, base: f64, order_number: u32) -
     };
     let scale = c.num("safety_order_volume_scale", Num::Float(1.0))?;
     Ok(base_safety * scale.pow_int(order_number - 1))
+}
+
+/// Port of `safety_order_calculator.get_total_multiplier`: the multiplier of a
+/// full DCA cycle (base + every safety order), used to split a budget across the
+/// whole cycle. Values are converted where Python's source does arithmetic, so a
+/// non-numeric config raises only on the branches that use it.
+pub fn get_total_multiplier(c: &PyConfig) -> PyResult<f64> {
+    let max_so = c.num("max_safety_orders", Num::Int(0))?;
+    if max_so.f() <= 0.0 {
+        return Ok(1.0);
+    }
+    let order_type = c.str_or("safety_order_type", "percentage_of_base");
+    if order_type.as_deref() == Some("percentage_of_base") {
+        let so_percentage = c.num("safety_order_percentage", Num::Float(50.0))?.f() / 100.0;
+        let volume_scale = c.num("safety_order_volume_scale", Num::Float(1.0))?;
+        if volume_scale.f() == 1.0 {
+            return Ok(1.0 + so_percentage * max_so.f());
+        }
+        return Ok(
+            1.0 + so_percentage * (pow_num(volume_scale, max_so) - 1.0) / (volume_scale.f() - 1.0)
+        );
+    }
+    if matches!(order_type.as_deref(), Some("fixed" | "fixed_btc")) {
+        // Base (1.0) + SO1 (1.0) + the geometric tail of the remaining orders.
+        let mut total = 2.0;
+        if max_so.f() > 1.0 {
+            let volume_scale = c.num("safety_order_volume_scale", Num::Float(1.0))?;
+            if volume_scale.f() == 1.0 {
+                total += max_so.f() - 1.0;
+            } else {
+                let exp = match max_so {
+                    Num::Int(i) => Num::Int(i - 1),
+                    Num::Float(f) => Num::Float(f - 1.0),
+                };
+                total += volume_scale.f() * (pow_num(volume_scale, exp) - 1.0)
+                    / (volume_scale.f() - 1.0);
+            }
+        }
+        return Ok(total);
+    }
+    Ok(1.0 + (max_so.f() * 0.5))
+}
+
+/// Port of `safety_order_calculator.calculate_base_order_size`.
+///
+/// Fidelity note: Python's final fallback (`order_type` neither percentage nor
+/// fixed) returns `config.get("base_order_fixed", 0.001)` unconverted, so a
+/// non-numeric value comes back as-is and blows up at the caller's first
+/// arithmetic use; this port converts and raises TypeError there instead. The
+/// golden marks those shapes `non_numeric_python`.
+pub fn calculate_base_order_size(c: &PyConfig, balance: f64) -> PyResult<f64> {
+    let order_type = c.str_or("base_order_type", "percentage");
+    if order_type.as_deref() == Some("percentage") {
+        // Auto-calculated percentage base orders divide the budget by the
+        // full-cycle multiplier so the base + every SO fits.
+        if c.truthy_or("auto_calculate_order_sizes", false) {
+            let max_so = c.num("max_safety_orders", Num::Int(0))?;
+            let only_pct_of_base = c
+                .str_or("safety_order_type", "percentage_of_base")
+                .as_deref()
+                == Some("percentage_of_base");
+            if max_so.f() > 0.0 && only_pct_of_base {
+                let total_multiplier = get_total_multiplier(c)?;
+                if total_multiplier > 0.0 {
+                    return Ok(balance / total_multiplier);
+                }
+            }
+        }
+        let percentage = c.num("base_order_percentage", Num::Float(10.0))?.f();
+        return Ok(balance * (percentage / 100.0));
+    }
+    if matches!(order_type.as_deref(), Some("fixed" | "fixed_btc")) {
+        if c.truthy_or("auto_calculate_order_sizes", false) {
+            let max_so = c.num("max_safety_orders", Num::Int(0))?;
+            if max_so.f() > 0.0 && balance > 0.0 {
+                let total_multiplier = get_total_multiplier(c)?;
+                return Ok(if total_multiplier > 0.0 {
+                    balance / total_multiplier
+                } else {
+                    balance
+                });
+            }
+        }
+        return Ok(resolve_fixed_base_order_size(c)?.f());
+    }
+    Ok(c.num("base_order_fixed", Num::Float(0.001))?.f())
 }
 
 fn manual_dca_total(c: &PyConfig, max_dca: Num, scale_base: f64, pct_of: f64) -> PyResult<f64> {
