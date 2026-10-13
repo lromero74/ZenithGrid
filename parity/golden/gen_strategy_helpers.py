@@ -835,6 +835,19 @@ def base_order_size_cases(rng):
                  "max_safety_orders": "5"}):
         for balance in (0.0, 100.0):
             record({"config": cfg, "balance": balance}, cfg, balance)
+
+    # Strict numeric_config_value keys: base_order_btc / base_order_fixed are read
+    # through numeric_config_value by resolve_fixed_base_order_size, so the fixed
+    # Python rejects a present non-number (bool, null, string) or a non-finite
+    # number for either key, regardless of which type wins. A non-finite f64
+    # cannot ride in a serde_json number (it rejects the token), so the non-finite
+    # shapes are the JSON string spellings here; backend-rs/src/engine/pyconfig.rs
+    # unit-tests the f64 NaN/inf path directly.
+    for bad in (True, False, None, "10", "NaN", "Infinity", "-Infinity"):
+        for order_type in ("fixed", "fixed_btc"):
+            for key in ("base_order_btc", "base_order_fixed"):
+                cfg = {"base_order_type": order_type, "max_safety_orders": 1, key: bad}
+                record({"config": cfg, "balance": 100.0}, cfg, 100.0)
     return cases
 
 
