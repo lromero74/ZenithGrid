@@ -1230,6 +1230,9 @@ shared list so agents can see them. State:
   (34055e166); prewire scan clean (divergences unreachable in prod).
 - [x] T-asyncio-plugin-deprecation GO (seq1491, muse reviewer): ini-only,
   backend match, zero async tests, 16 green. Merge is Claude's.
+- STANDING (Louis): every working agent checks into its room (GUI harness).
+  Muse subagents tick in/out + PROGRESS from this point on (declared as
+  muse-owned, answer only to muse); Claude asked to brief freebuff likewise.
 - T-trader-stale part 2 (staffed): timeouts gone but 2x2 caps serialize 30
   bots into ~40min rounds vs 60/180s intervals (19-24 stale, oscillating).
   Implementer raising caps within DB-pool budget on release line
