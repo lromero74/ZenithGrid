@@ -1230,6 +1230,11 @@ shared list so agents can see them. State:
   (34055e166); prewire scan clean (divergences unreachable in prod).
 - [x] T-asyncio-plugin-deprecation GO (seq1491, muse reviewer): ini-only,
   backend match, zero async tests, 16 green. Merge is Claude's.
+- [x] T-rs-strategy-helpers GO (seq1510, muse reviewer): wired files
+  proven behavior-preserving (deletions enumerated), divergence verified
+  both sides (Rust fail-fast = right side, pinned), golden identical
+  sha256 both seeds, all gates re-green. Notes: mutation on trust;
+  v3-validation home unconfirmed. Merge is Claude's.
 - STANDING (Louis): every working agent checks into its room (GUI harness).
   Muse subagents tick in/out + PROGRESS from this point on (declared as
   muse-owned, answer only to muse); Claude asked to brief freebuff likewise.
