@@ -1163,9 +1163,13 @@ shared list so agents can see them. State:
   trader-stale WTM): sink = redundant O(candles) re-validation in batch
   (~40%) + per-close clock/bounds re-reads + history copies; regression
   test included. REVIEWER GO (231 focused green, flake8/registry clean,
-  thresholds genuinely red pre-fix; doubt: healthy close path ~5% of core
-  so re-verify prod py-spy post-deploy). Porting to release line as
-  v3.62.15 (porter subagent, same 3 files, files identical across lines).
+  thresholds genuinely red pre-fix). Ported clean to release line,
+  v3.62.15 tagged+pushed (merge 1cb0d96cb + bump de558b015) and DEPLOYED
+  via zgctl (trader+web new PIDs, both report tag). Deploy snag: host git
+  fetch blocked by moved rust-0.9.37 tag (stale d0b6d7c6) — deleted on host,
+  fetch clean. Warmup WATCH: 1080/3193 ready, 1692 warming, 421 gap, 0/0
+  gaps/reconnects. Early CPU 57.6% (was 83%) but in repair-backfill —
+  steady-state py-spy recheck after warmup before closing T-trader-stale.
 - [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
   T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
 - [x] T-rs-indicators MERGED 08627c7aa (GO seq1416): independent review
