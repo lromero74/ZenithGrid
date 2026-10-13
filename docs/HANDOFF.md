@@ -1159,8 +1159,10 @@ shared list so agents can see them. State:
   close_sweep/rollups x1). Loop-lag alarm never fires (max 3.36s) but stream
   CPU stretches every pair eval to ~25-30s; trader caps 2 bots x 2 pairs
   serialize 30 bots into hours-long rounds (362 done / 34 timed-out /
-  121 not_completed across latest passes). Next: TDD failing test on close-
-  path CPU (or pair-eval budget), subagent fix, adversarial review, v3 tag.
+  121 not_completed across latest passes). Implementer DONE (uncommitted in
+  trader-stale WTM): sink = redundant O(candles) re-validation in batch
+  (~40%) + per-close clock/bounds re-reads + history copies; regression
+  test included. IN adversarial review (second subagent); merge+v3 tag on GO.
 - [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
   T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
 - [x] T-rs-indicators MERGED 08627c7aa (GO seq1416): independent review
