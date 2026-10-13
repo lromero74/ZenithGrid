@@ -1163,6 +1163,12 @@ shared list so agents can see them. State:
   path CPU (or pair-eval budget), subagent fix, adversarial review, v3 tag.
 - [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
   T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
+- [x] T-rs-indicators MERGED 08627c7aa (GO seq1416): independent review
+  (own worktree) — 5 files +1001 unwired, fmt/clippy/tests re-green,
+  golden regen semantically identical (key-order-only byte diff: generator
+  iterates a set, hash-seed dependent — hygiene note to pin sort_keys).
+  Review worktree removed; Claude's rs-indicators WTM/branch stale (his
+  cleanup, freebuff runs there).
 - [ ] T-rust-0937-activate (BLOCKED on live parity): 0.9.37 built+uploaded,
   activation auto-rolled back 2x on `/api/account/aggregate-value` DIFF
   (127/128). Proven NOT a 0.9.37 regression: running 0.9.36 DIFFs 6/6 now.
