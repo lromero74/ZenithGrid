@@ -315,7 +315,9 @@ class AsOfCandleSnapshot:
         from cheap metadata skips per-candle validation while carrying
         identical ``blocked_reasons``. Used only by ``StreamCandlePipeline.narrow_snapshot``
         to give each subscription its own view of a shared batch snapshot in
-        O(timeframes), not O(candles).
+        O(timeframes), not O(candles) — and by ``snapshot_as_of`` itself for
+        a ready snapshot, whose series were just built from the store's own
+        validated history (caller re-checks only O(1) scalars).
         """
         snapshot = object.__new__(cls)
         object.__setattr__(snapshot, "product_id", product_id)

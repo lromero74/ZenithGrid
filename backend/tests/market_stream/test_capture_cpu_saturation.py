@@ -29,9 +29,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+import app.market_stream.models as stream_models
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.evaluation_coordinator import ShadowEvaluationCoordinator
-from app.market_stream.models import ClosedCandle, contiguous_candle_suffix
+from app.market_stream.models import AsOfCandleSnapshot, ClosedCandle, TradeEvent, contiguous_candle_suffix
 from app.market_stream.pipeline import StreamCandlePipeline
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 from app.utils.candle_utils import TIMEFRAME_MAP
@@ -539,3 +540,193 @@ def test_optimized_slice_matches_naive_filter_on_empty_and_single_candle_history
         assert _optimized_slice(store, "BTC-USD", "ONE_MINUTE", as_of_end=as_of_end, lookback=lookback) == (
             _naive_slice(store, "BTC-USD", "ONE_MINUTE", as_of_end=as_of_end, lookback=lookback)
         )
+
+
+# --- T-trader-stale: close-path CPU (ready-snapshot re-validation) ---
+
+def _seed_ready_history(pipeline: StreamCandlePipeline, product_id: str, anchor: int) -> int:
+    """Contiguous prod-depth histories on every timeframe; return the common as_of_end."""
+    latest_one_minute = ((anchor // 60) * 60) - 60
+    for i in range(200):
+        pipeline.store.append(
+            _make_candle(product_id, "ONE_MINUTE", latest_one_minute - (200 - 1 - i) * 60),
+            recorded_at=NOW,
+        )
+    as_of_end = latest_one_minute + 60
+    latest_five_minute = ((as_of_end // 300) * 300) - 300
+    for i in range(100):
+        pipeline.store.append(
+            _make_candle(product_id, "FIVE_MINUTE", latest_five_minute - (100 - 1 - i) * 300),
+            recorded_at=NOW,
+        )
+    return as_of_end
+
+
+@pytest.mark.asyncio
+async def test_snapshot_as_of_ready_path_skips_per_candle_revalidation(monkeypatch):
+    """A ready group snapshot must not re-walk every candle to validate itself.
+
+    The series were just built from the store's own validated, ordered
+    history (product match and as-of boundary hold by construction of
+    ``window_ending_before``), so the snapshot-level per-candle walks
+    (product/boundary/contiguity over up to 1,440 one-minute candles per
+    product per batch) are pure overhead. Fails while ``snapshot_as_of``
+    constructs the ready path through the fully-validating constructor.
+    """
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    product_id = "COIN0-USD"
+    pipeline.configure_requirements({(product_id, "ONE_MINUTE"): 200, (product_id, "FIVE_MINUTE"): 100})
+    anchor = int(NOW.timestamp()) // 300 * 300
+    as_of_end = _seed_ready_history(pipeline, product_id, anchor)
+
+    suffix_calls = 0
+    original_suffix = stream_models.contiguous_candle_suffix
+
+    def _counting_suffix(candles):
+        nonlocal suffix_calls
+        suffix_calls += 1
+        return original_suffix(candles)
+
+    # Only the models-internal reference is counted: the pipeline's own
+    # window-slicing call keeps working uncounted through its own import.
+    monkeypatch.setattr(stream_models, "contiguous_candle_suffix", _counting_suffix)
+    snapshot = await pipeline.snapshot_as_of(
+        product_id, {"ONE_MINUTE": 200, "FIVE_MINUTE": 100}, as_of_end=as_of_end,
+    )
+    assert snapshot.ready
+    assert suffix_calls == 0
+    # The trusted construction must be value-identical to full validation:
+    # rebuilding through the validating constructor must accept the same
+    # series and compare equal (raises if any invariant actually broke).
+    assert snapshot == AsOfCandleSnapshot(
+        product_id=product_id,
+        as_of_end=as_of_end,
+        series=snapshot.series,
+        blocked_reasons=(),
+        best_bid=snapshot.best_bid,
+        best_ask=snapshot.best_ask,
+    )
+
+
+class _OnceClock:
+    """Duck-typed close clock recording how often the rollup scan reads it."""
+
+    def __init__(self, timestamp: float) -> None:
+        self._timestamp = timestamp
+        self.timestamp_calls = 0
+
+    def timestamp(self) -> float:
+        self.timestamp_calls += 1
+        return self._timestamp
+
+
+def test_rollup_scan_reads_close_clock_once_per_call():
+    """The rollup sweep must not recompute clock-derived bounds per product.
+
+    ``current_target_start`` depends only on the close clock, the timeframe
+    interval, and builder delays — identical for every product — so a
+    steady-state scan over P products x T targets must read the clock once,
+    not P x T times. Fails while the timestamp read sits in the per-target
+    loop (close_sweep runs this scan every 100ms over every product).
+    """
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    product_ids = tuple(f"COIN{index}-USD" for index in range(6))
+    pipeline.configure_requirements({
+        **{(product_id, "ONE_MINUTE"): 60 for product_id in product_ids},
+        **{(product_id, "FIVE_MINUTE"): 12 for product_id in product_ids},
+    })
+    anchor = int(NOW.timestamp()) // 300 * 300
+    for product_id in product_ids:
+        latest_one_minute = ((anchor // 60) * 60) - 60
+        for i in range(60):
+            pipeline.store.append(
+                _make_candle(product_id, "ONE_MINUTE", latest_one_minute - (60 - 1 - i) * 60),
+                recorded_at=NOW,
+            )
+        latest_five_minute = ((anchor // 300) * 300) - 300
+        for i in range(12):
+            pipeline.store.append(
+                _make_candle(product_id, "FIVE_MINUTE", latest_five_minute - (12 - 1 - i) * 300),
+                recorded_at=NOW,
+            )
+    clock = _OnceClock(float(anchor))
+    published = pipeline._rollup_ready_candles(
+        (),
+        recorded_at=NOW,
+        close_observed_at=clock,  # type: ignore[arg-type]
+        product_ids=product_ids,
+    )
+    assert published == ()
+    assert clock.timestamp_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_close_reconciliation_looks_up_candles_without_copying_histories(monkeypatch):
+    """Reconciling minute closes must bisect for the stored candle, not copy.
+
+    The per-close ``reversed(get_history(...))`` scan copies each product's
+    entire retained history (up to ~1,460 candles) for every closed candle on
+    every minute boundary. Fails while the close path copies histories to
+    find one candle by start.
+    """
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    product_ids = tuple(f"COIN{index}-USD" for index in range(3))
+    pipeline.configure_requirements({(product_id, "ONE_MINUTE"): 300 for product_id in product_ids})
+    anchor = int(NOW.timestamp()) // 60 * 60
+    for product_id in product_ids:
+        for i in range(300):
+            pipeline.store.append(
+                _make_candle(product_id, "ONE_MINUTE", anchor - (300 - i) * 60),
+                recorded_at=NOW,
+            )
+    live_trades = [
+        TradeEvent(
+            product_id=product_id,
+            trade_id=f"live-{product_id}",
+            price=Decimal("100"),
+            size=Decimal("0.01"),
+            side="BUY",
+            event_time=datetime.fromtimestamp(anchor + 1, tz=timezone.utc),
+            sequence_num=None,
+        )
+        for product_id in product_ids
+    ]
+    await pipeline.process_trades(
+        live_trades,
+        received_at=datetime.fromtimestamp(anchor + 2, tz=timezone.utc),
+        product_ids=product_ids,
+        sweep_rollups=False,
+    )
+    history_copies = 0
+    original_get_history = pipeline.store.get_history
+
+    def _counting_get_history(*args, **kwargs):
+        nonlocal history_copies
+        history_copies += 1
+        return original_get_history(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline.store, "get_history", _counting_get_history)
+    # The background checkpoint writer has its own history reads (a separate
+    # subsystem, not the close path); silence its queueing so the count below
+    # measures only the close-reconciliation lookup under test.
+    monkeypatch.setattr(pipeline, "_queue_checkpoints", lambda candles: None)
+    closers = [
+        TradeEvent(
+            product_id=product_id,
+            trade_id=f"close-{product_id}",
+            price=Decimal("100"),
+            size=Decimal("0.01"),
+            side="BUY",
+            event_time=datetime.fromtimestamp(anchor + 61, tz=timezone.utc),
+            sequence_num=None,
+        )
+        for product_id in product_ids
+    ]
+    published = await pipeline.process_trades(
+        closers,
+        received_at=datetime.fromtimestamp(anchor + 60 + 30, tz=timezone.utc),
+        product_ids=product_ids,
+        sweep_rollups=False,
+    )
+    assert len([candle for candle in published if candle.timeframe == "ONE_MINUTE"]) == len(product_ids)
+    assert history_copies == 0
