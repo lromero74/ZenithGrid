@@ -1224,8 +1224,11 @@ shared list so agents can see them. State:
   pushed, ship gates 2305 green, live parity 129/129 (offset gone),
   :8200 on 0.9.39, shadow healthy, 306/395 routes on Rust. Bench phase
   running; merge bench + clean ship trees on exit.
-- Queued: raise-parity review verdict (reviewer running), canary-coverage,
-  repair-reconnect-gap, objcopy-warning, neg-balance follow-up.
+- Queued: canary-coverage, repair-reconnect-gap, objcopy-warning,
+  neg-balance follow-up.
+- [x] T-rs-conditions GO (seq1483, muse reviewer): unwired, golden
+  byte-identical both seeds, all gates green, both divergences verified
+  live vs Python + justified, prewire notes passed. Merge is Claude's.
 - T-trader-stale part 2 (staffed): timeouts gone but 2x2 caps serialize 30
   bots into ~40min rounds vs 60/180s intervals (19-24 stale, oscillating).
   Implementer raising caps within DB-pool budget on release line
