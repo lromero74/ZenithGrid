@@ -448,7 +448,7 @@ pub fn calculate_all_indicators(
 }
 
 /// Python `str()` of a JSON value as used in f-strings (`f"rsi_{period}"`).
-fn py_str(v: &Value) -> String {
+pub(crate) fn py_str(v: &Value) -> String {
     match v {
         Value::Null => "None".into(),
         Value::Bool(true) => "True".into(),
@@ -480,7 +480,7 @@ fn py_float_repr(x: f64) -> String {
     format!("{mant}e{sign}{:02}", exp.abs())
 }
 
-fn param(params: &Value, key: &str, default: i64) -> String {
+pub(crate) fn param(params: &Value, key: &str, default: i64) -> String {
     params.get(key).map_or_else(|| default.to_string(), py_str)
 }
 
