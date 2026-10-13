@@ -18,6 +18,7 @@ import pytest
 
 from app.strategies.safety_order_calculator import (
     calculate_base_order_size,
+    calculate_safety_order_size,
     effective_max_safety_orders,
     get_total_multiplier,
     resolve_fixed_base_order_size,
@@ -45,6 +46,53 @@ class TestResolveFixedBaseOrderSize:
         cfg = {"base_order_type": "fixed_btc", "base_order_btc": 0.003, "base_order_fixed": 0.01,
                "auto_calculate_order_sizes": False, "max_safety_orders": 3}
         assert resolve_fixed_base_order_size(cfg) == calculate_base_order_size(cfg, 1000.0)
+
+    def test_fixed_btc_absent_uses_default(self):
+        # Absent key still means "unset" and falls back to the 0.0001 default.
+        assert resolve_fixed_base_order_size({"base_order_type": "fixed_btc"}) == pytest.approx(0.0001)
+
+    @pytest.mark.parametrize("bad", ["10", "abc", None, True, []])
+    def test_fixed_btc_non_numeric_raises_value_error(self, bad):
+        # A non-numeric base_order_btc used to be returned verbatim (fixed_btc)
+        # or raise a raw TypeError (comparison); it must now be a clear ValueError.
+        with pytest.raises(ValueError):
+            resolve_fixed_base_order_size(
+                {"base_order_type": "fixed_btc", "base_order_btc": bad}
+            )
+
+    @pytest.mark.parametrize("bad", ["abc", None, True])
+    def test_non_selected_btc_must_still_be_numeric(self, bad):
+        # base_order_btc participates in the btc-vs-fixed comparison even when
+        # the type is not fixed_btc, so garbage must not slip through as a raw
+        # TypeError.
+        with pytest.raises(ValueError):
+            resolve_fixed_base_order_size(
+                {"base_order_type": "fixed", "base_order_btc": bad, "base_order_fixed": 0.01}
+            )
+
+    def test_non_numeric_fixed_raises_value_error(self):
+        with pytest.raises(ValueError):
+            resolve_fixed_base_order_size(
+                {"base_order_type": "fixed", "base_order_btc": 0.0005, "base_order_fixed": "x"}
+            )
+
+    def test_calculate_base_order_size_propagates_value_error(self):
+        with pytest.raises(ValueError):
+            calculate_base_order_size(
+                {"base_order_type": "fixed_btc", "base_order_btc": "10",
+                 "auto_calculate_order_sizes": False, "max_safety_orders": 2},
+                1000.0,
+            )
+
+
+def test_safety_order_size_non_numeric_safety_btc_raises():
+    """safety_order_btc has the same raw-passthrough problem as base_order_btc."""
+    with pytest.raises(ValueError):
+        calculate_safety_order_size(
+            {"safety_order_type": "fixed", "auto_calculate_order_sizes": False,
+             "safety_order_btc": "x"},
+            0.001, 1,
+        )
 
 
 def _cfg(**overrides):
