@@ -200,7 +200,10 @@ def extract_cases():
 def main():
     rng = random.Random(20261012)
     data = {"calc": calc_cases(rng), "fn": fn_cases(rng), "extract": extract_cases()}
-    OUT.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")) + "\n")
+    # sort_keys: IndicatorCalculator populates its result dict by iterating the
+    # required_indicators set, so key order varies with PYTHONHASHSEED. Dump in
+    # sorted order so the fixture is byte-identical regardless of hash seed.
+    OUT.write_text(json.dumps(data, allow_nan=False, sort_keys=True, separators=(",", ":")) + "\n")
     print(f"wrote {len(data['calc'])} calc / {len(data['fn'])} fn / {len(data['extract'])} extract cases "
           f"to {OUT.relative_to(ROOT)}")
 

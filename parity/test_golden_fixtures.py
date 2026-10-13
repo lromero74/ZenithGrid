@@ -6,11 +6,35 @@ updated to match.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 GOLDEN = Path(__file__).with_name("golden")
+
+
+def test_indicators_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    IndicatorCalculator fills its result dict by iterating the required_indicators
+    set, so without sort_keys=True the fixture's key order flips with the hash
+    seed and the regenerated golden can byte-differ for order alone. Regenerate
+    under two seeds, restore the committed bytes, and require all three match.
+    """
+    path = GOLDEN / "indicators.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_indicators.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_indicators.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, "parity/golden/indicators.json is stale: rerun gen_indicators.py"
 
 
 def test_sizing_fixture_is_current(tmp_path):
