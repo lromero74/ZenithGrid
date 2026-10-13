@@ -8,6 +8,7 @@ and the SES SendEmail form body exactly.
 
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -18,9 +19,31 @@ OUT = Path(__file__).with_name("email.json")
 import boto3  # noqa: E402
 from botocore import serialize  # noqa: E402
 
+from app.services import brand_service  # noqa: E402
 from app.services import email_service as es  # noqa: E402
 
 SENDER = "noreply@example.test"
+
+# A path that never holds a brand.json. The golden's brand is pinned to the
+# committed template (branding/template/brand.json), so a machine-local
+# (gitignored) branding/custom/brand.json from a white-label install cannot
+# change it.
+_PINNED_CUSTOM_DIR = ROOT / "branding" / ".no-custom-brand"
+
+
+@contextmanager
+def pinned_template_brand():
+    """Render against the committed template brand, ignoring any machine custom.
+
+    Repoints brand_service's own custom-brand directory at a path with no
+    brand.json and drops its cache, so get_brand() falls through to
+    branding/template/brand.json exactly as it does on a machine with no custom
+    brand. Only this generator process is affected; production branding loading
+    in the app is untouched (the template file itself is never modified).
+    """
+    with mock.patch.object(brand_service, "_CUSTOM_DIR", _PINNED_CUSTOM_DIR), \
+            mock.patch.object(brand_service, "_brand_config", None):
+        yield
 
 
 def capture(fn, *args, **kwargs):
@@ -55,7 +78,16 @@ def ses_form(to, subject, html, text):
 
 
 def main():
-    cases = []
+    with pinned_template_brand():
+        cases = []
+        _build_cases(cases)
+        brand = es._brand()
+        OUT.write_text(json.dumps({"brand": brand, "sender": SENDER, "cases": cases},
+                                  indent=1, sort_keys=True) + "\n")
+    print(f"wrote {len(cases)} cases")
+
+
+def _build_cases(cases):
     for to, url, name, code in [
         ("a@example.test", "https://app.test/verify-email?token=abc", "Alice", "123456"),
         ("b@example.test", "https://app.test/verify-email?token=def", "", ""),
@@ -76,16 +108,13 @@ def main():
         cases.append(dict(kind="mfa", args=dict(to=to, code=code, url=url, name=name),
                           out=capture(es.send_mfa_verification_email, to, code, url, name)))
     for role, inviter, acct in [("manager", "Hank", "Main Coinbase"), ("observer", "Ivy & Co", "Paper \"1\""),
-                               ("manager", '"><img src=x onerror=alert(1)>', "<b>Acct</b>'s")]:
+                                ("manager", '"><img src=x onerror=alert(1)>', "<b>Acct</b>'s")]:
         to, url = "h@example.test", "https://app.test/accept-invite?token=i"
         cases.append(dict(kind="invitation", args=dict(to=to, url=url, inviter=inviter, role=role, account=acct),
                           out=capture(es.send_invitation_email, to, url, inviter, role, acct)))
     for c in cases:
         o = c["out"]
         c["ses_form"] = ses_form(o["to"], o["subject"], o["html"], o["text"])
-    brand = es._brand()
-    OUT.write_text(json.dumps({"brand": brand, "sender": SENDER, "cases": cases}, indent=1, sort_keys=True) + "\n")
-    print(f"wrote {len(cases)} cases")
 
 
 if __name__ == "__main__":
