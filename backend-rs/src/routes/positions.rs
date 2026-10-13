@@ -23,6 +23,9 @@ use crate::access::wealth_account_ids;
 use crate::access::{accessible_account_ids, exchange_client_exists, manager_account_ids};
 use crate::auth::{CurrentUser, require_permission};
 use crate::blacklist::{BlacklistRow, category_from_reason, normalize_exchange, resolve};
+use crate::engine::pnl::{
+    DEFAULT_TAKER_FEE_RATE, fee_adjusted_tp_floor, position_exit_fee_rate, resolve_take_profit_mode,
+};
 use crate::engine::sizing::compute_resize_budget;
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
@@ -299,8 +302,6 @@ fn pending_summary(po: &PendingOrderRow) -> Value {
     })
 }
 
-/// Port of pnl_service.DEFAULT_TAKER_FEE_RATE (Coinbase low-volume taker tier).
-const DEFAULT_TAKER_FEE_RATE: f64 = 0.006;
 /// Port of position_atr.DEFAULT_TIMEFRAME (same default as candle_requirements).
 const ATR_DEFAULT_TIMEFRAME: &str = "FIVE_MINUTE";
 /// Port of safety_order_spacing.ATR_PERIOD.
@@ -347,55 +348,6 @@ fn json_float(v: &Value) -> Option<f64> {
     }
 }
 
-/// Port of pnl_service.resolve_take_profit_mode (the single authority for
-/// both the sell gate and the price-bar threshold).
-fn resolve_take_profit_mode(config: Option<&Value>) -> &str {
-    let Some(obj) = config.and_then(Value::as_object) else {
-        return "fixed";
-    };
-    // An explicit non-null mode wins immediately (no inference, like
-    // Python); a non-string compares unequal to every known mode downstream.
-    if let Some(mode) = obj.get("take_profit_mode").and_then(Value::as_str) {
-        return mode;
-    }
-    if obj.get("take_profit_mode").is_some_and(|v| !v.is_null()) {
-        return "";
-    }
-    if obj
-        .get("trailing_take_profit")
-        .is_some_and(crate::engine::pyconfig::truthy)
-    {
-        return "trailing";
-    }
-    if obj
-        .get("min_profit_for_conditions")
-        .is_some_and(|v| !v.is_null())
-    {
-        return "minimum";
-    }
-    "fixed"
-}
-
-/// Port of pnl_service.position_exit_fee_rate for a long (tp_min_profit_price
-/// returns None for shorts before any fee math, so the short
-/// short_total_sold_quote fallback never observes here).
-fn position_exit_fee_rate(spent: f64, entry_fee: f64) -> f64 {
-    if spent > 0.0 && entry_fee > 0.0 {
-        return entry_fee / spent;
-    }
-    DEFAULT_TAKER_FEE_RATE
-}
-
-/// Port of pnl_service.fee_adjusted_tp_floor: gross profit-% a position must
-/// reach so the realized net profit is at least target_pct.
-fn fee_adjusted_tp_floor(fee_rate: f64, target_pct: f64) -> f64 {
-    if !(0.0..1.0).contains(&fee_rate) {
-        return target_pct;
-    }
-    let t = target_pct / 100.0;
-    ((1.0 + fee_rate) * (1.0 + t) / (1.0 - fee_rate) - 1.0) * 100.0
-}
-
 /// Port of pnl_service.tp_min_profit_price: price at which the take-profit
 /// gate's net-of-fees floor clears (long only; None = not computable).
 fn tp_min_profit_price(
@@ -413,7 +365,9 @@ fn tp_min_profit_price(
     {
         return None;
     }
-    let fee_rate = position_exit_fee_rate(spent, entry_fee);
+    // tp_min_profit_price returns None for shorts before any fee math, so the
+    // short-side fallback denominator never observes here (0.0).
+    let fee_rate = position_exit_fee_rate(spent, 0.0, entry_fee, DEFAULT_TAKER_FEE_RATE);
     if !(0.0..1.0).contains(&fee_rate) {
         return None;
     }
@@ -436,7 +390,8 @@ fn compute_tp_min_profit_price(
         .and_then(Value::as_object)
         .and_then(|m| m.get("take_profit_percentage"))
         .and_then(json_float);
-    if target.is_none() && resolve_take_profit_mode(config) == "minimum" {
+    if target.is_none() && resolve_take_profit_mode(config.and_then(Value::as_object)) == "minimum"
+    {
         target = Some(3.0); // the gate's own default for minimum mode
     }
     tp_min_profit_price(direction, spent, base, entry_fee, target)
