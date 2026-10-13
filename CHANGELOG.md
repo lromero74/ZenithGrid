@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Bot configs that request a fixed BTC order size (`base_order_type` = "fixed_btc") are now rejected with a clear
+  validation error at save time when the amount is missing, blank, not a number, or not positive. Previously such a
+  value could be saved and only blew up later inside the trading loop. The order-sizing math also refuses a
+  non-numeric amount (e.g. the legacy `base_order_btc` / `safety_order_btc` keys) with a clear error instead of
+  passing it through — the affected pair is skipped for that cycle and the bot keeps running.
+
 ## [v3.62.16] - 2026-10-13
 
 ### Fixed

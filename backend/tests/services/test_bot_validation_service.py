@@ -113,6 +113,82 @@ class TestValidateStrategyConfigBounds:
             )
 
 
+class TestFixedBtcAmountValidation:
+    """base_order_btc / safety_order_btc are legacy config keys read verbatim by
+    the sizing math (they have no declared StrategyParameter). A non-numeric
+    value must be rejected at save time (→ 4xx) instead of reaching arithmetic
+    mid-deal."""
+
+    def test_fixed_btc_accepts_positive_btc(self):
+        validate_strategy_config_bounds(
+            "indicator_based",
+            {"base_order_type": "fixed_btc", "base_order_btc": 0.0001},
+        )
+
+    @pytest.mark.parametrize("value", [None, "abc", "10", -1, 0, True])
+    def test_fixed_btc_rejects_non_positive_or_non_numeric(self, value):
+        with pytest.raises(ValidationError):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {"base_order_type": "fixed_btc", "base_order_btc": value},
+            )
+
+    def test_fixed_btc_rejects_missing_btc(self):
+        with pytest.raises(ValidationError):
+            validate_strategy_config_bounds(
+                "indicator_based", {"base_order_type": "fixed_btc"},
+            )
+
+    def test_other_base_types_without_btc_unaffected(self):
+        validate_strategy_config_bounds(
+            "indicator_based", {"base_order_type": "percentage"},
+        )
+
+    @pytest.mark.parametrize("value", ["abc", None, True])
+    def test_present_btc_must_be_numeric_even_when_unused(self, value):
+        with pytest.raises(ValidationError):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {"base_order_type": "fixed", "base_order_btc": value},
+            )
+
+    def test_fixed_usd_routes_through_declared_base_order_fixed(self):
+        # fixed_usd uses base_order_fixed, already covered by the declared
+        # param bounds loop, so a valid config still passes.
+        validate_strategy_config_bounds(
+            "indicator_based",
+            {"base_order_type": "fixed_usd", "base_order_fixed": 25.0},
+        )
+
+    def test_safety_fixed_btc_autocalc_does_not_require_safety_btc(self):
+        validate_strategy_config_bounds(
+            "indicator_based",
+            {"safety_order_type": "fixed_btc", "auto_calculate_order_sizes": True},
+        )
+
+    def test_safety_fixed_btc_manual_requires_positive_safety_btc(self):
+        with pytest.raises(ValidationError):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {"safety_order_type": "fixed_btc", "auto_calculate_order_sizes": False},
+            )
+
+    def test_safety_fixed_btc_manual_accepts_positive(self):
+        validate_strategy_config_bounds(
+            "indicator_based",
+            {"safety_order_type": "fixed_btc", "auto_calculate_order_sizes": False,
+             "safety_order_btc": 0.0002},
+        )
+
+    def test_safety_fixed_btc_manual_rejects_string(self):
+        with pytest.raises(ValidationError):
+            validate_strategy_config_bounds(
+                "indicator_based",
+                {"safety_order_type": "fixed_btc", "auto_calculate_order_sizes": False,
+                 "safety_order_btc": "10"},
+            )
+
+
 # ---------------------------------------------------------------------------
 # validate_quote_currency
 # ---------------------------------------------------------------------------
