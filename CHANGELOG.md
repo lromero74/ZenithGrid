@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- Bots that split the budget across deals (the setting the live bots use) can open a second deal on the same pair
+  again. The first deal's deployment — including any bonus (grace) safety orders it over-allocated — was being
+  subtracted from the next deal's separate share, which pushed its available amount negative (a bot showed
+  -14.94 USD) and blocked the deal. A new deal in that mode now keeps its whole own share, and the bot's overall
+  budget (its percentage of the account's market value) still caps every deal.
+- Bots that use the whole budget as one shared pool are deliberately unchanged: a second deal on the same pair still
+  draws from whatever the first one left, so simultaneous deals can never add up to more than the pool. When a deal
+  is blocked because the pool is used up, the available amount is now reported as 0 instead of a negative number,
+  and the log says the pool was exhausted by same-pair deals (including grace safety-order over-allocation).
+- Safety orders on an existing deal are sized exactly as before (only that deal's own deployment is subtracted),
+  and budget-blocker messages in the logs now name the pair's real quote currency (e.g. USD) instead of always
+  saying BTC.
+
 ## [v3.62.14] - 2026-10-12
 
 ### Fixed

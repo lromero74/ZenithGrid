@@ -538,6 +538,17 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         Handles both bidirectional and traditional long-only modes.
         Validates signals, calculates order amount, and checks balance sufficiency.
         """
+        # Amount label for logs and reasons: the traded pair's quote currency,
+        # never a hardcoded BTC (a USD bot's balances are USD). The engine passes
+        # the pair's quote; fall back to the bot's configured quote, then BTC for
+        # callers that know neither.
+        quote_label = kwargs.get("quote_currency") or self.config.get("quote_currency") or "BTC"
+        # Optional cause for a budget block (e.g. the pair pool was used up by
+        # sibling deals in shared-pool mode) — surfaced in the blocker message so
+        # the operator sees why, not just a zero balance.
+        budget_note = kwargs.get("budget_note")
+        budget_suffix = f" — {budget_note}" if budget_note else ""
+
         base_order_signal = signal_data.get("base_order_signal", False)
         enable_bidirectional = self.config.get("enable_bidirectional", False)
 
@@ -563,22 +574,25 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
 
             if amount <= 0:
                 logger.warning("💰 BUDGET BLOCKER: Calculated amount is zero or negative")
-                logger.warning(f"   Calculated amount: {amount:.8f} BTC")
-                return False, 0.0, f"Calculated {direction} entry amount is invalid ({amount:.8f} BTC)"
+                logger.warning(f"   Calculated amount: {amount:.8f} {quote_label}")
+                return False, 0.0, f"Calculated {direction} entry amount is invalid ({amount:.8f} {quote_label})"
 
             if amount > balance:
                 logger.warning(f"💰 BUDGET BLOCKER: Insufficient balance for {direction} entry")
-                logger.warning(f"   Available balance: {balance:.8f} BTC")
-                logger.warning(f"   Required amount: {amount:.8f} BTC")
+                logger.warning(f"   Available balance: {balance:.8f} {quote_label}")
+                logger.warning(f"   Required amount: {amount:.8f} {quote_label}")
+                if budget_note:
+                    logger.warning(f"   Cause: {budget_note}")
                 shortfall = amount - balance
                 shortfall_pct = shortfall / amount * 100
                 logger.warning(
-                    f"   Shortfall: {shortfall:.8f} BTC ({shortfall_pct:.1f}%)"
+                    f"   Shortfall: {shortfall:.8f} {quote_label} ({shortfall_pct:.1f}%)"
                 )
                 return (
                     False, 0.0,
                     f"Insufficient balance for {direction} entry"
-                    f" (need {amount:.8f} BTC, have {balance:.8f} BTC)"
+                    f" (need {amount:.8f} {quote_label}, have {balance:.8f} {quote_label})"
+                    f"{budget_suffix}"
                 )
 
             # Store direction in signal data for position creation
@@ -595,23 +609,26 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
 
             if amount <= 0:
                 logger.warning("💰 BUDGET BLOCKER: Calculated base order amount is zero or negative")
-                logger.warning(f"   Available balance: {balance:.8f} BTC")
-                logger.warning(f"   Calculated amount: {amount:.8f} BTC")
-                return False, 0.0, f"Calculated base order amount is invalid ({amount:.8f} BTC)"
+                logger.warning(f"   Available balance: {balance:.8f} {quote_label}")
+                logger.warning(f"   Calculated amount: {amount:.8f} {quote_label}")
+                return False, 0.0, f"Calculated base order amount is invalid ({amount:.8f} {quote_label})"
 
             if amount > balance:
                 logger.warning("💰 BUDGET BLOCKER: Insufficient balance for base order")
-                logger.warning(f"   Available balance: {balance:.8f} BTC")
-                logger.warning(f"   Required amount: {amount:.8f} BTC")
+                logger.warning(f"   Available balance: {balance:.8f} {quote_label}")
+                logger.warning(f"   Required amount: {amount:.8f} {quote_label}")
+                if budget_note:
+                    logger.warning(f"   Cause: {budget_note}")
                 shortfall = amount - balance
                 shortfall_pct = shortfall / amount * 100
                 logger.warning(
-                    f"   Shortfall: {shortfall:.8f} BTC ({shortfall_pct:.1f}%)"
+                    f"   Shortfall: {shortfall:.8f} {quote_label} ({shortfall_pct:.1f}%)"
                 )
                 return (
                     False, 0.0,
                     f"Insufficient balance for base order"
-                    f" (need {amount:.8f} BTC, have {balance:.8f} BTC)"
+                    f" (need {amount:.8f} {quote_label}, have {balance:.8f} {quote_label})"
+                    f"{budget_suffix}"
                 )
 
             return True, amount, f"Base order (conditions met): {amount:.8f}"
