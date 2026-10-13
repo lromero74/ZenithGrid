@@ -26,3 +26,7 @@ class TradeContext:
     current_price: float
     strategy: Optional[TradingStrategy] = None
     entry_authorization: Optional[EntryAuthorizationSession] = None
+    # Why the computed budget came out as it did, when the cause is worth naming
+    # (e.g. a FULL-mode pair pool exhausted by sibling deals). Threaded into the
+    # strategy's budget-blocker message so the persisted reason explains it.
+    budget_note: Optional[str] = None
