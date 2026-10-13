@@ -51,7 +51,9 @@ from app.strategies.safety_order_calculator import (
     count_deployed_safety_orders,
     effective_max_safety_orders,
     entry_trades_for_position,
+    resolve_safety_order_sets,
 )
+from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +105,11 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         self.take_profit_conditions = self.config.get("take_profit_conditions", [])
         self.take_profit_logic = self.config.get("take_profit_logic", "and")
 
+        # Per-safety-order condition index (additive `safety_order_overrides` key).
+        # Built once here; empty when the key is absent (today's behavior).
+        self._so_override_index = resolve_safety_order_sets(self.config)
+        self._so_extra_tf_indicators = self._build_so_extra_tf_indicators()
+
         # Track previous indicators for crossing detection
         self.previous_indicators = None
 
@@ -110,10 +117,156 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         self._needs_cache = needs_aggregate_indicators(
             flatten_conditions(self.base_order_conditions)
             + flatten_conditions(self._conditions_for_direction("base_order", "short")),
-            self.safety_order_conditions,
+            self._so_needs_conditions(),
             flatten_conditions(self.take_profit_conditions)
             + flatten_conditions(self._conditions_for_direction("take_profit", "short")),
         )
+
+    # =========================================================================
+    # Per-safety-order conditions + grace-budget cap (T-so-per-order-backend)
+    # =========================================================================
+
+    def _so_needs_conditions(self):
+        """Safety input for needs_aggregate_indicators: global + every resolved
+        per-order set (custom sets may use aggregate indicators the global set
+        does not). Identical to the global expression when no overrides exist."""
+        if not self._so_override_index:
+            return self.safety_order_conditions
+        flattened = list(flatten_conditions(self.safety_order_conditions))
+        for resolved in self._so_override_index.values():
+            flattened.extend(flatten_conditions(resolved["conditions"]))
+        return flattened
+
+    def _build_so_extra_tf_indicators(self) -> Dict[str, set]:
+        """{timeframe: {indicator names}} required only by per-order sets.
+
+        Covers escalated overlay timeframes and custom-set indicators so the
+        indicator snapshot includes them. Empty when no overrides exist.
+        """
+        extra: Dict[str, set] = {}
+        if not self._so_override_index:
+            return extra
+        ordered_tfs = sorted(TIMEFRAME_MAP, key=len, reverse=True)
+        for resolved in self._so_override_index.values():
+            keys = self.phase_evaluator.get_required_indicators_from_expression(
+                resolved["conditions"])
+            for key in keys:
+                for timeframe in ordered_tfs:
+                    if key == timeframe or key.startswith(timeframe + "_"):
+                        extra.setdefault(timeframe, set()).add(key[len(timeframe) + 1:])
+                        break
+        return extra
+
+    def _calculate_traditional_indicators(
+        self,
+        candles_by_timeframe: Dict[str, List[Dict[str, Any]]],
+        candles: List[Dict[str, Any]],
+        min_candles_needed: int,
+    ) -> Dict[str, Any]:
+        """Snapshot plus per-order-only timeframe coverage (mixin + extra)."""
+        current_indicators = super()._calculate_traditional_indicators(
+            candles_by_timeframe, candles, min_candles_needed)
+        if not getattr(self, "_so_extra_tf_indicators", None):
+            return current_indicators
+        for timeframe, names in self._so_extra_tf_indicators.items():
+            if f"{timeframe}_missing_reason" in current_indicators:
+                continue
+            need = {n for n in names if f"{timeframe}_{n}" not in current_indicators}
+            if not need:
+                continue
+            tf_candles = candles_by_timeframe.get(timeframe, candles)
+            if len(tf_candles) < min_candles_needed:
+                current_indicators[f"{timeframe}_missing_reason"] = (
+                    f"not enough {timeframe} candles: {len(tf_candles)}/{min_candles_needed}"
+                )
+                continue
+            for key, value in self.indicator_calculator.calculate_all_indicators(
+                tf_candles, need, calculate_previous=True,
+                prev_cache_key=self._prev_cache_key(timeframe),
+            ).items():
+                if key.startswith("prev_"):
+                    current_indicators[f"prev_{timeframe}_{key[5:]}"] = value
+                else:
+                    current_indicators[f"{timeframe}_{key}"] = value
+        return current_indicators
+
+    def _so_next_order_number(self, position: Optional[Any]) -> int:
+        """Next safety order to place (deployed levels + 1; 1 with no position)."""
+        if position is None:
+            return 1
+        return count_deployed_safety_orders(entry_trades_for_position(position)) + 1
+
+    def _so_level_eval(
+        self,
+        order: int,
+        current_indicators: Dict[str, Any],
+        previous_indicators: Optional[Dict[str, Any]],
+        direction: str,
+    ) -> Dict[str, Any]:
+        """Evaluate one SO level's resolved condition set.
+
+        Returns {"signal", "details", "source", "timeframes", "has_conditions"}.
+        A level with no conditions is always met (matches today's gate, which
+        only blocks when safety conditions exist and fail).
+        """
+        resolved = (self._so_override_index or {}).get(order)
+        if resolved is None:
+            expression, logic, source = (
+                self.safety_order_conditions, self.safety_order_logic, "global")
+        else:
+            expression, logic, source = (
+                resolved["conditions"], resolved["logic"], resolved["source"])
+        expression = self._conditions_for_direction("safety_order", direction, expression)
+        if not expression:
+            return {"signal": True, "details": [], "source": source,
+                    "timeframes": [], "has_conditions": False}
+        evaluator = PhaseConditionEvaluator(self.indicator_calculator,
+                                            position_direction=direction)
+        signal, details = evaluator.evaluate_expression(
+            expression, current_indicators, previous_indicators, logic,
+            capture_details=True)
+        return {"signal": bool(signal), "details": details, "source": source,
+                "timeframes": sorted({d.get("timeframe") for d in details
+                                      if d.get("timeframe")}),
+                "has_conditions": True}
+
+    def _resolve_grace_cap_pct(self, position: Optional[Any]) -> Optional[float]:
+        """Grace-budget cap (% of the deal's ORIGINAL configured budget).
+
+        Precedence: market > bot. None/absent at every tier means
+        today's unbounded grace. Runtime coercion is defensive — save-time
+        validation (bot_validation_service) owns rejection.
+        """
+        cfg = self.config
+        product = (getattr(position, "product_id", "") or "")
+        quote = ""
+        if "-" in product:
+            quote = product.split("-")[1].upper()
+        elif cfg.get("quote_currency"):
+            quote = str(cfg["quote_currency"]).upper()
+
+        def _as_pct(value):
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                pct = float(value)
+            except (TypeError, ValueError):
+                return None
+            return pct if pct > 0 else None
+
+        by_market = cfg.get("grace_budget_pct_by_market")
+        if isinstance(by_market, dict):
+            keys = [k for k in (product, product.upper(), quote) if k]
+            seen = set()
+            for key in keys:
+                if key in seen:
+                    continue
+                seen.add(key)
+                if key in by_market:
+                    pct = _as_pct(by_market[key])
+                    if pct is not None:
+                        return pct
+        return _as_pct(cfg.get("grace_budget_pct"))
 
     # =========================================================================
     # analyze_signal() and its private helpers
@@ -199,9 +352,11 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         # Both indicator conditions AND price drop must be met
         return indicator_signal and price_drop_met
 
-    def _conditions_for_direction(self, phase: str, direction: str) -> Any:
+    def _conditions_for_direction(self, phase: str, direction: str,
+                                  expression: Any = None) -> Any:
         """Resolve explicit direction tags before optional short-side mirroring."""
-        expression = getattr(self, f"{phase}_conditions")
+        if expression is None:
+            expression = getattr(self, f"{phase}_conditions")
         if direction != "short" or not self.config.get("enable_bidirectional", False):
             return expression
         # Explicit direction tags describe both sides already; preserve their intent.
@@ -219,11 +374,16 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         current_price: float,
         position: Optional[Any],
         direction: Optional[str] = None,
+        level_sink: Optional[Dict[int, Any]] = None,
     ) -> Tuple[bool, List, bool, List, bool, List]:
         """
         Evaluate conditions for each phase (base order, safety order, take profit).
 
         Handles both grouped and legacy flat condition formats via evaluate_expression.
+
+        With per-order safety overrides, the safety headline reflects the NEXT
+        order's resolved set, and (when level_sink is given) every remaining
+        level next..ceiling is evaluated into it for the cascade gate.
 
         Returns:
             Tuple of (base_order_signal, base_order_details,
@@ -248,7 +408,26 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
 
         safety_order_signal = False
         safety_order_details: List = []
-        if safety_conditions:
+        if self._so_override_index:
+            # Per-order headline: the NEXT order's resolved set only.
+            next_order = self._so_next_order_number(position)
+            level = self._so_level_eval(
+                next_order, current_indicators, self.previous_indicators, direction)
+            safety_order_details = level["details"]
+            if level["has_conditions"]:
+                if position is not None:
+                    safety_order_signal = self._evaluate_dca_price_condition(
+                        position, current_price, level["signal"], safety_order_details
+                    )
+                else:
+                    safety_order_signal = level["signal"]
+            if level_sink is not None:
+                ceiling = effective_max_safety_orders(self.config)
+                level_sink[next_order] = level
+                for order in range(next_order + 1, ceiling + 1):
+                    level_sink[order] = self._so_level_eval(
+                        order, current_indicators, self.previous_indicators, direction)
+        elif safety_conditions:
             # First evaluate the indicator conditions
             indicator_signal, indicator_details = evaluator.evaluate_expression(
                 safety_conditions, current_indicators, self.previous_indicators, self.safety_order_logic,
@@ -413,11 +592,13 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             current_indicators["spread_pct"] = spread_pct
 
         # Evaluate conditions for each phase
+        so_level_sink: Optional[Dict[int, Any]] = {} if self._so_override_index else None
         (
             base_order_signal, base_order_details,
             safety_order_signal, safety_order_details,
             take_profit_signal, take_profit_details,
-        ) = self._evaluate_phase_conditions(current_indicators, current_price, position)
+        ) = self._evaluate_phase_conditions(
+            current_indicators, current_price, position, level_sink=so_level_sink)
 
         entry_signals = None
         if position is None and self.config.get("enable_bidirectional", False):
@@ -438,6 +619,8 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         )
         if entry_signals is not None:
             response["entry_signals"] = entry_signals
+        if so_level_sink:
+            response["so_level_signals"] = so_level_sink
         return response
 
     def _check_entry_conditions(self, signal_data: Dict[str, Any], direction: str) -> bool:
@@ -686,10 +869,31 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             else:
                 return False, 0.0, f"Price not high enough for SO #{first_so} (need \u2265{first_trigger:.8f})"
 
-        # If safety order conditions exist (like AI_BUY), also check them
-        if self.safety_order_conditions:
+        # If safety order conditions exist (like AI_BUY), also check them.
+        # With per-order overrides the gate is the NEXT order's resolved set.
+        if self._so_override_index:
+            first_resolved = self._so_override_index.get(first_so)
+            first_has_conditions = bool(
+                first_resolved["conditions"] if first_resolved is not None
+                else self.safety_order_conditions)
+            if first_has_conditions and not safety_order_signal:
+                return False, 0.0, f"SO #{first_so} price target met but conditions not met"
+        elif self.safety_order_conditions:
             if not safety_order_signal:
                 return False, 0.0, f"SO #{first_so} price target met but conditions not met"
+
+        # Per-level condition map for the cascade gate (from analyze_signal when
+        # available; direct callers may omit it and get live evaluation).
+        so_map = signal_data.get("so_level_signals") or {} if self._so_override_index else {}
+
+        def _level(so_num: int) -> Dict[str, Any]:
+            hit = so_map.get(so_num)
+            if hit is not None:
+                return hit
+            return self._so_level_eval(
+                so_num, signal_data.get("indicators", {}) or {},
+                getattr(position, "previous_indicators", None) or self.previous_indicators,
+                direction)
 
         # Cascade: check all remaining SO levels that current price has passed
         total_amount = 0.0
@@ -707,6 +911,14 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             elif direction == "short" and current_price < trigger:
                 break
 
+            # ONE placement event per tick may cover levels N..M, but each
+            # covered level's own set must pass (cascade stops at the first
+            # level whose conditions fail — no one-fill-per-tick).
+            if self._so_override_index and so_num != first_so:
+                level = _level(so_num)
+                if level["has_conditions"] and not level["signal"]:
+                    break
+
             so_size = self._calculate_safety_order_amount(position, safety_orders_count + orders_to_execute, so_num)
 
             # Grace safety orders are intentional just-in-time OVERALLOCATION: when the
@@ -717,6 +929,10 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
             # execution. Configured SOs (so_num <= max_safety) still respect the budget below.
             if so_num > max_safety and so_size > remaining_balance:
                 overalloc = so_size - remaining_balance
+                if not self._check_grace_cap(position, overalloc):
+                    if orders_to_execute == 0:
+                        return False, 0.0, self._grace_cap_reason(position, so_num, overalloc)
+                    break  # Keep the configured levels; grace beyond the cap is skipped.
                 position.max_quote_allowed = (position.max_quote_allowed or 0.0) + overalloc
                 remaining_balance += overalloc
                 logger.info(
@@ -783,7 +999,93 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
         # recorded trade carries dca_levels and the deployed-SO count stays accurate.
         signal_data["dca_levels"] = orders_to_execute
 
+        # Extended per-fill diagnostics with per-order overrides: matched range
+        # plus each covered level's set source and timeframes actually evaluated.
+        if self._so_override_index:
+            signal_data["so_fill_diagnostics"] = {
+                "first_so": first_so,
+                "last_so": last_so,
+                "levels": [
+                    {"order": n, "source": _level(n)["source"],
+                     "timeframes": _level(n)["timeframes"]}
+                    for n in range(first_so, last_so + 1)
+                ],
+            }
+
         return True, total_amount, reason
+
+    def _grace_original_budget(self, position: Any) -> float:
+        """The deal's ORIGINAL configured budget (base + CONFIGURED safety
+        orders, no grace), recomputed deterministically every cycle.
+
+        Reads the deal's frozen strategy_config_snapshot (prod freezes
+        bot.strategy_config at creation; falls back to the live config when
+        the snapshot is absent) and runs the same base budget math
+        compute_grace_expanded_budget uses — expected-budget, else
+        max-deal-cost off the actual base size — but with the configured
+        safety-order count. Positions are re-fetched each cycle, so a
+        snapshot-then-cache baseline re-baselines after every expansion and
+        the cap never binds (and races the _shared.py JIT expansion); this
+        recompute has no transient state and binds identically after a
+        restart. Falls back to today's max_quote_allowed when sizing is
+        degenerate (no entry trades), so grace on a 0-configured deal keeps
+        working.
+        """
+        from app.trading_engine.position_manager import (
+            calculate_expected_position_budget, calculate_max_deal_cost)
+        snapshot = getattr(position, "strategy_config_snapshot", None)
+        cfg = (snapshot if isinstance(snapshot, dict) and snapshot
+               else self.config)
+        entries = sorted(entry_trades_for_position(position),
+                         key=lambda t: t.timestamp)
+        base_sz = (entries[0].quote_amount if entries else 0.0) or 0.0
+        baseline = calculate_expected_position_budget(cfg, 0.0)
+        if baseline <= 0:
+            baseline = calculate_max_deal_cost(cfg, base_sz)
+        if baseline <= 0:
+            baseline = position.max_quote_allowed or 0.0
+        return baseline
+
+    def _grace_spend_state(self, position: Any):
+        """Grace-cap bookkeeping: None when uncapped, else
+        (cap_pct, baseline_original_budget, spent_extra, cap_amount).
+
+        The baseline is the deterministic recompute from
+        _grace_original_budget — never a cached snapshot, so cumulative
+        extra spend is measured against the original configured budget
+        across cycles, restarts, and JIT expansions.
+        """
+        cap_pct = self._resolve_grace_cap_pct(position)
+        if cap_pct is None:
+            return None
+        baseline = self._grace_original_budget(position)
+        spent = max(0.0, (position.max_quote_allowed or 0.0) - baseline)
+        return cap_pct, baseline, spent, baseline * (cap_pct / 100.0)
+
+    def _check_grace_cap(self, position: Any, overalloc: float) -> bool:
+        """True when this extra grace spend fits under the cap (or uncapped)."""
+        state = self._grace_spend_state(position)
+        if state is None:
+            return True
+        _, _, spent, cap = state
+        return spent + overalloc <= cap
+
+    def _grace_cap_reason(self, position: Any, so_num: int, overalloc: float) -> str:
+        """BUDGET blocker reason for a grace level refused by the cap."""
+        state = self._grace_spend_state(position)
+        cap_pct, baseline, spent, cap = state
+        total = spent + overalloc
+        logger.warning(
+            f"\U0001f4b0 BUDGET BLOCKER: Position #{getattr(position, 'id', '?')} "
+            f"{getattr(position, 'product_id', '?')} grace SO #{so_num} refused by "
+            f"cap on extra grace spend "
+            f"(extra {total:.8f} > {cap:.8f} allowed on {baseline:.8f} original budget "
+            f"at {cap_pct}%)"
+        )
+        return (
+            f"BUDGET: safety order #{so_num} blocked by cap on extra grace spend "
+            f"(extra {total:.8f} > {cap:.8f} allowed on {baseline:.8f} original budget)"
+        )
 
     async def should_buy(
         self, signal_data: Dict[str, Any], position: Optional[Any], balance: float, **kwargs

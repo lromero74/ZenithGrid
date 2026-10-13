@@ -8,6 +8,7 @@ import type {
   TradingPair,
 } from '../../../components/bots'
 import { resolveBaseCategory } from '../../../components/bots'
+import { findEmptyCustomSoOrder } from '../../../components/trading/DCABudgetConfigForm.helpers'
 
 interface UseBotFormProps {
   showModal: boolean
@@ -269,6 +270,20 @@ export function useBotForm({
           message:
             'Order values are below exchange minimum. ' +
             'Increase percentage values or fund your account.',
+        })
+        return
+      }
+
+      // Per-safety-order custom mode with no conditions will never fill —
+      // hard-block Save until it has conditions (or the toggle is turned off).
+      const emptyCustomSo = findEmptyCustomSoOrder(formData.strategy_config)
+      if (emptyCustomSo != null) {
+        addToast({
+          type: 'error',
+          title: 'Safety Order Conditions',
+          message:
+            `SO${emptyCustomSo} has no conditions — it will never fill. ` +
+            'Add conditions or turn off per-order customization.',
         })
         return
       }

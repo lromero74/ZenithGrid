@@ -487,6 +487,7 @@
     "classes": {},
     "functions": [
       "_get_exchange_client",
+      "get_so_condition_preview",
       "get_worst_case_minimum",
       "validate_bot_config"
     ]
@@ -4214,10 +4215,16 @@
   "backend/app/services/bot_validation_service.py": {
     "classes": {},
     "functions": [
+      "_is_valid_expression",
+      "_is_valid_pct",
+      "_so_error",
       "apply_quote_currency_to_strategy_config",
       "auto_correct_market_focus",
+      "build_so_condition_preview",
+      "collect_safety_order_config_errors",
       "validate_bidirectional_budget_config",
       "validate_quote_currency",
+      "validate_safety_order_config",
       "validate_strategy_config_bounds"
     ]
   },
@@ -5892,10 +5899,13 @@
     "classes": {
       "IndicatorBasedStrategy": [
         "_build_signal_response",
+        "_build_so_extra_tf_indicators",
         "_calculate_bidirectional_order_amount",
+        "_calculate_traditional_indicators",
         "_check_base_order_conditions",
         "_check_dca_conditions",
         "_check_entry_conditions",
+        "_check_grace_cap",
         "_check_pattern_exit",
         "_check_percentage_exit",
         "_check_speculative_max_hold",
@@ -5903,6 +5913,13 @@
         "_evaluate_dca_price_condition",
         "_evaluate_phase_conditions",
         "_get_dca_reference_price",
+        "_grace_cap_reason",
+        "_grace_original_budget",
+        "_grace_spend_state",
+        "_resolve_grace_cap_pct",
+        "_so_level_eval",
+        "_so_needs_conditions",
+        "_so_next_order_number",
         "analyze_signal",
         "get_definition",
         "should_buy",
@@ -5971,14 +5988,20 @@
   "backend/app/strategies/safety_order_calculator.py": {
     "classes": {},
     "functions": [
+      "_iter_expression_conditions",
       "calculate_base_order_size",
       "calculate_safety_order_size",
       "count_deployed_safety_orders",
+      "count_expression_conditions",
       "effective_max_safety_orders",
       "entry_trades_for_position",
+      "flatten_so_conditions",
       "get_total_multiplier",
+      "index_override_entries",
       "numeric_config_value",
-      "resolve_fixed_base_order_size"
+      "resolve_fixed_base_order_size",
+      "resolve_safety_order_sets",
+      "timeframes_of_expression"
     ]
   },
   "backend/app/strategies/safety_order_spacing.py": {
