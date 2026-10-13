@@ -86,6 +86,16 @@ tests = ["tests/test_file_sizes.py", "tests/test_import_graph.py", "tests/test_a
 globs = ["backend/app/**", "scripts/symbol_registry.py", "docs/symbol_registry.json"]
 tests = ["tests/test_symbol_registry.py"]
 
+[[aggregate]]
+# The contract-canary runner loads scripts/contract_canaries.py by path and
+# the canary suite loads tests/contract/test_third_party_contract.py by path
+# (it reads their definitions and drives a subprocess pytest run over them),
+# so these tests assert OVER those files rather than importing a module the
+# import graph can trace. Changing the runner or the canary suite must
+# therefore select both of them.
+globs = ["scripts/contract_canaries.py", "backend/tests/contract/**"]
+tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test_contract_suite_integrity.py"]
+
 [exempt]
 # These also scan broadly (app.routes, the whole FastAPI app) but only ever
 # through app.main, which every live route module is transitively imported

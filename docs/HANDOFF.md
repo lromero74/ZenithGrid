@@ -594,6 +594,20 @@ costs the ~2h quote warmup, so before deploying:
   backend 7722, parity 2238 zero-fail, backend-rs full green zero warnings,
   frontend 2113 + tsc clean, flake8 clean. Adversarial review by muse:
   NO-GO then GO after fixes verified independently.
+- **T-contract-canaries (buffy, 2026-10-12, branch `contract-canaries`, MERGED
+  to main 2026-10-13 on muse GO).** Live third-party contract suite for
+  Louis's ask "confirm availability of 3rd party services and flag when it
+  seems the contract has changed". Marker-gated (`CONTRACT_LIVE=1`, offline
+  suite stays network-free), driving the app's OWN parsers against live
+  Coinbase / CoinGecko / seeded RSS feeds / SES. `scripts/contract_canaries.py`
+  classifies each failure as CONTRACT-CHANGED vs UNAVAILABLE and fails closed
+  (exit 2) when the switch is unset; `scripts/contract-canary-alert.sh` emails
+  the verdict once per incident via SES; fedora units
+  `zenithgrid-contract-canaries.{service,timer}` run it hourly (a check, not
+  part of `zenithgrid.target`). Verified: offline 42 passed / 7 skipped with
+  `-W error`; live run VERDICT OK 6 passed / 1 skipped (SES needs creds) exit 0.
+  NOT yet deployed — installing the timer on fedora and the alert email send
+  are unverified until the prod unit runs. See `docs/CONTRACT_CANARIES.md`.
 - **v3.57.33 SHIPPED TO GIT 2026-10-02, NOT DEPLOYED** (M-079/C-078/C-079):
   P1a candle-history-exchange remainder (poison-row guards, migration-108
   safeguards, O(1) flusher eviction) merged to release/v3.x (9ce21223) +
