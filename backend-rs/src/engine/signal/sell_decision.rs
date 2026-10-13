@@ -1,0 +1,420 @@
+//! Port of the PURE decision logic of
+//! `app/trading_engine/signal_processor/sell_decision.py` (+
+//! `app/trading_engine/execution_mode.py`'s resolver/mark price, which it
+//! imports). Python is authoritative; `tests/golden_signal_sell.rs` pins these
+//! against `parity/golden/signal_sell.json`.
+//!
+//! Formulas are reused, never re-derived: the strategy's exit gate is
+//! [`crate::engine::strategy::should_sell`] (itself pinned by
+//! `golden_strategy_decisions.rs`), the fee math is
+//! [`crate::engine::pnl`], the indicators are [`crate::engine::indicators`].
+//!
+//! Documented divergences (none reachable from the golden):
+//!   * The Python mark-profit gate wraps its body in `try/except` and returns the
+//!     *exception text* in the reason. The text is language-specific; the Rust
+//!     port returns the same `"Mark price profit verification failed: ..."`
+//!     prefix and blocks, so the fail-closed outcome matches.
+//!   * `str(kind)` of a non-scalar `exit_kind` uses serde's rendering, not
+//!     Python's `repr` (only scalars are classified by the Python code).
+//!   * `_build_market_context`'s "signal_data present but without indicators"
+//!     collapses to `None` at the API boundary; the caller passes the parsed
+//!     `signal_data["indicators"]` pairs (order preserved) or `None`.
+//!   * Market context is assembled but never read by `should_sell`, so
+//!     [`decide_sell`] does not build it (see
+//!     [`crate::engine::signal::market_context::build_market_context`] for the
+//!     standalone port).
+
+use serde_json::{Map, Value, json};
+
+use crate::engine::indicators::py_str;
+use crate::engine::pnl::resolve_take_profit_mode;
+use crate::engine::pyconfig::{PyResult, TypeError, as_num, py_float, truthy};
+use crate::engine::strategy::exits::{should_sell, strategy_tp_floor};
+use crate::engine::strategy::types::{DecisionConfig, Position};
+
+pub const MARKET: &str = "market";
+pub const LIMIT: &str = "limit";
+pub const POST_ONLY_LIMIT: &str = "post_only_limit";
+
+// =========================================================================
+// execution_mode.py
+// =========================================================================
+
+/// Port of `execution_mode.resolve_execution_type`. The raw config value is
+/// returned (Python compares it directly, so a non-`"market"`/`"limit"` value
+/// never equals a known mode). A junk per-deal override is ignored.
+pub fn resolve_execution_type(
+    execution_override: Option<&Value>,
+    config: Option<&Map<String, Value>>,
+    leg: &str,
+) -> Value {
+    if let Some(Value::String(s)) = execution_override
+        && (s == MARKET || s == POST_ONLY_LIMIT)
+    {
+        return execution_override.unwrap().clone();
+    }
+    match config {
+        Some(c) => c
+            .get(leg)
+            .cloned()
+            .unwrap_or_else(|| Value::String(MARKET.to_string())),
+        None => Value::String(MARKET.to_string()),
+    }
+}
+
+/// `ticker.get(primary) or ticker.get(secondary) or 0` then `float(...)`.
+fn side_price(ticker: &Map<String, Value>, primary: &str, secondary: &str) -> PyResult<f64> {
+    let zero = json!(0);
+    let v = match ticker.get(primary) {
+        Some(v) if truthy(v) => v,
+        _ => match ticker.get(secondary) {
+            Some(v) if truthy(v) => v,
+            _ => &zero,
+        },
+    };
+    py_float(v)
+}
+
+/// Port of `execution_mode.mid_price`. `None` (a missing side) maps to `Ok(None)`;
+/// a missing/non-mapping ticker is a Python `AttributeError`.
+pub fn mid_price(ticker: Option<&Map<String, Value>>) -> PyResult<Option<f64>> {
+    let t = ticker.ok_or_else(|| TypeError("ticker is not a mapping".into()))?;
+    let best_bid = side_price(t, "best_bid", "bid")?;
+    let best_ask = side_price(t, "best_ask", "ask")?;
+    if best_bid > 0.0 && best_ask > 0.0 {
+        Ok(Some((best_bid + best_ask) / 2.0))
+    } else {
+        Ok(None)
+    }
+}
+
+// =========================================================================
+// protective-exit classification
+// =========================================================================
+
+/// Port of `sell_decision._is_protective_exit`.
+pub fn is_protective_exit(sell_reason: &str, signal_data: Option<&Map<String, Value>>) -> bool {
+    let kind = signal_data.and_then(|sd| {
+        sd.get("exit_kind")
+            .filter(|v| truthy(v))
+            .or_else(|| sd.get("exit_type").filter(|v| truthy(v)))
+            .cloned()
+    });
+    if let Some(kind) = kind {
+        let k = py_str(&kind).to_lowercase();
+        if matches!(
+            k.as_str(),
+            "stop_loss"
+                | "trailing_stop"
+                | "trailing_stop_loss"
+                | "tsl"
+                | "trailing_tp"
+                | "trailing_take_profit"
+                | "ttp"
+                // Explicit external sells (TradingView webhook) must market-fill
+                | "webhook"
+                | "force_market"
+                | "force"
+        ) {
+            return true;
+        }
+        if matches!(k.as_str(), "take_profit" | "tp" | "signal" | "conditions") {
+            return false;
+        }
+    }
+    let r = sell_reason.to_lowercase();
+    [
+        "stop loss",
+        "tsl triggered",
+        "trailing stop",
+        "trailing tp",
+        "trailing take profit",
+    ]
+    .iter()
+    .any(|token| r.contains(token))
+}
+
+/// `signal_data.get("_webhook_force_sell") or signal_data.get("_force_sell")`.
+pub fn force_webhook(signal_data: &Map<String, Value>) -> bool {
+    signal_data.get("_webhook_force_sell").is_some_and(truthy)
+        || signal_data.get("_force_sell").is_some_and(truthy)
+}
+
+/// The pure sequence `_decide_and_execute_sell` runs once the sell reason is
+/// known: classify `is_protective`, record `exit_trigger_reason`, and default
+/// `exit_kind`. Returns `is_protective`.
+pub fn classify_protective_exit(
+    sell_reason: &str,
+    signal_data: &mut Map<String, Value>,
+    force_webhook: bool,
+) -> bool {
+    let is_protective = is_protective_exit(sell_reason, Some(signal_data)) || force_webhook;
+    signal_data.insert(
+        "exit_trigger_reason".to_string(),
+        Value::String(sell_reason.to_string()),
+    );
+    if is_protective && !signal_data.get("exit_kind").is_some_and(truthy) {
+        signal_data.insert(
+            "exit_kind".to_string(),
+            Value::String(
+                if force_webhook {
+                    "webhook"
+                } else {
+                    "protective"
+                }
+                .to_string(),
+            ),
+        );
+    }
+    is_protective
+}
+
+// =========================================================================
+// the fee-calibrated mark-profit gate
+// =========================================================================
+
+/// Port of `_verify_mark_profit_allows_sell`. For a limit/post-only TP order the
+/// sell is gated on the mark-price profit meeting `take_profit_percentage` net of
+/// round-trip fees; the ticker is injected (the exchange call stays at the Python
+/// boundary). Fails CLOSED on any computation error, exactly like Python.
+pub fn verify_mark_profit_allows_sell(
+    execution_type: &Value,
+    position: &Position,
+    config: &Map<String, Value>,
+    ticker: Option<&Map<String, Value>>,
+    current_price: f64,
+) -> (bool, String) {
+    match mark_profit_inner(execution_type, position, config, ticker, current_price) {
+        Ok(both) => both,
+        Err(e) => (
+            false,
+            format!("Mark price profit verification failed: {}", e.0),
+        ),
+    }
+}
+
+fn mark_profit_inner(
+    execution_type: &Value,
+    position: &Position,
+    config: &Map<String, Value>,
+    ticker: Option<&Map<String, Value>>,
+    current_price: f64,
+) -> PyResult<(bool, String)> {
+    let et = execution_type.as_str();
+    if et != Some(LIMIT) && et != Some(POST_ONLY_LIMIT) {
+        return Ok((true, String::new()));
+    }
+    let mark_price = mid_price(ticker)?
+        .filter(|v| *v != 0.0)
+        .unwrap_or(current_price);
+    let tp_pct = config
+        .get("take_profit_percentage")
+        .cloned()
+        .unwrap_or_else(|| json!(3.0));
+
+    // Direction-aware mark profit: a short's basis is the quote it sold and its
+    // cost is buying the base back at mark — the long formula yields 0 for shorts.
+    let direction = position.direction.as_deref().unwrap_or("long");
+    let basis = if direction == "short" {
+        position.short_total_sold_quote.unwrap_or(0.0)
+    } else {
+        position.total_quote_spent.unwrap_or(0.0)
+    };
+    let mark_profit = if direction == "short" {
+        basis - position.short_total_sold_base.unwrap_or(0.0) * mark_price
+    } else {
+        position.total_base_acquired.unwrap_or(0.0) * mark_price - basis
+    };
+    let mark_profit_pct = if basis > 0.0 {
+        mark_profit / basis * 100.0
+    } else {
+        0.0
+    };
+    // Raise the floor so the configured target is met NET of round-trip fees.
+    let tp_floor = strategy_tp_floor(position, as_num(&tp_pct, "take_profit_percentage")?.f());
+
+    if mark_profit_pct < tp_floor {
+        return Ok((
+            false,
+            format!(
+                "Conditions met but mark profit {mark_profit_pct:.2}% < {tp_floor:.2}% (net {}%)",
+                py_str(&tp_pct)
+            ),
+        ));
+    }
+    Ok((true, String::new()))
+}
+
+// =========================================================================
+// gate ordering
+// =========================================================================
+
+/// Injected inputs for [`check_sell_gates`]. The IO each gate reads (mark
+/// profit, order-book slippage, the pending limit-close flags) arrives as data.
+pub struct SellGateInputs<'a> {
+    pub is_protective: bool,
+    /// `_verify_mark_profit_allows_sell`'s outcome (only read when non-protective).
+    pub mark_profit_allowed: bool,
+    pub mark_profit_reason: &'a str,
+    /// `resolve_execution_type(position, config, "take_profit_order_type")`.
+    pub execution_type: &'a Value,
+    pub slippage_guard: bool,
+    /// `check_sell_slippage`'s outcome (only read when the guard applies).
+    pub slippage_proceed: bool,
+    pub slippage_reason: Option<&'a str>,
+    pub closing_via_limit: bool,
+}
+
+/// Port of `_check_sell_gates`: the pre-sell gate ordering. Returns the hold
+/// reason of the FIRST failing gate, or `None` when the sell may proceed.
+/// Mark-profit is skipped for protective exits; the slippage guard only runs for
+/// a non-protective MARKET sell with `slippage_guard` on; the pending
+/// limit-close dedupe only blocks non-protective sells.
+pub fn check_sell_gates(inputs: &SellGateInputs) -> Option<String> {
+    if !inputs.is_protective && !inputs.mark_profit_allowed {
+        return Some(format!("Sell blocked: {}", inputs.mark_profit_reason));
+    }
+    if !inputs.is_protective
+        && inputs.execution_type.as_str() == Some(MARKET)
+        && inputs.slippage_guard
+        && !inputs.slippage_proceed
+    {
+        return Some(format!(
+            "Slippage guard: {}",
+            inputs.slippage_reason.unwrap_or("None")
+        ));
+    }
+    if inputs.closing_via_limit && !inputs.is_protective {
+        return Some("Limit close order already pending".to_string());
+    }
+    None
+}
+
+// =========================================================================
+// decide -> classify -> gate
+// =========================================================================
+
+/// Port of `_resolve_sell_decision`. `strategy_result` is the already-computed
+/// `strategy.should_sell` output (ignored when the signal forces a sell).
+/// Mutates `signal_data` (`exit_kind` default + `exit_trigger_reason`) exactly
+/// like Python. Returns `(should_sell, sell_reason, force_webhook)`.
+pub fn resolve_sell_decision(
+    signal_data: &mut Map<String, Value>,
+    strategy_result: (bool, String),
+) -> (bool, String, bool) {
+    if force_webhook(signal_data) {
+        let sell_reason = match signal_data.get("exit_trigger_reason").filter(|v| truthy(v)) {
+            Some(v) => py_str(v),
+            None => "TradingView webhook sell".to_string(),
+        };
+        // `setdefault`: only a *missing* key is filled (present-null stays null).
+        if !signal_data.contains_key("exit_kind") {
+            signal_data.insert("exit_kind".to_string(), json!("webhook"));
+        }
+        signal_data.insert(
+            "exit_trigger_reason".to_string(),
+            Value::String(sell_reason.clone()),
+        );
+        (true, sell_reason, true)
+    } else {
+        let (should_sell, sell_reason) = strategy_result;
+        (should_sell, sell_reason, false)
+    }
+}
+
+/// Plain-data inputs for the composed sell decision (`_decide_and_execute_sell`'s
+/// decision portion: resolve -> classify -> gates).
+pub struct SellInputs<'a> {
+    /// The strategy config (`should_sell` reads it).
+    pub cfg: &'a DecisionConfig,
+    /// `position.strategy_config_snapshot or {}` — the gates read this, not `cfg`.
+    pub config: &'a Map<String, Value>,
+    pub execution_override: Option<&'a Value>,
+    pub signal_data: Map<String, Value>,
+    pub position: Position,
+    pub current_price: f64,
+    pub now_epoch: f64,
+    pub ticker: Option<&'a Map<String, Value>>,
+    pub slippage_proceed: bool,
+    pub slippage_reason: Option<&'a str>,
+    pub closing_via_limit: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SellDecision {
+    pub should_sell: bool,
+    pub sell_reason: String,
+    pub force_webhook: bool,
+    pub is_protective: bool,
+    /// `Some(reason)` when a gate blocks (the caller records a hold).
+    pub gate_hold: Option<String>,
+    pub signal_data: Map<String, Value>,
+    pub position: Position,
+}
+
+/// The composed sell decision: `resolve_sell_decision` ->
+/// `classify_protective_exit` -> `check_sell_gates`, in that order (first
+/// failing gate wins). Market context is deliberately not assembled: the Python
+/// code builds it but `should_sell` never reads it.
+pub fn decide_sell(inputs: &mut SellInputs) -> PyResult<SellDecision> {
+    let cfg = inputs.cfg;
+    let force = force_webhook(&inputs.signal_data);
+    let strategy_result = if force {
+        (true, String::new())
+    } else {
+        should_sell(
+            cfg,
+            &inputs.signal_data,
+            &mut inputs.position,
+            inputs.current_price,
+            inputs.now_epoch,
+        )?
+    };
+    let (should_sell, sell_reason, force_out) =
+        resolve_sell_decision(&mut inputs.signal_data, strategy_result);
+    let is_protective = classify_protective_exit(&sell_reason, &mut inputs.signal_data, force_out);
+
+    let execution_type = resolve_execution_type(
+        inputs.execution_override,
+        Some(inputs.config),
+        "take_profit_order_type",
+    );
+    let (mark_allowed, mark_reason) = if is_protective {
+        (true, String::new())
+    } else {
+        verify_mark_profit_allows_sell(
+            &execution_type,
+            &inputs.position,
+            inputs.config,
+            inputs.ticker,
+            inputs.current_price,
+        )
+    };
+    let gate_hold = check_sell_gates(&SellGateInputs {
+        is_protective,
+        mark_profit_allowed: mark_allowed,
+        mark_profit_reason: &mark_reason,
+        execution_type: &execution_type,
+        slippage_guard: inputs.config.get("slippage_guard").is_some_and(truthy),
+        slippage_proceed: inputs.slippage_proceed,
+        slippage_reason: inputs.slippage_reason,
+        closing_via_limit: inputs.closing_via_limit,
+    });
+
+    Ok(SellDecision {
+        should_sell,
+        sell_reason,
+        force_webhook: force_out,
+        is_protective,
+        gate_hold,
+        signal_data: std::mem::take(&mut inputs.signal_data),
+        position: std::mem::take(&mut inputs.position),
+    })
+}
+
+/// `resolve_take_profit_mode` is the one authoritative implementation in
+/// [`crate::engine::pnl`]; `sell_decision._resolve_take_profit_mode` is a
+/// duplicate, so this simply re-exports the shared one for callers of this module.
+pub fn take_profit_mode(config: &Map<String, Value>) -> String {
+    resolve_take_profit_mode(Some(config))
+}
