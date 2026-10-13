@@ -108,6 +108,31 @@ def test_strategy_decisions_fixture_is_current_and_hash_seed_independent():
         "parity/golden/strategy_decisions.json is stale: rerun gen_strategy_decisions.py")
 
 
+def test_so_per_order_fixture_is_current_and_hash_seed_independent():
+    """Per-safety-order conditions + grace-budget cap golden (Python-only).
+
+    The generator drives the real strategy with synthetic data; regenerate
+    under two seeds, restore the committed bytes, and require all three to
+    match. Rust is untouched by this feature (no new kernels), so no Rust
+    test consumes this file.
+    """
+    path = GOLDEN / "so_per_order.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_so_per_order.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], (
+        "gen_so_per_order.py output depends on PYTHONHASHSEED")
+    assert outputs[0] == committed, (
+        "parity/golden/so_per_order.json is stale: rerun gen_so_per_order.py")
+
+
 def test_sizing_fixture_is_current(tmp_path):
     committed = json.loads((GOLDEN / "sizing.json").read_text())
     subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)

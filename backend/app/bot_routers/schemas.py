@@ -188,6 +188,14 @@ class ValidateBotConfigRequest(BaseModel):
     quote_balance: Optional[float] = None  # Will use actual balance if not provided
 
 
+class SoConditionPreviewRequest(BaseModel):
+    """Drop-in preview builder input: the frontend posts its draft
+    strategy_config (+ pairs) and renders the response verbatim."""
+
+    strategy_config: dict
+    product_ids: List[str] = []
+
+
 class ValidationWarning(BaseModel):
     product_id: str
     issue: str
@@ -199,6 +207,10 @@ class ValidateBotConfigResponse(BaseModel):
     is_valid: bool
     warnings: List[ValidationWarning]
     message: str
+    # Backend-resolved per-order preview (SoConditionPreviewResponse shape:
+    # {orders: [{order_number, source, summary, inherited, fills}]}); the UI
+    # only renders it. Always populated — every validate-config response.
+    so_condition_preview: Optional[dict] = None
 
 
 # ---------------------------------------------------------------------------
