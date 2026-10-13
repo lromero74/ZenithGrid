@@ -356,7 +356,51 @@ export const botValidationApi = {
       product_ids: productIds,
       strategy_config: {},
     }).then((res) => res.data),
+
+  /**
+   * Backend-resolved per-safety-order condition preview (inherited sets
+   * included). The frontend never duplicates inheritance/eval logic — it
+   * only renders this response. The backend lane owns the endpoint; until
+   * it exists callers must treat failure as "no preview" (hide, don't err).
+   */
+  getSoConditionPreview: (
+    strategy_config: Record<string, unknown>,
+    product_ids: string[] = [],
+  ) =>
+    api.post<SoConditionPreviewResponse>('/bots/so-condition-preview', {
+      strategy_config,
+      product_ids,
+    }).then((res) => res.data),
 };
+
+// ---------------------------------------------------------------------------
+// Per-safety-order condition preview (backend-resolved; render-only)
+// ---------------------------------------------------------------------------
+
+export interface SoPreviewFill {
+  label: string;
+  [key: string]: unknown;
+}
+
+export interface SoPreviewOrder {
+  order_number: number;
+  source: 'global' | 'custom' | 'escalated' | 'grace' | string;
+  summary: string;
+  inherited: boolean;
+  fills: SoPreviewFill[];
+}
+
+export interface SoConditionPreviewResponse {
+  orders: SoPreviewOrder[];
+}
+
+/** A validate-config warning mapped to one per-order row by order number. */
+export interface SoServerWarning {
+  code: string;
+  order_number?: number;
+  message: string;
+  [key: string]: unknown;
+}
 
 
 // ---------------------------------------------------------------------------
