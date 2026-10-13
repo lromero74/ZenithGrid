@@ -964,24 +964,6 @@ async fn get_balances(
     })))
 }
 
-/// Per-account aggregate response through the portfolio response cache
-/// (mirrors Python's `portfolio_acct_` 25s api_cache entries: same key
-/// format, same TTL; the value is this backend's own response body).
-async fn cached_aggregate_response(
-    client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
-    db: &sqlx::PgPool,
-    account_id: i32,
-) -> Value {
-    let cache = portfolio_cache::global();
-    let key = portfolio_cache::portfolio_acct_key(account_id);
-    if let Some(body) = cache.get_body(&key) {
-        return body;
-    }
-    let body = build_aggregate_response(client, db, account_id).await;
-    cache.set_body(&key, body.clone(), portfolio_cache::PORTFOLIO_ACCT_TTL);
-    body
-}
-
 /// Zeroed aggregate-value payload for accounts without a client (mirrors
 /// `account_router._empty_aggregate_response`).
 fn empty_aggregate_response() -> Value {
@@ -1197,6 +1179,14 @@ async fn aggregate_usd_value(
 /// `account_router._build_aggregate_response`: quote discovery from the
 /// product list over the base quote set, every sub-call degrading to 0.0
 /// like `_safe_call`).
+///
+/// Python caches the aggregate *values* on this route, not the response: the
+/// per-quote budgets and the BTC/USD aggregates go through `api_cache` with
+/// `aggregate_quote_{quote}_{account_id}` / `aggregate_btc_{account_id}` /
+/// `aggregate_usd_{account_id}` for `AGGREGATE_VALUE_CACHE_TTL` (300s), keyed
+/// per account, while the envelope (quote discovery, price fields) is
+/// recomputed every request. This port does the same — see
+/// `portfolio_cache::get_or_fetch_aggregate`.
 async fn build_aggregate_response(
     client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
     db: &sqlx::PgPool,
@@ -1222,18 +1212,33 @@ async fn build_aggregate_response(
         }
     }
     let price_map = bulk_price_map(products.as_deref().unwrap_or(&[]));
+    let cache = portfolio_cache::global();
     let mut market_values = Map::new();
     for quote in &quotes {
-        // Every sub-call degrades to 0.0 like `_safe_call`.
-        let v = market_budget(client, db, account_id, quote, &price_map)
+        // Every sub-call degrades to 0.0 like `_safe_call` — and, like Python,
+        // a failed sub-call caches nothing (`get_or_fetch` stores on success
+        // only).
+        let key = portfolio_cache::aggregate_quote_key(quote, account_id);
+        let v = cache
+            .get_or_fetch_aggregate(&key, || {
+                market_budget(client, db, account_id, quote, &price_map)
+            })
             .await
             .unwrap_or(0.0);
         market_values.insert(quote.clone(), json!(no_neg_zero(v)));
     }
-    let aggregate_btc = aggregate_btc_value(client, db, account_id, &price_map)
+    let btc_key = portfolio_cache::aggregate_btc_key(account_id);
+    let aggregate_btc = cache
+        .get_or_fetch_aggregate(&btc_key, || {
+            aggregate_btc_value(client, db, account_id, &price_map)
+        })
         .await
         .unwrap_or(0.0);
-    let aggregate_usd = aggregate_usd_value(client, products.as_deref(), &price_map)
+    let usd_key = portfolio_cache::aggregate_usd_key(account_id);
+    let aggregate_usd = cache
+        .get_or_fetch_aggregate(&usd_key, || {
+            aggregate_usd_value(client, products.as_deref(), &price_map)
+        })
         .await
         .unwrap_or(0.0);
     let btc_usd_price = client.current_price("BTC-USD").await.unwrap_or(0.0);
@@ -1257,7 +1262,10 @@ async fn build_aggregate_response(
 /// `account_router.get_aggregate_value`: explicit `account_id` is scoped to
 /// accessible accounts (clientless accounts yield the zeroed payload);
 /// without it, the owned paper account (only when no live CEX exists) or
-/// the owned primary CEX is valued.
+/// the owned primary CEX is valued. Caching is Python's per-value
+/// `aggregate_*_{account_id}` api_cache entries (300s, see
+/// `build_aggregate_response`) — there is no response-level cache in Python
+/// for this route.
 async fn get_aggregate_value(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -1280,9 +1288,7 @@ async fn get_aggregate_value(
             return Err(ApiError::not_found("Account not found"));
         }
         return match account_client(&state, id).await? {
-            Some(client) => Ok(Json(
-                cached_aggregate_response(&client, &state.db, id).await,
-            )),
+            Some(client) => Ok(Json(build_aggregate_response(&client, &state.db, id).await)),
             None => Ok(Json(empty_aggregate_response())),
         };
     }
@@ -1305,7 +1311,7 @@ async fn get_aggregate_value(
         if let Some((pid,)) = paper {
             return match account_client(&state, pid).await? {
                 Some(client) => Ok(Json(
-                    cached_aggregate_response(&client, &state.db, pid).await,
+                    build_aggregate_response(&client, &state.db, pid).await,
                 )),
                 None => Ok(Json(empty_aggregate_response())),
             };
@@ -1343,7 +1349,7 @@ async fn get_aggregate_value(
         exchange::ReqwestTransport { client: http },
     );
     Ok(Json(
-        cached_aggregate_response(&client, &state.db, pid).await,
+        build_aggregate_response(&client, &state.db, pid).await,
     ))
 }
 
