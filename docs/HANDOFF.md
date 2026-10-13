@@ -1162,7 +1162,10 @@ shared list so agents can see them. State:
   121 not_completed across latest passes). Implementer DONE (uncommitted in
   trader-stale WTM): sink = redundant O(candles) re-validation in batch
   (~40%) + per-close clock/bounds re-reads + history copies; regression
-  test included. IN adversarial review (second subagent); merge+v3 tag on GO.
+  test included. REVIEWER GO (231 focused green, flake8/registry clean,
+  thresholds genuinely red pre-fix; doubt: healthy close path ~5% of core
+  so re-verify prod py-spy post-deploy). Porting to release line as
+  v3.62.15 (porter subagent, same 3 files, files identical across lines).
 - [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
   T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
 - [x] T-rs-indicators MERGED 08627c7aa (GO seq1416): independent review
