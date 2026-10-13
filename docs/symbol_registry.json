@@ -5977,6 +5977,7 @@
       "effective_max_safety_orders",
       "entry_trades_for_position",
       "get_total_multiplier",
+      "numeric_config_value",
       "resolve_fixed_base_order_size"
     ]
   },
