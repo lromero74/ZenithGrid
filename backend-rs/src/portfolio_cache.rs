@@ -23,13 +23,21 @@ pub const NEGATIVE_TTL: Duration = Duration::from_secs(300);
 /// Mirror of `AGGREGATE_VALUE_CACHE_TTL` (300s) in backend/app/constants.py.
 pub const AGGREGATE_TTL: Duration = Duration::from_secs(300);
 /// Mirror of the 25s `api_cache` TTL for `portfolio_acct_{id}` in
-/// portfolio_fetch_service.py (per-account aggregate response).
+/// portfolio_fetch_service.py (the *portfolio* route's per-account response).
+/// NOT the aggregate-value route's TTL: Python caches that route's values for
+/// `AGGREGATE_VALUE_CACHE_TTL` instead (see `aggregate_ttl`) and has no
+/// response-level cache for it at all. Wiring this 25s TTL onto
+/// `/api/account/aggregate-value` was the live-parity DIFF (Rust re-fetched
+/// while Python served its 300s-cached aggregate).
 pub const PORTFOLIO_ACCT_TTL: Duration = Duration::from_secs(25);
 
-/// Mirror of the per-account aggregate-response key in
+/// Mirror of the per-account portfolio-response key in
 /// portfolio_fetch_service.py. The value is this backend's own response body
 /// (like Python's disk cache storing Python's response); key format and TTL
-/// are what mirror Python.
+/// are what mirror Python. Currently only exercised by tests — the Rust port
+/// does not serve `GET /api/account/portfolio` yet, and this key must NOT be
+/// used for `GET /api/account/aggregate-value` (different Python route, no
+/// response cache).
 pub fn portfolio_acct_key(account_id: i32) -> String {
     format!("portfolio_acct_{account_id}")
 }
@@ -60,6 +68,22 @@ pub fn aggregate_usd_key(account_id: i32) -> String {
     format!("aggregate_usd_{account_id}")
 }
 
+/// Mirror of `aggregate_quote_{quote.lower()}_{account_id}` in
+/// `account_balance_api.calculate_market_budget`.
+pub fn aggregate_quote_key(quote: &str, account_id: i32) -> String {
+    format!("aggregate_quote_{}_{}", quote.to_lowercase(), account_id)
+}
+
+/// The TTL every aggregate-value cache entry uses: Python's
+/// `AGGREGATE_VALUE_CACHE_TTL` (see `AGGREGATE_TTL` above). The single source
+/// of truth for the `/api/account/aggregate-value` route — callers must not
+/// pass a TTL of their own, and
+/// `tests::aggregate_cache_ttl_matches_python_constant` pins it to
+/// `backend/app/constants.py`.
+pub fn aggregate_ttl() -> Duration {
+    AGGREGATE_TTL
+}
+
 struct Entry {
     value: f64,
     expires_at: Instant,
@@ -85,9 +109,12 @@ impl PortfolioCache {
         }
     }
 
-    /// Response-body variant of the cache-aside read (per-account aggregate
-    /// payloads). Error-free by construction: bodies are computed, not
-    /// fetched, so there is nothing to propagate.
+    /// Response-body variant of the cache-aside read, for Python's
+    /// response-level caches (the `portfolio_acct_{id}` 25s portfolio
+    /// response). Unused until that route is ported; the aggregate-value route
+    /// caches its values, not its body — use `get_or_fetch_aggregate`.
+    /// Error-free by construction: bodies are computed, not fetched, so there
+    /// is nothing to propagate.
     pub fn get_body(&self, key: &str) -> Option<serde_json::Value> {
         if Self::disabled() {
             return None;
@@ -219,6 +246,19 @@ impl PortfolioCache {
         Ok(value)
     }
 
+    /// Cache-aside for one aggregate value (`aggregate_btc_`,
+    /// `aggregate_usd_`, `aggregate_quote_*`) with Python's
+    /// `AGGREGATE_VALUE_CACHE_TTL`. Fetch errors propagate and store nothing,
+    /// exactly like Python's get-then-set pattern (whose callers turn the error
+    /// into the 0.0 fallback).
+    pub async fn get_or_fetch_aggregate<F, Fut, E>(&self, key: &str, fetch: F) -> Result<f64, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<f64, E>>,
+    {
+        self.get_or_fetch(key, aggregate_ttl(), fetch).await
+    }
+
     /// Mirror of `account_balance_api.invalidate_balance_cache(account_id)`:
     /// the exact delete list, account-scoped (plus the shared
     /// `aggregate_quote_` / `portfolio_response` prefixes Python clears).
@@ -258,6 +298,105 @@ pub fn global() -> &'static PortfolioCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Read one int constant out of the Python source of truth
+    /// (`backend/app/constants.py`) instead of copying its value, so the two
+    /// sides cannot drift silently.
+    fn python_constant(name: &str) -> i64 {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../backend/app/constants.py");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        for line in text.lines() {
+            let code = line.split('#').next().unwrap_or("").trim();
+            let Some((lhs, rhs)) = code.split_once('=') else {
+                continue;
+            };
+            if lhs.trim() == name {
+                return rhs
+                    .trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("{name} is not an int literal: {line}"));
+            }
+        }
+        panic!("{name} not found in {}", path.display());
+    }
+
+    #[test]
+    fn aggregate_cache_ttl_matches_python_constant() {
+        // Rust pinned to Python's `AGGREGATE_VALUE_CACHE_TTL` (the aggregate
+        // value cache Python uses for `calculate_aggregate_btc_value` /
+        // `calculate_aggregate_usd_value` / `calculate_market_budget`).
+        assert_eq!(
+            aggregate_ttl().as_secs() as i64,
+            python_constant("AGGREGATE_VALUE_CACHE_TTL")
+        );
+        // Regression guard: this route used to cache for the 25s
+        // `PORTFOLIO_ACCT_TTL` (Python's *portfolio* response cache), which
+        // made Rust re-fetch while Python served its 300s-cached aggregate
+        // (live-parity DIFF on GET /api/account/aggregate-value).
+        assert_ne!(aggregate_ttl(), Duration::from_secs(25));
+    }
+
+    #[test]
+    fn aggregate_keys_match_python_formats() {
+        assert_eq!(aggregate_btc_key(7), "aggregate_btc_7");
+        assert_eq!(aggregate_usd_key(7), "aggregate_usd_7");
+        assert_eq!(aggregate_quote_key("USD", 7), "aggregate_quote_usd_7");
+        assert_eq!(aggregate_quote_key("BTC", 7), "aggregate_quote_btc_7");
+        // Account-scoped: a second account (same user or a different user)
+        // never shares an entry.
+        assert_ne!(aggregate_usd_key(7), aggregate_usd_key(8));
+        assert_ne!(aggregate_btc_key(7), aggregate_btc_key(8));
+        assert_ne!(aggregate_quote_key("USD", 7), aggregate_quote_key("USD", 8));
+    }
+
+    #[tokio::test]
+    async fn aggregate_value_is_stable_within_ttl() {
+        // Two successive aggregate-value reads inside the TTL return the
+        // identical cached value (Python's behaviour: the second call is
+        // served from `api_cache` without re-pricing).
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = PortfolioCache::new();
+        let calls = AtomicUsize::new(0);
+        let key = aggregate_usd_key(7);
+        let first = cache
+            .get_or_fetch_aggregate(&key, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok::<f64, ()>(100.0)
+            })
+            .await
+            .unwrap();
+        let second = cache
+            .get_or_fetch_aggregate(&key, || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok::<f64, ()>(999.0)
+            })
+            .await
+            .unwrap();
+        assert_eq!((first, second), (100.0, 100.0));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn invalidate_account_clears_aggregate_keys_like_python() {
+        // Mirror of `invalidate_balance_cache(account_id)`: that account's
+        // aggregate_btc_/aggregate_usd_ keys, plus the *global*
+        // `aggregate_quote_` prefix Python clears (so other accounts' per-quote
+        // budgets go too), and nothing outside that list.
+        let cache = PortfolioCache::new();
+        cache.set(aggregate_btc_key(7), 1.0, AGGREGATE_TTL);
+        cache.set(aggregate_usd_key(7), 2.0, AGGREGATE_TTL);
+        cache.set(aggregate_quote_key("USD", 7), 3.0, AGGREGATE_TTL);
+        cache.set(aggregate_quote_key("USD", 8), 4.0, AGGREGATE_TTL);
+        cache.set(aggregate_usd_key(8), 5.0, AGGREGATE_TTL);
+        cache.invalidate_account(7);
+        assert_eq!(cache.get(&aggregate_btc_key(7)), None);
+        assert_eq!(cache.get(&aggregate_usd_key(7)), None);
+        assert_eq!(cache.get(&aggregate_quote_key("USD", 7)), None);
+        assert_eq!(cache.get(&aggregate_quote_key("USD", 8)), None);
+        assert_eq!(cache.get(&aggregate_usd_key(8)), Some(5.0));
+    }
 
     #[test]
     fn keys_are_account_scoped() {

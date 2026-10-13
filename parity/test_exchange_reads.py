@@ -10,12 +10,17 @@ recorded-response unit tests in backend-rs/src/exchange.rs and
 backend/tests/coinbase_api/test_exchange_reads.py.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 
 import seed
 
 BAL = "GET /api/account/balances"
 AGG = "GET /api/account/aggregate-value"
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def call(pair, path, user_id=None, params=None):
@@ -165,6 +170,69 @@ def test_aggregate_no_bleed_across_users(pair):
     shadow.assert_same()
     assert owner.py.status == shadow.py.status
     assert owner.py.json == shadow.py.json
+
+
+# --- cache TTL parity ---------------------------------------------------
+
+# Both backends cache this route's aggregate *values* (not the response) for
+# the same window: Python's AGGREGATE_VALUE_CACHE_TTL get-then-set in
+# `account_balance_api.calculate_aggregate_btc_value` /
+# `calculate_aggregate_usd_value` / `calculate_market_budget`, and Rust's
+# `portfolio_cache::get_or_fetch_aggregate`. A shorter Rust TTL makes Rust
+# re-price while Python serves its cached value — the activation-time DIFF
+# (Rust had 25s, Python 300s).
+
+
+def _python_int_constant(name: str) -> int:
+    source = (ROOT / "backend" / "app" / "constants.py").read_text(encoding="utf-8")
+    match = re.search(rf"^{name}\s*=\s*(\d+)", source, flags=re.MULTILINE)
+    assert match, f"{name} not found in backend/app/constants.py"
+    return int(match.group(1))
+
+
+def _rust_fn(source: str, signature: str) -> str:
+    """Body of the `signature` function, up to the closing brace at column 0."""
+    start = source.index(signature)
+    return source[start : source.index("\n}\n", start) + 3]
+
+
+def test_rust_aggregate_cache_ttl_matches_python():
+    """The Rust aggregate-value TTL is pinned to Python's constant.
+
+    Source-level, because the parity suite runs the Rust server with
+    ZENITH_PORTFOLIO_CACHE_OFF=1 (hermeticity: the suite drives trades then
+    reads through one long-lived process), so caching is not observable over
+    HTTP here. The behavioural half — two successive aggregate reads inside
+    the TTL returning the identical value — is the Rust unit test
+    `portfolio_cache::tests::aggregate_value_is_stable_within_ttl`; this test
+    closes the loop by reading the Rust constant against the Python one, so
+    whichever side moves first, one of the two goes red.
+    """
+    rust = (ROOT / "backend-rs" / "src" / "portfolio_cache.rs").read_text(encoding="utf-8")
+    match = re.search(
+        r"pub const AGGREGATE_TTL: Duration = Duration::from_secs\((\d+)\);\s*\n", rust
+    )
+    assert match, "AGGREGATE_TTL not found in backend-rs/src/portfolio_cache.rs"
+    python_ttl = _python_int_constant("AGGREGATE_VALUE_CACHE_TTL")
+    assert int(match.group(1)) == python_ttl
+    # The aggregate keys are account-scoped on both sides (never a user- or
+    # process-wide key), and 25s is Python's *portfolio* response TTL — not
+    # this route's.
+    assert python_ttl != 25
+    # One source of truth: the route's cache-aside helper must TTL through
+    # `aggregate_ttl()`, and that function must be the pinned constant itself —
+    # never a second seconds-literal (that is how 25s slipped in).
+    assert "aggregate_ttl()" in _rust_fn(rust, "pub async fn get_or_fetch_aggregate")
+    ttl_fn = _rust_fn(rust, "pub fn aggregate_ttl()")
+    assert "AGGREGATE_TTL" in ttl_fn
+    assert "from_secs" not in ttl_fn, ttl_fn
+    for helper, fmt in (
+        ("aggregate_btc_key", 'format!("aggregate_btc_{account_id}")'),
+        ("aggregate_usd_key", 'format!("aggregate_usd_{account_id}")'),
+        ("aggregate_quote_key", 'format!("aggregate_quote_{}_{}", quote.to_lowercase(), account_id)'),
+    ):
+        assert f"pub fn {helper}" in rust, f"{helper} missing from the Rust cache module"
+        assert fmt in rust, fmt
 
 
 # --- ordering ------------------------------------------------------------
