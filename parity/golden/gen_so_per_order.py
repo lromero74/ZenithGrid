@@ -238,6 +238,9 @@ def rejection_cases():
                       "safety_order_overrides": {"2": "custom"}}),
                  "bad_budget": collect_safety_order_config_errors(
                      {"max_safety_orders": 3, "grace_budget_pct": -5}),
+                 "pair_key_removed": collect_safety_order_config_errors(
+                     {"max_safety_orders": 3,
+                      "grace_budget_pct_by_pair": {"ETH-USD": 50.0}}),
                  "clean": collect_safety_order_config_errors(
                      {"max_safety_orders": 3}),
              }}]

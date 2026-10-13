@@ -233,7 +233,7 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
     def _resolve_grace_cap_pct(self, position: Optional[Any]) -> Optional[float]:
         """Grace-budget cap (% of the deal's ORIGINAL configured budget).
 
-        Precedence: pair > market > bot. None/absent at every tier means
+        Precedence: market > bot. None/absent at every tier means
         today's unbounded grace. Runtime coercion is defensive — save-time
         validation (bot_validation_service) owns rejection.
         """
@@ -254,13 +254,6 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
                 return None
             return pct if pct > 0 else None
 
-        by_pair = cfg.get("grace_budget_pct_by_pair")
-        if isinstance(by_pair, dict):
-            for key in (product, product.upper()):
-                if key and key in by_pair:
-                    pct = _as_pct(by_pair[key])
-                    if pct is not None:
-                        return pct
         by_market = cfg.get("grace_budget_pct_by_market")
         if isinstance(by_market, dict):
             keys = [k for k in (product, product.upper(), quote) if k]
@@ -1021,22 +1014,51 @@ class IndicatorBasedStrategy(IndicatorCalculationMixin, IndicatorOrderSizingMixi
 
         return True, total_amount, reason
 
+    def _grace_original_budget(self, position: Any) -> float:
+        """The deal's ORIGINAL configured budget (base + CONFIGURED safety
+        orders, no grace), recomputed deterministically every cycle.
+
+        Reads the deal's frozen strategy_config_snapshot (prod freezes
+        bot.strategy_config at creation; falls back to the live config when
+        the snapshot is absent) and runs the same base budget math
+        compute_grace_expanded_budget uses — expected-budget, else
+        max-deal-cost off the actual base size — but with the configured
+        safety-order count. Positions are re-fetched each cycle, so a
+        snapshot-then-cache baseline re-baselines after every expansion and
+        the cap never binds (and races the _shared.py JIT expansion); this
+        recompute has no transient state and binds identically after a
+        restart. Falls back to today's max_quote_allowed when sizing is
+        degenerate (no entry trades), so grace on a 0-configured deal keeps
+        working.
+        """
+        from app.trading_engine.position_manager import (
+            calculate_expected_position_budget, calculate_max_deal_cost)
+        snapshot = getattr(position, "strategy_config_snapshot", None)
+        cfg = (snapshot if isinstance(snapshot, dict) and snapshot
+               else self.config)
+        entries = sorted(entry_trades_for_position(position),
+                         key=lambda t: t.timestamp)
+        base_sz = (entries[0].quote_amount if entries else 0.0) or 0.0
+        baseline = calculate_expected_position_budget(cfg, 0.0)
+        if baseline <= 0:
+            baseline = calculate_max_deal_cost(cfg, base_sz)
+        if baseline <= 0:
+            baseline = position.max_quote_allowed or 0.0
+        return baseline
+
     def _grace_spend_state(self, position: Any):
         """Grace-cap bookkeeping: None when uncapped, else
         (cap_pct, baseline_original_budget, spent_extra, cap_amount).
 
-        The baseline is the deal's ORIGINAL configured budget — the
-        max_quote_allowed snapshot at the first grace touch, NOT the
-        post-expansion value. Kept as a transient position attribute so
-        cumulative extra spend is measured across cycles.
+        The baseline is the deterministic recompute from
+        _grace_original_budget — never a cached snapshot, so cumulative
+        extra spend is measured against the original configured budget
+        across cycles, restarts, and JIT expansions.
         """
         cap_pct = self._resolve_grace_cap_pct(position)
         if cap_pct is None:
             return None
-        baseline = getattr(position, "_grace_baseline_quote", None)
-        if baseline is None:
-            baseline = position.max_quote_allowed or 0.0
-            position._grace_baseline_quote = baseline
+        baseline = self._grace_original_budget(position)
         spent = max(0.0, (position.max_quote_allowed or 0.0) - baseline)
         return cap_pct, baseline, spent, baseline * (cap_pct / 100.0)
 
