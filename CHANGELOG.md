@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Added
+
+- Per-safety-order conditions (`safety_order_overrides` in `strategy_config`, a list of
+  `{order_number, mode: 'escalate' | 'custom', conditions}` per the frontend wire contract): order 2+ can either
+  escalate to the global conditions with bumped per-condition timeframes (`escalate`, bumps ride inside
+  `conditions`) or replace the shared set entirely (`custom`). Orders without their own entry inherit the
+  nearest-lower order's resolved set; the global `safety_order_conditions` stays the fallback and bots without the
+  key behave exactly as before. One tick still places a single cascade event covering levels N..M, with per-fill
+  diagnostics (matched range, per-level set source, timeframes evaluated). Save-time validation rejects bad order
+  numbers (zero/negative/out-of-range/non-integer), duplicates, bad modes, per-order sizing/spacing/deviation keys,
+  empty custom sets, UI-state keys (`so_custom_enabled`/`so_mode`/`so_draft`/`so_custom_*`), and bad grace budgets —
+  every rejection carries a named error code shared with the UI (warnings carry `{code, order_number?, message}`
+  for per-row mapping), and `build_so_condition_preview` resolves inheritance backend-side into the exact
+  `POST /bots/so-condition-preview` response shape (`{orders: [{order_number, source, summary, inherited, fills}]}`,
+  grace-range rows report source `grace`) so the UI only renders. Router wiring for that endpoint (and embedding
+  the preview block in validate-config responses) is left for the router lane. No migration: purely additive.
+- Grace-budget cap (`grace_budget_pct: number | null` + `grace_budget_pct_by_market: Record<string, number | null>`,
+  pair > market > bot precedence): bounds the just-in-time grace overallocation to a percent of the deal's original
+  configured budget. Null/omitted means today's unbounded grace (including per-market null); non-numeric or <= 0
+  values are rejected at save time.
+
 ### Fixed
 
 - Bot configs that request a fixed BTC order size (`base_order_type` = "fixed_btc") are now rejected with a clear

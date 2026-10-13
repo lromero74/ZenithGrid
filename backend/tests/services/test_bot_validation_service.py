@@ -456,3 +456,133 @@ class TestValidateBidirectionalBudgetConfig:
             )
         assert exc_info.value.status_code == 400
         assert "Insufficient USD" in exc_info.value.message
+
+
+# ---------------------------------------------------------------------------
+# per-safety-order overrides + grace-budget cap (T-so-per-order-backend)
+# ---------------------------------------------------------------------------
+
+
+def _so_cfg(**over):
+    cfg = {"max_safety_orders": 3, "grace_safety_orders": 1}
+    cfg.update(over)
+    return cfg
+
+
+def _override(order_number, mode="custom", conditions=None):
+    return {"order_number": order_number, "mode": mode,
+            "conditions": conditions if conditions is not None else [
+                {"id": "c9", "type": "rsi", "operator": "less_than",
+                 "value": 30, "timeframe": "FIVE_MINUTE"}]}
+
+
+class TestSafetyOrderOverridesValidation:
+    def test_absent_keys_pass_through(self):
+        validate_strategy_config_bounds("indicator_based", _so_cfg())
+
+    def test_valid_overrides_and_budgets_pass(self):
+        validate_strategy_config_bounds("indicator_based", _so_cfg(
+            safety_order_overrides=[
+                {"order_number": 2, "mode": "escalate",
+                 "conditions": [
+                     {"id": "c1", "type": "rsi", "operator": "less_than",
+                      "value": 30, "timeframe": "ONE_HOUR"}]},
+                _override(3),
+            ],
+            grace_budget_pct=25.0,
+            grace_budget_pct_by_market={"USD": 50.0, "BTC": None},
+        ))
+
+    @pytest.mark.parametrize("number", [0, -1, 5, "2", 2.0, True, None])
+    def test_order_number_out_of_range_rejected(self, number):
+        # ceiling = 3 + 1 grace = 4; non-int/<=0/>ceiling all rejected.
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides=[_override(number)],
+            ))
+        assert "SO_OVERRIDE_ORDER_INVALID" in str(exc.value)
+
+    def test_duplicate_order_number_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides=[_override(2), _override(2)],
+            ))
+        assert "SO_OVERRIDE_DUPLICATE_ORDER" in str(exc.value)
+
+    def test_non_list_overrides_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides={"2": _override(2)},
+            ))
+        assert "SO_OVERRIDE_BAD_EXPRESSION" in str(exc.value)
+
+    def test_empty_custom_conditions_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides=[_override(2, conditions=[])],
+            ))
+        assert "SO_OVERRIDE_BAD_EXPRESSION" in str(exc.value)
+
+    def test_missing_conditions_rejected(self):
+        entry = {"order_number": 2, "mode": "custom"}
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds(
+                "indicator_based", _so_cfg(safety_order_overrides=[entry]))
+        assert "SO_OVERRIDE_BAD_EXPRESSION" in str(exc.value)
+
+    def test_bad_mode_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides=[_override(2, mode="per_order_size")],
+            ))
+        assert "SO_OVERRIDE_MODE_INVALID" in str(exc.value)
+
+    def test_per_order_sizing_key_rejected(self):
+        entry = dict(_override(2), volume_scale=2.0)
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds("indicator_based", _so_cfg(
+                safety_order_overrides=[entry],
+            ))
+        assert "SO_OVERRIDE_FIELD_REJECTED" in str(exc.value)
+
+    @pytest.mark.parametrize("key", ["so_custom_enabled", "so_mode",
+                                     "so_draft", "so_custom_foo"])
+    def test_ui_state_key_refused(self, key):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds(
+                "indicator_based", _so_cfg(**{key: True}))
+        assert "SO_UI_STATE_REFUSED" in str(exc.value)
+
+    def test_warnings_carry_order_number(self):
+        from app.services.bot_validation_service import (
+            collect_safety_order_config_errors,
+        )
+        errors = collect_safety_order_config_errors(_so_cfg(
+            safety_order_overrides=[_override(5)]))
+        assert errors[0]["code"] == "SO_OVERRIDE_ORDER_INVALID"
+        assert errors[0]["order_number"] == 5
+        assert set(errors[0]) >= {"code", "order_number", "message"}
+
+    @pytest.mark.parametrize("value", [0, -5, "25", "x", float("nan"), True])
+    def test_bad_bot_grace_budget_rejected(self, value):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds(
+                "indicator_based", _so_cfg(grace_budget_pct=value))
+        assert "GRACE_BUDGET_INVALID" in str(exc.value)
+
+    @pytest.mark.parametrize("value", [{"USD": 0}, {"USD": -1},
+                                       {"USD": "50"}, [50]])
+    def test_bad_market_grace_budget_rejected(self, value):
+        with pytest.raises(ValidationError) as exc:
+            validate_strategy_config_bounds(
+                "indicator_based",
+                _so_cfg(grace_budget_pct_by_market=value))
+        assert "GRACE_BUDGET_INVALID" in str(exc.value)
+
+    def test_null_budgets_mean_unbounded(self):
+        validate_strategy_config_bounds(
+            "indicator_based", _so_cfg(grace_budget_pct=None,
+                                       grace_budget_pct_by_market=None))
+        validate_strategy_config_bounds(
+            "indicator_based",
+            _so_cfg(grace_budget_pct_by_market={"USD": None}))

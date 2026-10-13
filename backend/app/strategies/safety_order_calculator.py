@@ -7,7 +7,7 @@ These functions compute order sizes based on config values only (no ORM, no I/O)
 
 import logging
 import math
-from typing import Dict
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -200,3 +200,117 @@ def entry_trades_for_position(position) -> list:
     trades = getattr(position, "trades", None) or []
     entry_side = "sell" if getattr(position, "direction", "long") == "short" else "buy"
     return [t for t in trades if t.side == entry_side]
+
+
+# ── Per-safety-order condition sets (T-so-per-order-backend) ────────────────
+# Pure resolution for the additive `safety_order_overrides` strategy_config key,
+# which travels as a LIST (wire contract owned by the frontend lane):
+#   [{"order_number": int, "mode": "escalate"|"custom",
+#     "conditions": <expression>}]
+# escalate = the global conditions with bumped per-condition timeframes (the
+# bumps ride inside `conditions`; there is no separate timeframe map).
+# custom = a full replacement expression for that order.
+# The global safety_order_conditions stays the fallback; an absent/empty key
+# resolves every order to the global set (today's behavior, byte-identical).
+
+#: Sources reported per resolved level (extended per-fill diagnostics).
+SO_SOURCE_GLOBAL = "global"
+SO_SOURCE_ESCALATED = "escalated"
+SO_SOURCE_CUSTOM = "custom"
+SO_SOURCE_GRACE = "grace"  # preview-only: grace-range order without its own entry
+
+
+def _iter_expression_conditions(expression: Any):
+    """Yield (condition, flat_index) pairs for flat or grouped expressions."""
+    if isinstance(expression, dict) and "groups" in expression:
+        idx = 0
+        for group in expression.get("groups", []) or []:
+            if not isinstance(group, dict):
+                continue
+            for cond in group.get("conditions", []) or []:
+                yield cond, idx
+                idx += 1
+    elif isinstance(expression, list):
+        for idx, cond in enumerate(expression):
+            yield cond, idx
+
+
+def count_expression_conditions(expression: Any) -> int:
+    """Number of conditions in a flat or grouped expression."""
+    return sum(1 for _ in _iter_expression_conditions(expression))
+
+
+def flatten_so_conditions(expression: Any) -> List[Dict[str, Any]]:
+    """Flat condition dicts in expression order (preview fills)."""
+    return [cond for cond, _ in _iter_expression_conditions(expression)
+            if isinstance(cond, dict)]
+
+
+def timeframes_of_expression(expression: Any) -> List[str]:
+    """Sorted unique condition timeframes in an expression (preview/diagnostics)."""
+    timeframes = set()
+    for cond, _ in _iter_expression_conditions(expression):
+        if isinstance(cond, dict) and cond.get("timeframe"):
+            timeframes.add(cond["timeframe"])
+    return sorted(timeframes)
+
+
+def index_override_entries(overrides: Any, ceiling: int) -> Dict[int, Dict[str, Any]]:
+    """Normalize the wire list to {order_number: entry}.
+
+    First entry wins on duplicates (save validation rejects them; runtime
+    stays deterministic). Anything but a list (including legacy shapes)
+    yields {} so unknown input falls back to the global set.
+    """
+    by_order: Dict[int, Dict[str, Any]] = {}
+    if not isinstance(overrides, list):
+        return by_order
+    for entry in overrides:
+        if not isinstance(entry, dict):
+            continue
+        number = entry.get("order_number")
+        if isinstance(number, bool) or not isinstance(number, int):
+            continue
+        if number <= 0 or number > ceiling or number in by_order:
+            continue
+        by_order[number] = entry
+    return by_order
+
+
+def resolve_safety_order_sets(config: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
+    """Resolve the per-order safety-condition set for every order 1..ceiling.
+
+    Returns {order_number: {"source", "conditions", "logic"}}. Orders without
+    their own override inherit the nearest-lower order's resolved set; orders
+    below the first override resolve to the global set. Entries with unusable
+    conditions keep the inherited set at runtime (save validation rejects
+    them). Pure: no ORM, no I/O.
+    """
+    configured = int(config.get("max_safety_orders", 5) or 0)
+    grace = int(config.get("grace_safety_orders", 0) or 0)
+    ceiling = configured + max(0, grace)
+    global_conditions = config.get("safety_order_conditions", [])
+    global_logic = config.get("safety_order_logic", "and")
+    if ceiling <= 0:
+        return {}
+    by_order = index_override_entries(
+        config.get("safety_order_overrides"), ceiling)
+    if not by_order:
+        return {}
+
+    resolved: Dict[int, Dict[str, Any]] = {}
+    current = {"source": SO_SOURCE_GLOBAL, "conditions": global_conditions,
+               "logic": global_logic}
+    for order in range(1, ceiling + 1):
+        entry = by_order.get(order)
+        if entry is not None:
+            mode = entry.get("mode")
+            conditions = entry.get("conditions")
+            if mode in ("custom", "escalate") and count_expression_conditions(conditions) > 0:
+                source = SO_SOURCE_CUSTOM if mode == "custom" else SO_SOURCE_ESCALATED
+                current = {"source": source, "conditions": conditions,
+                           "logic": global_logic}
+            # Unknown modes / empty conditions are save-rejected; at runtime
+            # keep the inherited set.
+        resolved[order] = current
+    return resolved
