@@ -13,8 +13,10 @@ fn lt(a: Num, b: Num) -> bool {
 }
 
 pub fn resolve_fixed_base_order_size(c: &PyConfig) -> PyResult<Num> {
-    let btc = c.num("base_order_btc", Num::Float(0.0001))?;
-    let fixed = c.num("base_order_fixed", Num::Float(0.001))?;
+    // Both are read through Python's strict `numeric_config_value`, so a present
+    // bool/null/string/non-finite raises regardless of which type wins.
+    let btc = c.strict_num("base_order_btc", Num::Float(0.0001))?;
+    let fixed = c.strict_num("base_order_fixed", Num::Float(0.001))?;
     let is_fixed_btc = c.str_or("base_order_type", "percentage").as_deref() == Some("fixed_btc");
     if is_fixed_btc || (btc.f() != 0.0001 && lt(btc, fixed)) {
         Ok(btc)
@@ -33,7 +35,7 @@ pub fn calculate_safety_order_size(c: &PyConfig, base: f64, order_number: u32) -
             if c.truthy_or("auto_calculate_order_sizes", false) {
                 base
             } else {
-                c.num("safety_order_btc", Num::Float(0.0001))?.f()
+                c.strict_num("safety_order_btc", Num::Float(0.0001))?.f()
             }
         }
         _ => c.num("safety_order_fixed", Num::Float(0.0005))?.f(),

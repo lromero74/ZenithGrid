@@ -95,6 +95,34 @@ pub fn as_num(v: &Value, key: &str) -> PyResult<Num> {
     }
 }
 
+/// Reject a non-finite number, as Python's `math.isfinite` check does.
+fn require_finite(n: Num, key: &str) -> PyResult<Num> {
+    if !n.f().is_finite() {
+        return Err(TypeError(format!("{key}: must be a finite number")));
+    }
+    Ok(n)
+}
+
+/// Port of `safety_order_calculator.numeric_config_value`: the *strict* numeric
+/// read for the fixed-amount sizing keys (`base_order_btc`, `base_order_fixed`,
+/// `safety_order_btc`). A present bool, null, string, array/object, or non-finite
+/// number raises, like the Python `ValueError`.
+///
+/// Deliberately separate from `as_num`: other callers keep Python's arithmetic
+/// truthiness / bool->0/1 coercion, which this read must not apply.
+pub fn numeric_config_value(v: &Value, key: &str) -> PyResult<Num> {
+    match v {
+        Value::Number(n) => require_finite(
+            match n.as_i64() {
+                Some(i) => Num::Int(i),
+                None => Num::Float(n.as_f64().unwrap_or(f64::NAN)),
+            },
+            key,
+        ),
+        other => Err(TypeError(format!("{key}: must be a number, got {other}"))),
+    }
+}
+
 /// Python truthiness of a JSON value.
 pub fn truthy(v: &Value) -> bool {
     match v {
@@ -122,6 +150,15 @@ impl PyConfig<'_> {
             Some(v) => as_num(v, key),
         }
     }
+    /// Strict numeric `config.get(key, default)` for the keys Python guards with
+    /// `numeric_config_value`: absent -> default, else a present value must be a
+    /// finite number.
+    pub fn strict_num(&self, key: &str, default: Num) -> PyResult<Num> {
+        match self.0.get(key) {
+            None => Ok(default),
+            Some(v) => numeric_config_value(v, key),
+        }
+    }
     /// `config.get(key, default)` compared with string literals.
     pub fn str_or(&self, key: &str, default: &'static str) -> Option<String> {
         match self.0.get(key) {
@@ -138,5 +175,63 @@ impl PyConfig<'_> {
                 "{key}: 'float' object cannot be interpreted as an integer"
             ))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn numeric_config_value_rejects_bools_and_non_numbers() {
+        for bad in [
+            json!(true),
+            json!(false),
+            json!(null),
+            json!("10"),
+            json!("NaN"),
+        ] {
+            assert!(
+                numeric_config_value(&bad, "base_order_btc").is_err(),
+                "expected {bad} to raise"
+            );
+        }
+        assert_eq!(
+            numeric_config_value(&json!(0.0001), "base_order_btc").unwrap(),
+            Num::Float(0.0001)
+        );
+        assert_eq!(
+            numeric_config_value(&json!(3), "base_order_btc").unwrap(),
+            Num::Int(3)
+        );
+    }
+
+    #[test]
+    fn numeric_config_value_rejects_non_finite_numbers() {
+        // A non-finite f64 cannot ride in a serde_json number (it rejects the
+        // token), so exercise the finite guard at the Num level as `as_num`
+        // would hand it over.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(require_finite(Num::Float(bad), "base_order_btc").is_err());
+        }
+        assert!(require_finite(Num::Float(1.5), "base_order_btc").is_ok());
+    }
+
+    #[test]
+    fn strict_num_defaults_only_when_absent() {
+        let empty = Map::new();
+        let c = PyConfig(&empty);
+        assert_eq!(
+            c.strict_num("base_order_btc", Num::Float(0.0001)).unwrap(),
+            Num::Float(0.0001)
+        );
+        let present: Map<String, Value> =
+            serde_json::from_str("{\"base_order_btc\": true}").unwrap();
+        assert!(
+            PyConfig(&present)
+                .strict_num("base_order_btc", Num::Float(0.0001))
+                .is_err()
+        );
     }
 }
