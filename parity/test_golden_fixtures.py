@@ -5,6 +5,7 @@ fixture is regenerated -- and then the Rust golden test fails until Rust is
 updated to match.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -174,3 +175,43 @@ def test_email_fixture_is_current():
     finally:
         (GOLDEN / "email.json").write_text(committed)
     assert json.loads(regenerated) == json.loads(committed), "parity/golden/email.json is stale: rerun gen_email.py"
+
+
+def test_email_fixture_is_hermetic_to_machine_custom_brand(tmp_path, monkeypatch):
+    """A machine-local (gitignored) custom brand must not change the golden.
+
+    gen_email.py pins rendering to the committed template brand
+    (branding/template/brand.json). Stage a white-label brand in a temp dir, point
+    brand_service's own custom-brand constant at it (never the real
+    branding/custom/), regenerate, and require byte-identical output. Without the
+    pin in gen_email.py this picks up the temp brand and fails.
+    """
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    (custom / "brand.json").write_text(json.dumps({
+        "name": "Romero Tech Solutions",
+        "shortName": "Romero Tech Solutions",
+        "tagline": "A Totally Different Platform",
+        "copyright": "Romero Tech Solutions",
+        "colors": {"primary": "#ff0000", "primaryHover": "#dd0000"},
+    }))
+
+    spec = importlib.util.spec_from_file_location("gen_email", GOLDEN / "gen_email.py")
+    gen_email = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_email)
+
+    # Emulate a machine whose branding/custom/brand.json is this temp brand.
+    monkeypatch.setattr(gen_email.brand_service, "_CUSTOM_DIR", custom)
+    monkeypatch.setattr(gen_email.brand_service, "_brand_config", None)
+
+    path = GOLDEN / "email.json"
+    committed = path.read_bytes()
+    try:
+        gen_email.main()
+        regenerated = path.read_bytes()
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert regenerated == committed, (
+        "gen_email.py leaked a machine-local custom brand into the golden: it must pin "
+        "the committed template brand and ignore branding/custom/brand.json"
+    )
