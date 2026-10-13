@@ -1213,9 +1213,18 @@ shared list so agents can see them. State:
 - v3.62.16 warmup watch continues (1316/3152 ready at last sample, 0/0).
 - [x] T-indicator-negative-period GO (muse reviewer, MSG seq1459 — no
   REVIEW-REQ existed): committed 0c6319eaa on fix/indicator-negative-period.
-  Direction (muse): None-at-calculator + 400-at-validation supersedes
-  raise-parity; Rust None/omit follow-up. HELD from release for batching
-  (no live change for valid configs; mid-warmup).
+- Louis OVERRIDE (right-thing rule): no parity-by-degradation — fix the
+  wrong place (Python silent negative-slice), then parity on fixed behavior.
+  Reviser subagent converting branch to RAISE-parity (calculator ValueError,
+  validation-400 stays, Rust already raises = zero Rust change). HELD from
+  release for batching.
+- TAKEOVER (Louis): muse + subagents own everything till Claude returns,
+  then Claude reviews all changes since. Staffed (2 max): neg-period
+  raise-revision (release WTM) + T-cache-parity-residual (main WTM
+  cache-residual: Rust invalidate call sites, 1h product-list, 60s price
+  caches; Louis fix-wrong-place-first rule in brief). Ship 0.9.38 ~71%.
+  Queued: canary-coverage, repair-reconnect-gap, objcopy-warning,
+  neg-balance follow-up.
 
 ## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
 
