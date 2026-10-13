@@ -9,8 +9,10 @@ use crate::engine::pnl::{
 };
 use crate::engine::pyconfig::{Num, PyConfig, PyResult, TypeError, as_num, py_float, truthy};
 
-/// `pnl_service.fee_adjusted_tp_floor(position, target_pct)`.
-fn strategy_tp_floor(position: &Position, target_pct: f64) -> f64 {
+/// `pnl_service.fee_adjusted_tp_floor(position, target_pct)`. Shared with
+/// `engine::signal::sell_decision`'s mark-profit gate (one fee formula,
+/// CLAUDE.md rule 13).
+pub(crate) fn strategy_tp_floor(position: &Position, target_pct: f64) -> f64 {
     let fee_rate = position_exit_fee_rate(
         position.total_quote_spent.unwrap_or(0.0),
         position.short_total_sold_quote.unwrap_or(0.0),
