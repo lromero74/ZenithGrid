@@ -37,6 +37,7 @@ SO_OVERRIDE_BAD_EXPRESSION = "SO_OVERRIDE_BAD_EXPRESSION"
 SO_OVERRIDE_FIELD_REJECTED = "SO_OVERRIDE_FIELD_REJECTED"
 SO_UI_STATE_REFUSED = "SO_UI_STATE_REFUSED"
 GRACE_BUDGET_INVALID = "GRACE_BUDGET_INVALID"
+SO_PREVIEW_INVALID_CONFIG = "SO_PREVIEW_INVALID_CONFIG"
 
 SO_ERROR_CODES = (
     SO_OVERRIDE_ORDER_INVALID,
@@ -46,6 +47,7 @@ SO_ERROR_CODES = (
     SO_OVERRIDE_FIELD_REJECTED,
     SO_UI_STATE_REFUSED,
     GRACE_BUDGET_INVALID,
+    SO_PREVIEW_INVALID_CONFIG,
 )
 
 #: Fields allowed inside one safety_order_overrides entry. Per-order
@@ -243,8 +245,19 @@ def build_so_condition_preview(config: Optional[Dict[str, Any]]) -> Dict[str, An
         timeframes_of_expression,
     )
     config = config or {}
-    configured = int(config.get("max_safety_orders", 5) or 0)
-    grace = int(config.get("grace_safety_orders", 0) or 0)
+    try:
+        configured = int(config.get("max_safety_orders", 5) or 0)
+        grace = int(config.get("grace_safety_orders", 0) or 0)
+    except (TypeError, ValueError):
+        raise ValidationError(
+            f"[{SO_PREVIEW_INVALID_CONFIG}] max_safety_orders and "
+            f"grace_safety_orders must be integers"
+        )
+    if configured < 0 or grace < 0:
+        raise ValidationError(
+            f"[{SO_PREVIEW_INVALID_CONFIG}] max_safety_orders and "
+            f"grace_safety_orders must be >= 0"
+        )
     ceiling = configured + max(0, grace)
     global_conditions = config.get("safety_order_conditions", [])
     entries = index_override_entries(

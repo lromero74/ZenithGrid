@@ -560,6 +560,23 @@ class TestSoConditionPreview:
                 for o in result["orders"]] == [(1, "global"), (2, "global")]
 
     @pytest.mark.asyncio
+    async def test_preview_with_junk_counts_returns_400_not_500(self):
+        from fastapi import HTTPException as FastHTTPException
+        from app.bot_routers.bot_validation_router import (
+            get_so_condition_preview,
+        )
+        from app.bot_routers.schemas import SoConditionPreviewRequest
+
+        with pytest.raises(FastHTTPException) as exc_info:
+            await get_so_condition_preview(
+                request=SoConditionPreviewRequest(
+                    strategy_config={"max_safety_orders": "three"},
+                    product_ids=[])
+            )
+        assert exc_info.value.status_code == 400
+        assert "SO_PREVIEW_INVALID_CONFIG" in str(exc_info.value.detail)
+
+    @pytest.mark.asyncio
     @patch("app.bot_routers.bot_validation_router._get_exchange_client", new_callable=AsyncMock)
     async def test_validate_config_embeds_preview_block(
             self, mock_get_exchange, db_session):
