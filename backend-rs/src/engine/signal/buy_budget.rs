@@ -27,7 +27,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::engine::pyconfig::{
-    Num, PyConfig, PyResult, TypeError, as_num, py_float, py_int, truthy,
+    Num, PyConfig, PyResult, TypeError, as_num, or_zero, py_float, py_int, truthy,
 };
 use crate::engine::sizing::{calculate_expected_position_budget, calculate_max_deal_cost};
 use crate::engine::strategy::dca::{count_deployed_safety_orders, entry_trades_for_position};
@@ -35,16 +35,17 @@ use crate::engine::strategy::types::Position;
 
 /// Port of `position_quote.deployed_quote`: quote actually deployed into a
 /// position, direction-aware (shorts use `short_total_sold_quote`, longs use
-/// `total_quote_spent`).
+/// `total_quote_spent`). Each read is Python's `float(v or 0.0)`, so a `-0.0`
+/// column comes back as `+0.0` and NaN survives ([`or_zero`]).
 pub fn deployed_quote(
     direction: Option<&str>,
     total_quote_spent: Option<f64>,
     short_total_sold_quote: Option<f64>,
 ) -> f64 {
     if direction == Some("short") {
-        short_total_sold_quote.unwrap_or(0.0)
+        or_zero(short_total_sold_quote)
     } else {
-        total_quote_spent.unwrap_or(0.0)
+        or_zero(total_quote_spent)
     }
 }
 
