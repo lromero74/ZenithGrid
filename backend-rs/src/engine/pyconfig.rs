@@ -135,6 +135,17 @@ pub fn truthy(v: &Value) -> bool {
     }
 }
 
+/// Python `float(v or 0.0)` for an already-decoded `Option<f64>`: `None` and
+/// either zero become `0.0` (a `-0.0` is falsy, so it normalises to `+0.0`),
+/// while NaN is truthy and survives. The shared truthiness read for the
+/// close-total and deployed-quote fields.
+pub fn or_zero(v: Option<f64>) -> f64 {
+    match v {
+        Some(x) if x != 0.0 => x,
+        _ => 0.0,
+    }
+}
+
 impl PyConfig<'_> {
     pub fn raw(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
@@ -216,6 +227,17 @@ mod tests {
             assert!(require_finite(Num::Float(bad), "base_order_btc").is_err());
         }
         assert!(require_finite(Num::Float(1.5), "base_order_btc").is_ok());
+    }
+
+    /// `value or 0.0` keeps NaN, drops either zero (so `-0.0` becomes `+0.0`)
+    /// and defaults an absent/`None` value — Python's truthiness exactly.
+    #[test]
+    fn or_zero_matches_python_or() {
+        assert_eq!(or_zero(None), 0.0);
+        assert_eq!(or_zero(Some(0.0)), 0.0);
+        assert_eq!(or_zero(Some(-0.0)).to_bits(), 0.0_f64.to_bits());
+        assert_eq!(or_zero(Some(-4.5)), -4.5);
+        assert!(or_zero(Some(f64::NAN)).is_nan());
     }
 
     #[test]

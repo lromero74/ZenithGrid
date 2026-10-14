@@ -22,13 +22,16 @@ use crate::engine::strategy::exits::strategy_tp_floor;
 use crate::engine::strategy::types::Position;
 use crate::pyfmt::{py_fixed, py_str};
 
-/// The CPython exception kinds this module reproduces.
+/// The CPython exception kinds the engine's pure ports reproduce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuardErrorKind {
     KeyError,
     TypeError,
     ValueError,
     AttributeError,
+    /// `math.floor()` on a non-finite value (and the other places CPython
+    /// reports an overflow) — added for the execution-path ports.
+    OverflowError,
 }
 
 impl GuardErrorKind {
@@ -38,6 +41,7 @@ impl GuardErrorKind {
             GuardErrorKind::TypeError => "TypeError",
             GuardErrorKind::ValueError => "ValueError",
             GuardErrorKind::AttributeError => "AttributeError",
+            GuardErrorKind::OverflowError => "OverflowError",
         }
     }
 }
@@ -61,7 +65,7 @@ impl GuardError {
             message: message.into(),
         }
     }
-    fn value(message: impl Into<String>) -> GuardError {
+    pub(crate) fn value(message: impl Into<String>) -> GuardError {
         GuardError {
             kind: GuardErrorKind::ValueError,
             message: message.into(),
@@ -69,6 +73,18 @@ impl GuardError {
     }
     fn from_pyconfig(e: crate::engine::pyconfig::TypeError) -> GuardError {
         GuardError::type_(e.0)
+    }
+    pub(crate) fn attribute(message: impl Into<String>) -> GuardError {
+        GuardError {
+            kind: GuardErrorKind::AttributeError,
+            message: message.into(),
+        }
+    }
+    pub(crate) fn overflow(message: impl Into<String>) -> GuardError {
+        GuardError {
+            kind: GuardErrorKind::OverflowError,
+            message: message.into(),
+        }
     }
 }
 
