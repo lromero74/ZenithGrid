@@ -638,6 +638,8 @@ class TestMigration108PopulatedTablePG:
         conn.autocommit = True
         try:
             cursor = conn.cursor()
+            # Fresh scratch databases have no schemas; the DDL below needs it.
+            cursor.execute("CREATE SCHEMA IF NOT EXISTS trading")
             cursor.execute("DROP TABLE IF EXISTS trading.stream_candle_history")
             cursor.execute(self.OLD_DDL)
             cursor.execute(
