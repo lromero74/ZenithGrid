@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v3.62.17] - 2026-10-14
+
 ### Added
 
 - Per-safety-order conditions (`safety_order_overrides` in `strategy_config`, a list of
