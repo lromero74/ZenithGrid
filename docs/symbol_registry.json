@@ -5904,27 +5904,15 @@
     "classes": {
       "IndicatorBasedStrategy": [
         "_build_signal_response",
-        "_build_so_extra_tf_indicators",
         "_calculate_bidirectional_order_amount",
-        "_calculate_traditional_indicators",
         "_check_base_order_conditions",
         "_check_dca_conditions",
         "_check_entry_conditions",
-        "_check_grace_cap",
         "_check_pattern_exit",
         "_check_percentage_exit",
         "_check_speculative_max_hold",
         "_conditions_for_direction",
-        "_evaluate_dca_price_condition",
         "_evaluate_phase_conditions",
-        "_get_dca_reference_price",
-        "_grace_cap_reason",
-        "_grace_original_budget",
-        "_grace_spend_state",
-        "_resolve_grace_cap_pct",
-        "_so_level_eval",
-        "_so_needs_conditions",
-        "_so_next_order_number",
         "analyze_signal",
         "get_definition",
         "should_buy",
@@ -6008,6 +5996,25 @@
       "resolve_safety_order_sets",
       "timeframes_of_expression"
     ]
+  },
+  "backend/app/strategies/safety_order_conditions.py": {
+    "classes": {
+      "SafetyOrderConditionsMixin": [
+        "_build_so_extra_tf_indicators",
+        "_calculate_traditional_indicators",
+        "_check_grace_cap",
+        "_evaluate_dca_price_condition",
+        "_get_dca_reference_price",
+        "_grace_cap_reason",
+        "_grace_original_budget",
+        "_grace_spend_state",
+        "_resolve_grace_cap_pct",
+        "_so_level_eval",
+        "_so_needs_conditions",
+        "_so_next_order_number"
+      ]
+    },
+    "functions": []
   },
   "backend/app/strategies/safety_order_spacing.py": {
     "classes": {},
