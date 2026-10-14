@@ -28,65 +28,16 @@ use serde_json::{Map, Value, json};
 
 use crate::engine::indicators::py_str;
 use crate::engine::pnl::resolve_take_profit_mode;
-use crate::engine::pyconfig::{PyResult, TypeError, as_num, py_float, truthy};
+use crate::engine::pyconfig::{PyResult, as_num, truthy};
 use crate::engine::strategy::exits::{should_sell, strategy_tp_floor};
 use crate::engine::strategy::types::{DecisionConfig, Position};
 
-pub const MARKET: &str = "market";
-pub const LIMIT: &str = "limit";
-pub const POST_ONLY_LIMIT: &str = "post_only_limit";
-
-// =========================================================================
-// execution_mode.py
-// =========================================================================
-
-/// Port of `execution_mode.resolve_execution_type`. The raw config value is
-/// returned (Python compares it directly, so a non-`"market"`/`"limit"` value
-/// never equals a known mode). A junk per-deal override is ignored.
-pub fn resolve_execution_type(
-    execution_override: Option<&Value>,
-    config: Option<&Map<String, Value>>,
-    leg: &str,
-) -> Value {
-    if let Some(Value::String(s)) = execution_override
-        && (s == MARKET || s == POST_ONLY_LIMIT)
-    {
-        return execution_override.unwrap().clone();
-    }
-    match config {
-        Some(c) => c
-            .get(leg)
-            .cloned()
-            .unwrap_or_else(|| Value::String(MARKET.to_string())),
-        None => Value::String(MARKET.to_string()),
-    }
-}
-
-/// `ticker.get(primary) or ticker.get(secondary) or 0` then `float(...)`.
-fn side_price(ticker: &Map<String, Value>, primary: &str, secondary: &str) -> PyResult<f64> {
-    let zero = json!(0);
-    let v = match ticker.get(primary) {
-        Some(v) if truthy(v) => v,
-        _ => match ticker.get(secondary) {
-            Some(v) if truthy(v) => v,
-            _ => &zero,
-        },
-    };
-    py_float(v)
-}
-
-/// Port of `execution_mode.mid_price`. `None` (a missing side) maps to `Ok(None)`;
-/// a missing/non-mapping ticker is a Python `AttributeError`.
-pub fn mid_price(ticker: Option<&Map<String, Value>>) -> PyResult<Option<f64>> {
-    let t = ticker.ok_or_else(|| TypeError("ticker is not a mapping".into()))?;
-    let best_bid = side_price(t, "best_bid", "bid")?;
-    let best_ask = side_price(t, "best_ask", "ask")?;
-    if best_bid > 0.0 && best_ask > 0.0 {
-        Ok(Some((best_bid + best_ask) / 2.0))
-    } else {
-        Ok(None)
-    }
-}
+// `execution_mode.py` (the resolver, the modes and the ticker/mark-price reads)
+// lives in [`crate::engine::execution`]; re-exported here so this module's
+// importers (incl. `golden_signal_sell.rs`) are unchanged. One copy, rule 13.
+pub use crate::engine::execution::{
+    LIMIT, MARKET, POST_ONLY_LIMIT, mid_price, resolve_execution_type,
+};
 
 // =========================================================================
 // protective-exit classification
