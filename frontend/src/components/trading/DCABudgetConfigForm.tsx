@@ -1,7 +1,9 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import { botValidationApi } from '../../services/api'
+import type { SoConditionPreviewResponse, SoServerWarning } from '../../services/api/bots'
 import type { StrategyConfig } from '../../types'
 import AdvancedConditionBuilder from './AdvancedConditionBuilder'
+import type { Condition, ConditionExpression, Timeframe } from './AdvancedConditionBuilder'
 import { EXCHANGE_MINIMUMS, calculateSoftCeiling, getConfiguredMaxConcurrentDeals } from '../bots'
 import {
   numericProps,
@@ -9,6 +11,20 @@ import {
   calculateDCABudget,
   toConditionExpression,
   hasBullFlagEntry,
+  SO_OVERRIDES_KEY,
+  GRACE_BUDGET_PCT_KEY,
+  GRACE_BUDGET_BY_MARKET_KEY,
+  TIMEFRAME_ORDER,
+  TIMEFRAME_LABELS,
+  TIMEFRAME_RANK,
+  stepTimeframe,
+  deepCopyExpression,
+  isExpressionEmpty,
+  getSoOverrides,
+  stripSoEditorKeys,
+  parseGraceBudgetCap,
+  type SoOverrideMode,
+  type SafetyOrderOverride,
 } from './DCABudgetConfigForm.helpers'
 
 interface DCABudgetConfigFormProps {
@@ -30,6 +46,74 @@ interface DCABudgetConfigFormProps {
   // Used as the display fallback when the live client estimate isn't computable yet,
   // so the modal can't disagree with the bots-page badge / trading engine.
   backendEffectiveCeiling?: number | null
+  // Server validate-config warnings carrying an order number — surfaced per
+  // per-order row by the parent (useValidation). Optional; empty by default.
+  soServerWarnings?: SoServerWarning[]
+}
+
+// Draft row for one safety order. `customized` and `isGrace` are UI state
+// only — the wire carries just { order_number, mode, conditions }.
+interface SoDraftRow {
+  order_number: number
+  mode: SoOverrideMode
+  conditions: ConditionExpression
+  customized: boolean
+  isGrace: boolean
+}
+
+const OPERATOR_SYMBOLS: Record<string, string> = {
+  greater_than: '>',
+  less_than: '<',
+  greater_equal: '≥',
+  less_equal: '≤',
+  crossing_above: 'X↑',
+  crossing_below: 'X↓',
+  equal: '=',
+  increasing: '↗',
+  decreasing: '↘',
+}
+
+function describeCondition(c: Condition): string {
+  const op = OPERATOR_SYMBOLS[c.operator] || c.operator
+  return `${c.type} ${op} ${c.value}`
+}
+
+// Seed one draft row per order. Existing overrides are kept; everything else
+// is a deep copy of the global expression. Seeding never writes back into
+// safety_order_conditions — only the overrides key is ever committed.
+function seedSoDraftRows(
+  cfg: StrategyConfig,
+  globalExpr: ConditionExpression,
+  maxSO: number,
+  graceSO: number,
+  fallbackMode: SoOverrideMode,
+): SoDraftRow[] {
+  const overrides = getSoOverrides(cfg)
+  const rows: SoDraftRow[] = []
+  for (let n = 1; n <= maxSO + graceSO; n++) {
+    const existing = overrides.find(o => o.order_number === n)
+    const isGrace = n > maxSO
+    if (existing) {
+      rows.push({
+        order_number: n,
+        mode: existing.mode,
+        conditions: deepCopyExpression(existing.conditions),
+        customized: true,
+        isGrace,
+      })
+    } else {
+      rows.push({
+        order_number: n,
+        mode: fallbackMode,
+        conditions: deepCopyExpression(globalExpr),
+        // Regular orders are the customized set by definition once ON;
+        // grace orders start as pure global fallback until edited.
+        customized: !isGrace,
+        isGrace,
+      })
+    }
+  }
+  return rows
 }
 
 function DCABudgetConfigForm({
@@ -46,7 +130,8 @@ function DCABudgetConfigForm({
   splitBudget: _splitBudget,
   maxConcurrentDeals,
   effectiveMaxDeals,
-  backendEffectiveCeiling
+  backendEffectiveCeiling,
+  soServerWarnings = []
 }: DCABudgetConfigFormProps) {
   // Track which fields have validation error (red flash)
   const [errorFields, setErrorFields] = useState<Set<string>>(new Set())
@@ -273,6 +358,398 @@ function DCABudgetConfigForm({
 
   // Bull flag entry uses pattern-calculated TSL/TTP, not percentage-based config
   const isPatternBasedEntry = hasBullFlagEntry(baseOrderExpression)
+
+  // --- Toggle-gated per-safety-order conditions + grace budget (advanced) ---
+  const maxSafetyOrders = config.max_safety_orders ?? 5
+  const graceSafetyOrders = config.grace_safety_orders ?? 0
+  const totalSoRows = maxSafetyOrders + graceSafetyOrders
+
+  const initialOverrides = getSoOverrides(config)
+  const initialSoMode: SoOverrideMode =
+    initialOverrides.find(o => o.mode === 'custom' || o.mode === 'escalate')?.mode || 'escalate'
+  const [soCustomEnabled, setSoCustomEnabled] = useState(
+    () => initialOverrides.length > 0,
+  )
+  const [soMode, setSoMode] = useState<SoOverrideMode>(() => initialSoMode)
+  // Seeds from the config present at first render; later count changes flow
+  // through the length-sync effect below, never a reseed (which would wipe
+  // in-progress edits).
+  const [soDraft, setSoDraft] = useState<SoDraftRow[]>(() =>
+    seedSoDraftRows(config, safetyOrderExpression, maxSafetyOrders, graceSafetyOrders, initialSoMode),
+  )
+
+  // The wire carries ONLY engine keys — never UI-state keys.
+  const soDraftToWire = useCallback((rows: SoDraftRow[]): SafetyOrderOverride[] =>
+    rows
+      .filter(r => !r.isGrace || r.customized)
+      .map(r => ({
+        order_number: r.order_number,
+        mode: r.mode,
+        conditions: r.conditions,
+      })),
+  [])
+
+  // Keep draft length in step with max/grace counts: append a copy of the
+  // previous order, truncate the tail only. Commits when enabled.
+  const soCommitArmed = useRef(false)
+  useEffect(() => {
+    const first = !soCommitArmed.current
+    soCommitArmed.current = true
+    if (first || !soCustomEnabled) return
+    onChange({ ...config, [SO_OVERRIDES_KEY]: soDraftToWire(soDraft) })
+    // Commits on draft/mode changes only — keyed off state, never `config`,
+    // so the commit itself can't retrigger this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soCustomEnabled, soDraft, soMode])
+
+  useEffect(() => {
+    setSoDraft(prev => {
+      const want = (config.max_safety_orders ?? 5) + (config.grace_safety_orders ?? 0)
+      const maxSO = config.max_safety_orders ?? 5
+      if (prev.length === want) {
+        // Refresh grace flags in case max moved without changing the total.
+        let dirty = false
+        const fixed = prev.map((r, i) => {
+          const isGrace = i + 1 > maxSO
+          if (r.isGrace !== isGrace || r.order_number !== i + 1) {
+            dirty = true
+            return { ...r, isGrace, order_number: i + 1 }
+          }
+          return r
+        })
+        return dirty ? fixed : prev
+      }
+      let next = [...prev]
+      if (next.length < want) {
+        while (next.length < want) {
+          const prevRow = next[next.length - 1]
+          const n = next.length + 1
+          next.push(
+            prevRow
+              ? {
+                  order_number: n,
+                  mode: prevRow.mode,
+                  conditions: deepCopyExpression(prevRow.conditions),
+                  customized: false,
+                  isGrace: n > maxSO,
+                }
+              : {
+                  order_number: n,
+                  mode: soMode,
+                  conditions: deepCopyExpression(safetyOrderExpression),
+                  customized: false,
+                  isGrace: n > maxSO,
+                },
+          )
+        }
+      } else {
+        next = next.slice(0, want)
+      }
+      return next.map((r, i) => ({ ...r, order_number: i + 1, isGrace: i + 1 > maxSO }))
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.max_safety_orders, config.grace_safety_orders])
+
+  const commitSoDraft = useCallback((rows: SoDraftRow[]) => {
+    onChange({ ...config, [SO_OVERRIDES_KEY]: soDraftToWire(rows) })
+  }, [config, onChange, soDraftToWire])
+
+  const handleSoToggle = useCallback((enabled: boolean) => {
+    setSoCustomEnabled(enabled)
+    if (enabled) {
+      commitSoDraft(soDraft)
+    } else {
+      // OFF strips every editor key; the draft stays in component state so
+      // ON-then-OFF round-trips to the exact prior global config.
+      onChange(stripSoEditorKeys(config))
+    }
+  }, [config, onChange, soDraft, commitSoDraft])
+
+  const handleSoModeChange = useCallback((mode: SoOverrideMode) => {
+    setSoMode(mode)
+    const next = soDraft.map(r => ({ ...r, mode }))
+    setSoDraft(next)
+    commitSoDraft(next)
+  }, [soDraft, commitSoDraft])
+
+  const updateSoRow = useCallback((orderNumber: number, patch: Partial<SoDraftRow>) => {
+    const next = soDraft.map(r =>
+      r.order_number === orderNumber ? { ...r, ...patch } : r,
+    )
+    setSoDraft(next)
+    commitSoDraft(next)
+  }, [soDraft, commitSoDraft])
+
+  const updateSoConditionTimeframe = useCallback((
+    orderNumber: number,
+    groupId: string,
+    conditionId: string,
+    timeframe: Timeframe,
+  ) => {
+    const next = soDraft.map(r => {
+      if (r.order_number !== orderNumber) return r
+      return {
+        ...r,
+        customized: true,
+        conditions: {
+          ...r.conditions,
+          groups: r.conditions.groups.map(g =>
+            g.id !== groupId ? g : {
+              ...g,
+              conditions: g.conditions.map(c =>
+                c.id !== conditionId ? c : { ...c, timeframe },
+              ),
+            },
+          ),
+        },
+      }
+    })
+    setSoDraft(next)
+    commitSoDraft(next)
+  }, [soDraft, commitSoDraft])
+
+  // Global condition lookup by id for the escalate below-global warning.
+  const globalConditionById = useMemo(() => {
+    const map = new Map<string, Condition>()
+    for (const g of safetyOrderExpression.groups) {
+      for (const c of g.conditions) map.set(c.id, c)
+    }
+    return map
+  }, [safetyOrderExpression])
+
+  // Backend-resolved per-order preview (render-only; never eval locally).
+  const [soPreview, setSoPreview] = useState<SoConditionPreviewResponse | null>(null)
+  const soPreviewKey = soCustomEnabled
+    ? JSON.stringify(soDraftToWire(soDraft)) + '|' + totalSoRows
+    : ''
+  useEffect(() => {
+    if (!soCustomEnabled || soPreviewKey === '') {
+      setSoPreview(null)
+      return
+    }
+    let live = true
+    botValidationApi
+      .getSoConditionPreview(
+        { ...config, [SO_OVERRIDES_KEY]: soDraftToWire(soDraft) },
+        productIds || [],
+      )
+      .then(res => { if (live) setSoPreview(res) })
+      .catch(() => { if (live) setSoPreview(null) })
+    return () => { live = false }
+    // Preview key already encodes draft+counts; `config` is read once per key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [soCustomEnabled, soPreviewKey])
+
+  // Grace budget cap text: null = follow config. Invalid input is refused
+  // inline (red flash, never committed); empty = unbounded (null).
+  const [graceCapText, setGraceCapText] = useState<string | null>(null)
+  const graceCapCommitted = config[GRACE_BUDGET_PCT_KEY] as number | null | undefined
+  const graceCapShown = graceCapText ?? (
+    graceCapCommitted === null || graceCapCommitted === undefined ? '' : String(graceCapCommitted)
+  )
+
+  const flashSoError = useCallback((fieldKey: string) => {
+    setErrorFields(prev => new Set(prev).add(fieldKey))
+    if (errorTimeoutRef.current[fieldKey]) {
+      clearTimeout(errorTimeoutRef.current[fieldKey])
+    }
+    errorTimeoutRef.current[fieldKey] = setTimeout(() => {
+      setErrorFields(prev => {
+        const next = new Set(prev)
+        next.delete(fieldKey)
+        return next
+      })
+    }, 1500)
+  }, [])
+
+  const commitGraceCapText = useCallback((raw: string, commitEmpty: boolean) => {
+    const parsed = parseGraceBudgetCap(raw)
+    if (parsed === undefined) {
+      flashSoError(GRACE_BUDGET_PCT_KEY)
+      return
+    }
+    if (parsed === null) {
+      if (commitEmpty) updateConfig(GRACE_BUDGET_PCT_KEY, null)
+      return
+    }
+    updateConfig(GRACE_BUDGET_PCT_KEY, parsed)
+  }, [flashSoError, updateConfig])
+
+  // Distinct quote markets from the selected pairs (e.g. ETH-BTC -> BTC).
+  const graceMarkets = useMemo(() => {
+    const ids = productIds || []
+    const markets: string[] = []
+    for (const id of ids) {
+      const quote = id.includes('-') ? id.split('-').pop() as string : id
+      if (quote && !markets.includes(quote)) markets.push(quote)
+    }
+    return markets
+  }, [productIds])
+  const graceByMarket = useMemo(
+    () => (config[GRACE_BUDGET_BY_MARKET_KEY] as Record<string, number | null> | undefined) || {},
+    [config],
+  )
+
+  const commitMarketGraceCap = useCallback((market: string, raw: string) => {
+    const trimmed = raw.trim()
+    if (trimmed === '') {
+      const { [market]: _dropped, ...rest } = graceByMarket
+      const { [GRACE_BUDGET_BY_MARKET_KEY]: _key, ...base } = config
+      onChange(Object.keys(rest).length > 0
+        ? { ...base, [GRACE_BUDGET_BY_MARKET_KEY]: rest }
+        : base)
+      return
+    }
+    const parsed = parseGraceBudgetCap(raw)
+    if (parsed === undefined) {
+      flashSoError(`${GRACE_BUDGET_BY_MARKET_KEY}:${market}`)
+      return
+    }
+    updateConfig(GRACE_BUDGET_BY_MARKET_KEY, { ...graceByMarket, [market]: parsed })
+  }, [config, graceByMarket, flashSoError, onChange, updateConfig])
+
+  // Live empty-custom detection for the inline message (Save itself is
+  // hard-blocked in useBotForm's handleSubmit gate).
+  const emptyCustomSoInDraft = soCustomEnabled && soMode === 'custom'
+    ? soDraft.find(r => (!r.isGrace || r.customized) && isExpressionEmpty(r.conditions))?.order_number ?? null
+    : null
+
+  const renderSoRow = (row: SoDraftRow) => {
+    const n = row.order_number
+    const isEmptyCustom = soMode === 'custom' && (!row.isGrace || row.customized) && isExpressionEmpty(row.conditions)
+    const belowGlobal = soMode === 'escalate' && (!row.isGrace || row.customized) && row.conditions.groups.some(g =>
+      g.conditions.some(c => {
+        const global = globalConditionById.get(c.id)
+        if (!global) return false
+        return (TIMEFRAME_RANK[c.timeframe] ?? 0) < (TIMEFRAME_RANK[global.timeframe] ?? 0)
+      }),
+    )
+    const preview = soPreview?.orders.find(o => o.order_number === n)
+    const serverNotes = soServerWarnings.filter(w => w.order_number === n)
+    const statusBadge = row.isGrace && !row.customized
+      ? 'grace -> global fallback'
+      : soMode === 'custom' ? 'custom' : 'escalated'
+
+    return (
+      <details
+        key={n}
+        open={n === 1}
+        className="border border-slate-700 rounded-lg bg-slate-800/50"
+      >
+        <summary className="cursor-pointer px-3 py-2 flex items-center gap-2 hover:text-white text-slate-200">
+          <span>SO{n}</span>
+          <span className="text-xs text-slate-400">{statusBadge}</span>
+          {row.isGrace && (
+            <span className="text-xs text-amber-400">grace</span>
+          )}
+          {isEmptyCustom && (
+            <span className="text-xs text-red-400">empty</span>
+          )}
+        </summary>
+        <div className="px-3 pb-3 pt-1 space-y-3">
+          {row.isGrace && !row.customized ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs text-slate-400">
+                grace -&gt; global fallback: fills on the global Safety Order
+                Entry Conditions above.
+              </p>
+              <button
+                type="button"
+                onClick={() => updateSoRow(n, { customized: true })}
+                className="text-xs text-blue-400 hover:text-blue-300 shrink-0"
+              >
+                Customize
+              </button>
+            </div>
+          ) : soMode === 'escalate' ? (
+            <div className="space-y-2">
+              {row.conditions.groups.map(g => (
+                <div key={g.id} className="space-y-1">
+                  {g.conditions.map(c => {
+                    const global = globalConditionById.get(c.id)
+                    return (
+                      <div key={c.id} className="flex items-center gap-2 text-sm">
+                        <span className="text-slate-300 flex-1">
+                          {describeCondition(c)}
+                          {global && (
+                            <span className="text-xs text-slate-500 ml-2">
+                              global {TIMEFRAME_LABELS[global.timeframe] || global.timeframe}
+                            </span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          title="Step timeframe down"
+                          onClick={() => updateSoConditionTimeframe(n, g.id, c.id, stepTimeframe(c.timeframe, -1))}
+                          className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 border border-slate-600 hover:bg-slate-600"
+                        >
+                          −
+                        </button>
+                        <select
+                          aria-label={`SO${n} ${describeCondition(c)} timeframe`}
+                          value={c.timeframe}
+                          onChange={(e) => updateSoConditionTimeframe(n, g.id, c.id, e.target.value as Timeframe)}
+                          className="bg-slate-700 text-white px-2 py-1 rounded border border-slate-600 text-sm"
+                        >
+                          {TIMEFRAME_ORDER.map(tf => (
+                            <option key={tf} value={tf}>
+                              {TIMEFRAME_LABELS[tf]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          title="Step timeframe up"
+                          onClick={() => updateSoConditionTimeframe(n, g.id, c.id, stepTimeframe(c.timeframe, 1))}
+                          className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 border border-slate-600 hover:bg-slate-600"
+                        >
+                          +
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ))}
+              {belowGlobal && (
+                <p className="text-xs text-amber-400">
+                  SO{n} timeframe below global — fills earlier than the global set.
+                </p>
+              )}
+            </div>
+          ) : (
+            <div>
+              <AdvancedConditionBuilder
+                title={`SO${n} conditions`}
+                description={`Custom fill conditions for safety order ${n}. Price target must still be met first.`}
+                expression={row.conditions}
+                onChange={(expression) => updateSoRow(n, { conditions: expression, customized: true })}
+              />
+              {isEmptyCustom && (
+                <p className="text-xs text-red-400 mt-2">
+                  SO{n} has no conditions — it will never fill
+                </p>
+              )}
+            </div>
+          )}
+          {serverNotes.map((w, i) => (
+            <p key={i} className="text-xs text-amber-400">
+              Server {w.code}: {w.message}
+            </p>
+          ))}
+          {preview && (
+            <div className="text-xs text-slate-400 border-t border-slate-700 pt-2">
+              <p>
+                Preview ({preview.inherited ? 'inherited' : preview.source}): {preview.summary}
+              </p>
+              {preview.fills.map((f, i) => (
+                <p key={i} className="text-slate-300">{f.label}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -642,6 +1119,86 @@ function DCABudgetConfigForm({
           </div>
 
           <div>
+            <label
+              htmlFor="grace-budget-cap"
+              className="block text-sm font-medium text-slate-300 mb-1"
+            >
+              Grace budget cap (% of deal)
+            </label>
+            <input
+              id="grace-budget-cap"
+              type="number"
+              value={graceCapShown}
+              onChange={(e) => {
+                setGraceCapText(e.target.value)
+                commitGraceCapText(e.target.value, false)
+              }}
+              onBlur={(e) => {
+                commitGraceCapText(e.target.value, true)
+                // Revert invalid text to the last committed value.
+                if (parseGraceBudgetCap(e.target.value) === undefined) {
+                  setGraceCapText(null)
+                }
+              }}
+              min="0"
+              step="0.1"
+              placeholder="Unbounded"
+              className={`w-full px-3 py-2 rounded border transition-colors duration-200 ${
+                errorFields.has(GRACE_BUDGET_PCT_KEY)
+                  ? 'border-red-500 bg-red-900/30 text-white'
+                  : 'bg-slate-700 text-white border-slate-600'
+              }`}
+            />
+            <p className="text-xs text-slate-400 mt-1">
+              Cap on extra grace spend, as % of the deal&rsquo;s funded total.
+              Empty = unbounded (today&rsquo;s behavior).
+            </p>
+            {errorFields.has(GRACE_BUDGET_PCT_KEY) && (
+              <p className="text-xs text-red-400 mt-1">
+                Grace budget cap must be greater than 0 — left unchanged. Clear the field for unbounded.
+              </p>
+            )}
+          </div>
+
+          {graceSafetyOrders > 0 && graceMarkets.length > 0 && (
+            <div className="md:col-span-2">
+              <p className="text-sm font-medium text-slate-300 mb-2">
+                Per-market grace caps (% of deal, optional)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {graceMarkets.map((market) => (
+                  <div key={market} className="flex items-center gap-2">
+                    <label
+                      htmlFor={`grace-cap-${market}`}
+                      className="text-xs text-slate-400 w-16 shrink-0"
+                    >
+                      {market}
+                    </label>
+                    <input
+                      id={`grace-cap-${market}`}
+                      type="number"
+                      value={graceByMarket[market] ?? ''}
+                      onChange={(e) => commitMarketGraceCap(market, e.target.value)}
+                      onBlur={(e) => commitMarketGraceCap(market, e.target.value)}
+                      min="0"
+                      step="0.1"
+                      placeholder="Use global cap"
+                      className={`w-full bg-slate-700 text-white px-3 py-1.5 rounded border text-sm ${
+                        errorFields.has(`${GRACE_BUDGET_BY_MARKET_KEY}:${market}`)
+                          ? 'border-red-500 bg-red-900/30'
+                          : 'border-slate-600'
+                      }`}
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Empty = use the global cap above. Invalid values are refused inline.
+              </p>
+            </div>
+          )}
+
+          <div>
             <label className="block text-sm font-medium text-slate-300 mb-1">
               Safety Order Type
               {useBudgetCalculator && (
@@ -819,6 +1376,65 @@ function DCABudgetConfigForm({
           expression={safetyOrderExpression}
           onChange={(expression) => updateConfig('safety_order_conditions', expression)}
         />
+
+        {/* Per-safety-order customization (advanced, toggle-gated) */}
+        <div className="mt-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={soCustomEnabled}
+              onChange={(e) => handleSoToggle(e.target.checked)}
+              className="rounded border-slate-600 bg-slate-700 text-blue-500"
+            />
+            Customize per safety order (advanced)
+          </label>
+          {soCustomEnabled && (
+            <div className="mt-3 space-y-3">
+              <div
+                role="radiogroup"
+                aria-label="Per-order condition mode"
+                className="flex items-center gap-4 text-sm text-slate-300"
+              >
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="so-custom-mode"
+                    checked={soMode === 'escalate'}
+                    onChange={() => handleSoModeChange('escalate')}
+                    className="accent-blue-500"
+                  />
+                  Escalate timeframes
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="so-custom-mode"
+                    checked={soMode === 'custom'}
+                    onChange={() => handleSoModeChange('custom')}
+                    className="accent-blue-500"
+                  />
+                  Custom conditions
+                </label>
+              </div>
+              <p className="text-xs text-slate-500">
+                {soMode === 'escalate'
+                  ? 'Each order inherits the global set with its own timeframe ladder.'
+                  : 'Each order carries its own condition set, seeded from the global one.'}
+              </p>
+              {emptyCustomSoInDraft != null && (
+                <p className="text-xs text-red-400">
+                  SO{emptyCustomSoInDraft} has no conditions — it will never fill. Saving is blocked until it has conditions.
+                </p>
+              )}
+              {totalSoRows === 0 && (
+                <p className="text-xs text-slate-500">
+                  No safety orders configured — raise Max Safety Orders to customize per order.
+                </p>
+              )}
+              {soDraft.map(renderSoRow)}
+            </div>
+          )}
+        </div>
 
         {/* Volume/Step Scaling - always visible */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 pt-4 border-t border-slate-600">
