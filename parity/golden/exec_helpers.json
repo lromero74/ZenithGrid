@@ -1,0 +1,5991 @@
+{
+ "buy_identity": [
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": null,
+   "expected": null,
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": "cid-1",
+   "entry_authorization": null,
+   "expected": "cid-1",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": "cid-1",
+   "entry_authorization": null,
+   "error": "ValueError",
+   "position": {
+    "account_id": 6,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": "",
+   "entry_authorization": null,
+   "expected": "",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": {
+    "stable_order_identity": "auth-9"
+   },
+   "expected": "auth-9",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": {
+    "stable_order_identity": null
+   },
+   "expected": null,
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": {
+    "stable_order_identity": "auth-9"
+   },
+   "expected": "auth-9",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": "cid-1",
+   "entry_authorization": {
+    "stable_order_identity": "auth-9"
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": "",
+   "entry_authorization": {
+    "stable_order_identity": "auth-9"
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": null,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": {
+    "stable_order_identity": "auth-9"
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": null,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "client_order_id": null,
+   "entry_authorization": {},
+   "error": "AttributeError",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  }
+ ],
+ "clamp_sell": [
+  {
+   "available": 1.5,
+   "expected": {
+    "base_amount": 1.5,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 1.5
+  },
+  {
+   "available": 1.49999999,
+   "expected": {
+    "base_amount": 1.49849999,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1.5
+  },
+  {
+   "available": 1.0,
+   "expected": {
+    "base_amount": 0.999,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1.00000001
+  },
+  {
+   "available": 2.0,
+   "expected": {
+    "base_amount": 1.0,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 1.0
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1.0
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 0.0
+  },
+  {
+   "available": 5.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 0.0
+  },
+  {
+   "available": -2.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 4,
+   "recorded": -1.0
+  },
+  {
+   "available": 5.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": -1.0
+  },
+  {
+   "available": 5.7,
+   "expected": {
+    "base_amount": 5.0,
+    "clamped": false
+   },
+   "precision": 0,
+   "recorded": 5.7
+  },
+  {
+   "available": 0.32099999999999995,
+   "expected": {
+    "base_amount": 0.32,
+    "clamped": false
+   },
+   "precision": 2,
+   "recorded": 0.32099999999999995
+  },
+  {
+   "available": 0.0004,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 1.0
+  },
+  {
+   "available": 100.0,
+   "expected": {
+    "base_amount": 99.9,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 123.456789
+  },
+  {
+   "available": 4.9e-07,
+   "expected": {
+    "base_amount": 4.9e-07,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 4.9e-07
+  },
+  {
+   "available": 1.0,
+   "error": "ValueError",
+   "precision": 8,
+   "recorded": "nan"
+  },
+  {
+   "available": "nan",
+   "expected": {
+    "base_amount": 1.0,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 1.0
+  },
+  {
+   "available": "inf",
+   "error": "OverflowError",
+   "precision": 8,
+   "recorded": "inf"
+  },
+  {
+   "available": 1.0,
+   "expected": {
+    "base_amount": 0.999,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": "inf"
+  },
+  {
+   "available": 6.857050380859615e-07,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 1e-06
+  },
+  {
+   "available": 1.0905591031393345,
+   "expected": {
+    "base_amount": 1.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": 1.0
+  },
+  {
+   "available": 3.777705978089851,
+   "expected": {
+    "base_amount": 3.7,
+    "clamped": true
+   },
+   "precision": 1,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 8.95902884117794,
+   "expected": {
+    "base_amount": 8.0,
+    "clamped": true
+   },
+   "precision": 0,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 6.883793281681728,
+   "expected": {
+    "base_amount": 6.8769,
+    "clamped": true
+   },
+   "precision": 4,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 5.300335059770556,
+   "expected": {
+    "base_amount": 5.29503472,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 5.633195488459217,
+   "expected": {
+    "base_amount": 5.627562,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 6.464069503983803,
+   "expected": {
+    "base_amount": 6.0,
+    "clamped": true
+   },
+   "precision": 0,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 0.3385555864915902,
+   "expected": {
+    "base_amount": 0.338217,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 0.5
+  },
+  {
+   "available": 0.8393660499253962,
+   "expected": {
+    "base_amount": 0.83852668,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1.0
+  },
+  {
+   "available": 2.2430887172394662,
+   "expected": {
+    "base_amount": 2.2408,
+    "clamped": true
+   },
+   "precision": 4,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 17.189613322333976,
+   "expected": {
+    "base_amount": 12.345678,
+    "clamped": false
+   },
+   "precision": 6,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 17.84021924838665,
+   "expected": {
+    "base_amount": 12.3,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 0.1552832690798713,
+   "expected": {
+    "base_amount": 0.1551,
+    "clamped": true
+   },
+   "precision": 4,
+   "recorded": 0.5
+  },
+  {
+   "available": 7.734414272453132e-07,
+   "expected": {
+    "base_amount": 7.7e-07,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1e-06
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 6,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.16741571475757194,
+   "expected": {
+    "base_amount": 0.1,
+    "clamped": true
+   },
+   "precision": 1,
+   "recorded": 1.0
+  },
+  {
+   "available": 0.46250500988372656,
+   "expected": {
+    "base_amount": 0.4,
+    "clamped": true
+   },
+   "precision": 1,
+   "recorded": 0.5
+  },
+  {
+   "available": 0.7075595186227872,
+   "expected": {
+    "base_amount": 0.5,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 0.5
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": 0.0
+  },
+  {
+   "available": 1.5674427122470224e-07,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 1e-06
+  },
+  {
+   "available": 8.857643652404042e-07,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": true
+   },
+   "precision": 0,
+   "recorded": 1e-06
+  },
+  {
+   "available": 1.2553347556651084,
+   "expected": {
+    "base_amount": 1.254079,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 0.4157656537305364,
+   "expected": {
+    "base_amount": 0.415349,
+    "clamped": true
+   },
+   "precision": 6,
+   "recorded": 0.5
+  },
+  {
+   "available": 2.880239881538622e-07,
+   "expected": {
+    "base_amount": 2.8e-07,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1e-06
+  },
+  {
+   "available": 0.20971819036086498,
+   "expected": {
+    "base_amount": 0.2,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 1.0
+  },
+  {
+   "available": 1.3808753923606045e-06,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": 1e-06
+  },
+  {
+   "available": 1.0316485309316364e-06,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 1e-06
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.17110283153927736,
+   "expected": {
+    "base_amount": 0.17093172,
+    "clamped": true
+   },
+   "precision": 8,
+   "recorded": 1.0
+  },
+  {
+   "available": 4.691428311798821,
+   "expected": {
+    "base_amount": 4.68,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 12.3456789
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 8,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.0,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 0.0
+  },
+  {
+   "available": 0.8842590678720648,
+   "expected": {
+    "base_amount": 0.8833,
+    "clamped": true
+   },
+   "precision": 4,
+   "recorded": 1.0
+  },
+  {
+   "available": 0.13673936021930835,
+   "expected": {
+    "base_amount": 0.13,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 0.5
+  },
+  {
+   "available": 1.0602022118777268,
+   "expected": {
+    "base_amount": 1.0,
+    "clamped": false
+   },
+   "precision": 4,
+   "recorded": 1.0
+  },
+  {
+   "available": 1.1189596734555762e-06,
+   "expected": {
+    "base_amount": 0.0,
+    "clamped": false
+   },
+   "precision": 1,
+   "recorded": 1e-06
+  },
+  {
+   "available": 7.15266147885469,
+   "expected": {
+    "base_amount": 7.14,
+    "clamped": true
+   },
+   "precision": 2,
+   "recorded": 12.3456789
+  }
+ ],
+ "close_totals": [
+  {
+   "expected": {
+    "profit_percentage": 10.0,
+    "profit_quote": 10.0,
+    "returned_total_profit": 10.0,
+    "total_quote_received": 110.0
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 10.0,
+   "quote_received": 110.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 6.25,
+    "profit_quote": 7.0,
+    "returned_total_profit": 7.0,
+    "total_quote_received": 120.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 2.0,
+   "quote_received": 20.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 100.0,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 100.0,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": -0.0,
+    "profit_quote": -0.0,
+    "total_quote_received": -0.0
+   },
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 113.63636363636364,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": 3.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": -33.33333333333333,
+    "profit_quote": -10.0,
+    "returned_total_profit": -10.0,
+    "total_quote_received": 20.0
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": -5.0,
+    "total_quote_received": 10.0
+   },
+   "profit_quote": -5.0,
+   "quote_received": 10.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.0,
+    "profit_quote": 50.0,
+    "returned_total_profit": 50.0,
+    "total_quote_received": 200.0
+   },
+   "position": {
+    "exit_fees_quote": 150.0,
+    "profit_quote": 50.0,
+    "total_quote_received": 200.0
+   },
+   "profit_quote": 0.0,
+   "quote_received": 0.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 100.0,
+    "profit_quote": 50.0,
+    "returned_total_profit": 50.0,
+    "total_quote_received": 200.0
+   },
+   "position": {
+    "exit_fees_quote": 100.0,
+    "profit_quote": 50.0,
+    "total_quote_received": 200.0
+   },
+   "profit_quote": 0.0,
+   "quote_received": 0.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.0,
+    "profit_quote": 50.0,
+    "returned_total_profit": 50.0,
+    "total_quote_received": 200.0
+   },
+   "position": {
+    "exit_fees_quote": 300.0,
+    "profit_quote": 50.0,
+    "total_quote_received": 200.0
+   },
+   "profit_quote": 0.0,
+   "quote_received": 0.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 2499949.999996945,
+    "profit_quote": 49.999,
+    "returned_total_profit": 49.999,
+    "total_quote_received": 200.0
+   },
+   "position": {
+    "exit_fees_quote": 149.999,
+    "profit_quote": 49.999,
+    "total_quote_received": 200.0
+   },
+   "profit_quote": 0.0,
+   "quote_received": 0.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 11.111111111123456,
+    "profit_quote": 100000010000.0,
+    "returned_total_profit": 100000010000.0,
+    "total_quote_received": 1000000100000.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 100000000000.0,
+    "total_quote_received": 1000000000000.0
+   },
+   "profit_quote": 10000.0,
+   "quote_received": 100000.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 150.00000000000003,
+    "profit_quote": 0.015,
+    "returned_total_profit": 0.015,
+    "total_quote_received": 0.03
+   },
+   "position": {
+    "exit_fees_quote": 0.005,
+    "profit_quote": 0.01,
+    "total_quote_received": 0.02
+   },
+   "profit_quote": 0.005,
+   "quote_received": 0.01
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.0,
+    "profit_quote": 0.25,
+    "returned_total_profit": 0.25,
+    "total_quote_received": 0.5
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 0.25,
+   "quote_received": 0.5
+  },
+  {
+   "expected": {
+    "profit_percentage": 2.0232259543989675,
+    "profit_quote": 2.9379720117622625,
+    "returned_total_profit": 2.9379720117622625,
+    "total_quote_received": 149.15022600516437
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": null
+   },
+   "profit_quote": -2.0620279882377375,
+   "quote_received": 149.15022600516437
+  },
+  {
+   "expected": {
+    "profit_percentage": 2.2228307405580643,
+    "profit_quote": 6.096115861172862,
+    "returned_total_profit": 6.096115861172862,
+    "total_quote_received": 280.3462308133518
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 6.096115861172862,
+   "quote_received": 180.34623081335178
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.6107342810380046,
+    "profit_quote": 1.438179514652834,
+    "returned_total_profit": 1.438179514652834,
+    "total_quote_received": 236.9218520880185
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 1.438179514652834,
+   "quote_received": 136.9218520880185
+  },
+  {
+   "expected": {
+    "profit_percentage": -22.138547685230506,
+    "profit_quote": -4.393292896296728,
+    "returned_total_profit": -4.393292896296728,
+    "total_quote_received": 16.451246857445412
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": null
+   },
+   "profit_quote": -4.393292896296728,
+   "quote_received": 16.451246857445412
+  },
+  {
+   "expected": {
+    "profit_percentage": 11.085626531609078,
+    "profit_quote": 12.33924818137459,
+    "returned_total_profit": 12.33924818137459,
+    "total_quote_received": 123.64778041625539
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 7.33924818137459,
+   "quote_received": 123.64778041625539
+  },
+  {
+   "expected": {
+    "profit_percentage": -15.243917283523242,
+    "profit_quote": -8.745265645185718,
+    "returned_total_profit": -8.745265645185718,
+    "total_quote_received": 48.62362112146088
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -8.745265645185718,
+   "quote_received": 48.62362112146088
+  },
+  {
+   "expected": {
+    "profit_percentage": 4.84172951014849,
+    "profit_quote": 5.994810512677608,
+    "returned_total_profit": 5.994810512677608,
+    "total_quote_received": 129.81028802153486
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 0.9948105126776081,
+   "quote_received": 129.81028802153486
+  },
+  {
+   "expected": {
+    "profit_percentage": -41.415080589637384,
+    "profit_quote": -2.597897454334703,
+    "returned_total_profit": -2.597897454334703,
+    "total_quote_received": 4.674932194546222
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -2.597897454334703,
+   "quote_received": 4.674932194546222
+  },
+  {
+   "expected": {
+    "profit_percentage": 1.3071648401672442,
+    "profit_quote": 1.2263687835886135,
+    "returned_total_profit": 1.2263687835886135,
+    "total_quote_received": 95.0453536509988
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": null
+   },
+   "profit_quote": -3.7736312164113865,
+   "quote_received": 95.0453536509988
+  },
+  {
+   "expected": {
+    "profit_percentage": -0.6978976144185922,
+    "profit_quote": -1.3547569408858635,
+    "returned_total_profit": -1.3547569408858635,
+    "total_quote_received": 193.76496963455037
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -6.3547569408858635,
+   "quote_received": 193.76496963455037
+  },
+  {
+   "expected": {
+    "profit_percentage": 5.285913800859258,
+    "profit_quote": 0.841340029427295,
+    "returned_total_profit": 0.841340029427295,
+    "total_quote_received": 17.757983038069057
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 0.841340029427295,
+   "quote_received": 17.757983038069057
+  },
+  {
+   "expected": {
+    "profit_percentage": 13.637147148822383,
+    "profit_quote": 12.777871191018242,
+    "returned_total_profit": 12.777871191018242,
+    "total_quote_received": 107.47687620704652
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 7.777871191018242,
+   "quote_received": 7.476876207046512
+  },
+  {
+   "expected": {
+    "profit_percentage": 2.0962418168342767,
+    "profit_quote": 3.1677188688967277,
+    "returned_total_profit": 3.1677188688967277,
+    "total_quote_received": 155.28191015435561
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 3.1677188688967277,
+   "quote_received": 155.28191015435561
+  },
+  {
+   "expected": {
+    "profit_percentage": 78.01612800673237,
+    "profit_quote": 2.7037776010617325,
+    "returned_total_profit": 2.7037776010617325,
+    "total_quote_received": 7.169442547710214
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -2.2962223989382675,
+   "quote_received": 7.169442547710214
+  },
+  {
+   "expected": {
+    "profit_percentage": -3.0349313565208718,
+    "profit_quote": -8.521636740065293,
+    "returned_total_profit": -8.521636740065293,
+    "total_quote_received": 272.26351913358087
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -8.521636740065293,
+   "quote_received": 172.26351913358087
+  },
+  {
+   "expected": {
+    "profit_percentage": -2.5511536884966817,
+    "profit_quote": -7.069622366211286,
+    "returned_total_profit": -7.069622366211286,
+    "total_quote_received": 270.04509628396943
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -7.069622366211286,
+   "quote_received": 170.04509628396943
+  },
+  {
+   "expected": {
+    "profit_percentage": 4.619154329132013,
+    "profit_quote": 5.679947343585505,
+    "returned_total_profit": 5.679947343585505,
+    "total_quote_received": 129.6450387622311
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 5.679947343585505,
+   "quote_received": 129.6450387622311
+  },
+  {
+   "expected": {
+    "profit_percentage": -3.279095731103554,
+    "profit_quote": -4.94223305009732,
+    "returned_total_profit": -4.94223305009732,
+    "total_quote_received": 145.77715593322006
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": null,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -4.94223305009732,
+   "quote_received": 145.77715593322006
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.07600186764902361,
+    "profit_quote": 0.1817091043502863,
+    "returned_total_profit": 0.1817091043502863,
+    "total_quote_received": 239.26676052626848
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 0.1817091043502863,
+   "quote_received": 139.26676052626848
+  },
+  {
+   "expected": {
+    "profit_percentage": 7.69828992255065,
+    "profit_quote": 11.440148931554447,
+    "returned_total_profit": 11.440148931554447,
+    "total_quote_received": 161.04651536681618
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": null
+   },
+   "profit_quote": 6.440148931554447,
+   "quote_received": 161.04651536681618
+  },
+  {
+   "expected": {
+    "profit_percentage": 15.742639215873922,
+    "profit_quote": 8.143436710089293,
+    "returned_total_profit": 8.143436710089293,
+    "total_quote_received": 59.87197217622604
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 8.143436710089293,
+   "quote_received": 59.87197217622604
+  },
+  {
+   "expected": {
+    "profit_percentage": 1.6294942030862198,
+    "profit_quote": 4.6190361443931955,
+    "returned_total_profit": 4.6190361443931955,
+    "total_quote_received": 289.0834471036259
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -0.38096385560680446,
+   "quote_received": 189.0834471036259
+  },
+  {
+   "expected": {
+    "profit_percentage": -2.4237949648860373,
+    "profit_quote": -2.6139534848618435,
+    "returned_total_profit": -2.6139534848618435,
+    "total_quote_received": 105.23153356048101
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -7.6139534848618435,
+   "quote_received": 105.23153356048101
+  },
+  {
+   "expected": {
+    "profit_percentage": 1.5024381612195106,
+    "profit_quote": 2.6938350995063587,
+    "returned_total_profit": 2.6938350995063587,
+    "total_quote_received": 181.9914041468611
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 2.6938350995063587,
+   "quote_received": 81.9914041468611
+  },
+  {
+   "expected": {
+    "profit_percentage": -7.27797424273051,
+    "profit_quote": -4.572696386281072,
+    "returned_total_profit": -4.572696386281072,
+    "total_quote_received": 58.25655023888303
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -4.572696386281072,
+   "quote_received": 58.25655023888303
+  },
+  {
+   "expected": {
+    "profit_percentage": 6.018098260267042,
+    "profit_quote": 9.67931409262464,
+    "returned_total_profit": 9.67931409262464,
+    "total_quote_received": 171.51607138736412
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": null
+   },
+   "profit_quote": 9.67931409262464,
+   "quote_received": 171.51607138736412
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.11218838594279268,
+    "profit_quote": 0.20401923327939642,
+    "returned_total_profit": 0.20401923327939642,
+    "total_quote_received": 182.05816711577972
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": 0.20401923327939642,
+   "quote_received": 182.05816711577972
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.5780683547655211,
+    "profit_quote": 1.6107751797052057,
+    "returned_total_profit": 1.6107751797052057,
+    "total_quote_received": 280.25864898670096
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -3.3892248202947943,
+   "quote_received": 180.25864898670096
+  },
+  {
+   "expected": {
+    "profit_percentage": -3.162128565276584,
+    "profit_quote": -3.356846873480494,
+    "returned_total_profit": -3.356846873480494,
+    "total_quote_received": 102.8009770158489
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": -3.356846873480494,
+   "quote_received": 102.8009770158489
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.03356605139910653,
+    "profit_quote": 0.050773733331261894,
+    "returned_total_profit": 0.050773733331261894,
+    "total_quote_received": 152.31590983037424
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 0.050773733331261894,
+   "quote_received": 152.31590983037424
+  },
+  {
+   "expected": {
+    "profit_percentage": 32.27470279306911,
+    "profit_quote": 10.852598446730077,
+    "returned_total_profit": 10.852598446730077,
+    "total_quote_received": 45.47830994068887
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 5.0,
+    "total_quote_received": null
+   },
+   "profit_quote": 5.852598446730077,
+   "quote_received": 45.47830994068887
+  },
+  {
+   "expected": {
+    "profit_percentage": -1.5495574104914274,
+    "profit_quote": -4.462551866260609,
+    "returned_total_profit": -4.462551866260609,
+    "total_quote_received": 283.5262529399682
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -4.462551866260609,
+   "quote_received": 183.52625293996817
+  },
+  {
+   "expected": {
+    "profit_percentage": 3.416901685415813,
+    "profit_quote": 5.277200585712535,
+    "returned_total_profit": 5.277200585712535,
+    "total_quote_received": 159.72122829177565
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 5.277200585712535,
+   "quote_received": 159.72122829177565
+  },
+  {
+   "expected": {
+    "profit_percentage": -4.957488046290966,
+    "profit_quote": -1.9861100661582967,
+    "returned_total_profit": -1.9861100661582967,
+    "total_quote_received": 39.07672110182083
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": null
+   },
+   "profit_quote": -1.9861100661582967,
+   "quote_received": 39.07672110182083
+  },
+  {
+   "expected": {
+    "profit_percentage": 15.709961638429585,
+    "profit_quote": 7.553567736076495,
+    "returned_total_profit": 7.553567736076495,
+    "total_quote_received": 55.63495653844643
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 7.553567736076495,
+   "quote_received": 55.63495653844643
+  },
+  {
+   "expected": {
+    "profit_percentage": 11.026867534053867,
+    "profit_quote": 1.9628022168382948,
+    "returned_total_profit": 1.9628022168382948,
+    "total_quote_received": 19.76298173995894
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 1.9628022168382948,
+   "quote_received": 19.76298173995894
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.3135680485503578,
+    "profit_quote": 0.37133042771318614,
+    "returned_total_profit": 0.37133042771318614,
+    "total_quote_received": 118.79233327856709
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": null
+   },
+   "profit_quote": 0.37133042771318614,
+   "quote_received": 118.79233327856709
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.2809405220101839,
+    "profit_quote": 0.5911106657384657,
+    "returned_total_profit": 0.5911106657384657,
+    "total_quote_received": 210.99531348737287
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": -4.408889334261534,
+   "quote_received": 110.99531348737285
+  },
+  {
+   "expected": {
+    "profit_percentage": 0.8793808230270043,
+    "profit_quote": 1.5293398716050497,
+    "returned_total_profit": 1.5293398716050497,
+    "total_quote_received": 175.44032718888093
+   },
+   "position": {
+    "exit_fees_quote": 0.0,
+    "profit_quote": null,
+    "total_quote_received": 100.0
+   },
+   "profit_quote": 1.5293398716050497,
+   "quote_received": 75.44032718888094
+  },
+  {
+   "expected": {
+    "profit_percentage": 2.583119391063565,
+    "profit_quote": 4.532631247148469,
+    "returned_total_profit": 4.532631247148469,
+    "total_quote_received": 180.0038565737571
+   },
+   "position": {
+    "exit_fees_quote": null,
+    "profit_quote": 5.0,
+    "total_quote_received": 0.0
+   },
+   "profit_quote": -0.4673687528515309,
+   "quote_received": 180.0038565737571
+  }
+ ],
+ "cooldown": [
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": 0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": -5,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 60,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 60,
+   "expected": 90.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268860000000,
+   "cooldown_seconds": 60,
+   "expected": 120.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268861000000,
+   "cooldown_seconds": 60,
+   "expected": 121.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268859999999,
+   "cooldown_seconds": 60,
+   "expected": 119.999999
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 60,
+   "expected": 60.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767272399000000,
+   "cooldown_seconds": 3600,
+   "expected": 7199.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800250000,
+   "cooldown_seconds": 0.5,
+   "expected": 0.75
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 60.000001,
+   "expected": 60.000001999999995
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": "nan",
+   "error": "ValueError"
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": "inf",
+   "error": "OverflowError"
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 1.0,
+   "expected": 31.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 1.0,
+   "expected": 91.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 1.0,
+   "expected": 31.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 1.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 60.0,
+   "expected": 150.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 60.0,
+   "expected": 60.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3690.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 60.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 60.0,
+   "expected": 60.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3690.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3600.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 3600.0,
+   "expected": 3600.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 60.0,
+   "expected": 60.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 1.0,
+   "expected": 31.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3600.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 1.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268860000000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3660.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 1.0,
+   "expected": 31.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 60.0,
+   "expected": 60.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 60.0,
+   "expected": 60.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000000,
+   "cooldown_seconds": 60.0,
+   "expected": 60.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268860000000,
+   "cooldown_seconds": 3600.0,
+   "expected": 3660.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": null,
+   "cooldown_seconds": 1.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 1.0,
+   "expected": 91.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268890000000,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268860000000,
+   "cooldown_seconds": 60.0,
+   "expected": 120.0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800000001,
+   "cooldown_seconds": 1.0,
+   "expected": 1.000001
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268830000000,
+   "cooldown_seconds": 0.0,
+   "expected": 0
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 60.0,
+   "expected": 60.5
+  },
+  {
+   "checked_at_micros": 1767268800000000,
+   "closed_at_micros": 1767268800500000,
+   "cooldown_seconds": 1.0,
+   "expected": 1.5
+  }
+ ],
+ "deployed_quote": [
+  {
+   "expected": 100.0,
+   "position": {
+    "direction": "long",
+    "total_quote_spent": 100.0
+   }
+  },
+  {
+   "expected": 100.0,
+   "position": {
+    "total_quote_spent": 100.0
+   }
+  },
+  {
+   "expected": 42.0,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 42.0,
+    "total_quote_spent": 100.0
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "short"
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": null
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "SHORT",
+    "short_total_sold_quote": 7.0
+   }
+  },
+  {
+   "expected": 3.0,
+   "position": {
+    "direction": null,
+    "total_quote_spent": 3.0
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "long"
+   }
+  },
+  {
+   "expected": 5.0,
+   "position": {
+    "direction": "long",
+    "total_quote_spent": 5
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "long",
+    "total_quote_spent": 0.0
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 0.0
+   }
+  },
+  {
+   "expected": -4.5,
+   "position": {
+    "direction": "long",
+    "total_quote_spent": -4.5
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "long",
+    "total_quote_spent": -0.0
+   }
+  },
+  {
+   "expected": 0.0,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": -0.0
+   }
+  },
+  {
+   "expected": 69.60721564564237,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 338.5702081929086,
+    "total_quote_spent": 69.60721564564237
+   }
+  },
+  {
+   "expected": 225.74483283375085,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 225.74483283375085,
+    "total_quote_spent": 493.38485131147013
+   }
+  },
+  {
+   "expected": 450.9962329553024,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 474.2965796590908,
+    "total_quote_spent": 450.9962329553024
+   }
+  },
+  {
+   "expected": 416.8905530004441,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 393.67233969348433,
+    "total_quote_spent": 416.8905530004441
+   }
+  },
+  {
+   "expected": 189.71781313139334,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 28.006579054378477,
+    "total_quote_spent": 189.71781313139334
+   }
+  },
+  {
+   "expected": 154.81753652710884,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 154.81753652710884,
+    "total_quote_spent": 14.750092219856793
+   }
+  },
+  {
+   "expected": 485.7233031191922,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 485.7233031191922,
+    "total_quote_spent": 233.65702756671658
+   }
+  },
+  {
+   "expected": 399.9697777207302,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 328.56630421817283,
+    "total_quote_spent": 399.9697777207302
+   }
+  },
+  {
+   "expected": 369.7290118519591,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 22.899912014482936,
+    "total_quote_spent": 369.7290118519591
+   }
+  },
+  {
+   "expected": 6.797939389923013,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 6.797939389923013,
+    "total_quote_spent": 377.95248459516614
+   }
+  },
+  {
+   "expected": 172.47501550724488,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 172.47501550724488,
+    "total_quote_spent": 452.1272163068876
+   }
+  },
+  {
+   "expected": 323.7967916691935,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 89.10519899734199,
+    "total_quote_spent": 323.7967916691935
+   }
+  },
+  {
+   "expected": 449.8703162327245,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 449.8703162327245,
+    "total_quote_spent": 185.10725350219064
+   }
+  },
+  {
+   "expected": 469.6086233279502,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 90.0684032429736,
+    "total_quote_spent": 469.6086233279502
+   }
+  },
+  {
+   "expected": 236.13478541200934,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 236.13478541200934,
+    "total_quote_spent": 7.315658771242129
+   }
+  },
+  {
+   "expected": 366.3187216036011,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 146.78339542864148,
+    "total_quote_spent": 366.3187216036011
+   }
+  },
+  {
+   "expected": 391.5153071283444,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 391.5153071283444,
+    "total_quote_spent": 66.4086975569293
+   }
+  },
+  {
+   "expected": 442.8214625533676,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 78.75894117087951,
+    "total_quote_spent": 442.8214625533676
+   }
+  },
+  {
+   "expected": 29.83449810840899,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 29.83449810840899,
+    "total_quote_spent": 490.1445385995411
+   }
+  },
+  {
+   "expected": 264.353434638202,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 264.353434638202,
+    "total_quote_spent": 274.5473867147143
+   }
+  },
+  {
+   "expected": 206.31574712918177,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 206.31574712918177,
+    "total_quote_spent": 256.07056357892384
+   }
+  },
+  {
+   "expected": 26.307782601387164,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 26.307782601387164,
+    "total_quote_spent": 205.5754801455112
+   }
+  },
+  {
+   "expected": 81.41955473307311,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 81.41955473307311,
+    "total_quote_spent": 18.87102362013332
+   }
+  },
+  {
+   "expected": 418.864538745571,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 288.326381802168,
+    "total_quote_spent": 418.864538745571
+   }
+  },
+  {
+   "expected": 415.2515158764694,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 490.9239945655588,
+    "total_quote_spent": 415.2515158764694
+   }
+  },
+  {
+   "expected": 67.90779942022095,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 67.90779942022095,
+    "total_quote_spent": 481.0815397236858
+   }
+  },
+  {
+   "expected": 35.61549482648374,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 7.07821407403697,
+    "total_quote_spent": 35.61549482648374
+   }
+  },
+  {
+   "expected": 446.2565662877585,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 32.92322048219265,
+    "total_quote_spent": 446.2565662877585
+   }
+  },
+  {
+   "expected": 14.544520579253263,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 14.544520579253263,
+    "total_quote_spent": 162.66450893918122
+   }
+  },
+  {
+   "expected": 81.33996440320234,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 81.33996440320234,
+    "total_quote_spent": 410.73744492646375
+   }
+  },
+  {
+   "expected": 498.8128884723544,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 442.5448984655292,
+    "total_quote_spent": 498.8128884723544
+   }
+  },
+  {
+   "expected": 333.52851333140165,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 461.3696605549552,
+    "total_quote_spent": 333.52851333140165
+   }
+  },
+  {
+   "expected": 185.54605541694357,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 188.2248488174062,
+    "total_quote_spent": 185.54605541694357
+   }
+  },
+  {
+   "expected": 195.10453207356625,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 195.10453207356625,
+    "total_quote_spent": 155.53233569918666
+   }
+  },
+  {
+   "expected": 349.45272652976956,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 349.45272652976956,
+    "total_quote_spent": 16.68973347595931
+   }
+  },
+  {
+   "expected": 495.135236558925,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 396.63901020537446,
+    "total_quote_spent": 495.135236558925
+   }
+  },
+  {
+   "expected": 195.5048282332369,
+   "position": {
+    "direction": "short",
+    "short_total_sold_quote": 195.5048282332369,
+    "total_quote_spent": 188.33608554286113
+   }
+  },
+  {
+   "expected": 461.87296444066993,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 473.81340783565906,
+    "total_quote_spent": 461.87296444066993
+   }
+  },
+  {
+   "expected": 348.36655038888034,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 18.234937836513808,
+    "total_quote_spent": 348.36655038888034
+   }
+  },
+  {
+   "expected": 81.72740701925841,
+   "position": {
+    "direction": "long",
+    "short_total_sold_quote": 393.7769265407892,
+    "total_quote_spent": 81.72740701925841
+   }
+  }
+ ],
+ "extract_order_id": [
+  {
+   "expected": "",
+   "response": {}
+  },
+  {
+   "expected": "top-1",
+   "response": {
+    "order_id": "top-1"
+   }
+  },
+  {
+   "expected": "",
+   "response": {
+    "order_id": ""
+   }
+  },
+  {
+   "expected": "nest-1",
+   "response": {
+    "success_response": {
+     "order_id": "nest-1"
+    }
+   }
+  },
+  {
+   "expected": "top-2",
+   "response": {
+    "order_id": "top-2",
+    "success_response": {
+     "order_id": ""
+    }
+   }
+  },
+  {
+   "expected": "top-3",
+   "response": {
+    "order_id": "top-3",
+    "success_response": {
+     "order_id": null
+    }
+   }
+  },
+  {
+   "expected": null,
+   "response": {
+    "order_id": null,
+    "success_response": {
+     "order_id": null
+    }
+   }
+  },
+  {
+   "expected": "top-4",
+   "response": {
+    "order_id": "top-4",
+    "success_response": null
+   }
+  },
+  {
+   "expected": "top-5",
+   "response": {
+    "order_id": "top-5",
+    "success_response": {}
+   }
+  },
+  {
+   "expected": "top-6",
+   "response": {
+    "order_id": "top-6",
+    "success_response": "nope"
+   }
+  },
+  {
+   "expected": "top-7",
+   "response": {
+    "order_id": "top-7",
+    "success_response": [
+     "x"
+    ]
+   }
+  },
+  {
+   "expected": 123,
+   "response": {
+    "success_response": {
+     "order_id": 123
+    }
+   }
+  },
+  {
+   "expected": "top-8",
+   "response": {
+    "order_id": "top-8",
+    "success_response": {
+     "order_id": 0
+    }
+   }
+  },
+  {
+   "expected": "0",
+   "response": {
+    "success_response": {
+     "order_id": "0"
+    }
+   }
+  },
+  {
+   "expected": true,
+   "response": {
+    "success_response": {
+     "order_id": true
+    }
+   }
+  },
+  {
+   "expected": "top-9",
+   "response": {
+    "order_id": "top-9",
+    "success_response": {
+     "order_id": false
+    }
+   }
+  },
+  {
+   "expected": "n",
+   "response": {
+    "order_id": "top-10",
+    "success_response": {
+     "order_id": "n"
+    }
+   }
+  },
+  {
+   "expected": "",
+   "response": [
+    "not",
+    "a",
+    "dict"
+   ]
+  },
+  {
+   "expected": "",
+   "response": "a string"
+  },
+  {
+   "expected": "",
+   "response": null
+  },
+  {
+   "expected": "",
+   "response": 7
+  }
+ ],
+ "fill_complete": [
+  {
+   "actual_base_sold": 1.0,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": false,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 0.0,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": false,
+   "quote_received": 0.0,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": -1.0
+  },
+  {
+   "actual_base_sold": 100.0,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 99.0,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 98.999999999,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 101.0,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.32,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 0.321
+  },
+  {
+   "actual_base_sold": 0.321,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 0.321
+  },
+  {
+   "actual_base_sold": 0.0099,
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 0.01
+  },
+  {
+   "actual_base_sold": 1e-08,
+   "expected": true,
+   "quote_received": 1e-08,
+   "reconciled": true,
+   "requested_base": 1e-08
+  },
+  {
+   "actual_base_sold": "nan",
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": false,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": "nan"
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": true,
+   "quote_received": "nan",
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": "inf",
+   "expected": true,
+   "quote_received": 1.0,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0,
+   "expected": true,
+   "quote_received": "inf",
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0433052504140476,
+   "expected": true,
+   "quote_received": 1.245765918765651,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 97.12842737487094,
+   "expected": false,
+   "quote_received": 1.7837805210879518,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.4529122451509571,
+   "expected": false,
+   "quote_received": 1.9692045460799397,
+   "reconciled": false,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 1.0222474758126197,
+   "expected": true,
+   "quote_received": 1.7559714613546344,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 0.46765547954668907,
+   "expected": false,
+   "quote_received": 1.6344750246186834,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.5067266426372973,
+   "expected": true,
+   "quote_received": 1.3774554668310082,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 102.92072525163849,
+   "expected": false,
+   "quote_received": 1.973145754277315,
+   "reconciled": false,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 92.48166924209804,
+   "expected": false,
+   "quote_received": 0.5650705772828439,
+   "reconciled": false,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 96.03535704269639,
+   "expected": false,
+   "quote_received": 1.315546315947888,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 97.62165573504856,
+   "expected": false,
+   "quote_received": 0.05791511940685368,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 92.36484294289603,
+   "expected": false,
+   "quote_received": 1.4767643897582,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.5071165997131413,
+   "expected": true,
+   "quote_received": 0.7158249519925504,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 97.83482507272531,
+   "expected": false,
+   "quote_received": 1.701937396457971,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 99.27073234669325,
+   "expected": false,
+   "quote_received": 0.8644867594558421,
+   "reconciled": false,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.6502825697434739,
+   "expected": false,
+   "quote_received": 0.6638459226871669,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 1.0082685608430877,
+   "expected": true,
+   "quote_received": 0.3021442883410117,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 0.47717068334443336,
+   "expected": false,
+   "quote_received": 1.2876083675751042,
+   "reconciled": false,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 0.17099462001590815,
+   "expected": false,
+   "quote_received": 1.2800325406584157,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 91.07491027091173,
+   "expected": false,
+   "quote_received": 0.6830521863125758,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 91.99968294701037,
+   "expected": false,
+   "quote_received": 1.4895643260369065,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.2913432915186869,
+   "expected": false,
+   "quote_received": 0.6249540938137124,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 96.8596907437119,
+   "expected": false,
+   "quote_received": 0.25530164817512,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.11803801206611964,
+   "expected": false,
+   "quote_received": 0.5600757754187522,
+   "reconciled": false,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 1.0136275242112225,
+   "expected": false,
+   "quote_received": 1.143456733316117,
+   "reconciled": false,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 0.9390415715731844,
+   "expected": false,
+   "quote_received": 0.7642067013693297,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 1.0395197619631387,
+   "expected": true,
+   "quote_received": 1.4894452180382334,
+   "reconciled": true,
+   "requested_base": 1.0
+  },
+  {
+   "actual_base_sold": 0.5763529132565378,
+   "expected": false,
+   "quote_received": 0.28456717849618895,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 0.47048836962877805,
+   "expected": false,
+   "quote_received": 0.3986299084832179,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.3658590887109706,
+   "expected": false,
+   "quote_received": 0.4086395733398298,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 0.4828761512158821,
+   "expected": false,
+   "quote_received": 1.6295696106225814,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.5036756420297972,
+   "expected": true,
+   "quote_received": 0.7936525433971331,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.4993316631087099,
+   "expected": true,
+   "quote_received": 1.705813497142627,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.4901159821526554,
+   "expected": false,
+   "quote_received": 1.2469266476164123,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.5129537872144512,
+   "expected": true,
+   "quote_received": 0.5274594149003582,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.9353484367381394,
+   "expected": false,
+   "quote_received": 1.4581124761720141,
+   "reconciled": true,
+   "requested_base": 0.0
+  },
+  {
+   "actual_base_sold": 0.45101570328975893,
+   "expected": false,
+   "quote_received": 0.6366564230287599,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 0.4947047445055537,
+   "expected": false,
+   "quote_received": 1.3445501658130399,
+   "reconciled": true,
+   "requested_base": 0.5
+  },
+  {
+   "actual_base_sold": 100.54166187869156,
+   "expected": true,
+   "quote_received": 0.06516353983789736,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 98.70107824134202,
+   "expected": false,
+   "quote_received": 0.8675048132141479,
+   "reconciled": true,
+   "requested_base": 100.0
+  },
+  {
+   "actual_base_sold": 0.9919771430537061,
+   "expected": false,
+   "quote_received": 1.41689533832977,
+   "reconciled": false,
+   "requested_base": 1.0
+  }
+ ],
+ "live_spread": [
+  {
+   "config": null,
+   "expected": true,
+   "strategy_type": "market_making"
+  },
+  {
+   "config": {},
+   "expected": true,
+   "strategy_type": "spatial_arbitrage"
+  },
+  {
+   "config": null,
+   "expected": false,
+   "strategy_type": "Market_Making"
+  },
+  {
+   "config": null,
+   "expected": false,
+   "strategy_type": null
+  },
+  {
+   "config": {},
+   "expected": false,
+   "strategy_type": "macd"
+  },
+  {
+   "config": null,
+   "expected": false,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "spread_pct": 0
+   },
+   "expected": true,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "spread_pct": null
+   },
+   "expected": true,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": {
+     "type": "spread_pct"
+    }
+   },
+   "expected": true,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": {
+     "type": "other"
+    }
+   },
+   "expected": false,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": [
+     {
+      "b": {
+       "spread_pct": 1
+      }
+     }
+    ]
+   },
+   "expected": true,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": [
+     1,
+     2,
+     "spread_pct"
+    ]
+   },
+   "expected": false,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": [
+     [
+      {
+       "type": "spread_pct"
+      }
+     ]
+    ]
+   },
+   "expected": true,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "conditions": [
+     {
+      "indicator": "spread_pct"
+     }
+    ]
+   },
+   "expected": false,
+   "strategy_type": "x"
+  },
+  {
+   "config": {
+    "a": {
+     "b": {
+      "c": {
+       "type": "spread_pct"
+      }
+     }
+    }
+   },
+   "expected": true,
+   "strategy_type": "x"
+  }
+ ],
+ "mid_price": [
+  {
+   "expected": 101.0,
+   "ticker": {
+    "best_ask": 102.0,
+    "best_bid": 100.0
+   }
+  },
+  {
+   "expected": 2.0,
+   "ticker": {
+    "best_ask": 3,
+    "best_bid": 1
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": -1
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 2
+   }
+  },
+  {
+   "expected": 15.0,
+   "ticker": {
+    "ask": 20,
+    "bid": 10
+   }
+  },
+  {
+   "expected": 15.0,
+   "ticker": {
+    "ask": 20,
+    "best_ask": null,
+    "best_bid": null,
+    "bid": 10
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {}
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": "inf",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": "inf"
+   }
+  },
+  {
+   "expected": 11.0,
+   "ticker": {
+    "best_ask": "11.5",
+    "best_bid": "10.5"
+   }
+  },
+  {
+   "error": "ValueError",
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": "abc"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": null,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": "inf",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": null,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": null,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": null,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": 51.25,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": 51.25,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": 50.75,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": 1.0,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  }
+ ],
+ "passive_limit": [
+  {
+   "expected": 100.5,
+   "side": "BUY",
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 100.5,
+   "side": "buy",
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 100.5,
+   "side": "Buy",
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 101.0,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 101.0,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 99.25,
+   "side": "BUY",
+   "ticker": {
+    "bid": 99.25
+   }
+  },
+  {
+   "expected": 101.75,
+   "side": "SELL",
+   "ticker": {
+    "ask": 101.75
+   }
+  },
+  {
+   "expected": 99.25,
+   "side": "BUY",
+   "ticker": {
+    "best_bid": null,
+    "bid": 99.25
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "best_bid": 0,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {}
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": null
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {}
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": null
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "best_ask": 5
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "best_bid": 5
+   }
+  },
+  {
+   "expected": -3.0,
+   "side": "SELL",
+   "ticker": {
+    "ask": -3
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "ask": 0.0,
+    "best_ask": 0.0
+   }
+  },
+  {
+   "expected": "nan",
+   "side": "BUY",
+   "ticker": {
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": "inf",
+   "side": "BUY",
+   "ticker": {
+    "best_bid": "inf"
+   }
+  },
+  {
+   "expected": 12.5,
+   "side": "SELL",
+   "ticker": {
+    "ask": "12.5"
+   }
+  },
+  {
+   "error": "ValueError",
+   "side": "BUY",
+   "ticker": {
+    "best_bid": "abc"
+   }
+  },
+  {
+   "expected": "nan",
+   "side": "BUY",
+   "ticker": {
+    "best_ask": null,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "buy",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": 100.5,
+   "side": "buy",
+   "ticker": {
+    "ask": -3.0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": "inf",
+   "side": "sell",
+   "ticker": {
+    "ask": "inf",
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "ask": "inf",
+    "bid": null
+   }
+  },
+  {
+   "expected": -2.0,
+   "side": "buy",
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": -2.0
+   }
+  },
+  {
+   "expected": -2.0,
+   "side": "BUY",
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "SELL",
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "buy",
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "sell",
+   "ticker": {
+    "ask": 101.5,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": "nan",
+   "side": "buy",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": -2.0,
+   "side": "buy",
+   "ticker": {
+    "ask": null,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": null,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "buy",
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "sell",
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": 100.5,
+   "side": "BUY",
+   "ticker": {
+    "ask": null,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": 100.5,
+   "side": "BUY",
+   "ticker": {
+    "ask": 0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "SELL",
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "buy",
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "sell",
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "ask": "inf",
+    "bid": 0
+   }
+  },
+  {
+   "expected": -2.0,
+   "side": "buy",
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": "nan",
+   "side": "BUY",
+   "ticker": {
+    "ask": -3.0,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": -3.0,
+   "side": "sell",
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": 101.5,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": null
+   }
+  },
+  {
+   "expected": -2.0,
+   "side": "buy",
+   "ticker": {
+    "ask": "inf",
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "SELL",
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "side": "BUY",
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": 1.0,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "side": "sell",
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  }
+ ],
+ "pending_order": [
+  {
+   "base_amount": 0.04,
+   "bot_id": 22,
+   "expected": {
+    "base_amount": 0.04,
+    "bot_id": 22,
+    "created_at": "2026-10-13T12:34:56.789012+00:00",
+    "is_post_only": false,
+    "limit_price": 2500.0,
+    "order_id": "oid-1",
+    "order_type": "LIMIT",
+    "position_id": 11,
+    "product_id": "ETH-USD",
+    "quote_amount": 100.0,
+    "side": "BUY",
+    "status": "pending",
+    "trade_type": "initial"
+   },
+   "is_post_only": false,
+   "limit_price": 2500.0,
+   "now_iso": "2026-10-13T12:34:56.789012+00:00",
+   "order_id": "oid-1",
+   "position_id": 11,
+   "product_id": "ETH-USD",
+   "quote_amount": 100.0,
+   "side": "BUY",
+   "trade_type": "initial"
+  },
+  {
+   "base_amount": 0.005,
+   "bot_id": 22,
+   "expected": {
+    "base_amount": 0.005,
+    "bot_id": 22,
+    "created_at": "2026-10-13T12:34:56.789012+00:00",
+    "is_post_only": true,
+    "limit_price": 50000.0,
+    "order_id": "oid-2",
+    "order_type": "LIMIT",
+    "position_id": 11,
+    "product_id": "BTC-USD",
+    "quote_amount": 250.0,
+    "side": "BUY",
+    "status": "pending",
+    "trade_type": "safety_order_1"
+   },
+   "is_post_only": true,
+   "limit_price": 50000.0,
+   "now_iso": "2026-10-13T12:34:56.789012+00:00",
+   "order_id": "oid-2",
+   "position_id": 11,
+   "product_id": "BTC-USD",
+   "quote_amount": 250.0,
+   "side": "BUY",
+   "trade_type": "safety_order_1"
+  },
+  {
+   "base_amount": 9.7599,
+   "bot_id": null,
+   "expected": {
+    "base_amount": 9.7599,
+    "bot_id": null,
+    "created_at": "2026-10-13T12:34:56.789012+00:00",
+    "is_post_only": false,
+    "limit_price": 0.05123,
+    "order_id": "oid-3",
+    "order_type": "LIMIT",
+    "position_id": null,
+    "product_id": "ETH-BTC",
+    "quote_amount": 0.5,
+    "side": "SELL",
+    "status": "pending",
+    "trade_type": "sell"
+   },
+   "is_post_only": false,
+   "limit_price": 0.05123,
+   "now_iso": "2026-10-13T12:34:56.789012+00:00",
+   "order_id": "oid-3",
+   "position_id": null,
+   "product_id": "ETH-BTC",
+   "quote_amount": 0.5,
+   "side": "SELL",
+   "trade_type": "sell"
+  },
+  {
+   "base_amount": 0.0,
+   "bot_id": 2,
+   "expected": {
+    "base_amount": 0.0,
+    "bot_id": 2,
+    "created_at": "2026-10-13T12:34:56.789012+00:00",
+    "is_post_only": false,
+    "limit_price": 1.0,
+    "order_id": "",
+    "order_type": "LIMIT",
+    "position_id": 1,
+    "product_id": "X-USD",
+    "quote_amount": 0.0,
+    "side": "BUY",
+    "status": "pending",
+    "trade_type": "dca"
+   },
+   "is_post_only": false,
+   "limit_price": 1.0,
+   "now_iso": "2026-10-13T12:34:56.789012+00:00",
+   "order_id": "",
+   "position_id": 1,
+   "product_id": "X-USD",
+   "quote_amount": 0.0,
+   "side": "BUY",
+   "trade_type": "dca"
+  }
+ ],
+ "propguard": [
+  {
+   "expected": null,
+   "response": {}
+  },
+  {
+   "expected": null,
+   "response": {
+    "blocked_by": null
+   }
+  },
+  {
+   "expected": null,
+   "response": {
+    "blocked_by": "riskguard"
+   }
+  },
+  {
+   "expected": null,
+   "response": {
+    "blocked_by": true
+   }
+  },
+  {
+   "expected": "PropGuard blocked: Safety check failed",
+   "response": {
+    "blocked_by": "propguard"
+   }
+  },
+  {
+   "expected": "PropGuard blocked: Daily loss cap hit",
+   "response": {
+    "blocked_by": "propguard",
+    "error": "Daily loss cap hit"
+   }
+  },
+  {
+   "expected": "PropGuard blocked: None",
+   "response": {
+    "blocked_by": "propguard",
+    "error": null
+   }
+  },
+  {
+   "expected": "PropGuard blocked: 5",
+   "response": {
+    "blocked_by": "propguard",
+    "error": 5
+   }
+  },
+  {
+   "expected": "PropGuard blocked: 1.5",
+   "response": {
+    "blocked_by": "propguard",
+    "error": 1.5
+   }
+  },
+  {
+   "expected": "PropGuard blocked: 0",
+   "response": {
+    "blocked_by": "propguard",
+    "error": 0
+   }
+  },
+  {
+   "expected": "PropGuard blocked: True",
+   "response": {
+    "blocked_by": "propguard",
+    "error": true
+   }
+  },
+  {
+   "expected": "PropGuard blocked: False",
+   "response": {
+    "blocked_by": "propguard",
+    "error": false
+   }
+  },
+  {
+   "expected": "PropGuard blocked: ",
+   "response": {
+    "blocked_by": "propguard",
+    "error": ""
+   }
+  },
+  {
+   "expected": "PropGuard blocked: 0.001",
+   "response": {
+    "blocked_by": "propguard",
+    "error": 0.001
+   }
+  }
+ ],
+ "resolve_execution": [
+  {
+   "config": null,
+   "execution_override": "market",
+   "expected": "market",
+   "leg": "take_profit_order_type"
+  },
+  {
+   "config": null,
+   "execution_override": "post_only_limit",
+   "expected": "post_only_limit",
+   "leg": "base_execution_type"
+  },
+  {
+   "config": {
+    "take_profit_order_type": "limit"
+   },
+   "execution_override": "limit",
+   "expected": "limit",
+   "leg": "take_profit_order_type"
+  },
+  {
+   "config": {
+    "take_profit_order_type": "limit"
+   },
+   "execution_override": null,
+   "expected": "limit",
+   "leg": "take_profit_order_type"
+  },
+  {
+   "config": {
+    "base_execution_type": "limit"
+   },
+   "execution_override": "junk",
+   "expected": "limit",
+   "leg": "base_execution_type"
+  },
+  {
+   "config": null,
+   "execution_override": null,
+   "expected": "market",
+   "leg": "dca_execution_type"
+  },
+  {
+   "config": {},
+   "execution_override": null,
+   "expected": "market",
+   "leg": "dca_execution_type"
+  },
+  {
+   "config": {
+    "dca_execution_type": null
+   },
+   "execution_override": null,
+   "expected": null,
+   "leg": "dca_execution_type"
+  },
+  {
+   "config": {
+    "dca_execution_type": 5
+   },
+   "execution_override": null,
+   "expected": 5,
+   "leg": "dca_execution_type"
+  },
+  {
+   "config": {
+    "base_execution_type": "market"
+   },
+   "execution_override": "post_only_limit",
+   "expected": "post_only_limit",
+   "leg": "base_execution_type"
+  },
+  {
+   "config": {
+    "base_execution_type": "limit"
+   },
+   "execution_override": true,
+   "expected": "limit",
+   "leg": "base_execution_type"
+  }
+ ],
+ "so_exhausted": [
+  {
+   "expected": true,
+   "max_safety_orders": 3,
+   "positions": []
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": []
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 4,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "dca_levels": 0,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "side": "sell"
+      },
+      {
+       "side": "sell"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "SHORT",
+     "trades": [
+      {
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    },
+    {
+     "trades": [
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    },
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "has_trades": false
+    }
+   ]
+  },
+  {
+   "error": "ValueError",
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "trades": [
+      {
+       "side": "buy"
+      },
+      {
+       "dca_levels": "abc",
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 1,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 1,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 1,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      },
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 3,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": null,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 2,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 1,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "short",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 1,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": []
+    }
+   ]
+  },
+  {
+   "expected": false,
+   "max_safety_orders": 2,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "sell"
+      },
+      {
+       "dca_levels": null,
+       "side": "sell"
+      },
+      {
+       "dca_levels": 1,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "expected": true,
+   "max_safety_orders": 0,
+   "positions": [
+    {
+     "direction": "long",
+     "trades": [
+      {
+       "dca_levels": 3,
+       "side": "buy"
+      },
+      {
+       "dca_levels": 2,
+       "side": "buy"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "spread_pct": [
+  {
+   "expected": 0.9950248756218906,
+   "ticker": {
+    "best_ask": 101.0,
+    "best_bid": 100.0
+   }
+  },
+  {
+   "expected": -0.9950248756218906,
+   "ticker": {
+    "best_ask": 100.0,
+    "best_bid": 101.0
+   }
+  },
+  {
+   "expected": 0.0,
+   "ticker": {
+    "best_ask": 1,
+    "best_bid": 1
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 101,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 1
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": -1
+   }
+  },
+  {
+   "expected": 0.9950248756218906,
+   "ticker": {
+    "ask": 101.0,
+    "bid": 100.0
+   }
+  },
+  {
+   "expected": 1.9801980198019802,
+   "ticker": {
+    "ask": 102.0,
+    "best_ask": null,
+    "best_bid": null,
+    "bid": 100.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {}
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": "nan",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": 1
+   }
+  },
+  {
+   "error": "ValueError",
+   "ticker": {
+    "best_ask": 2,
+    "best_bid": "abc"
+   }
+  },
+  {
+   "expected": 66.66666666666666,
+   "ticker": {
+    "best_ask": 2e-08,
+    "best_bid": 1e-08
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": null,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": "nan",
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": null,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": null,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": null,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 0,
+    "bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": 196.09756097560975,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": 0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": -3.0,
+    "bid": "nan"
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": -3.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": 196.09756097560975,
+   "ticker": {
+    "best_ask": 101.5,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": "inf",
+    "best_bid": null
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": "inf",
+    "bid": -2.0
+   }
+  },
+  {
+   "expected": -196.0591133004926,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 100.5
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "ask": 101.5,
+    "bid": null
+   }
+  },
+  {
+   "expected": 0.0,
+   "ticker": {
+    "best_ask": 1.0,
+    "best_bid": 1.0
+   }
+  },
+  {
+   "expected": null,
+   "ticker": {
+    "best_ask": 0,
+    "best_bid": 0
+   }
+  }
+ ],
+ "stable_account": [
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "expected": 5,
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": null,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 0,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 0,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": -3,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": -3,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": true,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": true,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": false,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": false,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5.0,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5.0,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": "5",
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": "5",
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 6,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "expected": 5,
+   "position": {
+    "account_id": 5.0,
+    "bot_id": 9
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": true,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": 10
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": null
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": null
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": true
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": true
+   }
+  },
+  {
+   "bot": {
+    "account_id": 5,
+    "bot_id": 9
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 5,
+    "bot_id": "9"
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 2,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 2,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "expected": 3,
+   "position": {
+    "account_id": 3,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 4,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "expected": 3,
+   "position": {
+    "account_id": 3,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 4,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 2,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "expected": 4,
+   "position": {
+    "account_id": 4,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 1,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "expected": 4,
+   "position": {
+    "account_id": 4,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 2,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "expected": 2,
+   "position": {
+    "account_id": 2,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 1,
+    "bot_id": 1
+   },
+   "expected": 1,
+   "position": {
+    "account_id": 1,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 4,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 1
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "expected": 4,
+   "position": {
+    "account_id": 4,
+    "bot_id": 4
+   }
+  },
+  {
+   "bot": {
+    "account_id": 4,
+    "bot_id": 4
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 4,
+    "bot_id": 2
+   }
+  },
+  {
+   "bot": {
+    "account_id": 2,
+    "bot_id": 2
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 2,
+    "bot_id": 3
+   }
+  },
+  {
+   "bot": {
+    "account_id": 3,
+    "bot_id": 3
+   },
+   "error": "ValueError",
+   "position": {
+    "account_id": 3,
+    "bot_id": 2
+   }
+  }
+ ]
+}
