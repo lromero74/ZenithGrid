@@ -1953,6 +1953,7 @@
       "CanonicalCloseFinalizer": [
         "__init__",
         "_attested_empty_native_close",
+        "_close_reference_requirements",
         "_ordered_close_ends",
         "_ready_close_batches",
         "finalization_telemetry",
