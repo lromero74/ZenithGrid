@@ -26,6 +26,7 @@ from app.models.trading import BotRebalancerGroup
 from app.services.rebalance.adaptive_budgets import ADAPTIVE_INTENSITIES
 from app.services.rebalance.dynamic_max import resolve_visible_dynamic_max_status
 from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
+from app.services.rebalance.soft_block_weights import get_effective_rebalancer_weights
 from app.services.account.account_access import accessible_accounts_filter
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,13 @@ async def get_rebalancer_state(
     result = []
     for currency, currency_bots in sorted(by_currency.items()):
         group = groups.get(currency)
+        # Soft-block v1.1: server-authoritative effective weights (zero-weight
+        # redistribution). Never raises — fails open to target == effective.
+        try:
+            effective = await get_effective_rebalancer_weights(db, account_id, currency)
+        except Exception as exc:
+            logger.warning("Effective rebalancer weights failed open for account %s: %s", account_id, exc)
+            effective = {}
         bot_list = []
         for b in currency_bots:
             bot_resp = BotResponse.model_validate(b)
@@ -80,7 +88,11 @@ async def get_rebalancer_state(
             bot_resp.rebalancer_bot_overweight = is_rebalancer_bot_overweight(b.id)
             bot_resp.quote_currency = b.get_quote_currency()
             sanitize_bot_response(bot_resp, b, reveal_secret=False)
-            bot_list.append(bot_resp.model_dump())
+            dumped = bot_resp.model_dump()
+            weights = effective.get(b.id)
+            dumped["soft_blocked"] = bool(weights["soft_blocked"]) if weights else False
+            dumped["effective_pct"] = float(weights["effective_pct"]) if weights else None
+            bot_list.append(dumped)
 
         ceiling = group.max_total_pct if group else 100.0
         floor = getattr(group, "max_floor_pct", None) if group else None
