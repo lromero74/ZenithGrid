@@ -14,6 +14,22 @@ from app.market_stream.pipeline import StreamCandlePipeline
 BASE_TIME = datetime(2026, 7, 12, 12, 0, tzinfo=timezone.utc)
 
 
+def make_redis_mock() -> AsyncMock:
+    """Redis test double matching the real client API.
+
+    Real ``redis.asyncio`` ``pipeline()`` is a SYNC factory returning a
+    pipeline object with an ASYNC ``execute()``. A bare ``AsyncMock()``
+    makes ``pipeline()`` return an unawaited coroutine (teardown
+    RuntimeWarning under -W error) and swallows the adopt/heal path in
+    ``except Exception``. Mirror the real shape instead.
+    """
+    redis = AsyncMock()
+    pipe = MagicMock()
+    pipe.execute = AsyncMock(return_value=[])
+    redis.pipeline = MagicMock(return_value=pipe)
+    return redis
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count,target,requirements", [
     (6, "THREE_MINUTE", {"ONE_MINUTE": 6, "THREE_MINUTE": 2}),
@@ -146,7 +162,7 @@ def test_repair_gap_anchors_are_scoped_to_requested_series():
 
 @pytest.mark.asyncio
 async def test_reconnect_repair_keeps_inherited_gap_diagnostic_after_current_bucket_clears():
-    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline = StreamCandlePipeline(redis=make_redis_mock())
     key = ("BTC-USD", "ONE_MINUTE")
     pipeline.configure_requirements({key: 1})
     old_bucket = int(BASE_TIME.timestamp()) - 3_600
@@ -249,7 +265,7 @@ async def test_initial_evidence_gap_baseline_returns_only_current_gap_series():
 
 @pytest.mark.asyncio
 async def test_rest_confirmed_empty_backfill_settles_only_synthetic_gap_baseline():
-    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline = StreamCandlePipeline(redis=make_redis_mock())
     key = ("BTC-USD", "ONE_MINUTE")
     pipeline.configure_requirements({key: 1})
     synthetic = ClosedCandle(**{
