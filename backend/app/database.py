@@ -195,6 +195,12 @@ def get_sync_engine():
         else:
             # Long-running prod: validate/recycle pooled conns so a stale one doesn't
             # raise OperationalError on the next use after an idle period.
+            # Pool capacity comes from the ResourcePlan sync slice so the sync
+            # path stays inside the pg budget (QueuePool would default to 5+10).
+            _sync_rp = get_resource_plan()
+            kwargs["pool_size"] = _sync_rp.sync_pool_size
+            kwargs["max_overflow"] = _sync_rp.sync_pool_overflow
+            kwargs["pool_timeout"] = 10  # Fail fast instead of hanging 30s
             kwargs["pool_pre_ping"] = True
             kwargs["pool_recycle"] = 3600
             kwargs["connect_args"] = {
