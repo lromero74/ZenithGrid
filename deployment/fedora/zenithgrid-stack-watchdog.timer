@@ -1,0 +1,14 @@
+# Run the postgres+redis stack watchdog every 2 minutes so a clean stop of
+# either data service is noticed within minutes, not hours (2026-10-15: 12h
+# outage). Independent of zenithgrid.target on purpose (see the .service).
+[Unit]
+Description=ZenithGrid postgres+redis stack watchdog, every 2 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+Persistent=true
+Unit=zenithgrid-stack-watchdog.service
+
+[Install]
+WantedBy=timers.target
