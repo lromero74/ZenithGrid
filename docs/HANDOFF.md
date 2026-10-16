@@ -614,3 +614,21 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
 - Lesson: the old mock-seam test asserted the positional call convention but
   could not catch the real-signature mismatch — direct-call regression test
   added (test_page_summary_direct.py).
+
+## 2026-10-16 — v3.62.23 warmup exit-4 investigated: chronic, not a regression
+
+- watch_warmup.py exited 4 (EVALUATION STALLED) at ~91%: eval_done frozen
+  ~14732, pct 91→81 on universe resync, pending backlog ~4194.
+- Root cause is pre-existing pair slowness, NOT v3.62.23: pair-task timeouts
+  (120s cap) ran 2-3/min for hours pre-deploy vs ~1-2.4/min post-deploy
+  (decreasing); stale-cycle warnings hit many scan bots pre-deploy (104 in
+  one hour, incl. Bot 47); log errors are routine delisted-product 404s
+  (IP-USD, FIL-BTC, GRT-BTC, BADGER-USD). Zero QueuePool errors, zero web
+  500s, fills flowing throughout.
+- v3.62.23's session settle is safe here: each pair task owns its session
+  (bot_runner.py:533) with a wait_for timeout, so commits are session-local
+  and a hung pair cannot hang a bot. Residual ~10min idle-in-xact SELECTs
+  turn over (new PIDs) — bounded mid-cycle reads, likely Phase-3 analysis
+  mixing strategy DB reads with AI waits (settle gap, followup).
+- Followups banked: Phase-3 read/AI interleave, PER_PAIR_COST refit,
+  pair-timeout tuning for exotic pairs.
