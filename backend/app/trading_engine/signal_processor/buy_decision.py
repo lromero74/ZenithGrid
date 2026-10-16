@@ -378,6 +378,41 @@ async def _evaluate_blacklist_category(
     return False, coin_category, block_reason
 
 
+async def _evaluate_soft_block(
+    ctx: TradeContext, position: Optional[Position],
+) -> Optional[str]:
+    """Refuse new positions on the account's bottom-N realized-PnL pairs.
+
+    Returns the user-facing block reason, or None when the deal may proceed.
+    DCA/adds to open positions (position is not None) are exempt, as are
+    accounts with no config, a disabled switch, or N=0.
+    """
+    if position is not None:
+        return None
+    account_id = ctx.bot.account_id
+    if account_id is None:
+        return None
+    from app.services.soft_block_service import get_soft_blocked_pairs
+
+    try:
+        blocked = await get_soft_blocked_pairs(ctx.db, account_id)
+    except Exception as exc:
+        # Fail open like the collapse gate: a soft-block lookup error must
+        # never halt trading; the pair simply stays eligible this cycle.
+        logger.warning("Soft-block lookup failed open for account %s: %s", account_id, exc)
+        return None
+    entry = blocked.get(ctx.product_id)
+    if entry is None:
+        return None
+    reason = (
+        f"{ctx.product_id} is soft-blocked: ranked #{entry['rank']} loser by 30d realized PnL "
+        f"({entry['pnl_usd']:+.2f} USD) on this account; new deals only (open deals unaffected)"
+    )
+    logger.debug(f"Should buy: FALSE - {reason}")
+    logger.info(f"  🚫 soft-block (loser): {reason}")
+    return reason
+
+
 async def _decide_buy(
     ctx: TradeContext, signal_data: Dict[str, Any],
     position: Optional[Position], quote_balance: float,
@@ -439,6 +474,11 @@ async def _decide_buy(
         if not allowed:
             _release_ceiling_reservation()
             return False, 0, block_reason
+
+        soft_block_reason = await _evaluate_soft_block(ctx, position)
+        if soft_block_reason is not None:
+            _release_ceiling_reservation()
+            return False, 0, soft_block_reason
 
         collapse_block = await _safe_new_deal_block(ctx)
         if collapse_block is not None:
