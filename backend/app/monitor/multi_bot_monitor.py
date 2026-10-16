@@ -705,6 +705,20 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                 continue
         return bots_to_process
 
+    def _back_off_due_check(self, bot_id: int, bot_check_interval: int | None) -> None:
+        """Push a failed bot's next check out by a bounded backoff.
+
+        The success path records a cycle + next check, so without this a bot
+        that fails fast (timeout, error, no exchange) stays due and
+        hot-retries on every 10s tick without ever completing a cycle.
+        Bounded by the bot's own check interval; budgets unchanged.
+        """
+        backoff = min(
+            bot_check_interval or BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
+            BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
+        )
+        self._bot_next_check[bot_id] = int(utcnow_epoch()) + backoff
+
     async def _run_bot_wave(self, bots_to_process: List[tuple]) -> None:
         """Dispatch the due bots concurrently under the bot semaphore, budgeting
         each task's wall clock only after its slot is acquired."""
@@ -741,11 +755,15 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
                     # (hot-retry). Back off instead, bounded by the bot's own
                     # check interval, and leave a timed-out cycle marker so
                     # check_stale reads slow-vs-dead. Timeout budgets unchanged.
-                    backoff = min(
-                        bot_check_interval or BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
-                        BOT_TASK_TIMEOUT_BACKOFF_SECONDS,
-                    )
-                    self._bot_next_check[bot_id] = int(utcnow_epoch()) + backoff
+                    self._back_off_due_check(bot_id, bot_check_interval)
+                    bot_cycles.record_timeout(bot_id, interval=bot_check_interval)
+                except Exception as e:
+                    # Same hot-retry trap as the timeout arm: a deterministically
+                    # broken bot would otherwise stay due and re-dispatch every
+                    # 10s tick. Back off identically and leave the marker so
+                    # check_stale reads slow-vs-dead, not starvation.
+                    logger.error(f"Error in bot task bot-{bot_id}-{bot_name}: {e}", exc_info=True)
+                    self._back_off_due_check(bot_id, bot_check_interval)
                     bot_cycles.record_timeout(bot_id, interval=bot_check_interval)
 
         tasks = [
