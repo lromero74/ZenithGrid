@@ -378,9 +378,9 @@ async def test_page_summary_passes_required_account_to_every_source():
     ):
         result = await get_positions_summary(account_id=7, db=db, current_user=user)
 
-    completed.assert_awaited_once_with(7, db, user)
-    realized.assert_awaited_once_with(7, db, user)
-    balances.assert_awaited_once_with(db, user, 7)
+    completed.assert_awaited_once_with(account_id=7, db=db, current_user=user)
+    realized.assert_awaited_once_with(account_id=7, db=db, current_user=user)
+    balances.assert_awaited_once_with(db=db, current_user=user, account_id=7)
     assert result == {
         "completed_stats": {"total_trades": 2},
         "realized_pnl": {"alltime_profit_usd": 4.0},
