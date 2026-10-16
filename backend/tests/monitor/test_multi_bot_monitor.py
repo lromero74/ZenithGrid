@@ -2556,6 +2556,90 @@ class TestBotTaskTimeoutBackoff:
 
 
 # ===========================================================================
+# Class: TestBotErrorBackoff
+# ===========================================================================
+
+
+class TestBotErrorBackoff:
+    """A bot task that fails fast (error, no exchange) must back off, not hot-retry.
+
+    F1 covered wait_for TimeoutError; the error and no-exchange paths still
+    left _bot_next_check untouched, so a deterministically-broken bot stayed
+    due and re-dispatched on every 10s tick without ever completing a cycle
+    (stuck stale + hot-retry hammering).
+    """
+
+    @pytest.mark.asyncio
+    async def test_error_escapes_wave_with_backoff(self, db_session):
+        """RED: a non-timeout exception from _process_single_bot must advance
+        _bot_next_check, record a timed-out cycle marker, and keep the bot out
+        of the next due-work list."""
+        from app.services.loop_health import bot_cycles
+
+        monitor = MultiBotMonitor()
+
+        async def _boom(bot_id, bot_name, needs_ai_analysis, **_kwargs):
+            raise RuntimeError("exchange exploded")
+
+        bot = _make_bot(bot_id=1, name="Broken", strategy_config={"max_concurrent_deals": 1})
+        before = int(utcnow_epoch())
+        try:
+            with patch.object(monitor, "_process_single_bot", side_effect=_boom):
+                await monitor._run_bot_wave([(bot.id, bot.name, False, 300, 60)])
+
+            # Backed off: not due again on the next 10s loop tick ...
+            assert monitor._bot_next_check[bot.id] > before
+            # ... but not parked past its own check interval either.
+            assert monitor._bot_next_check[bot.id] <= before + 300
+            # Absent from the next due-work list.
+            due = await monitor._collect_due_bots(db_session, [bot])
+            assert [entry[0] for entry in due] == []
+            # Slow-vs-dead marker recorded so check_stale does not cry starvation.
+            assert bot_cycles.snapshot()[str(bot.id)]["timeout_count"] == 1
+        finally:
+            bot_cycles.forget(bot.id)
+
+    @pytest.mark.asyncio
+    async def test_no_exchange_backs_off(self, db_session):
+        """RED: _process_single_bot with no exchange client must advance
+        _bot_next_check instead of staying due every 10s tick."""
+        from app.models import Bot as BotModel
+
+        monitor = MultiBotMonitor()
+        row = BotModel(name="NoCreds", strategy_type="macd_dca", strategy_config={})
+        db_session.add(row)
+        await db_session.flush()
+        before = int(utcnow_epoch())
+        with patch.object(monitor, "get_exchange_for_bot", new=AsyncMock(return_value=None)):
+            await monitor._process_single_bot(row.id, row.name, False, bot_check_interval=300)
+        assert monitor._bot_next_check[row.id] > before
+        assert monitor._bot_next_check[row.id] <= before + 300
+
+    @pytest.mark.asyncio
+    async def test_process_error_backs_off(self, db_session):
+        """RED: _process_single_bot's own except-Exception arm must advance
+        _bot_next_check and record the slow-vs-dead marker."""
+        from app.models import Bot as BotModel
+        from app.services.loop_health import bot_cycles
+
+        monitor = MultiBotMonitor()
+        row = BotModel(name="Crashy", strategy_type="macd_dca", strategy_config={})
+        db_session.add(row)
+        await db_session.flush()
+        before = int(utcnow_epoch())
+        try:
+            with patch.object(
+                monitor, "get_exchange_for_bot", new=AsyncMock(return_value=_make_exchange())
+            ), patch.object(monitor, "process_bot", side_effect=RuntimeError("pair scan exploded")):
+                await monitor._process_single_bot(row.id, row.name, False, bot_check_interval=300)
+            assert monitor._bot_next_check[row.id] > before
+            assert monitor._bot_next_check[row.id] <= before + 300
+            assert bot_cycles.snapshot()[str(row.id)]["timeout_count"] == 1
+        finally:
+            bot_cycles.forget(row.id)
+
+
+# ===========================================================================
 # Class: TestUnknownListingFailClosed
 # ===========================================================================
 

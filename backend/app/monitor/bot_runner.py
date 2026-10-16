@@ -290,6 +290,9 @@ class BotRunnerMixin:
                 local_bot = result.scalar_one_or_none()
                 if not local_bot:
                     logger.warning(f"Bot {bot_id} not found in DB")
+                    # No cycle or next check was recorded: back off so the bot
+                    # is not re-dispatched on every 10s tick (hot-retry).
+                    self._back_off_due_check(bot_id, bot_check_interval)
                     return
 
                 # Get exchange client for this bot (per-user/per-account)
@@ -299,6 +302,10 @@ class BotRunnerMixin:
                         f"No exchange client for bot {local_bot.name}"
                         f" (account_id={local_bot.account_id})"
                     )
+                    # A credential-less bot never completes a cycle: without
+                    # this it stays due and hot-retries every 10s tick,
+                    # reading stale forever. Back off instead.
+                    self._back_off_due_check(bot_id, bot_check_interval)
                     return
 
                 # Set exchange in task-local context (each asyncio.Task gets its own copy)
@@ -341,6 +348,11 @@ class BotRunnerMixin:
 
             except Exception as e:
                 logger.error(f"Error processing bot {bot_name}: {e}", exc_info=True)
+                # The cycle never completed and no next check was stored: back
+                # off (bounded by the bot's own interval) and leave the
+                # slow-vs-dead marker, or the bot hot-retries every 10s tick.
+                self._back_off_due_check(bot_id, bot_check_interval)
+                bot_cycles.record_timeout(bot_id, interval=bot_check_interval)
 
 
 async def _load_positions_and_feed_gate(runner, db: AsyncSession, bot: Bot):
