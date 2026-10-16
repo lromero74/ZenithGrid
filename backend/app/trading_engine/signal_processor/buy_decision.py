@@ -23,6 +23,7 @@ from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
 from app.trading_engine.restricted_pairs import check_pair_tradable, venue_for_bot
 from app.trading_engine.signal_processor.collapse_gate import _safe_new_deal_block
+from app.trading_engine.signal_processor.soft_block_gate import _evaluate_soft_block
 from app.trading_engine.cancel_safe import (
     OrderFinalizeFailedDuringCancellation,
     buy_budget_exhausted,
@@ -376,41 +377,6 @@ async def _evaluate_blacklist_category(
     logger.debug(f"Should buy: FALSE - {block_reason}")
     logger.info(f"  🚫 {coin_category} (blocked): {block_reason}")
     return False, coin_category, block_reason
-
-
-async def _evaluate_soft_block(
-    ctx: TradeContext, position: Optional[Position],
-) -> Optional[str]:
-    """Refuse new positions on the account's bottom-N realized-PnL pairs.
-
-    Returns the user-facing block reason, or None when the deal may proceed.
-    DCA/adds to open positions (position is not None) are exempt, as are
-    accounts with no config, a disabled switch, or N=0.
-    """
-    if position is not None:
-        return None
-    account_id = ctx.bot.account_id
-    if account_id is None:
-        return None
-    from app.services.soft_block_service import get_soft_blocked_pairs
-
-    try:
-        blocked = await get_soft_blocked_pairs(ctx.db, account_id)
-    except Exception as exc:
-        # Fail open like the collapse gate: a soft-block lookup error must
-        # never halt trading; the pair simply stays eligible this cycle.
-        logger.warning("Soft-block lookup failed open for account %s: %s", account_id, exc)
-        return None
-    entry = blocked.get(ctx.product_id)
-    if entry is None:
-        return None
-    reason = (
-        f"{ctx.product_id} is soft-blocked: ranked #{entry['rank']} loser by 30d realized PnL "
-        f"({entry['pnl_usd']:+.2f} USD) on this account; new deals only (open deals unaffected)"
-    )
-    logger.debug(f"Should buy: FALSE - {reason}")
-    logger.info(f"  🚫 soft-block (loser): {reason}")
-    return reason
 
 
 async def _decide_buy(

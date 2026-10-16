@@ -6306,7 +6306,6 @@
       "_decide_buy_dca",
       "_dispatch_buy_order",
       "_evaluate_blacklist_category",
-      "_evaluate_soft_block",
       "_execute_buy_trade",
       "_execute_buy_trade_locked",
       "_fail_new_position",
@@ -6346,6 +6345,12 @@
       "_resolve_sell_decision",
       "_resolve_take_profit_mode",
       "_verify_mark_profit_allows_sell"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/soft_block_gate.py": {
+    "classes": {},
+    "functions": [
+      "_evaluate_soft_block"
     ]
   },
   "backend/app/trading_engine/soft_ceiling_config.py": {
