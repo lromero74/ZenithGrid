@@ -10,6 +10,11 @@ export interface RebalancerBot {
   rebalancer_bot_overweight: boolean
   quote_currency: string
   open_positions_count: number
+  // Soft-block v1.1: server-computed effective weight (zero-weight
+  // redistribution). Absent (undefined) on older backends — UI then shows
+  // nothing extra and never re-derives the value itself.
+  soft_blocked?: boolean
+  effective_pct?: number | null
 }
 
 export type AdaptiveIntensity = 'light' | 'medium' | 'heavy'

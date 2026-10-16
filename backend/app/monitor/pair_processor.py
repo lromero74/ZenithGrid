@@ -745,6 +745,32 @@ async def _execute_trades(
 
 
 # ---------------------------------------------------------------------------
+# Phase-boundary session settling (idle-in-transaction leak fix)
+# ---------------------------------------------------------------------------
+
+
+async def _settle_pair_session(db: AsyncSession) -> None:
+    """End the current unit of work so no transaction spans a network/AI phase.
+
+    Commits pending reads/writes (or rolls back on commit failure) so the
+    session's connection drops out of idle-in-transaction before the next
+    slow REST/AI wait. Each settle is one short commit — nothing is held
+    across network calls, and SQLite never holds a write lock while waiting
+    on the network either. Safe with expire_on_commit=False (no refresh
+    storm on attached ORM objects).
+    """
+    try:
+        if db.in_transaction() or db.in_nested_transaction() or db.dirty or db.new or db.deleted:
+            await db.commit()
+    except Exception:
+        logger.warning("Phase-boundary settle commit failed; rolling back", exc_info=True)
+        try:
+            await db.rollback()
+        except Exception:
+            logger.warning("Phase-boundary settle rollback failed", exc_info=True)
+
+
+# ---------------------------------------------------------------------------
 # Main Entry Point
 # ---------------------------------------------------------------------------
 
@@ -790,7 +816,9 @@ async def process_bot_pair(
             logger.error(f"Unknown strategy: {bot.strategy_type}")
             return {"error": str(e)}
 
-        # Phase 2: Fetch market data
+        # Phase 2: Fetch market data (slow REST — settle Phase 1 reads first so
+        # no transaction is held open across the network wait).
+        await _settle_pair_session(db)
         current_price, candles, candles_by_timeframe = await _fetch_market_data(
             monitor, bot, product_id, existing_position, all_pair_positions, strategy_config, pair_data,
         )
@@ -817,6 +845,10 @@ async def process_bot_pair(
                     f"Unrealized P&L stamp failed for position {existing_position.id}",
                     exc_info=True,
                 )
+
+        # Settle the unrealized-PnL stamp above before the slow analysis phase
+        # (AI network calls, strategy DB reads) so it can't strand a write txn.
+        await _settle_pair_session(db)
 
         # Phase 3: Analyze signal
         cache_key = (bot.account_id, bot.id, product_id)
@@ -855,10 +887,12 @@ async def process_bot_pair(
         if skip_result:
             return skip_result
 
-        # previous_indicators is now dirty in the session — the final
-        # commit (line ~618) will persist it along with any trade writes.
-        # No mid-processing commit needed; eliminating it avoids SQLite
-        # write lock contention from 51+ concurrent position updates.
+        # previous_indicators is now dirty in the session — settle it here so
+        # the write lands in a short unit-of-work commit instead of riding
+        # along inside a transaction held across Phase 5 order placement.
+        # Short commits keep SQLite green too: no write lock is ever held
+        # while waiting on network/AI, and lock hold time stays minimal.
+        await _settle_pair_session(db)
 
         if not signal_data:
             logger.warning("  No signal from strategy (returned None)")
@@ -878,6 +912,10 @@ async def process_bot_pair(
             monitor, db, bot, product_id, signal_data, current_price, existing_position, indicators,
             candles_by_timeframe,
         )
+
+        # Settle Phase 4 log writes before trade execution (order placement
+        # network calls) so they never sit inside a txn held across orders.
+        await _settle_pair_session(db)
 
         # Phase 5: Execute trades
         result = await _execute_trades(
