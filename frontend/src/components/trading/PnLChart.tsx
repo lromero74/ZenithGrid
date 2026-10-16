@@ -9,6 +9,7 @@ import { symlog, symlogInverse, formatLogBtcTick, loadLogScalePref, saveLogScale
 import { SOFT_BLOCK_FILL_OPACITY, softBlockReason } from './softBlock'
 import { useSoftBlock } from './useSoftBlock'
 import { SoftBlockControls, SoftBlockHandle } from './SoftBlockOverlay'
+import { HouseIndex } from './HouseIndex'
 
 // Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
 const USD_LOG_C = 1
@@ -991,6 +992,15 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
               </div>
             )}
           </div>
+
+          {/* House index: reads the page's existing ['soft-block', accountId]
+              query data via sb (same by_pair=1 payload, same cache) — no new
+              fetch, no new polling interval. Null on empty payload. */}
+          {activeTab === 'by_pair' && sb.softLoaded && (
+            <div className="px-6 pt-2">
+              <HouseIndex pairs={sb.softPairs} />
+            </div>
+          )}
 
           {/* Chart Container — explicit height needed for ResponsiveContainer */}
           <div
