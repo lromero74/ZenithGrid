@@ -652,3 +652,18 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   turnover (bounded mid-cycle reads, not stranded growth).
 - Residual ~10min read-txn gap (Phase-3 analysis mixing strategy DB reads
   with AI waits) banked as followup — pool-healthy, non-urgent.
+
+## 2026-10-16 — v3.62.25 shipped (DCA form split, frontend-only)
+
+- Tag v3.62.25 on release/v3.x, forward-merged to main. Frontend built
+  off-host, rsynced, activated via zgctl (no restarts by deploy).
+  Public index serves index-C5xZjibG.js. Backend delta v24..v25 is
+  tests-only; running backend tree identical — no restart needed.
+- DCA split review GO (no blockers): pure-move verified line-by-line,
+  prop drilling correct, all files <1200 (parent 961), tsc clean, 88/88
+  trading tests green. Known gap: zero coverage for Base/TP/Safety-main
+  sections (pre-existing) — a behavior change there would pass green.
+- NOTE: trader unit shows a clean manual (re)start at 15:00 UTC, ~55 min
+  before this deploy (NRestarts=0, no crash in journal). Not this session's
+  doing — possibly another agent. Trader healthy since (fills flowing,
+  0 pool errors). Flagging so the next agent doesn't misattribute it.
