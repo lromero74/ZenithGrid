@@ -3415,7 +3415,8 @@
       "get_position_trades",
       "get_positions",
       "get_positions_summary",
-      "get_realized_pnl"
+      "get_realized_pnl",
+      "set_soft_block_config_endpoint"
     ]
   },
   "backend/app/precision.py": {
@@ -5562,6 +5563,17 @@
     },
     "functions": []
   },
+  "backend/app/services/soft_block_service.py": {
+    "classes": {},
+    "functions": [
+      "_cached_blocked",
+      "clear_soft_block_cache",
+      "get_pair_rankings",
+      "get_soft_block_config",
+      "get_soft_blocked_pairs",
+      "set_soft_block_config"
+    ]
+  },
   "backend/app/services/speculative/speculative_bucket_service.py": {
     "classes": {},
     "functions": [
@@ -6294,6 +6306,7 @@
       "_decide_buy_dca",
       "_dispatch_buy_order",
       "_evaluate_blacklist_category",
+      "_evaluate_soft_block",
       "_execute_buy_trade",
       "_execute_buy_trade_locked",
       "_fail_new_position",

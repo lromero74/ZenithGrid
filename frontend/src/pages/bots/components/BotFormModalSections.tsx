@@ -8,6 +8,8 @@ import type {
 } from '../../../components/bots'
 import { CategoryBadge } from './CoinCategorySelector'
 import type { BlockingState } from './SpeculativePresetPanel'
+import { softBlockReason } from '../../../components/trading/softBlock'
+import type { SoftBlockSelectorData } from '../hooks/useBotForm'
 
 // ========================================
 // Small, focused sub-sections below
@@ -421,6 +423,7 @@ export function PairList({
   selectedMarket,
   handlePairToggle,
   coinCategoryData,
+  softBlockData,
 }: {
   TRADING_PAIRS: TradingPair[]
   formData: BotFormData
@@ -431,6 +434,7 @@ export function PairList({
     isChecked: boolean
   ) => void
   coinCategoryData: import('../hooks/useBotForm').CoinCategoryData
+  softBlockData?: SoftBlockSelectorData
 }) {
   return (
     <div className="border border-slate-600 border-t-0 rounded-b bg-slate-700 p-3 max-h-72 overflow-y-auto">
@@ -454,10 +458,29 @@ export function PairList({
                   formData.product_ids.includes(
                     pair.value
                   )
+                // Advisory soft-block shade: same subtle loss-hue tint as
+                // the PnL chart bars, with the same reason tooltip. The
+                // pair stays selectable — the backend gate enforces.
+                const softBlocked = softBlockData?.blockedByPair[pair.value]
+                const softBlockTitle = softBlocked
+                  ? softBlockReason(
+                      {
+                        product_id: pair.value,
+                        pnl_usd: softBlocked.pnlUsd,
+                        rank: softBlocked.rank,
+                        blocked: true,
+                      },
+                      softBlockData?.rankedCount ?? 0,
+                      softBlockData?.windowDays ?? 30,
+                    )
+                  : undefined
                 return (
                   <label
                     key={pair.value}
-                    className="flex items-center space-x-2 px-2 py-1 rounded text-sm cursor-pointer hover:bg-slate-600"
+                    title={softBlockTitle}
+                    className={`flex items-center space-x-2 px-2 py-1 rounded text-sm cursor-pointer hover:bg-slate-600${
+                      softBlocked ? ' bg-red-500/10' : ''
+                    }`}
                   >
                     <input
                       type="checkbox"
