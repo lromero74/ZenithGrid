@@ -11,12 +11,12 @@ export PATH="$HOME/.cargo/bin:$PATH"
 LOG=$(mktemp "${TMPDIR:-/tmp}/zigbuild-warnings.XXXXXX")
 cleanup() { rm -f "$LOG"; }
 trap cleanup EXIT
-(cd backend-rs && cargo zigbuild --release --target x86_64-unknown-linux-musl >"$LOG" 2>&1) || {
+(cd backend-rs && ZENITH_RELEASE="${ZENITH_RELEASE:-}" cargo zigbuild --release --target x86_64-unknown-linux-musl >"$LOG" 2>&1) || {
     echo "build FAILED -- log:" >&2
     cat "$LOG" >&2
     exit 1
 }
-if grep -E "^warning|^error" "$LOG"; then
+if grep -E "^[[:space:]]*(warning|error)" "$LOG"; then
     echo "build emitted warnings -- failing (see lines above)" >&2
     exit 1
 fi

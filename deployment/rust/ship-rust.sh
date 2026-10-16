@@ -24,6 +24,9 @@ echo "== build (x86_64 linux, static musl)"
 # ZENITH_RELEASE is baked into the binaries (zenith-stream reports it in its health doc).
 (cd backend-rs && ZENITH_RELEASE="$TAG" cargo zigbuild --release --target x86_64-unknown-linux-musl)
 
+echo "== build-warnings gate"
+ZENITH_RELEASE="$TAG" bash deployment/rust/check-build-warnings.sh
+
 STAGE=$(mktemp -d)
 cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
     backend-rs/target/x86_64-unknown-linux-musl/release/zenith-stream "$STAGE/"
