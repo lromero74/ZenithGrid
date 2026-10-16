@@ -1,6 +1,7 @@
 import {
   SOFT_BLOCK_PLOT_MARGIN_LEFT,
   SOFT_BLOCK_PLOT_MARGIN_RIGHT,
+  handleLeftPx,
 } from './softBlock'
 import type { SoftBlockController } from './useSoftBlock'
 
@@ -51,6 +52,10 @@ export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
 export function SoftBlockHandle({ sb, pairCount }: { sb: SoftBlockController; pairCount: number }) {
   if (!sb.effectiveEnabled || pairCount <= 0) return null
   const shownN = Math.min(sb.effectiveN, pairCount)
+  // Measured plot geometry keeps frac in [0,1] inside the true plot area
+  // (recharts YAxis widths sit on top of the BarChart margins). Falls back
+  // to the margin-based position until measurable.
+  const measuredLeft = sb.plotGeom ? handleLeftPx(sb.handleFrac, sb.plotGeom) : null
   return (
     <div
       ref={sb.handleRef}
@@ -71,7 +76,9 @@ export function SoftBlockHandle({ sb, pairCount }: { sb: SoftBlockController; pa
       onKeyDown={sb.onHandleKeyDown}
       className="absolute top-0 bottom-0 w-0 cursor-ew-resize focus-visible:outline-2 focus-visible:outline-slate-300"
       style={{
-        left: `calc(${SOFT_BLOCK_PLOT_MARGIN_LEFT}px + ${sb.handleFrac} * (100% - ${SOFT_BLOCK_PLOT_MARGIN_LEFT + SOFT_BLOCK_PLOT_MARGIN_RIGHT}px))`,
+        left: measuredLeft !== null
+          ? `${measuredLeft}px`
+          : `calc(${SOFT_BLOCK_PLOT_MARGIN_LEFT}px + ${sb.handleFrac} * (100% - ${SOFT_BLOCK_PLOT_MARGIN_LEFT + SOFT_BLOCK_PLOT_MARGIN_RIGHT}px))`,
         touchAction: 'none',
         transition: sb.dragging || sb.prefersReducedMotion ? 'none' : 'left 120ms ease-out',
       }}
