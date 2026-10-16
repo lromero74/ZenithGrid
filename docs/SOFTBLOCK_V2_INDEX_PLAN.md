@@ -1,8 +1,12 @@
 # Soft-block v2 — house market-index view (plan)
 
-Status: SPEC draft, not staffed. Builds on v1 (shipped v3.62.21) + v1.1
-(shipped v3.62.23). Presentational only: no new endpoint, no migration,
-no engine change, no restart class (frontend-only train like v3.62.22).
+Status: SHIPPED as v3.62.24 (frontend-only train, no restarts). Builds on
+v1 (shipped v3.62.21) + v1.1 (shipped v3.62.23). Presentational only: no
+new endpoint, no migration, no engine change. Review deltas from SPEC:
+non-finite pnl excluded (finitePairs guard + test), amounts via shared
+formatUsd (grouped), vacuous endpoint mock removed (guarantee lives in
+the PnLChart wiring test), index renders whether soft-block is on or off
+(spread self-hides with no blocked cohort; 30d window is backend-fixed).
 
 ## Goal
 
