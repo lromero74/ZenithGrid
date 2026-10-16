@@ -33,17 +33,23 @@ WEB_READ_SHARE = 0.08
 # monitor slice than its 20% legacy share: at pg_max=100, usable=96,
 # monitor=24 and the sqrt formula below yields bot=6 pair=3, using
 # 6*(1+3)=24=monitor_slots exactly — the full dedicated budget, no waste,
-# no overflow. Split-process pool total stays far under usable
-# (trader 24+3 + web 17+7 = 51 <= 96), so the API keeps its headroom.
+# no overflow. Split-process pool total stays far under usable, sync included
+# (trader 24+3+3 + web 17+7+3 = 51+6 = 57 <= 96), so the API keeps headroom.
 TRADER_MONITOR_SHARE = 0.25
 TRADER_READ_SHARE = 0.04
 # Sync engine (app.database.get_sync_engine) serves the read-only position
-# lookups inside calculate_market_budget on blocking connections. It must
-# live inside the same pg budget as the async pools, so it gets a small
-# fixed slice carved from the write pool's burst headroom (overflow), never
-# from monitor slots (concurrency widths) or the read pool. Hold time is one
-# fast local SELECT per call — 2+1 is plenty — and QueuePool would otherwise
-# default to 5+10=15 unbudgeted connections.
+# lookups inside calculate_market_budget on blocking connections. It gets a
+# small fixed slice (2+1=3) that is capped AND accounted separately — NEVER
+# carved from write_pool_overflow. Write-pool burst overflow is LOAD-BEARING
+# under real bot concurrency: v3.62.20 carved 3 conns (trader 16+8 -> 16+5)
+# and prod starved on 2026-10-16 (441x "QueuePool limit of size 16 overflow
+# 5 reached", bot/auto-buy/limit-order failures, fills halted ~50min,
+# rolled back to v3.62.19). Hold time is one fast local SELECT per call —
+# 2+1 is plenty — and QueuePool would otherwise default to 5+10=15
+# unbudgeted connections. Split-prod worst case with the uncarved sync cap
+# is web(17+7+3) + trader(24+3+3) = 51+6 = 57 <= 96 usable, so no carve is
+# needed. Combined-role worst case write+read+sync = 99 vs 96 is accepted:
+# the 3 sync conns are rarely held with full pool saturation.
 SYNC_POOL_SIZE = 2
 SYNC_POOL_OVERFLOW = 1
 # ─────────────────────────────────────────────────────────────────────────────
@@ -75,8 +81,8 @@ class ResourcePlan:
       web:      small API/read pools; no monitor slots
       trader:   monitor pool only, with a tiny read reserve
       sync:     fixed SYNC_POOL_SIZE+SYNC_POOL_OVERFLOW slice for the
-                blocking sync engine, carved from write overflow so
-                write+read+sync <= usable in every role
+                blocking sync engine, capped and accounted separately —
+                never carved from write overflow (2026-10-16 starvation)
 
     Write pool covers both monitor and API slots.
     Concurrency maxes are derived from monitor_slots:
@@ -126,14 +132,15 @@ class ResourcePlan:
         self.sync_slots = SYNC_POOL_SIZE + SYNC_POOL_OVERFLOW
 
         # ~2:1 base:overflow split so burst capacity doesn't exhaust the pool.
-        # The sync slice comes out of write overflow (burst headroom), so the
-        # write base, read pool, and monitor-derived widths are untouched.
+        # Write burst overflow is load-bearing (2026-10-16 prod starvation
+        # when v3.62.20 carved it) — the full pre-carve formula is restored
+        # and the sync slice is accounted separately, never carved.
         if write_total == 0:
             self.write_pool_size = 1
             self.write_pool_overflow = 0
         else:
             self.write_pool_size = max(3, math.floor(write_total * 0.67))
-            self.write_pool_overflow = max(1, write_total - self.write_pool_size - self.sync_slots)
+            self.write_pool_overflow = max(1, write_total - self.write_pool_size)
 
         self.read_pool_size = max(2, math.floor(read_total * 0.75))
         self.read_pool_overflow = max(1, read_total - self.read_pool_size)
