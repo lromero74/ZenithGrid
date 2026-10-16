@@ -30,6 +30,12 @@ a live test stop matching, so the suite cannot silently shrink.
 | News RSS feeds (a few of the app's own seeded feeds) | Feed format changes silently empty the news surface |
 | CoinGecko markets | Supply ratios for delist risk |
 | AWS SES send quota | Mail delivery (skips when the environment has no credentials) |
+| Alternative.me Fear & Greed | Index value/classification drive the fear/greed indicator and news metrics |
+| blockchain.info block height | Plain-integer height for the news metrics surface |
+| mempool.space (mempool, fees, hashrate) | Congestion/fee/hashrate keys for the news metrics surface |
+| US Treasury debt + FRED GDP | Debt fields and GDP observations for the debt-to-GDP ratio (FRED skips loudly while the hardcoded DEMO_KEY is rejected — the app falls back to 28T GDP, so this is a known-degraded surface until a real FRED key is provisioned) |
+| CoinCap icons | Icon proxy silently falls back to SVG when CoinCap stops serving |
+| AI providers (auth-only list-models, per configured key) | Key resolution via the app's own get_ai_client plus the model surface AI features need (skips providers with no key) |
 
 Where possible the canaries drive **the application's own parsers**
 (`list_products`, `get_candles_strict`, `fetch_supply_table`, `feedparser` over

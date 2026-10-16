@@ -81,6 +81,13 @@ def test_third_party_dependencies_have_coverage(canary):
         "coingecko": "CoinGecko supply data for delist risk",
         "news": "the seeded RSS feeds the news surface reads",
         "ses": "AWS SES mail delivery",
+        "alternative": "Alternative.me Fear & Greed (drives the fear/greed indicator)",
+        "blockchain": "blockchain.info block height (news metrics surface)",
+        "mempool": "mempool.space congestion/fees/hashrate (news metrics surface)",
+        "treasury": "US Treasury debt data (news metrics surface)",
+        "fred": "FRED GDP for the debt-to-GDP ratio (news metrics surface)",
+        "coincap": "CoinCap icons (silently fall back to SVG when the contract moves)",
+        "anthropic": "AI provider auth + model surface (drives get_ai_client)",
     }
     registered = " ".join(
         f"{entry['service']} {key}" for key, entry in canary.CANARY_REGISTRY.items()
