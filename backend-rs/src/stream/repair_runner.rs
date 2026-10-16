@@ -464,6 +464,73 @@ mod tests {
     }
 
     #[test]
+    fn plan_repair_tick_picks_up_a_fresh_reconnect_gap_on_the_next_tick() {
+        // T-repair-reconnect-gap: the one-shot startup job is built before
+        // sockets connect, so a reconnect gap always misses it. It must not
+        // wait out anything else either: the next periodic tick selects it as
+        // a live gap (backoff bypass unless quiet, dedicated repair budget) —
+        // proved here against the exact post-startup state.
+        let startup_key = s("BTC-USD", "ONE_MINUTE");
+        let reconnect_key = s("ETH-USD", "ONE_MINUTE");
+        let quiet_key = s("SOL-USD", "ONE_MINUTE");
+        // The startup apply path attempted startup_key, found it still
+        // degraded, and backed it off knowing no live/quiet keys yet.
+        let mut state = RepairState::default();
+        let attempted: BTreeSet<Series> = [startup_key.clone()].into_iter().collect();
+        let degraded: BTreeMap<Series, i64> = [(startup_key.clone(), 10)].into_iter().collect();
+        update_repair_backoff(
+            &attempted,
+            &degraded,
+            &mut state.failures,
+            &mut state.not_before,
+            60,
+            0.0,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        // Meanwhile a reconnect opened a gap on reconnect_key (Gap health,
+        // not a restart gap, never attempted). A stale not_before must not
+        // stop a non-quiet live gap; only quiet_key waits.
+        state.not_before.insert(reconnect_key.clone(), 1_000.0);
+        state.not_before.insert(quiet_key.clone(), 1_000.0);
+        state.quiet_keys.insert(quiet_key.clone());
+        let inputs = RepairTickInputs {
+            pending_full: [
+                (startup_key.clone(), 10),
+                (reconnect_key.clone(), 10),
+                (quiet_key.clone(), 10),
+            ]
+            .into_iter()
+            .collect(),
+            gaps: [
+                startup_key.clone(),
+                reconnect_key.clone(),
+                quiet_key.clone(),
+            ]
+            .into_iter()
+            .collect(),
+            restart_gaps_all: BTreeSet::new(),
+        };
+        let plan = plan_repair_tick(&inputs, &state, 0.0);
+        assert!(
+            plan.live_gap_keys.contains(&reconnect_key),
+            "a reconnect gap is a live gap (drives the dedicated repair allocation)"
+        );
+        assert!(
+            plan.pending.contains_key(&reconnect_key),
+            "a fresh reconnect gap is due on the very next tick despite backoff state"
+        );
+        assert!(
+            plan.pending.contains_key(&startup_key),
+            "live non-quiet gaps retry at full cadence"
+        );
+        assert!(
+            !plan.pending.contains_key(&quiet_key),
+            "only quiet series wait out backoff"
+        );
+    }
+
+    #[test]
     fn plan_repair_tick_treats_a_stuck_live_gap_like_a_quiet_series() {
         let key = s("BTC-USD", "ONE_MINUTE");
         let inputs = RepairTickInputs {
