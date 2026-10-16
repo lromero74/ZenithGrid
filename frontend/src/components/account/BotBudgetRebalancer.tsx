@@ -71,6 +71,12 @@ interface GroupState {
 // A live-vs-target gap worth showing (percentage points).
 const LIVE_DELTA_THRESHOLD = 0.05
 
+// Soft-block v1.1 hover copy (exact, gentle). The adjusted sizes shown are
+// mirrored from the server's effective weights — never re-derived here.
+const SOFT_BLOCK_REDISTRIBUTION_COPY =
+  'Blocked pairs sit out, so the rest run a little hotter while blocks are active. ' +
+  'Turn soft-block off (or let coins earn their way out) to restore prior sizes.'
+
 function liveDelta(bot: RebalancerBot, slot: BotSlotState): number {
   if (!slot.enabled) return 0
   return bot.budget_percentage - slot.target_pct
@@ -868,6 +874,15 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                       if (!slot) return null
                       const delta = group.adaptiveEnabled ? liveDelta(bot, slot) : 0
                       const showLive = Math.abs(delta) >= LIVE_DELTA_THRESHOLD
+                      // Server-mirrored effective size (soft-block v1.1). Shown
+                      // only when it differs from the slider target; the UI
+                      // performs no redistribution math of its own.
+                      const effectivePct =
+                        typeof bot.effective_pct === 'number' ? bot.effective_pct : null
+                      const showEffective =
+                        slot.enabled &&
+                        effectivePct !== null &&
+                        Math.abs(effectivePct - slot.target_pct) >= LIVE_DELTA_THRESHOLD
                       const livePct = bot.budget_percentage
                       const markerLeft = Math.min(
                         100, Math.max(0, (livePct / group.max_total_pct) * 100)
@@ -942,6 +957,14 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                               {showLive && (
                                 <span className="text-xs font-mono text-slate-500">
                                   tgt {slot.target_pct.toFixed(1)}
+                                </span>
+                              )}
+                              {showEffective && effectivePct !== null && (
+                                <span
+                                  className="text-xs font-mono text-slate-400"
+                                  title={SOFT_BLOCK_REDISTRIBUTION_COPY}
+                                >
+                                  runs {effectivePct.toFixed(1)}
                                 </span>
                               )}
                             </span>
