@@ -278,6 +278,50 @@ def test_realized_pnl(pair, uid, params):
               params=params).assert_same()
 
 
+@pytest.mark.covers(REALIZED)
+def test_realized_pnl_by_pair_requires_account(pair):
+    res = pair.call("GET", "/api/positions/realized-pnl", token=tok(seed.USER_ID),
+                    params={"by_pair": 1})
+    res.assert_same()
+    assert res.py.status == 400
+    assert res.py.json["detail"] == "account_id is required with by_pair=1"
+
+
+@pytest.mark.covers(REALIZED)
+def test_realized_pnl_by_pair(pair):
+    res = pair.call("GET", "/api/positions/realized-pnl", token=tok(seed.USER_ID),
+                    params={"account_id": seed.USER_ACCOUNT, "by_pair": 1})
+    res.assert_same()
+    body = res.py.json
+    assert body["account_id"] == seed.USER_ACCOUNT
+    assert body["enabled"] is True
+    assert body["n"] == 2
+    assert body["window_days"] == 30
+    assert body["pairs"] == [
+        {"product_id": "ETH-USD", "pnl_usd": -50.13, "rank": 1, "blocked": True},
+        {"product_id": "BTC-USD", "pnl_usd": -5.0, "rank": 2, "blocked": True},
+        {"product_id": "SOL-USD", "pnl_usd": -5.0, "rank": 3, "blocked": False},
+        {"product_id": "XRP-USD", "pnl_usd": 0.0, "rank": 4, "blocked": False},
+        {"product_id": "DOGE-USD", "pnl_usd": 20.46, "rank": 5, "blocked": False},
+    ]
+
+
+@pytest.mark.covers(REALIZED)
+def test_realized_pnl_by_pair_no_config(pair):
+    """No soft-block config row (admin account, only stale closes): disabled,
+    n=0, empty pairs — nothing is ever blocked."""
+    res = pair.call("GET", "/api/positions/realized-pnl", token=tok(seed.ADMIN_ID),
+                    params={"account_id": seed.ADMIN_ACCOUNT, "by_pair": 1})
+    res.assert_same()
+    assert res.py.json == {
+        "account_id": seed.ADMIN_ACCOUNT,
+        "enabled": False,
+        "n": 0,
+        "window_days": 30,
+        "pairs": [],
+    }
+
+
 # ---------------------------------------------------------------------------
 # POST /api/positions/{position_id}/cancel
 # ---------------------------------------------------------------------------
