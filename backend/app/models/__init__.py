@@ -17,8 +17,9 @@ from app.models.trading import (
     BotRebalancerGroup,
     Position, Trade, Signal, PendingOrder, OrderHistory, BlacklistedCoin, StreamCandleHistory,
     AIOpinionLog, SpeculativeWeightsProposal, ProposalStatus, AutomationRule,
-    AITeamRun, SoftBlockConfig,
+    AITeamRun,
 )
+from app.models.soft_block import SoftBlockConfig
 from app.models.content import (
     AIProviderCredential, NewsArticle, VideoArticle, ContentSource,
     UserSourceSubscription, ArticleTTS, UserVoiceSubscription,
