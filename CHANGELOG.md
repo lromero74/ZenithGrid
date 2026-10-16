@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+## [v3.62.23] - 2026-10-16
+
+### Added
+
+- Soft-block v1.1: bots whose pairs are all soft-blocked sit out of the Bot
+  Budget Rebalancer with zero weight, and their share flows pro-rata to the
+  rest — no capital idles on pairs the gate won't open. Turning soft-block
+  off restores prior sizes exactly.
+
+### Fixed
+
+- Positions Stats page loads again (a soft-block change broke how the page
+  asks for realized PnL, crashing it with a 500).
+- Soft-block settings now stay saved: a failed save keeps your values
+  visible, tells you, and retries instead of silently reverting to off.
+- Soft-block handle keeps tracking the chart's real plot edge as the chart
+  lays out, including right after it first appears.
+- Trader database sessions now close each unit of work before slow
+  network/AI waits instead of holding one transaction across them, ending
+  the idle-in-transaction connection leak that starved the write pool.
+
 ## [v3.62.22] - 2026-10-16
 
 ### Fixed

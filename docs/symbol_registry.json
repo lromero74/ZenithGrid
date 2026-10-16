@@ -3171,6 +3171,7 @@
       "_log_signal_decisions",
       "_resolve_strategy",
       "_rest_entry_authorization",
+      "_settle_pair_session",
       "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
@@ -5241,6 +5242,14 @@
       "is_rebalancer_gated",
       "mark_gated",
       "mark_overweight"
+    ]
+  },
+  "backend/app/services/rebalance/soft_block_weights.py": {
+    "classes": {},
+    "functions": [
+      "_bot_trading_pairs",
+      "apply_soft_block_redistribution",
+      "get_effective_rebalancer_weights"
     ]
   },
   "backend/app/services/reports/report_access.py": {
