@@ -152,9 +152,11 @@ class ResourcePlan:
             # Concurrency: balance depth (pair parallelism) vs breadth (bot parallelism)
             # sqrt heuristic: pair_max ≈ sqrt(monitor_slots) - 1
             # Round-time math (worst case, all bots due): ceil(B/bot)*ceil(P/pair)*c.
-            # The old trader 2x2 clamp serialized prod shape (30 bots x ~13 pairs,
-            # c≈23s all-in per pair implied by ~40min observed rounds) into 105
-            # waves ≈ 2400s vs 900s stale budget (5x the 180s check interval).
+            # Refit 2026-10-16 from post-warmup prod telemetry: 30 bots x ~19
+            # slice pairs, c≈120s all-in per pair (straggler-dominated: each
+            # wave-slot costs ~one 120s pair timeout), 35 waves ≈ 4215s vs
+            # 900s stale budget (5x the 180s check interval). The fleet does
+            # not clear within budget — chronic stale warnings agree.
             # The trader is a dedicated process with no API load, so it uses the
             # same pool-derived formula as every other role — no extra clamp.
             # At pg_max=100: 6x3 → 25 waves ≈ 571s, and bot*(1+pair) <= monitor
