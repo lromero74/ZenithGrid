@@ -3,8 +3,10 @@ import {
   SOFT_BLOCK_PLOT_MARGIN_LEFT,
   SOFT_BLOCK_PLOT_MARGIN_RIGHT,
   blockedProductIds,
+  clientXToFrac,
   flaggedProductIds,
   handleFracToN,
+  handleLeftPx,
   isPairBlocked,
   nToHandleFrac,
   softBlockReason,
@@ -123,6 +125,23 @@ describe('softBlockReason', () => {
     expect(text).not.toMatch(/banned/)
     expect(text).not.toMatch(/cannot be traded/)
     expect(text).not.toMatch(/ai recommends/)
+  })
+})
+
+describe('handleLeftPx / clientXToFrac (measured plot geometry)', () => {
+  const geom = { left: 80, width: 430 }
+  test('frac endpoints land exactly on the plot edges', () => {
+    expect(handleLeftPx(1, geom)).toBe(510)
+    expect(handleLeftPx(0, geom)).toBe(80)
+  })
+  test('frac clamps inside the plot area', () => {
+    expect(handleLeftPx(1.5, geom)).toBe(510)
+    expect(handleLeftPx(-0.5, geom)).toBe(80)
+  })
+  test('clientX round-trips through handleLeftPx', () => {
+    expect(clientXToFrac(510, 0, geom)).toBe(1)
+    expect(clientXToFrac(80, 0, geom)).toBe(0)
+    expect(clientXToFrac(0, 0, { left: 0, width: 0 })).toBe(1)
   })
 })
 
