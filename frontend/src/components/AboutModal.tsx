@@ -20,6 +20,13 @@ interface ChangelogData {
   has_more: boolean
 }
 
+interface BuildInfo {
+  tag: string
+  sha: string
+  date: string
+  dirty: boolean
+}
+
 interface AboutModalProps {
   isOpen: boolean
   onClose: () => void
@@ -37,6 +44,8 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
   const [offset, setOffset] = useState(0)
   const [hasMore, setHasMore] = useState(false)
   const [totalVersions, setTotalVersions] = useState(0)
+  const [buildInfo, setBuildInfo] = useState<BuildInfo | null>(null)
+  const [buildInfoFailed, setBuildInfoFailed] = useState(false)
 
   // Reset state when modal opens
   const fetchChangelog = useCallback(async (currentOffset: number, isInitial: boolean = false) => {
@@ -80,6 +89,40 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
     }
   }, [isOpen, fetchChangelog])
 
+  // Frontend build stamp: written to public/build-info.json at build time
+  // (scripts/write-build-info.js) and fetched at runtime so users can see
+  // exactly which frontend JS they are running. Always best-effort.
+  useEffect(() => {
+    if (!isOpen) return
+    let cancelled = false
+    setBuildInfo(null)
+    setBuildInfoFailed(false)
+    fetch('/build-info.json', { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json() as Promise<BuildInfo>
+      })
+      .then((data) => {
+        if (cancelled) return
+        if (
+          data &&
+          typeof data.tag === 'string' &&
+          typeof data.sha === 'string' &&
+          typeof data.date === 'string'
+        ) {
+          setBuildInfo(data)
+        } else {
+          setBuildInfoFailed(true)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBuildInfoFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen])
+
   const loadMore = () => {
     if (!loadingMore && hasMore) {
       fetchChangelog(offset, false)
@@ -102,6 +145,15 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
         {/* Content */}
         <div className="p-6 overflow-y-auto flex-1">
+          {buildInfo ? (
+            <p className="text-xs text-slate-500 mb-4">
+              Frontend {buildInfo.tag} ({buildInfo.sha}, {buildInfo.date.slice(0, 10)}{buildInfo.dirty ? ', dirty' : ''})
+            </p>
+          ) : (
+            buildInfoFailed && (
+              <p className="text-xs text-slate-500 mb-4">Frontend build info unavailable</p>
+            )
+          )}
           {loading ? (
             <div className="space-y-6 animate-pulse">
               {/* Version info skeleton */}
