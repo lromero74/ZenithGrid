@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.27] - 2026-10-16
+
+### Added
+
+- About modal shows the running frontend build (tag, commit, date), so a
+  stale cached tab is recognizable at a glance.
+
 ## [v3.62.26] - 2026-10-16
 
 ### Fixed
