@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.20] - 2026-10-16
+
+### Fixed
+
+- Database connection budgeting now covers the balance-lookup path too, keeping total
+  connections inside the pool budget on larger setups.
+
 ## [v3.62.19] - 2026-10-16
 
 ### Fixed
