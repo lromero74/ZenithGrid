@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v3.62.21] - 2026-10-16
+
+### Added
+
+- Soft-block losers (per account, off by default): cap new deals on your N
+  worst 30-day pairs, with subtle shading on the PnL-by-pair chart and in
+  the bot coin picker, plus a drag handle to resize the blocked set.
+
+### Fixed
+
+- Restored full database write-pool burst headroom after v3.62.20's pool
+  accounting starved the trader under load.
+
 ## [v3.62.20] - 2026-10-16
 
 ### Fixed

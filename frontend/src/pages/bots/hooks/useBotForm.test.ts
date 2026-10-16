@@ -23,9 +23,10 @@ vi.mock('../../../services/api', () => ({
   blacklistApi: {
     getAll: vi.fn(),
   },
+  authFetch: vi.fn(),
 }))
 
-import { blacklistApi } from '../../../services/api'
+import { authFetch, blacklistApi } from '../../../services/api'
 
 // ---------- Helpers ----------
 
@@ -73,6 +74,17 @@ describe('useBotForm', () => {
     mockAddToast.mockClear()
     vi.mocked(blacklistApi.getAll).mockReset()
     vi.mocked(blacklistApi.getAll).mockResolvedValue([])
+    vi.mocked(authFetch).mockReset()
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        account_id: 1,
+        enabled: false,
+        n: 0,
+        window_days: 30,
+        pairs: [],
+      }),
+    } as Response)
   })
 
   afterEach(() => {
@@ -752,5 +764,69 @@ describe('useBotForm', () => {
 
     // Effective max is just the eligible coin count, not multiplied by mss.
     expect(result.current.effectiveMaxDeals).toBe(1)
+  })
+
+  // ---- Soft-block selector data ----
+
+  test('loads soft-blocked pairs for the selected account', async () => {
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        account_id: 1,
+        enabled: true,
+        n: 1,
+        window_days: 30,
+        pairs: [
+          { product_id: 'BAD-USD', pnl_usd: -42.5, rank: 1, blocked: true },
+          { product_id: 'GOOD-USD', pnl_usd: 10, rank: 2, blocked: false },
+        ],
+      }),
+    } as Response)
+
+    const props = createDefaultProps({ showModal: true })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      expect(authFetch).toHaveBeenCalledWith('/api/positions/realized-pnl?account_id=1&by_pair=1')
+      expect(result.current.softBlockData.blockedByPair).toEqual({
+        'BAD-USD': { rank: 1, pnlUsd: -42.5 },
+      })
+      expect(result.current.softBlockData.rankedCount).toBe(2)
+    })
+  })
+
+  test('soft-block data is empty when modal is hidden', () => {
+    const props = createDefaultProps({ showModal: false })
+    const { result } = renderHook(() => useBotForm(props))
+
+    expect(authFetch).not.toHaveBeenCalled()
+    expect(result.current.softBlockData.blockedByPair).toEqual({})
+  })
+
+  test('selector follows backend blocked flags, not rank<=n', async () => {
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        account_id: 1,
+        enabled: true,
+        n: 1,
+        window_days: 30,
+        pairs: [
+          { product_id: 'FLAG-OUT', pnl_usd: -1, rank: 5, blocked: true },
+          { product_id: 'UNFLAG-IN', pnl_usd: -50, rank: 1, blocked: false },
+        ],
+      }),
+    } as Response)
+
+    const props = createDefaultProps({ showModal: true })
+    const { result } = renderHook(() => useBotForm(props))
+
+    await waitFor(() => {
+      // Backend wins: the flagged rank-5 pair shades, the unflagged
+      // rank-1 pair never does even though rank<=n.
+      expect(result.current.softBlockData.blockedByPair).toEqual({
+        'FLAG-OUT': { rank: 5, pnlUsd: -1 },
+      })
+    })
   })
 })
