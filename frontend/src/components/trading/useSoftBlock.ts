@@ -3,12 +3,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   SOFT_BLOCK_PLOT_MARGIN_LEFT,
   SOFT_BLOCK_PLOT_MARGIN_RIGHT,
+  clientXToFrac,
   fetchSoftBlockState,
   flaggedProductIds,
   handleFracToN,
+  measurePlotGeom,
   nToHandleFrac,
   saveSoftBlockConfig,
   type SoftBlockPair,
+  type SoftBlockPlotGeom,
 } from './softBlock'
 
 // Soft-block losers state (account-scoped, single stored N). Server
@@ -99,15 +102,39 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     if (Number.isFinite(parsed) && parsed >= 0) setDraftN(parsed)
   }, [])
 
+  // Measured plot geometry: recharts adds YAxis widths on top of the
+  // BarChart margins, so the rendered grid is measured (ResizeObserver +
+  // a post-mount pass for ResponsiveContainer's async sizing). Null until
+  // measurable — handle/drag fall back to the margin constants meanwhile.
+  const [plotGeom, setPlotGeom] = useState<SoftBlockPlotGeom | null>(null)
+  useEffect(() => {
+    const wrap = plotWrapRef.current
+    if (!wrap) return
+    const measure = () => {
+      const g = measurePlotGeom(wrap)
+      setPlotGeom((prev) => {
+        if (!g) return prev
+        if (prev && prev.left === g.left && prev.width === g.width) return prev
+        return g
+      })
+    }
+    measure()
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    if (ro) ro.observe(wrap)
+    const t = window.setTimeout(measure, 0)
+    return () => { window.clearTimeout(t); ro?.disconnect() }
+  }, [pairCount])
+
   // Blocked-region drag handle: pointer x -> bar-boundary fraction -> N.
   // Preview only while dragging; the single PUT fires on release.
   const fracFromClientX = useCallback((clientX: number) => {
     const rect = plotWrapRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return 1
+    if (plotGeom) return clientXToFrac(clientX, rect.left, plotGeom)
     const plotW = rect.width - SOFT_BLOCK_PLOT_MARGIN_LEFT - SOFT_BLOCK_PLOT_MARGIN_RIGHT
     if (plotW <= 0) return 1
     return (clientX - rect.left - SOFT_BLOCK_PLOT_MARGIN_LEFT) / plotW
-  }, [])
+  }, [plotGeom])
 
   const onHandlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     draggingRef.current = true
@@ -153,6 +180,7 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     effectiveN,
     blockedIds,
     handleFrac,
+    plotGeom,
     dragging,
     prefersReducedMotion,
     nText,

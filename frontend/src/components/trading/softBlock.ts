@@ -19,10 +19,48 @@ export interface SoftBlockState {
   pairs: SoftBlockPair[]
 }
 
-// Must match the by-pair <BarChart margin>: the drag handle converts
-// pointer x into a bar-boundary fraction of the plot area between them.
+// Must match the by-pair <BarChart margin>. Fallback only: recharts adds
+// YAxis widths on top of these margins, so the live handle/drag math uses
+// measured plot geometry (SoftBlockPlotGeom) whenever available.
 export const SOFT_BLOCK_PLOT_MARGIN_LEFT = 20
 export const SOFT_BLOCK_PLOT_MARGIN_RIGHT = 30
+
+/** Measured plot geometry: px offset of the plot area from the wrapper's
+ *  left edge, plus its width. */
+export interface SoftBlockPlotGeom {
+  left: number
+  width: number
+}
+
+/** frac in [0,1] -> px offset from the wrapper's left edge. Clamped, so
+ *  N=0 lands exactly on the plot right edge and N=K on the plot left. */
+export function handleLeftPx(frac: number, geom: SoftBlockPlotGeom): number {
+  const f = Math.min(1, Math.max(0, frac))
+  return geom.left + f * geom.width
+}
+
+/** Pointer clientX -> bar-boundary fraction against measured geometry.
+ *  Out-of-range values are clamped downstream by handleFracToN. */
+export function clientXToFrac(
+  clientX: number,
+  wrapLeft: number,
+  geom: SoftBlockPlotGeom,
+): number {
+  if (geom.width <= 0) return 1
+  return (clientX - wrapLeft - geom.left) / geom.width
+}
+
+/** Measure the rendered recharts plot area via its CartesianGrid bounds,
+ *  relative to the wrapper. Null when unmeasurable (pre-mount, jsdom). */
+export function measurePlotGeom(wrap: HTMLElement | null): SoftBlockPlotGeom | null {
+  if (!wrap) return null
+  const grid = wrap.querySelector('.recharts-cartesian-grid')
+  const wrapRect = wrap.getBoundingClientRect()
+  if (!grid || wrapRect.width <= 0) return null
+  const gridRect = (grid as SVGGraphicsElement).getBoundingClientRect()
+  if (gridRect.width <= 0) return null
+  return { left: gridRect.left - wrapRect.left, width: gridRect.width }
+}
 
 // Opacity applied over the existing loss/profit fill for blocked bars.
 // Same hue, only dimmed — no new color is introduced.
