@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.26] - 2026-10-16
+
+### Fixed
+
+- Corrected the v3.62.24 entry: the house market-index view is on the Bots
+  page (PnL chart, By-pair tab), not the Positions page.
+
 ## [v3.62.25] - 2026-10-16
 
 ### Fixed
