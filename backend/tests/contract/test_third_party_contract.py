@@ -47,6 +47,12 @@ COINBASE = "Coinbase Advanced Trade (public)"
 COINGECKO = "CoinGecko markets API"
 NEWS_RSS = "news RSS feeds"
 AWS_SES = "AWS SES"
+ALT_FEAR_GREED = "Alternative.me Fear & Greed"
+BLOCKCHAIN_INFO = "blockchain.info block height"
+MEMPOOL_SPACE = "mempool.space"
+US_DEBT = "US Treasury Fiscal Data + FRED"
+COINCAP = "CoinCap icons"
+AI_PROVIDERS = "AI providers (Anthropic, OpenAI, Gemini, Grok, Groq)"
 
 #: The third-party surfaces this suite covers and the live test that covers
 #: each. Guards against a canary being deleted (the suite would silently shrink)
@@ -87,6 +93,36 @@ CANARY_REGISTRY: Dict[str, Dict[str, str]] = {
         "service": AWS_SES,
         "test": "test_aws_ses_send_quota",
         "why": "SES delivers signup/reset/alert mail (skips without credentials)",
+    },
+    "market_metrics_fear_greed": {
+        "service": ALT_FEAR_GREED,
+        "test": "test_market_metrics_fear_greed",
+        "why": "fetch_fear_greed_index() shapes drive the fear/greed indicator and news metrics",
+    },
+    "market_metrics_block_height": {
+        "service": BLOCKCHAIN_INFO,
+        "test": "test_market_metrics_block_height",
+        "why": "fetch_btc_block_height() parses a plain integer for the news metrics surface",
+    },
+    "market_metrics_mempool": {
+        "service": MEMPOOL_SPACE,
+        "test": "test_market_metrics_mempool",
+        "why": "fetch_mempool_stats()/fetch_hash_rate() keys drive congestion, fees and hashrate",
+    },
+    "market_metrics_us_debt": {
+        "service": US_DEBT,
+        "test": "test_market_metrics_us_debt",
+        "why": "fetch_us_debt() reads Treasury debt fields and FRED GDP for the debt-to-GDP ratio",
+    },
+    "coincap_icons": {
+        "service": COINCAP,
+        "test": "test_coincap_icons",
+        "why": "the icon proxy silently falls back to SVG when CoinCap stops serving",
+    },
+    "ai_providers_list_models": {
+        "service": AI_PROVIDERS,
+        "test": "test_ai_providers_list_models",
+        "why": "get_ai_client() + auth-only list-models proves the auth and model surface AI features need",
     },
 }
 
@@ -309,6 +345,333 @@ async def test_coingecko_markets():
         info.price_usd is not None and info.price_usd > 0,
         f"{COINGECKO}: BTC row carried no usable current_price",
     )
+
+
+# ---------------------------------------------------------------------------
+# Market metrics (Alternative.me / blockchain.info / mempool.space /
+# Treasury + FRED) — the news-metrics surface
+# ---------------------------------------------------------------------------
+# Method note: the fetchers in app/services/market_metrics_service.py parse
+# with .get(key, default), so an upstream shape change degrades SILENTLY to
+# zeros/defaults instead of raising — driving them would prove nothing. These
+# canaries fetch the same endpoints raw and assert the shapes the parsers
+# read (field names cited per test). Transport failures map to UNAVAILABLE; a
+# 200 whose keys moved maps to CONTRACT-CHANGED.
+
+async def _get_json(service: str, client: Any, url: str) -> Any:
+    """Raw GET returning decoded JSON, with transport failures labelled."""
+    import httpx
+
+    try:
+        response = await client.get(url, headers={"User-Agent": "ZenithGrid-contract-canary"})
+        response.raise_for_status()
+    except Exception as exc:  # noqa: BLE001 - re-raised as a labelled verdict
+        mapped = _map_http_error(service, exc)
+        if mapped is exc and not isinstance(exc, httpx.HTTPError):
+            raise
+        raise mapped from exc
+    try:
+        return response.json()
+    except Exception as exc:  # noqa: BLE001 - a 200 that is not JSON is a shape change
+        raise ThirdPartyContractChanged(f"{service}: {url} returned HTTP 200 with no JSON body") from exc
+
+
+async def _get_text(service: str, client: Any, url: str) -> str:
+    """Raw GET returning text, with transport failures labelled."""
+    import httpx
+
+    try:
+        response = await client.get(url, headers={"User-Agent": "ZenithGrid-contract-canary"})
+        response.raise_for_status()
+        return response.text
+    except Exception as exc:  # noqa: BLE001 - re-raised as a labelled verdict
+        mapped = _map_http_error(service, exc)
+        if mapped is exc and not isinstance(exc, httpx.HTTPError):
+            raise
+        raise mapped from exc
+
+
+async def test_market_metrics_fear_greed():
+    import httpx
+
+    # Parser: fetch_fear_greed_index() reads data[0].value (int),
+    # value_classification, timestamp and time_until_update.
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        data = await _get_json(ALT_FEAR_GREED, client, "https://api.alternative.me/fng/?limit=1")
+
+    _require(isinstance(data, dict), f"{ALT_FEAR_GREED}: expected an object at the top level")
+    rows = data.get("data")
+    _require(isinstance(rows, list) and rows, f"{ALT_FEAR_GREED}: 'data' is not a non-empty list")
+    _require_keys(rows[0], ("value", "value_classification", "timestamp"), f"{ALT_FEAR_GREED}: data[0]")
+    try:
+        value = int(rows[0]["value"])
+    except (TypeError, ValueError) as exc:
+        raise ThirdPartyContractChanged(
+            f"{ALT_FEAR_GREED}: data[0].value is {rows[0].get('value')!r}, not an integer 0-100"
+        ) from exc
+    _require(0 <= value <= 100, f"{ALT_FEAR_GREED}: value {value} outside 0-100 — scale changed")
+    _require(
+        isinstance(rows[0].get("value_classification"), str) and rows[0]["value_classification"],
+        f"{ALT_FEAR_GREED}: value_classification is empty — label set changed",
+    )
+
+
+async def test_market_metrics_block_height():
+    import httpx
+
+    # Parser: fetch_btc_block_height() does int(response.text.strip()).
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        text = await _get_text(BLOCKCHAIN_INFO, client, "https://blockchain.info/q/getblockcount")
+
+    try:
+        height = int(text.strip())
+    except (TypeError, ValueError) as exc:
+        raise ThirdPartyContractChanged(
+            f"{BLOCKCHAIN_INFO}: expected a plain integer, got {text[:60]!r}"
+        ) from exc
+    _require(height > 0, f"{BLOCKCHAIN_INFO}: non-positive block height {height}")
+
+
+async def test_market_metrics_mempool():
+    import httpx
+
+    # Parser: fetch_mempool_stats() reads count/vsize/total_fee from
+    # /api/mempool and fastestFee/halfHourFee/hourFee/economyFee from
+    # /api/v1/fees/recommended; fetch_hash_rate() reads
+    # hashrates[-1].avgHashrate from /api/v1/mining/hashrate/3d.
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        mempool = await _get_json(MEMPOOL_SPACE, client, "https://mempool.space/api/mempool")
+        fees = await _get_json(MEMPOOL_SPACE, client, "https://mempool.space/api/v1/fees/recommended")
+        hashrate = await _get_json(MEMPOOL_SPACE, client, "https://mempool.space/api/v1/mining/hashrate/3d")
+
+    _require_keys(mempool, ("count", "vsize", "total_fee"), f"{MEMPOOL_SPACE}: /api/mempool")
+    for key in ("count", "vsize", "total_fee"):
+        try:
+            number = float(mempool[key])
+        except (TypeError, ValueError) as exc:
+            raise ThirdPartyContractChanged(
+                f"{MEMPOOL_SPACE}: /api/mempool {key} is {mempool[key]!r}, not a number"
+            ) from exc
+        _require(number >= 0, f"{MEMPOOL_SPACE}: /api/mempool {key} is negative ({number})")
+    _require_keys(
+        fees,
+        ("fastestFee", "halfHourFee", "hourFee", "economyFee"),
+        f"{MEMPOOL_SPACE}: /api/v1/fees/recommended",
+    )
+    rates = hashrate.get("hashrates")
+    _require(isinstance(rates, list) and rates, f"{MEMPOOL_SPACE}: hashrate/3d 'hashrates' is not a non-empty list")
+    _require_number(rates[-1].get("avgHashrate"), f"{MEMPOOL_SPACE}: latest avgHashrate")
+
+
+async def test_market_metrics_us_debt():
+    import httpx
+
+    # Parser: fetch_us_debt() reads data[i].tot_pub_debt_out_amt (float) and
+    # data[i].record_date (%Y-%m-%d, used in strptime rate math) from the
+    # Treasury debt_to_penny endpoint, and observations[0].value (numeric
+    # string billions) from FRED GDP (DEMO_KEY; hourly use is far under quota).
+    debt_url = (
+        "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/"
+        "v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=8"
+    )
+    gdp_url = (
+        "https://api.stlouisfed.org/fred/series/observations"
+        "?series_id=GDP&api_key=DEMO_KEY&file_type=json&sort_order=desc&limit=1"
+    )
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        debt = await _get_json(US_DEBT, client, debt_url)
+        try:
+            response = await client.get(gdp_url, headers={"User-Agent": "ZenithGrid-contract-canary"})
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 400 and "api_key" in exc.response.text:
+                pytest.skip(
+                    "FRED rejected the DEMO_KEY the app hardcodes, so fetch_us_debt() "
+                    "silently falls back to 28T GDP and the debt-to-GDP ratio is "
+                    "frozen at fallback math — provision a real FRED key (then make "
+                    "this strict). Skipping instead of failing: the app degrades, "
+                    "it does not break."
+                )
+            raise _map_http_error(US_DEBT, exc) from exc
+        except (httpx.TransportError, httpx.TimeoutException) as exc:
+            raise _map_http_error(US_DEBT, exc) from exc
+        try:
+            gdp = response.json()
+        except Exception as exc:  # noqa: BLE001 - a 200 that is not JSON is a shape change
+            raise ThirdPartyContractChanged(f"{US_DEBT}: FRED returned HTTP 200 with no JSON body") from exc
+
+    records = debt.get("data")
+    _require(isinstance(records, list) and records, f"{US_DEBT}: Treasury 'data' is not a non-empty list")
+    _require_keys(records[0], ("tot_pub_debt_out_amt", "record_date"), f"{US_DEBT}: Treasury data[0]")
+    _require_number(records[0]["tot_pub_debt_out_amt"], f"{US_DEBT}: tot_pub_debt_out_amt")
+    from datetime import datetime as _datetime
+
+    try:
+        _datetime.strptime(records[0]["record_date"], "%Y-%m-%d")
+    except (TypeError, ValueError) as exc:
+        raise ThirdPartyContractChanged(
+            f"{US_DEBT}: record_date is {records[0].get('record_date')!r}, not YYYY-MM-DD"
+        ) from exc
+    observations = gdp.get("observations")
+    _require(
+        isinstance(observations, list) and observations,
+        f"{US_DEBT}: FRED 'observations' is not a non-empty list",
+    )
+    _require_keys(observations[0], ("value",), f"{US_DEBT}: FRED observations[0]")
+    raw_value = observations[0]["value"]
+    if raw_value != ".":  # FRED's documented marker for a not-yet-released value
+        _require_number(raw_value, f"{US_DEBT}: FRED GDP value")
+
+
+# ---------------------------------------------------------------------------
+# CoinCap icons — the proxy silently serves an SVG fallback when the
+# upstream stops answering, so only a canary notices the contract moved.
+# ---------------------------------------------------------------------------
+
+async def test_coincap_icons():
+    import httpx
+
+    # The URL comes from the app's own constant (app/routers/coin_icons_router
+    # COINCAP_URL + "{symbol}@2x.png"), so an app-side move stays covered.
+    from app.routers.coin_icons_router import COINCAP_URL
+
+    url = f"{COINCAP_URL}/btc@2x.png"
+    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+        try:
+            response = await client.get(url, headers={"User-Agent": "ZenithGrid-contract-canary"})
+            response.raise_for_status()
+        except Exception as exc:  # noqa: BLE001 - re-raised as a labelled verdict
+            mapped = _map_http_error(COINCAP, exc)
+            if mapped is exc and not isinstance(exc, httpx.HTTPError):
+                raise
+            raise mapped from exc
+    body = response.content
+    _require(
+        body.startswith(b"\x89PNG"),
+        f"{COINCAP}: {url} did not return PNG bytes "
+        f"(got {len(body)} bytes starting {body[:16]!r}) — icon URL scheme changed",
+    )
+    _require(len(body) > 1024, f"{COINCAP}: {url} returned a suspiciously small {len(body)} bytes")
+
+
+# ---------------------------------------------------------------------------
+# AI providers — auth-only list-models per configured provider (skips when
+# no provider key exists here, like SES). Drives the app's own
+# get_ai_client() so key resolution and client construction are covered too.
+# ---------------------------------------------------------------------------
+
+_AI_PROVIDER_ENV_KEYS = (
+    ("anthropic", "ANTHROPIC_API_KEY"),
+    ("openai", "OPENAI_API_KEY"),
+    ("gemini", "GEMINI_API_KEY"),
+    ("grok", "GROK_API_KEY"),
+    ("groq", "GROQ_API_KEY"),
+)
+
+
+def _ai_credentials() -> Dict[str, str]:
+    """Provider keys from the environment, else backend/.env (never logged).
+
+    Same pattern as _ses_credentials: prod runs the canary where backend/.env
+    holds the app's keys; a dev machine without them skips instead of failing.
+    """
+    keys = [env for _, env in _AI_PROVIDER_ENV_KEYS]
+    found = {k: v for k, v in ((k, os.environ.get(k)) for k in keys) if v}
+
+    if len(found) < len(keys):
+        env_file = os.environ.get("BACKEND_ENV") or os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env"
+        )
+        if os.path.exists(env_file):
+            with open(env_file, encoding="utf-8", errors="replace") as handle:
+                for line in handle:
+                    if "=" not in line or line.lstrip().startswith("#"):
+                        continue
+                    name, _, value = line.partition("=")
+                    name = name.strip()
+                    if name in keys and value.strip():
+                        found.setdefault(name, value.strip().strip('"').strip("'"))
+    return found
+
+
+def _map_provider_error(label: str, exc: Exception) -> Exception:
+    """Turn a provider-SDK exception into the right canary verdict.
+
+    OpenAI- and Anthropic-compatible SDKs expose status_code; Google's
+    genai surfaces gRPC codes via .code. 429/5xx/transport/timeout means
+    their side is down (UNAVAILABLE); 401/403 usually means our key, so the
+    message says to check it first — if the key is valid, the auth contract
+    moved (CONTRACT-CHANGED).
+    """
+    status = getattr(exc, "status_code", None)
+    code = getattr(exc, "code", None)
+    code = code() if callable(code) else code
+    grpc_to_http = {4: 504, 8: 429, 14: 503, 7: 403, 16: 401, 5: 404, 3: 400}
+    if status is None and code in grpc_to_http:
+        status = grpc_to_http[code]
+    name = type(exc).__name__
+    if (
+        name in ("APIConnectionError", "APITimeoutError", "TimeoutException", "ServiceUnavailable")
+        or status == 429
+        or (isinstance(status, int) and status >= 500)
+    ):
+        return ThirdPartyUnavailable(f"{label}: {name} (status={status}): {exc}")
+    if status in (401, 403):
+        return ThirdPartyContractChanged(
+            f"{label}: HTTP {status} — key rejected; if the key is valid, the auth contract moved"
+        )
+    if isinstance(status, int):
+        return ThirdPartyContractChanged(f"{label}: HTTP {status}: {exc}")
+    if "Timeout" in name or "Connect" in name or "Transport" in name:
+        return ThirdPartyUnavailable(f"{label}: {name}: {exc}")
+    return exc
+
+
+async def test_ai_providers_list_models():
+    import asyncio
+
+    credentials = _ai_credentials()
+    configured = [provider for provider, env in _AI_PROVIDER_ENV_KEYS if credentials.get(env)]
+    if not configured:
+        pytest.skip("no AI provider keys in this environment (set *_API_KEY or BACKEND_ENV)")
+
+    # Settings reads the process env at import, so keys from backend/.env are
+    # exported BEFORE the lazy app import — then get_ai_client resolves them
+    # exactly the way the app does.
+    for _, env in _AI_PROVIDER_ENV_KEYS:
+        if credentials.get(env):
+            os.environ.setdefault(env, credentials[env])
+    from app.services.ai_service import get_ai_client
+
+    for provider in configured:
+        label = f"{AI_PROVIDERS}: {provider}"
+        try:
+            client = await get_ai_client(provider)
+        except ValueError as exc:
+            raise ThirdPartyContractChanged(f"{label}: client construction failed: {exc}") from exc
+        try:
+            if provider == "gemini":
+                # No list method on the app's per-request wrapper (it avoids
+                # module-global configure for thread safety); the hourly
+                # single-threaded canary configures explicitly instead.
+                google_genai = pytest.importorskip("google.generativeai")
+                google_genai.configure(api_key=client.api_key)
+                models = await asyncio.to_thread(google_genai.list_models)
+                names = [m.name for m in models]
+            else:
+                # Anthropic + all OpenAI-compatible clients (openai/grok/groq).
+                page = await client.models.list()
+                names = [m.id for m in (page.data or [])]
+        except Exception as exc:  # noqa: BLE001 - re-raised as a labelled verdict
+            mapped = _map_provider_error(label, exc)
+            if mapped is exc:
+                raise
+            raise mapped from exc
+        _require(bool(names), f"{label}: list-models returned no models — model surface changed")
+        _require(
+            all(isinstance(n, str) and n for n in names),
+            f"{label}: list-models returned nameless entries — model shape changed",
+        )
 
 
 # ---------------------------------------------------------------------------
