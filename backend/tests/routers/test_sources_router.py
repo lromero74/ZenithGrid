@@ -117,8 +117,8 @@ class TestListSources:
         assert result.sources[0].is_subscribed is False
 
 
-class TestListSubscribedSources:
-    """Tests for list_subscribed_sources endpoint."""
+class TestListSubscribedSourcesOrdering:
+    """Ordering tests for list_subscribed_sources endpoint."""
 
     @pytest.mark.asyncio
     async def test_subscribed_order_is_deterministic(
