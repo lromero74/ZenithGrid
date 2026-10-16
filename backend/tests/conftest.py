@@ -138,6 +138,26 @@ def _isolate_account_exchange_cache():
     reset_account_exchange_cache()
 
 
+@pytest.fixture(autouse=True)
+async def _close_shared_redis_client():
+    """Close the shared Redis singleton after every test.
+
+    app.redis_client.get_redis() memoizes one client with a real connection
+    pool. Tests exercising unpatched paths (rate limiting, ATR maps, stream
+    health) create it against the local Redis and previously nothing closed
+    it — sockets died at GC time inside whatever test ran next, failing
+    random victims under -W error. Best-effort: a missing/broken client is
+    not a test failure.
+    """
+    yield
+    try:
+        from app.redis_client import close_redis
+
+        await close_redis()
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Database fixtures
 # ---------------------------------------------------------------------------
