@@ -1251,3 +1251,26 @@ shared list so agents can see them. State:
 - Pins both ways (mutation-tested); gates 191 lib + 23 parity green.
 - Ship-watch: after-trade staleness (Rust invalidate has no call sites) +
   1h product-list / 60s price cache divergences (T-cache-parity-residual).
+
+## 2026-10-16 — v3.62.23 shipped (soft-block v1.1 + shipped-bug fixes + session-leak fix)
+
+- Tag v3.62.23 on release/v3.x, forward-merged to main, deployed via
+  `zgctl.py deploy v3.62.23 --from v3.62.21 --yes` (baseline flag needed:
+  recorded baseline predates migration 111, which is already ledgered on
+  prod — verified in system.schema_migrations before deploying).
+- Both roles report v3.62.23 with fresh PIDs; no orphans; frontend v3.62.23
+  activated (public index references index-CoWDQkSl.js).
+- Post-deploy: 0 QueuePool errors, 0 web 500s/AttributeErrors, 16 fills/15min.
+  Residual ~9 idle-in-transaction rows (~3min ages) need a longer watch to
+  confirm bounded mid-cycle vs stranded — pool starvation itself is resolved.
+- Warmup tracker running: /tmp/warmup-3.62.23.log.
+- Train repairs: position_query_router.py ratchet (collapsed keyword calls,
+  1125/1130); import-graph pin gained app.models.soft_block (missed by v21).
+- Pre-existing, NOT train-caused (proven on base, followups banked):
+  DCABudgetConfigForm.tsx 1786-line ratchet, test_sources_router.py F811
+  duplicate class, Redis-socket GC flakes under suite load (different victim
+  each full run: roundtrip ERROR, ai_credentials, admin ordering — all pass
+  in isolation), test_system_router.py anyio collection flake by import order.
+- Lesson: the old mock-seam test asserted the positional call convention but
+  could not catch the real-signature mismatch — direct-call regression test
+  added (test_page_summary_direct.py).
