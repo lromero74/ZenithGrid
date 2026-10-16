@@ -632,3 +632,15 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   mixing strategy DB reads with AI waits (settle gap, followup).
 - Followups banked: Phase-3 read/AI interleave, PER_PAIR_COST refit,
   pair-timeout tuning for exotic pairs.
+
+## 2026-10-16 — v3.62.24 shipped (soft-block v2 house index, frontend-only)
+
+- Tag v3.62.24 on release/v3.x, forward-merged to main. Frontend built
+  off-host, rsynced, activated via zgctl (no service restarts, warmup
+  survives, deploy state now current). Public index serves index-DRED-C9e.js.
+- v2 review was GO with 5 advisories; applied at train: finitePairs guard +
+  NaN test (red-then-green), shared formatUsd, vacuous endpoint mock removed.
+  Render-when-disabled kept (spread self-hides; composite/breadth stand alone).
+- Gates: tsc clean, 88 trading tests + full vitest green except the banked
+  DCABudgetConfigForm ratchet. Zero backend delta v23..v24, so the running
+  backend tree is identical — no restart needed.
