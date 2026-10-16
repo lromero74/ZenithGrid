@@ -29,10 +29,14 @@ READ_POOL_SHARE = 0.12
 # database. Each process must budget only its own slice of pg_max_connections.
 WEB_API_SHARE = 0.18
 WEB_READ_SHARE = 0.08
-TRADER_MONITOR_SHARE = 0.20
+# Trader owns the monitor hot path and nothing else, so it gets a larger
+# monitor slice than its 20% legacy share: at pg_max=100, usable=96,
+# monitor=24 and the sqrt formula below yields bot=6 pair=3, using
+# 6*(1+3)=24=monitor_slots exactly — the full dedicated budget, no waste,
+# no overflow. Split-process pool total stays far under usable
+# (trader 24+3 + web 17+7 = 51 <= 96), so the API keeps its headroom.
+TRADER_MONITOR_SHARE = 0.25
 TRADER_READ_SHARE = 0.04
-TRADER_BOT_CONCURRENCY_CAP = 2
-TRADER_PAIR_CONCURRENCY_CAP = 2
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -121,11 +125,18 @@ class ResourcePlan:
         else:
             # Concurrency: balance depth (pair parallelism) vs breadth (bot parallelism)
             # sqrt heuristic: pair_max ≈ sqrt(monitor_slots) - 1
+            # Round-time math (worst case, all bots due): ceil(B/bot)*ceil(P/pair)*c.
+            # The old trader 2x2 clamp serialized prod shape (30 bots x ~13 pairs,
+            # c≈23s all-in per pair implied by ~40min observed rounds) into 105
+            # waves ≈ 2400s vs 900s stale budget (5x the 180s check interval).
+            # The trader is a dedicated process with no API load, so it uses the
+            # same pool-derived formula as every other role — no extra clamp.
+            # At pg_max=100: 6x3 → 25 waves ≈ 571s, and bot*(1+pair) <= monitor
+            # holds by construction of the formula. t2.micro-era floors
+            # (max(12, ...), max(1, ...)) are unchanged: low-RAM hosts still
+            # degrade to small widths via the RAM sigmoid in constants.py.
             self.pair_concurrency_max = max(1, math.floor(math.sqrt(monitor)) - 1)
             self.bot_concurrency_max = max(1, math.floor(monitor / (1 + self.pair_concurrency_max)))
-            if role == 'trader':
-                self.pair_concurrency_max = min(self.pair_concurrency_max, TRADER_PAIR_CONCURRENCY_CAP)
-                self.bot_concurrency_max = min(self.bot_concurrency_max, TRADER_BOT_CONCURRENCY_CAP)
 
         logger.info(
             'ResourcePlan(%s): pg_max=%d usable=%d | '

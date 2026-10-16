@@ -48,6 +48,8 @@ def test_trader_role_keeps_headroom_for_web_and_postgres(monkeypatch):
     server_resources = _load_server_resources(monkeypatch, "trader")
     plan = server_resources.ResourcePlan()
 
-    assert plan.write_pool_size + plan.write_pool_overflow <= 19
-    assert plan.bot_concurrency_max <= 2
-    assert plan.pair_concurrency_max <= 2
+    # Trader write budget is exactly its monitor slice (no API slots).
+    assert plan.write_pool_size + plan.write_pool_overflow <= plan.monitor_slots
+    # Pool-derived widths (no fixed clamp): bot*(1+pair) fits the monitor budget.
+    assert plan.bot_concurrency_max * (1 + plan.pair_concurrency_max) <= plan.monitor_slots
+    assert (plan.bot_concurrency_max, plan.pair_concurrency_max) == (6, 3)
