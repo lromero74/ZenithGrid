@@ -854,15 +854,9 @@ async def get_positions_summary(
     if cached and now - cached[0] < POSITIONS_SUMMARY_CACHE_TTL_SECONDS:
         return cached[1]
 
-    completed_stats = await get_completed_trades_stats(
-        account_id=account_id, db=db, current_user=current_user
-    )
-    realized_pnl = await get_realized_pnl(
-        account_id=account_id, db=db, current_user=current_user
-    )
-    balances = await get_account_balances(
-        db=db, current_user=current_user, account_id=account_id
-    )
+    completed_stats = await get_completed_trades_stats(account_id=account_id, db=db, current_user=current_user)
+    realized_pnl = await get_realized_pnl(account_id=account_id, db=db, current_user=current_user)
+    balances = await get_account_balances(db=db, current_user=current_user, account_id=account_id)
     summary = {
         "completed_stats": completed_stats,
         "realized_pnl": realized_pnl,
