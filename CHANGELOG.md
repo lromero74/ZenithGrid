@@ -13,7 +13,7 @@
 
 ### Added
 
-- House market-index view on the Positions Stats page: an equal-weighted
+- House market-index view on the Bots page (PnL chart, By-pair tab): an equal-weighted
   composite of your pairs' 30-day realized PnL with a sparkline, a green/total
   breadth readout, and the blocked-vs-unblocked cohort spread. Presentational
   only — it never gates trading and adds no new data fetching.
