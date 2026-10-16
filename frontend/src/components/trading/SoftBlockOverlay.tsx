@@ -42,6 +42,18 @@ export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
           className="w-16 rounded border border-slate-600 bg-slate-700 px-2 py-1 text-white font-mono text-xs"
         />
       </label>
+      {sb.saveError && (
+        <span role="alert" className="text-xs text-amber-300/90">
+          Couldn&apos;t save soft-block setting — will retry
+          <button
+            type="button"
+            onClick={sb.retrySave}
+            className="ml-1 underline hover:text-amber-200"
+          >
+            Retry
+          </button>
+        </span>
+      )}
     </>
   )
 }
