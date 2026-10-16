@@ -18,6 +18,13 @@ import {
 // snapshot via GET realized-pnl?by_pair=1; drafts preview locally and
 // persist on commit (toggle/input commit, drag release, arrow keys).
 // Pure index math lives in softBlock.ts and is unit-tested there.
+
+// Failed saves retry automatically after this delay, up to the attempt cap.
+const SAVE_RETRY_DELAY_MS = 3000
+const SAVE_MAX_ATTEMPTS = 5
+
+// Plot-geometry retries after mount (animation frames, ~2s budget).
+const MAX_MEASURE_ATTEMPTS = 120
 export function useSoftBlock(accountId: number | undefined, pairCount: number) {
   const queryClient = useQueryClient()
   const { data: softBlock } = useQuery({
@@ -59,10 +66,24 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     if (!nFocused) setNText(String(effectiveN))
   }, [effectiveN, nFocused])
 
+  // Last persist failure stays visible until the save lands: drafts are
+  // kept (never silently reverted) and the save is retried automatically
+  // (bounded) plus on demand via retrySave.
+  const [saveError, setSaveError] = useState(false)
+  const saveAttemptsRef = useRef(0)
+  const retryTimerRef = useRef<number | null>(null)
+  const pendingSaveRef = useRef<{ enabled: boolean; n: number } | null>(null)
+  const persistSoftBlockRef = useRef<(enabled: boolean, n: number) => Promise<void>>(async () => {})
+
   const persistSoftBlock = useCallback(async (enabled: boolean, n: number) => {
     if (accountId == null) return
+    pendingSaveRef.current = { enabled, n }
+    setSaveError(false)
     try {
       const saved = await saveSoftBlockConfig(accountId, enabled, n)
+      pendingSaveRef.current = null
+      saveAttemptsRef.current = 0
+      setSaveError(false)
       queryClient.setQueryData(['soft-block', accountId], (prev: unknown) => ({
         ...((prev ?? {}) as object),
         account_id: accountId,
@@ -71,18 +92,42 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
         window_days: (softBlock?.window_days ?? 30),
         pairs: softPairs,
       }))
-    } catch {
-      // Revert to the server snapshot on failure
-    } finally {
       setDraftEnabled(null)
       setDraftN(null)
+    } catch {
+      // Keep drafts applied so the controls still show the intended values.
+      saveAttemptsRef.current += 1
+      setSaveError(true)
+      if (saveAttemptsRef.current < SAVE_MAX_ATTEMPTS) {
+        if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+        retryTimerRef.current = window.setTimeout(() => {
+          const pending = pendingSaveRef.current
+          if (pending) void persistSoftBlockRef.current(pending.enabled, pending.n)
+        }, SAVE_RETRY_DELAY_MS)
+      }
     }
   }, [accountId, queryClient, softBlock?.window_days, softPairs])
 
+  useEffect(() => { persistSoftBlockRef.current = persistSoftBlock }, [persistSoftBlock])
+  // A fresh user commit re-arms the retry budget; drop pending retries on unmount.
+  const noteCommit = useCallback(() => {
+    saveAttemptsRef.current = 0
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+  }, [])
+  useEffect(() => () => {
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current)
+  }, [])
+
+  const retrySave = useCallback(() => {
+    noteCommit()
+    void persistSoftBlock(draftEnabled ?? serverEnabled, draftNRef.current ?? serverN)
+  }, [noteCommit, persistSoftBlock, draftEnabled, serverEnabled, serverN])
+
   const commitEnabled = useCallback((enabled: boolean) => {
+    noteCommit()
     setDraftEnabled(enabled)
     void persistSoftBlock(enabled, draftNRef.current ?? serverN)
-  }, [persistSoftBlock, serverN])
+  }, [noteCommit, persistSoftBlock, serverN])
 
   const commitN = useCallback((raw: string) => {
     const parsed = Number.parseInt(raw, 10)
@@ -93,8 +138,9 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     }
     setDraftN(parsed)
     draftNRef.current = parsed
+    noteCommit()
     void persistSoftBlock(draftEnabled ?? serverEnabled, parsed)
-  }, [persistSoftBlock, draftEnabled, serverEnabled, serverN])
+  }, [noteCommit, persistSoftBlock, draftEnabled, serverEnabled, serverN])
 
   const handleNChange = useCallback((value: string) => {
     setNText(value)
@@ -103,26 +149,60 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
   }, [])
 
   // Measured plot geometry: recharts adds YAxis widths on top of the
-  // BarChart margins, so the rendered grid is measured (ResizeObserver +
-  // a post-mount pass for ResponsiveContainer's async sizing). Null until
+  // BarChart margins, so the rendered grid is measured. ResponsiveContainer
+  // lays the grid out asynchronously after mount, and the wrapper itself
+  // never resizes for it — so a single post-mount pass plus ResizeObserver
+  // on the wrapper is not enough: re-measure on subtree mutations and retry
+  // on animation frames until the grid is measurable (bounded). Null until
   // measurable — handle/drag fall back to the margin constants meanwhile.
   const [plotGeom, setPlotGeom] = useState<SoftBlockPlotGeom | null>(null)
   useEffect(() => {
     const wrap = plotWrapRef.current
     if (!wrap) return
+    let cancelled = false
+    let scheduled: number | null = null
+    let attempts = 0
+    const schedule = () => {
+      if (typeof window.requestAnimationFrame === 'function') {
+        scheduled = window.requestAnimationFrame(measure)
+      } else {
+        scheduled = window.setTimeout(measure, 50)
+      }
+    }
     const measure = () => {
+      scheduled = null
+      if (cancelled) return
       const g = measurePlotGeom(wrap)
-      setPlotGeom((prev) => {
-        if (!g) return prev
-        if (prev && prev.left === g.left && prev.width === g.width) return prev
-        return g
-      })
+      if (g) {
+        setPlotGeom((prev) => {
+          if (prev && prev.left === g.left && prev.width === g.width) return prev
+          return g
+        })
+        return
+      }
+      if (attempts++ < MAX_MEASURE_ATTEMPTS) schedule()
+    }
+    const onDomChange = () => {
+      if (scheduled === null && !cancelled) measure()
     }
     measure()
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : undefined
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(onDomChange) : undefined
     if (ro) ro.observe(wrap)
+    const mo = typeof MutationObserver === 'function'
+      ? new MutationObserver(onDomChange)
+      : undefined
+    if (mo) mo.observe(wrap, { childList: true, subtree: true, attributes: true })
     const t = window.setTimeout(measure, 0)
-    return () => { window.clearTimeout(t); ro?.disconnect() }
+    return () => {
+      cancelled = true
+      window.clearTimeout(t)
+      if (scheduled !== null) {
+        if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(scheduled)
+        window.clearTimeout(scheduled)
+      }
+      ro?.disconnect()
+      mo?.disconnect()
+    }
   }, [pairCount])
 
   // Blocked-region drag handle: pointer x -> bar-boundary fraction -> N.
@@ -153,8 +233,10 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     draggingRef.current = false
     setDragging(false)
     const n = draftNRef.current
-    if (n !== null) void persistSoftBlock(draftEnabled ?? serverEnabled, n)
-  }, [persistSoftBlock, draftEnabled, serverEnabled])
+    if (n === null) return
+    noteCommit()
+    void persistSoftBlock(draftEnabled ?? serverEnabled, n)
+  }, [noteCommit, persistSoftBlock, draftEnabled, serverEnabled])
 
   const onHandleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     const base = draftNRef.current ?? serverN
@@ -162,14 +244,16 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
       e.preventDefault()
       const n = Math.min(pairCount, base + 1)
       setDraftN(n)
+      noteCommit()
       void persistSoftBlock(draftEnabled ?? serverEnabled, n)
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
       const n = Math.max(0, base - 1)
       setDraftN(n)
+      noteCommit()
       void persistSoftBlock(draftEnabled ?? serverEnabled, n)
     }
-  }, [pairCount, serverN, persistSoftBlock, draftEnabled, serverEnabled])
+  }, [pairCount, serverN, noteCommit, persistSoftBlock, draftEnabled, serverEnabled])
 
   return {
     softLoaded: softBlock !== undefined,
@@ -188,6 +272,8 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     handleNChange,
     commitN,
     commitEnabled,
+    saveError,
+    retrySave,
     onHandlePointerDown,
     onHandlePointerMove,
     endHandleDrag,
