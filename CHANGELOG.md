@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.22] - 2026-10-16
+
+### Fixed
+
+- Soft-block drag handle now sits on the chart's real plot edge instead of
+  drifting off-chart (it ignored the axis widths).
+
 ## [v3.62.21] - 2026-10-16
 
 ### Added
