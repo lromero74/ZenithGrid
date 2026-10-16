@@ -19,6 +19,7 @@ from app.models.trading import (
     AIOpinionLog, SpeculativeWeightsProposal, ProposalStatus, AutomationRule,
     AITeamRun,
 )
+from app.models.soft_block import SoftBlockConfig
 from app.models.content import (
     AIProviderCredential, NewsArticle, VideoArticle, ContentSource,
     UserSourceSubscription, ArticleTTS, UserVoiceSubscription,
@@ -55,6 +56,7 @@ __all__ = [
     "Account", "Bot", "BotProduct", "BotTemplate", "BotTemplateProduct",
     "BotRebalancerGroup",
     "Position", "Trade", "Signal", "PendingOrder", "OrderHistory", "BlacklistedCoin", "StreamCandleHistory",
+    "SoftBlockConfig",
     "AIOpinionLog", "SpeculativeWeightsProposal", "ProposalStatus", "AutomationRule",
     "AITeamRun",
     # Content

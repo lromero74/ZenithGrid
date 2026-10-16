@@ -33,3 +33,8 @@ class UpdateLimitCloseRequest(BaseModel):
 class ExecutionModeRequest(BaseModel):
     # "market" | "post_only_limit" | None (None clears the override -> use bot config)
     mode: Optional[str] = None
+
+
+class SoftBlockConfigRequest(BaseModel):
+    enabled: bool = False
+    n: int = 0

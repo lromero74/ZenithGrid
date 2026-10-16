@@ -23,6 +23,7 @@ from app.trading_engine.book_depth_guard import check_buy_slippage
 from app.trading_engine.buy_executor import execute_buy
 from app.trading_engine.restricted_pairs import check_pair_tradable, venue_for_bot
 from app.trading_engine.signal_processor.collapse_gate import _safe_new_deal_block
+from app.trading_engine.signal_processor.soft_block_gate import _evaluate_soft_block
 from app.trading_engine.cancel_safe import (
     OrderFinalizeFailedDuringCancellation,
     buy_budget_exhausted,
@@ -439,6 +440,11 @@ async def _decide_buy(
         if not allowed:
             _release_ceiling_reservation()
             return False, 0, block_reason
+
+        soft_block_reason = await _evaluate_soft_block(ctx, position)
+        if soft_block_reason is not None:
+            _release_ceiling_reservation()
+            return False, 0, soft_block_reason
 
         collapse_block = await _safe_new_deal_block(ctx)
         if collapse_block is not None:
