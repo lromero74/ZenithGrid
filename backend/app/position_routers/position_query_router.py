@@ -11,16 +11,24 @@ from datetime import datetime, timedelta
 import time
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import Account, AIBotLog, AIOpinionLog, BlacklistedCoin, Bot, PendingOrder, Position, Trade, User
 from app.auth.dependencies import get_current_user, get_current_user_cached
-from app.services.account.account_access import accessible_account_ids, wealth_account_ids
+from app.services.account.account_access import accessible_account_ids, manager_account_ids, wealth_account_ids
+from app.services.soft_block_service import (
+    SOFT_BLOCK_WINDOW_DAYS,
+    get_pair_rankings,
+    get_soft_block_config,
+    get_soft_blocked_pairs,
+    set_soft_block_config,
+)
 from app.services.portfolio_aggregate_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
+from app.position_routers.schemas import SoftBlockConfigRequest
 from app.schemas.position import LimitOrderDetails, PendingOrderSummary
 from app.services.pnl_service import resolve_btc_usd_price
 
@@ -652,6 +660,7 @@ async def get_completed_trades_stats(
 @router.get("/realized-pnl")
 async def get_realized_pnl(
     account_id: Optional[int] = None,
+    by_pair: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -705,6 +714,28 @@ async def get_realized_pnl(
         scope_ids = await wealth_account_ids(db, current_user.id, account_id)
     except PermissionError:
         raise HTTPException(status_code=403, detail="Access to this account is not permitted")
+    if by_pair:
+        if account_id is None:
+            raise HTTPException(status_code=400, detail="account_id is required with by_pair=1")
+        rankings = await get_pair_rankings(db, account_id)
+        blocked = await get_soft_blocked_pairs(db, account_id)
+        cfg = await get_soft_block_config(db, account_id)
+        pairs = [
+            {
+                "product_id": row["product_id"],
+                "pnl_usd": round(float(row["pnl_usd"] or 0.0), 2),
+                "rank": row["rank"],
+                "blocked": row["product_id"] in blocked,
+            }
+            for row in rankings
+        ]
+        return {
+            "account_id": account_id,
+            "enabled": bool(cfg.enabled) if cfg else False,
+            "n": int(cfg.n) if cfg else 0,
+            "window_days": SOFT_BLOCK_WINDOW_DAYS,
+            "pairs": pairs,
+        }
     if not scope_ids:
         empty = {}
         for p in periods:
@@ -786,6 +817,24 @@ async def get_realized_pnl(
         resp[f"{p}_profit_btc"] = round(by_quote[p].get('BTC', 0.0), 8)
         resp[f"{p}_profit_by_quote"] = {k: round(v, 8) for k, v in by_quote[p].items()}
     return resp
+
+
+@router.put("/soft-block-config")
+async def set_soft_block_config_endpoint(
+    account_id: int = Query(...),
+    body: SoftBlockConfigRequest = Body(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Set the account's soft-block-losers config ({enabled, n}, n >= 0)."""
+    manageable_ids = await manager_account_ids(db, current_user.id)
+    if account_id not in manageable_ids:
+        raise HTTPException(status_code=403, detail="Not authorized for this account")
+    if int(body.n) < 0:
+        raise HTTPException(status_code=422, detail="n must be >= 0")
+    cfg = await set_soft_block_config(db, account_id, enabled=bool(body.enabled), n=int(body.n))
+    await db.commit()
+    return {"account_id": account_id, "enabled": bool(cfg.enabled), "n": int(cfg.n)}
 
 
 @router.get("/page-summary")

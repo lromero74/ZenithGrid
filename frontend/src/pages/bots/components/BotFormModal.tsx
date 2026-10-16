@@ -83,6 +83,7 @@ export function BotFormModal({
 }: BotFormModalProps) {
   const {
     coinCategoryData,
+    softBlockData,
     effectiveMaxDeals,
     loadTemplate,
     handleStrategyChange,
@@ -336,6 +337,7 @@ export function BotFormModal({
                   selectedMarket={selectedMarket}
                   handlePairToggle={handlePairToggle}
                   coinCategoryData={coinCategoryData}
+                  softBlockData={softBlockData}
                 />
 
                 {/* Auto-add new pairs checkbox */}
