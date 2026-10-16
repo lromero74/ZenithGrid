@@ -3165,6 +3165,7 @@
       "_log_signal_decisions",
       "_resolve_strategy",
       "_rest_entry_authorization",
+      "_settle_pair_session",
       "_submit_rest_decision_observation",
       "process_bot_pair"
     ]
