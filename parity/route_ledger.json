@@ -1,9 +1,9 @@
 {
  "summary": {
-  "routes": 395,
+  "routes": 397,
   "rust": 306,
   "verified": 306,
-  "api_routes": 394,
+  "api_routes": 396,
   "nginx_served": 1
  },
  "routes": [
@@ -1304,6 +1304,14 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/so-condition-preview",
+   "auth": [],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "POST",
@@ -2808,6 +2816,16 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "PUT",
+   "path": "/api/positions/soft-block-config",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "GET",
