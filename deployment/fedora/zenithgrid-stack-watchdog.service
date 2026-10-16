@@ -1,0 +1,18 @@
+# ZenithGrid postgres+redis stack watchdog (prod incident 2026-10-15: both
+# data services were cleanly STOPPED for 12h; Restart=on-failure never fires
+# on a clean stop and the trader watchdog never checks them).
+#
+# Deliberately NOT part of zenithgrid.target: it is a check that STARTs data
+# services, so it must keep running (and stay green) even when the stack is
+# stopped, and must not be stopped by a stack stop — like
+# zenithgrid-contract-canaries.service.
+[Unit]
+Description=ZenithGrid postgres+redis stack watchdog (start inactive data services)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/ZenithGrid/deployment/fedora/zenithgrid-stack-watchdog.py
+# Generous bound so a hung probe cannot overlap the next 2-minute run. The
+# script always exits 0 (failures go to its JSON lines, not the exit status)
+# so the timer stays green.
+TimeoutStartSec=110
