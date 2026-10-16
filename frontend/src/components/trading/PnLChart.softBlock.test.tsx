@@ -258,4 +258,29 @@ describe('PnLChart soft-block losers', () => {
     expect(opts.method).toBe('PUT')
     expect(JSON.parse(String(opts.body))).toEqual({ enabled: true, n: 4 })
   })
+
+  test('house index renders from the existing soft-block cache, no new fetch', async () => {
+    const { container } = renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    await screen.findByTestId('house-index')
+    expect(screen.getByText(/2 of 4 green/)).toBeTruthy()
+    expect(screen.getByText(/blocked cohort/)).toBeTruthy()
+    // Only the page's own queries fire: pnl-timeseries + the by_pair=1
+    // soft-block query. No new endpoint, no new polling interval.
+    const urls = vi.mocked(authFetch).mock.calls.map((c) => String(c[0]))
+    expect(urls.some((u) => u.includes('by_pair=1'))).toBe(true)
+    expect(urls.every((u) => u.includes('pnl-timeseries') || u.includes('realized-pnl'))).toBe(true)
+    expect(container.querySelector('[data-testid="house-index-sparkline"]')).not.toBeNull()
+  })
+
+  test('house index shows nothing when the by-pair payload is empty', async () => {
+    mockHttp({ ...SOFT_BLOCK_OK, pairs: [] })
+    renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    await screen.findByRole('button', { name: 'PnL by pair' })
+    await waitFor(() => {
+      expect(vi.mocked(authFetch).mock.calls.some((c) => String(c[0]).includes('by_pair=1'))).toBe(true)
+    })
+    expect(screen.queryByTestId('house-index')).not.toBeInTheDocument()
+  })
 })

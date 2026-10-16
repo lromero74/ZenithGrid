@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.62.24] - 2026-10-16
+
+### Added
+
+- House market-index view on the Positions Stats page: an equal-weighted
+  composite of your pairs' 30-day realized PnL with a sparkline, a green/total
+  breadth readout, and the blocked-vs-unblocked cohort spread. Presentational
+  only — it never gates trading and adds no new data fetching.
+
 ## [v3.62.23] - 2026-10-16
 
 ### Added
