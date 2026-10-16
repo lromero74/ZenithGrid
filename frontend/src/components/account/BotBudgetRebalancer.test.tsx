@@ -540,6 +540,61 @@ describe('BotBudgetRebalancer adaptive display', () => {
   })
 })
 
+describe('BotBudgetRebalancer soft-block redistribution mirror', () => {
+  const HOVER_COPY =
+    'Blocked pairs sit out, so the rest run a little hotter while blocks are active. ' +
+    'Turn soft-block off (or let coins earn their way out) to restore prior sizes.'
+
+  function redistributedGroup() {
+    const bot = (id: number, target: number, effective: number | null, softBlocked: boolean) => ({
+      id,
+      name: `Bot ${id}`,
+      is_active: true,
+      budget_percentage: target,
+      bot_rebalancer_enabled: true,
+      bot_rebalancer_target_pct: target,
+      rebalancer_bot_overweight: false,
+      quote_currency: 'USD',
+      open_positions_count: 0,
+      soft_blocked: softBlocked,
+      effective_pct: effective,
+    })
+    return [{
+      base_currency: 'USD',
+      max_total_pct: 100,
+      overweight_tolerance_pct: 5,
+      enabled: true,
+      adaptive_enabled: false,
+      bots: [
+        bot(1, 20, 0, true),
+        bot(2, 30, 37.5, false),
+        bot(3, 50, 62.5, false),
+      ],
+    }]
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+  })
+
+  test('mirrors server effective sizes with the exact hover copy', async () => {
+    mockGetRebalancerState.mockResolvedValue(redistributedGroup())
+    render(<BotBudgetRebalancer accountId={1} />)
+    fireEvent.click(await screen.findByText('USD Bots'))
+    expect(await screen.findByText('runs 0.0')).toHaveAttribute('title', HOVER_COPY)
+    expect(screen.getByText('runs 37.5')).toHaveAttribute('title', HOVER_COPY)
+    expect(screen.getByText('runs 62.5')).toHaveAttribute('title', HOVER_COPY)
+  })
+
+  test('shows nothing extra when the backend sends no effective weights', async () => {
+    mockGetRebalancerState.mockResolvedValue(group('USD', 1, 'Bot 1'))
+    render(<BotBudgetRebalancer accountId={1} />)
+    fireEvent.click(await screen.findByText('USD Bots'))
+    await screen.findByText('Bot 1')
+    expect(screen.queryByText(/runs /)).not.toBeInTheDocument()
+  })
+})
+
 describe('BotBudgetRebalancer read-only (no bots:write, e.g. demo users)', () => {
   beforeEach(() => {
     vi.resetAllMocks()

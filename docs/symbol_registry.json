@@ -5238,6 +5238,14 @@
       "mark_overweight"
     ]
   },
+  "backend/app/services/rebalance/soft_block_weights.py": {
+    "classes": {},
+    "functions": [
+      "_bot_trading_pairs",
+      "apply_soft_block_redistribution",
+      "get_effective_rebalancer_weights"
+    ]
+  },
   "backend/app/services/reports/report_access.py": {
     "classes": {},
     "functions": [
