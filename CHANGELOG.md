@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.19] - 2026-10-16
+
+### Fixed
+
+- Bots cycle faster: trader concurrency now scales with the database pool instead of a fixed
+  narrow limit, so full rounds finish inside the freshness budget on larger setups.
+
 ## [v3.62.18] - 2026-10-16
 
 ### Fixed
