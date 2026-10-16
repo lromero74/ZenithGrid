@@ -359,6 +359,43 @@ class CanonicalCloseFinalizer:
                 by_end.setdefault(end, []).append(pending)
         return by_end
 
+    def _close_reference_requirements(
+        self,
+        candidates: list[_PendingCanonicalClose],
+        end: int,
+    ) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], ClosedCandle]]:
+        """Per-series REST window sizes for one close end plus 1m priors.
+
+        Pure-move extraction from finalize_ready_candles: native continuity
+        stays window-anchored while 1m series extend through verified priors.
+        """
+        requirements: dict[tuple[str, str], int] = {}
+        for candidate in candidates:
+            candle = candidate.candle
+            key = (candle.product_id, candle.timeframe)
+            requirements[key] = max(
+                requirements.get(key, CANONICAL_CLOSE_CONFIRMATION_LOOKBACK),
+                (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
+            )
+        prior_candles: dict[tuple[str, str], ClosedCandle] = {}
+        for key, count in tuple(requirements.items()):
+            if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
+                # Native continuity is window-anchored, not 1m-anchored.
+                continue
+            prior = self._canonical_priors.get(key)
+            continuity = (end - prior.start - 60) // 60 if prior is not None else 0
+            if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
+                count = max(count, continuity)
+                requirements[key] = count
+                if end - count * 60 == prior.start + 60:
+                    prior_candles[key] = prior
+            if key not in prior_candles and any(
+                candidate.reference_only and candidate.candle.product_id == key[0]
+                for candidate in candidates
+            ):
+                requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
+        return requirements, prior_candles
+
     async def finalize_ready_candles(
         self,
         *,
@@ -427,31 +464,7 @@ class CanonicalCloseFinalizer:
                     continue
                 if not native_end and one_minute_spent >= one_minute_cap:
                     continue
-                requirements = {}
-                for candidate in candidates:
-                    candle = candidate.candle
-                    key = (candle.product_id, candle.timeframe)
-                    requirements[key] = max(
-                        requirements.get(key, CANONICAL_CLOSE_CONFIRMATION_LOOKBACK),
-                        (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
-                    )
-                prior_candles = {}
-                for key, count in tuple(requirements.items()):
-                    if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
-                        # Native continuity is window-anchored, not 1m-anchored.
-                        continue
-                    prior = self._canonical_priors.get(key)
-                    continuity = (end - prior.start - 60) // 60 if prior is not None else 0
-                    if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
-                        count = max(count, continuity)
-                        requirements[key] = count
-                        if end - count * 60 == prior.start + 60:
-                            prior_candles[key] = prior
-                    if key not in prior_candles and any(
-                        candidate.reference_only and candidate.candle.product_id == key[0]
-                        for candidate in candidates
-                    ):
-                        requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
+                requirements, prior_candles = self._close_reference_requirements(candidates, end)
                 backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
                 if (
                     not isinstance(backfill_limit, int)
