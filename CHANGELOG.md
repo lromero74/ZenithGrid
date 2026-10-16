@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.18] - 2026-10-16
+
+### Fixed
+
+- Bots stuck on a broken exchange or account state no longer retry every few seconds; they back off
+  and recover cleanly once the underlying issue clears.
+
 ## [v3.62.17] - 2026-10-14
 
 ### Added
