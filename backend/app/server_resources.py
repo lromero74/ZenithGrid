@@ -37,6 +37,15 @@ WEB_READ_SHARE = 0.08
 # (trader 24+3 + web 17+7 = 51 <= 96), so the API keeps its headroom.
 TRADER_MONITOR_SHARE = 0.25
 TRADER_READ_SHARE = 0.04
+# Sync engine (app.database.get_sync_engine) serves the read-only position
+# lookups inside calculate_market_budget on blocking connections. It must
+# live inside the same pg budget as the async pools, so it gets a small
+# fixed slice carved from the write pool's burst headroom (overflow), never
+# from monitor slots (concurrency widths) or the read pool. Hold time is one
+# fast local SELECT per call — 2+1 is plenty — and QueuePool would otherwise
+# default to 5+10=15 unbudgeted connections.
+SYNC_POOL_SIZE = 2
+SYNC_POOL_OVERFLOW = 1
 # ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -65,6 +74,9 @@ class ResourcePlan:
       combined: original single-process allocation
       web:      small API/read pools; no monitor slots
       trader:   monitor pool only, with a tiny read reserve
+      sync:     fixed SYNC_POOL_SIZE+SYNC_POOL_OVERFLOW slice for the
+                blocking sync engine, carved from write overflow so
+                write+read+sync <= usable in every role
 
     Write pool covers both monitor and API slots.
     Concurrency maxes are derived from monitor_slots:
@@ -78,6 +90,7 @@ class ResourcePlan:
         'monitor_slots', 'api_slots', 'read_slots',
         'write_pool_size', 'write_pool_overflow',
         'read_pool_size', 'read_pool_overflow',
+        'sync_pool_size', 'sync_pool_overflow', 'sync_slots',
         'bot_concurrency_max', 'pair_concurrency_max',
     )
 
@@ -108,13 +121,19 @@ class ResourcePlan:
         self.api_slots = api
         self.read_slots = read
 
-        # ~2:1 base:overflow split so burst capacity doesn't exhaust the pool
+        self.sync_pool_size = SYNC_POOL_SIZE
+        self.sync_pool_overflow = SYNC_POOL_OVERFLOW
+        self.sync_slots = SYNC_POOL_SIZE + SYNC_POOL_OVERFLOW
+
+        # ~2:1 base:overflow split so burst capacity doesn't exhaust the pool.
+        # The sync slice comes out of write overflow (burst headroom), so the
+        # write base, read pool, and monitor-derived widths are untouched.
         if write_total == 0:
             self.write_pool_size = 1
             self.write_pool_overflow = 0
         else:
             self.write_pool_size = max(3, math.floor(write_total * 0.67))
-            self.write_pool_overflow = max(1, write_total - self.write_pool_size)
+            self.write_pool_overflow = max(1, write_total - self.write_pool_size - self.sync_slots)
 
         self.read_pool_size = max(2, math.floor(read_total * 0.75))
         self.read_pool_overflow = max(1, read_total - self.read_pool_size)
