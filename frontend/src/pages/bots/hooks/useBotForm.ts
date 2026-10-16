@@ -9,6 +9,7 @@ import type {
 } from '../../../components/bots'
 import { resolveBaseCategory } from '../../../components/bots'
 import { findEmptyCustomSoOrder } from '../../../components/trading/DCABudgetConfigForm.helpers'
+import { fetchSoftBlockState } from '../../../components/trading/softBlock'
 
 interface UseBotFormProps {
   showModal: boolean
@@ -41,6 +42,24 @@ interface CoinCategoryData {
   // selected, market-group context when nothing is checked yet (null when
   // the modal is hidden — there the global totals are the right context).
   marketCategoryCounts: Record<string, number> | null
+}
+
+export interface SoftBlockSelectorData {
+  enabled: boolean
+  n: number
+  windowDays: number
+  accountId: number | null
+  rankedCount: number
+  blockedByPair: Record<string, { rank: number; pnlUsd: number }>
+}
+
+const EMPTY_SOFT_BLOCK: SoftBlockSelectorData = {
+  enabled: false,
+  n: 0,
+  windowDays: 30,
+  accountId: null,
+  rankedCount: 0,
+  blockedByPair: {},
 }
 
 export function useBotForm({
@@ -129,6 +148,48 @@ export function useBotForm({
     if (showModal) {
       fetchCategories()
     }
+  }, [showModal, selectedAccount?.id])
+
+  // Soft-block losers for the pair list: advisory shade only, the backend
+  // gate enforces. Same account scope as the bot being edited.
+  const [softBlockData, setSoftBlockData] = useState<SoftBlockSelectorData>(EMPTY_SOFT_BLOCK)
+  useEffect(() => {
+    const accountId = selectedAccount?.id
+    if (!showModal || accountId == null) {
+      setSoftBlockData(EMPTY_SOFT_BLOCK)
+      return
+    }
+    let cancelled = false
+    const fetchSoftBlock = async () => {
+      try {
+        const state = await fetchSoftBlockState(accountId)
+        if (cancelled) return
+        // Displayed shade follows the backend `blocked` flags, not rank<=n.
+        const blockedByPair: SoftBlockSelectorData['blockedByPair'] = {}
+        if (state.enabled) {
+          for (const p of state.pairs) {
+            if (p.blocked) {
+              blockedByPair[p.product_id] = { rank: p.rank, pnlUsd: p.pnl_usd }
+            }
+          }
+        }
+        setSoftBlockData({
+          enabled: state.enabled,
+          n: state.n,
+          windowDays: state.window_days,
+          accountId: state.account_id,
+          rankedCount: state.pairs.length,
+          blockedByPair,
+        })
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to load soft-block state:', err)
+          setSoftBlockData({ ...EMPTY_SOFT_BLOCK, accountId })
+        }
+      }
+    }
+    fetchSoftBlock()
+    return () => { cancelled = true }
   }, [showModal, selectedAccount?.id])
 
   // Calculate the suggested upper bound for concurrent deals. This is simply
@@ -401,6 +462,7 @@ export function useBotForm({
 
   return {
     coinCategoryData,
+    softBlockData,
     effectiveMaxDeals,
     loadTemplate,
     handleStrategyChange,

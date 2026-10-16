@@ -6,6 +6,9 @@ import { TrendingUp } from 'lucide-react'
 import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { authFetch } from '../../services/api'
 import { symlog, symlogInverse, formatLogBtcTick, loadLogScalePref, saveLogScalePref } from '../../utils/symlog'
+import { SOFT_BLOCK_FILL_OPACITY, softBlockReason } from './softBlock'
+import { useSoftBlock } from './useSoftBlock'
+import { SoftBlockControls, SoftBlockHandle } from './SoftBlockOverlay'
 
 // Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
 const USD_LOG_C = 1
@@ -64,24 +67,28 @@ interface PnLChartProps {
 // Custom tooltip component
 interface PnLTooltipProps {
   active?: boolean
-  payload?: Array<{ payload: Record<string, number | undefined> }>
+  payload?: Array<{ payload: Record<string, unknown> }>
   label?: string
   labelFormatter?: (label: string) => ReactNode
   currencyDisplay?: CurrencyDisplay
 }
-const CustomTooltip = ({ active, payload, label, labelFormatter, currencyDisplay }: PnLTooltipProps) => {
+export const CustomTooltip = ({ active, payload, label, labelFormatter, currencyDisplay }: PnLTooltipProps) => {
   if (!active || !payload || !payload.length) return null
 
   const entry = payload[0].payload
-  const valueUSD = entry.daily_pnl_usd || entry.total_pnl_usd || 0
-  const valueBTC = entry.daily_pnl_btc || entry.total_pnl_btc || 0
+  const valueUSD = (entry.daily_pnl_usd as number | undefined) || (entry.total_pnl_usd as number | undefined) || 0
+  const valueBTC = (entry.daily_pnl_btc as number | undefined) || (entry.total_pnl_btc as number | undefined) || 0
   const isProfit = valueUSD >= 0
+  const softBlockNote = typeof entry.softBlockReason === 'string' ? entry.softBlockReason : null
 
   return (
     <div className="bg-slate-800 border-2 border-slate-600 rounded-lg p-3 shadow-lg">
       <div className="text-slate-300 text-sm mb-2">
         {labelFormatter && label !== undefined ? labelFormatter(label) : label}
       </div>
+      {softBlockNote && (
+        <div className="text-slate-400 text-xs mb-2">{softBlockNote}</div>
+      )}
       {currencyDisplay === 'both' ? (
         <div className={`text-base font-semibold ${isProfit ? 'text-green-400' : 'text-red-400'}`}>
           {valueBTC.toFixed(6)} BTC / ${valueUSD.toFixed(2)}
@@ -109,6 +116,8 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
   const toggleLogScale = () => {
     setLogScale((prev) => { saveLogScalePref(!prev); return !prev })
   }
+
+  // (soft-block controller is created after stats, beside pairChartData)
   const chartContainerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const btcSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
@@ -647,12 +656,33 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
 
   const stats = calculateStats()
 
+  const sb = useSoftBlock(accountId, stats.filteredByPair.length)
+
+  // Soft-block ranking is 30d-windowed: entering the by-pair tab while
+  // enabled, or enabling while on it, pins the tab to the 30d window so the
+  // shaded bars form the rightmost blocked region. Ranging away afterwards
+  // is allowed — shade+handle then hide with a note (softShadeActive).
+  useEffect(() => {
+    if (activeTab === 'by_pair' && sb.effectiveEnabled) setTimeRange('30d')
+  }, [activeTab, sb.effectiveEnabled])
+
+  // Shade+handle only cohere with the backend ranking in the 30d window.
+  const softShadeActive = sb.effectiveEnabled && timeRange === '30d'
+
   // By-pair chart rows: plot_* carry the (optionally symlog-transformed) values; total_* stay real for tooltips
-  const pairChartData = stats.filteredByPair.map((p) => ({
-    ...p,
-    plot_usd: logScale ? symlog(p.total_pnl_usd, USD_LOG_C) : p.total_pnl_usd,
-    plot_btc: logScale ? symlog(p.total_pnl_btc, BTC_LOG_C) : p.total_pnl_btc,
-  }))
+  const pairChartData = stats.filteredByPair.map((p) => {
+    const ranked = sb.softPairs.find((r) => r.product_id === p.pair)
+    const blocked = softShadeActive && sb.blockedIds.has(p.pair)
+    return {
+      ...p,
+      plot_usd: logScale ? symlog(p.total_pnl_usd, USD_LOG_C) : p.total_pnl_usd,
+      plot_btc: logScale ? symlog(p.total_pnl_btc, BTC_LOG_C) : p.total_pnl_btc,
+      softBlocked: blocked,
+      softBlockReason: blocked && ranked
+        ? softBlockReason(ranked, sb.softPairs.length, sb.softWindowDays)
+        : undefined,
+    }
+  })
   const fmtUsdTick = (v: number) => {
     const real = logScale ? symlogInverse(v, USD_LOG_C) : v
     return `$${logScale ? Number(real.toPrecision(2)) : real}`
@@ -938,17 +968,27 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
               PnL by pair
             </button>
             {activeTab === 'by_pair' && (
-              <button
-                type="button"
-                onClick={toggleLogScale}
-                aria-pressed={logScale}
-                title="Symmetric logarithmic scale (handles negative PnL)"
-                className={`ml-auto px-3 py-1 rounded-full text-xs font-medium transition-colors ${
-                  logScale ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
-                }`}
-              >
-                Log scale
-              </button>
+              <div className="ml-auto flex items-center gap-2">
+                {sb.effectiveEnabled && timeRange !== '30d' && (
+                  <span className="text-xs text-slate-500">
+                    Shade reflects the 30d ranking — switch to 30 days to align shade and handle.
+                  </span>
+                )}
+                {accountId != null && sb.softLoaded && (
+                  <SoftBlockControls sb={sb} />
+                )}
+                <button
+                  type="button"
+                  onClick={toggleLogScale}
+                  aria-pressed={logScale}
+                  title="Symmetric logarithmic scale (handles negative PnL)"
+                  className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                    logScale ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                  }`}
+                >
+                  Log scale
+                </button>
+              </div>
             )}
           </div>
 
@@ -1040,7 +1080,8 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
           </ResponsiveContainer> : null
         ) : activeTab === 'by_pair' ? (
           // Pair P&L bar chart (filtered by time range)
-          chartMounted ? <ResponsiveContainer width="100%" height="100%">
+          chartMounted ? <div ref={sb.plotWrapRef} className="relative w-full h-full">
+            <ResponsiveContainer width="100%" height="100%">
             <BarChart data={pairChartData} margin={{ top: 5, right: 30, left: 20, bottom: 80 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis
@@ -1086,38 +1127,44 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
               )}
               {currencyDisplay === 'both' ? (
                 <>
-                  <Bar yAxisId="left" dataKey="plot_btc" name="BTC" radius={[4, 4, 0, 0]} fill="#ff8800">
+                  {/* Static bars (same as Sparkline/GoalTrendChart): deterministic shade + stable drag targeting */}
+                  <Bar yAxisId="left" dataKey="plot_btc" name="BTC" radius={[4, 4, 0, 0]} fill="#ff8800" isAnimationActive={false}>
                     {stats.filteredByPair.map((entry, index) => (
                       <Cell
                         key={`cell-btc-${index}`}
                         fill={entry.total_pnl_btc >= 0 ? '#ff8800' : '#cc6600'}
+                        fillOpacity={pairChartData[index]?.softBlocked ? SOFT_BLOCK_FILL_OPACITY : undefined}
                       />
                     ))}
                   </Bar>
-                  <Bar yAxisId="right" dataKey="plot_usd" name="USD" radius={[4, 4, 0, 0]} fill="#4ade80">
+                  <Bar yAxisId="right" dataKey="plot_usd" name="USD" radius={[4, 4, 0, 0]} fill="#4ade80" isAnimationActive={false}>
                     {stats.filteredByPair.map((entry, index) => (
                       <Cell
                         key={`cell-usd-${index}`}
                         fill={entry.total_pnl_usd >= 0 ? '#4ade80' : '#ef4444'}
+                        fillOpacity={pairChartData[index]?.softBlocked ? SOFT_BLOCK_FILL_OPACITY : undefined}
                       />
                     ))}
                   </Bar>
                 </>
               ) : (
-                <Bar dataKey={currencyDisplay === 'btc' ? 'plot_btc' : 'plot_usd'} radius={[4, 4, 0, 0]}>
+                <Bar dataKey={currencyDisplay === 'btc' ? 'plot_btc' : 'plot_usd'} radius={[4, 4, 0, 0]} isAnimationActive={false}>
                   {stats.filteredByPair.map((entry, index) => {
                     const value = currencyDisplay === 'btc' ? entry.total_pnl_btc : entry.total_pnl_usd
                     return (
                       <Cell
                         key={`cell-${index}`}
                         fill={value >= 0 ? '#22c55e' : '#ef4444'}
+                        fillOpacity={pairChartData[index]?.softBlocked ? SOFT_BLOCK_FILL_OPACITY : undefined}
                       />
                     )
                   })}
               </Bar>
               )}
             </BarChart>
-          </ResponsiveContainer> : null
+          </ResponsiveContainer>
+          {softShadeActive && <SoftBlockHandle sb={sb} pairCount={pairChartData.length} />}
+          </div> : null
         ) : (
           // Area chart for summary (cumulative P&L)
           <div ref={chartContainerRef} className="w-full h-full" />
