@@ -69,6 +69,7 @@ PINNED_DEFERRED_SCCS = (
         "app.models.reporting",
         "app.models.sharing",
         "app.models.social",
+        "app.models.soft_block",
         "app.models.system",
         "app.models.trading",
         "app.seeds",
