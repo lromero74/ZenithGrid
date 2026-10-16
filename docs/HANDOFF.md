@@ -1304,3 +1304,11 @@ shared list so agents can see them. State:
 - Gates: tsc clean, 88 trading tests + full vitest green except the banked
   DCABudgetConfigForm ratchet. Zero backend delta v23..v24, so the running
   backend tree is identical — no restart needed.
+
+## 2026-10-16 — leak-fix paper soak: GREEN at pool level (~2h post v3.62.23)
+
+- 0 QueuePool errors since deploy (was 57/10min at worst pre-fix), fills
+  15/30min flowing, idle-in-transaction 7 rows / max age ~10:41 with PID
+  turnover (bounded mid-cycle reads, not stranded growth).
+- Residual ~10min read-txn gap (Phase-3 analysis mixing strategy DB reads
+  with AI waits) banked as followup — pool-healthy, non-urgent.
