@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.25] - 2026-10-16
+
+### Fixed
+
+- Split the oversized bot budget form into four section files with no
+  behavior change, keeping the codebase under its file-size budget.
+
 ## [v3.62.24] - 2026-10-16
 
 ### Added
