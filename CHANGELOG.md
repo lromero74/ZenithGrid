@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
+
 ## [v3.63.6] - 2026-10-17
 
 ### Fixed
