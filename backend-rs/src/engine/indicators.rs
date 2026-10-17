@@ -143,6 +143,24 @@ pub fn calculate_atr(highs: &[f64], lows: &[f64], closes: &[f64], period: i64) -
     Some(atr)
 }
 
+/// Kaufman Efficiency Ratio from closes only (port of
+/// `IndicatorCalculator.calculate_efficiency_ratio`): net change over path
+/// length. 1.0 is a straight trend, 0.0 is chop; a flat series (zero path
+/// length) is 0.0, never NaN. `None` when fewer than `period + 1` closes.
+pub fn calculate_efficiency_ratio(closes: &[f64], period: usize) -> Option<f64> {
+    if closes.len() < period + 1 {
+        return None;
+    }
+    let window = &closes[closes.len() - period - 1..];
+    let net_change = (window[window.len() - 1] - window[0]).abs();
+    let diffs: Vec<f64> = window.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+    let path_length = py_sum(&diffs);
+    if path_length == 0.0 {
+        return Some(0.0);
+    }
+    Some(net_change / path_length)
+}
+
 pub fn calculate_rsi(prices: &[f64], period: usize) -> Result<Option<f64>, IndicatorError> {
     if prices.len() < period + 1 {
         return Ok(None);
@@ -412,6 +430,10 @@ pub fn calculate_all_indicators(
             }
         } else if key.starts_with("atr_") {
             if let Some(v) = calculate_atr(&highs, &lows, &closes, parse_int(parts[1])?) {
+                put(&mut out, key.clone(), Some(v));
+            }
+        } else if key.starts_with("efficiency_ratio_") {
+            if let Some(v) = calculate_efficiency_ratio(&closes, parse_period(parts[2])?) {
                 put(&mut out, key.clone(), Some(v));
             }
         } else if key == "vwap" {

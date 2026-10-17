@@ -579,6 +579,14 @@ impl PhaseConditionEvaluator {
                 indicators,
                 &format!("{tf}_volume_rsi_{}", p(condition, "period", 14)),
             ),
+            "atr" => get_num(
+                indicators,
+                &format!("{tf}_atr_{}", p(condition, "period", 14)),
+            ),
+            "efficiency_ratio" => get_num(
+                indicators,
+                &format!("{tf}_efficiency_ratio_{}", p(condition, "period", 14)),
+            ),
             "gap_fill_pct" => get_num(indicators, &format!("{tf}_gap_fill_pct")),
             "vwap" => {
                 let op = op_str(condition, "operator");
@@ -662,6 +670,14 @@ impl PhaseConditionEvaluator {
             "volume_rsi" => get_num(
                 indicators,
                 &format!("prev_{tf}_volume_rsi_{}", p(condition, "period", 14)),
+            ),
+            "atr" => get_num(
+                indicators,
+                &format!("prev_{tf}_atr_{}", p(condition, "period", 14)),
+            ),
+            "efficiency_ratio" => get_num(
+                indicators,
+                &format!("prev_{tf}_efficiency_ratio_{}", p(condition, "period", 14)),
             ),
             "gap_fill_pct" => get_num(indicators, &format!("prev_{tf}_gap_fill_pct")),
             "vwap" => {
@@ -749,6 +765,15 @@ impl PhaseConditionEvaluator {
                 }
                 "volume_rsi" => {
                     required.insert(format!("{tf}_volume_rsi_{}", p(condition, "period", 14)));
+                }
+                "atr" => {
+                    required.insert(format!("{tf}_atr_{}", p(condition, "period", 14)));
+                }
+                "efficiency_ratio" => {
+                    required.insert(format!(
+                        "{tf}_efficiency_ratio_{}",
+                        p(condition, "period", 14)
+                    ));
                 }
                 "gap_fill_pct" => {
                     required.insert(format!("{tf}_gap_fill_pct"));
