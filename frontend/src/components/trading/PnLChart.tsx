@@ -657,7 +657,14 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
 
   const stats = calculateStats()
 
-  const sb = useSoftBlock(accountId, stats.filteredByPair.length)
+  // Chart display order (best-first) so the handle tracks flagged bars.
+  // (Plain map: calculateStats() already runs per render, so memoizing on
+  // its output would never hit.)
+  const sb = useSoftBlock(
+    accountId,
+    stats.filteredByPair.length,
+    stats.filteredByPair.map((p) => p.pair),
+  )
 
   // Soft-block ranking is 30d-windowed: entering the by-pair tab while
   // enabled, or enabling while on it, pins the tab to the 30d window so the

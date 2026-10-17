@@ -121,6 +121,19 @@ export function flaggedProductIds(
   return out
 }
 
+/** Handle fraction from where flagged bars actually sit in chart order.
+ *
+ * Backend flags stay authoritative; the N/k line is only the fallback when
+// nothing is flagged. Coherent sets render the line exactly at the flagged
+// region's left edge; dust ties that sort a flagged bar left of N/k move
+// the line with it instead of stranding shade across the line. */
+export function flaggedBoundaryFrac(flaggedInChartOrder: boolean[], n: number): number {
+  const k = flaggedInChartOrder.length
+  const first = flaggedInChartOrder.indexOf(true)
+  if (first === -1) return nToHandleFrac(n, k)
+  return Math.min(1, Math.max(0, first / k))
+}
+
 /** Pure rank math, single-pair form. Unit-tested only — never displayed. */
 export function isPairBlocked(
   productId: string,
