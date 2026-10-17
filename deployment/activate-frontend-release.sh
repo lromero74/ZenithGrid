@@ -5,11 +5,25 @@ FRONTEND_ROOT="${FRONTEND_ROOT:-$HOME/ZenithGrid/frontend}"
 RELEASES_DIR="$FRONTEND_ROOT/releases"
 DIST_LINK="$FRONTEND_ROOT/dist"
 PREVIOUS_FILE="$FRONTEND_ROOT/.previous-frontend-release"
+KEEP="${FRONTEND_RELEASES_KEEP:-5}"
 NGINX_FRONTEND_ROOT="${NGINX_FRONTEND_ROOT:-/var/www/zenithgrid/current}"
 
 fail() {
     echo "ERROR: $*" >&2
     exit 1
+}
+
+# Prune old releases after a SUCCESSFUL activation/rollback. Always keeps the
+# active release and the recorded previous one so --rollback keeps working.
+prune_old_releases() {
+    local protected=() target
+    [ -L "$DIST_LINK" ] && protected+=("$(basename "$(readlink "$DIST_LINK")")")
+    if [ -f "$PREVIOUS_FILE" ]; then
+        target=$(cat "$PREVIOUS_FILE")
+        protected+=("$(basename "$target")")
+    fi
+    bash "$(dirname "${BASH_SOURCE[0]}")/prune-releases.sh" \
+        "$RELEASES_DIR" 'v[0-9]*' "$KEEP" ${protected[@]+"${protected[@]}"}
 }
 
 atomic_replace_link() {
@@ -55,6 +69,7 @@ activate_release() {
     atomic_replace_link "$DIST_LINK.next" "$DIST_LINK"
     publish_nginx_frontend_root "$release_dir"
     echo "Activated frontend $release_name"
+    prune_old_releases
 }
 
 rollback_release() {
@@ -72,6 +87,7 @@ rollback_release() {
     publish_nginx_frontend_root "$FRONTEND_ROOT/$previous_target"
     [ -n "$current_target" ] && printf '%s\n' "$current_target" > "$PREVIOUS_FILE"
     echo "Rolled frontend back to $previous_target"
+    prune_old_releases
 }
 
 case "${1:-}" in
