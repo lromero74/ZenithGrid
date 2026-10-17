@@ -757,6 +757,19 @@ async def _settle_pair_session(db: AsyncSession) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _held_scope(monitor, product_id: str, all_pair_positions: List[Position]):
+    """Held-tier context when this bot OR any active bot holds the product.
+
+    Candle fetches are a shared coalescing cache: if another bot's ordinary
+    fetch is in flight, a holder would wait at ordinary tier, so the pair is
+    prioritised globally (product_ids only; changes request order, not data).
+    """
+    held_ids = getattr(monitor, "_held_product_ids", None)
+    if all_pair_positions or (isinstance(held_ids, (set, frozenset)) and product_id in held_ids):
+        return held_position_requests()
+    return contextlib.nullcontext()
+
+
 async def process_bot_pair(
     monitor, db: AsyncSession, bot: Bot, product_id: str,
     pre_analyzed_signal=None, pair_data=None, commit=True,
@@ -809,7 +822,7 @@ async def process_bot_pair(
             # Pairs with an open position (exits/DCA/TP/SL) fetch at the held
             # tier so they never queue behind bulk stream backfill. wait_for
             # creates its task inside this block, so the tier propagates.
-            with (held_position_requests() if all_pair_positions else contextlib.nullcontext()):
+            with _held_scope(monitor, product_id, all_pair_positions):
                 current_price, candles, candles_by_timeframe = await asyncio.wait_for(
                     _fetch_market_data(
                         monitor, bot, product_id, existing_position, all_pair_positions, strategy_config,
@@ -873,7 +886,7 @@ async def process_bot_pair(
         comparison_previous = (position_previous if position_previous else cached_previous) or None
         comparison_position = position_decision_context(existing_position)
         # Live spread-ticker fetches inside analysis are exit/DCA inputs too.
-        with (held_position_requests() if all_pair_positions else contextlib.nullcontext()):
+        with _held_scope(monitor, product_id, all_pair_positions):
             signal_data = await _analyze_signal(
                 monitor, db, bot, product_id, strategy,
                 candles, current_price, candles_by_timeframe,
