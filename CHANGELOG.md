@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.63.1] - 2026-10-17
+
+### Fixed
+
+- The trader no longer stalls when its stream evaluation queue fills up.
+  A full queue used to make it rebuild and discard the same large batch of
+  candle closes every second, using about half the trader's CPU and starving
+  pair evaluations — so take-profit, DCA and entry checks timed out and
+  sales stopped. It now waits until there is room, sizes batches to the space
+  available, and logs the condition once a minute instead of every second.
+
 ## [v3.63.0] - 2026-10-17
 
 ### Added
