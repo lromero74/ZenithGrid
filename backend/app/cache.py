@@ -163,11 +163,28 @@ class SimpleCache:
         try:
             result = await fetch_fn()
             await self.set(key, result, ttl_seconds)
-            future.set_result(result)
-            return result
-        except Exception as exc:
-            future.set_exception(exc)
+        except BaseException as exc:
+            # The shared future must ALWAYS complete: a bare `except
+            # Exception` misses CancelledError (BaseException), so a leader
+            # killed by a wait_for budget left followers hanging on a
+            # never-completing future until their own budgets fired. Followers
+            # get a catchable error; the leader still propagates cancellation.
+            if not future.done():
+                if isinstance(exc, asyncio.CancelledError):
+                    future.set_exception(
+                        asyncio.TimeoutError(
+                            f"single-flight fetch for {key!r} cancelled; retry"
+                        )
+                    )
+                elif isinstance(exc, Exception):
+                    future.set_exception(exc)
+                else:
+                    future.cancel()
             raise
+        else:
+            if not future.done():
+                future.set_result(result)
+            return result
         finally:
             self._in_flight.pop(loop_key, None)
 
