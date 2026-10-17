@@ -32,6 +32,7 @@ import { MiniPlayer } from './components/news/MiniPlayer'
 import { ArticleReaderMiniPlayer } from './components/news/ArticleReaderMiniPlayer'
 import { RiskDisclaimer } from './components/shared/RiskDisclaimer'
 import { AboutModal } from './components/AboutModal'
+import { FrontendBuildLabel } from './components/FrontendBuildLabel'
 import { DonationModal } from './components/DonationModal'
 import { shouldShowDonationModal } from './components/donationSchedule'
 import { EmailVerificationPending } from './components/auth/EmailVerificationPending'
@@ -222,6 +223,7 @@ function AppContent() {
                       title="Click to view changelog"
                     >
                       {appVersion}
+                      <FrontendBuildLabel />
                     </button>
                     {updateAvailable && (
                       <button
@@ -347,6 +349,7 @@ function AppContent() {
                       title="Click to view changelog"
                     >
                       {appVersion}
+                      <FrontendBuildLabel />
                       {updateAvailable && (
                         <span className="ml-1 text-green-400">
                           → {latestVersion}
