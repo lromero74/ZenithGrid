@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.63.0] - 2026-10-17
+
+### Added
+
+- Bots can now use ATR and a new churn detector (efficiency ratio,
+  0 = sideways, 1 = trending) in entry and safety-order conditions.
+
 ## [v3.62.31] - 2026-10-17
 
 ### Added
