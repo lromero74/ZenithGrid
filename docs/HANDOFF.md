@@ -1400,3 +1400,25 @@ shared list so agents can see them. State:
   overrunning (227-410s vs 60-180s intervals) — v3.63.2 targets exactly that.
   Acceptance stays: cycles back inside intervals + acct-1 (KAVA-USDC) sales
   resume + timeouts ~0. Cycle/timeout watch running (30-min ceiling).
+
+## 2026-10-17 v3.63.6 shade-coherence (muse-code + freebuff-2)
+- Dust ties ($0.00-rounded sums) sorted a flagged bar left of the N/k line;
+  handle parked on an unflagged bar. Fix: `flaggedBoundaryFrac` helper +
+  `useSoftBlock(accountId, pairCount, chartOrderedPairIds)` wiring in
+  PnLChart; handle follows last flagged bar, N/k fallback while
+  dragging/draft/no-order. TDD RED-first (dust-tie component test fails
+  pre-fix, passes post).
+- freebuff-2 GO (seq2065) + 1 nit (dead useMemo, fixed); verify.sh GATEPASS
+  seq2066 at FINAL sha c9030e4294. tsc clean, 2211 vitest green, registry
+  current, v3.63.6 consistent.
+- Merged --no-ff to release/v3.x, tagged v3.63.6, forward-merged main.
+  Deployed: FE-only diff so zgctl did no restarts (warmup survived); web +
+  trader report v3.63.6, public build-info v3.63.6 dirty:false, 2 same-age
+  uvicorn, no orphans. Branch + shade worktree deleted.
+- Sales flowing again: 7 sells/24h, latest 19:41Z (post-v3.63.5). The
+  Oct-14 sales stall is resolved.
+- Rebase queue claimed (T-rebase-queue): hitrate cherry-picked clean onto
+  fresh main as fix/rust-checkpoint-hitrate-v2 (b5de8c197, cargo 13+11
+  green), REVIEW-REQ to freebuff-2 pending. Still queued:
+  fix/changelog-terse, fix/indicator-negative-period,
+  muse-inherit/main-checkout-strays (salvage-only).
