@@ -12,8 +12,9 @@ Sell side:
 Gracefully skips when book data is unavailable (paper trading, API errors).
 """
 
+import inspect
 import logging
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, NamedTuple, Optional, Tuple
 
 from app.services.pnl_service import fee_adjusted_tp_floor
 
@@ -127,6 +128,59 @@ def calculate_vwap_from_asks(
     return vwap, total_quote, fully_filled
 
 
+SELL_BOOK_DEPTH = 250  # levels fetched for sell checks (default 50 understates depth)
+DEPTH_BLOCK_PREFIX = "Insufficient book depth"
+
+
+async def fetch_sell_book(exchange: Any, product_id: str) -> Dict[str, Any]:
+    """Fetch the book for a sell check, deeper when the client accepts ``limit``."""
+    try:
+        has_limit = "limit" in inspect.signature(exchange.get_product_book).parameters
+    except (TypeError, ValueError):
+        has_limit = False
+    if has_limit:
+        return await exchange.get_product_book(product_id, limit=SELL_BOOK_DEPTH)
+    return await exchange.get_product_book(product_id)
+
+
+class SellFloor(NamedTuple):
+    """Lowest acceptable sell VWAP and the numbers behind it."""
+    min_price: float
+    mode: str  # "profit" or "slippage"
+    tp_pct: float = 0.0
+    tp_floor: float = 0.0
+    max_slip: float = 0.0
+    ref_price: float = 0.0  # avg buy (profit) or best bid (slippage)
+
+
+def sell_floor(position: Any, config: Dict[str, Any], best_bid: float) -> Optional[SellFloor]:
+    """Single source of the 'acceptable VWAP' price for a market sell (None = no floor)."""
+    take_profit_mode = config.get("take_profit_mode")
+    if take_profit_mode is None:
+        if config.get("trailing_take_profit", False):
+            take_profit_mode = "trailing"
+        elif config.get("min_profit_for_conditions") is not None:
+            take_profit_mode = "minimum"
+        else:
+            take_profit_mode = "fixed"
+
+    if take_profit_mode in ("minimum", "trailing"):
+        # Minimum/Trailing: TP% is the profit floor
+        tp_pct = config.get("take_profit_percentage") or 3.0
+        tp_floor = fee_adjusted_tp_floor(position, tp_pct)
+        avg_price = position.average_buy_price
+        if avg_price and avg_price > 0:
+            return SellFloor(avg_price * (1 + tp_floor / 100), "profit", tp_pct, tp_floor,
+                             ref_price=avg_price)
+        return None
+    # Fixed mode: raw slippage below best bid
+    max_sell_slip = config.get("max_sell_slippage_pct") or 0.5
+    if best_bid > 0:
+        return SellFloor(best_bid * (1 - max_sell_slip / 100), "slippage", max_slip=max_sell_slip,
+                         ref_price=best_bid)
+    return None
+
+
 async def check_sell_slippage(
     exchange: Any,
     product_id: str,
@@ -138,12 +192,14 @@ async def check_sell_slippage(
 
     Returns:
         (proceed, reason) — proceed=True means OK to sell, False means block.
+        A reason starting with DEPTH_BLOCK_PREFIX means the book is too thin for the
+        full size (a candidate for a chunked exit); other reasons are hard holds.
     """
     if not hasattr(exchange, 'get_product_book'):
         return True, None
 
     try:
-        book_data = await exchange.get_product_book(product_id)
+        book_data = await fetch_sell_book(exchange, product_id)
     except Exception as e:
         # Fail CLOSED: if we can't fetch the order book, block the trade.
         # During exchange API instability (when slippage is most dangerous),
@@ -169,50 +225,29 @@ async def check_sell_slippage(
 
     if not fully_filled:
         reason = (
-            f"Insufficient book depth: only {filled:.8f} of {sell_amount:.8f}"
+            f"{DEPTH_BLOCK_PREFIX}: only {filled:.8f} of {sell_amount:.8f}"
             f" base fillable at VWAP {_fmt_price(vwap)}"
         )
         logger.warning(f"Slippage guard BLOCKED sell: {reason}")
         return False, reason
 
     best_bid = float(bids[0]["price"])
-
-    # Determine TP mode
-    take_profit_mode = config.get("take_profit_mode")
-    if take_profit_mode is None:
-        if config.get("trailing_take_profit", False):
-            take_profit_mode = "trailing"
-        elif config.get("min_profit_for_conditions") is not None:
-            take_profit_mode = "minimum"
+    floor = sell_floor(position, config, best_bid)
+    if floor is not None and vwap < floor.min_price:
+        if floor.mode == "profit":
+            vwap_profit_pct = ((vwap - floor.ref_price) / floor.ref_price) * 100
+            reason = (
+                f"VWAP profit {vwap_profit_pct:.2f}% < fee-adjusted TP floor {floor.tp_floor:.2f}%"
+                f" (for {floor.tp_pct}% net; VWAP {_fmt_price(vwap)} vs avg {_fmt_price(floor.ref_price)})"
+            )
         else:
-            take_profit_mode = "fixed"
-
-    if take_profit_mode in ("minimum", "trailing"):
-        # Minimum/Trailing: TP% is the profit floor — check VWAP profit directly
-        tp_pct = config.get("take_profit_percentage") or 3.0
-        tp_floor = fee_adjusted_tp_floor(position, tp_pct)
-        avg_price = position.average_buy_price
-        if avg_price and avg_price > 0:
-            vwap_profit_pct = ((vwap - avg_price) / avg_price) * 100
-            if vwap_profit_pct < tp_floor:
-                reason = (
-                    f"VWAP profit {vwap_profit_pct:.2f}% < fee-adjusted TP floor {tp_floor:.2f}%"
-                    f" (for {tp_pct}% net; VWAP {_fmt_price(vwap)} vs avg {_fmt_price(avg_price)})"
-                )
-                logger.warning(f"Slippage guard BLOCKED sell: {reason}")
-                return False, reason
-    else:
-        # Fixed mode: check raw slippage below best bid
-        max_sell_slip = config.get("max_sell_slippage_pct") or 0.5
-        if best_bid > 0:
             slip_pct = ((best_bid - vwap) / best_bid) * 100
-            if slip_pct > max_sell_slip:
-                reason = (
-                    f"Sell slippage {slip_pct:.2f}% > max {max_sell_slip}%"
-                    f" (VWAP {_fmt_price(vwap)} vs best bid {_fmt_price(best_bid)})"
-                )
-                logger.warning(f"Slippage guard BLOCKED sell: {reason}")
-                return False, reason
+            reason = (
+                f"Sell slippage {slip_pct:.2f}% > max {floor.max_slip}%"
+                f" (VWAP {_fmt_price(vwap)} vs best bid {_fmt_price(best_bid)})"
+            )
+        logger.warning(f"Slippage guard BLOCKED sell: {reason}")
+        return False, reason
 
     return True, None
 
