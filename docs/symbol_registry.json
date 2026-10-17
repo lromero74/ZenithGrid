@@ -6125,7 +6125,9 @@
       "calculate_vwap_from_asks",
       "calculate_vwap_from_bids",
       "check_buy_slippage",
-      "check_sell_slippage"
+      "check_sell_slippage",
+      "fetch_sell_book",
+      "sell_floor"
     ]
   },
   "backend/app/trading_engine/buy_executor.py": {
@@ -6165,6 +6167,16 @@
       "buy_budget_exhausted",
       "remaining_pair_budget",
       "run_order_finalize"
+    ]
+  },
+  "backend/app/trading_engine/chunked_exit.py": {
+    "classes": {},
+    "functions": [
+      "_quote_for",
+      "_vwap",
+      "get_exit_progress",
+      "max_sellable_chunk",
+      "plan_chunked_exit"
     ]
   },
   "backend/app/trading_engine/dynamic_ceiling.py": {

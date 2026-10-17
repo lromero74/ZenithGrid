@@ -16,7 +16,8 @@ from app.trading_engine.execution_mode import (
     POST_ONLY_LIMIT,
     resolve_execution_type,
 )
-from app.trading_engine.book_depth_guard import check_sell_slippage
+from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, check_sell_slippage
+from app.trading_engine.chunked_exit import plan_chunked_exit
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
@@ -429,6 +430,16 @@ async def _check_sell_gates(
         and config.get("slippage_guard", False)
     ):
         proceed, guard_reason = await check_sell_slippage(exchange, product_id, position, config)
+        if not proceed and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
+            # Book too thin for the full size only: sell the largest chunk at the floor
+            chunk, chunk_msg = await plan_chunked_exit(exchange, product_id, position, config)
+            if chunk > 0:
+                signal_data["_base_amount_override"] = chunk
+                signal_data["chunked_exit"] = True
+                logger.info(f"  🧩 {chunk_msg}")
+                proceed = True
+            else:
+                guard_reason = chunk_msg
         if not proceed:
             logger.info(f"  🛡️ Slippage guard blocked sell: {guard_reason}")
             await _record_signal(
