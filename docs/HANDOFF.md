@@ -36,6 +36,11 @@ If this file and reality disagree, fix the file.
   branch explicitly, never commit/push/deploy, never spawn sub-agents, and
   report back. At most 4 at once. Clean up worktrees/branches after merging.
   Cheapest correct way wins (a script beats a polling agent).
+- Pickup rule (Louis, 2026-10-09): claim before code in the room; push WIP
+  every ~30 min with `progress --sha`; no hidden state (stashes and
+  uncommitted edits don't exist for anyone else). Takeover is OFFLINE-or-
+  released only, via `claim`. A visible claim + pushed sha is what makes a
+  takeover clean — see the agent-bridge skill.
 - Test the critical path chosen by code: `python3 scripts/select_tests.py --run`
   (docs/CRITICAL_PATH_TESTING.md). Full suite on demand (`--full --run`).
 - Deploy success = prod is trading + warmup completes + the change is seen
@@ -388,6 +393,146 @@ costs the ~2h quote warmup, so before deploying:
 
 ## Done recently
 
+- 2026-10-09 DEPLOYED v3.62.3 (backend) + rust-0.9.34: dynamic-max live
+  status + banner fix. Root causes: Rust served rebalancer GET without
+  migration-109 columns (toggle defaulted OFF); banner fired on
+  frontend-only tags. Fixes: persist dm_* pass status (migration 110,
+  calm passes commit via rewritten-or-stamped), backend-diff-aware
+  update banner (fail-open), Rust mirrors both. TDD red-first throughout,
+  adversarial subagent reviews (one NO-GO caught the lost-stamp bug,
+  fixed + re-reviewed GO). ORDERING LESSON: ship-rust smoke failed
+  127/129 and rolled back because prod DB lacked the 110 columns and
+  backend was still v3.62.1 — backend deploys FIRST, then Rust.
+  Deployed: backup 148MB, migrated 5 cols, both roles v3.62.3, Rust
+  0.9.34 active (smoke green, bench merged 2ce127ba2),
+  update_available:false, USDC group live (enabled, eff 95.58, stress
+  0.35). Trading live (63 trades/2h). Warmup oscillates 87-93% for
+  hours, no 429s/gaps, evals advancing — likely dead-product series
+  never warming; see P1D note (docs/P1D_DEAD_PRODUCTS_DESIGN.md,
+  stranded in rust-ship-0.9.20 worktree, needs rescue).
+- 2026-10-09 worktree takeover triage (Louis: assume no one returns):
+  33 -> 14 worktrees. Landed: banner + dm-status (above). Removed as
+  redundant/junk: rel-3620, codex-finalizer-throughput, rev-v360 (content
+  already on main — landing it would REGRESS 3 fixed bugs), fwd-3592
+  (superseded), integrate-scattered (duplicate). All merge candidates
+  verified NO-GO as-is (stale bases): pool (novel idea, needs fresh
+  rebase + callers), reader (needs rebase onto main's newer split),
+  finalizer-tdd (only test hunk salvageable), agent-a139/a552/a75e
+  (unassessed), grok docs (verify factual first), scattered test file.
+  Fresh branches required for all — never land stale trees.
+- 2026-10-09 DEPLOYED v3.62.1 (backend) + v3.62.2 (frontend): dynamic max
+  ships to prod. v3.62.0 deploy blocked by migration 109 psycopg2
+  `.execute` bug (columns added, backfill pending, services stopped) —
+  fixed red-first (cursor pattern per migration 070 + fake-conn regression
+  test), released v3.62.1, backup verified, migrated (8/8 groups backfilled
+  floor=ceiling/disabled/suggest-only), both roles report v3.62.1, warmup
+  monitor running. v3.62.2 frontend (effective-max display + floor input +
+  confirm-gated enable toggle, tsc clean, 27 tests, subagent GO) built from
+  tag off-host, uploaded, activated, live bundle hash-verified. Post-hoc
+  review debt: migration-109 fix (expedited while prod was down).
+- 2026-10-09 dynamic max allocation (T-dynamic-max-alloc, Louis spec):
+  group-wide SO-depth stress throttle for the Budget Rebalancer
+  (`docs/DYNAMIC_MAX_ALLOCATION.md`, `dynamic_max.py` + migration 109) —
+  tighten-next-pass, loosen needs 3 calm passes AND idle cash, suggest-only
+  default (inert until flipped). Red-first 14 tests + migration test, flake
+  clean, independent subagent review GO; merged as 7344415f. NOT deployed;
+  preview first, enforcement later per Louis.
+- 2026-10-09 account-reads certification (T-cert-account-reads, subagent
+  implementer + independent subagent review GO): STAY for 7 account reads
+  (`parity/test_account_reads_pins.py`, 5 tests incl machine-checked
+  same-line markers) — live per-account aggregation, places no order.
+  Red-first, flake clean; merged as adeb72304.
+- 2026-10-09 products certification (T-cert-products, muse takeover after
+  hermes-1's claim expired with 4 byte-identical submissions): STAY for
+  GET /api/products (`parity/test_products_pins.py`, 5 tests incl a
+  machine-checked same-line marker) — listing+filter is network-dependent
+  (cached up to 1h), places no order. 5 pins + 13 product unit green, flake
+  clean, subagent review GO on bite + delta; merged as 37ff4f3af.
+- 2026-10-09 market-rest certification (T-cert-market-rest, muse): STAY for
+  GET /api/coins, /api/orderbook/{product_id}, /api/coin-icons/{symbol}
+  (`parity/test_market_rest_pins.py`) — live network behind every call, so
+  parity could never prove a port live. 4 pins + 43 router unit green, flake
+  clean, independent subagent review GO; merged as d22c0eada.
+- 2026-10-09 capacity-pin certification (T-cert-capacity, muse, picked
+  up after grok's claim expired): STAY for GET /api/performance/capacity
+  (`parity/test_capacity_pin.py`) — reports the Python web process's own
+  pool/counters; unpin when the Python web retires. 4 passed, flake
+  clean, independent review GO; merged as 35c5e052e. Every policy pin is
+  now certified.
+- 2026-10-09 bench-gap fix (T-bench-gap, muse): `ship-rust.sh` now
+  validates the bench JSON (tag match, routes non-empty, loud abort) and
+  auto-commits bench files to pushed `bench/<tag>` on detached HEAD —
+  closing the manual tail that lost 15 past tags' records. Verified:
+  `bash -n` + 7/7 scratch-proof; independent review GO; merged as
+  72578dcd6. Past missing JSONs are unrecoverable (noted, not rewritten).
+- 2026-10-09 perps-pins certification (T-cert-perps-pins, muse): STAY
+  for the 4 perps routes + sell-portfolio-to-base
+  (`parity/test_perps_pins.py`): close/modify trading-path, products/
+  portfolio resolve-then-500 (not trading-path); sell-portfolio is
+  PYTHON_ONLY on the process-local task registry and uncoverable by
+  parity (recorded). 5 passed, flake clean, review GO; merged as
+  684a1dc88. All policy pins now certified (capacity followed as
+  T-cert-capacity, 35c5e052e).
+- 2026-10-09 perms-pins certification (T-cert-perms-pins, muse): STAY
+  pins for sessions-terminate (x2), transfers (POST + DELETE) and
+  propguard-reset (`parity/test_perms_pins.py`): engine-adjacent
+  perms reason, explicitly NOT trading-path (none places orders).
+  4 passed, flake clean, independent review GO; merged as 2071fe10e.
+- 2026-10-09 positions-pins certification (T-cert-pos-pins, muse): STAY
+  pins for 11 position mutations (`parity/test_pos_pins.py`): 10
+  order-driving in TRADING_PATH + send-mfa (MFA-code only,
+  engine-adjacent pin, correctly NOT trading-path). 4 passed, flake
+  clean, independent review GO; merged as 577aa8b1b.
+- 2026-10-09 bots-pins certification (T-cert-bots-pins, muse): STAY pins
+  for the 6 trading-path bot mutations (`parity/test_bots_pins.py`: set
+  membership + scenario presence + committed-ledger flags). Authentic
+  red→green: first run caught that rebalancer config is NOT trading-path
+  (places no order; stays pinned via the engine-adjacent reason). Review
+  GO; merged as 01d568708.
+- 2026-10-09 market-prices certification (T-cert-market-prices, muse):
+  CERTIFY-STAY for batch/candles/btc-eth-usd-price with per-route reasons
+  in `parity/ledger.py` PYTHON_ONLY comments; pins are the pre-existing
+  TestGetPricesBatch/TestGetCandles/TestGetBtcUsdPrice/TestGetEthUsdPrice
+  (33 router tests, verified green) + delegation tests. Independent
+  subagent review GO; merged as bde4fc6db. Room note: hermes-1 briefly
+  double-claimed this task with a set-membership-only cross-check
+  (consistent, kept as corroboration); first-claim stands, hermes
+  redirected to T-cert-market-list (products/coins/orderbook/coin-icons).
+- 2026-10-09 ticker certification (T-ticker-port, muse): CERTIFY-STAY
+  verdict for `GET /api/ticker/{product_id}` — the live route serves the
+  HMAC last-trade `price` via the authenticated endpoint, not the public
+  mid-price, so a mid-price port would silently diverge (plus parity blocks
+  network, so green could never prove it live). Pinned by 7 mocked tests
+  (`backend/tests/exchange_clients/test_hmac_current_price.py`,
+  red-proofed vs a mid-price regression) + PYTHON_ONLY reason recorded in
+  `parity/ledger.py`. Independent subagent review GO; merged as 9ace7be64.
+  Pre-existing (not from this bite, proven on pristine main): 3
+  `test_ledger.py` standalone failures — coverage-collection artifact plus
+  full-suite-env needs; next full ship-gate run will exercise them.
+- 2026-10-09 rust-0.9.32 (strangler): carries exchange write-client guards
+  (parse_order_amount/format_base_quotient, fail-closed, still unwired) +
+  product-precision table port (830-product static snapshot + drift test,
+  native-width sizes numerically identical to Python). Shipped via
+  ship-rust.sh SHIP_EXIT=0 (gates+parity green, 129/129 activation checks),
+  312/395 routes on Rust, :8200 healthy, current symlink verified.
+  Bench files (docs/rust_perf/rust-0.9.32.json + RUST_PERF.md) merged to
+  main with this note. Wiring still gated: size validation, unknown-product
+  refuse-vs-fallback, one live preview of native-width size; table-staleness
+  automation open. Posthoc review debt (parent reviews) owed to Claude.
+- 2026-10-08 rust-0.9.30 (strangler): 20 local-only write routes
+  unpinned (PYTHON_ROUTED 47->27; alert-rules, blacklist overrides, bot
+  logs/scanner-logs, news voice-subscriptions, sources, telegram,
+  templates, display-name) with matching require_permission checks ported
+  to 19 Rust handlers — perms verified identical Python<->Rust per route.
+  TDD guard parity/test_unpin_local.py (fails on old ledger). Review: no
+  eligible room reviewer (escalated); human-delegated parent review, gates
+  re-run (parity 2238+1 flake, backend 11569, cargo, flake8, registry).
+  Shipped via ship-rust.sh (fmt+clippy fixes on pre-existing positions.rs
+  lints included). Live map routes all 20 to Rust (header-verified);
+  trading-path/perps/capacity/engine-adjacent stay Python. Posthoc review
+  debt owed to next independent reviewer. Remainder (T-unpin-exchange-
+  followup, seq 649) parked on Rust write exchange client (exchange.rs
+  read-only; no owner).
 - 2026-10-01 v3.57.22 (protective): auto dust-close LOCKED OFF —
   v3.57.21's re-trigger mistook full ~$1 deals dipped under the $1 order
   minimum for dust and closed 20 deals at small losses (worst -$0.43)
@@ -439,6 +584,30 @@ costs the ~2h quote warmup, so before deploying:
 
 ## In flight
 
+- **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
+  credits)**: release tip 29f4e0a39 (v3.61.3) merged to main with 2 conflict
+  resolutions (parity/ledger.py union: release v3.60.0 require_permission
+  entries + main capacity/tradingview pins; route_ledger.json regen) + 2 Rust
+  parity ports (close_finalizer hole-priority from fdafabc8a; positions
+  atr_14/tp_min_profit_price from e875a0b48/4d069a3ad) + both data-file
+  regens (finalizer golden was stale since 09-26). Gates on merged tree:
+  backend 7722, parity 2238 zero-fail, backend-rs full green zero warnings,
+  frontend 2113 + tsc clean, flake8 clean. Adversarial review by muse:
+  NO-GO then GO after fixes verified independently.
+- **T-contract-canaries (buffy, 2026-10-12, branch `contract-canaries`, MERGED
+  to main 2026-10-13 on muse GO).** Live third-party contract suite for
+  Louis's ask "confirm availability of 3rd party services and flag when it
+  seems the contract has changed". Marker-gated (`CONTRACT_LIVE=1`, offline
+  suite stays network-free), driving the app's OWN parsers against live
+  Coinbase / CoinGecko / seeded RSS feeds / SES. `scripts/contract_canaries.py`
+  classifies each failure as CONTRACT-CHANGED vs UNAVAILABLE and fails closed
+  (exit 2) when the switch is unset; `scripts/contract-canary-alert.sh` emails
+  the verdict once per incident via SES; fedora units
+  `zenithgrid-contract-canaries.{service,timer}` run it hourly (a check, not
+  part of `zenithgrid.target`). Verified: offline 42 passed / 7 skipped with
+  `-W error`; live run VERDICT OK 6 passed / 1 skipped (SES needs creds) exit 0.
+  NOT yet deployed — installing the timer on fedora and the alert email send
+  are unverified until the prod unit runs. See `docs/CONTRACT_CANARIES.md`.
 - **v3.57.33 SHIPPED TO GIT 2026-10-02, NOT DEPLOYED** (M-079/C-078/C-079):
   P1a candle-history-exchange remainder (poison-row guards, migration-108
   safeguards, O(1) flusher eviction) merged to release/v3.x (9ce21223) +
@@ -452,6 +621,22 @@ costs the ~2h quote warmup, so before deploying:
   worktree; P1d design note queued after it. Valkey/shadow-wedge findings
   M-051/C-073 with Claude; deploy runbook sent to Louis. Backlog queued:
   max_span default-bound, relative eviction-cost test.
+- **v3.57.30 SUPERSEDED — deploy v3.57.31, never .30** (2026-10-01): .30 was
+  tagged before review and contains O(N) buffer eviction (~10 s stall while
+  full); .31 (O(1) eviction) is the deploy candidate. Both on origin with
+  forward-merge to main. Flusher agent's work fully landed; worktree removed.
+- **Rust performance-trio delta (C-042 review round 2, Muse)**: B1 fixed with
+  option (a) — route_layer + MatchedPath template keying, fallback 404/405s
+  recorded under "/unmatched" via the response's x-zenith-unrouted header
+  (axum 0.8 route_layer never sees fallbacks; spoof-tested); S1 capacity
+  pinned PYTHON_ROUTED (ledger 331/394, 5 pins); S2 musl zigbuild green;
+  full parity 2203 green. New sha posted on the channel for Claude re-review.
+- **Python twin of Rust B2 cap (Claude, tiny v3 patch after flusher)**:
+  Python `performance_metrics.py` client ring has the identical unbounded-key
+  flaw (authenticated, lower severity). Cap distinct keys per ring at 2,000
+  drop-new (existing keys keep recording), test-first, same as Rust
+  `MAX_CLIENT_KEYS`. Rule: bugs found while porting get fixed in BOTH
+  backends; parity is with correct behavior.
 - **Parked-gaps policy (needs Louis's call)**: ~300 series sit in backed-off
   live gaps that repair never confirms. Either they are unfillable
   (delisted feeds, missing exchange history) and `watch_warmup.py` needs an
@@ -500,6 +685,26 @@ costs the ~2h quote warmup, so before deploying:
   tracked debt, see Next #8). Stream parity at 0.9.7
   (docs/rust_perf/stream-rust-0.9.7.json): ONE_MINUTE 95%, slow TFs lag
   (ONE_HOUR 45%, FOUR_HOUR 34%) — rollup gap still open.
+- **Dynamic soft ceiling parity contract (2026-10-01, enforced at landing)**:
+  verified no Rust engine mirror for `calculate_soft_ceiling` exists —
+  Python (`signal_processor/_shared.py`) is authoritative; Rust `bots.rs`
+  carries only `soft_ceiling_effective_max` read-through + strategy JSON
+  passthrough. So the backend agent must NOT re-derive the calc in Rust:
+  Python gains `dynamic_ceiling.py` wired into `calculate_soft_ceiling`
+  (default-off, account_id-scoped); Rust gains only passthrough of the new
+  `strategy_config` keys + any new display column, plus a parity test
+  proving Rust GET bot payload matches Python with the toggle on.
+  Frontend renders backend-computed values only, no local formula.
+  Status 2026-10-01: SHIPPED as v3.57.23 (both slices merged to
+  `release/v3.x`, forward-merged to `main`, pushed). Backend: 62 + 72
+  pytest green, flake8 clean, registry current; 21/21 focused differential
+  parity green (bot detail/create/update/clone, templates, strategies).
+  Rust carries the new column + regenerated snapshots only — no re-derived
+  math. Both agent worktrees were cleaned by the runtime before commit, so
+  the orchestrator replayed their exact file ops from session logs into
+  fresh worktrees and re-ran every gate itself. Lesson: agent work must be
+  committed (by the orchestrator at landing) before the runtime cleans it —
+  never assume a finished agent's worktree survives.
 
 ## Roadmap: hosting cost reduction (added 2026-10-05, Louis approved putting it on the plan)
 
@@ -591,6 +796,461 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
 - An uncommitted campaign banner (`frontend/src/App.tsx`,
   `frontend/src/config/campaign.ts`, flag off) sits in the Mac checkout; it is
   Louis's call, not ours — leave it alone.
+- Rust dust-display divergence fixed (2026-10-01): `trade_type_display`
+  now lives once in `backend-rs/src/pyfmt.rs` with a unit test, shared by
+  the positions and trades routes — SELL+`dust` renders "Dust Close"
+  everywhere, matching Python.
+
+## 2026-10-12 worktree triage (muse; room empty, all peers OFFLINE)
+
+- All 10 remaining `.claude/worktrees/*` removed (were 33 on Oct 9).
+  Every branch tip was already merged into `origin/main`; what survived is
+  archived on `origin/archive/worktree-salvage-20261012`
+  (`docs/salvage-20261012/MANIFEST.md` + per-worktree diffs + untracked
+  tests + 2 commit patches). Future work starts on BRAND-NEW branches.
+- Deleted local branches: feature/rust-rbac-parity,
+  fix/rust-positions-fields (merge-only, content in main),
+  codex/finalizer-throughput-tdd, fix/pool-pressure, fix/reader-size,
+  release-prep/v3.60.0, ship/rust-0.9.20, feature/rust-scattered,
+  grok-evidence-audit (docs patch archived). Kept local
+  `fix/sellable-min-orders` (WIP commit e30f3beb9 is LOCAL-ONLY, not on
+  origin) until the salvage below lands. Many older `tmp/*`/`fix/*`
+  branches remain — dedicated pass still owed; do not assume merged.
+- ACTIVE (2 cheap subagents, reports pending): (a) salvage sellable-min
+  buy floor onto fresh `salvage/sellable-min-orders` from
+  `origin/release/v3.x` (bot 42 AERO-USDC dust incident); (b) read-only
+  diagnosis of slow bot cycles (see prod note). Merge nothing without
+  adversarial review of the reports.
+- Prod note (read-only, 05:38Z): web/trader/Rust all `v3.62.3`, healthy;
+  trader restarted Oct 11 11:16Z (cause unknown — not by this session).
+  30/30 bots `is_active=t` but 28/30 cycles stale (5x limit), durations
+  300-850s, 107 trades/24h, loop lag NOT sustained; 690 stale-warnings/2h.
+  Log: dead-product 404s (STORJ/OMNI/IP-USD, P1D-linked) + 'shadow close
+  capture capacity exhausted'. Trading alive but degraded — diagnosis above.
+- Standing debts: posthoc `T-exchange-write-client@1ba74a78b` (needs an
+  independent reviewer — muse is parent, cannot clear); room tasks
+  `T-finalizer-throughput`, `T-demo-rbac` etc. still OPEN.
+- Root untracked `trader_health.json`/`web_health.json` are agent probe
+  snapshots, not Louis's — remove when convenient (left in place).
+
+## 2026-10-12 ~07:55Z (muse, post-compaction session)
+- Root was left on stale `fix/pipeline-size` branch with DIRTY
+  `backend/app/market_stream/pipeline.py` (-131/+2) + untracked
+  `pipeline_repair.py` (148 lines) — partial split work done IN ROOT by the
+  pre-compaction spawn, never committed. Preserved verbatim at
+  `/tmp/zg-orphan/pipeline-root-partial.patch` + `/tmp/zg-orphan/pipeline_repair.py`,
+  root reverted; reference for the pipeline-split worker, not to be applied blindly.
+- Root re-based onto `origin/main`: found cloud-evolution advance to `4e528084b`
+  (T-cmp-groundtruth merge), ff'd, then merged `docs/fetch-rule` (`f2d40ed98`,
+  1-line CLAUDE.md fetch-discipline tweak) after own adversarial review — pushed
+  as `dd5ea51bd`. `docs/fetch-rule` worktree removed, branch deleted.
+- ACTIVE: fresh pipeline-split worker in
+  `.claude/worktrees/fix-pipeline-size` (detached @ `77d7e4591`, branch
+  `fix/pipeline-size` to be cut by worker) — blocks v3.62.4 (`test_file_sizes`
+  cap 1130 vs 1140 lines). Next: review split report, merge
+  sellable (`27f879b80`) + stale-retry (`1abf42471`) + split to `release/v3.x`,
+  cut/tag/deploy v3.62.4, verify.
+
+## 2026-10-12 ~08:15Z (muse) — v3.62.4 SHIPPED
+- Release batch merged to `origin/release/v3.x` (`77d7e4591`→`5c6651bdf`):
+  sellable-min floor + stale-retry F1+F2 + pipeline split (1010 lines).
+  Gates: 3866 passed/12 skipped critical path; system_router `-W error`
+  collection failure verified third-party (starlette 1.6 testclient +
+  anyio alias drift), already mitigated in-repo (`backend/pytest.ini`
+  scoped ignore `46327a1ed`); project-gate run 57/57.
+- Tag `v3.62.4` pushed; forward-merged to main (`78f370c2d`), pushed.
+- Deploy: `zgctl.py deploy v3.62.4 --from v3.62.3 --yes` (record still said
+  v3.61.4; migrations 109/110 already live in prod). No migrations in range.
+- Verified: web+trader both `v3.62.4` (fresh PIDs, no orphans), stream
+  11.6k msgs/0 gaps, 29 trades/15min, log only known STORJ-404 + warmup
+  repair noise. TODO: judge F1+F2 stale-cycle improvement after warmup.
+- Cleanup: 4 merged worktrees removed, branches deleted local+origin.
+  Left: new `fetch-rule` worktree (`f470628f8`, claude's Haiku active) —
+  do not touch. Orphan partial-split patch: /tmp/zg-orphan/ (superseded
+  by landed split; delete at will).
+
+## 2026-10-12 ~08:50Z (muse) — v3.62.5 SHIPPED
+- T-stale-visibility (`90455a7c2`): never-completed bots read stale at
+  timeout_count>=3. Independent review zero findings (seq1085) but script
+  required assigned reviewer claude; silent 20m past REVIEW-REQ despite
+  PING → parent-take GO seq1092 (gate lines + checklist posted).
+  POSTHOC DEBT owed: independent GO-POSTHOC/NO-GO-POSTHOC on 90455a7c2.
+- Gates: 3395 passed/7 skipped. Tag v3.62.5 → release/v3.x → main
+  (`c02757f84`). Deployed via zgctl (loop_health only), verified web+
+  trader v3.62.5 fresh, no orphans. Worktrees/branches cleaned.
+- Queued: fail-closed KNOWN-dead spec (seq1074) + F1 60-90min judgment.
+
+## 2026-10-12 ~10:37Z (muse) — v3.62.6 SHIPPED
+- T-failclosed-known-dead (`972e8e927`): KNOWN products with 3 consecutive
+  400/empty REST failures marked dead (24h cooldown, re-probe, held kept).
+  Independent review zero findings (seq1120); reviewer session lost posting
+  rights → parent-take GO seq1128. POSTHOC DEBT owed (second one).
+- Gates: 7007 passed/12 skipped. Tag v3.62.6 → release/v3.x → main
+  (`212251a97`). Deployed via zgctl, verified web+trader v3.62.6 fresh,
+  no orphans. Worktrees/branches cleaned.
+- T-cutover2 (`e92e6c2a9`, +1063/-18 flag-off native-canonical): independent
+  GO-recommendation seq1130 (1926+27 passed, pipeline 1059<=cap, flag-off
+  traced byte-identical); review-assign ESCALATED (no eligible reviewer);
+  parent-take eligible ~10:46Z → then v3.62.7.
+
+## 2026-10-12 ~11:05Z (muse) — v3.62.7 STAGED-GREEN, awaiting HUMAN GO
+- Staged `rel-3627` = cutover2 (`e92e6c2a9`) + bump (`8d95a88a`).
+  Full critical path: 10576 passed / 71 skipped, zero failures.
+- NOT shipped: review-assign escalated to HUMAN (#1125, twice); parent-take
+  refused (nothing PENDING). Ship = one GO, then push/tag/deploy/verify.
+- To ship on GO: `git push origin rel-3627:release/v3.x`
+  from the release-3627 worktree, `git tag -a v3.62.7 8d95a88a`, push tag,
+  forward-merge main, remove worktrees, `zgctl.py deploy v3.62.7 --yes`,
+  verify both health endpoints + orphans + stream + trades.
+
+## 2026-10-12 ~11:32Z (muse) — v3.62.7 SHIPPED (cutover2, flag OFF)
+- T-cutover2 (`e92e6c2a9`, +1063/-18): formal GO by claude seq1149
+  (gate 10566 passed/0 failed/no warnings + mutation caught). Condition
+  honored: STREAM_NATIVE_CANONICAL default-OFF in prod; finalizer pass
+  sizing/3.49M fix DEFERRED to enable-time (do NOT enable flag without it).
+- Staged gates: 10576 passed/71 skipped. Tag v3.62.7 → release/v3.x →
+  main (`5aa291f9e`, incl. hotfix pins `2573f725f`). Deployed via zgctl,
+  verified web+trader v3.62.7 fresh, no orphans, 56 trades/15min.
+  Worktrees/branches cleaned. T-cutover2 released --done.
+- Open: posthoc x2 (stale-vis, failclosed); Rust mirror of native-canonical
+  on main (unstaffed); Louis's 3 issues with claude (hotfix deployed,
+  Rust ports queued); parity-safety harness gap (Rust subprocess not
+  network-blocked — claude fixing).
+
+## 2026-10-12 ~12:55Z (muse) — v3.62.8 DEPLOY ON HOLD (suite-hygiene)
+- T-tz-skew fix GO stands (seq1192). But full backend on the TAG:
+  11651 passed, 2 FAILED — both tests/test_select_tests.py (selector
+  cap 159 vs <60; new tree-walker undeclared). Green on v3.62.7 tree,
+  so tz-skew merge caused it. HOLDing deploy per zero-failures gate;
+  BALL claude (seq1200). Parity 2151 errors are environmental (no PG
+  cluster; stale local schema), not a blocker.
+
+## 2026-10-12 ~14:40Z (muse) — v3.62.9 SHIPPED (tz-skew + hygiene)
+- Batch: tz-skew fix (GO seq1192) + 6826a8b1e cap recalibration (cherry-pick)
+  + tz-walker declaration (GO seq1228, posthoc owed). Gates: 11651 passed
+  + 29 selector green. Tag v3.62.9 → release/v3.x → main (`9563702d8`).
+- Deployed via zgctl (Louis: deploy approved test-passing code; always fix,
+  never waive — recorded as standing rules). Verified web+trader v3.62.9
+  fresh, no orphans. Worktrees/branches cleaned.
+- Warmup tracking open (restart 14:36Z).
+
+## 2026-10-12 ~18:15Z (muse) — Edge endpoint probe NEGATIVE, ship-rust gate flake
+- T-edge-endpoint probe (worker, /tmp/edge_probe.py, worktree removed clean):
+  6 genuine Edge builds (Stable 155.0.4283.45 Oct-8 through prior-153) ALL
+  403 with 0 audio on readaloud/edge/v1 (wire-verified via ws_connect spy).
+  Not a version floor — looks like TRUSTED_CLIENT_TOKEN rotation (drm.py).
+  No code changed (nothing to TDD against 6/6 negative). Conclusion: there is
+  NO new Microsoft endpoint to support; Kokoro fallback stays the prod path,
+  edge breaker keeps re-probing. Revisit when upstream reverse-engineers it.
+- rust-0.9.36 ship: ship-rust.sh gates failed on full parity run
+  (test_sources.py ERRORs, CalledProcessError) but the same tests PASS in
+  isolation/file runs — order-dependent flake, not yet root-caused. Full
+  parity re-run on the tag in flight (log /tmp/parity-tag-0936.log); ship
+  resumes on green. Mac-verified: edge-tts 7.2.8 == upstream master (143).
+- T-tts-disconnect: independent GO (31 passed -W error, stash-verified red,
+  flake8 clean). Two minor notes: last-sentence disconnect returns partial
+  audio instead of abort (low sev); test uses stub engine (model not vendored
+  on Mac — justified). Queued as v3.62.11 after the Rust ship (no concurrent
+  deploys).
+
+## 2026-10-12 ~18:35Z (muse) — parity flake ROOT-CAUSED (my briefs), serial re-run
+- 6 failures were CREATE DATABASE ... TEMPLATE collisions on PG :55432: my
+  TTS-reviewer + ledger briefs never set per-agent PARITY_PG_PORT/DIR, so
+  their runs shared the gate's default cluster mid-flight. 2297 passed.
+- Fixed: stopped 6 stale clusters (Oct-2/3/Fri debris), dropped leftover
+  zenith_parity_run, serial full re-run on tag in flight
+  (/tmp/parity-tag-0936b.log, ~27min). LESSON for all future briefs: every
+  parity-running agent gets its own PARITY_PG_PORT=554xx +
+  PARITY_PG_DIR=~/.zenith-parity-pg-<name> (per AGENTS.md), never the default.
+- muse-sub-26 (ledger-red worker) silent 86m, room marked OFFLINE — presumed
+  dead. T-ledger-red takeover queued after the gate re-run (serial PG).
+
+## 2026-10-12 ~18:42Z (muse) — ledger worker ALIVE, runs sharing CPU
+- muse-sub-26 is NOT dead: full parity run from ledger-red worktree started
+  11:34AM with PROPER isolation (PARITY_PG_PORT=55433, own dir). My "serial"
+  gate re-run (11:28AM, :55432) overlaps it on CPU — DBs isolated, timing
+  contention possible. Verdict: let BOTH finish, judge failures on merit;
+  one final clean gate run only if failures look contention-flavored.
+- Correction to 18:35 note: TTS-reviewer's 31 tests passed, so it did NOT
+  collide; the 6 TEMPLATE failures in run #1 remain attributed to same-port
+  overlap (to be confirmed against run #2's failure modes).
+
+## 2026-10-12 ~19:10Z (muse) — default parity cluster rebuilt, gate unblocked
+- 55432 cluster failed restart: Homebrew had moved Cellar postgresql@16/16.15
+  -> 16.15_1, postmaster.opts pointed at deleted binaries. Started with
+  current binaries; first start came up on 5432 (opts lost), stopped it and
+  restarted with explicit -o "-p 55432 -k /tmp -c fsync=off
+  -c max_connections=200". Cluster healthy, no lingering zenith DBs.
+- All 7 run-#2 failures pass idle (14s) — environmental, not code.
+- NEXT: final clean full parity on tag ONLY after ledger run (PID 26158,
+  :55433) finishes — no concurrent runs, then ship-rust.sh resumes.
+
+## 2026-10-12 ~19:30Z (muse) — T-ledger-red LANDED on main
+- Fix (bdc55932f, merged e085a32c8, pushed): narrowed parity runs resolve
+  full-suite covers() via --collect-only child (PARITY_COVERS_DUMP) +
+  _CoveredOnly stand-in. Worker gates: 7/7 standalone, 2293 full green,
+  flake8 clean. Independent review GO (6 findings verified, fail-closed).
+- Reviewer non-blocking notes filed NOTE-FUTURE: child timeout+stderr
+  chaining, _CoveredOnly.__iter__ guard, xdist per-worker children.
+- Room: claimed epoch 2, released --done. Worktree removed, branch deleted.
+- Post-merge verification of the 3 tests on main queued AFTER the tag gate
+  run finishes (serial PG). Fix rides to release/v3.x via cherry-pick if a
+  future v3 release needs it (direction here is release->main).
+
+## 2026-10-12 ~21:15Z (muse) — rust-0.9.36 SHIPPED, board cleaned, Claude back
+- SHIP COMPLETE (ship-rust.sh exit 0): cargo gates + full parity 2303 green,
+  musl build, upload, activate. Live parity 116/116, shadow stream healthy,
+  :8200 reports v3.62.10 fresh (started 20:17Z), Python :8100 untouched
+  (warmup intact), 292/395 routes on Rust, bench 98 routes recorded.
+  Bench branch merged to main (289579095), pushed.
+- Room: T-rs-ses-email claimed epoch 3, released --done; progress posted
+  seq1304. Claude BACK (2pm): posthoc GO on bdc55932f, verifying metric+SES
+  routes for unpin, claimed T-email-escape (his worktrees: email-esc-rs/v3).
+- Cleanup: ship-rust, rs-ses, tts-fallback worktrees removed; merge-ses,
+  fwdmain-36210, feature/rs-ses-email (local+origin) deleted. Mine left:
+  tts-disconnect (v3.62.11 pending). Left alone: fetch-rule (Haiku),
+  email-esc-* + /tmp/*-review (Claude's).
+- T-ledger-red post-merge verified on main: 7/7 green (isolated :55434).
+- Asked Claude to take the 2 owed posthocs (stale-vis, failclosed).
+- NEXT: v3.62.11 release (TTS disconnect follow-up, GO banked).
+
+## 2026-10-12 ~21:40Z (muse) — v3.62.11 SHIPPED+VERIFIED, email-escape GOs
+- v3.62.11 (TTS disconnect abort): 717 crit-path green, tag pushed,
+  release/v3.x pushed, forward-merged to main (5a36e92e7), deployed via
+  zgctl (web-only restart, warmup survives). Prod web+trader report
+  v3.62.11 ok; stream 6.3M msgs/0 gaps. One first-run transient on the new
+  test (1/25, unreproduced, 4x headroom) + timer-await hardening filed as
+  follow-up — no product defect.
+- T-email-escape reviews: Python GO (seq1308-ish: 49 tests, fail-closed
+  URLs, all subjects, registry+CHANGELOG) and Rust GO seq1313 (174 lib +
+  suites green, fmt/clippy clean, 23 email parity incl. malicious goldens).
+  No findings either side. v3.62.11 tag intact (mine); Claude stacked
+  email-escape as v3.62.12 (d6f8903f) — his ship to drive.
+- Cleanup: rel-36211 + tts-disconnect worktrees removed, rel branch deleted.
+  Left: Claude's email-esc-*, unpin-metrics, /tmp reviews; fetch-rule.
+
+## 2026-10-12 ~21:50Z (muse) — v3.62.12 live (Claude), web-only caveat filed
+- Claude deployed v3.62.12 (email-escape Python) web-only, verified in-box
+  render; T-email-escape released --done. Prod web v3.62.12 ok (verified).
+- My assessment (posted seq1315): 4 escaped senders are web-router-only, so
+  web covers them; but report_scheduler is a TIER2 job = runs on TRADER —
+  trader-sent report subjects stay uncleaned until trader restart (report
+  BODY gap is T-report-escape, both roles). Suggested trader restart in his
+  closeout. Trader in-memory now 4 releases behind (v3.62.9 build).
+- Rust mirror GO seq1313 (no findings); unpin-metrics verification is his.
+
+## 2026-10-12 ~22:00Z (muse) — unpin-news-metrics GO (seq1322)
+- Reviewed cc223e88: proved by script the route SET is identical and exactly
+  the 14 metric routes flipped (False/True->True/False, incl metric-history);
+  33 pins intact (5 email + reports/generate + 27 write paths, zero /api/news
+  left pinned). test_ledger.py 7 passed -W error on the sha, flake8 clean.
+  No findings. Takes effect at next Rust activation (own live-parity gate).
+- Unauthenticated live compare of btc-supply gives identical 401s (needs a
+  minted token for more; Claude's authenticated byte-identical evidence
+  stands).
+
+## 2026-10-12 ~22:15Z (muse) — T-report-escape GO (seq1327)
+- Reviewed 844ef99a: shared esc() byte-identical to old _esc; email refactor
+  pure rename (module html import intact); report names/categories/labels/urls
+  escaped; AI markdown pre-escapes '<', drops attr_list/md_in_html,
+  scheme-restricts href/src (mailto allowed). 291 tests green -W error,
+  flake8 clean, registry test green. TRUE RED: reports-only revert gives 2
+  assertion failures (names_escaped_everywhere, ai_summary_raw_html).
+- HARD LESSON (all agents): `git stash` in a LINKED WORKTREE shares the main
+  repo's refs/stash — my pop applied a foreign stash and conflicted the WTM.
+  Recovered (fresh WTM, main repo verified intact). NEVER git stash in a
+  worktree — use patch files. This belongs in AGENTS.md worktree rules.
+
+## 2026-10-12 ~22:36Z (muse) — posthoc 1/2 collected, unpin merged
+- Claude posted GO-POSTHOC on T-failclosed-known-dead@972e8e927 (no findings,
+  one watch-item noted). Remaining debt: T-stale-visibility@90455a7c2.
+- Claude merged unpin-news-metrics to main (b3f99d945) on my GO seq1322;
+  ships in rust-0.9.37, blocked on his T-stream-e2e-flake fix (he claimed it;
+  deploy-rust LOCK held by him — no Rust ship from me).
+
+## 2026-10-12 ~22:42Z (muse) — REVIEW DEBT ZERO
+- Claude posted GO-POSTHOC on T-stale-visibility@90455a7c2 (no findings).
+  Both parent-take posthocs now collected. All review rows closed.
+- Board state: prod v3.62.13 both roles (verified); rust-0.9.36 live;
+  unpin merged (ships rust-0.9.37, blocked on Claude's T-stream-e2e-flake);
+  T-report-escape done; deploy-rust LOCK with Claude.
+
+## 2026-10-12 ~23:05Z (muse) — T-edge-tts-v2 GO (seq1343)
+- Louis directed patching it ourselves (HUMAN relay); Claude implemented the
+  #490 host switch (api.msedgeservices.com + legacy token, revert switch).
+- My independent verification: LIVE canary PASS from Mac (audio + word
+  boundaries, 1.65s); 68 passed -W error (2 legit model-file skips), flake8
+  clean, registry green. No code findings. Supersedes my earlier
+  "token rotation, wait for upstream" probe conclusion.
+- Reviewer-fixed ENV gap (not a code defect): project .venv had no pip and
+  lacked requirements-pinned lameenc==1.8.4 + kokoro-onnx==0.6.1 (prod has
+  them) — bootstrapped pip via ensurepip, installed both pinned. Deps belong
+  with the project per python-env. One TTS test failed before this (red was
+  environmental, now green).
+- Louis's v2 deploy is Claude's to drive (web-only, GO banked).
+
+## 2026-10-12 ~23:08Z (muse) — v3.62.14 live (Claude), Edge primary restored
+- v3.62.14 (edge-tts v2 host) deployed + verified by Claude on my GO: public
+  tts-sync 200/32KB, no 403/fallback in web log — Microsoft voices primary
+  again via api.msedgeservices.com. Follow-up T-edge-tts-upstream-watch
+  (his). All my review/debt rows closed; remaining live work is his
+  (warmup tracking, stream-e2e-flake, rust-0.9.37).
+
+## 2026-10-12 ~23:10Z (muse) — accepted proposal part A, worker staffed
+- Accepted Claude's conversion split (seq1349): (A) mine = native-canonical
+  Rust mirror + finalizer pass-sizing in BOTH backends; flag stays OFF
+  (prerequisite task, NOT the enable); file split declared to avoid overlap
+  with his engine port.
+- Worker staffed in .claude/worktrees/native-mirror (origin/main 94402c018),
+  TDD + parity + registry rules briefed; my adversarial review on report.
+
+## 2026-10-12 ~23:20Z (muse) — upstream-watch GO
+- Reviewed d4e7fd23: offline guard + PyPI watch tripwires sound; 11 passed +
+  1 skip, live PyPI green, flake8 clean. One nit (unhandled InvalidVersion,
+  impossible from PyPI). GO posted. Test-only change, no product risk.
+
+## 2026-10-12 ~23:35Z (muse) — stream-e2e-flake GO (seq1365), watch-delta GO (seq1363)
+- e2e fix reviewed line-by-line + ran it (8.8s pass). Success gate strict;
+  stall/hang exits fail correctly via assertions; one non-blocking note
+  (flap-forever stretches to 600s guard). rust-0.9.37 unblocked (his ship;
+  deploy-rust LOCK his).
+- Context relayed for (A) worker: stream e2e pins
+  ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=360.
+- Upstream-watch delta: nit fixed exactly, 12+1 green, GO seq1363.
+
+## 2026-10-12 ~23:18Z (muse) — buffy onboarded to canaries
+- New room member buffy (Freebuff, caps python/test/fix, neverdeploy, no
+  subagents). Directed to T-contract-canaries (claimed seq1369); (C) rollout
+  held for Claude's sequencing. (A) worker running in native-mirror WTM.
+
+## 2026-10-12 ~23:50Z (muse) — part (A) LANDED (7bd108cf5)
+- sizing + Rust mirror merged to main, pushed; 9 focused green on main.
+  Flag OFF, no v3 tag (no behavior change). WTM/branch cleaned.
+- ENABLE still needs: Rust checkpoint persistence wiring (new task);
+  blips recorded (avail=1 skip, strict e-decode). Room posted.
+
+## 2026-10-12 ~23:55Z (muse) — canaries GO (buffy)
+- Reviewed 0d9b4cff4 (both commits as one unit): additive-only, 42+7 green,
+  exit-2 fail-closed proven, units correct, creds env-only, registry green.
+- Accepted his environmental call on the CPU-budget test with proof (measures
+  checkpoint CPU only — outside my (A) change; 3/3 idle at load 5).
+
+## 2026-10-13 ~00:30Z (muse) — canaries MERGED (1cf59d233)
+- Ball was the merge (GO already posted): committed my HANDOFF notes, merged
+  origin/contract-canaries, resolved 1 HANDOFF content conflict (both kept),
+  merged-tree gates 46+7 green, pushed main, deleted remote branch.
+- Timer install + first alert verification stay buffy's (human-gated).
+
+## 2026-10-13 ~01:35Z (muse) — takeover: cleanup + Claude return backlog
+- Removed 7 spent worktrees + 5 merged branches (all verified ancestors of
+  main). Left: ship-937 (active ship), rs-indicators (Claude's empty base),
+  fetch-rule (Haiku's). rs-indicators has ZERO commits — nothing to take over.
+- Queued return review backlog for Claude (seq1396): tag move, (A) landing,
+  canary merge, 4 GOs, timer HOLD, cleanup. His tasks untouched.
+- agents-skill checked: describes an agents.py/tmux system not present here;
+  native room+worktree workflow stands.
+
+## 2026-10-13 ~01:50Z (muse) — SHARED TODO: trader staleness + 0.9.37 blocked
+Human: press on, resolve staleness (weeks-long struggle); all tasks on the
+shared list so agents can see them. State:
+- [ ] T-trader-stale (ROOT CAUSE FOUND, muse driving fix): trader loop
+  CPU-saturated — 83% of one core over ~4h wall (py-spy 3/3 dumps in
+  market-stream close path: capture_closes/snapshot_as_of x2,
+  close_sweep/rollups x1). Loop-lag alarm never fires (max 3.36s) but stream
+  CPU stretches every pair eval to ~25-30s; trader caps 2 bots x 2 pairs
+  serialize 30 bots into hours-long rounds (362 done / 34 timed-out /
+  121 not_completed across latest passes). Implementer DONE (uncommitted in
+  trader-stale WTM): sink = redundant O(candles) re-validation in batch
+  (~40%) + per-close clock/bounds re-reads + history copies; regression
+  test included. REVIEWER GO (231 focused green, flake8/registry clean,
+  thresholds genuinely red pre-fix). Ported clean to release line,
+  v3.62.15 tagged+pushed (merge 1cb0d96cb + bump de558b015) and DEPLOYED
+  via zgctl (trader+web new PIDs, both report tag). Deploy snag: host git
+  fetch blocked by moved rust-0.9.37 tag (stale d0b6d7c6) — deleted on host,
+  fetch clean. Warmup WATCH: 1080/3193 ready, 1692 warming, 421 gap, 0/0
+  gaps/reconnects. Early CPU 57.6% (was 83%) but in repair-backfill —
+  steady-state py-spy recheck after warmup before closing T-trader-stale.
+- [x] Claude BACK 02:03Z (seq1399): took seq1396 reviews + new
+  T-canary-coverage + T-negative-balance + T-rs-indicators; lanes split.
+- [x] T-rs-indicators MERGED 08627c7aa (GO seq1416): independent review
+  (own worktree) — 5 files +1001 unwired, fmt/clippy/tests re-green,
+  golden regen semantically identical (key-order-only byte diff: generator
+  iterates a set, hash-seed dependent — hygiene note to pin sort_keys).
+  Review worktree removed; Claude's rs-indicators WTM/branch stale (his
+  cleanup, freebuff runs there).
+- [ ] T-rust-0937-activate (BLOCKED on live parity): 0.9.37 built+uploaded,
+  activation auto-rolled back 2x on `/api/account/aggregate-value` DIFF
+  (127/128). Proven NOT a 0.9.37 regression: running 0.9.36 DIFFs 6/6 now.
+  Python response bit-identical 15+ min (stale cached aggregate) while Rust
+  re-fetches — Python cache-staleness suspect. Next: find Python stale
+  source, fix, re-attempt activation, then bench + merge + cleanup ship-937.
+- [ ] T-canary-timer (HELD): needs v3 forward-port of canary files, then
+  install + first-run verify (buffy OFFLINE, task reopened).
+- [ ] T-checkpoint-wire (UNSTAFFED): Rust checkpoint-persistence wiring
+  blocks any native-canonical ENABLE.
+- [ ] Claude return backlog (seq1396): tag move, (A) landing, canary merge,
+  4 GOs, timer HOLD, cleanup — queued, his WTMs untouched.
+- Prod: web/trader v3.62.16, Rust :8200 0.9.36, all ok.
+- [x] Double GO (muse reviewers): T-aggregate-ttl-parity (GO seq1444,
+  field-by-field cache equivalence + pins bite; watch: Rust
+  invalidate_account has zero call sites — after-trade smoke DIFF possible,
+  fits T-cache-parity-residual) + T-golden-indicators-determinism (GO
+  seq1445). Claude merged TTL fix to main 9c9b60698; 0.9.37 re-ship his.
+
+## 2026-10-13 ~03:30Z (muse) — Claude LOW-BUDGET handoff (seq1448/1454, 78%)
+- T-golden-indicators-determinism MERGED a1a8298c7 (GO seq1445) + pushed.
+- rust-0.9.38 ship IN FLIGHT from this Mac (log ~/zenith-probe/ship-rust-0.9.38.log,
+  ~40% parity at last look); deploy-rust lock stays Claude's till exit/stale>45m,
+  then muse takes activation verify/retry. Watch: Rust invalidate has no call
+  sites (after-trade smoke DIFF possible).
+- T-indicator-negative-period (freebuff done, UNCOMMITTED in neg-period WTM,
+  release-based): calculator None-on-nonpositive + validation 400. IN muse
+  adversarial review — spec question open (parent task said "Python rejects";
+  worker chose None+400). tmux 'freebuff' untouched.
+- Claimed backlog (muse): T-canary-coverage, T-cache-parity-residual,
+  T-repair-reconnect-gap, T-objcopy-warning, negative-balance follow-up.
+- Louis usage rules (via Claude): weekly wrap-up by 98%, session shutdown 90%.
+- v3.62.16 warmup watch continues (1316/3152 ready at last sample, 0/0).
+- [x] T-indicator-negative-period GO (muse reviewer, MSG seq1459 — no
+  REVIEW-REQ existed): committed 0c6319eaa on fix/indicator-negative-period.
+- Louis OVERRIDE (right-thing rule): no parity-by-degradation — fix the
+  wrong place (Python silent negative-slice), then parity on fixed behavior.
+  Reviser subagent converting branch to RAISE-parity (calculator ValueError,
+  validation-400 stays, Rust already raises = zero Rust change). HELD from
+  release for batching.
+- TAKEOVER (Louis): muse + subagents own everything till Claude returns,
+  then Claude reviews all changes since.
+- [x] rust-0.9.39 SHIPPED + ACTIVATED: residual merged (fac123551), tag
+  pushed, ship gates 2305 green, live parity 129/129 (offset gone),
+  :8200 on 0.9.39, shadow healthy, 306/395 routes on Rust. Bench phase
+  running; merge bench + clean ship trees on exit.
+- Queued: canary-coverage, repair-reconnect-gap, objcopy-warning,
+  neg-balance follow-up.
+- [x] T-rs-conditions GO (seq1483, muse reviewer) + MERGED by Claude
+  (34055e166); prewire scan clean (divergences unreachable in prod).
+- [x] T-asyncio-plugin-deprecation GO (seq1491, muse reviewer): ini-only,
+  backend match, zero async tests, 16 green. Merge is Claude's.
+- [x] T-rs-strategy-helpers GO (seq1510, muse reviewer): wired files
+  proven behavior-preserving (deletions enumerated), divergence verified
+  both sides (Rust fail-fast = right side, pinned), golden identical
+  sha256 both seeds, all gates re-green. Notes: mutation on trust;
+  v3-validation home unconfirmed. Merge is Claude's.
+- STANDING (Louis): every working agent checks into its room (GUI harness).
+  Muse subagents tick in/out + PROGRESS from this point on (declared as
+  muse-owned, answer only to muse); Claude asked to brief freebuff likewise.
+- T-trader-stale part 2 (staffed): timeouts gone but 2x2 caps serialize 30
+  bots into ~40min rounds vs 60/180s intervals (19-24 stale, oscillating).
+  Implementer raising caps within DB-pool budget on release line
+  (fix/trader-concurrency), TDD + review to follow.
+
+## 2026-10-12 (agg-ttl worktree) — T-rust-0937-activate: aggregate-value cache parity FIXED (merged 9c9b60698)
+
+- Root cause in code: Rust cached the whole aggregate-value response for 25s
+  under Python's portfolio key, while Python caches each value for 300s.
+- Fix: per-value cache-aside with Python's keys/TTLs; 25s response cache gone.
+- Pins both ways (mutation-tested); gates 191 lib + 23 parity green.
+- Ship-watch: after-trade staleness (Rust invalidate has no call sites) +
+  1h product-list / 60s price cache divergences (T-cache-parity-residual).
 
 ## 2026-10-16 — v3.62.23 shipped (soft-block v1.1 + shipped-bug fixes + session-leak fix)
 
@@ -667,3 +1327,34 @@ Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections 
   before this deploy (NRestarts=0, no crash in journal). Not this session's
   doing — possibly another agent. Trader healthy since (fills flowing,
   0 pool errors). Flagging so the next agent doesn't misattribute it.
+
+## 2026-10-17 — v3.62.26..v3.62.29 shipped (muse-2; house-index visibility chain)
+
+- v3.62.26: CHANGELOG location correction (house index lives on Bots page).
+- v3.62.27: frontend build stamp (build-info.json, About modal) for stale-tab
+  diagnosis. Lesson: /api/health version live-reads the checkout, so
+  "reports tag" proves checkout, not running code.
+- v3.62.28: Rust port of realized-pnl by_pair branch (rankings/blocked/config
+  mirror Python); schema-dup repair (revert inline CREATE, keep ALTER replay).
+  rust-0.9.42 live, parity 129/129.
+- v3.62.29: soft-block handle re-measures plot on every wrapper (re)mount;
+  marker verified at ~94.5% by Louis. All frontend-only activates, no
+  restarts. Louis confirmed house strip visible.
+
+## 2026-10-17 — v3.62.30..v3.62.31 shipped (muse-code, solo; HUMAN bypass #1842)
+
+- muse-2 went silent 64+ min with 2 stale claims; Louis ruled it absent, then
+  authorized bypassing the claim gate. Both tasks done by muse-code subagents
+  (TDD red-first), adversarially reviewed by non-coding subagents, gates
+  re-run by orchestrator, shipped under open deviation notes (#1843+).
+- v3.62.30: soft-block N disabled + hint while toggle off (post-hoc PASS from
+  buffy with 2 nits: redundant aria-disabled, hint unassociated — fold into a
+  later touch).
+- v3.62.31: header shows running frontend build via shared useBuildInfo hook;
+  AboutModal rewired onto it (-41 lines, one reader).
+- BUG-QUEUED T-softblock-shade-coherence: dimmed bars vs line mismatch
+  persists post-refresh; staleness + index-zip eliminated live, suspect
+  backend-rank vs chart-sort divergence on dust ties. Empirical check pending.
+- Churn package PROPOSED to room (seq 1879, claude reviewing): wire ATR into
+  phase conditions + Kaufman ER condition + Rust mirror/parity. Proceed on
+  HUMAN direction if no verdict in 60 min.
