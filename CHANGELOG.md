@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.63.7] - 2026-10-17
+
+### Fixed
+
+- Indicator calculators now reject zero, negative, or non-integer periods
+  with a clear error instead of silently computing garbage through Python
+  slicing — bad periods in a bot config fail loud on that pair instead of
+  producing meaningless signals.
+
 ## [v3.63.6] - 2026-10-17
 
 ### Fixed
