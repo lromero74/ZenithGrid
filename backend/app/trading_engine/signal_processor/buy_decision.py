@@ -224,9 +224,10 @@ async def _run_new_position_preflight(
 ) -> Tuple[bool, str, Optional[int]]:
     """Preflight checks for opening a NEW position.
 
-    Runs stable-pair guard, soft-ceiling / max-concurrent-deals, and
-    per-pair deal-cooldown. Returns (blocked, reason, open_positions_count).
-    When blocked=True, reason is populated and the caller should skip the buy.
+    Runs stable-pair guard, minimum-daily-volume gate, soft-ceiling /
+    max-concurrent-deals, and per-pair deal-cooldown. Returns (blocked,
+    reason, open_positions_count). When blocked=True, reason is populated
+    and the caller should skip the buy.
 
     Args:
         max_deals: Pre-computed soft-ceiling-clamped max deals. If None,
@@ -241,6 +242,20 @@ async def _run_new_position_preflight(
         from app.services.monitors.delisted_pair_monitor import is_stable_pair
         if is_stable_pair(product_id):
             return True, f"{product_id} is a stable/pegged pair (skipped)", open_positions_count
+
+    # Minimum 24h volume gate (conditions contract: never decoration).
+    # Runs here — inside the funnel every entry path passes through — not
+    # just in the batch analyzer. Checked before the ceiling slot is
+    # claimed, so a blocked pair holds no slot.
+    min_daily_volume = 0.0
+    if strategy is not None and getattr(strategy, "config", None):
+        min_daily_volume = strategy.config.get("min_daily_volume", 0.0) or 0.0
+    if min_daily_volume > 0:
+        from app.utils.entry_gates import check_min_daily_volume
+        blocked, reason = await check_min_daily_volume(ctx.exchange, product_id, min_daily_volume)
+        if blocked:
+            logger.debug(f"Should buy: FALSE - {reason}")
+            return True, reason, open_positions_count
 
     if open_positions_count is None:
         open_positions_count = await get_open_positions_count(db, bot)

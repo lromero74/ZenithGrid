@@ -6460,6 +6460,12 @@
       "is_db_corruption_error"
     ]
   },
+  "backend/app/utils/entry_gates.py": {
+    "classes": {},
+    "functions": [
+      "check_min_daily_volume"
+    ]
+  },
   "backend/app/utils/html_escape.py": {
     "classes": {},
     "functions": [
