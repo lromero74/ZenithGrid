@@ -552,6 +552,30 @@ def _submit_rest_decision_observation(
         logger.debug("REST decision comparison observation skipped for %s: %s", product_id, exc)
 
 
+def _stash_trend_direction(signal_data: dict, strategy_config: dict, candles_by_timeframe: dict) -> None:
+    """Stash the configured trend timeframe's direction on the signal.
+
+    Conditions-contract Phase 1 input for trend alignment: pure read of
+    already-loaded candles, no fetch, never blocks. Missing timeframe or
+    unreadable candles leave no key, which the funnel records as nodata.
+    Never raises: a stash failure must not break the pair task.
+    """
+    try:
+        if not signal_data or not signal_data.get("base_order_signal"):
+            return
+        trend_tf = (strategy_config or {}).get("trend_timeframe")
+        if not trend_tf:
+            return
+        tf_candles = (candles_by_timeframe or {}).get(trend_tf)
+        if not tf_candles:
+            return
+        from app.utils.entry_gates import trend_direction
+        signal_data["trend_direction"] = trend_direction(tf_candles)
+        signal_data["trend_timeframe"] = trend_tf
+    except Exception:
+        logger.debug("trend stash failed; continuing without it", exc_info=True)
+
+
 def _check_synthetic_candle_threshold(signal_data: dict, strategy_config: dict, product_id: str) -> Optional[dict]:
     """Check if gap-filled candle percentage exceeds threshold. Returns skip-result or None."""
     max_synthetic_pct = strategy_config.get("max_synthetic_pct")
@@ -1055,6 +1079,11 @@ async def process_bot_pair(
             f" take_profit={signal_data.get('take_profit_signal')}"
         )
         logger.info(f"  🔔 Signal detected: {signal_data.get('signal_type')}")
+
+        # Trend-alignment telemetry input (conditions contract Phase 1):
+        # stash the configured trend timeframe's direction on the signal so
+        # the funnel can evaluate alignment without its own candle fetch.
+        _stash_trend_direction(signal_data, strategy_config, candles_by_timeframe)
 
         # Phase 4: Log signal decisions
         indicators = signal_data.get("indicators", {})

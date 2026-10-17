@@ -498,6 +498,11 @@ async def _decide_buy(
             quote_amount = _apply_quote_amount_override(
                 signal_data, quote_amount, quote_balance,
             )
+            # Phase 1 warn-only telemetry for the confluence + trend gates
+            # (conditions contract). Never blocks in Phase 1; Phase 2 flips
+            # ENTRY_GATE_ENFORCE and blocks here with slot release. The
+            # helper can never raise: telemetry must not kill a valid buy.
+            await _log_entry_gate_telemetry(ctx, strategy, signal_data)
 
         if not should_buy:
             _release_ceiling_reservation()
@@ -512,6 +517,59 @@ async def _decide_buy(
         # and _execute_buy_trade, and a leaked slot would cost the bot a deal.
         _release_ceiling_reservation()
         raise
+
+
+async def _log_entry_gate_telemetry(ctx, strategy, signal_data) -> None:
+    """Phase 1 warn-only telemetry for confluence + trend-alignment gates.
+
+    Runs post-signal on would-be entries. Logs what Phase 2 enforcement
+    would block (low confluence, misaligned trend, missing trend data) so
+    the flip can be sized from real traffic. Never blocks: entries proceed
+    regardless. When ENTRY_GATE_ENFORCE flips True, this same evaluation
+    must release the ceiling slot and return blocked instead (Phase 2).
+    """
+    # Telemetry must never break trading: any failure here degrades to
+    # silence, never to a blocked buy or a leaked ceiling slot.
+    try:
+        from app.utils.entry_gates import (
+            compute_confluence_score,
+            effective_confluence_threshold,
+            trend_allows_entry,
+        )
+
+        config = getattr(strategy, "config", None) or {}
+        product_id = ctx.product_id
+
+        threshold = effective_confluence_threshold(config)
+        if threshold > 0:
+            score, basis = compute_confluence_score(signal_data or {})
+            if score is None:
+                logger.info(
+                    f"  📊 [telemetry] {product_id} confluence unevaluable ({basis}); "
+                    f"threshold {threshold} not applied"
+                )
+            elif score < threshold:
+                logger.warning(
+                    f"  ⚠️ [would-block] {product_id} confluence {score:.1f} < "
+                    f"{threshold} ({basis}); Phase 1 warn-only, entry proceeds"
+                )
+
+        if config.get("require_trend_alignment", False):
+            trend = (signal_data or {}).get("trend_direction", "nodata")
+            direction = (signal_data or {}).get("direction", "long")
+            if trend == "nodata":
+                logger.info(
+                    f"  📊 [telemetry] {product_id} no trend data "
+                    f"(timeframe {(signal_data or {}).get('trend_timeframe', 'unset')}); "
+                    "alignment not applied"
+                )
+            elif not trend_allows_entry(direction, trend):
+                logger.warning(
+                    f"  ⚠️ [would-block] {product_id} trend {trend} misaligned with "
+                    f"{direction}; Phase 1 warn-only, entry proceeds"
+                )
+    except Exception:
+        logger.debug("entry-gate telemetry failed; entry proceeds", exc_info=True)
 
 
 def _apply_quote_amount_override(

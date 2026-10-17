@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [v3.63.10] - 2026-10-17
+
+### Added
+
+- Entry-gate telemetry phase 1: the confluence and trend-alignment knobs
+  are now evaluated live instead of sitting inert in presets. Confluence
+  scores passing base-order condition groups (AI confidence on AI paths);
+  trend alignment reads the bot's trend timeframe, flat passing as no
+  trend to fight. Would-block decisions log loudly while entries proceed,
+  sizing the phase-2 enforcement flip. The third inert knob found along
+  the way (ai-min-confluence-score) folds into the same threshold.
+- P0 unit fix inside the new volume gate: the exchange reports 24h volume
+  in base units but thresholds are quote currency, so majors (BTC at
+  ~1700 base vs ~139M quote) were blocked while dust passed. Stats now
+  carry quote_volume_24h (exchange estimate, else base x price) and every
+  comparison uses it.
+
 ## [v3.63.9] - 2026-10-17
 
 ### Fixed

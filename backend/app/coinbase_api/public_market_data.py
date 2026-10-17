@@ -449,8 +449,24 @@ async def get_product_stats(product_id: str) -> Dict[str, Any]:
 
     result = await get_product(product_id)
 
+    # volume_24h is BASE units; thresholds (min_daily_volume) are QUOTE
+    # currency per the UI. Prefer the exchange's quote estimate, falling
+    # back to base volume * last price when the estimate is absent.
+    base_volume = float(result.get("volume_24h", 0) or 0)
+    quote_volume = result.get("approximate_quote_24h_volume")
+    try:
+        quote_volume = float(quote_volume) if quote_volume is not None else None
+    except (TypeError, ValueError):
+        quote_volume = None
+    if quote_volume is None:
+        try:
+            quote_volume = base_volume * float(result.get("price", 0) or 0)
+        except (TypeError, ValueError):
+            quote_volume = 0.0
+
     stats = {
-        "volume_24h": float(result.get("volume_24h", 0)),
+        "volume_24h": base_volume,
+        "quote_volume_24h": quote_volume,
         "volume_percentage_change_24h": float(
             result.get("volume_percentage_change_24h", 0)
         ),
