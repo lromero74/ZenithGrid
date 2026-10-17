@@ -21,6 +21,7 @@ pub mod pyfmt;
 pub mod pytime;
 pub mod ratelimit;
 pub mod routes;
+pub mod soft_block;
 pub mod state;
 pub mod stream;
 pub mod version;

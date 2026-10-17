@@ -2417,7 +2417,10 @@ CREATE TABLE trading.bot_rebalancer_groups (
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     adaptive_enabled boolean DEFAULT false NOT NULL,
-    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL
+    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL,
+    max_floor_pct double precision,
+    dynamic_max_enabled boolean DEFAULT false NOT NULL,
+    dynamic_max_suggest_only boolean DEFAULT true NOT NULL
 );
 
 
@@ -2805,6 +2808,18 @@ CREATE SEQUENCE trading.signals_id_seq
 --
 
 ALTER SEQUENCE trading.signals_id_seq OWNED BY trading.signals.id;
+
+
+--
+-- Name: soft_block_config; Type: TABLE; Schema: trading; Owner: -
+--
+
+CREATE TABLE trading.soft_block_config (
+    account_id integer NOT NULL,
+    enabled boolean NOT NULL,
+    n integer NOT NULL,
+    updated_at timestamp without time zone
+);
 
 
 --
@@ -4163,6 +4178,14 @@ ALTER TABLE ONLY trading.positions
 
 ALTER TABLE ONLY trading.signals
     ADD CONSTRAINT signals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: soft_block_config soft_block_config_pkey; Type: CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.soft_block_config
+    ADD CONSTRAINT soft_block_config_pkey PRIMARY KEY (account_id);
 
 
 --
