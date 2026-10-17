@@ -899,6 +899,30 @@ def test_validate_config_requires_auth(pair):
                          "strategy_config": {}}).assert_same()
 
 
+@pytest.mark.covers(VALIDATE)
+@pytest.mark.parametrize("strategy_config", [
+    {"max_safety_orders": "three"},
+    {"grace_safety_orders": "lots"},
+    {"max_safety_orders": "3.5"},
+    {"max_safety_orders": -1},
+    {"grace_safety_orders": -2},
+])
+def test_validate_config_malformed_counts(pair, strategy_config):
+    # Drift 06e62f7: malformed counts are a 400 naming
+    # SO_PREVIEW_INVALID_CONFIG, never silently ignored. ADMIN owns the seed
+    # paper account, so the request reaches the counts guard (USER_ID would
+    # 400 on the missing client on both sides — a vacuous pass).
+    result = pair.call("POST", "/api/bots/validate-config",
+                       token=seed.token(seed.ADMIN_ID),
+                       json_body={"product_ids": ["ETH-USD"],
+                                  "strategy_config": strategy_config,
+                                  "quote_balance": 100.0})
+    result.assert_same()
+    # Vacuity guard: Python must take the counts-400 path, not an earlier one.
+    assert result.py.status == 400
+    assert "SO_PREVIEW_INVALID_CONFIG" in json.dumps(result.py.json)
+
+
 @pytest.mark.covers(WORST)
 @pytest.mark.parametrize("user_id", [seed.USER_ID, seed.OTHER_ID, seed.ADMIN_ID])
 def test_worst_case_minimum(pair, user_id):

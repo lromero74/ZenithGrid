@@ -3750,6 +3750,31 @@ async fn validate_bot_config(
             balance = None;
         }
     }
+    // Mirror of Python's `build_so_condition_preview` count guard (drift
+    // 06e62f7): malformed max_safety_orders/grace_safety_orders are a 400
+    // naming SO_PREVIEW_INVALID_CONFIG, never silently ignored. `int(x or 0)`
+    // with key defaults 5/0, so a missing key takes the default while any
+    // other falsy value reads as 0.
+    let so_count = |key: &str, default: i64| -> Result<i64, ApiError> {
+        let raw = match strategy_config.get(key) {
+            None => return Ok(default),
+            Some(v) if !py_truthy(v) => return Ok(0),
+            Some(v) => v,
+        };
+        let n = crate::engine::pyconfig::py_int(raw).map_err(|_| {
+            ApiError::bad_request(
+                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be integers",
+            )
+        })?;
+        if n < 0 {
+            return Err(ApiError::bad_request(
+                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be >= 0",
+            ));
+        }
+        Ok(n)
+    };
+    let _so_configured = so_count("max_safety_orders", 5)?;
+    let _so_grace = so_count("grace_safety_orders", 0)?;
     if balance.unwrap_or(0.0) <= 0.0 {
         return Ok(Json(json!({
             "is_valid": false,
