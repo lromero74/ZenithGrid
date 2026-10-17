@@ -32,7 +32,7 @@ market is carrying their bots or they are fighting it.
 
 ## UI
 
-- Lives on the Positions Stats page near the PnL-by-pair chart: one index
+- Lives on the Bots page, PnL chart, By-pair tab: one index
   sparkline + two small readouts, theme-consistent slate, no new colors.
 - Copy stays honest: "your pairs", "blocked cohort" — never "the market",
   never recommendations. Hover text reuses the v1.1 gentle-tradeoff voice.
