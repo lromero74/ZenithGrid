@@ -1,6 +1,6 @@
 """Unit tests for webhook quote amount override helper."""
 import pytest
-from app.trading_engine.signal_processor.buy_decision import _apply_quote_amount_override
+from app.trading_engine.signal_processor.buy_gate_helpers import _apply_quote_amount_override
 
 
 def test_no_override_passthrough():
