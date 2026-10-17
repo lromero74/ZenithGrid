@@ -72,3 +72,46 @@ describe('SoftBlockHandle placement vs true recharts plot geometry', () => {
     expect(screen.getByTestId('soft-block-handle').getAttribute('title')).toMatch(/drag left/i)
   })
 })
+
+function stubSbNullGeom(n: number, k: number): SoftBlockController {
+  const sb = stubSb(n, k)
+  return { ...sb, plotGeom: null }
+}
+
+describe('SoftBlockHandle unmeasurable fallback (plotGeom null)', () => {
+  test('never hides the marker: slider renders with the margin fallback', () => {
+    const { unmount } = render(<SoftBlockHandle sb={stubSbNullGeom(6, 110)} pairCount={110} />)
+    const handle = screen.getByTestId('soft-block-handle')
+    expect(handle.getAttribute('role')).toBe('slider')
+    const x = leftPx(handle, 1200)
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(x).toBeLessThanOrEqual(1200)
+    unmount()
+  })
+
+  test('fallback stays wrapper-bounded across the full N range (never off-chart)', () => {
+    for (const n of [0, 3, 6, 55, 109, 110]) {
+      const { unmount } = render(<SoftBlockHandle sb={stubSbNullGeom(n, 110)} pairCount={110} />)
+      const x = leftPx(screen.getByTestId('soft-block-handle'), 1200)
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(x).toBeLessThanOrEqual(1200)
+      unmount()
+    }
+  })
+
+  // The static fallback cannot see recharts YAxis widths (layout-internal
+  // until the grid renders), so against modeled both-mode axes (~60px each
+  // side in a 1200px wrapper) it stays within one axis width of the true
+  // plot position — an honest approximation, never a misplacement.
+  test('fallback given modeled axis widths stays within one axis width of true plot', () => {
+    const trueLeft = 80
+    const trueWidth = 1200 - 80 - 90
+    for (const n of [0, 6, 55, 110]) {
+      const frac = nToHandleFrac(n, 110)
+      const { unmount } = render(<SoftBlockHandle sb={stubSbNullGeom(n, 110)} pairCount={110} />)
+      const x = leftPx(screen.getByTestId('soft-block-handle'), 1200)
+      expect(Math.abs(x - (trueLeft + frac * trueWidth))).toBeLessThanOrEqual(60.001)
+      unmount()
+    }
+  })
+})

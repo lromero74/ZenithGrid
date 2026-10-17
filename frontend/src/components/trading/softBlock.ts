@@ -22,6 +22,11 @@ export interface SoftBlockState {
 // Must match the by-pair <BarChart margin>. Fallback only: recharts adds
 // YAxis widths on top of these margins, so the live handle/drag math uses
 // measured plot geometry (SoftBlockPlotGeom) whenever available.
+// The fallback deliberately stays margin-only: YAxis widths are computed
+// inside recharts layout (they depend on tick content and on one-vs-two
+// axes) and are not observable until the grid renders, so no static
+// constant can include them — measurement, not a better constant, is what
+// keeps the handle on the true plot.
 export const SOFT_BLOCK_PLOT_MARGIN_LEFT = 20
 export const SOFT_BLOCK_PLOT_MARGIN_RIGHT = 30
 
