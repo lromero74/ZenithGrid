@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.30] - 2026-10-17
+
+### Fixed
+
+- Soft-block N field is disabled with an explanatory hint while the
+  toggle is off, so it no longer looks settable-but-broken.
+
 ## [v3.62.29] - 2026-10-17
 
 ### Fixed
