@@ -27,15 +27,9 @@ async def check_min_daily_volume(
         return False, ""
     try:
         stats: Dict[str, Any] = await exchange.get_product_stats(product_id)
+        volume = float(stats.get("volume_24h", 0.0) or 0.0)
     except Exception as exc:
         reason = f"{product_id} volume stats unavailable ({exc}); entry blocked"
-        logger.warning("  🚫 %s", reason)
-        return True, reason
-    volume = stats.get("volume_24h", 0.0) or 0.0
-    try:
-        volume = float(volume)
-    except (TypeError, ValueError):
-        reason = f"{product_id} volume stats unreadable ({volume!r}); entry blocked"
         logger.warning("  🚫 %s", reason)
         return True, reason
     if volume < threshold:
