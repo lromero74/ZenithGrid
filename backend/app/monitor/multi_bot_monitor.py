@@ -30,7 +30,7 @@ from app.constants import (
     compute_bot_task_timeout,
     compute_dynamic_concurrency,
 )
-from app.database import async_session_maker
+from app.database import async_session_maker, read_async_session_maker
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position
 from app.monitor.bot_runner import BotRunnerMixin, _ctx_exchange
@@ -50,6 +50,9 @@ BOT_TASK_TIMEOUT_BACKOFF_SECONDS = 60
 
 # Module-level reference to the active monitor instance (set in __init__)
 _active_monitor_instance: Optional["MultiBotMonitor"] = None
+
+
+HELD_PRODUCTS_REFRESH_SECONDS = 30.0
 
 
 def clear_monitor_exchange_cache(account_id: Optional[int] = None):
@@ -93,6 +96,8 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # Seeded from current RAM; recomputed each monitor cycle via compute_dynamic_concurrency().
         self._bot_concurrency, self._pair_concurrency = compute_dynamic_concurrency()
         self._bot_semaphore = asyncio.Semaphore(self._bot_concurrency)
+        self._held_product_ids: set = set()
+        self._held_refreshed_at: Optional[float] = None
 
         # Initialize order monitor (will get exchange per-bot)
         self.order_monitor = None  # Initialized lazily when needed
@@ -628,12 +633,38 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         logger.info("Multi-bot monitor loop EXITED")
         logger.info("Multi-bot monitor stopped")
 
+    async def _refresh_held_products(self, session_factory=None) -> None:
+        """Refresh the product_ids with any open position (any account), at most
+        every HELD_PRODUCTS_REFRESH_SECONDS. Product ids only; on failure keep
+        the previous set. Used purely to order public fetches (held tier).
+
+        Runs on its own short read session: a failed statement must never
+        abort the caller's transaction (PostgreSQL poisons it until rollback).
+        """
+        now = time.monotonic()
+        last = getattr(self, "_held_refreshed_at", None)
+        if last is not None and now - last < HELD_PRODUCTS_REFRESH_SECONDS:
+            return
+        self._held_refreshed_at = now
+        factory = session_factory or read_async_session_maker
+        try:
+            async with factory() as session:
+                result = await session.execute(
+                    select(Position.product_id).where(
+                        Position.status == "open", Position.product_id.is_not(None),
+                    ).distinct()
+                )
+                self._held_product_ids = {row[0] for row in result.all()}
+        except Exception as exc:  # keep the previous set; never break the cycle
+            logger.warning("Held-product refresh failed, keeping previous set: %s", exc)
+
     async def _collect_due_bots(
         self, db: AsyncSession, bots: List[Bot]
     ) -> List[tuple]:
         """Build the (bot_id, name, needs_ai, interval, timeout) work list of bots
         due this cycle — scalars only, so the parent session can close first."""
         bots_to_process: List[tuple] = []
+        await self._refresh_held_products()
         bot_ids = [bot.id for bot in bots]
         account_ids = [bot.account_id for bot in bots if bot.account_id is not None]
         open_position_pairs_by_bot_account: dict[tuple[int, int], set[str]] = {}

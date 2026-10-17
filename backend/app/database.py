@@ -1,12 +1,14 @@
+import asyncio
 import logging
 import os
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.config import settings
+from app.server_resources import NONCRITICAL_POOL_MAX, NONCRITICAL_POOL_TIMEOUT
 from app.server_resources import get_resource_plan
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,78 @@ read_engine = create_async_engine(settings.database_url, **_read_engine_kwargs)
 read_async_session_maker = async_sessionmaker(
     read_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
 )
+
+# Non-critical write pool (2026-10-01 warmup-rebuild surge incident).
+# Own QueuePool so warmup rebuilds/backfills can never exhaust the trading
+# write pool. Fixed small slice from the ResourcePlan (3+0) — short
+# transactions only; anything latency-sensitive stays on the write pool.
+_noncritical_engine_kwargs = {
+    "echo": False,
+    "pool_pre_ping": True,
+    "pool_recycle": 3600,
+}
+
+if settings.is_postgres:
+    _rp = get_resource_plan()
+    _noncritical_engine_kwargs["pool_size"] = _rp.noncritical_pool_size
+    _noncritical_engine_kwargs["max_overflow"] = _rp.noncritical_pool_overflow
+    if _rp.noncritical_pool_size + _rp.noncritical_pool_overflow > NONCRITICAL_POOL_MAX:
+        raise RuntimeError(
+            f"non-critical pool slice {_rp.noncritical_pool_size}+{_rp.noncritical_pool_overflow} "
+            f"exceeds NONCRITICAL_POOL_MAX={NONCRITICAL_POOL_MAX}"
+        )
+    _noncritical_engine_kwargs["pool_timeout"] = NONCRITICAL_POOL_TIMEOUT
+    # Same search_path as the write/read pools so unqualified table names in
+    # raw SQL resolve identically on non-critical sessions.
+    _noncritical_engine_kwargs["connect_args"] = {"server_settings": _pg_server_settings}
+else:
+    _noncritical_engine_kwargs["connect_args"] = {"check_same_thread": False}
+    _noncritical_engine_kwargs["execution_options"] = {"schema_translate_map": _sqlite_schema_translate_map}
+
+noncritical_engine = create_async_engine(settings.database_url, **_noncritical_engine_kwargs)
+
+noncritical_async_session_maker = async_sessionmaker(
+    noncritical_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False
+)
+
+
+async def run_noncritical_write(
+    name: str,
+    fn: Callable[[AsyncSession], Awaitable[None]],
+    *,
+    session_factory=None,
+    max_attempts: int = 3,
+    base_delay_seconds: float = 0.2,
+) -> bool:
+    """Run a non-critical write with bounded retries. Returns True on success.
+
+    Each attempt is a short transaction on the non-critical pool; the session
+    (and its connection) is closed before every backoff sleep, so a retry
+    storm never pins pool connections while waiting. On persistent failure
+    logs CRITICAL 'DROPPED non-critical write <name>' and returns False —
+    the caller must tolerate the drop (warmup/backfill data is rebuildable).
+    session_factory defaults to noncritical_async_session_maker (the param
+    exists so tests can inject a fake without touching the real pool).
+    """
+    factory = session_factory or noncritical_async_session_maker
+    delay = base_delay_seconds
+    for attempt in range(1, max_attempts + 1):
+        try:
+            async with factory() as session:
+                await fn(session)
+                await session.commit()
+            return True
+        except Exception as e:
+            if attempt >= max_attempts:
+                logger.critical("DROPPED non-critical write %s after %d attempts: %s", name, attempt, e)
+                return False
+            logger.warning(
+                "non-critical write %s attempt %d/%d failed, retrying in %.2fs: %s",
+                name, attempt, max_attempts, delay, e,
+            )
+            await asyncio.sleep(delay)
+            delay *= 2
+    return False
 
 
 def _pool_metric(pool: Any, method_name: str) -> int | None:

@@ -702,7 +702,8 @@
       "get_pool_capacity_snapshot",
       "get_read_db",
       "get_sync_engine",
-      "init_db"
+      "init_db",
+      "run_noncritical_write"
     ]
   },
   "backend/app/encryption.py": {
@@ -3145,6 +3146,7 @@
         "_record_monitor_cycle_candle_cache",
         "_record_monitor_cycle_metrics",
         "_record_pair_quality",
+        "_refresh_held_products",
         "_reset_monitor_cycle_metrics",
         "_run_bot_wave",
         "cleanup_caches",
@@ -3181,6 +3183,7 @@
       "_fetch_market_data",
       "_get_fallback_ticker_price",
       "_get_spread_ticker",
+      "_held_scope",
       "_log_ai_decision",
       "_log_indicator_evaluations",
       "_log_signal_decisions",
@@ -6352,7 +6355,8 @@
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
-      "_verify_buy_balance_toctou"
+      "_verify_buy_balance_toctou",
+      "mark_position_failed_fresh_session"
     ]
   },
   "backend/app/trading_engine/signal_processor/buy_gate_helpers.py": {

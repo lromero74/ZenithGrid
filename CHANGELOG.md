@@ -6,6 +6,27 @@
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
 
+## [v3.63.12] - 2026-10-17
+
+### Fixed
+
+- Exit checks for a coin now get priority no matter which bot fetches its
+  prices. Bots share price data, so a bot holding a coin could still end up
+  waiting behind another bot's ordinary request for the same coin.
+- Recording a failed new deal now has a last-resort retry on a fresh
+  database connection, so a briefly exhausted connection pool can't leave a
+  never-filled deal stuck open.
+
+### Changed
+
+- Background maintenance writes (history rebuilds, backfills) get their own
+  small database connection pool, so they can never crowd out trading.
+- Old frontend and Rust release builds are now cleaned up automatically
+  after each deploy (the newest five plus the live and rollback builds are
+  kept), so releases no longer pile up on disk.
+- The production database watchdog (restarts a stopped database or cache
+  within two minutes) is now part of the tracked release.
+
 ## [v3.63.11] - 2026-10-17
 
 ### Fixed
