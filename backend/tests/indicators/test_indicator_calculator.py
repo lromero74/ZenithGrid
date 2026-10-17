@@ -687,3 +687,62 @@ class TestCalculateAtr:
         quiet_atr = calc.calculate_all_indicators(quiet, {"atr_14"})["atr_14"]
         wild_atr = calc.calculate_all_indicators(wild, {"atr_14"})["atr_14"]
         assert wild_atr > quiet_atr * 5
+
+
+class TestNonPositivePeriodRaises:
+    """Non-positive periods must fail loud (ValueError), never silently
+    slice garbage (prices[-period:] with period <= 0)."""
+
+    @pytest.mark.parametrize("bad", [0, -1, -14])
+    def test_rsi_rejects_non_positive_period(self, calc, trending_up_prices, bad):
+        with pytest.raises(ValueError):
+            calc.calculate_rsi(trending_up_prices, bad)
+
+    @pytest.mark.parametrize("bad", [0, -1, -14])
+    def test_sma_rejects_non_positive_period(self, calc, trending_up_prices, bad):
+        with pytest.raises(ValueError):
+            calc.calculate_sma(trending_up_prices, bad)
+
+    @pytest.mark.parametrize("bad", [0, -1, -14])
+    def test_ema_rejects_non_positive_period(self, calc, trending_up_prices, bad):
+        with pytest.raises(ValueError):
+            calc.calculate_ema(trending_up_prices, bad)
+
+    @pytest.mark.parametrize("bad", [0, -1, -14])
+    def test_atr_rejects_non_positive_period(self, calc, bad):
+        highs = [101.0] * 30
+        lows = [99.0] * 30
+        closes = [100.0] * 30
+        with pytest.raises(ValueError):
+            calc.calculate_atr(highs, lows, closes, bad)
+
+    def test_macd_rejects_non_positive_period(self, calc, trending_up_prices):
+        with pytest.raises(ValueError):
+            calc.calculate_macd(trending_up_prices, 0, 26, 9)
+        with pytest.raises(ValueError):
+            calc.calculate_macd(trending_up_prices, 12, -26, 9)
+        with pytest.raises(ValueError):
+            calc.calculate_macd(trending_up_prices, 12, 26, 0)
+
+    def test_bollinger_rejects_non_positive_period(self, calc, trending_up_prices):
+        with pytest.raises(ValueError):
+            calc.calculate_bollinger_bands(trending_up_prices, 0)
+
+    def test_stochastic_rejects_non_positive_period(self, calc, trending_up_prices):
+        highs = [p + 0.5 for p in trending_up_prices]
+        lows = [p - 0.5 for p in trending_up_prices]
+        with pytest.raises(ValueError):
+            calc.calculate_stochastic(highs, lows, trending_up_prices, 0, 3)
+        with pytest.raises(ValueError):
+            calc.calculate_stochastic(highs, lows, trending_up_prices, 14, -3)
+
+    @pytest.mark.parametrize("bad", [0, -1, -14])
+    def test_efficiency_ratio_rejects_non_positive_period(self, calc, trending_up_prices, bad):
+        with pytest.raises(ValueError):
+            calc.calculate_efficiency_ratio(trending_up_prices, bad)
+
+    def test_non_integer_period_rejects(self, calc, trending_up_prices):
+        with pytest.raises(ValueError):
+            calc.calculate_rsi(trending_up_prices, 14.5)
+        with pytest.raises(ValueError):
+            calc.calculate_rsi(trending_up_prices, "14")
