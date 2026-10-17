@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.29] - 2026-10-17
+
+### Fixed
+
+- Soft-block drag marker tracks the chart's measured plot area (it
+  previously fell back to full-width positioning that included the axes).
+
 ## [v3.62.28] - 2026-10-16
 
 ### Fixed
