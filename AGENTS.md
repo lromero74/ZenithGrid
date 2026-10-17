@@ -100,6 +100,14 @@ this is what it means in this repo.)
 - **Test first (TDD).** Write the failing test before the implementation.
 - **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript:
   `npx tsc --noEmit`. Tests must pass with **zero failures and zero warnings**.
+- **Self-heal (Louis, 2026-10-17).** Never ship a gate failure you can fix
+  yourself, and never leave one for the next agent to find post-hoc. Re-run
+  the FULL gate set (`select_tests --run`, registry `--verify`, version
+  consistency, lint) on the FINAL sha — after every commit, including
+  review-fix and version-bump commits, not just the reviewed one. If you
+  discover someone else's shipped defect that is safe to fix (stale snapshot,
+  doc drift), fix it yourself through the normal REVIEW-REQ gate instead of
+  only reporting it. A green gate on a stale sha is not a green release.
 - **Never silently drop code.** `git diff` before staging; confirm any deleted
   logic was intentional.
 - **Always update `CHANGELOG.md`** (Keep a Changelog format, user-facing language)
