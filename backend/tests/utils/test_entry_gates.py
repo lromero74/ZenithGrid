@@ -52,4 +52,13 @@ async def test_stats_error_blocks_fail_closed():
 async def test_unreadable_volume_blocks_fail_closed():
     blocked, reason = await check_min_daily_volume(_exchange("n/a"), "KAVA-USDC", 6_000_000)
     assert blocked is True
-    assert "unreadable" in reason
+    assert "unavailable" in reason
+
+
+@pytest.mark.asyncio
+async def test_none_stats_blocks_fail_closed():
+    exchange = MagicMock()
+    exchange.get_product_stats = AsyncMock(return_value=None)
+    blocked, reason = await check_min_daily_volume(exchange, "KAVA-USDC", 6_000_000)
+    assert blocked is True
+    assert "unavailable" in reason
