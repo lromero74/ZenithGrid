@@ -25,6 +25,21 @@ from app.utils.timeutil import utcnow_epoch
 
 logger = logging.getLogger(__name__)
 
+# Candle-cache TTL jitter window (seconds). Co-populated pairs would otherwise
+# expire in lockstep and stampede the public-REST lane together; a stable
+# per-key offset spreads re-fetches. Deterministic per key (hash-based, stable
+# within the process) so a cached entry never flaps between fresh and stale.
+CANDLE_CACHE_TTL_JITTER_SECONDS = 60
+
+
+def _candle_cache_ttl_jitter_seconds(cache_key: str) -> int:
+    """Return the stable per-key TTL jitter offset for a candle cache entry.
+
+    Note: worst-case effective staleness is TTL + full jitter window (2x TTL
+    when they match) — accepted deliberately to break lockstep expiry.
+    """
+    return hash(cache_key) % (CANDLE_CACHE_TTL_JITTER_SECONDS + 1)
+
 
 class CandleCacheMixin:
     """Candle fetching/caching methods shared into MultiBotMonitor."""
@@ -98,8 +113,12 @@ class CandleCacheMixin:
         cached_time = cached_entry[0]
         cached_candles = cached_entry[1]
         cached_lookback = cached_entry[2] if len(cached_entry) >= 3 else len(cached_candles)
-        # Get TTL for this specific timeframe (falls back to default for unknown timeframes)
-        cache_ttl = CANDLE_CACHE_TTL.get(granularity, CANDLE_CACHE_DEFAULT_TTL)
+        # Get TTL for this specific timeframe (falls back to default for unknown timeframes),
+        # plus a stable per-key jitter offset so co-populated pairs don't expire in lockstep.
+        cache_ttl = (
+            CANDLE_CACHE_TTL.get(granularity, CANDLE_CACHE_DEFAULT_TTL)
+            + _candle_cache_ttl_jitter_seconds(cache_key)
+        )
         age_seconds = now - cached_time
         if age_seconds >= cache_ttl:
             return None

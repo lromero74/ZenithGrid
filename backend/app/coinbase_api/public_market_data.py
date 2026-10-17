@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 PUBLIC_REQUEST_MAX_PRIORITY_BURST = 4
+PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT = 4
 PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _PUBLIC_SSL_CONTEXT = httpx.create_ssl_context()
 
@@ -44,7 +45,7 @@ _last_request_time: float = 0.0
 _last_physical_request_time: float = 0.0
 _next_physical_ticket = 0
 _pending_physical_requests: dict[int, bool] = {}
-_active_physical_ticket: Optional[int] = None
+_active_physical_tickets: set[int] = set()
 _consecutive_priority_requests = 0
 _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
@@ -119,7 +120,7 @@ async def _public_request(
     callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time, _last_physical_request_time, _priority_request_waiters
-    global _next_physical_ticket, _active_physical_ticket, _consecutive_priority_requests
+    global _next_physical_ticket, _consecutive_priority_requests
     global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
@@ -150,9 +151,12 @@ async def _public_request(
                         _next_physical_ticket += 1
                         _pending_physical_requests[physical_ticket] = priority
                     try:
-                        # Keep one physical response turn active at a time. Priority
-                        # requests may pass queued normal callers for a bounded
-                        # burst, but never the request already in flight.
+                        # Keep a bounded pool of physical response turns active.
+                        # Emissions stay paced >=0.2s apart (per-host pacing
+                        # preserved), so concurrent turns only overlap while a
+                        # response is actually in flight. Priority requests may
+                        # pass queued normal callers for a bounded burst, but
+                        # never beyond the pool size.
                         while True:
                             with _rate_lock:
                                 now = time.monotonic()
@@ -171,7 +175,10 @@ async def _public_request(
                                         _pending_physical_requests,
                                         key=lambda ticket: (not _pending_physical_requests[ticket], ticket),
                                     )
-                                if _active_physical_ticket is not None or physical_ticket != next_ticket:
+                                if (
+                                    len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+                                    or physical_ticket != next_ticket
+                                ):
                                     emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
                                 else:
                                     emission_wait = max(
@@ -184,7 +191,7 @@ async def _public_request(
                                 )
                                 if emission_wait == 0.0:
                                     _last_physical_request_time = now
-                                    _active_physical_ticket = physical_ticket
+                                    _active_physical_tickets.add(physical_ticket)
                                     _consecutive_priority_requests = (
                                         min(PUBLIC_REQUEST_MAX_PRIORITY_BURST, _consecutive_priority_requests + 1)
                                         if priority else 0
@@ -198,10 +205,8 @@ async def _public_request(
                         resp = await client.get(url, params=params)
                     finally:
                         with _rate_lock:
-                            if _active_physical_ticket == physical_ticket:
-                                _active_physical_ticket = None
-                            else:
-                                _pending_physical_requests.pop(physical_ticket, None)
+                            _active_physical_tickets.discard(physical_ticket)
+                            _pending_physical_requests.pop(physical_ticket, None)
 
                 if resp.status_code == 429:
                     logger.warning("Public API rate-limited (429) for %s", endpoint)

@@ -48,7 +48,7 @@ def reset_rate_limiter():
     mod._last_physical_request_time = 0.0
     mod._next_physical_ticket = 0
     mod._pending_physical_requests.clear()
-    mod._active_physical_ticket = None
+    mod._active_physical_tickets.clear()
     mod._consecutive_priority_requests = 0
     mod._public_rate_limit_cooldown_until = 0.0
     mod._priority_request_waiters = 0
