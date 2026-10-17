@@ -60,12 +60,46 @@ from app.trading_engine.signal_processor.buy_ceiling_reservation import (
 logger = logging.getLogger(__name__)
 
 
+async def mark_position_failed_fresh_session(
+    position_id: Any,
+    message: str,
+    *,
+    session_factory: Optional[Any] = None,
+) -> bool:
+    """Last-resort fail-mark on a brand-new session.
+
+    Both caller-session attempts share that session's fate, so a doomed
+    session/connection (pool TimeoutError) fails both and leaves the row
+    stuck open (#5160). Never raises: False (CRITICAL log) if fresh fails.
+    """
+    if session_factory is None:
+        from app.database import async_session_maker
+        session_factory = async_session_maker
+    try:
+        async with session_factory() as session:
+            position = await session.get(Position, position_id)
+            if position is None:
+                return False
+            position.status = "failed"
+            position.last_error_message = message
+            position.last_error_timestamp = utcnow()
+            position.closed_at = utcnow()
+            await session.commit()
+        return True
+    except Exception:
+        logger.critical(
+            "Fresh-session fail-marking for position %s failed", position_id, exc_info=True,
+        )
+        return False
+
+
 async def _fail_new_position(
     db: AsyncSession,
     position: Position,
     message: str,
     *,
     protect_commit_from_cancellation: bool = False,
+    session_factory: Optional[Any] = None,
 ) -> None:
     """Mark a newly-created position as failed instead of leaving it
     orphaned open with zero fill and no recorded reason.
@@ -134,6 +168,11 @@ async def _fail_new_position(
             logger.critical(
                 "Could not fail position %s", pid, exc_info=True,
             )
+            resort = mark_position_failed_fresh_session(pid, message, session_factory=session_factory)
+            if protect_commit_from_cancellation:
+                await asyncio.shield(resort)
+            else:
+                await resort
 
 # Per-bot locks to prevent concurrent pair tasks from exceeding
 # max_concurrent_deals. When multiple pair tasks for the same bot run
