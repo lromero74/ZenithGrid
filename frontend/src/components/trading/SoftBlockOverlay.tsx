@@ -8,6 +8,7 @@ import type { SoftBlockController } from './useSoftBlock'
 // Soft-block toggle + N input. Sits beside the chart's other pills (Log
 // scale) on the by-pair tab. N=0/off is first-class: no shade, no handle.
 export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
+  const nDisabled = !sb.effectiveEnabled
   return (
     <>
       <button
@@ -21,7 +22,7 @@ export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
       >
         Soft-block
       </button>
-      <label className="flex items-center gap-1 text-xs text-slate-400">
+      <label className={`flex items-center gap-1 text-xs ${nDisabled ? 'text-slate-500' : 'text-slate-400'}`}>
         N
         <input
           type="number"
@@ -29,6 +30,8 @@ export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
           step={1}
           aria-label="Soft-block N"
           value={sb.nText ?? ''}
+          disabled={nDisabled}
+          aria-disabled={nDisabled}
           onFocus={() => sb.setNFocused(true)}
           onChange={(e) => sb.handleNChange(e.target.value)}
           onBlur={(e) => {
@@ -38,10 +41,17 @@ export function SoftBlockControls({ sb }: { sb: SoftBlockController }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
           }}
-          title="How many of the worst 30d pairs stop opening new deals (0 = off)"
-          className="w-16 rounded border border-slate-600 bg-slate-700 px-2 py-1 text-white font-mono text-xs"
+          title={nDisabled
+            ? 'N has no effect while soft-block is off — turn soft-block on to use it'
+            : 'How many of the worst 30d pairs stop opening new deals (0 = off)'}
+          className="w-16 rounded border border-slate-600 bg-slate-700 px-2 py-1 text-white font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
         />
       </label>
+      {nDisabled && (
+        <span className="text-xs text-slate-500">
+          N has no effect while soft-block is off
+        </span>
+      )}
       {sb.saveError && (
         <span role="alert" className="text-xs text-amber-300/90">
           Couldn&apos;t save soft-block setting — will retry
