@@ -3120,7 +3120,9 @@
         "get_candles_cached"
       ]
     },
-    "functions": []
+    "functions": [
+      "_candle_cache_ttl_jitter_seconds"
+    ]
   },
   "backend/app/monitor/multi_bot_monitor.py": {
     "classes": {
@@ -3169,6 +3171,7 @@
       "_fetch_legacy_candles",
       "_fetch_market_data",
       "_get_fallback_ticker_price",
+      "_get_spread_ticker",
       "_log_ai_decision",
       "_log_indicator_evaluations",
       "_log_signal_decisions",

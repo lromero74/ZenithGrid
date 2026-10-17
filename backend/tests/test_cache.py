@@ -267,6 +267,46 @@ class TestSimpleCacheGetOrFetch:
         assert results[1] == "result"
         assert call_count == 1  # Only one actual fetch
 
+    @pytest.mark.asyncio
+    async def test_get_or_fetch_cancelled_leader_releases_followers(self):
+        """Edge case: a leader cancelled mid-fetch (pair fetch-budget timeout)
+        must not strand single-flight followers on a never-completing future —
+        they get a catchable error, fast (RED pre-fix: follower hangs)."""
+        cache = SimpleCache()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_fetch():
+            entered.set()
+            await release.wait()  # stay in-flight until the leader is cancelled
+
+        leader = asyncio.create_task(
+            cache.get_or_fetch("key1", slow_fetch, ttl_seconds=60)
+        )
+        await entered.wait()
+        follower = asyncio.create_task(
+            cache.get_or_fetch("key1", slow_fetch, ttl_seconds=60)
+        )
+        await asyncio.sleep(0.05)  # let the follower attach to the future
+        try:
+            leader.cancel()
+            # Post-fix the follower raises TimeoutError("single-flight ...")
+            # promptly. Pre-fix it hangs and this wait_for fires with a
+            # message-less TimeoutError that fails the match below.
+            with pytest.raises(asyncio.TimeoutError, match="single-flight"):
+                await asyncio.wait_for(follower, timeout=2.0)
+            try:
+                await leader
+            except asyncio.CancelledError:
+                pass  # leader must still propagate its own cancellation
+        finally:
+            release.set()
+            for task in (leader, follower):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(leader, follower, return_exceptions=True)
+            assert not cache._in_flight  # no stranded single-flight slots
+
 
 # ---------------------------------------------------------------------------
 # PersistentPortfolioCache

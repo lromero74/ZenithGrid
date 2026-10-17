@@ -33,7 +33,11 @@ CANDLE_CACHE_TTL_JITTER_SECONDS = 60
 
 
 def _candle_cache_ttl_jitter_seconds(cache_key: str) -> int:
-    """Return the stable per-key TTL jitter offset for a candle cache entry."""
+    """Return the stable per-key TTL jitter offset for a candle cache entry.
+
+    Note: worst-case effective staleness is TTL + full jitter window (2x TTL
+    when they match) — accepted deliberately to break lockstep expiry.
+    """
     return hash(cache_key) % (CANDLE_CACHE_TTL_JITTER_SECONDS + 1)
 
 
