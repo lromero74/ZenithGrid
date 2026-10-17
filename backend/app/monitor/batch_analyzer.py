@@ -390,8 +390,19 @@ async def _execute_batch_analysis(
         }
     else:
         logger.info(f"  🧠 Calling AI for batch analysis of {len(pairs_data)} pairs...")
-        batch_analyses = await strategy.analyze_multiple_pairs_batch(pairs_data, per_position_budget)
-        logger.info(f"  ✅ Received {len(batch_analyses)} analyses from AI")
+        try:
+            batch_analyses = await strategy.analyze_multiple_pairs_batch(pairs_data, per_position_budget)
+        except Exception as e:
+            # One bad pair's data (or an AI outage) must not starve the whole
+            # bot: fall back to technical-only evaluation so every pair —
+            # especially exits on open positions — is still processed per-pair.
+            logger.error(f"  ❌ Batch AI analysis failed ({e}); falling back to technical-only evaluation")
+            batch_analyses = {
+                pid: {"signal_type": "hold", "confidence": 0, "reasoning": "Technical-only check (no AI)"}
+                for pid in pairs_data.keys()
+            }
+        else:
+            logger.info(f"  ✅ Received {len(batch_analyses)} analyses from AI")
 
     # Process each pair's result
     results = {}
