@@ -1372,3 +1372,31 @@ shared list so agents can see them. State:
 - Merged --no-ff to release/v3.x, tagged v3.63.1, forward-merged main, pushed.
 - Deploying v3.63.1 via zgctl; warmup tracking to follow. Acceptance stays:
   acct-1 sells resume + pair-task timeouts ~0.
+
+## 2026-10-17 — v3.63.2 REST lane bound shipped (muse-code authored, independent subagent review)
+
+- Blocker-2 fix (origin/fix/rest-lane bc6fba5a1) got Claude merit-GO but no
+  formal verdict (Claude out to ~2pm Pacific); per Louis's standing rule
+  (deploy on clean adversarial review) a non-coding subagent reviewed it
+  instead — first verdict NO-GO with 2 real blockers, both fixed TDD red-first:
+  (1) spread ticker had its own full 25s budget AFTER the 25s market-data
+  fetch (worst case ~50s) → new SPREAD_TICKER_BUDGET_SECONDS=10.0 sub-budget
+  (worst case 35s, fail-open skips enrichment); (2) api_cache.get_or_fetch
+  caught Exception but missed CancelledError, stranding single-flight
+  followers on a never-completing future → future now completes on ALL exits
+  (cancelled leader gives followers catchable TimeoutError, leader still
+  propagates cancellation). Majors also fixed: budget holds now call
+  record_not_comparable() + consecutive-hold streak with error escalation at
+  5 + reset on success; 2xTTL staleness documented. One nit accepted:
+  streak dict has no eviction (bounded by live pair set in practice).
+- Re-verification by a second non-coding subagent: GO (all 5 fixes confirmed
+  in code, 36/36 tests pass, fail-open direction + account scoping clean).
+- Orchestrator gates: 116 targeted + 570 monitor/cache/api + 173 engine
+  suites green, flake8 clean, registry verified, v3.63.2 consistent.
+- Merged --no-ff to release/v3.x, tagged v3.63.2, forward-merged main,
+  deployed via zgctl (web+trader both v3.63.2, lag max 0.6s at boot, no
+  orphans). Branches fix/rest-lane + ship/rest-v3632 deleted, worktree out.
+- Prod at deploy: 0 pair-task timeouts since v3.63.1, but bot cycles still
+  overrunning (227-410s vs 60-180s intervals) — v3.63.2 targets exactly that.
+  Acceptance stays: cycles back inside intervals + acct-1 (KAVA-USDC) sales
+  resume + timeouts ~0. Cycle/timeout watch running (30-min ceiling).
