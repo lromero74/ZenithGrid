@@ -6,6 +6,16 @@
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
 
+## [v3.63.8] - 2026-10-17
+
+### Fixed
+
+- Position charts now render a continuous series on thin pairs. The candles
+  endpoint fills buckets with no trades by carrying the previous close
+  forward (flat, zero volume) instead of leaving holes — including inside
+  3-minute aggregation, where a missing base minute used to drop the whole
+  bar.
+
 ## [v3.63.7] - 2026-10-17
 
 ### Fixed
