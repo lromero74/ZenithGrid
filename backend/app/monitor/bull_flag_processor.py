@@ -445,6 +445,21 @@ async def _enter_bull_flag_position(
         logger.info(f"  Skipping {product_id} - already have position")
         return
 
+    # Minimum 24h volume gate (conditions contract: never decoration).
+    # The funnel preflight covers the shared entry path; bull-flag entries
+    # bypass it, so the same shared gate runs here before any sizing/order.
+    min_daily_volume = 0.0
+    if bot.strategy_config:
+        min_daily_volume = bot.strategy_config.get("min_daily_volume", 0.0) or 0.0
+    if min_daily_volume > 0:
+        from app.utils.entry_gates import check_min_daily_volume
+        blocked, reason = await check_min_daily_volume(
+            monitor.exchange, product_id, min_daily_volume
+        )
+        if blocked:
+            logger.info(f"  Skipping {product_id} - {reason}")
+            return
+
     entry_authorization = None
     try:
         usd_amount = await _resolve_entry_usd_amount(monitor, bot, max_concurrent)

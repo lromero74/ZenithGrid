@@ -206,8 +206,10 @@ async def _filter_by_volume(
     filtered_pairs = list(bypass_pairs)
     for product_id, volume_24h, error in results:
         if error is not None:
-            logger.warning(f"    ⚠️  {product_id}: Could not fetch volume stats ({error}), including anyway")
-            filtered_pairs.append(product_id)
+            # Fail closed (conditions contract): an unmeasurable volume
+            # gate must not read as satisfied. Open positions already
+            # bypassed above, so exits are unaffected.
+            logger.error(f"    🚫 {product_id}: Could not fetch volume stats ({error}), excluding")
         elif volume_24h >= min_daily_volume:
             filtered_pairs.append(product_id)
             logger.info(f"    ✅ {product_id}: Volume {volume_24h:.2f} (meets threshold)")
