@@ -91,7 +91,7 @@ class TestRateLimitFunctionality:
         public_market_data._last_physical_request_time = 0.0
         public_market_data._next_physical_ticket = 0
         public_market_data._pending_physical_requests.clear()
-        public_market_data._active_physical_ticket = None
+        public_market_data._active_physical_tickets.clear()
         public_market_data._consecutive_priority_requests = 0
         public_market_data._public_rate_limit_cooldown_until = 0.0
         public_market_data._priority_request_waiters = 0
@@ -230,7 +230,10 @@ class TestRateLimitFunctionality:
         assert abs(sleep_calls[0] - 0.15) < 1e-9
         mock_client_instance.get.assert_awaited_once()
 
-    def test_physical_requests_remain_serialized_until_the_prior_response_completes(self):
+    def test_physical_requests_overlap_up_to_pool_size_while_prior_response_in_flight(self):
+        # Bounded-pool contract (PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT > 1): a
+        # second request takes a free pool lane instead of waiting for the
+        # prior response, so both are in flight at once (up to the pool size).
         from app.coinbase_api import public_market_data
 
         public_market_data._last_request_time = 0.0
@@ -271,13 +274,13 @@ class TestRateLimitFunctionality:
                 await first_started.wait()
                 second = asyncio.create_task(public_market_data._public_request("/second"))
                 await asyncio.sleep(0.01)
-                assert client.get.await_count == 1
+                assert client.get.await_count == 2
                 release_first.set()
                 await asyncio.gather(first, second)
 
         asyncio.run(run_test())
 
-        assert peak_active_requests == 1
+        assert peak_active_requests == 2
         assert client.get.await_count == 2
 
     def test_physical_429_cools_all_public_callers_before_another_endpoint_starts(self):
@@ -330,7 +333,12 @@ class TestRateLimitFunctionality:
         assert abs(sum(sleep_calls) - public_market_data.PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS) < 1e-9
         assert client.get.await_count == 2
 
-    def test_cancelled_waiting_physical_ticket_does_not_block_the_next_caller(self):
+    def test_cancelled_physical_ticket_cleans_up_and_does_not_block_the_next_caller(self):
+        # Bounded-pool contract: with a free lane the cancelled request emits
+        # immediately (it no longer waits behind the in-flight one), so it is
+        # already done when cancel() lands. The regression under test is the
+        # cleanup: its ticket leaves the pool/pending state and the next
+        # caller still proceeds.
         from app.coinbase_api import public_market_data
 
         first_started = asyncio.Event()
@@ -376,8 +384,11 @@ class TestRateLimitFunctionality:
         started_urls = [call.args[0] for call in client.get.await_args_list]
         assert started_urls == [
             f"{public_market_data.BASE_URL}/first",
+            f"{public_market_data.BASE_URL}/cancelled",
             f"{public_market_data.BASE_URL}/third",
         ]
+        assert public_market_data._pending_physical_requests == {}
+        assert public_market_data._active_physical_tickets == set()
 
     def test_priority_request_bypasses_legacy_future_reservation_tail(self):
         from app.coinbase_api import public_market_data
@@ -515,7 +526,13 @@ class TestRateLimitFunctionality:
         )
         assert public_market_data._priority_request_waiters == 0
 
-    def test_priority_overtakes_normal_request_already_waiting_for_physical_slot(self):
+    def test_queued_normal_request_uses_free_lane_while_earlier_request_in_flight(self):
+        # Bounded-pool contract (PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT > 1): a
+        # queued request takes a free pool lane (still paced >=0.2s) instead of
+        # waiting behind an already-in-flight request, so a later priority
+        # request emits after it. Priority still jumps the *queue* (see the
+        # reserved-tail test above); it just no longer overtakes requests that
+        # already found a free lane.
         from app.coinbase_api import public_market_data
 
         interval = public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
@@ -562,8 +579,8 @@ class TestRateLimitFunctionality:
 
         assert [name for name, _started in physical_starts] == [
             "normal-in-flight",
-            "priority",
             "normal-queued",
+            "priority",
         ]
         assert all(
             later - earlier >= interval
@@ -571,9 +588,14 @@ class TestRateLimitFunctionality:
         )
 
     def test_sustained_priority_queue_gives_ordinary_requests_regular_turns(self):
+        # Bounded-pool version: fill every pool lane with a blocked request
+        # first, so the queued ordinary/priority requests genuinely wait and
+        # the drain order is deterministic: priority burst first, then a
+        # regular ordinary turn, then the rest.
         from app.coinbase_api import public_market_data
 
         interval = public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+        pool_size = public_market_data.PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
         starts = []
         clock_ns = 1_000_000_000_000
 
@@ -582,15 +604,13 @@ class TestRateLimitFunctionality:
             await asyncio.sleep(0)
             clock_ns += max(1, math.ceil(delay * 1_000_000_000))
 
-        first_started = asyncio.Event()
-        release_first = asyncio.Event()
+        release_blockers = asyncio.Event()
 
         async def physical_get(url, params=None):
             name = url.rsplit("/", 1)[-1]
             starts.append((name, clock_ns / 1_000_000_000))
-            if name == "in-flight":
-                first_started.set()
-                await release_first.wait()
+            if name.startswith("blocker-"):
+                await release_blockers.wait()
             response = mock.MagicMock(status_code=200)
             response.json.return_value = {}
             return response
@@ -610,8 +630,12 @@ class TestRateLimitFunctionality:
                 )),
                 mock.patch.object(public_market_data, "asyncio", SimpleNamespace(sleep=advance_clock)),
             ):
-                first = asyncio.create_task(public_market_data._public_request("/in-flight"))
-                await first_started.wait()
+                blockers = [
+                    asyncio.create_task(public_market_data._public_request(f"/blocker-{i}"))
+                    for i in range(pool_size)
+                ]
+                while len(public_market_data._active_physical_tickets) < pool_size:
+                    await asyncio.sleep(0)
                 ordinary = [
                     asyncio.create_task(public_market_data._public_request(f"/ordinary-{i}")) for i in range(2)
                 ]
@@ -619,22 +643,28 @@ class TestRateLimitFunctionality:
                     asyncio.create_task(public_market_data._public_request(f"/priority-{i}", priority=True))
                     for i in range(8)
                 ]
+                # Every lane is held, so no waiter can emit: the concurrent
+                # pending count reliably reaches all 10 queued requests.
                 while len(public_market_data._pending_physical_requests) < 10:
                     await asyncio.sleep(0)
-                release_first.set()
-                await asyncio.wait_for(asyncio.gather(first, *ordinary, *priority), timeout=5)
+                release_blockers.set()
+                await asyncio.wait_for(
+                    asyncio.gather(*blockers, *ordinary, *priority), timeout=5
+                )
 
         asyncio.run(asyncio.wait_for(run_test(), timeout=5))
 
         names = [name for name, _at in starts]
-        assert names.index("ordinary-0") <= 5
-        assert names.index("ordinary-1") <= 10
+        assert names[:pool_size] == [f"blocker-{i}" for i in range(pool_size)]
+        assert names[pool_size:pool_size + 4] == [f"priority-{i}" for i in range(4)]
+        assert names.index("ordinary-0") == pool_size + 4
+        assert names.index("ordinary-1") == pool_size + 9
         assert names.index("ordinary-0") < names.index("ordinary-1")
         assert names.index("priority-0") < names.index("ordinary-0")
         gaps = [later - earlier for (_, earlier), (_, later) in zip(starts, starts[1:])]
         assert all(gap >= interval for gap in gaps), gaps
         assert public_market_data._pending_physical_requests == {}
-        assert public_market_data._active_physical_ticket is None
+        assert public_market_data._active_physical_tickets == set()
 
     def test_cancelled_priority_request_releases_waiter_registration(self):
         from app.coinbase_api import public_market_data

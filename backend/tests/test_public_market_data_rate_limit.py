@@ -12,7 +12,7 @@ def reset_public_rate_limiter():
     public_market_data._last_physical_request_time = 0.0
     public_market_data._next_physical_ticket = 0
     public_market_data._pending_physical_requests.clear()
-    public_market_data._active_physical_ticket = None
+    public_market_data._active_physical_tickets.clear()
     public_market_data._consecutive_priority_requests = 0
     public_market_data._public_rate_limit_cooldown_until = 0.0
     public_market_data._priority_request_waiters = 0
