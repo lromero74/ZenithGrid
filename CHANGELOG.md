@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.6] - 2026-10-17
+
+### Fixed
+
+- The soft-block drag handle now sits on the shaded (flagged) bars instead
+  of the N/k line when dust ties sort a flagged bar left of the boundary —
+  shade and handle agree again on $0.00-rounded charts.
+
 ## [v3.63.5] - 2026-10-17
 
 ### Fixed
