@@ -13,28 +13,56 @@ from app.utils.entry_gates import (
 )
 
 
-def _exchange(volume=None, error=None):
+def _exchange(quote_volume=None, base_volume=None, error=None):
     exchange = MagicMock()
     if error is not None:
         exchange.get_product_stats = AsyncMock(side_effect=error)
     else:
-        exchange.get_product_stats = AsyncMock(return_value={"volume_24h": volume})
+        stats = {}
+        if quote_volume is not None:
+            stats["quote_volume_24h"] = quote_volume
+        if base_volume is not None:
+            stats["volume_24h"] = base_volume
+        exchange.get_product_stats = AsyncMock(return_value=stats)
     return exchange
 
 
 @pytest.mark.asyncio
 async def test_volume_meets_threshold_passes():
-    blocked, reason = await check_min_daily_volume(_exchange(7_000_000), "KAVA-USDC", 6_000_000)
+    blocked, reason = await check_min_daily_volume(
+        _exchange(quote_volume=25_643_000, base_volume=367_353_000), "BTC-USDC", 6_000_000
+    )
     assert blocked is False
     assert reason == ""
 
 
 @pytest.mark.asyncio
-async def test_volume_below_threshold_blocks():
-    blocked, reason = await check_min_daily_volume(_exchange(367_353), "KAVA-USDC", 6_000_000)
+async def test_btc_like_base_volume_passes_quote_threshold():
+    # Live shape: BTC-USDC volume_24h=1706.55 base vs ~139M quote.
+    # Thresholds are quote currency (UI: "X USDC/BTC daily volume").
+    blocked, _ = await check_min_daily_volume(
+        _exchange(quote_volume=139_169_024, base_volume=1706.55), "BTC-USDC", 6_000_000
+    )
+    assert blocked is False
+
+
+@pytest.mark.asyncio
+async def test_cheap_coin_huge_base_but_tiny_quote_blocks():
+    blocked, reason = await check_min_daily_volume(
+        _exchange(quote_volume=25_643, base_volume=367_353), "KAVA-USDC", 6_000_000
+    )
     assert blocked is True
     assert "below minimum" in reason
     assert "KAVA-USDC" in reason
+
+
+@pytest.mark.asyncio
+async def test_missing_quote_volume_blocks_fail_closed():
+    blocked, reason = await check_min_daily_volume(
+        _exchange(base_volume=1706.55), "BTC-USDC", 6_000_000
+    )
+    assert blocked is True
+    assert "unavailable" in reason
 
 
 @pytest.mark.asyncio

@@ -743,9 +743,10 @@ class TestBatchAnalyzerVolumeFilter:
         monitor = _make_monitor()
 
         async def mock_stats(product_id):
+            # Quote units (thresholds are quote currency).
             if product_id == "LOW-BTC":
-                return {"volume_24h": 0.5}
-            return {"volume_24h": 200.0}
+                return {"quote_volume_24h": 0.5, "volume_24h": 0.001}
+            return {"quote_volume_24h": 200.0, "volume_24h": 0.002}
 
         monitor.exchange.get_product_stats = AsyncMock(side_effect=mock_stats)
 

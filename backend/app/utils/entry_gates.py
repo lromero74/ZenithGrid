@@ -24,16 +24,21 @@ async def check_min_daily_volume(
 ) -> Tuple[bool, str]:
     """Return (blocked, reason) for the minimum-daily-volume gate.
 
-    A non-positive threshold disables the gate. Stats come from the
-    product endpoint (24h volume, base units, cached upstream). A stats
-    failure blocks the entry fail-closed: an unmeasurable condition must
-    not read as satisfied.
+    A non-positive threshold disables the gate. Compared in QUOTE
+    currency (thresholds are set as X USDC/BTC); base-unit volume_24h
+    must never be compared directly. A stats failure blocks the entry
+    fail-closed: an unmeasurable condition must not read as satisfied.
     """
     if not threshold or threshold <= 0:
         return False, ""
     try:
         stats: Dict[str, Any] = await exchange.get_product_stats(product_id)
-        volume = float(stats.get("volume_24h", 0.0) or 0.0)
+        # Thresholds are quote currency (UI: "X USDC/BTC daily volume");
+        # volume_24h is base units and must never be compared directly.
+        quote_volume = stats.get("quote_volume_24h")
+        if quote_volume is None:
+            raise ValueError("quote_volume_24h missing from product stats")
+        volume = float(quote_volume or 0.0)
     except Exception as exc:
         reason = f"{product_id} volume stats unavailable ({exc}); entry blocked"
         logger.warning("  🚫 %s", reason)
