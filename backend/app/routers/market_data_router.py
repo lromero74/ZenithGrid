@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import SimpleCache
+from app.utils.candle_utils import fill_candle_gaps
 from app.coinbase_api.public_market_data import bulk_prices_for_products
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
@@ -233,6 +234,10 @@ async def get_candles(
             # Sort chronologically for aggregation
             base_candles = list(reversed(base_candles))
 
+            # Fill quiet-minute holes first so short chunks are not dropped
+            # below (Coinbase omits buckets with no trades).
+            base_candles = fill_candle_gaps(base_candles, base_seconds, fetch_count)
+
             # Aggregate candles
             aggregated = []
             for i in range(0, len(base_candles) - factor + 1, factor):
@@ -262,8 +267,11 @@ async def get_candles(
 
             # Coinbase returns candles in reverse chronological order
             # Format: {"start": timestamp, "low": str, "high": str, "open": str, "close": str, "volume": str}
+            # Fill quiet-period holes (buckets with no trades are omitted by
+            # the exchange) so thin pairs render a continuous chart.
+            candles = fill_candle_gaps(list(reversed(candles)), seconds, limit)
             formatted_candles = []
-            for candle in reversed(candles):  # Reverse to get chronological order
+            for candle in candles:  # Already chronological after the fill above
                 formatted_candles.append(
                     {
                         "time": int(candle["start"]),
