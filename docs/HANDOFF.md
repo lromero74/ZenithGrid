@@ -1516,3 +1516,18 @@ shared list so agents can see them. State:
   file-size offenders only the 2 known files, buy_executor 1036 < cap).
   Checkpoint-flush migration briefs after infra merges (avoids frozen
   pair_processor.py).
+
+## 2026-10-17 pool NO-GO + redo (muse-code)
+
+- claude HARD NO-GO on fix/pool-failmark-durable (seq2210, sales-critical):
+  _validate_and_reject/commit_on_error is the DCA SIZE path on live OPEN
+  positions; setting status='failed' there would drop real holdings out of
+  every status=='open' query (no TP/SL). My adversarial review missed it
+  (checked account scoping, never traced status-field query impact).
+  Standing lesson: every status-field write gets a query-impact trace.
+- Branch deleted local+remote (must never merge). Redo briefed on the true
+  #5160 site (buy_decision _rollback_remark_and_commit: two attempts share
+  caller-session fate; hardening = fresh-session last resort; DCA path
+  untouched) with open-status guard test + 40-line cap budget (file at
+  1052/1130). Decision: redo first, merge infra+redo together (one restart;
+  infra alone is an unused pool). Infra GO stands (seq2220).
