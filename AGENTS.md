@@ -65,8 +65,7 @@ this is what it means in this repo.)
   cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
 - **Clean up after integrating:** remove the agent's worktree, delete its
   branch locally and on origin, stop its parity cluster. Only `main`,
-  `release/v3.x`, active feature branches and `archive/python-backend-v3.54.1`
-  should exist on origin.
+  `release/v3.x` and active feature branches should exist on origin.
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
