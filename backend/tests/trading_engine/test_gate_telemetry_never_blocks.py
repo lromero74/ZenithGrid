@@ -11,8 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from app.trading_engine.signal_processor import buy_decision
-from app.monitor import pair_processor
+from app.trading_engine.signal_processor import buy_gate_helpers
+from app.monitor import pair_signal_helpers
 
 
 def _ctx():
@@ -43,13 +43,13 @@ async def test_telemetry_survives_raising_helpers(monkeypatch):
         "app.utils.entry_gates.compute_confluence_score", _boom
     )
     # Must return normally (None), not raise into _decide_buy's try.
-    assert await buy_decision._log_entry_gate_telemetry(_ctx(), _strategy(), _signal()) is None
+    assert await buy_gate_helpers._log_entry_gate_telemetry(_ctx(), _strategy(), _signal()) is None
 
 
 @pytest.mark.asyncio
 async def test_telemetry_survives_broken_ctx():
     # strategy=None, signal_data=None: still no raise.
-    assert await buy_decision._log_entry_gate_telemetry(_ctx(), None, None) is None
+    assert await buy_gate_helpers._log_entry_gate_telemetry(_ctx(), None, None) is None
 
 
 def test_stash_survives_raising_trend(monkeypatch):
@@ -58,7 +58,7 @@ def test_stash_survives_raising_trend(monkeypatch):
 
     monkeypatch.setattr("app.utils.entry_gates.trend_direction", _boom)
     signal = {"base_order_signal": True}
-    pair_processor._stash_trend_direction(
+    pair_signal_helpers._stash_trend_direction(
         signal,
         {"trend_timeframe": "ONE_HOUR"},
         {"ONE_HOUR": [{"close": 1.0}, {"close": 2.0}]},
@@ -68,6 +68,6 @@ def test_stash_survives_raising_trend(monkeypatch):
 
 def test_stash_survives_garbage_inputs():
     signal = {"base_order_signal": True}
-    pair_processor._stash_trend_direction(signal, None, None)
-    pair_processor._stash_trend_direction(None, {}, {})
+    pair_signal_helpers._stash_trend_direction(signal, None, None)
+    pair_signal_helpers._stash_trend_direction(None, {}, {})
     assert "trend_direction" not in signal

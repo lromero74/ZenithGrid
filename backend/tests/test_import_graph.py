@@ -56,6 +56,7 @@ PINNED_DEFERRED_SCCS = (
         "app.trading_engine.signal_processor",
         "app.trading_engine.signal_processor._shared",
         "app.trading_engine.signal_processor.buy_decision",
+        "app.trading_engine.signal_processor.buy_gate_helpers",
         "app.trading_engine.signal_processor.sell_decision",
         "app.trading_engine.trading_engine_v2",
     }),
