@@ -2417,10 +2417,7 @@ CREATE TABLE trading.bot_rebalancer_groups (
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     adaptive_enabled boolean DEFAULT false NOT NULL,
-    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL,
-    max_floor_pct double precision,
-    dynamic_max_enabled boolean DEFAULT false NOT NULL,
-    dynamic_max_suggest_only boolean DEFAULT true NOT NULL
+    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL
 );
 
 
