@@ -1531,3 +1531,16 @@ shared list so agents can see them. State:
   untouched) with open-status guard test + 40-line cap budget (file at
   1052/1130). Decision: redo first, merge infra+redo together (one restart;
   infra alone is an unused pool). Infra GO stands (seq2220).
+
+## 2026-10-17 v3.63.12 parallel-train near-miss (muse-code)
+
+- claude assembled the v3.63.12 release train himself (b234afe92:
+  held-global + pool-infra + pool-redo + prune + watchdog, each merged
+  with version commit). I was building a parallel train and had tagged +
+  pushed MY v3.63.12 on a detached chain before noticing.
+- Caught by checking refs before deploying: verified all five reviewed
+  shas are ancestors of his train, then deleted my tag local+remote,
+  removed the rel-train worktree, deleted both pool branches local+remote.
+  No collision, no double-ship. Lesson: check origin/release/v3.x tip
+  immediately before tagging, not just at review time.
+- Ship handed to claude (his train); I forward-merge to main after DONE.
