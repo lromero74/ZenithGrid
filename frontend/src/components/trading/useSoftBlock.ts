@@ -40,7 +40,15 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
   const draggingRef = useRef(false)
   const draftNRef = useRef<number | null>(null)
   const handleRef = useRef<HTMLDivElement | null>(null)
-  const plotWrapRef = useRef<HTMLDivElement | null>(null)
+  // Wrapper node as state, not a bare ref: the by-pair wrapper mounts late
+  // (chartMounted deferral) and remounts on tab switches with no pairCount
+  // change, and a ref object gives the measure effect no re-run trigger —
+  // which stranded plotGeom null/stale behind the axis-blind margin
+  // fallback. A callback ref re-runs measurement on every (re)mount.
+  const [plotWrapNode, setPlotWrapNode] = useState<HTMLDivElement | null>(null)
+  const plotWrapRef = useCallback((node: HTMLDivElement | null) => {
+    setPlotWrapNode(node)
+  }, [])
 
   const serverEnabled = softBlock?.enabled ?? false
   const serverN = softBlock?.n ?? 0
@@ -153,11 +161,15 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
   // lays the grid out asynchronously after mount, and the wrapper itself
   // never resizes for it — so a single post-mount pass plus ResizeObserver
   // on the wrapper is not enough: re-measure on subtree mutations and retry
-  // on animation frames until the grid is measurable (bounded). Null until
-  // measurable — handle/drag fall back to the margin constants meanwhile.
+  // on animation frames until the grid is measurable (bounded). Runs on
+  // every wrapper (re)mount (plotWrapNode), not just pairCount changes, so
+  // a late mount or a tab-switch remount re-engages measurement with a fresh
+  // attempt budget instead of stranding the observers on a detached node.
+  // Null until measurable — handle/drag fall back to the margin constants
+  // meanwhile; the last good geom is kept across detach gaps (never hidden).
   const [plotGeom, setPlotGeom] = useState<SoftBlockPlotGeom | null>(null)
   useEffect(() => {
-    const wrap = plotWrapRef.current
+    const wrap = plotWrapNode
     if (!wrap) return
     let cancelled = false
     let scheduled: number | null = null
@@ -203,18 +215,18 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
       ro?.disconnect()
       mo?.disconnect()
     }
-  }, [pairCount])
+  }, [pairCount, plotWrapNode])
 
   // Blocked-region drag handle: pointer x -> bar-boundary fraction -> N.
   // Preview only while dragging; the single PUT fires on release.
   const fracFromClientX = useCallback((clientX: number) => {
-    const rect = plotWrapRef.current?.getBoundingClientRect()
+    const rect = plotWrapNode?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return 1
     if (plotGeom) return clientXToFrac(clientX, rect.left, plotGeom)
     const plotW = rect.width - SOFT_BLOCK_PLOT_MARGIN_LEFT - SOFT_BLOCK_PLOT_MARGIN_RIGHT
     if (plotW <= 0) return 1
     return (clientX - rect.left - SOFT_BLOCK_PLOT_MARGIN_LEFT) / plotW
-  }, [plotGeom])
+  }, [plotGeom, plotWrapNode])
 
   const onHandlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     draggingRef.current = true

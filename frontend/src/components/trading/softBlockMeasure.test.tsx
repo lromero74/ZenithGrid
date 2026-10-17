@@ -107,3 +107,89 @@ describe('useSoftBlock re-measures after the chart lays out', () => {
     })
   })
 })
+
+/** Assign a node to a ref-shaped value: callback ref or ref object. */
+function setRefLike(ref: unknown, node: HTMLDivElement | null) {
+  if (typeof ref === 'function') (ref as (n: HTMLDivElement | null) => void)(node)
+  else (ref as React.MutableRefObject<HTMLDivElement | null>).current = node
+}
+
+// The by-pair wrapper div mounts late (chartMounted deferral) and remounts
+// on tab switches, with NO pairCount change. The measure effect must engage
+// on every (re)mount — not just when pairCount changes — or plotGeom stays
+// null/stale and the handle falls back to the axis-blind margin calc.
+function RemountProbe({ show, gridLeft, gridWidth }: {
+  show: boolean
+  gridLeft: number
+  gridWidth: number
+}) {
+  const sb = useSoftBlock(1, 4)
+  const setRefs = React.useCallback((n: HTMLDivElement | null) => {
+    setRefLike(sb.plotWrapRef, n)
+    if (n) {
+      mockRect(n, 10, 600)
+      const g = n.querySelector('.recharts-cartesian-grid')
+      if (g) mockRect(g, gridLeft, gridWidth)
+    }
+  }, [sb.plotWrapRef, gridLeft, gridWidth])
+  return (
+    <>
+      {show && (
+        <div ref={setRefs} data-testid="wrap">
+          <svg><g className="recharts-cartesian-grid" /></svg>
+        </div>
+      )}
+      <span data-testid="geom">
+        {sb.plotGeom ? `${sb.plotGeom.left},${sb.plotGeom.width}` : 'null'}
+      </span>
+    </>
+  )
+}
+
+function renderRemountProbe(props: { show: boolean; gridLeft: number; gridWidth: number }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  mockedFetch.mockResolvedValue(softState() as unknown as Response)
+  return render(
+    <QueryClientProvider client={client}>
+      <RemountProbe {...props} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('useSoftBlock measures across wrapper (re)mounts', () => {
+  test('measures a wrapper that mounts AFTER the hook effect first ran (chartMounted deferral)', async () => {
+    const r = renderRemountProbe({ show: false, gridLeft: 90, gridWidth: 430 })
+    expect(screen.getByTestId('geom').textContent).toBe('null')
+    r.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RemountProbe show gridLeft={90} gridWidth={430} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('geom').textContent).toBe('80,430')
+    })
+  })
+
+  test('re-measures when the wrapper remounts (tab switch swaps the node), keeping last geom meanwhile', async () => {
+    const r = renderRemountProbe({ show: true, gridLeft: 90, gridWidth: 430 })
+    await waitFor(() => {
+      expect(screen.getByTestId('geom').textContent).toBe('80,430')
+    })
+    // New node, new layout: geom must follow the live node, not the detached one.
+    r.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RemountProbe show={false} gridLeft={90} gridWidth={430} />
+      </QueryClientProvider>,
+    )
+    // Detached gap: last good geom is kept (marker stays placed, never hidden).
+    expect(screen.getByTestId('geom').textContent).toBe('80,430')
+    r.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RemountProbe show gridLeft={150} gridWidth={300} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => {
+      expect(screen.getByTestId('geom').textContent).toBe('140,300')
+    })
+  })
+})
