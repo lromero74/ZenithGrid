@@ -197,7 +197,9 @@ async def _filter_by_volume(
     async def _fetch_stats(product_id):
         try:
             stats = await monitor.exchange.get_product_stats(product_id)
-            return product_id, stats.get("volume_24h", 0.0), None
+            # Quote units (thresholds are quote currency); missing reads
+            # as 0.0 so the pair is excluded fail-closed below.
+            return product_id, stats.get("quote_volume_24h", 0.0) or 0.0, None
         except Exception as e:
             return product_id, None, e
 

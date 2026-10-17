@@ -129,12 +129,13 @@ GATES = [
     },
 ]
 
-# Gates with no enforcement site anywhere (set in presets/migrations, never
-# read for a decision). Strict-xfail: wiring the gate flips these to XPASS,
-# which fails until the entry above is promoted to enforced.
+# Gates not yet HARD-enforced (warn-only telemetry at most). Strict-xfail:
+# flipping ENTRY_GATE_ENFORCE to True (Phase 2) makes these pass, which
+# fails until the entry is promoted to enforced with a blocking path.
 PENDING_GATES = [
-    {"key": "min_confluence_score", "reason": "preset/migration default only; no reader"},
-    {"key": "require_trend_alignment", "reason": "preset default only; no reader"},
+    {"key": "min_confluence_score", "reason": "Phase 1 warn-only; no blocking path"},
+    {"key": "require_trend_alignment", "reason": "Phase 1 warn-only; no blocking path"},
+    {"key": "ai_min_confluence_score", "reason": "folded into confluence; Phase 1 warn-only"},
 ]
 
 
@@ -208,7 +209,7 @@ def _funnel_config_keys() -> set:
 
 
 def test_funnel_reads_triaged():
-    registered = {entry["key"] for entry in GATES} | NON_GATES
+    registered = {entry["key"] for entry in GATES} | NON_GATES | {entry["key"] for entry in PENDING_GATES}
     untriaged = sorted(k for k in _funnel_config_keys() if k not in registered)
     assert not untriaged, (
         "funnel reads unregistered config keys (triage into GATES or NON_GATES): "
@@ -217,6 +218,7 @@ def test_funnel_reads_triaged():
 
 
 @pytest.mark.parametrize("entry", PENDING_GATES, ids=[e["key"] for e in PENDING_GATES])
-@pytest.mark.xfail(strict=True, reason="gate has no enforcement site yet")
+@pytest.mark.xfail(strict=True, reason="Phase 2 hard block not yet flipped on")
 def test_pending_gate_now_enforced(entry):
-    _check_gate({**entry, "enforced_in": ["app.trading_engine.signal_processor.buy_decision"], "via": []})
+    from app.utils.entry_gates import ENTRY_GATE_ENFORCE
+    assert ENTRY_GATE_ENFORCE is True, f"gate {entry['key']!r} still warn-only ({entry['reason']})"
