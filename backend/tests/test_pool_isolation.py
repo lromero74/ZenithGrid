@@ -140,6 +140,35 @@ class TestRunNoncriticalWrite:
         assert events == ["open", "close", "sleep:0.5", "open", "work", "commit", "close"]
 
 
+# Out-of-band Rust web consumer (rs-web): backend-rs/src/main.rs builds its
+# pool with PgPoolOptions::new().max_connections(10) — a fixed 10-conn slice
+# outside the Python ResourcePlan budget that must still fit pg_max.
+RS_WEB_CONNS = 10
+
+
+@pytest.mark.parametrize("pg_max", (100, 200))
+def test_split_cross_process_worst_case_fits_pg_max(monkeypatch, pg_max):
+    """Split-prod worst case: web + trader lanes plus rs-web must fit pg_max."""
+    plans = {role: _plan_for(monkeypatch, role, pg_max) for role in ROLES}
+    if pg_max == 100:
+        # Pin the load-bearing write formula: trader@100 must stay 16+8
+        # (v3.62.20 carved overflow 8->5 and prod starved on 2026-10-16).
+        assert (plans["trader"].write_pool_size, plans["trader"].write_pool_overflow) == (16, 8)
+    for plan in plans.values():
+        # Non-critical slice is a fixed headroom-funded 3+0, identical for every role.
+        assert (plan.noncritical_pool_size, plan.noncritical_pool_overflow) == (3, 0)
+
+    def lanes(plan):
+        return (
+            plan.write_pool_size + plan.write_pool_overflow
+            + plan.read_pool_size + plan.read_pool_overflow
+            + plan.noncritical_slots + plan.sync_slots
+        )
+
+    total = lanes(plans["web"]) + lanes(plans["trader"]) + RS_WEB_CONNS
+    assert total <= pg_max, f"split worst case pg_max={pg_max}: total={total}"
+
+
 @pytest.mark.parametrize("role", ROLES)
 @pytest.mark.parametrize("pg_max", PG_SHAPES)
 def test_pool_budget_fits_pg_max(monkeypatch, role, pg_max):
