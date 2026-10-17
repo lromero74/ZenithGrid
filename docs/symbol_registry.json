@@ -702,7 +702,8 @@
       "get_pool_capacity_snapshot",
       "get_read_db",
       "get_sync_engine",
-      "init_db"
+      "init_db",
+      "run_noncritical_write"
     ]
   },
   "backend/app/encryption.py": {
