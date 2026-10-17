@@ -65,8 +65,7 @@ this is what it means in this repo.)
   cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
 - **Clean up after integrating:** remove the agent's worktree, delete its
   branch locally and on origin, stop its parity cluster. Only `main`,
-  `release/v3.x`, active feature branches and `archive/python-backend-v3.54.1`
-  should exist on origin.
+  `release/v3.x` and active feature branches should exist on origin.
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
@@ -204,8 +203,9 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 ## Environment note
 
 - **Production is fedora.local** (as of 2026-09-24, failed back from Lightsail
-  for cost). One fedora **user** unit, `zenithgrid-local.service`, runs
-  `deployment/run-zenithgrid-local.sh` inside the `zenith-box` distrobox:
+  for cost). Fedora **user** units grouped by `zenithgrid.target`, all inside
+  the `zenith-box` distrobox (`zenithgrid-postgres`, `zenithgrid-redis`,
+  `zenithgrid-web`, `zenithgrid-trader`):
   PostgreSQL 16 (`127.0.0.1:5433`), valkey (`:6379`), a web Uvicorn
   (`PROCESS_ROLE=web`, `127.0.0.1:8100`), and a trader Uvicorn
   (`PROCESS_ROLE=trader`, `127.0.0.1:8101`). Ingress is the Cloudflare Tunnel
@@ -229,8 +229,9 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   the frontend off-host into `frontend/releases/vX.Y.Z/`, rsync it to the
   host, and activate with `bash deployment/activate-frontend-release.sh
   vX.Y.Z` (symlink swap + nginx root publish; rollback with `--rollback`).
-  Then `systemctl --user restart zenithgrid-local`,
-  which also restarts Postgres/valkey (batch releases). **After every restart,
+  Then `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (see above), or
+  `systemctl --user restart zenithgrid.target` for a full restart, which also
+  restarts Postgres/valkey (batch releases). **After every restart,
   check for distrobox orphans**
   (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
   process that predates the restart. Never build into the live `dist` target.

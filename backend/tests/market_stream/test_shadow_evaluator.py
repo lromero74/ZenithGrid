@@ -20,7 +20,7 @@ from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
 from app.market_stream.shadow_state import MAX_SHADOW_RESULT_REASON_LENGTH
 from app.market_stream.subscriptions import BotStreamSubscription
 from app.models import Account, AccountMembership, BlacklistedCoin, Bot, Position, User
-from app.monitor.pair_processor import _submit_rest_decision_observation
+from app.monitor.pair_signal_helpers import _submit_rest_decision_observation
 from app.monitor.pair_filters import get_cached_available_trading_products
 from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
 from app.services.candle_requirements import build_bot_candle_requirements
