@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
+import inspect
 import logging
 import math
 from typing import Any
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_CAPTURE_RETRY_DELAY_SECONDS = 1.0
 DEFAULT_CAPTURE_SHUTDOWN_TIMEOUT_SECONDS = 10.0
 DEFAULT_MAX_PENDING_CAPTURE_WORK = DEFAULT_MAX_PENDING_WORK * 10
+DELAYED_LOG_INTERVAL_SECONDS = 60.0
 
 
 class ShadowCloseCaptureCapacityError(RuntimeError):
@@ -33,6 +35,7 @@ class _QueuedClose:
     candle: ClosedCandle
     subscription_index: StreamSubscriptionIndex
     work_count: int
+    accounts: tuple[tuple[int, int], ...] = ()
 
 
 class ShadowCloseCaptureWriter:
@@ -43,6 +46,7 @@ class ShadowCloseCaptureWriter:
         max_pending: int = DEFAULT_MAX_PENDING_CAPTURE_WORK,
         retry_delay_seconds: float = DEFAULT_CAPTURE_RETRY_DELAY_SECONDS,
         shutdown_timeout_seconds: float = DEFAULT_CAPTURE_SHUTDOWN_TIMEOUT_SECONDS,
+        min_capture_headroom: int | None = None,
     ) -> None:
         if not callable(getattr(coordinator, "capture_closes", None)):
             raise ValueError("shadow close capture writer requires a coordinator")
@@ -69,6 +73,11 @@ class ShadowCloseCaptureWriter:
         self.max_pending = max_pending
         self.retry_delay_seconds = float(retry_delay_seconds)
         self.shutdown_timeout_seconds = float(shutdown_timeout_seconds)
+        # Below this headroom a wake is not worth sorting the backlog and preparing
+        # snapshots for a tiny batch; wait for more capacity (or the retry timeout).
+        self.min_capture_headroom = (
+            max(1, self.batch_work_limit // 20) if min_capture_headroom is None else min_capture_headroom
+        )
         self._pending: dict[tuple[str, str, int], _QueuedClose] = {}
         # Running sum of work_count over _pending. Every mutation goes through
         # _drop_pending/_clear_pending/queue_closes so this stays exact; the
@@ -82,6 +91,8 @@ class ShadowCloseCaptureWriter:
         self.capture_retries = 0
         self.capture_failures = 0
         self.peak_pending_count = 0
+        self._next_delay_log_at = 0.0
+        self._suppressed_delay_logs = 0
 
     @property
     def pending_count(self) -> int:
@@ -148,9 +159,13 @@ class ShadowCloseCaptureWriter:
             key = (candle.product_id, candle.timeframe, candle.start)
             if key in self._pending or key in staged:
                 continue
-            work_count = len(capture_index.subscriptions_for_close(candle.product_id, candle.timeframe))
+            subscriptions = capture_index.subscriptions_for_close(candle.product_id, candle.timeframe)
+            work_count = len(subscriptions)
             if work_count:
-                staged[key] = _QueuedClose(candle, capture_index, work_count)
+                per_account: dict[int, int] = {}
+                for subscription in subscriptions:
+                    per_account[subscription.account_id] = per_account.get(subscription.account_id, 0) + 1
+                staged[key] = _QueuedClose(candle, capture_index, work_count, tuple(per_account.items()))
                 added += work_count
         if self._pending_work + added > self.max_pending:
             self.capture_failures += added
@@ -180,12 +195,73 @@ class ShadowCloseCaptureWriter:
             "capture_failures": self.capture_failures,
         }
 
+    def _coordinator_int(self, name: str, *args: Any) -> int | None:
+        """Cheap in-memory headroom read; None when the coordinator has no such sync method."""
+        method = getattr(self.coordinator, name, None)
+        if method is None or inspect.iscoroutinefunction(method):
+            return None
+        value = method(*args)
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def _drain_event(self) -> asyncio.Event | None:
+        event = getattr(self.coordinator, "drain_event", None)
+        return event if isinstance(event, asyncio.Event) else None
+
+    async def _wait_for_drain(self, drain: asyncio.Event | None) -> None:
+        """Block until the scheduler frees capacity; retry_delay_seconds is the upper bound."""
+        if drain is None:
+            await asyncio.sleep(self.retry_delay_seconds)
+            return
+        try:
+            await asyncio.wait_for(drain.wait(), timeout=self.retry_delay_seconds or None)
+        except asyncio.TimeoutError:
+            pass
+
+    def _log_delayed(self, batch: tuple[ClosedCandle, ...]) -> None:
+        now = asyncio.get_running_loop().time()
+        if now < self._next_delay_log_at:
+            self._suppressed_delay_logs += 1
+            return
+        suppressed, self._suppressed_delay_logs = self._suppressed_delay_logs, 0
+        self._next_delay_log_at = now + DELAYED_LOG_INTERVAL_SECONDS
+        logger.warning(
+            "Streaming shadow close capture delayed; retaining %d closes for retry "
+            "(%d similar warnings suppressed)",
+            len(batch),
+            suppressed,
+        )
+        if len(batch) == 1:
+            logger.error(
+                "Streaming shadow close capture: a single close cannot be captured "
+                "(journal/scheduler at capacity); retrying %s %s",
+                batch[0].product_id,
+                batch[0].timeframe,
+            )
+
     async def _run_capture_writer(self) -> None:
         while True:
             await self._capture_event.wait()
             self._capture_event.clear()
+            batch_limit = self.batch_work_limit
             while self._pending:
-                keys, queued = self._next_batch()
+                # Clear before reading headroom so an ack landing in between is not missed.
+                drain = self._drain_event()
+                if drain is not None:
+                    drain.clear()
+                headroom = self._coordinator_int("capture_headroom")
+                if headroom is not None and (
+                    headroom <= 0
+                    or (headroom < self.min_capture_headroom and self.pending_count > headroom)
+                ):
+                    await self._wait_for_drain(drain)
+                    continue
+                keys, queued = self._next_batch(
+                    batch_limit if headroom is None else min(batch_limit, headroom),
+                    headroom,
+                )
+                if not queued:
+                    await self._wait_for_drain(drain)
+                    continue
                 batch = tuple(item.candle for item in queued)
                 try:
                     await self.coordinator.capture_closes(
@@ -194,12 +270,13 @@ class ShadowCloseCaptureWriter:
                     )
                 except asyncio.CancelledError:
                     raise
-                except (OSError, RedisError, ShadowCaptureCapacityError, ShadowWorkJournalCapacityError):
+                except (OSError, RedisError, ShadowCaptureCapacityError, ShadowWorkJournalCapacityError) as exc:
                     self.capture_retries += 1
-                    logger.warning(
-                        "Streaming shadow close capture delayed; retaining %d closes for retry",
-                        len(batch),
-                    )
+                    self._log_delayed(batch)
+                    # A capacity error that survives the headroom precheck is a race; never
+                    # retry an identical oversized batch, it would livelock.
+                    if isinstance(exc, (ShadowCaptureCapacityError, ShadowWorkJournalCapacityError)):
+                        batch_limit = max(1, sum(item.work_count for item in queued) // 2)
                     if self.retry_delay_seconds:
                         await asyncio.sleep(self.retry_delay_seconds)
                     continue
@@ -215,10 +292,15 @@ class ShadowCloseCaptureWriter:
                     continue
                 for key, item in zip(keys, queued):
                     self._drop_pending(key, item)
+                batch_limit = min(batch_limit * 2, self.batch_work_limit)
                 await asyncio.sleep(0)
             self._idle_event.set()
 
-    def _next_batch(self) -> tuple[tuple[tuple[str, str, int], ...], tuple[_QueuedClose, ...]]:
+    def _next_batch(
+        self, work_limit: int | None = None, headroom: int | None = None,
+    ) -> tuple[tuple[tuple[str, str, int], ...], tuple[_QueuedClose, ...]]:
+        """Pick the next batch; with a known ``headroom`` never exceed it (global or per account)."""
+        work_limit = self.batch_work_limit if work_limit is None else work_limit
         ordered_keys = sorted(
             self._pending,
             key=lambda item: (item[2], TIMEFRAME_MAP[item[1]], item[0]),
@@ -227,18 +309,40 @@ class ShadowCloseCaptureWriter:
         queued = []
         work_count = 0
         generation = None
+        used_by_account: dict[int, int] = {}
+        account_room: dict[int, int | None] = {}
         for key in ordered_keys:
             item = self._pending[key]
             if generation is None:
                 generation = item.subscription_index
             if item.subscription_index is not generation:
                 break
-            if queued and work_count + item.work_count > self.batch_work_limit:
+            if queued and work_count + item.work_count > work_limit:
                 break
+            if headroom is not None and item.work_count > headroom:
+                continue
+            if headroom is not None and not self._fits_headroom(item, used_by_account, account_room):
+                continue
             keys.append(key)
             queued.append(item)
             work_count += item.work_count
         return tuple(keys), tuple(queued)
+
+    def _fits_headroom(
+        self,
+        item: _QueuedClose,
+        used_by_account: dict[int, int],
+        account_room: dict[int, int | None],
+    ) -> bool:
+        for account_id, count in item.accounts:
+            if account_id not in account_room:
+                account_room[account_id] = self._coordinator_int("account_capture_headroom", account_id)
+            room = account_room[account_id]
+            if room is not None and used_by_account.get(account_id, 0) + count > room:
+                return False
+        for account_id, count in item.accounts:
+            used_by_account[account_id] = used_by_account.get(account_id, 0) + count
+        return True
 
 
 def queue_shadow_closes(writer: ShadowCloseCaptureWriter | None, candles: Iterable[ClosedCandle]) -> int:
