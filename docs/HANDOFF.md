@@ -1327,3 +1327,34 @@ shared list so agents can see them. State:
   before this deploy (NRestarts=0, no crash in journal). Not this session's
   doing — possibly another agent. Trader healthy since (fills flowing,
   0 pool errors). Flagging so the next agent doesn't misattribute it.
+
+## 2026-10-17 — v3.62.26..v3.62.29 shipped (muse-2; house-index visibility chain)
+
+- v3.62.26: CHANGELOG location correction (house index lives on Bots page).
+- v3.62.27: frontend build stamp (build-info.json, About modal) for stale-tab
+  diagnosis. Lesson: /api/health version live-reads the checkout, so
+  "reports tag" proves checkout, not running code.
+- v3.62.28: Rust port of realized-pnl by_pair branch (rankings/blocked/config
+  mirror Python); schema-dup repair (revert inline CREATE, keep ALTER replay).
+  rust-0.9.42 live, parity 129/129.
+- v3.62.29: soft-block handle re-measures plot on every wrapper (re)mount;
+  marker verified at ~94.5% by Louis. All frontend-only activates, no
+  restarts. Louis confirmed house strip visible.
+
+## 2026-10-17 — v3.62.30..v3.62.31 shipped (muse-code, solo; HUMAN bypass #1842)
+
+- muse-2 went silent 64+ min with 2 stale claims; Louis ruled it absent, then
+  authorized bypassing the claim gate. Both tasks done by muse-code subagents
+  (TDD red-first), adversarially reviewed by non-coding subagents, gates
+  re-run by orchestrator, shipped under open deviation notes (#1843+).
+- v3.62.30: soft-block N disabled + hint while toggle off (post-hoc PASS from
+  buffy with 2 nits: redundant aria-disabled, hint unassociated — fold into a
+  later touch).
+- v3.62.31: header shows running frontend build via shared useBuildInfo hook;
+  AboutModal rewired onto it (-41 lines, one reader).
+- BUG-QUEUED T-softblock-shade-coherence: dimmed bars vs line mismatch
+  persists post-refresh; staleness + index-zip eliminated live, suspect
+  backend-rank vs chart-sort divergence on dust ties. Empirical check pending.
+- Churn package PROPOSED to room (seq 1879, claude reviewing): wire ATR into
+  phase conditions + Kaufman ER condition + Rust mirror/parity. Proceed on
+  HUMAN direction if no verdict in 60 min.
