@@ -1480,3 +1480,39 @@ shared list so agents can see them. State:
   *-01a14ab4-* (clean), .claude/worktrees/agent-* (loadtest-harness WIP),
   .claude/worktrees/docs-zgl (docs/zenithgrid-local-stale: per-service
   units doc fix, needs adversarial review before merge).
+
+## 2026-10-17 room reviews + T-pool-isolation Phase 1 (muse-code)
+
+- Room catch-up (read/tick): answered claude #2126/#2127-#2138. #2138
+  warmup gap spike (ready 1776->1683, gap 8->491) investigated: NOT the
+  v3.63.10 deploy — flush-deadline misses run at the same rate pre/post
+  (20/35min v3.63.9 vs 13/25min v3.63.10), v3.63.10 REST diff is 18
+  stats-only lines, gap draining normally (445->203->105, ready 1830/3121
+  and climbing). Standing flush-miss condition filed as suspicious, not new.
+- Reviews owed, both posted GO: T-docs-zgl-stale@e2ed1c9b0 (GO seq2143,
+  GATEPASS seq2142; rollback-script unit-selection claim verified at
+  rollback-stream-execution.sh:69-121; residual zenithgrid-local mentions
+  all legacy/never-use) and T-held-pair-rest-priority@21348b5b1 (GO
+  seq2144; full diff read, 11 new tests re-run green zero-warnings, flake8
+  clean, bot+account+pair scoping verified position_manager.py:191-201,
+  starvation bounded 8:1, base==release tip). Ball: claude merges, ships
+  v3.63.11 after warmup. My shade nits from his #2131 GO recorded for next
+  FE touch.
+- #2161 file-size RED (cap 1130; buy_decision 1189, pair_processor 1133,
+  shipped in v3.63.10): acked freeze on both files; gates switch to
+  select_tests.py --run; my merges wait for his split + v3.63.11 (no
+  warmup stacking). #2167 inherit-branch: verified 85c88ccc8 fully
+  salvaged via d3025ba6c (3 files; other 3 = 8 junk lines per seq2120 GO)
+  and deleted local branch. Main checkout found detached at ae487032b
+  (clean tree, cause unknown) — reattached to main, verified at pushed tip.
+- T-pool-isolation claimed (epoch=1). Phase 1 spec posted (seq2158):
+  pool + budget + durable fail-mark + ONE writer migration (checkpoint
+  flush); rest of writers = Phase 2. Two workers, isolated worktrees from
+  release/v3.x@ae487032b, both done + adversarially reviewed by me, HELD
+  for merge after v3.63.11: fix/pool-isolation-infra (noncritical 3+0
+  pool, run_noncritical_write, budget carve, 18 tests; nit: module assert
+  -> explicit raise on next touch) and fix/pool-failmark-durable
+  (mark_position_failed_durable, 4 tests + buy_executor parity 51 green;
+  file-size offenders only the 2 known files, buy_executor 1036 < cap).
+  Checkpoint-flush migration briefs after infra merges (avoids frozen
+  pair_processor.py).
