@@ -1422,3 +1422,61 @@ shared list so agents can see them. State:
   green), REVIEW-REQ to freebuff-2 pending. Still queued:
   fix/changelog-terse, fix/indicator-negative-period,
   muse-inherit/main-checkout-strays (salvage-only).
+
+## 2026-10-17 v3.63.9 conditions contract (muse-code + freebuff-2)
+- KAVA-USDC opened Sep 25 at ~$100k/day against a 6M min_daily_volume:
+  the filter lived only in the dead batch path (no strategy defines
+  analyze_multiple_pairs_batch, so all bots run sequential). Joint audit
+  with freebuff-2 produced a gate×path matrix: 3 DECORATIONs
+  (min_daily_volume, min_confluence_score, require_trend_alignment),
+  bull-flag bypassing 7 gates, batch path dead.
+- Fix: shared entry_gates.check_min_daily_volume enforced in the funnel
+  preflight (all spot/perps paths) + bull-flag scanner; batch fail-open
+  flipped to fail-closed. New contract test fails the build on lost
+  enforcement sites, missing funnel reads, or untriaged funnel keys;
+  confluence/trend tracked strict-xfail. Louis ruled knobs must be wired:
+  design discussion open on confluence/trend semantics.
+- freebuff-2 GO, verify.sh GATEPASS at FINAL sha, v3.63.9 live both roles.
+- Pre-existing: engine+monitor combined-run setup error (unraisable
+  warnings) reproduces on base; suites green separately. Filed follow-up.
+
+## 2026-10-17 v3.63.10 shipped (knob Phase1 + P0 quote units) + branch triage
+
+- T-knob-wiring Phase1 merged --no-ff to release/v3.x, tagged v3.63.10
+  (merge ae487032b), forward-merged main (913a7d55e, CHANGELOG keep-both).
+  Version check green, pushed release/v3.x + tag.
+- Deployed v3.63.10 via zgctl: trader + web restarted 21:30Z, both report
+  v3.63.10 (zgctl status). Quote warmup restarted as expected; stream
+  healthy (34k msgs, 0 gaps). Evals resuming as histories fill (3m 88/99).
+- Pre-restart flow: 43 buys / 5 sells in 6h (latest buy 20:25Z, sell 19:41Z).
+- Branch triage: docs/salvage-strays merged to main (dual GO #2119/#2120,
+  5938d71ba); fix/changelog-terse merged (adversarial GO, c4418afea);
+  remote+local branches deleted; knobwire + rel-17-train worktrees removed.
+  REMAINING: plan/softblock-v2-index (reviewer NO-GO, one-line location fix
+  in progress by subagent) and feature/loadtest-harness (intentional stray,
+  WIP unreviewed in worktree agent-a8dcd2a3cca0ee1e2).
+- Still owed: would-block/volume-gate live log lines (entries infrequent),
+  entries-resume proof post-warmup, parity ATR drift, Grok top-up (human),
+  test-isolation follow-up.
+
+## 2026-10-17 branch/worktree triage continued
+- fix/changelog-terse merged (adversarial GO, c4418afea); remote + local
+  branch deleted.
+- plan/softblock-v2-index: reviewer NO-GO was one-line (plan said Positions
+  Stats page, v3.62.25 says Bots page By-pair tab). Cheap subagent applied
+  exactly that line, verified via diff, committed, merged --no-ff to main
+  (2c43cc6bc), pushed, worktree removed, branch deleted.
+- Remote docs/salvage-strays deleted (merged). Stash triage: v3.63.9 HANDOFF
+  section rescued from stash@{0} into HANDOFF; superseded terse-CHANGELOG
+  stashes dropped. Ancient stashes (indicator-timing, watchdog, codex,
+  GUI-installer) left alone.
+- PRESERVED (dirty, other agents' in-flight work — do NOT delete):
+  .muse/worktrees/subagent-v2-*-01a147f4-* (SoftBlockOverlay.tsx +
+  disabled test; App.tsx + AboutModal + FrontendBuildLabel test),
+  *-01a14825-* (phase_conditions.py ATR work + test_phase_conditions_atr.py;
+  indicator_calculator.py + phase_conditions.py), *-01a1482a-* (Rust
+  indicators.rs + phase_conditions.rs + atr_er_parity.rs),
+  *-01a14ab6-* (public_market_data.py + candle_cache.py + pair_processor.py),
+  *-01a14ab4-* (clean), .claude/worktrees/agent-* (loadtest-harness WIP),
+  .claude/worktrees/docs-zgl (docs/zenithgrid-local-stale: per-service
+  units doc fix, needs adversarial review before merge).
