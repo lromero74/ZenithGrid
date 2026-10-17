@@ -1850,8 +1850,22 @@ async fn get_realized_pnl(
 ) -> ApiResult<Json<Value>> {
     let mut p = Params::new(query.as_deref());
     let account_id = p.query_opt_int("account_id");
+    let by_pair = p.query_bool("by_pair", false);
     p.finish()?;
     let scope_ids = wealth_scope(&state, user.user.id, account_id).await?;
+    if by_pair {
+        let account_id = match account_id {
+            Some(id) => id,
+            None => {
+                return Err(ApiError::bad_request(
+                    "account_id is required with by_pair=1",
+                ));
+            }
+        };
+        return Ok(Json(
+            crate::soft_block::realized_by_pair(&state, account_id).await?,
+        ));
+    }
     Ok(Json(realized_pnl_for(&state, &scope_ids).await?))
 }
 

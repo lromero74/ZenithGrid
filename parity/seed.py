@@ -427,6 +427,40 @@ async def _populate(url: str) -> None:
             "UPDATE trading.pending_orders SET reprice_count = 1 WHERE id = 1",
             # Minimum-mode exit conditions currently met (drives the UI TP glow).
             "UPDATE trading.positions SET tp_condition_armed = true WHERE id = 101",
+            # Soft-block by_pair fixtures (account 1, enabled N=2): in-window
+            # closes with a tie (BTC/SOL at -5.0), a NULL-profit close (XRP ->
+            # 0.0), rounding cases (ETH/DOGE), and a stale close (AVAX, 40d,
+            # outside the 30d window) that must stay absent. Timestamps are
+            # relative to real now, like the realized-pnl 30d window itself.
+            f"INSERT INTO trading.soft_block_config (account_id, enabled, n, updated_at) VALUES "
+            f"({USER_ACCOUNT}, true, 2, '{(now).replace(microsecond=0)}')",
+            "INSERT INTO trading.positions (id, bot_id, account_id, user_id, product_id, status, opened_at, "
+            "closed_at, direction, exchange_type, profit_usd, initial_quote_balance, max_quote_allowed, "
+            "total_quote_spent, total_base_acquired, average_buy_price, closing_via_limit) VALUES "
+            f"(901, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'ETH-USD', 'closed', "
+            f"'{(now - timedelta(days=6)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=5)).replace(microsecond=0)}', 'long', 'cex', -50.126, "
+            f"50.0, 50.0, 50.0, 0.3, 166.0, false), "
+            f"(902, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'BTC-USD', 'closed', "
+            f"'{(now - timedelta(days=5)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=4)).replace(microsecond=0)}', 'long', 'cex', -5.0, "
+            f"50.0, 50.0, 50.0, 0.001, 50000.0, false), "
+            f"(903, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'SOL-USD', 'closed', "
+            f"'{(now - timedelta(days=4)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=3)).replace(microsecond=0)}', 'long', 'cex', -5.0, "
+            f"50.0, 50.0, 50.0, 0.3, 166.0, false), "
+            f"(904, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'XRP-USD', 'closed', "
+            f"'{(now - timedelta(days=3)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=2)).replace(microsecond=0)}', 'long', 'cex', NULL, "
+            f"50.0, 50.0, 50.0, 100.0, 0.5, false), "
+            f"(905, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'DOGE-USD', 'closed', "
+            f"'{(now - timedelta(days=2)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=1)).replace(microsecond=0)}', 'long', 'cex', 20.456, "
+            f"50.0, 50.0, 50.0, 300.0, 0.15, false), "
+            f"(906, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 'AVAX-USD', 'closed', "
+            f"'{(now - timedelta(days=41)).replace(microsecond=0)}', "
+            f"'{(now - timedelta(days=40)).replace(microsecond=0)}', 'long', 'cex', -999.0, "
+            f"50.0, 50.0, 50.0, 2.0, 25.0, false)",
             "SELECT setval('trading.positions_id_seq', 1000)",
             "SELECT setval('trading.trades_id_seq', 1000)",
             "SELECT setval('trading.pending_orders_id_seq', 1000)",
