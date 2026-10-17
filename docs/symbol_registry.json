@@ -632,6 +632,7 @@
       "get_product_book",
       "get_product_stats",
       "get_ticker",
+      "held_position_requests",
       "list_products",
       "subscribe_public_rate_limits"
     ]
@@ -3174,7 +3175,6 @@
       "_active_mark",
       "_analyze_signal",
       "_build_indicator_ai_log",
-      "_check_synthetic_candle_threshold",
       "_execute_trades",
       "_fetch_indicator_candles",
       "_fetch_legacy_candles",
@@ -3190,9 +3190,15 @@
       "_resolve_strategy",
       "_rest_entry_authorization",
       "_settle_pair_session",
-      "_stash_trend_direction",
-      "_submit_rest_decision_observation",
       "process_bot_pair"
+    ]
+  },
+  "backend/app/monitor/pair_signal_helpers.py": {
+    "classes": {},
+    "functions": [
+      "_check_synthetic_candle_threshold",
+      "_stash_trend_direction",
+      "_submit_rest_decision_observation"
     ]
   },
   "backend/app/monitor/scannable_pairs.py": {
@@ -6333,7 +6339,6 @@
   "backend/app/trading_engine/signal_processor/buy_decision.py": {
     "classes": {},
     "functions": [
-      "_apply_quote_amount_override",
       "_commit_sqlite_live_position_before_order",
       "_create_position_for_buy",
       "_decide_buy",
@@ -6344,12 +6349,18 @@
       "_execute_buy_trade",
       "_execute_buy_trade_locked",
       "_fail_new_position",
-      "_log_budget_blocker_if_applicable",
-      "_log_entry_gate_telemetry",
       "_prevalidate_buy_order",
       "_prevalidate_new_entry_slippage",
       "_run_new_position_preflight",
       "_verify_buy_balance_toctou"
+    ]
+  },
+  "backend/app/trading_engine/signal_processor/buy_gate_helpers.py": {
+    "classes": {},
+    "functions": [
+      "_apply_quote_amount_override",
+      "_log_budget_blocker_if_applicable",
+      "_log_entry_gate_telemetry"
     ]
   },
   "backend/app/trading_engine/signal_processor/collapse_gate.py": {

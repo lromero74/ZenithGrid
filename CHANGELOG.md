@@ -6,6 +6,17 @@
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
 
+## [v3.63.11] - 2026-10-17
+
+### Fixed
+
+- Bots no longer crawl for 20-40 minutes after a restart. Checks on pairs
+  where a bot holds an open position (take-profit, stop-loss, safety
+  orders) now get first call on the exchange's public request budget,
+  ahead of the background history download that runs after every
+  restart. They still respect the exchange's pacing and rate-limit
+  cooldowns, and the history download keeps a guaranteed share.
+
 ## [v3.63.10] - 2026-10-17
 
 ### Added
