@@ -115,9 +115,17 @@ class BotRunnerMixin:
                 self, db, bot
             )
 
-            trading_pairs, _early = await self._resolve_scannable_pairs(
-                db, bot, trading_pairs, pairs_with_positions
-            )
+            try:
+                trading_pairs, _early = await self._resolve_scannable_pairs(
+                    db, bot, trading_pairs, pairs_with_positions
+                )
+            except Exception as e:
+                # One bad pair's fault (e.g. ticker 404) escaping pair
+                # resolution must not starve the whole bot: fail closed to
+                # pairs with open positions so exits stay managed.
+                logger.error(f"Pair resolution failed for {bot.name} ({e}); falling back to open-position pairs")
+                trading_pairs = [p for p in trading_pairs if p in pairs_with_positions]
+                _early = None
             if _early is not None:
                 await update_bot_scan_telemetry(bot.account_id, bot.id, finished_at=utcnow().isoformat())
                 return _early

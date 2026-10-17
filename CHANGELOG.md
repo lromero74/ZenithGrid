@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.63.5] - 2026-10-17
+
+### Fixed
+
+- One bad pair can no longer starve a whole bot's cycle. If batch AI
+  analysis or pair resolution fails, the bot falls back to evaluating
+  every pair individually (technical-only) instead of erroring everything —
+  so take-profit and safety checks on open positions keep running.
+
+## [v3.63.4] - 2026-10-17
+
 ## [v3.63.4] - 2026-10-17
 
 ### Fixed
