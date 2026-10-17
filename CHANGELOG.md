@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.62.31] - 2026-10-17
+
+### Added
+
+- App header shows the running frontend build next to the backend
+  version, so a stale tab is recognizable without opening About.
+
 ## [v3.62.30] - 2026-10-17
 
 ### Fixed
