@@ -143,14 +143,17 @@ class ScannablePairsMixin:
             "priority_pairs_remaining": remaining_priority_pairs,
         }
 
-    def _note_rest_failure(self, product_id: str) -> None:
+    def _note_rest_failure(self, product_id: str, hard: bool = False) -> None:
         """Record one consecutive 400/empty REST failure for a product.
 
         Fed by _record_pair_quality(empty=True) plus the unfillable-error arm
         of the candle-fetch except path, so every observed REST failure funnels
         through here exactly once. Transient errors (transport, 429, generic
         400s) never reach this method. At the threshold the pair is marked
-        dead with a fresh cooldown. State is in-memory only: a restart
+        dead with a fresh cooldown. ``hard`` = the exchange said the product
+        does not exist (unfillable 400/404); a hard mark also suppresses candle
+        fetches, a soft (empty-only) mark only excludes new-entry scans.
+        State is in-memory only: a restart
         re-detects within a few cycles, so nothing can get stuck excluded.
         """
         if not product_id:
@@ -160,6 +163,11 @@ class ScannablePairsMixin:
             failures = self._known_dead_rest_failures = {}
         count = failures.get(product_id, 0) + 1
         failures[product_id] = count
+        if hard:
+            hard_marks = getattr(self, "_known_dead_hard", None)
+            if hard_marks is None:
+                hard_marks = self._known_dead_hard = set()
+            hard_marks.add(product_id)
         if count >= KNOWN_DEAD_REST_FAILURE_THRESHOLD:
             until = getattr(self, "_known_dead_pair_until", None)
             if until is None:
@@ -176,6 +184,10 @@ class ScannablePairsMixin:
                 )
             until[product_id] = now + KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
 
+    def _is_hard_dead_pair(self, product_id: str) -> bool:
+        """Known-dead AND marked for a hard (product-not-found) reason."""
+        return product_id in (getattr(self, "_known_dead_hard", None) or ()) and self._is_known_dead_pair(product_id)
+
     def _note_rest_success(self, product_id: str) -> None:
         """Record one successful REST observation: any sign of life wins.
 
@@ -190,6 +202,9 @@ class ScannablePairsMixin:
         until = getattr(self, "_known_dead_pair_until", None)
         if until is not None and until.pop(product_id, None) is not None:
             logger.info("  Cleared known-dead mark for %s after successful fetch", product_id)
+        hard_marks = getattr(self, "_known_dead_hard", None)
+        if hard_marks is not None:
+            hard_marks.discard(product_id)
 
     def _is_known_dead_pair(self, product_id: str) -> bool:
         """Whether a product is currently excluded as known-dead.
@@ -206,6 +221,9 @@ class ScannablePairsMixin:
             return False
         if time.monotonic() >= expiry:
             until.pop(product_id, None)
+            hard_marks = getattr(self, "_known_dead_hard", None)
+            if hard_marks is not None:
+                hard_marks.discard(product_id)
             return False
         return True
 

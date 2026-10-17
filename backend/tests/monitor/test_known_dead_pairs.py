@@ -122,15 +122,19 @@ class TestKnownDeadMarking:
         assert not monitor._is_known_dead_pair("ETH-BTC")
 
     @pytest.mark.asyncio
-    async def test_success_clears_dead_mark_before_cooldown_expiry(self):
+    async def test_reprobe_success_after_expiry_clears_dead_mark(self):
+        # Inside the cooldown a dead pair is not fetched at all (see
+        # test_known_dead_held_pairs); the re-probe at expiry is the success path.
         monitor = MultiBotMonitor(exchange=_make_exchange())
         monitor.exchange.get_candles = AsyncMock(return_value=[])
         for _ in range(3):
             await _observe_cycle(monitor, "XTZ-BTC")
         assert monitor._is_known_dead_pair("XTZ-BTC")
+        monitor._known_dead_pair_until["XTZ-BTC"] = time.monotonic() - 1.0
         monitor.exchange.get_candles = AsyncMock(return_value=list(_ONE_CANDLE))
         assert await _observe_cycle(monitor, "XTZ-BTC") != []
         assert not monitor._is_known_dead_pair("XTZ-BTC")
+        assert "XTZ-BTC" not in monitor._known_dead_rest_failures
 
     @pytest.mark.asyncio
     async def test_single_400_then_success_never_marks_dead(self):
