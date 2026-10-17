@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cache import api_cache
 from app.config import settings
 from app.models import Bot, Position
 from app.market_stream.config import StreamMarketDataConfig
@@ -57,6 +58,17 @@ from app.utils.timeutil import utcnow, utcnow_epoch
 
 logger = logging.getLogger(__name__)
 
+# Per-pair market-data fetch budget (seconds). Cold-cache candle fetches and
+# the live-spread ticker all queue through the shared public-REST lane, where
+# one stalled upstream call (10s timeout x2 + retry ~= 20s) would otherwise eat
+# the pair task's whole budget and mass-expire pair tasks. Exceeding this
+# budget fails OPEN to a hold (previous indicators untouched) — never to a
+# no-decision error.
+PAIR_FETCH_BUDGET_SECONDS = 25.0
+# Live-spread ticker cache TTL (seconds). The spread is enrichment-only and all
+# bots read the same public book, so one fetch serves every pair in the window.
+SPREAD_TICKER_CACHE_TTL_SECONDS = 5
+
 
 # ---------------------------------------------------------------------------
 # Phase 1: Strategy Resolution
@@ -90,6 +102,16 @@ async def _resolve_strategy(
 # ---------------------------------------------------------------------------
 # Phase 2: Market Data Fetching
 # ---------------------------------------------------------------------------
+
+
+async def _get_spread_ticker(monitor, product_id: str) -> dict:
+    """Fetch the live-spread ticker, cached briefly so pairs share one fetch."""
+    async def _fetch() -> dict:
+        return await monitor.exchange.get_ticker(product_id)
+
+    return await api_cache.get_or_fetch(
+        f"spread_ticker_{product_id}", _fetch, SPREAD_TICKER_CACHE_TTL_SECONDS,
+    )
 
 
 async def _get_fallback_ticker_price(monitor, product_id: str) -> float:
@@ -273,10 +295,17 @@ async def _analyze_signal(
     previous_indicators_from_cache = monitor._previous_indicators_cache.get(cache_key)
 
     # Fetch live spread only when this strategy/config can actually use it.
+    # Bounded by the pair fetch budget: a stalled ticker must not eat the pair
+    # task, and the brief spread cache keeps 30 bots on one fetch per window.
     spread_pct = None
     if strategy_needs_live_spread(bot.strategy_type, strategy_config):
         try:
-            spread_pct = ticker_spread_pct(await monitor.exchange.get_ticker(product_id))
+            spread_pct = ticker_spread_pct(
+                await asyncio.wait_for(
+                    _get_spread_ticker(monitor, product_id),
+                    timeout=PAIR_FETCH_BUDGET_SECONDS,
+                )
+            )
         except Exception:
             logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
@@ -817,11 +846,23 @@ async def process_bot_pair(
             return {"error": str(e)}
 
         # Phase 2: Fetch market data (slow REST — settle Phase 1 reads first so
-        # no transaction is held open across the network wait).
+        # no transaction is held open across the network wait). Bounded by the
+        # per-pair fetch budget: on timeout hold the previous state (fail-open)
+        # instead of failing closed or burning the whole pair task budget.
         await _settle_pair_session(db)
-        current_price, candles, candles_by_timeframe = await _fetch_market_data(
-            monitor, bot, product_id, existing_position, all_pair_positions, strategy_config, pair_data,
-        )
+        try:
+            current_price, candles, candles_by_timeframe = await asyncio.wait_for(
+                _fetch_market_data(
+                    monitor, bot, product_id, existing_position, all_pair_positions, strategy_config, pair_data,
+                ),
+                timeout=PAIR_FETCH_BUDGET_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            logger.warning(
+                f"  Pair {product_id} market-data fetch exceeded {PAIR_FETCH_BUDGET_SECONDS:.0f}s budget;"
+                " holding previous state (fail-open)"
+            )
+            return {"action": "hold", "reason": "market-data fetch budget exceeded; holding previous state"}
         try:
             current_price = float(current_price)
         except (TypeError, ValueError):
