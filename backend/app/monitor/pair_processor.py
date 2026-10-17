@@ -13,6 +13,7 @@ Phases:
 """
 
 import asyncio
+import contextlib
 from datetime import datetime, timezone
 import logging
 import math
@@ -22,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import api_cache
+from app.coinbase_api.public_market_data import held_position_requests
 from app.config import settings
 from app.constants import KNOWN_DEAD_HELD_REPROBE_SECONDS, KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
 from app.models import Bot, Position
@@ -969,12 +971,17 @@ async def process_bot_pair(
         # instead of failing closed or burning the whole pair task budget.
         await _settle_pair_session(db)
         try:
-            current_price, candles, candles_by_timeframe = await asyncio.wait_for(
-                _fetch_market_data(
-                    monitor, bot, product_id, existing_position, all_pair_positions, strategy_config, pair_data,
-                ),
-                timeout=PAIR_FETCH_BUDGET_SECONDS,
-            )
+            # Pairs with an open position (exits/DCA/TP/SL) fetch at the held
+            # tier so they never queue behind bulk stream backfill. wait_for
+            # creates its task inside this block, so the tier propagates.
+            with (held_position_requests() if all_pair_positions else contextlib.nullcontext()):
+                current_price, candles, candles_by_timeframe = await asyncio.wait_for(
+                    _fetch_market_data(
+                        monitor, bot, product_id, existing_position, all_pair_positions, strategy_config,
+                        pair_data,
+                    ),
+                    timeout=PAIR_FETCH_BUDGET_SECONDS,
+                )
         except asyncio.TimeoutError:
             logger.warning(
                 f"  Pair {product_id} market-data fetch exceeded {PAIR_FETCH_BUDGET_SECONDS:.0f}s budget;"
@@ -1030,12 +1037,14 @@ async def process_bot_pair(
         position_previous = getattr(existing_position, "previous_indicators", None) if existing_position else None
         comparison_previous = (position_previous if position_previous else cached_previous) or None
         comparison_position = position_decision_context(existing_position)
-        signal_data = await _analyze_signal(
-            monitor, db, bot, product_id, strategy,
-            candles, current_price, candles_by_timeframe,
-            existing_position, strategy_config,
-            pre_analyzed_signal, skip_ai_analysis,
-        )
+        # Live spread-ticker fetches inside analysis are exit/DCA inputs too.
+        with (held_position_requests() if all_pair_positions else contextlib.nullcontext()):
+            signal_data = await _analyze_signal(
+                monitor, db, bot, product_id, strategy,
+                candles, current_price, candles_by_timeframe,
+                existing_position, strategy_config,
+                pre_analyzed_signal, skip_ai_analysis,
+            )
 
         _submit_rest_decision_observation(
             monitor,
