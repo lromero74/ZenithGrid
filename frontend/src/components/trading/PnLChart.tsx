@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { createChart, ColorType, IChartApi, ISeriesApi, Time } from 'lightweight-charts'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, Legend } from 'recharts'
@@ -657,7 +657,13 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
 
   const stats = calculateStats()
 
-  const sb = useSoftBlock(accountId, stats.filteredByPair.length)
+  // Chart display order (best-first) so the handle tracks flagged bars.
+  const chartOrderedPairIds = useMemo(
+    () => stats.filteredByPair.map((p) => p.pair),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stats.filteredByPair],
+  )
+  const sb = useSoftBlock(accountId, stats.filteredByPair.length, chartOrderedPairIds)
 
   // Soft-block ranking is 30d-windowed: entering the by-pair tab while
   // enabled, or enabling while on it, pins the tab to the 30d window so the

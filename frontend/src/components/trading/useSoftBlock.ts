@@ -5,6 +5,7 @@ import {
   SOFT_BLOCK_PLOT_MARGIN_RIGHT,
   clientXToFrac,
   fetchSoftBlockState,
+  flaggedBoundaryFrac,
   flaggedProductIds,
   handleFracToN,
   measurePlotGeom,
@@ -25,7 +26,11 @@ const SAVE_MAX_ATTEMPTS = 5
 
 // Plot-geometry retries after mount (animation frames, ~2s budget).
 const MAX_MEASURE_ATTEMPTS = 120
-export function useSoftBlock(accountId: number | undefined, pairCount: number) {
+export function useSoftBlock(
+  accountId: number | undefined,
+  pairCount: number,
+  chartOrderedPairIds: string[] = [],
+) {
   const queryClient = useQueryClient()
   const { data: softBlock } = useQuery({
     queryKey: ['soft-block', accountId],
@@ -61,7 +66,19 @@ export function useSoftBlock(accountId: number | undefined, pairCount: number) {
     () => flaggedProductIds(softPairs, effectiveEnabled),
     [softPairs, effectiveEnabled],
   )
-  const handleFrac = nToHandleFrac(effectiveN, pairCount)
+  // Displayed line follows the flagged bars' actual chart positions so shade
+  // and handle cohere even when dust ties sort a flagged bar left of the
+  // N/k boundary. While dragging (or with an unsaved N draft) the line
+  // previews the pointer math instead of snapping to server flags.
+  const handleFrac = useMemo(() => {
+    if (dragging || draftN !== null || chartOrderedPairIds.length === 0) {
+      return nToHandleFrac(effectiveN, pairCount)
+    }
+    return flaggedBoundaryFrac(
+      chartOrderedPairIds.map((id) => blockedIds.has(id)),
+      effectiveN,
+    )
+  }, [dragging, draftN, chartOrderedPairIds, blockedIds, effectiveN, pairCount])
 
   const prefersReducedMotion =
     typeof window !== 'undefined' &&
