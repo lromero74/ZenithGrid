@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.63.2] - 2026-10-17
+
+### Fixed
+
+- Pair evaluations no longer pile up behind a single slow market-data call.
+  Up to 4 price/candle fetches now run at once, each pair gets a 25-second
+  fetch budget (then it holds its previous values instead of timing out the
+  whole task), and repeated spread lookups share a short cache — so bot
+  cycles finish on time and take-profit checks run when they should.
+
 ## [v3.63.1] - 2026-10-17
 
 ### Fixed

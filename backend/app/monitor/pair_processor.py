@@ -68,6 +68,34 @@ PAIR_FETCH_BUDGET_SECONDS = 25.0
 # Live-spread ticker cache TTL (seconds). The spread is enrichment-only and all
 # bots read the same public book, so one fetch serves every pair in the window.
 SPREAD_TICKER_CACHE_TTL_SECONDS = 5
+# Spread-ticker sub-budget (seconds). The spread fetch runs AFTER the market-
+# data fetch, so giving it the full pair budget would double the worst-case
+# pair time (25s + 25s). Enrichment-only data gets a small slice: on expiry
+# the spread is skipped, never allowed to eat the pair task.
+SPREAD_TICKER_BUDGET_SECONDS = 10.0
+# Consecutive fetch-budget holds after which a pair escalates to error level.
+# One hold is routine (slow lane); a streak means the lane is starving this
+# pair's take-profit/DCA checks and needs attention, not another quiet hold.
+FETCH_BUDGET_HOLD_ESCALATION_AFTER = 5
+_consecutive_fetch_budget_holds: dict = {}
+
+
+def _note_fetch_budget_hold(account_id: int, bot_id: int, product_id: str) -> int:
+    """Count a consecutive fetch-budget hold; error-log on a streak."""
+    key = (account_id, bot_id, product_id)
+    count = _consecutive_fetch_budget_holds.get(key, 0) + 1
+    _consecutive_fetch_budget_holds[key] = count
+    if count == FETCH_BUDGET_HOLD_ESCALATION_AFTER:
+        logger.error(
+            f"  Pair {product_id} held on market-data fetch budget {count}x in a"
+            " row — REST lane starving this pair's take-profit/DCA checks"
+        )
+    return count
+
+
+def _reset_fetch_budget_holds(account_id: int, bot_id: int, product_id: str) -> None:
+    """Clear the hold streak after a successful market-data fetch."""
+    _consecutive_fetch_budget_holds.pop((account_id, bot_id, product_id), None)
 
 
 # ---------------------------------------------------------------------------
@@ -295,15 +323,17 @@ async def _analyze_signal(
     previous_indicators_from_cache = monitor._previous_indicators_cache.get(cache_key)
 
     # Fetch live spread only when this strategy/config can actually use it.
-    # Bounded by the pair fetch budget: a stalled ticker must not eat the pair
-    # task, and the brief spread cache keeps 30 bots on one fetch per window.
+    # Bounded by the SMALL spread sub-budget (not the pair budget — the
+    # spread runs after the market-data fetch, so a full second budget would
+    # double worst-case pair time). The brief spread cache keeps 30 bots on
+    # one fetch per window.
     spread_pct = None
     if strategy_needs_live_spread(bot.strategy_type, strategy_config):
         try:
             spread_pct = ticker_spread_pct(
                 await asyncio.wait_for(
                     _get_spread_ticker(monitor, product_id),
-                    timeout=PAIR_FETCH_BUDGET_SECONDS,
+                    timeout=SPREAD_TICKER_BUDGET_SECONDS,
                 )
             )
         except Exception:
@@ -862,7 +892,22 @@ async def process_bot_pair(
                 f"  Pair {product_id} market-data fetch exceeded {PAIR_FETCH_BUDGET_SECONDS:.0f}s budget;"
                 " holding previous state (fail-open)"
             )
-            return {"action": "hold", "reason": "market-data fetch budget exceeded; holding previous state"}
+            streak = _note_fetch_budget_hold(bot.account_id, bot.id, product_id)
+            # Stay visible: no analysis ran, so record not-comparable rather
+            # than vanishing from decision-observation metrics.
+            recorder = getattr(monitor, "_rest_decision_recorder", None)
+            record = getattr(recorder, "record_not_comparable", None)
+            if callable(record):
+                try:
+                    record()
+                except Exception:
+                    logger.debug("decision recorder failed on budget hold", exc_info=True)
+            return {
+                "action": "hold",
+                "reason": "market-data fetch budget exceeded; holding previous state",
+                "fetch_budget_hold_streak": streak,
+            }
+        _reset_fetch_budget_holds(bot.account_id, bot.id, product_id)
         try:
             current_price = float(current_price)
         except (TypeError, ValueError):
