@@ -558,18 +558,22 @@ def _stash_trend_direction(signal_data: dict, strategy_config: dict, candles_by_
     Conditions-contract Phase 1 input for trend alignment: pure read of
     already-loaded candles, no fetch, never blocks. Missing timeframe or
     unreadable candles leave no key, which the funnel records as nodata.
+    Never raises: a stash failure must not break the pair task.
     """
-    if not signal_data or not signal_data.get("base_order_signal"):
-        return
-    trend_tf = (strategy_config or {}).get("trend_timeframe")
-    if not trend_tf:
-        return
-    tf_candles = (candles_by_timeframe or {}).get(trend_tf)
-    if not tf_candles:
-        return
-    from app.utils.entry_gates import trend_direction
-    signal_data["trend_direction"] = trend_direction(tf_candles)
-    signal_data["trend_timeframe"] = trend_tf
+    try:
+        if not signal_data or not signal_data.get("base_order_signal"):
+            return
+        trend_tf = (strategy_config or {}).get("trend_timeframe")
+        if not trend_tf:
+            return
+        tf_candles = (candles_by_timeframe or {}).get(trend_tf)
+        if not tf_candles:
+            return
+        from app.utils.entry_gates import trend_direction
+        signal_data["trend_direction"] = trend_direction(tf_candles)
+        signal_data["trend_timeframe"] = trend_tf
+    except Exception:
+        logger.debug("trend stash failed; continuing without it", exc_info=True)
 
 
 def _check_synthetic_candle_threshold(signal_data: dict, strategy_config: dict, product_id: str) -> Optional[dict]:
