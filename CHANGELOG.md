@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [v3.63.13] - 2026-10-17
+
+### Fixed
+
+- Large take-profit orders no longer get stuck when the order book is too
+  thin to fill them at an acceptable price. The bot now sells what the
+  book can take and keeps working the rest on later cycles.
+- Quiet trading pairs warm up faster after a restart. Minutes with no
+  trades are now counted for what they are instead of holding up the
+  whole warmup, so status reporting settles sooner.
+- Background indicator logging now runs on its own database lane, so a
+  burst of telemetry can never delay trading-critical writes.
+
 ## [v3.63.12] - 2026-10-17
 
 ### Fixed
