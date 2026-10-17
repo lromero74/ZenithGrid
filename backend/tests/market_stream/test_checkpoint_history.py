@@ -238,6 +238,112 @@ class TestRestoreWithHistory:
         assert pipeline.restore_failures >= 1
         assert pipeline.store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
 
+    @pytest.mark.asyncio
+    async def test_restore_window_overlap_keeps_verified_and_counts_key(self):
+        """A Postgres window row revised after the checkpoint history was
+        persisted must not drop the whole series: the verified window wins
+        ties, newer checkpoint/history still append, the key counts.
+        RED pre-fix: append raises PublishedCandleConflict -> whole key
+        skipped (restored misses it, builder cold, restore_failures+1)."""
+        overlap = BASE_START + 2 * ONE_MINUTE
+        window = [
+            _candle(BASE_START),
+            _candle(BASE_START + ONE_MINUTE),
+            _candle(overlap, close="100.7"),  # revised close, verified window wins
+        ]
+        history = [
+            _candle(BASE_START),
+            _candle(BASE_START + ONE_MINUTE),
+            _candle(overlap, close="100.5"),  # stale persisted content
+        ]
+        newest = overlap + ONE_MINUTE
+        pipeline = self._pipeline_with_history(history, checkpoint_start=newest)
+        pipeline.store.replace_history(tuple(window))
+
+        restored = await pipeline.restore(["BTC-USD"], started_at=__import__("datetime").datetime.fromtimestamp(
+            newest + ONE_MINUTE, tz=__import__("datetime").timezone.utc,
+        ))
+
+        assert pipeline.restore_failures == 0
+        assert restored >= 1
+        stored = pipeline.store.get_history("BTC-USD", "ONE_MINUTE")
+        assert [candle.start for candle in stored] == [
+            BASE_START, BASE_START + ONE_MINUTE, overlap, newest,
+        ]
+        assert stored[-2].close == Decimal("100.7")  # verified window wins the tie
+        assert pipeline.builder._last_closed_start.get("BTC-USD") == newest
+
+    @pytest.mark.asyncio
+    async def test_restore_checkpoint_older_than_window_still_seeds_builder(self):
+        """A checkpoint older than the already-restored window must be skipped
+        (not conflict-drop the key); the builder seeds from the window newest.
+        RED pre-fix: checkpoint append raises -> key skipped, builder cold."""
+        window_newest = BASE_START + 2 * ONE_MINUTE
+        window = [_candle(BASE_START + offset * ONE_MINUTE) for offset in range(3)]
+        pipeline = self._pipeline_with_history([], checkpoint_start=BASE_START)
+        pipeline.store.replace_history(tuple(window))
+
+        restored = await pipeline.restore(["BTC-USD"], started_at=__import__("datetime").datetime.fromtimestamp(
+            window_newest + ONE_MINUTE, tz=__import__("datetime").timezone.utc,
+        ))
+
+        assert pipeline.restore_failures == 0
+        assert restored >= 1
+        stored = pipeline.store.get_history("BTC-USD", "ONE_MINUTE")
+        assert [candle.start for candle in stored] == [
+            BASE_START, BASE_START + ONE_MINUTE, window_newest,
+        ]
+        assert pipeline.builder._last_closed_start.get("BTC-USD") == window_newest
+
+    @pytest.mark.asyncio
+    async def test_restore_history_newer_than_checkpoint_still_appends(self):
+        """History rows newer than BOTH the checkpoint and the covered store
+        (partial checkpoint save) must append, not be dropped by the
+        checkpoint-authority filter. RED pre-fix: newer rows skipped."""
+        history = [_candle(BASE_START + offset * ONE_MINUTE) for offset in range(3)]
+        pipeline = self._pipeline_with_history(history, checkpoint_start=BASE_START)
+
+        restored = await pipeline.restore(["BTC-USD"], started_at=__import__("datetime").datetime.fromtimestamp(
+            BASE_START + 3 * ONE_MINUTE, tz=__import__("datetime").timezone.utc,
+        ))
+
+        assert pipeline.restore_failures == 0
+        assert restored >= 1
+        stored = pipeline.store.get_history("BTC-USD", "ONE_MINUTE")
+        assert [candle.start for candle in stored] == [
+            BASE_START, BASE_START + ONE_MINUTE, BASE_START + 2 * ONE_MINUTE,
+        ]
+
+    @pytest.mark.asyncio
+    async def test_restore_unexpected_append_error_skips_row_not_key(self):
+        """A non-conflict append failure (corrupt row) must skip that row and
+        still restore the key, not abort the whole restore. RED pre-fix:
+        unexpected error propagates out of restore()."""
+        history = [_candle(BASE_START + offset * ONE_MINUTE) for offset in range(3)]
+        newest = BASE_START + 3 * ONE_MINUTE
+        pipeline = self._pipeline_with_history(history, checkpoint_start=newest)
+        real_append = pipeline.store.append
+        calls = {"n": 0}
+
+        def flaky_append(candle, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("boom")
+            return real_append(candle, **kwargs)
+
+        pipeline.store.append = flaky_append
+
+        restored = await pipeline.restore(["BTC-USD"], started_at=__import__("datetime").datetime.fromtimestamp(
+            newest + ONE_MINUTE, tz=__import__("datetime").timezone.utc,
+        ))
+
+        assert restored >= 1
+        assert pipeline.restore_failures >= 1
+        stored = pipeline.store.get_history("BTC-USD", "ONE_MINUTE")
+        assert [candle.start for candle in stored] == [
+            BASE_START + ONE_MINUTE, BASE_START + 2 * ONE_MINUTE, newest,
+        ]
+
     def test_configure_requirements_registers_history_capacities(self):
         redis = AsyncMock()
         checkpoints = CandleCheckpointStore(MagicMock(), ttl_seconds=3600)

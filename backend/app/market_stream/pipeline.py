@@ -595,6 +595,11 @@ class StreamCandlePipeline(
             await asyncio.sleep(0)
         return canonical + rollups
 
+    def _store_newest_start(self, product_id: str, timeframe: str) -> int | None:
+        """Newest candle start already in the store, if any."""
+        current = self.store.get_history(product_id, timeframe)
+        return current[-1].start if current else None
+
     async def restore(self, product_ids: Iterable[str], *, started_at: datetime) -> int:
         if started_at.tzinfo is None or started_at.utcoffset() is None:
             raise ValueError("checkpoint restore started_at must be timezone-aware")
@@ -622,36 +627,53 @@ class StreamCandlePipeline(
             newest = candle if candle is not None else (history[-1] if history else None)
             if newest is None:
                 continue
-            try:
-                for stored in history:
-                    # The single checkpoint stays authoritative at its own start;
-                    # persisted history only fills the earlier lookback.
-                    if candle is not None and stored.start >= candle.start:
-                        continue
+            # Newest start already in the store (Postgres window restore ran
+            # first via replace_history, or the live edge published during the
+            # loads above). Anything at or before it is covered: skipping
+            # instead of appending keeps overlapping sources from conflicting
+            # and dropping the whole series. Verified window rows win ties.
+            covered_through = self._store_newest_start(product_id, timeframe)
+            # One ascending pass over history + checkpoint. The checkpoint
+            # stays authoritative at its own start (its history twin is
+            # dropped); rows already covered by the window restore or the
+            # live edge are skipped so overlapping sources never conflict.
+            # Rows after the checkpoint start exist only when the checkpoint
+            # save itself is stale — newest data wins.
+            pending = [
+                stored
+                for stored in history
+                if candle is None or stored.start != candle.start
+            ]
+            if candle is not None:
+                pending.append(candle)
+            pending.sort(key=lambda row: row.start)
+            for row in pending:
+                if covered_through is not None and row.start <= covered_through:
+                    continue
+                try:
                     self.store.append(
-                        stored,
+                        row,
                         recorded_at=datetime.fromtimestamp(
-                            stored.start + TIMEFRAME_MAP[timeframe],
+                            row.start + TIMEFRAME_MAP[timeframe],
                             tz=timezone.utc,
                         ),
                     )
-                if candle is not None:
-                    self.store.append(
-                        candle,
-                        recorded_at=datetime.fromtimestamp(
-                            candle.start + TIMEFRAME_MAP[timeframe],
-                            tz=timezone.utc,
-                        ),
+                except Exception as exc:
+                    # Conflict or corrupt row: skip the row, never the key.
+                    self.restore_failures += 1
+                    logger.warning(
+                        "Streaming candle history restore skipped %s %s @%d: %s",
+                        product_id, timeframe, row.start, exc,
                     )
-            except Exception as exc:
-                self.restore_failures += 1
-                logger.warning(
-                    "Streaming candle history restore failed for %s %s: %s",
-                    product_id, timeframe, exc,
-                )
-                continue
+                    continue
+                covered_through = row.start
             if timeframe == "ONE_MINUTE":
-                self.builder.restore_closed(newest)
+                seed = newest
+                if covered_through is not None and covered_through > newest.start:
+                    current = self.store.get_history(product_id, timeframe)
+                    if current:
+                        seed = current[-1]
+                self.builder.restore_closed(seed)
             restored += 1
         self._seed_alias_history_from_transports()
         if self._native_canonical_enabled:
