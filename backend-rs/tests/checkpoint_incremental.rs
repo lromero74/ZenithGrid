@@ -246,7 +246,12 @@ impl Twin {
                 "seq {seq} {cls}: expected fallback, got {summary:?}"
             ),
         }
-        assert_eq!(summary.evals, expect_evals, "seq {seq} {cls}: EVAL count");
+        assert_eq!(
+            summary.evals,
+            expect_evals,
+            "seq {seq} {cls}: EVAL count {summary:?} {:?}",
+            self.candidate.divert_reasons()
+        );
         let (ref_hist, ref_ck, ref_ttl) =
             Self::read_side(&mut self.raw, &self.ref_keys.0, &self.ref_keys.1).await;
         let (new_hist, new_ck, new_ttl) =
@@ -408,10 +413,10 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                     true,
                 )
             }
-            // 5: gap (incoming jumps over missing closes). Gaps are never
-            // sent as incremental: the caller window is the pre-image
-            // (latest excluded) so the shape decision sees the jump and
-            // diverts direct to full-send (1 EVAL).
+            // 5: gap (incoming jumps over absent candles). Absent candles
+            // are normal for sparse series and the Lua only needs the
+            // payload to sort after the stored tail, so this is still one
+            // incremental EVAL; the differential proves the state matches.
             5 => {
                 let far = candle(first + (n as i64 + 2) * INTERVAL);
                 // Keep the window within capacity.
@@ -420,12 +425,18 @@ async fn incremental_matches_full_send_on_seeded_sequences() {
                 } else {
                     history[1..].to_vec()
                 };
+                // An empty pre-image has nothing to prove against.
+                let expect = if base.is_empty() {
+                    Expect::Fallback
+                } else {
+                    Expect::Incremental
+                };
                 (
                     stored_raw.clone(),
                     stored_raw.last().cloned(),
                     base,
                     far,
-                    Expect::Fallback,
+                    expect,
                     1,
                     true,
                 )
@@ -1727,10 +1738,10 @@ async fn empty_pre_image_counts_short_history() {
     rig.assert_stored_equals_window("cold").await;
 }
 
-/// Over-bound lag (> capacity - K) and a true in-memory gap divert to the
-/// legacy full-send, count their own reason, and still land exact state.
+/// Over-bound lag (> capacity - K) diverts to the legacy full-send and still
+/// lands exact state; an absent minute inside a catch-up stays incremental.
 #[tokio::test]
-async fn catch_up_bound_and_gap_divert_and_heal() {
+async fn catch_up_bound_diverts_and_heals_gaps_do_not() {
     let server = match try_start_redis() {
         Some(server) => server,
         None => return,
@@ -1747,12 +1758,11 @@ async fn catch_up_bound_and_gap_divert_and_heal() {
     let resume = rig.close_and_flush(3).await;
     assert_eq!((resume.incremental, resume.fallback), (1, 0), "{resume:?}");
     rig.assert_stored_equals_window("resume").await;
-    // True gap: the in-memory window skips a minute inside the missed run.
+    // Absent minute inside the missed run: not a divert (sparse series).
     rig.next_start += INTERVAL;
     let gap = rig.close_and_flush(3).await;
-    assert_eq!((gap.incremental, gap.fallback), (0, 1), "{gap:?}");
-    assert!(rig.store.divert_reasons().prior_none + rig.store.divert_reasons().shape_none >= 2);
-    rig.assert_stored_equals_window("gap heal").await;
+    assert_eq!((gap.incremental, gap.fallback), (1, 0), "{gap:?}");
+    rig.assert_stored_equals_window("gap append").await;
 }
 
 /// A requested full-send (canonical correction) rewrites the window once,
@@ -1782,4 +1792,71 @@ async fn requested_full_send_converges_deep_edits() {
         "{heal:?}"
     );
     rig.assert_stored_equals_window("requested full-send").await;
+}
+
+/// Sparse series (absent candles between closes; ~80% of prod series carry
+/// such holes): a gapped single close, a gapped catch-up and a gapped
+/// same-start retry all stay incremental, below and at capacity, and the
+/// stored list always equals the mirror. Regression for the 17% shadow hit
+/// rate (prior_none / shape_none diverts on non-contiguous mirrors).
+#[tokio::test]
+async fn sparse_series_gaps_stay_incremental() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    for (capacity, n, seed) in [(40usize, 20usize), (30, 30)]
+        .into_iter()
+        .flat_map(|(c, n)| (0..12u64).map(move |seed| (c, n, seed)))
+    {
+        let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+        redis::cmd("FLUSHALL")
+            .query_async::<()>(&mut raw)
+            .await
+            .unwrap();
+        let mut rig = Rig::seeded(raw, capacity, n).await;
+        let mut rng = Rng(RNG_SEED ^ capacity as u64 ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        for step in 0..(3 * capacity) {
+            // 0-3 absent minutes before the run, then a 1-3 candle run with
+            // an occasional hole inside it.
+            rig.next_start += INTERVAL * rng.below(4) as i64;
+            let lag = 1 + rng.below(3) as usize;
+            for k in 0..lag {
+                if k == 1 && rng.below(2) == 0 {
+                    rig.next_start += INTERVAL;
+                }
+                rig.window.push(candle(rig.next_start));
+                rig.next_start += INTERVAL;
+            }
+            if rig.window.len() > rig.capacity {
+                let cut = rig.window.len() - rig.capacity;
+                rig.window.drain(..cut);
+            }
+            let s = rig.flush().await;
+            assert_eq!(
+                (s.incremental, s.fallback),
+                (1, 0),
+                "cap {capacity} seed {seed} step {step}: {s:?} {:?}",
+                rig.store.divert_reasons()
+            );
+            rig.assert_stored_equals_window(&format!("cap {capacity} step {step}"))
+                .await;
+            // Same-start retry with a gap before the tail.
+            let retry = rig.flush().await;
+            assert_eq!(
+                (retry.incremental, retry.fallback),
+                (1, 0),
+                "cap {capacity} step {step} retry: {retry:?} {:?}",
+                rig.store.divert_reasons()
+            );
+            rig.assert_stored_equals_window(&format!("cap {capacity} step {step} retry"))
+                .await;
+        }
+        assert_eq!(
+            total_diverts(rig.store.divert_reasons()),
+            0,
+            "cap {capacity} seed {seed}"
+        );
+    }
 }
