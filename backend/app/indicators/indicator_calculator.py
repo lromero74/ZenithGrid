@@ -190,6 +190,12 @@ class IndicatorCalculator:
                 if value is not None:
                     indicators[indicator_key] = value
 
+            elif indicator_key.startswith("efficiency_ratio_"):
+                period = int(indicator_key.split("_")[2])
+                value = self.calculate_efficiency_ratio(closes, period)
+                if value is not None:
+                    indicators[indicator_key] = value
+
             elif indicator_key == "vwap":
                 value = self.calculate_vwap(highs, lows, closes, volumes)
                 if value is not None:
@@ -255,6 +261,22 @@ class IndicatorCalculator:
         """Wilder Average True Range. Delegates to the shared spacing helper."""
         from app.strategies.safety_order_spacing import calculate_atr
         return calculate_atr(highs, lows, closes, period)
+
+    def calculate_efficiency_ratio(self, closes: List[float], period: int = 14) -> float | None:
+        """Kaufman Efficiency Ratio from closes only: net change over path length.
+
+        ER = |close[-1] - close[-period-1]| / sum(|close[i] - close[i-1]|).
+        1.0 = straight trend, 0.0 = pure chop. A flat series (zero path
+        length) is defined as 0.0, never NaN.
+        """
+        if len(closes) < period + 1:
+            return None
+        window = closes[-(period + 1):]
+        net_change = abs(window[-1] - window[0])
+        path_length = sum(abs(window[i] - window[i - 1]) for i in range(1, len(window)))
+        if path_length == 0:
+            return 0.0
+        return net_change / path_length
 
     def calculate_rsi(self, prices: List[float], period: int = 14) -> float | None:
         """Calculate RSI (Relative Strength Index)"""
