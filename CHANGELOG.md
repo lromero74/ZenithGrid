@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.62.28] - 2026-10-16
+
+### Fixed
+
+- Soft-block pairs and the house market-index view load again: the Rust
+  backend now serves the pairs branch of the realized-PnL endpoint instead
+  of silently returning the summary shape.
+
 ## [v3.62.27] - 2026-10-16
 
 ### Added
