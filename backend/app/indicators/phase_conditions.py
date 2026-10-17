@@ -614,8 +614,16 @@ class PhaseConditionEvaluator:
             period = condition.get("period", 14)
             return indicators.get(f"{timeframe}_volume_rsi_{period}")
 
+        elif condition_type == "atr":
+            period = condition.get("period", 14)
+            return indicators.get(f"{timeframe}_atr_{period}")
+
         elif condition_type == "gap_fill_pct":
             return indicators.get(f"{timeframe}_gap_fill_pct")
+
+        elif condition_type == "efficiency_ratio":
+            period = condition.get("period", 14)
+            return indicators.get(f"{timeframe}_efficiency_ratio_{period}")
 
         elif condition_type == "vwap":
             # Returns price - VWAP so operators work intuitively:
@@ -718,8 +726,16 @@ class PhaseConditionEvaluator:
             period = condition.get("period", 14)
             return indicators.get(f"prev_{timeframe}_volume_rsi_{period}")
 
+        elif condition_type == "atr":
+            period = condition.get("period", 14)
+            return indicators.get(f"prev_{timeframe}_atr_{period}")
+
         elif condition_type == "gap_fill_pct":
             return indicators.get(f"prev_{timeframe}_gap_fill_pct")
+
+        elif condition_type == "efficiency_ratio":
+            period = condition.get("period", 14)
+            return indicators.get(f"prev_{timeframe}_efficiency_ratio_{period}")
 
         elif condition_type == "vwap":
             if condition.get("operator") in ("increasing", "decreasing"):
@@ -815,8 +831,16 @@ class PhaseConditionEvaluator:
                 period = condition.get("period", 14)
                 required.add(f"{timeframe}_volume_rsi_{period}")
 
+            elif condition_type == "atr":
+                period = condition.get("period", 14)
+                required.add(f"{timeframe}_atr_{period}")
+
             elif condition_type == "gap_fill_pct":
                 required.add(f"{timeframe}_gap_fill_pct")
+
+            elif condition_type == "efficiency_ratio":
+                period = condition.get("period", 14)
+                required.add(f"{timeframe}_efficiency_ratio_{period}")
 
             elif condition_type == "price_change":
                 required.add(f"{timeframe}_price")
