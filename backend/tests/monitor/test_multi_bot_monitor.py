@@ -2089,11 +2089,16 @@ class TestMonitorLoop:
         await db_session.flush()
 
         process_calls = []
+        completed = []
 
+        # Budget (0.8s) leaves >=0.2s above DB/setup jitter so a cancel can never
+        # land mid-query and poison the shared session. Counted from slot
+        # acquisition the queued bot needs 0.5s (< 0.8s); counted from queue
+        # time it would need 0.6 + 0.5 (> 0.8s) and time out.
         async def _process_bot(_db, bot, *_args, **_kwargs):
             process_calls.append(bot.id)
-            if bot.id == first.id:
-                await asyncio.sleep(0.04)
+            await asyncio.sleep(0.6 if bot.id == first.id else 0.5)
+            completed.append(bot.id)
             return {"action": "hold"}
 
         async def _get_bots_then_stop(*_args, **_kwargs):
@@ -2109,7 +2114,7 @@ class TestMonitorLoop:
         with patch("app.monitor.multi_bot_monitor.async_session_maker") as mock_sm, \
              patch("app.monitor.bot_runner.async_session_maker") as mock_runner_sm, \
              patch("app.monitor.multi_bot_monitor.compute_dynamic_concurrency", return_value=(1, 1)), \
-             patch("app.monitor.multi_bot_monitor.compute_bot_task_timeout", return_value=0.02), \
+             patch("app.monitor.multi_bot_monitor.compute_bot_task_timeout", return_value=0.8), \
              patch.object(monitor, "get_active_bots", side_effect=_get_bots_then_stop), \
              patch.object(monitor, "get_exchange_for_bot", new_callable=AsyncMock, return_value=_make_exchange()), \
              patch.object(monitor, "process_bot", side_effect=_process_bot), \
@@ -2120,6 +2125,7 @@ class TestMonitorLoop:
 
         assert first.id in process_calls
         assert second.id in process_calls
+        assert completed == [first.id, second.id]
 
     @pytest.mark.asyncio
     async def test_scheduler_budgets_bot_timeout_from_workload(self, db_session):

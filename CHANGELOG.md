@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.63.3] - 2026-10-17
+
+### Fixed
+
+- Delisted pairs are no longer re-polled every cycle. Once Coinbase says a
+  product does not exist, its candle and price lookups stop for a day, which
+  frees up trader time and API budget. Open positions on those pairs are never
+  closed or dropped: they are kept and flagged in the log, and held pairs
+  re-check the exchange every 15 minutes so a relisting or a mistaken mark
+  recovers quickly and sell checks are never starved.
+
 ## [v3.63.2] - 2026-10-17
 
 ### Fixed
