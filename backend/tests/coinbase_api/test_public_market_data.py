@@ -696,6 +696,55 @@ class TestGetProductStats:
         assert result["volume_24h"] == pytest.approx(100.0)
         assert mock.call_count == 1
 
+    @pytest.mark.asyncio
+    async def test_prefers_exchange_quote_volume(self):
+        """Thresholds are quote currency: live BTC shape passes a 6M gate."""
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value={
+                "volume_24h": "1706.55",
+                "approximate_quote_24h_volume": "139169024",
+                "price": "81500",
+                "volume_percentage_change_24h": "0",
+                "price_percentage_change_24h": "0",
+            },
+        ):
+            result = await get_product_stats("QUOTE-BTC")
+            assert result["quote_volume_24h"] == pytest.approx(139169024.0)
+            assert result["volume_24h"] == pytest.approx(1706.55)
+
+    @pytest.mark.asyncio
+    async def test_quote_volume_falls_back_to_base_times_price(self):
+        """No exchange estimate: base volume * last price."""
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value={
+                "volume_24h": "367353",
+                "price": "0.0698",
+                "volume_percentage_change_24h": "0",
+                "price_percentage_change_24h": "0",
+            },
+        ):
+            result = await get_product_stats("FALLBACK-USDC")
+            assert result["quote_volume_24h"] == pytest.approx(367353 * 0.0698)
+
+    @pytest.mark.asyncio
+    async def test_quote_volume_zero_without_price(self):
+        """No estimate and no price: 0.0 so gates fail closed downstream."""
+        with patch(
+            "app.coinbase_api.public_market_data._public_request",
+            new_callable=AsyncMock,
+            return_value={
+                "volume_24h": "100",
+                "volume_percentage_change_24h": "0",
+                "price_percentage_change_24h": "0",
+            },
+        ):
+            result = await get_product_stats("NOPRICE-USDC")
+            assert result["quote_volume_24h"] == pytest.approx(0.0)
+
 
 # ---------------------------------------------------------------------------
 # get_candles
