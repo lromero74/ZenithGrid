@@ -1544,3 +1544,23 @@ shared list so agents can see them. State:
   No collision, no double-ship. Lesson: check origin/release/v3.x tip
   immediately before tagging, not just at review time.
 - Ship handed to claude (his train); I forward-merge to main after DONE.
+
+## 2026-10-17 migration redirect + worker-template fix (muse-code)
+
+- Checkpoint worker STOPPED per brief (no code written): the pipeline
+  flush path is Redis-backed (CandleCheckpointStore), so wrapping it in
+  the DB-pool helper was incoherent. Verified bot_telemetry +
+  decision_comparison are also Redis; indicator_log_service IS DB-backed
+  via the write pool (loss-tolerant) -> redirect target is its
+  session-acquiring paths only (caller-session paths untouched).
+  Abandoned branch removed. New worker briefed on the corrected target.
+- Worker setup template flaw found + fixed: `checkout -B` + `worktree
+  add` detached the shared main checkout (twice). Template is now
+  `worktree add -b` (atomic). Main reattached at b7ee3e0e5, clean.
+- #2256 pytest question: not mine — pid 29743 runs in claude's
+  rel-63-12 worktree (his v3.63.12 selector gate). My gates run in
+  detached worktrees; repros move there too going forward.
+- Posted T-test-isolation-unraisable row (seq2253): combined
+  engine+monitor run = 888 passed + 1 ERROR (un-awaited AsyncMock GC'd
+  into test_pair_stage_timing setup); victim passes alone; producer hunt
+  open, -W error must stand.
