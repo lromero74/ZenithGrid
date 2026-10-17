@@ -172,6 +172,9 @@ EMPTY_CANDLE_CACHE_TTL = 20
 # fetch/pair/day bounds the waste; a relist clears on the next re-probe.
 KNOWN_DEAD_REST_FAILURE_THRESHOLD = 3
 KNOWN_DEAD_PAIR_COOLDOWN_SECONDS = 86400  # 24 hours
+# A hard-dead pair with an OPEN position re-probes this often (not 24h) so a
+# relist or mistaken mark recovers quickly and exits are never starved.
+KNOWN_DEAD_HELD_REPROBE_SECONDS = 900  # 15 minutes
 
 # Throttling for low-resource environments (t2.micro)
 # These delays are critical for allowing HTTP API requests to be processed

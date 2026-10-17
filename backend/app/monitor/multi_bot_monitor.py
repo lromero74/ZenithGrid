@@ -115,6 +115,13 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         # re-detects within a few cycles. See ScannablePairsMixin.
         self._known_dead_rest_failures: Dict[str, int] = {}
         self._known_dead_pair_until: Dict[str, float] = {}
+        # Subset of marked products whose mark is HARD (exchange said the
+        # product does not exist); only these get candle fetches suppressed.
+        self._known_dead_hard: set = set()
+        # Same TTL (monotonic expiry per product_id) for 404 tickers and for the
+        # once-per-cooldown "stranded position" warning on dead products.
+        self._ticker_unavailable_until: Dict[str, float] = {}
+        self._stranded_logged_until: Dict[str, float] = {}
         # Per-key fetch locks: concurrent cache misses for the same key share
         # one exchange call (request coalescing) instead of fanning out
         # identical API requests — pairs are processed concurrently.
@@ -227,6 +234,10 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         ]
         for product_id in expired_dead_marks:
             del self._known_dead_pair_until[product_id]
+            self._known_dead_hard.discard(product_id)
+        for ttl_state in (self._ticker_unavailable_until, self._stranded_logged_until):
+            for product_id in [p for p, expiry in ttl_state.items() if now_monotonic >= expiry]:
+                del ttl_state[product_id]
 
         return {
             "candles_evicted": len(stale_candles),
@@ -262,7 +273,9 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
             "candle_cache_fresh_fetches": 0,
         }
 
-    def _record_pair_quality(self, product_id: str, *, empty: bool, granularity: Optional[str] = None) -> None:
+    def _record_pair_quality(
+        self, product_id: str, *, empty: bool, granularity: Optional[str] = None, hard: bool = False,
+    ) -> None:
         """Update the live pair-quality score for a product.
 
         Higher scores mean the product has been returning more empty candle
@@ -275,7 +288,7 @@ class MultiBotMonitor(CandleCacheMixin, ScannablePairsMixin, BotRunnerMixin):
         stay neutral — neither strike nor reset.
         """
         if empty:
-            self._note_rest_failure(product_id)
+            self._note_rest_failure(product_id, hard=hard)
         else:
             self._note_rest_success(product_id)
         stats = self._pair_quality_cache.get(product_id)

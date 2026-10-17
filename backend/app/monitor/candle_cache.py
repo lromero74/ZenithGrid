@@ -80,6 +80,11 @@ class CandleCacheMixin:
         if self._empty_candle_response_is_fresh(cache_key):
             self._record_monitor_cycle_candle_cache(empty_hit=True)
             return []
+        # HARD-dead (exchange says no such product) inside its cooldown: no network call at
+        # all, and neutral for quality bookkeeping. The first call after the
+        # cooldown expires falls through as the single re-probe.
+        if self._is_hard_dead_pair(product_id):
+            return []
 
         # Coalesce concurrent misses for the same key into ONE fetch — pairs
         # are processed concurrently, and duplicate fetches burn exchange
@@ -254,6 +259,6 @@ class CandleCacheMixin:
             from app.market_stream.repair_coordination import is_unfillable_error
             response_text = getattr(getattr(e, "response", None), "text", "")
             if is_unfillable_error(e) or is_unfillable_error(response_text):
-                self._record_pair_quality(product_id, empty=True, granularity=granularity)
+                self._record_pair_quality(product_id, empty=True, granularity=granularity, hard=True)
                 self._record_empty_candle_response(cache_key)
             return []
