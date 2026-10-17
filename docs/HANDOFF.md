@@ -353,7 +353,7 @@ costs the ~2h quote warmup, so before deploying:
   are warming-only (11/12min), normal.
 - **Branches:** `release/v3.x` (prod line, v3.57.18), `main` (v4/Rust
   trunk, ledger 328/394), `feature/rust-scattered` (agent porting last
-  10 routes), `archive/python-backend-v3.54.1` (frozen).
+  10 routes), tag `v3.54.1` (frozen).
 - **v3.57.18 SHIPPED 2026-10-01 (web+trader+frontend)**: trade-only key
   gate + session close + 30 isolation tests. Both roles verified on the
   tag, no orphans. Trader restarted → warmup rebuilding (2nd reset in

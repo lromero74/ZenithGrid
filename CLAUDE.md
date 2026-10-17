@@ -52,7 +52,7 @@ As of 2026-09-24 the backend is being migrated to Rust (plan:
 | **v4** (Rust backend, Python alongside during the strangler migration) | `main` | `v4.0.0`+ (none until the first Rust-served release) | Active development |
 | **v3** (Python backend) | `release/v3.x` | `v3.54.2`+ | **What prod runs today.** Features continue until v4.0.0; after that, **security fixes only** |
 
-`archive/python-backend-v3.54.1` is a frozen snapshot of the Python backend at the fork point. Never commit to it.
+The tag `v3.54.1` is the frozen snapshot of the Python backend at the fork point (the former `archive/python-backend-v3.54.1` branch pointed at the same commit and was removed 2026-10-17 as redundant).
 
 **Rules:**
 
@@ -368,8 +368,7 @@ this is what it means in this repo.)
   cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
 - **Clean up after integrating:** remove the agent's worktree, delete its
   branch locally and on origin, stop its parity cluster. Only `main`,
-  `release/v3.x`, active feature branches and `archive/python-backend-v3.54.1`
-  should exist on origin.
+  `release/v3.x` and active feature branches should exist on origin.
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
