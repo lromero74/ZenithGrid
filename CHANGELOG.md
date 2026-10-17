@@ -6,6 +6,20 @@
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
 
+## [v3.63.9] - 2026-10-17
+
+### Fixed
+
+- Bot conditions are now enforced instead of displayed. The minimum-daily-volume
+  gate ran only in the dead batch-analysis path, so sub-threshold pairs like
+  KAVA-USDC could still open; it now runs in the entry preflight every path
+  passes through, plus the bull-flag scanner, and fails closed when stats are
+  unavailable. A new conditions-contract test fails the build if any
+  registered gate loses its enforcement site or a new gate-looking key is
+  read in the funnel untriaged. Two preset-only knobs (min-confluence-score,
+  require-trend-alignment) have no enforcement anywhere and are tracked as
+  strict-xfail until wired or removed.
+
 ## [v3.63.8] - 2026-10-17
 
 ### Fixed
