@@ -575,6 +575,9 @@ class ShadowEvaluationScheduler:
             raise ValueError("terminal recovery account has no retained capacity")
         self._decrement_terminal(account_id)
 
+    def account_in_flight(self, account_id: int) -> int:
+        return self._pending_by_account.get(account_id, 0) + self._terminal_pending_by_account.get(account_id, 0)
+
     def _decrement_account(self, account_id: int) -> None:
         pending = self._pending_by_account.get(account_id, 0) - 1
         if pending > 0:
