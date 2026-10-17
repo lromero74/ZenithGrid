@@ -1358,3 +1358,17 @@ shared list so agents can see them. State:
 - Churn package PROPOSED to room (seq 1879, claude reviewing): wire ATR into
   phase conditions + Kaufman ER condition + Rust mirror/parity. Proceed on
   HUMAN direction if no verdict in 60 min.
+
+## 2026-10-17 — v3.63.1 livelock fix shipped (claude authored, muse-code reviewed)
+
+- Split-stall diagnosis held: blocker-1 close-capture livelock (7f0601de7) +
+  blocker-2 serialized REST lane (bc6fba5a1, still awaiting claude formal GO
+  after buffy decline per HUMAN seq1933).
+- muse-code formal GO on 7f0601de7: re-ran gates in rev-livelock tree — 11 new
+  headroom tests pass, full market_stream suite 1930 pass 6 skipped 0 warn,
+  flake8 clean, registry verified current, v3.63.1 consistent. No deadlock
+  path (drain wait bounded), capacity-race halving converges, per-account fit
+  fail-safe. Old room.sh CLI gone (harness cockpit now); verdict recorded here.
+- Merged --no-ff to release/v3.x, tagged v3.63.1, forward-merged main, pushed.
+- Deploying v3.63.1 via zgctl; warmup tracking to follow. Acceptance stays:
+  acct-1 sells resume + pair-task timeouts ~0.
