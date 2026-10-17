@@ -143,4 +143,101 @@ async def test_stalled_pair_fetch_fails_open_within_budget(db_session):
         f"stalled fetch consumed {wall:.2f}s of pair budget (stall={stall}s) "
         f"and went fail-closed: {result}"
     )
-    assert result.get("action") in ("none", "hold"), f"expected fail-open hold, got: {result}"
+    assert result.get("action") == "hold", f"expected fail-open hold, got: {result}"
+
+
+@pytest.mark.asyncio
+async def test_stalled_spread_ticker_bounded_by_small_sub_budget(db_session):
+    """A stalled spread ticker must not stack a second full budget behind the
+    market-data budget: enrichment-only spread gets its own small sub-budget
+    (RED pre-fix: no dedicated spread sub-budget exists)."""
+    from app.monitor import pair_processor
+
+    async def stalled_ticker(product_id):
+        await asyncio.sleep(3.0)
+        return {"bids": [[99.0, 1.0]], "asks": [[101.0, 1.0]]}
+
+    monitor = MagicMock()
+    monitor.exchange.get_ticker = stalled_ticker
+    monitor._previous_indicators_cache = {}
+
+    bot = MagicMock()
+    bot.strategy_type = "market_making"  # needs live spread
+    bot.strategy_config = {}
+    bot.account_id = 10
+    bot.id = 1
+
+    strategy = MagicMock()
+    strategy.analyze_signal = AsyncMock(return_value={"action": "hold"})
+
+    # No create=True: pre-fix this attribute does not exist -> AttributeError.
+    with patch.object(pair_processor, "SPREAD_TICKER_BUDGET_SECONDS", 0.5):
+        start = time.monotonic()
+        result = await pair_processor._analyze_signal(
+            monitor, MagicMock(), bot, "ETH-USDC", strategy,
+            [], 100.0, {}, None, {}, None, True,
+        )
+        wall = time.monotonic() - start
+
+    assert wall < 2.5, f"stalled spread ticker ate {wall:.2f}s (a second full budget)"
+    _, kwargs = strategy.analyze_signal.call_args
+    assert kwargs.get("spread_pct") is None, "stalled spread must be skipped, not block"
+    assert result == {"action": "hold"}
+
+
+@pytest.mark.asyncio
+async def test_budget_hold_records_decision_observation(db_session):
+    """A market-data budget hold must still be visible to decision-observation
+    metrics (RED pre-fix: hold returns before any recorder call)."""
+    from app.monitor import pair_processor
+
+    async def stalled_first_fetch(*args, **kwargs):
+        await asyncio.sleep(10.0)
+        return []
+
+    monitor = MagicMock()
+    monitor.get_candles_cached = stalled_first_fetch
+    monitor.exchange.get_current_price = AsyncMock(return_value=100.0)
+    monitor._previous_indicators_cache = {}
+    monitor._rest_decision_recorder = MagicMock()
+
+    bot = MagicMock()
+    bot.name = "TimingBot"
+    bot.strategy_type = "macd_dca"
+    bot.strategy_config = {"timeframe": "FIVE_MINUTE"}
+    bot.account_id = 10
+    bot.id = 1
+    bot.user_id = 1
+
+    strategy = MagicMock()
+    resolve = AsyncMock(return_value=(strategy, [], None, {"timeframe": "FIVE_MINUTE"}))
+
+    with patch.object(pair_processor, "_resolve_strategy", new=resolve), \
+         patch.object(pair_processor, "PAIR_FETCH_BUDGET_SECONDS", 0.5, create=True):
+        result = await pair_processor.process_bot_pair(monitor, db_session, bot, "ETH-BTC")
+
+    assert result.get("action") == "hold"
+    monitor._rest_decision_recorder.record_not_comparable.assert_called_once()
+
+
+def test_fetch_budget_hold_streak_escalates_and_resets(caplog):
+    """Unit: hold streak counts consecutive holds, error-logs on a streak,
+    and resets after a successful fetch (sustained stalls must escalate)."""
+    from app.monitor import pair_processor
+
+    key = (10, 1, "STREAK-USDC")
+    pair_processor._consecutive_fetch_budget_holds.pop(key, None)
+    try:
+        for i in range(1, pair_processor.FETCH_BUDGET_HOLD_ESCALATION_AFTER):
+            assert pair_processor._note_fetch_budget_hold(10, 1, "STREAK-USDC") == i
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+        streak = pair_processor._note_fetch_budget_hold(10, 1, "STREAK-USDC")
+        assert streak == pair_processor.FETCH_BUDGET_HOLD_ESCALATION_AFTER
+        assert any(
+            r.levelname == "ERROR" and "in a row" in r.message
+            for r in caplog.records
+        ), "sustained fetch-budget holds must escalate to error level"
+        pair_processor._reset_fetch_budget_holds(10, 1, "STREAK-USDC")
+        assert pair_processor._note_fetch_budget_hold(10, 1, "STREAK-USDC") == 1
+    finally:
+        pair_processor._consecutive_fetch_budget_holds.pop(key, None)
