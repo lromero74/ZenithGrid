@@ -72,6 +72,17 @@ class IndicatorCalculator:
         """Initialize the calculator"""
         pass
 
+    @staticmethod
+    def _require_valid_period(period: Any, indicator: str) -> None:
+        """Raise ValueError unless ``period`` is a positive integer.
+
+        Negative periods silently produce garbage through Python slicing
+        (``prices[-period:]`` with ``period <= 0``), and zero raises a bare
+        ZeroDivisionError far from the cause. Fail loud here instead.
+        """
+        if isinstance(period, bool) or not isinstance(period, int) or period <= 0:
+            raise ValueError(f"{indicator}: invalid period {period!r} (must be a positive integer)")
+
     def calculate_all_indicators(
         self, candles: List[Dict[str, Any]], required_indicators: Set[str],
         calculate_previous: bool = False, previous_indicators_cache: Dict[str, float] = None,
@@ -259,6 +270,7 @@ class IndicatorCalculator:
         period: int = 14,
     ) -> float | None:
         """Wilder Average True Range. Delegates to the shared spacing helper."""
+        self._require_valid_period(period, "atr")
         from app.strategies.safety_order_spacing import calculate_atr
         return calculate_atr(highs, lows, closes, period)
 
@@ -269,6 +281,7 @@ class IndicatorCalculator:
         1.0 = straight trend, 0.0 = pure chop. A flat series (zero path
         length) is defined as 0.0, never NaN.
         """
+        self._require_valid_period(period, "efficiency_ratio")
         if len(closes) < period + 1:
             return None
         window = closes[-(period + 1):]
@@ -280,6 +293,7 @@ class IndicatorCalculator:
 
     def calculate_rsi(self, prices: List[float], period: int = 14) -> float | None:
         """Calculate RSI (Relative Strength Index)"""
+        self._require_valid_period(period, "rsi")
         if len(prices) < period + 1:
             return None
 
@@ -307,12 +321,14 @@ class IndicatorCalculator:
 
     def calculate_sma(self, prices: List[float], period: int) -> float | None:
         """Calculate SMA (Simple Moving Average)"""
+        self._require_valid_period(period, "sma")
         if len(prices) < period:
             return None
         return sum(prices[-period:]) / period
 
     def calculate_ema(self, prices: List[float], period: int) -> float | None:
         """Calculate EMA (Exponential Moving Average)"""
+        self._require_valid_period(period, "ema")
         if len(prices) < period:
             return None
 
@@ -336,6 +352,9 @@ class IndicatorCalculator:
         Returns:
             (macd_line, signal_line, histogram)
         """
+        self._require_valid_period(fast_period, "macd.fast_period")
+        self._require_valid_period(slow_period, "macd.slow_period")
+        self._require_valid_period(signal_period, "macd.signal_period")
         if len(prices) < slow_period + signal_period:
             return None, None, None
 
@@ -389,6 +408,7 @@ class IndicatorCalculator:
         Returns:
             (upper_band, middle_band, lower_band)
         """
+        self._require_valid_period(period, "bollinger")
         if len(prices) < period:
             return None, None, None
 
@@ -416,6 +436,8 @@ class IndicatorCalculator:
         Returns:
             (k_value, d_value)
         """
+        self._require_valid_period(k_period, "stochastic.k_period")
+        self._require_valid_period(d_period, "stochastic.d_period")
         if len(closes) < k_period:
             return None, None
 
