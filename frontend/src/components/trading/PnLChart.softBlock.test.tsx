@@ -184,6 +184,58 @@ describe('PnLChart soft-block losers', () => {
     })
   })
 
+  test('dust tie: handle sits at the flagged bar, not the N/k line', async () => {
+    // Backend ranks unrounded dust (Z=0.009 worst, N=1 flags Z); the chart
+    // rounds sums to cents so all three bars tie at 0.01 and keep summary
+    // order [Z, Y, X] — the flagged bar lands LEFT of the N/k line (2/3).
+    // Coherent display puts the handle at the flagged bar (frac 0).
+    const dustBlock = {
+      account_id: 1,
+      enabled: true,
+      n: 1,
+      window_days: 30,
+      pairs: [
+        { product_id: 'Z-USD', pnl_usd: 0.009, rank: 1, blocked: true },
+        { product_id: 'Y-USD', pnl_usd: 0.013, rank: 2, blocked: false },
+        { product_id: 'X-USD', pnl_usd: 0.014, rank: 3, blocked: false },
+      ],
+    }
+    vi.mocked(authFetch).mockImplementation(async (url: string) => {
+      if (typeof url === 'string' && url.includes('by_pair=1')) {
+        return { ok: true, json: async () => dustBlock } as Response
+      }
+      if (typeof url === 'string' && url.includes('soft-block-config')) {
+        return { ok: true, json: async () => ({ account_id: 1, enabled: true, n: 1 }) } as Response
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          summary: [close('Z-USD', 0.009), close('Y-USD', 0.013), close('X-USD', 0.014)],
+          by_day: [],
+          by_pair: [],
+          active_trades: 0,
+          most_profitable_bot: null,
+        }),
+      } as Response
+    })
+    const { container } = renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'USD' }))
+    await waitFor(() => {
+      // Flagged Z renders first (tie order) and dimmed.
+      const bars = [...container.querySelectorAll('path.recharts-rectangle')]
+      expect(bars.length).toBe(3)
+      expect(bars[0].getAttribute('fill-opacity')).toBe('0.35')
+    })
+    const handle = await screen.findByTestId('soft-block-handle')
+    // jsdom measures the mocked plot, so the handle renders in px: with the
+    // flagged bar first, a coherent handle sits left of the second bar.
+    // Pre-fix N/k math parks it 2/3 across (right of the second bar).
+    const bars = [...container.querySelectorAll('path.recharts-rectangle')]
+    const secondX = parseFloat(bars[1].getAttribute('x') ?? 'NaN')
+    expect(parseFloat((handle as HTMLElement).style.left)).toBeLessThan(secondX)
+  })
+
   test('entering by_pair while enabled forces the 30d window; shade is the rightmost region', async () => {
     const { container } = renderChart()
     fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))

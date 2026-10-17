@@ -4,6 +4,7 @@ import {
   SOFT_BLOCK_PLOT_MARGIN_RIGHT,
   blockedProductIds,
   clientXToFrac,
+  flaggedBoundaryFrac,
   flaggedProductIds,
   handleFracToN,
   handleLeftPx,
@@ -55,6 +56,22 @@ describe('nToHandleFrac', () => {
     for (let n = 0; n <= 6; n++) {
       expect(handleFracToN(nToHandleFrac(n, 6), 6)).toBe(n)
     }
+  })
+})
+
+describe('flaggedBoundaryFrac', () => {
+  test('coherent set matches the N/k line', () => {
+    // 4 bars, worst 2 flagged at the right: line at (4-2)/4.
+    expect(flaggedBoundaryFrac([false, false, true, true], 2)).toBe(0.5)
+  })
+  test('scattered flags sit the line at the leftmost flagged bar', () => {
+    // Dust tie sorted the flagged bar left of the N/k boundary.
+    expect(flaggedBoundaryFrac([true, false, false], 1)).toBe(0)
+    expect(flaggedBoundaryFrac([false, true, false, false], 1)).toBe(0.25)
+  })
+  test('nothing flagged parks at the N/k fallback (right edge for N=0)', () => {
+    expect(flaggedBoundaryFrac([false, false, false], 1)).toBeCloseTo(2 / 3)
+    expect(flaggedBoundaryFrac([], 0)).toBe(1)
   })
 })
 
