@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.63.4] - 2026-10-17
+
+### Fixed
+
+- Restarts no longer lose warmed candle history when two restore sources
+  overlap. The checkpoint restore used to discard a whole series if a
+  persisted row differed from what was already restored, stalling warmup.
+  Overlapping rows are now skipped in favor of the verified data, newer
+  candles still append, and every recovered series counts toward warmup.
+
 ## [v3.63.3] - 2026-10-17
 
 ### Fixed
