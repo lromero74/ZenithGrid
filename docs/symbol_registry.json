@@ -632,6 +632,7 @@
       "get_product_book",
       "get_product_stats",
       "get_ticker",
+      "held_position_requests",
       "list_products",
       "subscribe_public_rate_limits"
     ]

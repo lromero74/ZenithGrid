@@ -13,6 +13,8 @@ Public endpoints used:
 """
 
 import asyncio
+import contextlib
+import contextvars
 import logging
 import threading
 import time
@@ -34,6 +36,19 @@ BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
 PUBLIC_REQUEST_MAX_PRIORITY_BURST = 4
 PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT = 4
+# Consecutive held emissions allowed while any non-held request is queued.
+PUBLIC_REQUEST_MAX_HELD_BURST = 8
+TIER_ORDINARY = 0
+TIER_PRIORITY = 1
+TIER_HELD = 2
+# Top tier: exits/DCA checks on pairs with an open position must never wait
+# behind bulk stream backfill. Set via held_position_requests(); propagates into
+# tasks created inside the block (asyncio.gather / wait_for copy the context).
+# Known limitation: a held fetch coalescing onto an in-flight ordinary fetch of
+# the same key waits at that fetch's tier.
+public_request_tier: contextvars.ContextVar[int] = contextvars.ContextVar(
+    "public_request_tier", default=TIER_ORDINARY
+)
 PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _PUBLIC_SSL_CONTEXT = httpx.create_ssl_context()
 
@@ -44,13 +59,24 @@ _rate_lock = threading.Lock()
 _last_request_time: float = 0.0
 _last_physical_request_time: float = 0.0
 _next_physical_ticket = 0
-_pending_physical_requests: dict[int, bool] = {}
+_pending_physical_requests: dict[int, int] = {}
 _active_physical_tickets: set[int] = set()
 _consecutive_priority_requests = 0
+_consecutive_held_requests = 0
 _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
+
+
+@contextlib.contextmanager
+def held_position_requests():
+    """Run public requests in this block (and tasks it spawns) at the held tier."""
+    token = public_request_tier.set(TIER_HELD)
+    try:
+        yield
+    finally:
+        public_request_tier.reset(token)
 
 
 class CandleCoverageUnavailable(ValueError):
@@ -120,10 +146,12 @@ async def _public_request(
     callers disable retries so every physical request consumes a fresh permit.
     """
     global _last_request_time, _last_physical_request_time, _priority_request_waiters
-    global _next_physical_ticket, _consecutive_priority_requests
+    global _next_physical_ticket, _consecutive_priority_requests, _consecutive_held_requests
     global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
+    tier = TIER_PRIORITY if priority else public_request_tier.get()
+    held = tier == TIER_HELD
 
     for attempt in range(2):
         priority_registered = False
@@ -136,7 +164,7 @@ async def _public_request(
             # spread out. Coordinated stream requests already own a separate
             # configured budget, so they skip that unbounded tail and compete only
             # for the next physical slot.
-            if not priority:
+            if tier == TIER_ORDINARY:
                 with _rate_lock:
                     now = time.monotonic()
                     wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
@@ -149,7 +177,7 @@ async def _public_request(
                     with _rate_lock:
                         physical_ticket = _next_physical_ticket
                         _next_physical_ticket += 1
-                        _pending_physical_requests[physical_ticket] = priority
+                        _pending_physical_requests[physical_ticket] = tier
                     try:
                         # Keep a bounded pool of physical response turns active.
                         # Emissions stay paced >=0.2s apart (per-host pacing
@@ -160,20 +188,30 @@ async def _public_request(
                         while True:
                             with _rate_lock:
                                 now = time.monotonic()
-                                ordinary_ticket = min(
-                                    (ticket for ticket, queued_priority in _pending_physical_requests.items()
-                                     if not queued_priority),
+                                held_ticket = min(
+                                    (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
                                     default=None,
                                 )
-                                if (
+                                others = {
+                                    t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
+                                }
+                                ordinary_ticket = min(
+                                    (t for t, q in others.items() if q == TIER_ORDINARY),
+                                    default=None,
+                                )
+                                if held_ticket is not None and (
+                                    not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
+                                ):
+                                    next_ticket = held_ticket
+                                elif (
                                     ordinary_ticket is not None
                                     and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
                                 ):
                                     next_ticket = ordinary_ticket
                                 else:
                                     next_ticket = min(
-                                        _pending_physical_requests,
-                                        key=lambda ticket: (not _pending_physical_requests[ticket], ticket),
+                                        others,
+                                        key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
                                     )
                                 if (
                                     len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
@@ -192,10 +230,15 @@ async def _public_request(
                                 if emission_wait == 0.0:
                                     _last_physical_request_time = now
                                     _active_physical_tickets.add(physical_ticket)
-                                    _consecutive_priority_requests = (
-                                        min(PUBLIC_REQUEST_MAX_PRIORITY_BURST, _consecutive_priority_requests + 1)
-                                        if priority else 0
-                                    )
+                                    if held:
+                                        _consecutive_held_requests += 1
+                                    else:
+                                        _consecutive_held_requests = 0
+                                        _consecutive_priority_requests = (
+                                            min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
+                                                _consecutive_priority_requests + 1)
+                                            if priority else 0
+                                        )
                                     _pending_physical_requests.pop(physical_ticket, None)
                                     if priority_registered:
                                         _priority_request_waiters -= 1
