@@ -1,0 +1,177 @@
+{
+  "scenario": "steady",
+  "bots": 300,
+  "products": 150,
+  "accounts": 3,
+  "pairs_per_bot": 3,
+  "fake_latency_ms": 0.0,
+  "headroom": 1.0,
+  "pair_delay_s": 0.1,
+  "bot_concurrency": 4,
+  "pair_concurrency": 2,
+  "cpu_count": 10,
+  "cycles": [
+    {
+      "bots_due": 300,
+      "wall_s": 21.522,
+      "cpu_s": 21.692,
+      "cpu_over_wall": 1.008,
+      "decision_ms": {
+        "n": 900,
+        "p50": 10427.9,
+        "p95": 20090.1,
+        "p99": 21099.0,
+        "max": 21387.3
+      },
+      "order_ms": {
+        "n": 102,
+        "p50": 10521.2,
+        "p95": 20174.1,
+        "p99": 21192.6,
+        "max": 21407.0
+      },
+      "orders": {
+        "entry": 102,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {
+        "entry": {
+          "n": 102,
+          "p50": 10521.2,
+          "p95": 20174.1,
+          "p99": 21192.6,
+          "max": 21407.0
+        }
+      },
+      "loop_lag_ms": {
+        "n": 426,
+        "p50": 0.2,
+        "p95": 1.1,
+        "p99": 2.6,
+        "max": 52.2
+      },
+      "exchange": {
+        "candle_calls": 220,
+        "unique_product_timeframes": 220,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 1910,
+        "demand_unique_keys": 330,
+        "calls_by_method": {
+          "list_products": 3,
+          "get_candles": 220,
+          "get_current_price": 306,
+          "get_product": 17
+        },
+        "total_rest_calls": 546,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 300,
+      "wall_s": 22.255,
+      "cpu_s": 23.918,
+      "cpu_over_wall": 1.075,
+      "decision_ms": {
+        "n": 900,
+        "p50": 11079.1,
+        "p95": 20813.2,
+        "p99": 21932.6,
+        "max": 22132.4
+      },
+      "order_ms": {
+        "n": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "orders": {
+        "entry": 0,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {},
+      "loop_lag_ms": {
+        "n": 439,
+        "p50": 0.2,
+        "p95": 1.1,
+        "p99": 2.1,
+        "max": 54.6
+      },
+      "exchange": {
+        "candle_calls": 220,
+        "unique_product_timeframes": 220,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 1910,
+        "demand_unique_keys": 330,
+        "calls_by_method": {
+          "get_candles": 220
+        },
+        "total_rest_calls": 220,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 300,
+      "wall_s": 21.667,
+      "cpu_s": 22.585,
+      "cpu_over_wall": 1.042,
+      "decision_ms": {
+        "n": 900,
+        "p50": 10920.5,
+        "p95": 20490.0,
+        "p99": 21291.2,
+        "max": 21550.0
+      },
+      "order_ms": {
+        "n": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "orders": {
+        "entry": 0,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {},
+      "loop_lag_ms": {
+        "n": 430,
+        "p50": 0.2,
+        "p95": 1.1,
+        "p99": 1.5,
+        "max": 21.3
+      },
+      "exchange": {
+        "candle_calls": 220,
+        "unique_product_timeframes": 220,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 1910,
+        "demand_unique_keys": 330,
+        "calls_by_method": {
+          "get_candles": 220
+        },
+        "total_rest_calls": 220,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    }
+  ],
+  "logged_errors": 0,
+  "error_samples": [],
+  "network_blocked": 0,
+  "loopback_connections": 0
+}
