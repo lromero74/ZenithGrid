@@ -812,3 +812,116 @@ class TestGetProducts:
         assert "SOL-USDT" in ids
         assert "BNB-ETH" in ids
         assert result["count"] == 2
+
+
+# =============================================================================
+# GET /api/candles gap fill (quiet minutes have no trades; Coinbase omits
+# those buckets, leaving thin pairs like KAVA-USDC with sparse charts)
+# =============================================================================
+
+
+def _native_candle(start, close, volume="10"):
+    return {
+        "start": str(start), "open": str(close), "high": str(close),
+        "low": str(close), "close": str(close), "volume": volume,
+    }
+
+
+class TestGetCandlesGapFill:
+    """Quiet-minute buckets are carried forward so charts render continuous."""
+
+    @pytest.mark.asyncio
+    async def test_native_interval_fills_interior_gap(self):
+        """1m candles 60s apart with one missing minute get a flat filler."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        # Reverse chronological (as Coinbase returns): t=180, t=60; t=120
+        # had no trades and is missing.
+        mock_coinbase.get_candles = AsyncMock(return_value=[
+            _native_candle(1700000180, 0.0700),
+            _native_candle(1700000060, 0.0698),
+        ])
+
+        result = await get_candles(
+            product_id="KAVA-USDC",
+            granularity="ONE_MINUTE",
+            limit=10,
+            coinbase=mock_coinbase,
+        )
+        candles = result["candles"]
+        assert [c["time"] for c in candles] == [1700000060, 1700000120, 1700000180]
+        filler = candles[1]
+        assert filler["open"] == filler["high"] == filler["low"] == filler["close"] == 0.0698
+        assert filler["volume"] == 0
+
+    @pytest.mark.asyncio
+    async def test_leading_gap_is_not_backfilled(self):
+        """No carry-forward source exists before the first candle: no invent."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(return_value=[
+            _native_candle(1700000180, 0.0700),
+            _native_candle(1700000060, 0.0698),
+        ])
+
+        result = await get_candles(
+            product_id="KAVA-USDC",
+            granularity="ONE_MINUTE",
+            limit=10,
+            coinbase=mock_coinbase,
+        )
+        assert result["candles"][0]["time"] == 1700000060
+
+    @pytest.mark.asyncio
+    async def test_synthetic_keeps_bar_when_base_minute_missing(self):
+        """3m aggregation fills the missing 1m base minute first, so the 3m
+        bar is kept (previously the short chunk was dropped entirely)."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        # 5 of 6 base minutes (t=540 had no trades; reverse chronological).
+        mock_coinbase.get_candles = AsyncMock(return_value=[
+            _native_candle(1700000000 + t, 0.0700) for t in [660, 600, 480, 420, 360]
+        ])
+
+        result = await get_candles(
+            product_id="KAVA-USDC",
+            granularity="THREE_MINUTE",
+            limit=10,
+            coinbase=mock_coinbase,
+        )
+        times = [c["time"] for c in result["candles"]]
+        # Two full 3m buckets survive; no bucket is silently dropped.
+        assert len(times) == 2
+        assert times[1] - times[0] == 180
+
+    @pytest.mark.asyncio
+    async def test_continuous_series_unchanged(self):
+        """No gaps: output identical to before (no filler rows added)."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(return_value=[
+            _native_candle(1700000180, 0.0700),
+            _native_candle(1700000120, 0.0699),
+            _native_candle(1700000060, 0.0698),
+        ])
+
+        result = await get_candles(
+            product_id="KAVA-USDC",
+            granularity="ONE_MINUTE",
+            limit=10,
+            coinbase=mock_coinbase,
+        )
+        assert [c["time"] for c in result["candles"]] == [1700000060, 1700000120, 1700000180]
+        assert all(c["volume"] != 0 for c in result["candles"])
