@@ -3163,6 +3163,7 @@
   "backend/app/monitor/pair_processor.py": {
     "classes": {},
     "functions": [
+      "_active_mark",
       "_analyze_signal",
       "_build_indicator_ai_log",
       "_check_synthetic_candle_threshold",
@@ -3175,6 +3176,9 @@
       "_log_ai_decision",
       "_log_indicator_evaluations",
       "_log_signal_decisions",
+      "_note_fetch_budget_hold",
+      "_note_stranded_positions",
+      "_reset_fetch_budget_holds",
       "_resolve_strategy",
       "_rest_entry_authorization",
       "_settle_pair_session",
@@ -3185,6 +3189,7 @@
   "backend/app/monitor/scannable_pairs.py": {
     "classes": {
       "ScannablePairsMixin": [
+        "_is_hard_dead_pair",
         "_is_known_dead_pair",
         "_note_rest_failure",
         "_note_rest_success",

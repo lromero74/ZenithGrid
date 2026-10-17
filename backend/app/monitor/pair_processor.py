@@ -16,12 +16,14 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import math
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import api_cache
 from app.config import settings
+from app.constants import KNOWN_DEAD_HELD_REPROBE_SECONDS, KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
 from app.models import Bot, Position
 from app.market_stream.config import StreamMarketDataConfig
 from app.market_stream.decision_comparison import (
@@ -142,8 +144,68 @@ async def _get_spread_ticker(monitor, product_id: str) -> dict:
     )
 
 
+def _active_mark(state, product_id: str) -> bool:
+    """Whether a monotonic-expiry TTL dict holds an unexpired mark for a product.
+
+    Non-dict state (e.g. a bare mock monitor) means "no mark".
+    """
+    if not isinstance(state, dict):
+        return False
+    expiry = state.get(product_id)
+    if expiry is None:
+        return False
+    if time.monotonic() >= expiry:
+        state.pop(product_id, None)
+        return False
+    return True
+
+
+def _note_stranded_positions(monitor, product_id: str, positions: List[Position]) -> None:
+    """Warn (once per known-dead cooldown) that open positions sit on a dead product.
+
+    Never closes or drops anything; it only makes the stranded state visible
+    without a per-cycle log flood.
+    """
+    if not positions:
+        return
+    # Held pairs re-probe on a short interval so exits are never starved for
+    # a whole cooldown by a wrong or stale mark. Applies independently to the
+    # candle dead mark and the 404-ticker mark (either may exist alone).
+    reprobe_at = time.monotonic() + KNOWN_DEAD_HELD_REPROBE_SECONDS
+    ticker_until = getattr(monitor, "_ticker_unavailable_until", None)
+    if _active_mark(ticker_until, product_id):
+        ticker_until[product_id] = min(ticker_until[product_id], reprobe_at)
+    dead_until = getattr(monitor, "_known_dead_pair_until", None)
+    if not _active_mark(dead_until, product_id):
+        return
+    dead_until[product_id] = min(dead_until[product_id], reprobe_at)
+    logged = getattr(monitor, "_stranded_logged_until", None)
+    if not isinstance(logged, dict) or _active_mark(logged, product_id):
+        return
+    logged[product_id] = time.monotonic() + KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
+    logger.warning(
+        "    Position(s) %s stranded on known-dead/delisted product %s"
+        " (kept open; exits only if a price source exists)",
+        [p.id for p in positions], product_id,
+    )
+
+
 async def _get_fallback_ticker_price(monitor, product_id: str) -> float:
-    raw_price = await monitor.exchange.get_current_price(product_id)
+    unavailable = getattr(monitor, "_ticker_unavailable_until", None)
+    if _active_mark(unavailable, product_id):
+        return 0.0
+    try:
+        raw_price = await monitor.exchange.get_current_price(product_id)
+    except Exception as e:  # noqa: BLE001 - only "no such product" is swallowed
+        from app.market_stream.repair_coordination import is_unfillable_error
+        response_text = getattr(getattr(e, "response", None), "text", "")
+        if isinstance(unavailable, dict) and (is_unfillable_error(e) or is_unfillable_error(response_text)):
+            unavailable[product_id] = time.monotonic() + KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
+            logger.warning(
+                "    Ticker for %s not found; not re-polling for %ds", product_id, KNOWN_DEAD_PAIR_COOLDOWN_SECONDS,
+            )
+            return 0.0
+        raise
     try:
         current_price = float(raw_price)
     except (TypeError, ValueError):
@@ -874,6 +936,8 @@ async def process_bot_pair(
         except ValueError as e:
             logger.error(f"Unknown strategy: {bot.strategy_type}")
             return {"error": str(e)}
+
+        _note_stranded_positions(monitor, product_id, all_pair_positions)
 
         # Phase 2: Fetch market data (slow REST — settle Phase 1 reads first so
         # no transaction is held open across the network wait). Bounded by the
