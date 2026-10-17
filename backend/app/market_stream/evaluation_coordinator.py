@@ -126,6 +126,8 @@ class ShadowEvaluationCoordinator:
         if self.committed_handler is not None and not callable(self.committed_handler):
             raise ValueError("shadow coordinator committed handler is invalid")
         self._coordination_lock = asyncio.Lock()
+        # Set whenever the scheduler finishes work, so waiting capture writers re-check headroom.
+        self.drain_event = asyncio.Event()
         self._next_snapshot_diagnostic_at = 0.0
         self._deferred: dict[tuple[int, int, int, str, str, int], ShadowPendingWork] = {}
         self._terminal_recovery: asyncio.Queue[ShadowPendingWork] = asyncio.Queue(maxsize=max_pending)
@@ -298,6 +300,23 @@ class ShadowEvaluationCoordinator:
             self._decision_evidence_baseline = None
             if self.comparison_store is not None:
                 self.comparison_store.configure_route_capacities(subscription_index)
+
+    def capture_headroom(self) -> int:
+        """In-memory global headroom for new durable work (no Redis, no snapshot work)."""
+        return max(0, self.max_pending - (
+            self.scheduler.pending_work
+            + self.scheduler.terminal_pending_work
+            + len(self._deferred)
+            + self._terminal_recovery.qsize()
+        ))
+
+    def account_capture_headroom(self, account_id: int) -> int:
+        """Approximate per-account journal headroom from in-memory counts (journal == pending + deferred)."""
+        in_flight = (
+            self.scheduler.account_in_flight(account_id)
+            + sum(1 for key in self._deferred if key[0] == account_id)
+        )
+        return max(0, self.scheduler.max_pending_per_account - in_flight)
 
     async def restore_pending(self) -> int:
         async with self._coordination_lock:
@@ -563,6 +582,8 @@ class ShadowEvaluationCoordinator:
         except BaseException:
             self._terminal_recovery.put_nowait(pending)
             raise
+        finally:
+            self.drain_event.set()
 
     async def _observe_committed(
         self,
