@@ -211,11 +211,15 @@ def _patch_externals():
     """Patch external dependencies for all signal processor tests.
 
     log_order_to_history + log_indicator_evaluation are imported in the
-    buy_decision submodule; save_ai_log is imported in both the top-level
+    buy_gate_helpers submodule (log_indicator_evaluation also in buy_decision); save_ai_log is imported in both the top-level
     orchestrator and the sell_decision submodule, so both sites are patched.
     """
     with (
-        patch("app.trading_engine.signal_processor.buy_decision.log_order_to_history", new_callable=AsyncMock),
+        patch("app.trading_engine.signal_processor.buy_gate_helpers.log_order_to_history", new_callable=AsyncMock),
+        patch(
+            "app.trading_engine.signal_processor.buy_gate_helpers.log_indicator_evaluation",
+            new_callable=AsyncMock,
+        ),
         patch("app.trading_engine.signal_processor.buy_decision.log_indicator_evaluation", new_callable=AsyncMock),
         patch("app.trading_engine.signal_processor.save_ai_log", new_callable=AsyncMock),
         patch("app.trading_engine.signal_processor.sell_decision.save_ai_log", new_callable=AsyncMock),
