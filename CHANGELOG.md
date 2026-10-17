@@ -6,6 +6,15 @@
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
 
+## [v3.63.7] - 2026-10-17
+
+### Fixed
+
+- Indicator calculators now reject zero, negative, or non-integer periods
+  with a clear error instead of silently computing garbage through Python
+  slicing — bad periods in a bot config fail loud on that pair instead of
+  producing meaningless signals.
+
 ## [v3.63.6] - 2026-10-17
 
 ### Fixed
