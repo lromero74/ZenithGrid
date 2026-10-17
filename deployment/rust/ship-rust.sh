@@ -33,7 +33,7 @@ cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
 cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/zenithgrid-stream-rs.service \
     deployment/rust/nginx-zenithgrid-fedora.conf "$STAGE/"
 python3 deployment/rust/nginx_rust_map.py parity/route_ledger.json > "$STAGE/rust-routes.conf"
-cp deployment/rust/activate-rust-release.sh deployment/rust/bench_routes.py deployment/rust/live_parity.py \
+cp deployment/prune-releases.sh deployment/rust/activate-rust-release.sh deployment/rust/bench_routes.py deployment/rust/live_parity.py \
     deployment/rust/hostauth.py deployment/rust/compare_stream.py "$STAGE/"
 
 echo "== upload"
@@ -43,6 +43,12 @@ rm -rf "$STAGE"
 
 echo "== activate"
 ssh "$SSH_TARGET" "bash ~/ZenithGrid-rs/releases/$TAG/activate-rust-release.sh $TAG"
+
+echo "== prune old releases (newest ${RUST_RELEASES_KEEP:-5} + current + previous; tmp/ older than 1 day)"
+ssh "$SSH_TARGET" "B=\$HOME/ZenithGrid-rs; bash \$B/releases/$TAG/prune-releases.sh \$B/releases 'rust-[0-9]*' ${RUST_RELEASES_KEEP:-5} \
+    \$(basename \"\$(readlink \$B/current)\") \$(basename \"\$(readlink \$B/previous 2>/dev/null || echo none)\"); \
+    [ -d \$B/tmp ] && find \$B/tmp -mindepth 1 -maxdepth 1 -mtime +1 -exec rm -rf -- {} + || true" \
+    || echo "WARNING: release prune failed (activation already succeeded)"
 
 echo "== benchmark (Python baseline vs Rust, on the prod host)"
 ssh "$SSH_TARGET" "python3 ~/ZenithGrid-rs/releases/$TAG/bench_routes.py ~/ZenithGrid-rs/releases/$TAG/route_ledger.json --tag $TAG" \
