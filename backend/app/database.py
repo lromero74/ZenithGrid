@@ -117,7 +117,11 @@ if settings.is_postgres:
     _rp = get_resource_plan()
     _noncritical_engine_kwargs["pool_size"] = _rp.noncritical_pool_size
     _noncritical_engine_kwargs["max_overflow"] = _rp.noncritical_pool_overflow
-    assert _rp.noncritical_pool_size + _rp.noncritical_pool_overflow <= NONCRITICAL_POOL_MAX
+    if _rp.noncritical_pool_size + _rp.noncritical_pool_overflow > NONCRITICAL_POOL_MAX:
+        raise RuntimeError(
+            f"non-critical pool slice {_rp.noncritical_pool_size}+{_rp.noncritical_pool_overflow} "
+            f"exceeds NONCRITICAL_POOL_MAX={NONCRITICAL_POOL_MAX}"
+        )
     _noncritical_engine_kwargs["pool_timeout"] = NONCRITICAL_POOL_TIMEOUT
     # Same search_path as the write/read pools so unqualified table names in
     # raw SQL resolve identically on non-critical sessions.
