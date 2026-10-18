@@ -76,6 +76,14 @@
       "list_speculative_weights_proposals"
     ]
   },
+  "backend/app/accounts_routers/blacklist_liquidation_router.py": {
+    "classes": {},
+    "functions": [
+      "_response",
+      "get_blacklist_liquidation_settings",
+      "update_blacklist_liquidation_settings"
+    ]
+  },
   "backend/app/ai_team/agent_memory.py": {
     "classes": {
       "AgentMemory": [
@@ -4460,8 +4468,10 @@
       "_row_applies_to_exchange",
       "category_from_reason",
       "category_of",
+      "effective_blacklist_entries",
       "filter_pairs_by_allowed_categories",
       "get_account_exchange",
+      "is_liquidation_eligible",
       "reset_account_exchange_cache",
       "resolve_blacklist_entries"
     ]
@@ -4868,6 +4878,16 @@
       "get_ban_snapshot",
       "refresh_ban_snapshot",
       "run_ban_monitor_once"
+    ]
+  },
+  "backend/app/services/monitors/blacklist_liquidation_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_base_symbol",
+      "_eligible_position_ids",
+      "_liquidate_one",
+      "liquidate_account",
+      "run_blacklist_liquidation_once"
     ]
   },
   "backend/app/services/monitors/debt_ceiling_monitor.py": {
@@ -6253,6 +6273,13 @@
       "execute_perps_open"
     ]
   },
+  "backend/app/trading_engine/position_close_service.py": {
+    "classes": {},
+    "functions": [
+      "close_position_at_market",
+      "is_closed_as_dust"
+    ]
+  },
   "backend/app/trading_engine/position_manager.py": {
     "classes": {},
     "functions": [
@@ -6298,6 +6325,7 @@
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
       "_post_sell_operations",
+      "_remainder_meets_minimums",
       "record_unconfirmed_fill"
     ]
   },

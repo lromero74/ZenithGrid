@@ -111,6 +111,46 @@ def resolve_blacklist_entries(rows: Iterable[Any], exchange: str) -> Dict[str, A
     return best
 
 
+async def effective_blacklist_entries(
+    db: AsyncSession,
+    symbols: Iterable[str],
+    user_id: Optional[int],
+    exchange: str = "coinbase",
+) -> Dict[str, Any]:
+    """The effective BlacklistedCoin row per symbol for one user's view.
+
+    Single lookup shared by the buy gate, the category filter and the
+    blacklist auto-liquidation job: the user's own row beats a global row
+    (so a personal [APPROVED] overrides a global blacklist), rows scoped to
+    another exchange never apply. Symbols with no row are absent.
+    """
+    from sqlalchemy import or_
+
+    from app.models import BlacklistedCoin
+
+    wanted = {str(sym).upper() for sym in symbols}
+    if not wanted:
+        return {}
+    owner_clause = BlacklistedCoin.user_id.is_(None)
+    if user_id is not None:
+        owner_clause = or_(owner_clause, BlacklistedCoin.user_id == user_id)
+    result = await db.execute(
+        select(BlacklistedCoin).where(BlacklistedCoin.symbol.in_(wanted), owner_clause)
+    )
+    return resolve_blacklist_entries(result.scalars().all(), exchange)
+
+
+def is_liquidation_eligible(row: Any) -> bool:
+    """Whether an effective blacklist row is a true blacklist (safe to auto-sell).
+
+    Only a human/AI blacklist qualifies: NULL reason, ``[BLACKLISTED]`` or an
+    unprefixed reason. [APPROVED]/[BORDERLINE]/[QUESTIONABLE]/[MEME] are
+    tradeable categories and [DELIST_RISK] is classifier-owned, so none of
+    those may ever trigger an automatic sale.
+    """
+    return category_from_reason(getattr(row, "reason", None)) == "BLACKLISTED"
+
+
 async def filter_pairs_by_allowed_categories(
     db: AsyncSession,
     trading_pairs: List[str],
@@ -127,8 +167,6 @@ async def filter_pairs_by_allowed_categories(
     if not allowed_categories:
         return trading_pairs
 
-    from app.models import BlacklistedCoin
-
     base_currencies = set()
     pair_to_base = {}
     for pair in trading_pairs:
@@ -137,18 +175,8 @@ async def filter_pairs_by_allowed_categories(
             base_currencies.add(base.upper())
             pair_to_base[pair] = base.upper()
 
-    from sqlalchemy import or_
-
-    owner_clause = BlacklistedCoin.user_id.is_(None)
-    if user_id is not None:
-        owner_clause = or_(owner_clause, BlacklistedCoin.user_id == user_id)
-    result = await db.execute(
-        select(BlacklistedCoin).where(BlacklistedCoin.symbol.in_(base_currencies), owner_clause)
-    )
-    currency_categories = {
-        symbol: category_from_reason(entry.reason)
-        for symbol, entry in resolve_blacklist_entries(result.scalars().all(), exchange).items()
-    }
+    entries = await effective_blacklist_entries(db, base_currencies, user_id, exchange)
+    currency_categories = {symbol: category_from_reason(entry.reason) for symbol, entry in entries.items()}
 
     normalized_allowed = {str(category).upper() for category in allowed_categories}
     filtered_pairs = []
