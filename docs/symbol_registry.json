@@ -3420,6 +3420,13 @@
       "update_position_settings"
     ]
   },
+  "backend/app/position_routers/position_blacklisted_router.py": {
+    "classes": {},
+    "functions": [
+      "_base_symbol",
+      "get_blacklisted_positions_by_account"
+    ]
+  },
   "backend/app/position_routers/position_exit_progress_router.py": {
     "classes": {},
     "functions": [

@@ -128,6 +128,10 @@ export const positionsApi = {
     api.get<Record<number, ExitProgress>>('/positions/exit-progress/by-account', {
       params: { account_id: accountId },
     }).then((res) => res.data),
+  getBlacklistedByAccount: (accountId: number) =>
+    api.get<{ position_ids: number[] }>('/positions/blacklisted/by-account', {
+      params: { account_id: accountId },
+    }).then((res) => res.data),
   getPageSummary: (accountId: number) =>
     api.get<{
       completed_stats: CompletedStats;
