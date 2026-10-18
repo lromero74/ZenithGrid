@@ -232,7 +232,7 @@ class TestForceClosePosition:
     """Tests for force_close_position endpoint."""
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_succeeds(self, mock_get_client, mock_registry, mock_engine_cls, db_session):
@@ -267,7 +267,7 @@ class TestForceClosePosition:
         assert mock_engine_instance.execute_sell.await_args.kwargs.get("force_market") is True
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_cancels_limit_and_force_markets(
@@ -303,7 +303,7 @@ class TestForceClosePosition:
         assert sold_pos.closing_via_limit is False
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_no_trade_returns_409(
@@ -330,6 +330,37 @@ class TestForceClosePosition:
             )
         assert exc_info.value.status_code == 409
 
+    @pytest.mark.asyncio
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
+    @patch("app.strategies.StrategyRegistry")
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_dust_close_is_success_not_409(
+        self, mock_get_client, mock_registry, mock_engine_cls, db_session,
+    ):
+        """execute_sell closes the deal as dust (no trade): that is success, and exit_reason is manual."""
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_dust@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+
+        mock_exchange = AsyncMock()
+        mock_exchange.get_current_price = AsyncMock(return_value=0.03)
+        mock_get_client.return_value = mock_exchange
+        mock_registry.get_strategy.return_value = MagicMock()
+
+        async def dust_close(position, **kwargs):
+            position.status = "closed"
+            return None, 0.0, 0.0
+
+        mock_engine = AsyncMock()
+        mock_engine.execute_sell = AsyncMock(side_effect=dust_close)
+        mock_engine_cls.return_value = mock_engine
+
+        result = await force_close_position(position_id=pos.id, db=db_session, current_user=user)
+        assert "closed successfully" in result["message"]
+        assert pos.exit_reason == "manual"
+
     class _LimitOnlyError(Exception):
         """Mimics the httpx.HTTPStatusError Coinbase raises for a limit-only book."""
         def __init__(self):
@@ -342,7 +373,7 @@ class TestForceClosePosition:
 
     @pytest.mark.asyncio
     @patch("app.services.order_validation.get_product_minimums", new_callable=AsyncMock)
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_limit_only_auto_falls_back_to_limit(
@@ -376,7 +407,7 @@ class TestForceClosePosition:
         mock_exchange.create_limit_order.assert_awaited_once()
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_limit_only_no_bid_returns_clear_409(
@@ -441,7 +472,7 @@ class TestForceClosePosition:
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_slippage_guard_blocks(self, mock_get_client, mock_registry, mock_engine_cls, db_session):
@@ -476,7 +507,7 @@ class TestForceClosePosition:
         mock_engine_cls.assert_not_called()
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_slippage_guard_skip(self, mock_get_client, mock_registry, mock_engine_cls, db_session):
@@ -512,7 +543,7 @@ class TestForceClosePosition:
         assert result["profit_quote"] == 0.005
 
     @pytest.mark.asyncio
-    @patch("app.position_routers.position_actions_router.StrategyTradingEngine")
+    @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_force_close_slippage_guard_passes(self, mock_get_client, mock_registry, mock_engine_cls, db_session):

@@ -20,6 +20,7 @@ import { positionsApi } from '../services/api'
 import { usePermission } from '../hooks/usePermission'
 import { usePositionsData } from './positions/hooks/usePositionsData'
 import { useExitProgress } from './positions/hooks/useExitProgress'
+import { useBlacklistedPositions } from './positions/hooks/useBlacklistedPositions'
 import { usePositionMutations } from './positions/hooks/usePositionMutations'
 import { usePositionCloseRefresh } from './positions/hooks/usePositionCloseRefresh'
 import { usePositionFilters } from './positions/hooks/usePositionFilters'
@@ -99,6 +100,7 @@ export default function Positions() {
   } = usePositionsData({ selectedAccountId })
 
   const { exitProgressByPosition } = useExitProgress({ selectedAccountId })
+  const { blacklistedPositionIds } = useBlacklistedPositions({ selectedAccountId })
 
   // Use custom hooks for mutations
   const {
@@ -615,6 +617,7 @@ export default function Positions() {
                         aiOpinion={aiOpinionsByPosition?.[position.id] ?? null}
                         aiOpinionFetched={aiOpinionsFetched}
                         exitProgress={exitProgressByPosition[position.id] ?? null}
+                        isBlacklisted={blacklistedPositionIds.has(position.id)}
                         forceCardLayout={viewMode !== 'table'}
                         soDisplayLimit={soDisplayLimit}
                       />

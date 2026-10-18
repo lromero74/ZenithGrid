@@ -50,6 +50,29 @@ def _accumulate_close_totals(position: Any, quote_received: float, profit_quote:
     return total_profit
 
 
+async def _remainder_meets_minimums(
+    exchange: ExchangeClient, product_id: str, remainder_base: float, price: float,
+) -> bool:
+    """Whether a leftover could still be sold: base_min_size and quote_min_size x price.
+
+    An order below either exchange minimum is rejected, so such a remainder
+    is a crumb (full close) rather than an open deal that can never exit.
+    If the minimums cannot be determined, keep the lot-size-only behaviour.
+    """
+    from app.services.order_validation import validate_order_size
+
+    try:
+        valid, msg = await validate_order_size(
+            exchange, product_id, quote_amount=remainder_base * price, base_amount=remainder_base,
+        )
+    except Exception as e:  # unknown minimums: do not change the close decision
+        logger.warning("Could not check exchange minimums for %s remainder: %s", product_id, e)
+        return True
+    if not valid:
+        logger.info("  Remainder %.8f %s is below exchange minimums (%s): full close", remainder_base, product_id, msg)
+    return valid
+
+
 async def _create_sell_trade_record(
     db: AsyncSession,
     exchange: ExchangeClient,
@@ -91,7 +114,10 @@ async def _create_sell_trade_record(
     # crumb stays in the wallet) instead of leaving an open "dust" deal forever
     # (NMR deal #1182: sold 0.32 of 0.321 at a 0.01 increment).
     lot = 10 ** -get_base_precision(product_id)
-    remainder_sellable = (held - actual_base_sold) >= lot * 0.999999
+    remainder = held - actual_base_sold
+    remainder_sellable = remainder >= lot * 0.999999 and await _remainder_meets_minimums(
+        exchange, product_id, remainder, actual_price,
+    )
     is_partial = (
         held > 0 and actual_base_sold > 0 and actual_base_sold < held * 0.999 and remainder_sellable
     )

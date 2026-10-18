@@ -100,6 +100,18 @@ export const accountApi = {
     }).then((res) => res.data),
 };
 
+// Blacklist liquidation — per-account auto-sell of positions in blacklisted coins.
+export interface BlacklistLiquidationSettings {
+  auto_liquidate_blacklisted: boolean;
+}
+
+export const blacklistLiquidationApi = {
+  getSettings: (accountId: number) =>
+    api.get<BlacklistLiquidationSettings>(`/accounts/${accountId}/blacklist-liquidation-settings`).then((res) => res.data),
+  updateSettings: (accountId: number, settings: { auto_liquidate_blacklisted: boolean }) =>
+    api.put<BlacklistLiquidationSettings>(`/accounts/${accountId}/blacklist-liquidation-settings`, settings).then((res) => res.data),
+};
+
 
 export interface ActivityItem {
   date: string
