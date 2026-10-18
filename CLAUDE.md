@@ -58,6 +58,7 @@ The tag `v3.54.1` is the frozen snapshot of the Python backend at the fork point
 
 - **Prod deploys a tag, never a branch tip.** On the host: `git fetch --tags origin && git checkout vX.Y.Z`, then check `git describe --tags --exact-match`. Until v4.0.0 ships, every prod release is a `v3.*` tag cut on `release/v3.x`.
 - **v3 work** (anything prod needs now: fixes, features, security) branches from `release/v3.x`, merges back into it with `--no-ff`, and is tagged there. Then **forward-merge `release/v3.x` into `main`** in the same session so v4 never loses a v3 fix. Never merge `main` into `release/v3.x`. Backports go the other way by cherry-pick, only when needed.
+- **Lineage guard:** before merging anything into `release/v3.x`, run `python3 scripts/check_release_lineage.py <branch>`; it must print `lineage OK` (it fails if the branch carries main-only commits).
 - **v4 work** (Rust, parity harness, migration plumbing) branches from `main` and merges into `main`. Rust strangler releases are tagged **`rust-X.Y.Z`** (they rank below `v3.*` in `git tag --sort=-version:refname`) and shipped with `deployment/rust/ship-rust.sh`. **Never create any `v4.*` tag before the v4.0.0 release**: prod reads the highest fetched tag as "latest", so a stray v4 tag shows up on the live v3 app.
 - **Tests never trade against a live account.** The parity suite enforces this (`parity/safety.py`: credential scrub, parity-only database, outbound network blocked); keep every new test inside those guards.
 - **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `release/v3.x` and reaches `main` through the forward merge.
@@ -317,7 +318,7 @@ Use `/shipit` or follow the equivalent steps below for the full process. No sepa
    - Update `CHANGELOG.md` (user-facing plain language, Keep a Changelog format)
    - Update `docs/architecture/index.json` version field
 3. Commit with all code + all documentation updates together
-4. Merge to `release/v3.x` (--no-ff) for v3 releases (see Release Lines), then forward-merge `release/v3.x` into `main`
+4. Step 0: `python3 scripts/check_release_lineage.py <branch>` must print `lineage OK`. Merge to `release/v3.x` (--no-ff) for v3 releases (see Release Lines), then forward-merge `release/v3.x` into `main`
 5. **Tag BEFORE deploy** — version is read live from git tags
 6. Push `release/v3.x`, `main`, and the tag
 7. Deploy to **fedora.local** using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
