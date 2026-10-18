@@ -20,7 +20,6 @@ Offline notes (parity blocks network, seed accounts carry no API keys):
 import pytest
 
 import seed
-from harness import RBAC_GAP
 
 REQ = "POST /api/friends/request"
 CSENT = "DELETE /api/friends/requests/sent/{request_id}"
@@ -471,7 +470,7 @@ def test_set_display_name_no_permission_gate(pair):
     pair.call("PUT", "/api/users/display-name", token=OTHER_TOK,
               json_body={"display_name": "fourth"},
               tables=["auth.users"],
-              ignore_columns=USER_MASK).assert_rbac_gap(RBAC_GAP)
+              ignore_columns=USER_MASK).assert_same()
 
 
 @pytest.mark.covers(DPUT)
@@ -661,7 +660,7 @@ def test_telegram_put_create(pair):
               token=seed.token(seed.BLOCKED_TARGET_ID),
               json_body={"bot_token": "newtok", "chat_id": "777"},
               tables=TG_TABLES,
-              ignore_columns=TG_MASK).assert_rbac_gap(RBAC_GAP)
+              ignore_columns=TG_MASK).assert_same()
 
 
 @pytest.mark.covers(TPUT)
@@ -695,7 +694,7 @@ def test_telegram_put_enable_mints_secret(pair):
                          "notify_order_filled": False},
               tables=TG_TABLES,
               ignore_columns=[*TG_MASK, "system.telegram_settings.webhook_secret"],
-              ignore={"webhook_secret_preview"}).assert_rbac_gap(RBAC_GAP)
+              ignore={"webhook_secret_preview"}).assert_same()
 
 
 @pytest.mark.covers(TPUT)
@@ -726,7 +725,7 @@ def test_telegram_delete_existing(pair):
 @pytest.mark.covers(TDEL)
 def test_telegram_delete_missing(pair):
     pair.call("DELETE", "/api/telegram/settings",
-              token=seed.token(seed.BLOCKED_TARGET_ID)).assert_rbac_gap(RBAC_GAP)
+              token=seed.token(seed.BLOCKED_TARGET_ID)).assert_same()
 
 
 @pytest.mark.covers(TDEL)

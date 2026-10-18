@@ -80,6 +80,18 @@ this is what it means in this repo.)
   reporting plateaus or regressions (progress dropping, gaps rising, 429s, stuck
   live gaps, evaluations blocked) as they happen. A deploy is not successful
   until warmup has completed and trading is happening.
+- **Watch tasked agents for quiet/lost state** (HUMAN-backed family rule,
+  2026-10-14): a tasked agent that goes silent or loses its model gets
+  evaluated via session attach (`capture-pane`), steered back or reconnected,
+  and every tasking arms a watch on its expected verdict/output. Applies
+  especially to freebuff seats.
+- **Solo review rule** (HUMAN refinement, 2026-10-14, supersedes HUMAN-escalation:
+  the HUMAN is not the review backstop): when you are all you have, use another
+  instance of yourself — cross-instance review is legitimate gate review, always
+  paired with the absentee's post-hoc fresh-eyes on return. Whenever an alternate
+  model is available, bring it in over single-model ships; single-model ships
+  always owe alternate-model eyes. A solo agent of any model spawns its
+  own-model subagent for coding and works adversarially with it.
 - **The orchestrator does not code:** it plans, briefs cheaper agents, reviews,
   verifies, integrates and documents; it codes itself only for deep
   investigation or when the agents aren't getting it.
@@ -99,6 +111,14 @@ this is what it means in this repo.)
 - **Test first (TDD).** Write the failing test before the implementation.
 - **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript:
   `npx tsc --noEmit`. Tests must pass with **zero failures and zero warnings**.
+- **Self-heal (Louis, 2026-10-17).** Never ship a gate failure you can fix
+  yourself, and never leave one for the next agent to find post-hoc. Re-run
+  the FULL gate set (`select_tests --run`, registry `--verify`, version
+  consistency, lint) on the FINAL sha — after every commit, including
+  review-fix and version-bump commits, not just the reviewed one. If you
+  discover someone else's shipped defect that is safe to fix (stale snapshot,
+  doc drift), fix it yourself through the normal REVIEW-REQ gate instead of
+  only reporting it. A green gate on a stale sha is not a green release.
 - **Never silently drop code.** `git diff` before staging; confirm any deleted
   logic was intentional.
 - **Always update `CHANGELOG.md`** (Keep a Changelog format, user-facing language)

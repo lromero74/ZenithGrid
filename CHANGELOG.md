@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
+
 ## [v3.63.14] - 2026-10-17
 
 ### Fixed
@@ -298,29 +302,11 @@
 
 ### Added
 
-- Per-safety-order conditions (`safety_order_overrides` in `strategy_config`, a list of
-  `{order_number, mode: 'escalate' | 'custom', conditions}` per the frontend wire contract): order 2+ can either
-  escalate to the global conditions with bumped per-condition timeframes (`escalate`, bumps ride inside
-  `conditions`) or replace the shared set entirely (`custom`). Orders without their own entry inherit the
-  nearest-lower order's resolved set; the global `safety_order_conditions` stays the fallback and bots without the
-  key behave exactly as before. One tick still places a single cascade event covering levels N..M, with per-fill
-  diagnostics (matched range, per-level set source, timeframes evaluated). Save-time validation rejects bad order
-  numbers (zero/negative/out-of-range/non-integer), duplicates, bad modes, per-order sizing/spacing/deviation keys,
-  empty custom sets, UI-state keys (`so_custom_enabled`/`so_mode`/`so_draft`/`so_custom_*`), and bad grace budgets —
-  every rejection carries a named error code shared with the UI (warnings carry `{code, order_number?, message}`
-  for per-row mapping), and `build_so_condition_preview` resolves inheritance backend-side into the exact
-  `POST /bots/so-condition-preview` response shape (`{orders: [{order_number, source, summary, inherited, fills}]}`,
-  grace-range rows report source `grace`) so the UI only renders. Router wiring for that endpoint (and embedding
-  `POST /bots/so-condition-preview` (`{strategy_config, product_ids}` → `{orders}` verbatim) and every
-  validate-config response now embeds the same block as `so_condition_preview`. No migration: purely additive.
-- Grace-budget cap (`grace_budget_pct: number | null` + `grace_budget_pct_by_market: Record<string, number | null>`,
-  market > bot precedence): bounds the just-in-time grace overallocation to a percent of the deal's original
-  configured budget. `grace_budget_pct_by_pair` was dropped (no wire key, no UI) — any presence is rejected at save
-  time as `GRACE_BUDGET_INVALID`. Null/omitted means today's unbounded grace (including per-market null); non-numeric
-  or <= 0 values are rejected at save time. The baseline is recomputed deterministically every cycle from the deal's
-  frozen `strategy_config_snapshot` (base + configured safety-order sizing, no grace) instead of a cached
-  `max_quote_allowed` snapshot, so the cap binds across cycles, restarts, and the `_shared.py` JIT expansion with no
-  transient position state.
+- Safety orders can now use their own entry conditions per order: later orders either escalate the bot's shared
+  conditions to longer timeframes or use a fully custom set, with a live preview in the editor. Bots without
+  per-order settings behave exactly as before.
+- New grace-budget cap: optionally limit how far bonus (grace) safety orders may over-allocate, as a percent of
+  the deal's configured budget, per bot or per market. Left unset, behavior is unchanged.
 
 ### Fixed
 

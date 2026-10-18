@@ -50,6 +50,10 @@ from app.trading_engine.signal_processor.post_admission_checks import (
     _enforce_sellable_floor,
     _run_post_admission_checks,
 )
+from app.services.rebalance.rebalancer_gates import (
+    is_rebalancer_gated,
+    release_stale_rebalancer_gate,
+)
 from app.trading_engine.signal_processor.buy_ceiling_reservation import (
     _bot_ceiling_reservations,
     _CeilingReservation,
@@ -225,6 +229,18 @@ async def _run_new_position_preflight(
     """
     db, bot, strategy = ctx.db, ctx.bot, ctx.strategy
     product_id = ctx.product_id
+
+    # Rebalancer fence (deposit-overallocation): while THIS bot is gated, refuse
+    # new base orders — exits and DCA on existing positions never enter this
+    # preflight, so they keep running. A stale gate releases (loud log) first.
+    if is_rebalancer_gated(bot.id):
+        if not release_stale_rebalancer_gate(bot.id):
+            reason = (
+                "Rebalancer gate: new base orders blocked until rebalanced"
+                f" (bot {bot.id})"
+            )
+            logger.info(f"  ⏸ {product_id} blocked: {reason}")
+            return True, reason, open_positions_count
 
     # Skip stable/pegged pairs (layer-2 safety check)
     skip_stable = bot.strategy_config.get("skip_stable_pairs", True) if bot.strategy_config else True

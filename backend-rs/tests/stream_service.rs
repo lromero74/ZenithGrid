@@ -267,14 +267,24 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
 
     // Wait for reconnects (each shard's first socket is dropped after replay) and checkpoints.
     let mut health = Value::Null;
-    // 120s real-time budget: the REST rate limiter paces on the wall clock
-    // (not the accelerated sim clock), and under full-suite CPU contention
-    // repair needs more real seconds than it does running in isolation.
-    // Observed 2026-09-30: a contended run completed all 26 repair series
-    // with zero errors yet still showed healthy:0 at 60s (repair in flight),
-    // failing the healthy assertion below. The loop breaks early on success
-    // so the common case stays fast; only stuck runs pay the longer tail.
-    for _ in 0..1200 {
+    // Wait on observable progress, not a wall-clock budget. The shared REST
+    // budget meters per-owner requests in 60 REAL-second windows (that is the
+    // exchange's real rate limit, so it must not follow the 60x sim clock).
+    // Whether the startup repair job also covers the reconnect gaps is a race
+    // with the scheduler; when it doesn't, the next repair job blocks until
+    // the owner's 60 s window rolls, and under load that can repeat for a
+    // few windows (observed: runs healing at ~65 s, and runs still all-gap at
+    // 120 s with the second repair job blocked on the budget window). So: succeed as soon as the condition holds; fail only
+    // if the service makes no progress for several budget windows (stall), or
+    // on a generous hang-guard ceiling.
+    const STALL_LIMIT: Duration = Duration::from_secs(150); // > 2 budget windows
+    const HANG_GUARD: Duration = Duration::from_secs(600);
+    let started = std::time::Instant::now();
+    let mut last_progress = (std::time::Instant::now(), String::new());
+    loop {
+        if started.elapsed() > HANG_GUARD || last_progress.0.elapsed() > STALL_LIMIT {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(100)).await;
         let raw: Option<String> = redis::cmd("GET")
             .arg(SHADOW_HEALTH_KEY)
@@ -283,6 +293,18 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             .unwrap();
         if let Some(raw) = raw {
             health = serde_json::from_str(&raw).unwrap();
+            let signature = format!(
+                "{}|{}|{}|{}|{}|{}",
+                health["repair"]["jobs"],
+                health["repair"]["series_completed"],
+                health["repair"]["in_flight"],
+                health["canonical"]["finalized"],
+                health["series_health"],
+                health["guard_actions"],
+            );
+            if signature != last_progress.1 {
+                last_progress = (std::time::Instant::now(), signature);
+            }
             let reconnects: u64 = health["shards"]
                 .as_array()
                 .unwrap()
@@ -421,6 +443,64 @@ async fn shadow_service_streams_recorded_frames_into_its_own_namespace() {
             .count();
     }
     assert!(canonical_minutes > 0, "no canonical minute was persisted");
+
+    // Close feed: ordered close/amend entries, contiguous seq per process
+    // generation, candle bytes as the history lists encode them.
+    assert!(
+        health["close_feed_appended"].as_u64().unwrap() > 0,
+        "{health:#}"
+    );
+    assert_eq!(health["close_feed_failures"], json!(0), "{health:#}");
+    let feed: Vec<(String, HashMap<String, String>)> = redis::cmd("XRANGE")
+        .arg("zenith:market-stream-rs:closes")
+        .arg("-")
+        .arg("+")
+        .query_async(&mut conn)
+        .await
+        .unwrap();
+    assert!(!feed.is_empty());
+    let mut history_rows = std::collections::HashSet::new();
+    let mut list_keys = keys(
+        &mut conn,
+        "zenith:market-stream-rs:candle-history:*:ONE_MINUTE",
+    )
+    .await;
+    list_keys.extend(
+        keys(
+            &mut conn,
+            "zenith:market-stream-rs:candle-history:*:FIVE_MINUTE",
+        )
+        .await,
+    );
+    for key in list_keys {
+        let rows: Vec<String> = redis::cmd("LRANGE")
+            .arg(&key)
+            .arg(0)
+            .arg(-1)
+            .query_async(&mut conn)
+            .await
+            .unwrap();
+        history_rows.extend(rows);
+    }
+    let (mut closes, mut amends, mut identical) = (0, 0, 0);
+    let mut last_seq: HashMap<String, u64> = HashMap::new();
+    for (_, f) in &feed {
+        assert_eq!(f["v"], "1");
+        match f["kind"].as_str() {
+            "close" => closes += 1,
+            "amend" => amends += 1,
+            other => panic!("unknown kind {other}"),
+        }
+        decode_candle(&f["product"], &f["timeframe"], &f["candle"]).expect("feed candle decodes");
+        if history_rows.contains(&f["candle"]) {
+            identical += 1;
+        }
+        let seq: u64 = f["seq"].parse().unwrap();
+        let prev = last_seq.insert(f["gen"].clone(), seq).unwrap_or(0);
+        assert_eq!(seq, prev + 1, "seq gap within gen {}", f["gen"]);
+    }
+    assert!(closes > 0 && amends > 0, "closes={closes} amends={amends}");
+    assert!(identical > 0, "no feed candle matches a history entry");
 
     // Each socket subscribed exactly the planned messages for its shard.
     let rest_products: Vec<Value> = products

@@ -12,7 +12,7 @@
 //! requires an explicit opt-in that nothing sets during the shadow stage.
 //! The service reads only public market data and never trades.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,7 +26,10 @@ use tokio_tungstenite::tungstenite::Message;
 use super::backfill::{
     BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
 };
-use super::checkpoint::{CandleCheckpointStore, Namespace};
+use super::checkpoint::{
+    CandleCheckpointStore, DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH, FlushMode, Namespace,
+};
+use super::close_feed::{CloseFeed, FeedKind, repair_amends};
 use super::close_finalizer::{
     CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS, CanonicalCloseFinalization, CanonicalCloseFinalizer,
     FinalizerTelemetry,
@@ -57,6 +60,8 @@ pub const CLOSE_SETTLE_SECONDS: f64 = 3.5;
 /// Maximum series checkpointed in one flush tick, so a huge dirty set still
 /// fits the flush deadline; the remainder stays dirty for the next tick.
 const MAX_CHECKPOINT_SERIES_PER_TICK: usize = 250;
+/// Recent per-EVAL microsecond samples kept for the health p95.
+const CHECKPOINT_EVAL_RING: usize = 256;
 /// One flush tick's shared checkpoint deadline.
 const CHECKPOINT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// The release tag baked in by ship-rust.sh (`ZENITH_RELEASE`), else the crate version.
@@ -107,6 +112,14 @@ pub struct StreamConfig {
     pub health_interval: Duration,
     pub checkpoint_interval: Duration,
     pub checkpoint_ttl_seconds: i64,
+    /// Kill-switch for the incremental checkpoint wire shape: `1` forces the
+    /// legacy full-window EVAL on the live path (rollback without a binary
+    /// change). Repair/resume always use full-send explicitly.
+    pub checkpoint_full_send: bool,
+    /// Per-flush ceiling on legacy full-window EVAL wire bytes
+    /// (T-shadow-lua-hotpath throttle): over-budget full-sends wait for the
+    /// next flush instead of hogging valkey. Latest-only EVALs always flow.
+    pub checkpoint_max_full_send_bytes: u64,
     /// Public REST capacity shared by the stream's owners (0 disables
     /// canonical finalization AND candle-history repair: rollback switch).
     pub rest_requests_per_minute: i64,
@@ -115,6 +128,8 @@ pub struct StreamConfig {
     pub repair_interval: Duration,
     /// market_stream.config.resolve_stream_rest_profile.
     pub rest_profile: RestProfile,
+    /// `ZENITH_STREAM_CLOSE_FEED=0` disables the close feed (default on).
+    pub close_feed: bool,
 }
 
 impl StreamConfig {
@@ -177,6 +192,11 @@ impl StreamConfig {
                 1.0,
             )?),
             checkpoint_ttl_seconds: 86_400,
+            checkpoint_full_send: env("ZENITH_STREAM_CHECKPOINT_FULL_SEND").as_deref() == Some("1"),
+            checkpoint_max_full_send_bytes: parse_full_send_budget_bytes(num(
+                "ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES",
+                DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH as f64,
+            )?)?,
             rest_requests_per_minute: {
                 let rpm = num("ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE", 48.0)?;
                 if rpm != 0.0 && !(4.0..=360.0).contains(&rpm) {
@@ -194,6 +214,7 @@ impl StreamConfig {
                 }
                 Duration::from_secs_f64(secs)
             },
+            close_feed: env("ZENITH_STREAM_CLOSE_FEED").as_deref() != Some("0"),
             rest_profile: resolve_rest_profile(
                 env("ZENITH_STREAM_REST_PROFILE")
                     .as_deref()
@@ -575,12 +596,34 @@ struct Stats {
     pipeline_errors: u64,
     checkpoint_writes: u64,
     checkpoint_failures: u64,
+    checkpoint_incremental: u64,
+    checkpoint_fallback: u64,
+    checkpoint_forced_heals: u64,
+    checkpoint_deferred: u64,
+    checkpoint_evals: u64,
+    checkpoint_eval_bytes: u64,
+    checkpoint_eval_usec: u64,
+    checkpoint_eval_max_usec: u64,
+    checkpoint_eval_usecs: VecDeque<u64>,
     restored_series: usize,
     dropped_after_gap: u64,
     /// Coverage-guard actions applied, by kind.
     guard_actions: BTreeMap<&'static str, u64>,
     shards: BTreeMap<i64, ShardStats>,
     last_error: Option<String>,
+}
+
+/// Integer mean of a cumulative counter over its event count; 0 with no events.
+fn avg(total: u64, count: u64) -> u64 {
+    total.checked_div(count).unwrap_or(0)
+}
+
+/// Incremental checkpoint hit rate: accepted incrementals over every
+/// incremental-mode series write (accepted + full-send fallbacks); None
+/// (JSON null) before any such write.
+fn hit_rate(incremental: u64, fallback: u64) -> Option<f64> {
+    let total = incremental + fallback;
+    (total > 0).then(|| incremental as f64 / total as f64)
 }
 
 fn backoff(attempt: u32, max: Duration) -> Duration {
@@ -681,6 +724,11 @@ struct Actor {
     checkpoints: CandleCheckpointStore<MultiplexedConnection>,
     redis: MultiplexedConnection,
     dirty: HashSet<(String, String)>,
+    /// Ordered close/amend feed (close_feed.rs), flushed on the checkpoint tick.
+    feed: CloseFeed,
+    /// Series whose history was committed by the latest checkpoint flush; the
+    /// feed releases only entries whose history is already written.
+    history_committed: HashSet<(String, String)>,
     stats: Stats,
     started_at: DateTime<Utc>,
     requirements_version: Option<String>,
@@ -818,7 +866,7 @@ impl Actor {
                     parsed.heartbeat,
                 ) {
                     Ok(published) => {
-                        self.record_published(&published);
+                        self.record_published(&published, FeedKind::Close);
                         self.queue_canonical(&published, received_at);
                     }
                     Err(e) => {
@@ -854,13 +902,16 @@ impl Actor {
                     // quiet-key/live-gap/telemetry bookkeeping, matching Python.
                     match *result {
                         Ok(result) => {
-                            if let Err(e) = apply_startup_repair_result(
+                            let before = self.snapshot_series(result.completed.keys());
+                            let applied = apply_startup_repair_result(
                                 &mut self.pipeline,
                                 &mut self.repair_state,
                                 &job,
                                 &result,
                                 interval,
-                            ) {
+                            );
+                            self.feed_repair_amends(&before);
+                            if let Err(e) = applied {
                                 self.stats.pipeline_errors += 1;
                                 self.stats.last_error = Some(format!("startup repair apply: {e}"));
                             }
@@ -871,13 +922,16 @@ impl Actor {
                 }
                 match *result {
                     Ok(result) => {
-                        match apply_repair_result(
+                        let before = self.snapshot_series(result.completed.keys());
+                        let applied = apply_repair_result(
                             &mut self.pipeline,
                             &mut self.repair_state,
                             &job,
                             &result,
                             interval,
-                        ) {
+                        );
+                        self.feed_repair_amends(&before);
+                        match applied {
                             Ok(progress_pending) => self.repair_progress_pending = progress_pending,
                             Err(e) => {
                                 self.repair_progress_pending = false;
@@ -893,6 +947,40 @@ impl Actor {
                     }
                 }
             }
+        }
+    }
+
+    /// Stored histories of the series a repair is about to rewrite.
+    fn snapshot_series<'a>(
+        &self,
+        keys: impl Iterator<Item = &'a (String, String)>,
+    ) -> HashMap<(String, String), Vec<ClosedCandle>> {
+        if !self.feed.enabled() {
+            return HashMap::new();
+        }
+        keys.map(|(p, t)| {
+            (
+                (p.clone(), t.clone()),
+                self.pipeline.store.history(p, t).to_vec(),
+            )
+        })
+        .collect()
+    }
+
+    /// Repair rewrote stored candles: feed every start that is new (a filled
+    /// hole) or changed as an amend, oldest first (the consumer upserts).
+    fn feed_repair_amends(&mut self, before: &HashMap<(String, String), Vec<ClosedCandle>>) {
+        let mut keys: Vec<&(String, String)> = before.keys().collect();
+        keys.sort();
+        for key in keys {
+            let after = self.pipeline.store.history(&key.0, &key.1);
+            let changed = repair_amends(&before[key], after);
+            if changed.is_empty() {
+                continue;
+            }
+            self.feed.push_all(FeedKind::Amend, &changed);
+            self.history_committed.remove(key);
+            self.dirty.insert(key.clone());
         }
     }
 
@@ -923,9 +1011,14 @@ impl Actor {
         }
         match self.pipeline.apply_canonical_backfill(&completed, at) {
             Ok(published) => {
+                // Canonical values can rewrite candles deeper than the
+                // incremental token suffix: full-send those series once.
+                for series in completed.keys() {
+                    self.checkpoints.request_full_send(series.clone());
+                }
                 self.canonical.finalized += finalized.len() as u64;
                 self.canonical.published += published.len() as u64;
-                self.record_published(&published);
+                self.record_published(&published, FeedKind::Amend);
             }
             Err(e) => {
                 self.canonical.errors += 1;
@@ -983,17 +1076,31 @@ impl Actor {
             Ok(n) => self.stats.restored_series = n,
             Err(e) => self.stats.last_error = Some(e.to_string()),
         }
+        // Correction 3: no full-sends on the restore path — the restored
+        // window IS the stored window, so just hash it and SET the side key.
+        // Anything unprimed (or later diverged) heals through the normal -1
+        // path on its first tick, fail-safe.
+        let keys: Vec<(String, String)> = loaded.keys().cloned().collect();
+        let primed = self.checkpoints.prime_side_keys(&keys).await;
+        tracing::info!(
+            "stream: primed {} of {} restored side keys",
+            primed,
+            keys.len()
+        );
         tracing::info!(
             "stream: restored {} series from checkpoints",
             self.stats.restored_series
         );
     }
 
-    fn record_published(&mut self, published: &[ClosedCandle]) {
+    fn record_published(&mut self, published: &[ClosedCandle], kind: FeedKind) {
+        self.feed.push_all(kind, published);
         for c in published {
             *self.stats.published.entry(c.timeframe.clone()).or_insert(0) += 1;
-            self.dirty
-                .insert((c.product_id.clone(), c.timeframe.clone()));
+            let key = (c.product_id.clone(), c.timeframe.clone());
+            // A new feed entry makes the series' history stale until re-committed.
+            self.history_committed.remove(&key);
+            self.dirty.insert(key);
         }
     }
 
@@ -1030,6 +1137,22 @@ impl Actor {
         Ok(())
     }
 
+    /// Append queued close-feed entries (one pipeline, bounded by a timeout so a
+    /// stalled Redis cannot wedge the actor). Failures are counted, never fatal.
+    async fn flush_close_feed(&mut self) {
+        let mut conn = self.redis.clone();
+        let before = self.feed.pending_len() as u64;
+        if tokio::time::timeout(
+            CHECKPOINT_FLUSH_TIMEOUT,
+            self.feed.flush_ready(&mut conn, &self.history_committed),
+        )
+        .await
+        .is_err()
+        {
+            self.feed.failures += before;
+        }
+    }
+
     /// Checkpoint every touched series: newest stored candle + bounded history.
     ///
     /// Fault-isolated per series: one poisoned series fails alone, healthy
@@ -1058,25 +1181,82 @@ impl Actor {
             // No candles yet: nothing to save, stays clean.
             if let Some(last) = history.last() {
                 latest.push(last.clone());
-                histories.insert((p, t), history.to_vec());
+                // Latest-excluded contract: the checkpoint caller proves the
+                // pre-image window against the stored state, with the
+                // incoming latest travelling separately. Passing the full
+                // window (latest included) is fail-safe but never proves —
+                // the shape decision would read the latest as its own tail
+                // and every length/hash expectation would miss — so the
+                // unflushed latest is always split out here. Flushes with no
+                // new close (retries) decline into a full-send heal when the
+                // pre-image no longer matches; same end state, just slower.
+                let pre_image = history[..history.len() - 1].to_vec();
+                histories.insert((p, t), pre_image);
             }
         }
         if latest.is_empty() {
             return;
         }
+        let mode = if self.cfg.checkpoint_full_send {
+            FlushMode::Full
+        } else {
+            FlushMode::Incremental
+        };
         let summary = self
             .checkpoints
-            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT))
+            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT), mode)
             .await;
+        self.history_committed
+            .extend(summary.written.iter().cloned());
         self.stats.checkpoint_writes += summary.written.len() as u64;
         self.stats.checkpoint_failures += summary.failed.len() as u64;
+        self.stats.checkpoint_incremental += summary.incremental as u64;
+        self.stats.checkpoint_fallback += summary.fallback as u64;
+        self.stats.checkpoint_forced_heals += summary.forced_heals as u64;
+        self.stats.checkpoint_deferred += summary.deferred.len() as u64;
+        self.stats.checkpoint_evals += summary.evals as u64;
+        self.stats.checkpoint_eval_bytes += summary.eval_bytes;
+        self.stats.checkpoint_eval_usec += summary.eval_usecs.iter().sum::<u64>();
+        for usec in summary.eval_usecs {
+            self.stats.checkpoint_eval_max_usec = self.stats.checkpoint_eval_max_usec.max(usec);
+            if self.stats.checkpoint_eval_usecs.len() == CHECKPOINT_EVAL_RING {
+                self.stats.checkpoint_eval_usecs.pop_front();
+            }
+            self.stats.checkpoint_eval_usecs.push_back(usec);
+        }
+        tracing::debug!(
+            "stream: checkpoint flush mode={mode:?} written={} incremental={} fallback={} \
+             deferred={} evals={} bytes={} usec_total={}",
+            summary.written.len(),
+            summary.incremental,
+            summary.fallback,
+            summary.deferred.len(),
+            summary.evals,
+            summary.eval_bytes,
+            self.stats.checkpoint_eval_usec,
+        );
         if let Some((_, reason)) = summary.failed.last() {
             self.stats.last_error = Some(reason.clone());
         }
         // Retry next tick: the store still holds the content, but only for
-        // the series that actually failed.
+        // the series that actually failed — plus budget-deferred series,
+        // which were never attempted.
         self.dirty
             .extend(summary.failed.into_iter().map(|(s, _)| s));
+        self.dirty.extend(summary.deferred);
+    }
+
+    /// Nearest-rank p95 over the recent per-EVAL microsecond ring (each
+    /// sample is one EVAL's share of its pipeline batch, so this is the p95
+    /// of batch-attributed EVAL cost, not of isolated EVALs).
+    fn checkpoint_eval_p95(&self) -> u64 {
+        let n = self.stats.checkpoint_eval_usecs.len();
+        if n == 0 {
+            return 0;
+        }
+        let mut sorted: Vec<u64> = self.stats.checkpoint_eval_usecs.iter().copied().collect();
+        sorted.sort_unstable();
+        sorted[(n * 95).div_ceil(100).max(1).min(n) - 1]
     }
 
     fn health_doc(&mut self) -> Value {
@@ -1113,6 +1293,30 @@ impl Actor {
             "quarantined_trades": self.pipeline.quarantined_trade_count,
             "checkpoint_writes": self.stats.checkpoint_writes,
             "checkpoint_failures": self.stats.checkpoint_failures,
+            "close_feed_appended": self.feed.appended,
+            "close_feed_failures": self.feed.failures,
+            "close_feed_last_seq": self.feed.last_seq,
+            "checkpoint_incremental": self.stats.checkpoint_incremental,
+            "checkpoint_fallback": self.stats.checkpoint_fallback,
+            "checkpoint_forced_heals": self.stats.checkpoint_forced_heals,
+            "checkpoint_deferred": self.stats.checkpoint_deferred,
+            "checkpoint_incremental_hit_rate": hit_rate(
+                self.stats.checkpoint_incremental,
+                self.stats.checkpoint_fallback,
+            ),
+            "checkpoint_divert_reasons": {
+                "no_history_key": self.checkpoints.divert_reasons().no_history_key,
+                "short_history": self.checkpoints.divert_reasons().short_history,
+                "tail_mismatch": self.checkpoints.divert_reasons().tail_mismatch,
+                "no_desc": self.checkpoints.divert_reasons().no_desc,
+                "shape_none": self.checkpoints.divert_reasons().shape_none,
+                "prior_none": self.checkpoints.divert_reasons().prior_none,
+            },
+            "checkpoint_evals": self.stats.checkpoint_evals,
+            "checkpoint_eval_bytes_avg": avg(self.stats.checkpoint_eval_bytes, self.stats.checkpoint_evals),
+            "checkpoint_eval_usec_avg": avg(self.stats.checkpoint_eval_usec, self.stats.checkpoint_evals),
+            "checkpoint_eval_usec_p95": self.checkpoint_eval_p95(),
+            "checkpoint_eval_max_usec": self.stats.checkpoint_eval_max_usec,
             "restored_series": self.stats.restored_series,
             "restore_failures": self.pipeline.restore_failures,
             "sequence_gaps": self.guard.sequence_gaps,
@@ -1269,18 +1473,29 @@ pub async fn run(
     let client = redis::Client::open(cfg.redis_url.as_str())?;
     let redis = client.get_multiplexed_async_connection().await?;
     let http = http_client()?;
+    let started_at = Utc::now();
     let mut actor = Actor {
         cfg: cfg.clone(),
         pipeline: StreamCandlePipeline::new(cfg.allowed_lateness_seconds, CLOSE_SETTLE_SECONDS),
-        checkpoints: CandleCheckpointStore::new(
-            redis.clone(),
-            cfg.checkpoint_ttl_seconds,
-            cfg.namespace.clone(),
-        )?,
+        checkpoints: {
+            let mut store = CandleCheckpointStore::new(
+                redis.clone(),
+                cfg.checkpoint_ttl_seconds,
+                cfg.namespace.clone(),
+            )?;
+            store.set_max_full_send_bytes_per_flush(cfg.checkpoint_max_full_send_bytes)?;
+            store
+        },
         redis: redis.clone(),
         dirty: HashSet::new(),
+        history_committed: HashSet::new(),
+        feed: CloseFeed::new(
+            &cfg.namespace,
+            started_at.timestamp_millis().to_string(),
+            cfg.close_feed,
+        ),
         stats: Stats::default(),
-        started_at: Utc::now(),
+        started_at,
         requirements_version: None,
         guard: SourceGuard::default(),
         reconnect: HashMap::new(),
@@ -1484,7 +1699,8 @@ pub async fn run(
                 }
                 _ = checkpoint_tick.tick() => {
                     actor.update_finalizer_inputs();
-                    actor.flush_checkpoints().await
+                    actor.flush_checkpoints().await;
+                    actor.flush_close_feed().await;
                 }
                 _ = health_tick.tick() => actor.publish_health().await,
                 _ = requirements_tick.tick() => {
@@ -1521,6 +1737,7 @@ pub async fn run(
         }
         actor.awaiting_reconnect.clear();
         actor.flush_checkpoints().await;
+        actor.flush_close_feed().await;
         actor.publish_health().await;
         if !reshard {
             if let Some(task) = &finalizer_task {
@@ -1532,5 +1749,38 @@ pub async fn run(
             return Ok(());
         }
         tracing::info!("stream: required products changed; re-sharding");
+    }
+}
+
+/// Parse `ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES`: must be a positive
+/// integer — fractions are rejected rather than silently truncated.
+fn parse_full_send_budget_bytes(v: f64) -> anyhow::Result<u64> {
+    if !(1.0..=(u64::MAX as f64)).contains(&v) || v.fract() != 0.0 {
+        anyhow::bail!("ZENITH_STREAM_CHECKPOINT_MAX_FULL_SEND_BYTES must be a positive integer");
+    }
+    Ok(v as u64)
+}
+
+#[cfg(test)]
+mod full_send_budget_tests {
+    use super::parse_full_send_budget_bytes;
+
+    #[test]
+    fn accepts_positive_integers() {
+        assert_eq!(parse_full_send_budget_bytes(1.0).unwrap(), 1);
+        assert_eq!(
+            parse_full_send_budget_bytes(1_048_576.0).unwrap(),
+            1_048_576
+        );
+    }
+
+    #[test]
+    fn rejects_zero_negative_and_fractions() {
+        for v in [0.0, -3.0, 1_048_576.5, 0.1] {
+            assert!(
+                parse_full_send_budget_bytes(v).is_err(),
+                "{v} must be rejected"
+            );
+        }
     }
 }

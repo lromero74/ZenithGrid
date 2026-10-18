@@ -1,0 +1,675 @@
+//! Golden parity: the signal-processor SELL decision PURE logic vs outputs
+//! generated from the authoritative Python implementation
+//! (parity/golden/gen_signal_sell.py).
+//!
+//! Floats are compared bit-exactly (`f64::to_bits`) and raised errors assert
+//! that Rust raises where Python raised, without pinning the exception type
+//! across languages.
+//!
+//! Documented divergence: the Python mark-profit gate wraps its body in
+//! `try/except` and returns the *exception text* in the block reason
+//! (`"Mark price profit verification failed: ..."`). The text is language
+//! specific (CPython's `'NoneType' object has no attribute 'get'`), so for those
+//! cases this test pins the fail-closed outcome (blocked) and the shared prefix
+//! only, exactly as the strategy golden pins "Rust raises where Python raised"
+//! without pinning the message.
+
+use serde_json::{Map, Value, json};
+use zenith::engine::pyconfig::{PyResult, TypeError};
+use zenith::engine::signal::collapse_gate::{collapse_product_base, safe_new_deal_block};
+use zenith::engine::signal::market_context::{
+    MarketCandle, MarketContextCache, build_market_context, prepare_market_context_with_previous,
+};
+use zenith::engine::signal::post_admission_checks::{
+    ProductMinimums, apply_sellable_floor, enforce_sellable_floor, min_sellable_quote,
+    run_post_admission_checks,
+};
+use zenith::engine::signal::sell_decision::{
+    SellGateInputs, SellInputs, check_sell_gates, classify_protective_exit, decide_sell,
+    force_webhook, is_protective_exit, mid_price, resolve_execution_type, resolve_sell_decision,
+    verify_mark_profit_allows_sell,
+};
+use zenith::engine::strategy::types::{DecisionConfig, Position};
+
+fn load() -> Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../parity/golden/signal_sell.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn bits(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits()
+}
+
+/// Exact structural equality with bit-exact floats (and int/float kind).
+fn json_eq(got: &Value, expected: &Value) -> bool {
+    match (got, expected) {
+        (Value::Number(a), Value::Number(b)) => {
+            let a_int = a.is_i64() || a.is_u64();
+            let b_int = b.is_i64() || b.is_u64();
+            if a_int != b_int {
+                return false;
+            }
+            if a_int {
+                return a == b;
+            }
+            match (a.as_f64(), b.as_f64()) {
+                (Some(x), Some(y)) => bits(x, y),
+                _ => false,
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|w| json_eq(v, w)))
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| json_eq(x, y))
+        }
+        _ => got == expected,
+    }
+}
+
+fn report(name: &str, failures: Vec<String>) {
+    assert!(
+        failures.is_empty(),
+        "{name}: {} mismatches:\n{}",
+        failures.len(),
+        failures[..failures.len().min(15)].join("\n")
+    );
+}
+
+fn cases<'a>(golden: &'a Value, name: &str) -> &'a Vec<Value> {
+    golden[name].as_array().unwrap()
+}
+
+fn obj(v: &Value) -> &Map<String, Value> {
+    v.as_object().unwrap()
+}
+
+fn map_of(v: &Value) -> Map<String, Value> {
+    v.as_object().cloned().unwrap_or_default()
+}
+
+fn cfg_of(v: &Value) -> DecisionConfig {
+    DecisionConfig::from_config(obj(v)).unwrap()
+}
+
+/// The fixture stores order-sensitive dict inputs as arrays of `[key, value]`
+/// pairs so Python's insertion order survives `sort_keys`.
+fn pairs(v: &Value) -> Option<Vec<(String, Value)>> {
+    v.as_array().map(|a| {
+        a.iter()
+            .map(|p| (p[0].as_str().unwrap().to_string(), p[1].clone()))
+            .collect()
+    })
+}
+
+fn candles(v: &Value) -> Vec<MarketCandle> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|c| MarketCandle::from_json(c).unwrap())
+        .collect()
+}
+
+fn frames(v: &Value) -> Option<Vec<(String, Vec<MarketCandle>)>> {
+    v.as_array().map(|a| {
+        a.iter()
+            .map(|p| (p[0].as_str().unwrap().to_string(), candles(&p[1])))
+            .collect()
+    })
+}
+
+fn position(v: &Value) -> Position {
+    Position::from_json(v).unwrap()
+}
+
+/// The strategy's post-call snapshot of the mutable position fields.
+fn snapshot(p: &Position) -> Value {
+    json!({
+        "highest_price_since_entry": p.highest_price_since_entry,
+        "trailing_stop_loss_price": p.trailing_stop_loss_price,
+        "trailing_tp_active": p.trailing_tp_active,
+        "highest_price_since_tp": p.highest_price_since_tp,
+        "tp_condition_armed": p.tp_condition_armed,
+    })
+}
+
+fn as_opt_str(v: &Value) -> Option<String> {
+    v.as_str().map(str::to_string)
+}
+
+// =========================================================================
+
+#[test]
+fn resolve_execution_type_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "execution_type").iter().enumerate() {
+        let override_ = case["execution_override"].clone();
+        let config = case["config"].as_object().cloned();
+        let leg = case["leg"].as_str().unwrap();
+        let got = resolve_execution_type(
+            if override_.is_null() {
+                None
+            } else {
+                Some(&override_)
+            },
+            config.as_ref(),
+            leg,
+        );
+        if got != case["expected"] {
+            failures.push(format!("#{i} {leg}: got {got:?} want {}", case["expected"]));
+        }
+    }
+    report("execution_type", failures);
+}
+
+#[test]
+fn mid_price_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "mid_price").iter().enumerate() {
+        let ticker = case["ticker"].as_object().cloned();
+        let got = mid_price(ticker.as_ref());
+        match (&got, case.get("error").is_some()) {
+            (Err(_), true) => {}
+            (Ok(v), false) => {
+                let want = &case["expected"];
+                let want = if want.is_null() { None } else { want.as_f64() };
+                let ok = match (v, want) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => bits(*a, b),
+                    _ => false,
+                };
+                if !ok {
+                    failures.push(format!("#{i}: got {v:?} want {want:?}"));
+                }
+            }
+            _ => failures.push(format!("#{i}: {got:?} vs error={:?}", case.get("error"))),
+        }
+    }
+    report("mid_price", failures);
+}
+
+#[test]
+fn is_protective_exit_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "is_protective_exit").iter().enumerate() {
+        let sd = case["signal_data"].as_object();
+        let got = is_protective_exit(case["sell_reason"].as_str().unwrap(), sd);
+        if got != case["expected"].as_bool().unwrap() {
+            failures.push(format!(
+                "#{i} reason={:?} sd={} got {got}",
+                case["sell_reason"], case["signal_data"]
+            ));
+        }
+    }
+    report("is_protective_exit", failures);
+}
+
+#[test]
+fn classify_protective_exit_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "classify_protective_exit")
+        .iter()
+        .enumerate()
+    {
+        let mut sd = map_of(&case["signal_data"]);
+        let got = classify_protective_exit(
+            case["sell_reason"].as_str().unwrap(),
+            &mut sd,
+            case["force_webhook"].as_bool().unwrap(),
+        );
+        let want = &case["expected"];
+        if got != want["is_protective"].as_bool().unwrap()
+            || !json_eq(&Value::Object(sd.clone()), &want["signal_data"])
+        {
+            failures.push(format!(
+                "#{i} reason={:?} force={} got({got},{sd:?}) want {want}",
+                case["sell_reason"], case["force_webhook"]
+            ));
+        }
+    }
+    report("classify_protective_exit", failures);
+}
+
+#[test]
+fn resolve_sell_decision_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "resolve_sell_decision").iter().enumerate() {
+        let mut sd = map_of(&case["signal_data"]);
+        let result = (
+            case["strategy_result"][0].as_bool().unwrap(),
+            case["strategy_result"][1].as_str().unwrap().to_string(),
+        );
+        let (should, reason, force) = resolve_sell_decision(&mut sd, result);
+        let want = &case["expected"];
+        let ok = should == want[0].as_bool().unwrap()
+            && reason == want[1].as_str().unwrap()
+            && force == want[2].as_bool().unwrap()
+            && json_eq(&Value::Object(sd.clone()), &case["signal_data_after"]);
+        if !ok {
+            failures.push(format!(
+                "#{i}: got ({should},{reason:?},{force}) sd={sd:?} want {want}"
+            ));
+        }
+    }
+    report("resolve_sell_decision", failures);
+}
+
+/// The Python version returns the exception text in the reason; assert the
+/// fail-closed outcome and the shared prefix for those cases.
+const VERIFY_FAILED: &str = "Mark price profit verification failed:";
+
+#[test]
+fn mark_profit_gate_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "mark_profit_gate").iter().enumerate() {
+        let config = map_of(&case["config"]);
+        let pos = position(&case["position"]);
+        let exec_type = resolve_execution_type(
+            case["position"]
+                .get("execution_override")
+                .filter(|v| !v.is_null()),
+            Some(&config),
+            "take_profit_order_type",
+        );
+        let ticker = case["ticker"].as_object();
+        let (allowed, reason) = verify_mark_profit_allows_sell(
+            &exec_type,
+            &pos,
+            &config,
+            ticker,
+            case["current_price"].as_f64().unwrap(),
+        );
+        let want = &case["expected"];
+        let want_allowed = want[0].as_bool().unwrap();
+        let want_reason = want[1].as_str().unwrap();
+        let ok = if want_reason.starts_with(VERIFY_FAILED) {
+            allowed == want_allowed && reason.starts_with(VERIFY_FAILED)
+        } else {
+            allowed == want_allowed && reason == want_reason
+        };
+        if !ok {
+            failures.push(format!(
+                "#{i} cfg={} ticker={}: got ({allowed},{reason:?}) want {want}",
+                case["config"], case["ticker"]
+            ));
+        }
+    }
+    report("mark_profit_gate", failures);
+}
+
+#[test]
+fn check_sell_gates_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "check_sell_gates").iter().enumerate() {
+        let config = map_of(&case["config"]);
+        let pos = position(&case["position"]);
+        let is_protective = case["is_protective"].as_bool().unwrap();
+        let ticker = case["ticker"].as_object();
+        let current_price = case["current_price"].as_f64().unwrap();
+        let exec_type = resolve_execution_type(
+            case["position"]
+                .get("execution_override")
+                .filter(|v| !v.is_null()),
+            Some(&config),
+            "take_profit_order_type",
+        );
+        let (allowed, mark_reason) = if is_protective {
+            (true, String::new())
+        } else {
+            verify_mark_profit_allows_sell(&exec_type, &pos, &config, ticker, current_price)
+        };
+        let slip_reason = as_opt_str(&case["slippage_reason"]);
+        let inputs = SellGateInputs {
+            is_protective,
+            mark_profit_allowed: allowed,
+            mark_profit_reason: &mark_reason,
+            execution_type: &exec_type,
+            slippage_guard: config
+                .get("slippage_guard")
+                .is_some_and(zenith::engine::pyconfig::truthy),
+            slippage_proceed: case["slippage_proceed"].as_bool().unwrap(),
+            slippage_reason: slip_reason.as_deref(),
+            closing_via_limit: case["position"]["closing_via_limit"]
+                .as_bool()
+                .unwrap_or(false),
+        };
+        let got = check_sell_gates(&inputs);
+        let want = as_opt_str(&case["expected"]);
+        if got != want {
+            failures.push(format!("#{i}: got {got:?} want {want:?}"));
+        }
+    }
+    report("check_sell_gates", failures);
+}
+
+#[test]
+fn decide_sell_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "decide_sell").iter().enumerate() {
+        let cfg = cfg_of(&case["config"]);
+        let config = case["position"]["strategy_config_snapshot"]
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        let override_ = case["position"].get("execution_override").cloned();
+        let override_ref = if override_.as_ref().is_none_or(Value::is_null) {
+            None
+        } else {
+            override_.as_ref()
+        };
+        let ticker = case["ticker"].as_object();
+        let slip_reason = as_opt_str(&case["slippage_reason"]);
+        let mut inputs = SellInputs {
+            cfg: &cfg,
+            config: &config,
+            execution_override: override_ref,
+            signal_data: map_of(&case["signal_data"]),
+            position: position(&case["position"]),
+            current_price: case["current_price"].as_f64().unwrap(),
+            now_epoch: case["now_epoch"].as_f64().unwrap(),
+            ticker,
+            slippage_proceed: case["slippage_proceed"].as_bool().unwrap(),
+            slippage_reason: slip_reason.as_deref(),
+            closing_via_limit: case["position"]["closing_via_limit"]
+                .as_bool()
+                .unwrap_or(false),
+        };
+        let got = decide_sell(&mut inputs);
+        if case.get("error").is_some() {
+            if got.is_ok() {
+                failures.push(format!("#{i}: expected an error, got Ok"));
+            }
+            continue;
+        }
+        let got = match got {
+            Ok(d) => d,
+            Err(e) => {
+                failures.push(format!("#{i}: unexpected error {e:?}"));
+                continue;
+            }
+        };
+        let want = &case["expected"];
+        let exit_kind = got
+            .signal_data
+            .get("exit_kind")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let ok = got.should_sell == want["should_sell"].as_bool().unwrap()
+            && got.sell_reason == want["sell_reason"].as_str().unwrap()
+            && got.force_webhook == want["force_webhook"].as_bool().unwrap()
+            && got.is_protective == want["is_protective"].as_bool().unwrap()
+            && exit_kind == want["exit_kind"].as_str().map(str::to_string)
+            && got.gate_hold == want["gate_hold"].as_str().map(str::to_string)
+            && json_eq(
+                &Value::Object(got.signal_data.clone()),
+                &case["signal_data_after"],
+            )
+            && json_eq(&snapshot(&got.position), &case["position_after"]);
+        if !ok {
+            failures.push(format!(
+                "#{i} price={} force={}: got ({},{:?},{},{:?},{:?}) want {want}",
+                case["current_price"],
+                case["force_webhook"],
+                got.should_sell,
+                got.sell_reason,
+                got.force_webhook,
+                got.gate_hold,
+                got.signal_data
+            ));
+        }
+    }
+    report("decide_sell", failures);
+}
+
+#[test]
+fn build_market_context_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "build_market_context").iter().enumerate() {
+        let indicators = pairs(&case["signal_indicators"]);
+        let cs = candles(&case["candles"]);
+        let cbt = frames(&case["candles_by_timeframe"]);
+        let got = build_market_context(
+            indicators.as_deref(),
+            &cs,
+            cbt.as_deref(),
+            case["current_price"].as_f64().unwrap(),
+        );
+        match got {
+            Ok(m) => {
+                if !json_eq(&Value::Object(m), &case["expected"]) {
+                    failures.push(format!("#{i}: got a map mismatch"));
+                }
+            }
+            Err(e) => failures.push(format!("#{i}: error {e:?}")),
+        }
+    }
+    report("build_market_context", failures);
+}
+
+#[test]
+fn prepare_market_context_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "prepare_market_context").iter().enumerate() {
+        let mut cache = MarketContextCache::new();
+        for p in case["preload"].as_array().unwrap() {
+            let key = p[0].as_str().unwrap().to_string();
+            // preload values are untyped snapshots; store as-is
+            cache.insert_raw(key, map_of(&p[1]));
+        }
+        let indicators = pairs(&case["signal_indicators"]);
+        let cs = candles(&case["candles"]);
+        let cbt = frames(&case["candles_by_timeframe"]);
+        let got = prepare_market_context_with_previous(
+            &mut cache,
+            &json!(case["bot_id"]),
+            case["product_id"].as_str().unwrap(),
+            indicators.as_deref(),
+            &cs,
+            cbt.as_deref(),
+            case["current_price"].as_f64().unwrap(),
+        );
+        match got {
+            Ok(m) => {
+                let mut ok = json_eq(&Value::Object(m), &case["expected"]);
+                if ok {
+                    let want_keys: Vec<&str> = case["cache_after"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|p| p[0].as_str().unwrap())
+                        .collect();
+                    ok = cache.keys() == want_keys;
+                }
+                if !ok {
+                    failures.push(format!(
+                        "#{i}: context/cache mismatch (keys {:?})",
+                        cache.keys()
+                    ));
+                }
+            }
+            Err(e) => failures.push(format!("#{i}: error {e:?}")),
+        }
+    }
+    report("prepare_market_context", failures);
+}
+
+#[test]
+fn collapse_gate_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "collapse_gate").iter().enumerate() {
+        let outcome = case["outcome"].as_str().unwrap();
+        let lookup: PyResult<Option<Value>> = match outcome {
+            "ok_dict" => Ok(Some(json!({"block": false, "reason": null}))),
+            "ok_none" => Ok(None),
+            "ok_true" => Ok(Some(json!(true))),
+            _ => Err(TypeError(outcome.to_string())),
+        };
+        let last = case["last_warn_before"].as_f64();
+        let got = safe_new_deal_block(lookup, case["now"].as_f64().unwrap(), last);
+        let want = &case["expected"];
+        let want_last = want["last_warn_after"].as_f64();
+        let result_ok = match (&got.result, &want["result"]) {
+            (None, Value::Null) => true,
+            (Some(v), w) => json_eq(v, w),
+            _ => false,
+        };
+        let last_ok = match (&got.last_warn, &want_last) {
+            (None, None) => true,
+            (Some(a), Some(b)) => bits(*a, *b),
+            _ => false,
+        };
+        if !result_ok || !last_ok || got.warn != want["warned"].as_bool().unwrap() {
+            failures.push(format!(
+                "#{i} {outcome} now={} last={last:?}: got {:?} want {want}",
+                case["now"], got
+            ));
+        }
+    }
+    report("collapse_gate", failures);
+    // the product base split at the IO boundary
+    assert_eq!(collapse_product_base("AERO-USDC"), "AERO");
+    assert_eq!(collapse_product_base("BTC-USD"), "BTC");
+}
+
+#[test]
+fn min_sellable_quote_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "min_sellable_quote").iter().enumerate() {
+        let args: Vec<f64> = case["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect();
+        let got = if args.len() == 5 {
+            min_sellable_quote(args[0], args[1], args[2], args[3], args[4], 0.012, 0.15)
+        } else {
+            min_sellable_quote(
+                args[0], args[1], args[2], args[3], args[4], args[5], args[6],
+            )
+        };
+        let want = case["expected"].as_f64().unwrap();
+        if !bits(got, want) {
+            failures.push(format!("#{i} args={args:?}: got {got:?} want {want:?}"));
+        }
+    }
+    report("min_sellable_quote", failures);
+}
+
+#[test]
+fn apply_sellable_floor_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "apply_sellable_floor").iter().enumerate() {
+        let minimums: PyResult<ProductMinimums> = match &case["minimums"] {
+            Value::Null => Err(TypeError("minimums unavailable".into())),
+            v => ProductMinimums::from_json(v),
+        };
+        let amount = case["quote_amount"].as_f64();
+        let got = apply_sellable_floor(
+            amount,
+            case["price"].as_f64().unwrap(),
+            case["budget_available"].as_f64().unwrap(),
+            minimums,
+        );
+        let want = &case["expected"];
+        let want_amount = want[0].as_f64();
+        let want_reason = as_opt_str(&want[1]);
+        let amount_ok = match (&got.0, &want_amount) {
+            (None, None) => true,
+            (Some(a), Some(b)) => bits(*a, *b),
+            _ => false,
+        };
+        if !amount_ok || got.1 != want_reason {
+            failures.push(format!("#{i} {case}: got {got:?} want {want}"));
+        }
+    }
+    report("apply_sellable_floor", failures);
+}
+
+#[test]
+fn enforce_sellable_floor_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "enforce_sellable_floor").iter().enumerate() {
+        let got = enforce_sellable_floor(
+            case["direction"].as_str().unwrap_or("long"),
+            case["market_type"].as_str().unwrap_or("spot"),
+            case["quote_amount"].as_f64(),
+            case["price"].as_f64().unwrap(),
+            case["quote_balance"].as_f64().unwrap(),
+            ProductMinimums::from_json(&case["minimums"]),
+        );
+        let want = &case["expected"];
+        let want_amount = want["amount"].as_f64();
+        let want_hold = as_opt_str(&want["hold"]);
+        let amount_ok = match (&got.0, &want_amount) {
+            (None, None) => true,
+            (Some(a), Some(b)) => bits(*a, *b),
+            _ => false,
+        };
+        if !amount_ok || got.1 != want_hold {
+            failures.push(format!("#{i} {case}: got {got:?} want {want}"));
+        }
+    }
+    report("enforce_sellable_floor", failures);
+}
+
+#[test]
+fn post_admission_matches_python() {
+    let golden = load();
+    let mut failures = Vec::new();
+    for (i, case) in cases(&golden, "post_admission").iter().enumerate() {
+        let config = map_of(&case["config"]);
+        let bot_cfg = case["bot_strategy_config"].as_object();
+        let spec = case["spec_validation"]
+            .as_array()
+            .map(|a| (a[0].as_bool().unwrap(), a[1].as_str().unwrap().to_string()));
+        let got = run_post_admission_checks(
+            case["product_id"].as_str().unwrap(),
+            &config,
+            bot_cfg,
+            case["cooldown_remaining"].as_f64(),
+            spec,
+        );
+        match (got, case.get("error")) {
+            (Err(_), Some(_)) => {}
+            (Ok(reason), None) => {
+                let want = &case["expected"];
+                let want_blocked = want[0].as_bool().unwrap();
+                let want_reason = want[1].as_str().unwrap();
+                if (reason.is_some()) != want_blocked
+                    || reason.as_deref().unwrap_or("") != want_reason
+                {
+                    failures.push(format!("#{i} {case}: got {reason:?} want {want}"));
+                }
+            }
+            (got, err) => failures.push(format!("#{i}: got {got:?} err={err:?}")),
+        }
+    }
+    report("post_admission", failures);
+}
+
+#[test]
+fn force_webhook_and_gate_helpers() {
+    assert!(force_webhook(obj(&json!({"_webhook_force_sell": true}))));
+    assert!(!force_webhook(obj(&json!({"_webhook_force_sell": false}))));
+    assert!(force_webhook(obj(&json!({"_force_sell": 1}))));
+}

@@ -1,0 +1,19 @@
+# ZenithGrid third-party contract canaries (availability + contract drift).
+#
+# Deliberately NOT part of zenithgrid.target: it is a check, not a service. It
+# must not restart with the stack, must not be stopped by a stack stop, and
+# must not be restarted by a deploy — see docs/CONTRACT_CANARIES.md.
+[Unit]
+Description=ZenithGrid third-party contract canaries (public GETs + SES alert)
+After=network-online.target
+Wants=network-online.target
+# Host-only file (mode 600) holding ALERT_TO; the leading '-' keeps the unit
+# working when it is absent (the verdict is then printed, not emailed).
+EnvironmentFile=-/home/louis/.config/zenithgrid-contract-canaries/env
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/distrobox enter --name zenith-box -- /bin/bash /home/louis/ZenithGrid/deployment/fedora/run-contract-canaries.sh
+# Public GETs only; generous bound so a hung upstream cannot overlap the next
+# hourly run. A non-zero exit marks the unit failed (the alert path explains).
+TimeoutStartSec=600

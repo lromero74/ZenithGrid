@@ -242,8 +242,10 @@ async def _populate(url: str) -> None:
             f"(3, {BULK_REVOKED_ID}, 'bulktoken', '555', true, true, true, true, true, true, "
             f"'parity-secret-bulk', '{T0}', '{T0}')",
             "SELECT setval('system.telegram_settings_id_seq', 100)",
-            # Backfill ADMIN_BOT's non-nullable BotResponse columns so the admin
-            # list returns 200 (both backends validate the same row).
+            # Backfill ADMIN_BOT's and USER_BOT's non-nullable BotResponse
+            # columns so bot-validating routes return 200 (both backends
+            # validate the same row; without this both sides 500 identically
+            # and assert_same passes vacuously — see T-rust-rebalancer-dynamic-max).
             f"UPDATE trading.bots SET market_type = 'spot', split_budget_across_pairs = false, "
             f"reserved_btc_balance = 0.0, reserved_usd_balance = 0.0, budget_percentage = 0.0, "
             f"check_interval_seconds = 300, bot_rebalancer_enabled = false, "

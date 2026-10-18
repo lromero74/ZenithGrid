@@ -1,0 +1,212 @@
+{
+  "scenario": "burst",
+  "bots": 100,
+  "products": 100,
+  "accounts": 3,
+  "pairs_per_bot": 3,
+  "fake_latency_ms": 0.0,
+  "headroom": 1.0,
+  "pair_delay_s": 0.1,
+  "bot_concurrency": 6,
+  "pair_concurrency": 3,
+  "cpu_count": 10,
+  "cycles": [
+    {
+      "bots_due": 100,
+      "wall_s": 10.956,
+      "cpu_s": 22.296,
+      "cpu_over_wall": 2.035,
+      "decision_ms": {
+        "n": 300,
+        "p50": 4422.7,
+        "p95": 10169.3,
+        "p99": 10388.5,
+        "max": 10415.8
+      },
+      "order_ms": {
+        "n": 199,
+        "p50": 4549.8,
+        "p95": 10427.7,
+        "p99": 10830.9,
+        "max": 10845.7
+      },
+      "orders": {
+        "entry": 199,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {
+        "entry": {
+          "n": 199,
+          "p50": 4549.8,
+          "p95": 10427.7,
+          "p99": 10830.9,
+          "max": 10845.7
+        }
+      },
+      "loop_lag_ms": {
+        "n": 208,
+        "p50": 0.7,
+        "p95": 9.8,
+        "p99": 41.2,
+        "max": 83.1
+      },
+      "exchange": {
+        "candle_calls": 200,
+        "unique_product_timeframes": 200,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 700,
+        "demand_unique_keys": 300,
+        "calls_by_method": {
+          "list_products": 4,
+          "get_candles": 200,
+          "get_current_price": 597,
+          "get_product": 67
+        },
+        "total_rest_calls": 868,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 100,
+      "wall_s": 8.746,
+      "cpu_s": 20.691,
+      "cpu_over_wall": 2.366,
+      "decision_ms": {
+        "n": 300,
+        "p50": 4556.5,
+        "p95": 8200.8,
+        "p99": 8551.3,
+        "max": 8622.4
+      },
+      "order_ms": {
+        "n": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "orders": {
+        "entry": 0,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {},
+      "loop_lag_ms": {
+        "n": 171,
+        "p50": 0.3,
+        "p95": 2.4,
+        "p99": 50.0,
+        "max": 70.8
+      },
+      "exchange": {
+        "candle_calls": 200,
+        "unique_product_timeframes": 200,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 700,
+        "demand_unique_keys": 300,
+        "calls_by_method": {
+          "get_candles": 200
+        },
+        "total_rest_calls": 200,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 100,
+      "wall_s": 107.142,
+      "cpu_s": 28.493,
+      "cpu_over_wall": 0.266,
+      "decision_ms": {
+        "n": 292,
+        "p50": 36505.0,
+        "p95": 104403.9,
+        "p99": 106614.6,
+        "max": 106931.4
+      },
+      "order_ms": {
+        "n": 290,
+        "p50": 36621.3,
+        "p95": 105233.5,
+        "p99": 106819.0,
+        "max": 106999.7
+      },
+      "orders": {
+        "entry": 96,
+        "dca": 97,
+        "exit": 97
+      },
+      "order_errors": 3,
+      "order_ms_by_kind": {
+        "entry": {
+          "n": 96,
+          "p50": 36885.4,
+          "p95": 106466.5,
+          "p99": 106999.7,
+          "max": 106999.7
+        },
+        "dca": {
+          "n": 97,
+          "p50": 36397.4,
+          "p95": 104567.6,
+          "p99": 106746.1,
+          "max": 106746.1
+        },
+        "exit": {
+          "n": 97,
+          "p50": 36529.1,
+          "p95": 104783.1,
+          "p99": 106759.1,
+          "max": 106759.1
+        }
+      },
+      "loop_lag_ms": {
+        "n": 2101,
+        "p50": 0.5,
+        "p95": 1.4,
+        "p99": 12.2,
+        "max": 95.9
+      },
+      "exchange": {
+        "candle_calls": 200,
+        "unique_product_timeframes": 200,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 688,
+        "demand_unique_keys": 300,
+        "calls_by_method": {
+          "get_candles": 200,
+          "get_current_price": 680,
+          "get_product": 33
+        },
+        "total_rest_calls": 913,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 97,
+        "first_exit_s": 0.436,
+        "last_exit_s": 106.759,
+        "entry_dca_orders": 193,
+        "entry_dca_before_last_exit": 190,
+        "exits_after_first_entry_dca": 97
+      }
+    }
+  ],
+  "logged_errors": 22,
+  "error_samples": [
+    "  \u274c Trade execution failed: (sqlite3.OperationalError) database is locked\n[SQL: INSERT INTO main.positions (bot_id, account_id, user_id, user_attempt_number, user_deal_number, product_id, status, open",
+    "Error processing bot lt-bot-35: This Session's transaction has been rolled back due to a previous exception during flush. To begin a new transaction with this Session, first issue Session.rollback(). ",
+    "  \u274c Trade execution failed: (sqlite3.OperationalError) database is locked\n[SQL: INSERT INTO main.positions (bot_id, account_id, user_id, user_attempt_number, user_deal_number, product_id, status, open",
+    "Error processing bot lt-bot-31: This Session's transaction has been rolled back due to a previous exception during flush. To begin a new transaction with this Session, first issue Session.rollback(). ",
+    "Error processing bot lt-bot-34: (sqlite3.OperationalError) database is locked\n[SQL: INSERT INTO main.order_history (timestamp, bot_id, position_id, product_id, side, order_type, trade_type, quote_amou"
+  ],
+  "network_blocked": 0,
+  "loopback_connections": 0
+}

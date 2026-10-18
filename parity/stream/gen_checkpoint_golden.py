@@ -148,6 +148,10 @@ def build_ops(rng):
 async def dump(r) -> dict:
     out = {}
     for key in sorted(await r.keys("*")):
+        # Suffix-token side keys (":h") hold per-language digests (blake2b here, FNV in
+        # Rust) that can never match by design; the Rust dump filters them the same way.
+        if key.endswith(":h"):
+            continue
         kind = await r.type(key)
         ttl = await r.ttl(key)
         if kind == "string":

@@ -1,5 +1,16 @@
 //! Small Python builtins whose exact semantics show up in API output.
 
+/// Python `f"{x:.prec$f}"` (fixed-point). Rust's `{:.N}` already matches for
+/// finite values and `inf`/`-inf`, but prints `NaN` where Python prints `nan`;
+/// route float interpolations through here when a non-finite value can reach
+/// them (e.g. a book level whose `price` string is `"nan"`).
+pub fn py_fixed(x: f64, prec: usize) -> String {
+    if x.is_nan() {
+        return "nan".to_string();
+    }
+    format!("{x:.prec$}")
+}
+
 /// `round(x, ndigits)` for floats: correctly rounded to the nearest decimal
 /// (ties to even on the exact binary value), like CPython.
 pub fn py_round(x: f64, ndigits: usize) -> f64 {
@@ -46,6 +57,31 @@ pub fn py_title(s: &str) -> String {
     out
 }
 
+/// `TradeResponse.trade_type_display` (`schemas/position.py`): one
+/// authoritative implementation shared by every route that serializes
+/// trades, so dust closes can't render differently per endpoint.
+pub fn trade_type_display(side: &str, trade_type: &str) -> String {
+    if side.to_uppercase() == "SELL" {
+        if trade_type == "dust" {
+            return "Dust Close".to_string();
+        }
+        if trade_type.to_lowercase().contains("limit") {
+            return "Take Profit (Limit)".to_string();
+        }
+        return "Take Profit".to_string();
+    }
+    if trade_type == "initial" {
+        return "Base Order".to_string();
+    }
+    if trade_type == "dca" {
+        return "Safety Order".to_string();
+    }
+    if let Some(num) = trade_type.strip_prefix("safety_order_") {
+        return format!("Safety Order {num}");
+    }
+    py_title(&trade_type.replace('_', " "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -57,6 +93,33 @@ mod tests {
         assert_eq!(py_round(0.125, 2), 0.12); // exact tie -> even
         assert_eq!(py_round(0.375, 2), 0.38);
         assert_eq!(py_round(100.0, 2), 100.0);
+    }
+
+    #[test]
+    fn fixed_point_like_python() {
+        // Values checked against CPython 3.12: `f"{v:.4f}"`.
+        assert_eq!(py_fixed(95.0, 4), "95.0000");
+        assert_eq!(py_fixed(99.5, 2), "99.50");
+        assert_eq!(py_fixed(0.00012345, 8), "0.00012345");
+        assert_eq!(py_fixed(f64::NAN, 8), "nan");
+        assert_eq!(py_fixed(f64::NAN, 2), "nan");
+        assert_eq!(py_fixed(f64::INFINITY, 4), "inf");
+        assert_eq!(py_fixed(f64::NEG_INFINITY, 4), "-inf");
+    }
+
+    #[test]
+    fn trade_type_display_like_python() {
+        // Mirrors TradeResponse.trade_type_display (schemas/position.py):
+        // SELL+dust is "Dust Close", not "Take Profit".
+        assert_eq!(trade_type_display("SELL", "dust"), "Dust Close");
+        assert_eq!(trade_type_display("sell", "market"), "Take Profit");
+        assert_eq!(trade_type_display("SELL", "limit"), "Take Profit (Limit)");
+        assert_eq!(trade_type_display("BUY", "initial"), "Base Order");
+        assert_eq!(trade_type_display("BUY", "dca"), "Safety Order");
+        assert_eq!(
+            trade_type_display("BUY", "safety_order_2"),
+            "Safety Order 2"
+        );
     }
 
     #[test]

@@ -56,7 +56,7 @@ PYTHON_ONLY = {
     # reproduced without a client. Re-porting one requires a working Rust
     # exchange client (or shared state) AND removing it from this set.
     "POST /api/account-value/capture",
-    "GET /api/account-value/reservations",
+    "GET /api/account-value/reservations",  # STAY 2026-10-09 (T-cert-account-reads): live balances+budget
     # NOTE (2026-10-01): balances + aggregate-value were re-ported onto the
     # Rust signed exchange client (backend-rs/src/exchange.rs, batch 1 of
     # the signed-client rollout) with parity scenarios in
@@ -65,7 +65,7 @@ PYTHON_ONLY = {
     # order-independence). Live-Coinbase success bytes cannot be proven in
     # the sandbox (no outbound network); success shaping is pinned by
     # recorded-response unit tests on both sides instead.
-    "GET /api/account/portfolio",
+    "GET /api/account/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live CEX/DEX/paper agg
     "POST /api/account/sell-portfolio-to-base",
     "POST /api/transfers/sync",
     "POST /api/propguard/{account_id}/kill",
@@ -77,9 +77,9 @@ PYTHON_ONLY = {
     "GET /api/system/pair-monitor/status",
     "POST /api/system/pair-monitor/sync",
     "GET /api/positions/page-summary",
-    "GET /api/accounts/{account_id}/account-value-summary",
+    "GET /api/accounts/{account_id}/account-value-summary",  # STAY 2026-10-09 (T-cert-account-reads): live value agg
     "POST /api/accounts/{account_id}/dust-sweep",
-    "GET /api/accounts/{account_id}/dust-sweep-settings",
+    "GET /api/accounts/{account_id}/dust-sweep-settings",  # STAY 2026-10-09 (T-cert-account-reads): live dust balances
     # NOTE (2026-09-30): fee-summary was re-ported onto the Rust signed
     # exchange client (backend-rs/src/exchange.rs) with parity scenarios in
     # parity/test_exchange_client.py covering every sandbox-reachable path
@@ -89,31 +89,48 @@ PYTHON_ONLY = {
     # (normalize + retry + headers) is pinned by recorded-response unit
     # tests on both sides instead.
     "POST /api/accounts/{account_id}/link-perps-portfolio",
-    "GET /api/accounts/{account_id}/portfolio",
-    "GET /api/accounts/{account_id}/rebalance-status",
-    "GET /api/accounts/{account_id}/speculative-bucket",
+    "GET /api/accounts/{account_id}/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live per-account agg
+    "GET /api/accounts/{account_id}/rebalance-status",  # STAY 2026-10-09 (T-cert-account-reads): live allocation math
+    "GET /api/accounts/{account_id}/speculative-bucket",  # STAY 2026-10-09 (T-cert-account-reads): live prices+budget
     "GET /api/admin/users",
     "GET /api/settings",
     "POST /api/settings",
     "POST /api/test-connection",
     "GET /api/friends/online",
+    # POST /api/webhooks/tradingview is live-mutating: it feeds the alert
+    # through process_signal(), which can place real orders. That needs a
+    # live signed exchange client plus in-process engine/evaluation state,
+    # and its token-in-body auth + in-process rate limiter have no Rust
+    # counterpart. The sandbox has no network so a green run can never
+    # prove paper-safe + signed-client scoping — when in doubt pin.
+    "POST /api/webhooks/tradingview",
     "GET /api/news/article-content",
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
     # Analytics batch (2026-09-29): backtesting needs a live signed
-    # exchange client for candles; performance reads in-process Python
-    # aggregates/pool state; seasonality needs live Fear & Greed /
-    # CoinGecko data plus the shared season cache. None has a Rust
-    # counterpart parity could prove.
+    # exchange client for candles; seasonality needs live Fear & Greed /
+    # CoinGecko data plus the shared season cache.
+    # The performance trio LEFT this set on 2026-10-01: each backend reports
+    # its OWN process state (own timing rings, own pool, own host counters),
+    # so Rust self-report endpoints port them with shape-parity tests.
     "POST /api/backtesting/run",
     "POST /api/backtesting/run-bull-flag-perps",
     "POST /api/backtesting/optimize",
-    "POST /api/performance/client",
-    "GET /api/performance/summary",
-    "GET /api/performance/capacity",
     "GET /api/seasonality",
     "POST /api/seasonality",
     "GET /api/seasonality/check-bot",
+    # Analytics batch (2026-10-01): LIVE-DANGER writes stay python-side.
+    # Monitor start/stop mutate the in-process MultiBotMonitor singleton
+    # (same reason the shutdown/pair-monitor routes stay here); market-sell
+    # places a live order through the signed exchange client; report
+    # preview runs the Python report-generation service (decided
+    # python-only for this batch). Re-porting one requires hermetic
+    # safety proof (or a working Rust exchange client) AND removing it
+    # from this set.
+    "POST /api/monitor/start",
+    "POST /api/monitor/stop",
+    "POST /api/trading/market-sell",
+    "POST /api/reports/preview",
     # -- sources/market-data batch (2026-09-29): live exchange, live network,
     # or process/file state with no Rust counterpart. Re-porting any of these
     # requires the missing counterpart AND removing the key from this set.
@@ -124,23 +141,56 @@ PYTHON_ONLY = {
     "POST /api/sources/check-robots",
     # Live Coinbase exchange client (ticker/prices/candles/products/coins/
     # order book); parity blocks network so green proves nothing live.
+    # GET /api/ticker additionally serves the HMAC last-trade `price` field
+    # via the authenticated endpoint (system-credential path in
+    # market_data_router.get_coinbase) — NOT the public mid-price. A port
+    # serving ticker_mid_price would silently diverge; re-porting requires
+    # an HMAC-signed fetch plus last-trade parity proof. Pinned by
+    # backend/tests/exchange_clients/test_hmac_current_price.py (2026-10-09).
     "GET /api/ticker/{product_id}",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): batch blends
+    # the cached public product list with a bounded (20) per-product HMAC
+    # fallback fanout — live network on both paths. Pinned by
+    # TestGetPricesBatch (bulk-before-fallback, dedup, fanout cap, 400s).
     "GET /api/prices/batch",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): synthetic
+    # intervals aggregate natively-fetched candles with a shared cache.
+    # Pinned by TestGetCandles (native/synthetic, cache-hit, 400s, 500).
     "GET /api/candles",
-    "GET /api/products",
+    "GET /api/products",  # STAY 2026-10-09 (T-cert-products): product listing+filter, tradeable-only
     "GET /api/coins",
     "GET /api/orderbook/{product_id}",
+    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): thin wrappers
+    # over HMAC get_current_price (last-trade, same divergence reason as
+    # /api/ticker). Pinned by TestGetBtcUsdPrice/TestGetEthUsdPrice plus
+    # test_get_{btc,eth}_usd_price_delegates in test_coinbase_unified_client.
     "GET /api/market/btc-usd-price",
     "GET /api/market/eth-usd-price",
     # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
     "GET /api/coin-icons/{symbol}",
-    # Redis-published trader state; backend-rs has no Redis client.
-    "GET /api/market-stream/health",
-    "GET /api/market-stream/warmup",
-    # GET /api/product-precision/{product_id}: reads product_precision.json,
-    # mutated at runtime by ensure_product_precision(); a Rust copy goes stale
-    # after every update (same reason GET/POST /api/settings stay here).
-    "GET /api/product-precision/{product_id}",
+    # Batch B (2026-10-02): market-stream health/warmup (Valkey read) and
+    # product-precision (re-reads product_precision.json per request, so it
+    # never goes stale) moved to Rust; shutdown/pair-monitor/monitor routes
+    # and coin-icons stay python-side (in-process singletons / network).
+    # System batch (2026-10-01): remainder that stays python-side.
+    # POST /api/automation/rules/{rule_id}/test evaluates the rule against a
+    # live signed exchange client (get_exchange_client_for_account) and may
+    # execute its trade action — load-bearing, sandbox cannot prove it.
+    "POST /api/automation/rules/{rule_id}/test",
+    # POST /api/blacklist/ai-review runs the weekly coin review through a
+    # live AI provider (Anthropic/OpenAI); sandbox has no network and Rust
+    # has no AI client (same class as the news scrape/tts pins above).
+    "POST /api/blacklist/ai-review",
+    # WS /ws terminates in the in-process websocket manager (presence,
+    # game-room state, live push); backend-rs has no WebSocket counterpart
+    # (rust_serves() always reports False for WS).
+    "WS /ws",
+    # NOTE: GET /{full_path:path} (SPA catch-all) also stays python-side by
+    # design — it serves the frontend/dist bundle with safe-path resolution
+    # and Rust is API-only — but it is NOT listed here: main.py registers it
+    # only when frontend/dist exists, so the key breaks the PYTHON_ONLY-stale
+    # check in dist-less checkouts. Re-add the key if registration ever
+    # becomes unconditional or Rust grows a static counterpart.
 }
 
 
@@ -152,6 +202,30 @@ PYTHON_ONLY = {
 # routes), and test_ledger.py fails if a pin is missing. Rolling out the
 # signed client to one of these means removing it here AND live-verifying
 # (the fee-summary trajectory in 0.9.16/0.9.17), never just deleting.
+# Routes whose Rust port drops a Python side effect nothing else reproduces.
+# Pinned to Python until a Rust port reproduces the behavior AND it is
+# live-verified; test_unwired_side_effect_routes_stay_pinned fails if one is
+# dropped from PYTHON_ROUTED or renders to zg_rust.
+#  - reports/generate: Rust only inserts the `pending` row; Python runs the
+#    generation task (report_scheduler.generate_report_for_schedule).
+#  - email routes: Rust skips the SES send (signup/forgot-password/resend-
+#    verification/mfa resend/sharing invite), so the user never gets the mail.
+#    NOT pinned (open doubt, see HANDOFF): POST /api/auth/login also skips
+#    the email-MFA challenge send.
+#
+# NOTE (2026-10-12): 14 news metric routes + GET /api/news/metric-history
+# unpinned after Rust port (rust-0.9.36) reproduces cache/snapshot refresh
+# (verified live: byte-identical responses 2026-10-12, Rust refreshed expired
+# block_height cache without Python's help).
+UNWIRED_SIDE_EFFECTS = {
+    "POST /api/reports/generate",
+    "POST /api/auth/signup",
+    "POST /api/auth/forgot-password",
+    "POST /api/auth/resend-verification",
+    "POST /api/auth/mfa/resend-email",
+    "POST /api/accounts/{account_id}/sharing/invite",
+}
+
 PYTHON_ROUTED = {
     # Perps batch (2026-10-01): products/portfolio resolve-then-500 without
     # a live INTX fetch; close always-500s without a confirmed market fill
@@ -162,35 +236,29 @@ PYTHON_ROUTED = {
     "GET /api/perps/portfolio",
     "POST /api/perps/positions/{position_id}/close",
     "POST /api/perps/positions/{position_id}/modify-tp-sl",
+    # Performance trio (C-042 S1): capacity reports the PYTHON web process's
+    # DB pool and host counters. Rust serves an identical shape from its own
+    # process state, but routing live traffic there would silently retire
+    # Python pool visibility while Python is still the trading engine.
+    # Unpin condition: retire when the Python web process is retired.
+    "GET /api/performance/capacity",
     # v3.60.0 (2026-10-04): mutations that now carry require_permission
-    # (demo lockdown); Rust lacks the checks. Remove once ported.
-    "POST /api/alert-rules",
-    "DELETE /api/alert-rules/{rule_id}",
-    "PATCH /api/alert-rules/{rule_id}",
-    "DELETE /api/blacklist/overrides/{symbol}",
-    "PUT /api/blacklist/overrides/{symbol}",
+    # (demo lockdown). T-unpin-probe (2026-10-08) ported the checks to Rust
+    # for the 20 DB-local routes (alert-rules, blacklist overrides, bot
+    # logs/scanner-logs, news voice-subscriptions, sources, telegram,
+    # templates, users display-name) and unpinned them; they are gone from
+    # this set. What remains below stays pinned: engine/safety-adjacent
+    # mutations whose Rust handlers still lack the checks AND whose effects
+    # reach beyond local prefs (rebalancer config drives live trading,
+    # send-mfa is a panic-sell flow step, propguard reset re-arms a killed
+    # account, sessions terminate ends live sessions, transfers move money).
     "PUT /api/bots/rebalancer",
-    "POST /api/bots/{bot_id}/logs",
-    "DELETE /api/bots/{bot_id}/scanner-logs",
-    "POST /api/bots/{bot_id}/scanner-logs",
-    "PUT /api/news/tts/voice-subscriptions",
     "POST /api/positions/panic-sell-send-mfa",
     "POST /api/propguard/{account_id}/reset",
     "POST /api/sessions/terminate",
     "POST /api/sessions/terminate-others",
-    "DELETE /api/sources/{source_id}",
-    "PUT /api/sources/{source_id}/settings",
-    "POST /api/sources/{source_id}/subscribe",
-    "POST /api/sources/{source_id}/unsubscribe",
-    "DELETE /api/telegram/settings",
-    "PUT /api/telegram/settings",
-    "POST /api/telegram/test",
-    "POST /api/templates",
-    "DELETE /api/templates/{template_id}",
-    "PUT /api/templates/{template_id}",
     "POST /api/transfers",
     "DELETE /api/transfers/{transfer_id}",
-    "PUT /api/users/display-name",
     # v3.60.0 owner rule: trading-path routes stay on Python (see
     # TRADING_PATH below) until Rust has a live exchange client and the
     # route is certified.
@@ -210,6 +278,7 @@ PYTHON_ROUTED = {
     "POST /api/positions/{position_id}/resize-budget",
     "POST /api/positions/{position_id}/update-limit-close",
 }
+PYTHON_ROUTED |= UNWIRED_SIDE_EFFECTS
 
 # Owner rule (2026-10-04): any route that places, cancels or modifies a real
 # order must be served by Python unless explicitly certified. Every entry here
@@ -271,23 +340,39 @@ def rust_serves(client, method: str, path: str) -> bool:
     return r.headers.get(UNROUTED_HEADER) != "1"
 
 
+# The SPA catch-all is served by nginx in production (static frontend), not
+# by either backend; it stays in the ledger as a row so the count is honest,
+# but the API denominator excludes it (see summary api_routes/nginx_served).
+NGINX_SERVED = {"GET /{full_path:path}"}
+
+
 def build(app, client, covered: set[str]) -> dict:
     routes = []
     for row in python_routes(app):
         key = f"{row['method']} {row['path']}"
         probed = rust_serves(client, row["method"], row["path"])
-        routes.append({
+        entry = {
             **row,
             "rust": (probed or key in covered and row["method"] == "WS")
             and key not in PYTHON_ONLY
             and key not in PYTHON_ROUTED,
             "covered": key in covered,
             "pinned": key in PYTHON_ROUTED,
-        })
+        }
+        if key in NGINX_SERVED:
+            entry["served_by"] = "nginx"
+        routes.append(entry)
     ported = sum(1 for r in routes if r["rust"])
     verified = sum(1 for r in routes if r["rust"] and r["covered"])
+    nginx_served = sum(1 for r in routes if r.get("served_by") == "nginx")
     return {
-        "summary": {"routes": len(routes), "rust": ported, "verified": verified},
+        "summary": {
+            "routes": len(routes),
+            "rust": ported,
+            "verified": verified,
+            "api_routes": len(routes) - nginx_served,
+            "nginx_served": nginx_served,
+        },
         "routes": routes,
     }
 

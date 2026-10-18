@@ -2816,6 +2816,7 @@ async fn create_ai_bot_log(
     Path(raw_bot_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut errors = Errors::default();
     let mut p = Params::new(None);
     let bot_id = p.path_int("bot_id", &raw_bot_id);
@@ -3442,6 +3443,7 @@ async fn create_scanner_log(
     Path(raw_bot_id): Path<String>,
     body: Bytes,
 ) -> ApiResult<Response> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut errors = Errors::default();
     let mut p = Params::new(None);
     let bot_id = p.path_int("bot_id", &raw_bot_id);
@@ -3614,6 +3616,7 @@ async fn clear_scanner_logs(
     Path(raw_bot_id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, BOTS_WRITE)?;
     let mut p = Params::new(query.as_deref());
     let bot_id = p.path_int("bot_id", &raw_bot_id);
     let older_than_hours = p.query_opt_int("older_than_hours");
@@ -3747,6 +3750,31 @@ async fn validate_bot_config(
             balance = None;
         }
     }
+    // Mirror of Python's `build_so_condition_preview` count guard (drift
+    // 06e62f7): malformed max_safety_orders/grace_safety_orders are a 400
+    // naming SO_PREVIEW_INVALID_CONFIG, never silently ignored. `int(x or 0)`
+    // with key defaults 5/0, so a missing key takes the default while any
+    // other falsy value reads as 0.
+    let so_count = |key: &str, default: i64| -> Result<i64, ApiError> {
+        let raw = match strategy_config.get(key) {
+            None => return Ok(default),
+            Some(v) if !py_truthy(v) => return Ok(0),
+            Some(v) => v,
+        };
+        let n = crate::engine::pyconfig::py_int(raw).map_err(|_| {
+            ApiError::bad_request(
+                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be integers",
+            )
+        })?;
+        if n < 0 {
+            return Err(ApiError::bad_request(
+                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be >= 0",
+            ));
+        }
+        Ok(n)
+    };
+    let _so_configured = so_count("max_safety_orders", 5)?;
+    let _so_grace = so_count("grace_safety_orders", 0)?;
     if balance.unwrap_or(0.0) <= 0.0 {
         return Ok(Json(json!({
             "is_valid": false,
@@ -3891,6 +3919,26 @@ struct RebalancerGroupRow {
     enabled: bool,
     adaptive_enabled: bool,
     adaptive_intensity: String,
+    // Dynamic max allocation (migrations 109/110): stored config plus the
+    // last computed pass status (dm_*). The trader pass stamps dm_* every
+    // run; GETs serve them when all five are non-NULL, else the same
+    // cold-start defaults Python serves with no pass history (effective =
+    // ceiling, stress 0, streak 0, holding). No hysteresis is recomputed
+    // here — that would split-brain the trader's (one-source-of-truth
+    // rule, backend/app/services/rebalance/dynamic_max.py).
+    max_floor_pct: Option<f64>,
+    dynamic_max_enabled: bool,
+    dynamic_max_suggest_only: bool,
+    // Persisted dynamic-max pass status (migration 110): the trader pass
+    // stamps these every run it computes them. All five non-NULL = serve
+    // the stored values; any NULL = the pass never ran, serve the same
+    // cold defaults Python serves (effective = ceiling, stress 0, streak
+    // 0, holding). Mirrors resolve_visible_dynamic_max_status.
+    dm_effective_max_pct: Option<f64>,
+    dm_stress: Option<f64>,
+    dm_calm_streak: Option<i32>,
+    dm_state: Option<String>,
+    dm_computed_at: Option<NaiveDateTime>,
 }
 
 /// GET /api/bots/rebalancer: currency groups for an accessible account.
@@ -3917,7 +3965,9 @@ async fn get_rebalancer_state(
     .await?;
     let groups: Vec<RebalancerGroupRow> = sqlx::query_as(
         "SELECT base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
-         adaptive_intensity FROM trading.bot_rebalancer_groups WHERE account_id = $1",
+         adaptive_intensity, max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only, \
+         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at \
+         FROM trading.bot_rebalancer_groups WHERE account_id = $1",
     )
     .bind(account_id)
     .fetch_all(&state.db)
@@ -3945,13 +3995,43 @@ async fn get_rebalancer_state(
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
             bot_list.push(bot_response(bot, &junction, 0, 0, 0, 0, false, None)?);
         }
+        // Mirror app/bot_routers/bot_rebalancer_router.py::get_rebalancer_state:
+        // floor falls back to the ceiling unless it is a finite number > 0.
+        let ceiling = group.map_or(100.0, |g| g.max_total_pct);
+        let floor = group
+            .and_then(|g| g.max_floor_pct)
+            .filter(|f| f.is_finite() && *f > 0.0)
+            .unwrap_or(ceiling);
+        // Stored pass status when all five dm_* columns are non-NULL, else
+        // the same cold defaults Python serves with no pass history.
+        let stored: Option<(f64, f64, i32, String)> = group.and_then(|g| {
+            match (
+                g.dm_effective_max_pct,
+                g.dm_stress,
+                g.dm_calm_streak,
+                g.dm_state.clone(),
+                g.dm_computed_at,
+            ) {
+                (Some(eff), Some(stress), Some(streak), Some(state), Some(_)) => {
+                    Some((eff, stress, streak, state))
+                }
+                _ => None,
+            }
+        });
         out.push(json!({
             "base_currency": currency,
-            "max_total_pct": group.map_or(100.0, |g| g.max_total_pct),
+            "max_total_pct": ceiling,
             "overweight_tolerance_pct": group.map_or(5.0, |g| g.overweight_tolerance_pct),
             "enabled": group.is_none_or(|g| g.enabled),
             "adaptive_enabled": group.is_some_and(|g| g.adaptive_enabled),
             "adaptive_intensity": group.map_or("medium".to_string(), |g| g.adaptive_intensity.clone()),
+            "max_floor_pct": floor,
+            "dynamic_max_enabled": group.is_some_and(|g| g.dynamic_max_enabled),
+            "dynamic_max_suggest_only": group.is_none_or(|g| g.dynamic_max_suggest_only),
+            "effective_max_pct": stored.as_ref().map_or(ceiling, |(eff, _, _, _)| *eff),
+            "stress": stored.as_ref().map_or(0.0, |(_, stress, _, _)| *stress),
+            "calm_streak": stored.as_ref().map_or(0, |(_, _, streak, _)| *streak),
+            "dynamic_max_state": stored.as_ref().map_or("holding".to_string(), |(_, _, _, s)| s.clone()),
             "bots": bot_list,
         }));
     }
@@ -3978,9 +4058,12 @@ async fn save_rebalancer(
         overweight_tol,
         adaptive_enabled,
         adaptive_intensity,
+        max_floor_pct,
+        dynamic_max_enabled,
+        dynamic_max_suggest_only,
         slots,
     ) = match &obj {
-        None => (None, None, None, None, None, None, None),
+        None => (None, None, None, None, None, None, None, None, None, None),
         Some(o) => {
             let whole = o.clone();
             let account_id = jbody::req_int(&mut errors, o, &whole, "account_id", None, None);
@@ -3997,6 +4080,14 @@ async fn save_rebalancer(
             );
             let adaptive_enabled = jbody::opt_bool_present(&mut errors, o, "adaptive_enabled");
             let adaptive_intensity = jbody::opt_str(&mut errors, o, "adaptive_intensity");
+            // Dynamic max allocation (migration 109): all optional, None =
+            // leave unchanged — mirrors BotRebalancerSaveRequest.
+            let max_floor_pct =
+                jbody::opt_float_present(&mut errors, o, "max_floor_pct", None, None);
+            let dynamic_max_enabled =
+                jbody::opt_bool_present(&mut errors, o, "dynamic_max_enabled");
+            let dynamic_max_suggest_only =
+                jbody::opt_bool_present(&mut errors, o, "dynamic_max_suggest_only");
             let slots: Option<Vec<Slot>> = match o.get("bots") {
                 None => {
                     errors.push(json!({"type": "missing", "loc": ["body", "bots"],
@@ -4094,6 +4185,9 @@ async fn save_rebalancer(
                 overweight_tol,
                 adaptive_enabled,
                 adaptive_intensity,
+                max_floor_pct,
+                dynamic_max_enabled,
+                dynamic_max_suggest_only,
                 slots,
             )
         }
@@ -4106,6 +4200,9 @@ async fn save_rebalancer(
         overweight_tol,
         adaptive_enabled,
         adaptive_intensity,
+        max_floor_pct,
+        dynamic_max_enabled,
+        dynamic_max_suggest_only,
         slots,
     ) = (
         account_id.expect("validated"),
@@ -4114,6 +4211,9 @@ async fn save_rebalancer(
         overweight_tol.expect("validated"),
         adaptive_enabled.expect("validated"),
         adaptive_intensity.expect("validated"),
+        max_floor_pct.expect("validated"),
+        dynamic_max_enabled.expect("validated"),
+        dynamic_max_suggest_only.expect("validated"),
         slots.expect("validated"),
     );
     let account_id = id_i32(account_id)?;
@@ -4142,13 +4242,33 @@ async fn save_rebalancer(
             "Total allocation {total:.1}% exceeds max_total_pct {max_total_pct:.1}%"
         )));
     }
+    // Mirror save_rebalancer: floor range, then floor <= ceiling. Called in
+    // each branch after the intensity check so multi-fault precedence matches
+    // Python (intensity 400 before floor 400 before bot-ownership 403).
+    let validate_floor = |floor: f64| -> Result<(), ApiError> {
+        if !(floor > 0.0 && floor <= 300.0) {
+            return Err(ApiError::bad_request(
+                "max_floor_pct must be between 1 and 300",
+            ));
+        }
+        if floor > max_total_pct {
+            return Err(ApiError::bad_request(
+                "max_floor_pct must be less than or equal to max_total_pct",
+            ));
+        }
+        Ok(())
+    };
 
+    // Mirror Python's single-commit save: everything below runs in one
+    // transaction so a rejected request persists nothing (Python validates
+    // pre-commit and rolls back). Dropping tx without commit rolls back.
+    let mut tx = state.db.begin().await?;
     let group: Option<(i32,)> = sqlx::query_as(
         "SELECT id FROM trading.bot_rebalancer_groups WHERE account_id = $1 AND base_currency = $2",
     )
     .bind(account_id)
     .bind(&base_currency)
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
     if let Some((gid,)) = group {
         sqlx::query(
@@ -4158,7 +4278,7 @@ async fn save_rebalancer(
         .bind(max_total_pct)
         .bind(overweight_tol)
         .bind(gid)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
         if let Some(ae) = adaptive_enabled {
             sqlx::query(
@@ -4166,7 +4286,7 @@ async fn save_rebalancer(
             )
             .bind(ae)
             .bind(gid)
-            .execute(&state.db)
+            .execute(&mut *tx)
             .await?;
         }
         if let Some(ai) = adaptive_intensity.as_deref() {
@@ -4182,7 +4302,36 @@ async fn save_rebalancer(
             )
             .bind(&intensity)
             .bind(gid)
-            .execute(&state.db)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Dynamic max: absent fields leave the row unchanged (None = unchanged).
+        if let Some(floor) = max_floor_pct {
+            validate_floor(floor)?;
+            sqlx::query(
+                "UPDATE trading.bot_rebalancer_groups SET max_floor_pct = $1 WHERE id = $2",
+            )
+            .bind(floor)
+            .bind(gid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(dme) = dynamic_max_enabled {
+            sqlx::query(
+                "UPDATE trading.bot_rebalancer_groups SET dynamic_max_enabled = $1 WHERE id = $2",
+            )
+            .bind(dme)
+            .bind(gid)
+            .execute(&mut *tx)
+            .await?;
+        }
+        if let Some(dms) = dynamic_max_suggest_only {
+            sqlx::query(
+                "UPDATE trading.bot_rebalancer_groups SET dynamic_max_suggest_only = $1 WHERE id = $2",
+            )
+            .bind(dms)
+            .bind(gid)
+            .execute(&mut *tx)
             .await?;
         }
     } else {
@@ -4199,10 +4348,16 @@ async fn save_rebalancer(
             .as_deref()
             .map(|s| s.trim().to_lowercase())
             .unwrap_or_else(|| "medium".to_string());
+        // Unset dynamic fields fall back to the column defaults Python's
+        // insert path gets (floor NULL, disabled, suggest-only on).
+        if let Some(floor) = max_floor_pct {
+            validate_floor(floor)?;
+        }
         sqlx::query(
             "INSERT INTO trading.bot_rebalancer_groups (account_id, base_currency, max_total_pct, \
-             overweight_tolerance_pct, enabled, adaptive_enabled, adaptive_intensity) \
-             VALUES ($1, $2, $3, $4, TRUE, $5, $6)",
+             overweight_tolerance_pct, enabled, adaptive_enabled, adaptive_intensity, \
+             max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only) \
+             VALUES ($1, $2, $3, $4, TRUE, $5, $6, $7, $8, $9)",
         )
         .bind(account_id)
         .bind(&base_currency)
@@ -4210,7 +4365,10 @@ async fn save_rebalancer(
         .bind(overweight_tol)
         .bind(adaptive_enabled.unwrap_or(false))
         .bind(&intensity)
-        .execute(&state.db)
+        .bind(max_floor_pct)
+        .bind(dynamic_max_enabled.unwrap_or(false))
+        .bind(dynamic_max_suggest_only.unwrap_or(true))
+        .execute(&mut *tx)
         .await?;
     }
 
@@ -4225,7 +4383,7 @@ async fn save_rebalancer(
         .bind(&bot_ids)
         .bind(account_id)
         .bind(user.user.id)
-        .fetch_all(&state.db)
+        .fetch_all(&mut *tx)
         .await?;
         if found.len() != bot_ids.len() {
             return Err(ApiError::forbidden(
@@ -4241,7 +4399,7 @@ async fn save_rebalancer(
                 )
                 .bind(slot.target_pct)
                 .bind(bid)
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await?;
             } else {
                 sqlx::query(
@@ -4250,11 +4408,12 @@ async fn save_rebalancer(
                 )
                 .bind(slot.target_pct)
                 .bind(bid)
-                .execute(&state.db)
+                .execute(&mut *tx)
                 .await?;
             }
         }
     }
+    tx.commit().await?;
     Ok(Json(json!({ "ok": true })))
 }
 

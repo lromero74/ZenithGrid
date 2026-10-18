@@ -24,6 +24,9 @@ echo "== build (x86_64 linux, static musl)"
 # ZENITH_RELEASE is baked into the binaries (zenith-stream reports it in its health doc).
 (cd backend-rs && ZENITH_RELEASE="$TAG" cargo zigbuild --release --target x86_64-unknown-linux-musl)
 
+echo "== build-warnings gate"
+ZENITH_RELEASE="$TAG" bash deployment/rust/check-build-warnings.sh
+
 STAGE=$(mktemp -d)
 cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
     backend-rs/target/x86_64-unknown-linux-musl/release/zenith-stream "$STAGE/"
@@ -50,5 +53,32 @@ ssh "$SSH_TARGET" "B=\$HOME/ZenithGrid-rs; bash \$B/releases/$TAG/prune-releases
 echo "== benchmark (Python baseline vs Rust, on the prod host)"
 ssh "$SSH_TARGET" "python3 ~/ZenithGrid-rs/releases/$TAG/bench_routes.py ~/ZenithGrid-rs/releases/$TAG/route_ledger.json --tag $TAG" \
     > "docs/rust_perf/$TAG.json"
+# Fail loudly on an empty or mistagged bench file (a silent gap here is how
+# past tags shipped without benchmark records). set -e already aborts on a
+# failed ssh, but a zero-byte redirect target would slip through.
+python3 - "$TAG" <<'EOF'
+import json
+import sys
+
+tag = sys.argv[1]
+path = f"docs/rust_perf/{tag}.json"
+doc = json.load(open(path))
+assert doc.get("tag") == tag, f"bench tag mismatch in {path}: {doc.get('tag')!r}"
+assert doc.get("routes"), f"bench has no routes in {path}"
+print(f"bench {tag}: {len(doc['routes'])} routes recorded")
+EOF
 python3 deployment/rust/perf_report.py
-echo "Commit docs/rust_perf/$TAG.json and docs/RUST_PERF.md on a branch and merge to main."
+# The manual tail ("commit the bench files later") is how past tags lost
+# their records. Auto-commit on a bench branch when HEAD is detached (the
+# normal ship-worktree state); on a live branch, leave history alone and
+# print the manual instruction instead.
+if git symbolic-ref -q HEAD >/dev/null; then
+    echo "On a branch; not auto-committing bench files."
+    echo "Commit docs/rust_perf/$TAG.json and docs/RUST_PERF.md on a branch and merge to main."
+else
+    git checkout -b "bench/$TAG"
+    git add "docs/rust_perf/$TAG.json" docs/RUST_PERF.md
+    git commit -m "bench: $TAG benchmark results (ship-rust.sh)"
+    git push origin "HEAD:bench/$TAG"
+    echo "Pushed bench/$TAG; merge it to main to record the benchmark."
+fi

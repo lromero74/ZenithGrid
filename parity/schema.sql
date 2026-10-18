@@ -2417,10 +2417,7 @@ CREATE TABLE trading.bot_rebalancer_groups (
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     adaptive_enabled boolean DEFAULT false NOT NULL,
-    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL,
-    max_floor_pct double precision,
-    dynamic_max_enabled boolean DEFAULT false NOT NULL,
-    dynamic_max_suggest_only boolean DEFAULT true NOT NULL
+    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL
 );
 
 
@@ -6455,6 +6452,19 @@ ALTER TABLE ONLY trading.speculative_weights_proposals
 
 ALTER TABLE ONLY trading.trades
     ADD CONSTRAINT trades_position_id_fkey FOREIGN KEY (position_id) REFERENCES trading.positions(id) ON DELETE RESTRICT;
+
+
+--
+-- Migration 109 (v3.62.0): dynamic max allocation throttle per rebalancer
+-- group. Appended at refresh time; mirrors
+-- backend/migrations/109_rebalancer_dynamic_max.py (Postgres DDL).
+-- Refresh note: re-run the schema-only pg_dump of prod instead of hand-editing
+-- when more than one migration is missing (see parity/README.md).
+--
+
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN max_floor_pct double precision;
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_enabled boolean DEFAULT false NOT NULL;
+ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_suggest_only boolean DEFAULT true NOT NULL;
 
 
 --

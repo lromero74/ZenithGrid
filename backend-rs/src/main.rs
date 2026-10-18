@@ -52,15 +52,30 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| PathBuf::from(".."));
 
     let db = PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(zenith::db::DB_POOL_MAX_CONNECTIONS)
         .connect_lazy_with(zenith::db::connect_options(&settings.database_url)?);
 
+    // server_resources.py queries SHOW max_connections once (fallback 25).
+    let pg_max: i64 = sqlx::query_scalar("SHOW max_connections")
+        .fetch_optional(&db)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|v: String| v.parse().ok())
+        .unwrap_or(25);
+    let role = settings.process_role.clone();
+    let email_config = zenith::email::EmailConfig::from_settings(&settings);
     let state = AppState {
         settings: Arc::new(settings),
         db,
         brand: Arc::new(zenith::brand::load(&repo_root)),
         version: Arc::new(GitVersion::new(repo_root)),
         started_at: pytime::utcnow(),
+        resource_plan: Arc::new(zenith::performance::ResourcePlan::compute(pg_max, &role)),
+        mailer: Arc::new(zenith::email::SesMailer::new(
+            email_config,
+            zenith::email::ReqwestSesHttp::new(),
+        )),
     };
 
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
