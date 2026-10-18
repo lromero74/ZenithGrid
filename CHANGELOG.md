@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.14] - 2026-10-17
+
+### Fixed
+
+- Fresh deposits no longer inflate buying power before funds are sorted.
+  New positions pause while the account rebalances; exits and safety
+  orders on open positions keep running.
+
 ## [v3.63.13] - 2026-10-17
 
 ### Fixed
