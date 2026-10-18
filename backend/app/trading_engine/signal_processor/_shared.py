@@ -539,9 +539,9 @@ async def calculate_soft_ceiling(
     except Exception as exc:
         logger.warning("Dynamic ceiling decay skipped for bot %s: %s", getattr(bot, "id", None), exc)
 
-    # 8. Rebalance-pending hysteresis: with a rebalancer target configured, the
-    # ceiling inputs use the TARGET-era supportable level, never raw idle cash.
-    # Ungated, commit the recomputed value; gated, never exceed the anchor.
+    # 8. Rebalance-pending hysteresis: target pct only selects tracked bots;
+    # gated, clamp to the last UNGATED committed anchor (recompute-then-commit);
+    # ungated, commit the recomputed value.
     from app.services.rebalance.rebalancer_gates import is_rebalancer_gated
     _target_configured = bool(
         getattr(bot, "bot_rebalancer_enabled", False)
