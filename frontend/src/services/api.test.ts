@@ -602,6 +602,16 @@ describe('positionsApi', () => {
     expect(api.get).toHaveBeenCalledWith('/positions/completed/stats', { params: {} })
   })
 
+  test('getExitProgress scopes the request to an account', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { 7: { sold_base: 10, chunks: 1 } } })
+
+    const result = await positionsApi.getExitProgress(5)
+    expect(api.get).toHaveBeenCalledWith('/positions/exit-progress/by-account', {
+      params: { account_id: 5 },
+    })
+    expect(result).toEqual({ 7: { sold_base: 10, chunks: 1 } })
+  })
+
   test('getPageSummary always scopes the consolidated request to an account', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { completed_stats: {}, realized_pnl: {}, balances: {} } })
 

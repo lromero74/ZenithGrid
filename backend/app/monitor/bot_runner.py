@@ -34,6 +34,7 @@ from app.market_stream.ownership import rest_owns_new_entries
 from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
+from app.monitor.pair_processor import _settle_pair_session
 from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
 from app.services.loop_health import bot_cycles
 from app.services.realmoney_audit import set_subsystem
@@ -190,6 +191,10 @@ class BotRunnerMixin:
                 logger.debug("process_bot_batch() returned")
             else:
                 logger.info("Using sequential analysis mode")
+                # Each pair opens its own session; end the parent's read
+                # transaction so it is not idle-in-transaction for the whole
+                # pair phase (pins write-pool connections).
+                await _settle_pair_session(db)
                 result = await _process_pairs_sequentially(
                     self, bot, trading_pairs, open_positions, skip_ai_analysis,
                     account_eligible=bot_account_eligible,
