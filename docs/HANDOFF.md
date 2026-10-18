@@ -1589,3 +1589,38 @@ shared list so agents can see them. State:
   local+remote. Tree: 1 worktree, branches main/release/archive only.
 - archive/worktree-salvage-20261012 kept deliberately (docs record +
   MANIFEST of Oct-12 triage), despite earlier "delete pending" note.
+
+## 2026-10-17 v3.63.14 ship (muse-code, solo per Louis seq2285)
+
+- T-deposit-overallocation: TDD RED-first (5 contract tests 54e0f2f7 all
+  failing: funnel admitted while gated; idle deposit cash jumped ceiling
+  2->5; no per-account fence; no gate to time out), GREEN cd5fc7874 +
+  comment fix 55ac76ccc. Dual adversarial GO: orchestrator full-diff read +
+  gate re-runs (5 contract + 295 affected + registry/flake8) AND a fresh
+  subagent reviewer (own worktree, 9 attack lines failed; anchor fail-open
+  edge + comment overclaim noted, comment fixed). No BLOCKING findings.
+- Mechanism: calculate_soft_ceiling followed live aggregate so a deposit
+  inflated the ceiling before the rebalancer moved funds; the overweight
+  fence lived only in scanner pair-narrowing. Fix: funnel-chokepoint fence
+  in _run_new_position_preflight (exits/DCA bypass it), ceiling anchor
+  (recompute-then-commit; gated recomputes never exceed the last ungated
+  value), 6h stale-gate release with WARNING log, per-bot-id keying.
+- Train: version commit d3e27e074 + merge 6701310af (CHANGELOG keep-both).
+  Scoped critical-path gate (selector --files, 7 files): 3731 passed, 10
+  skipped, 3 xfailed — run TWICE green. An earlier partial run showed one
+  F near 92% before being SIGTERM'd alongside `npm ci` CPU contention;
+  never reproduced in two clean full runs; tracked under the known
+  test-isolation family (T-test-isolation-unraisable), not waved off.
+- Deploy: tag v3.63.14 pushed, FE built into releases/v3.63.14 (tag
+  stamped, dirty false), activated (pruned v3.63.5, kept 5). zgctl deploy
+  done; web :8100 + trader :8101 fresh uvicorns (19:08:11/19:08:32),
+  both /api/health v3.63.14; public build-info v3.63.14 clean. The
+  rust-stream/rust-web "did not restart" warning is the known spurious
+  one (both units inactive; web/trader are Python uvicorns).
+- v3.63.13-window warmup proof: before this restart it reached 53.5%
+  with series_gap=4 (from 1709 at deploy) — verified-empty counting
+  drains thin-pair gaps as designed. Post-v3.63.14-restart warmup
+  restarted at 16.2%, tracking to completion + entries proof again.
+- Forward-merged to main (116ac42bd, clean), pushed; worktrees/branch
+  fix/deposit-overallocation removed. Tree: 1 worktree, main/release/
+  archive only. T-deposit-overallocation released in room.
