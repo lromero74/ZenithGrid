@@ -355,6 +355,18 @@ class TestBookingRollback:
         assert len(await _trades(db_session, pos)) == 1
 
     @pytest.mark.asyncio
+    async def test_failed_booking_keeps_callers_other_uncommitted_work(self, db_session):
+        _, _, pos, cl = await _ladder(db_session, {"s-1": (100, "FILLED")})
+        row = (await db_session.execute(select(PendingOrder).where(PendingOrder.order_id == "s-1"))).scalar_one()
+        pos.exit_trigger_reason = "caller-uncommitted-edit"
+        await db_session.flush()  # caller work, flushed but not committed
+        with patch("app.trading_engine.ladder_exit._create_sell_trade_record",
+                   AsyncMock(side_effect=RuntimeError("db blew up"))):
+            assert await poc._book_ladder_fills(db_session, cl, row, [row]) is False
+        await db_session.refresh(pos)
+        assert pos.exit_trigger_reason == "caller-uncommitted-edit"
+
+    @pytest.mark.asyncio
     async def test_failed_booking_after_cancel_never_marks_row_canceled(self, db_session):
         _, _, pos, cl = await _ladder(db_session)
         real = poc._book_ladder_fills
