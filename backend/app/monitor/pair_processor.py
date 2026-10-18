@@ -775,6 +775,7 @@ async def process_bot_pair(
     pre_analyzed_signal=None, pair_data=None, commit=True,
     skip_ai_analysis: bool = False,
     open_positions_count: Optional[int] = None,
+    account_eligible: bool | None = None,
 ) -> Dict[str, Any]:
     """
     Process signals for a single bot/pair combination.
@@ -954,6 +955,16 @@ async def process_bot_pair(
         await _settle_pair_session(db)
 
         # Phase 5: Execute trades
+        # The eligibility SELECT opens a DB transaction; when the caller
+        # already resolved it for this bot cycle, reuse it so no per-pair
+        # query runs here. When resolving here, settle immediately so no
+        # transaction is left open (idle in transaction) across the
+        # exchange network calls inside _execute_trades.
+        if account_eligible is None:
+            account_eligible_resolved = await stream_account_eligible(db, bot.account_id)
+            await _settle_pair_session(db)
+        else:
+            account_eligible_resolved = account_eligible
         result = await _execute_trades(
             monitor, db, bot, product_id, strategy,
             candles, current_price, candles_by_timeframe,
@@ -965,7 +976,7 @@ async def process_bot_pair(
                 StreamMarketDataConfig.from_settings(settings),
                 strategy_type=bot.strategy_type,
                 strategy_config=bot.strategy_config or {},
-                account_eligible=await stream_account_eligible(db, bot.account_id),
+                account_eligible=account_eligible_resolved,
                 bot_market_type=bot.market_type or "spot",
                 bot_exchange_type=bot.exchange_type,
             ),
