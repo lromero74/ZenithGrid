@@ -183,6 +183,55 @@ describe('PositionCard safety-orders column (v3.57.27)', () => {
   })
 })
 
+describe('PositionCard sale-in-progress block', () => {
+  const progress = {
+    sold_base: 1234,
+    chunks: 3,
+    avg_price: 0.351,
+    remaining_base: 15151,
+    started_at: '2026-01-01T12:00:00',
+    last_chunk_at: '2026-01-01T14:00:00',
+  }
+
+  test('shows the badge and bar only when exit progress exists', () => {
+    const { rerender } = renderCard(makePosition({ product_id: 'AVT-USD' }))
+    expect(screen.queryByText('Sale in progress')).toBeNull()
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const noop = () => {}
+    rerender(
+      <QueryClientProvider client={client}>
+        <ConfirmContext.Provider value={async () => false}>
+          <NotificationContext.Provider value={notifications}>
+            <PositionCard
+              position={makePosition({ product_id: 'AVT-USD' })}
+              currentPrice={0.4}
+              bots={[]}
+              btcUsdPrice={0}
+              trades={[]}
+              selectedPosition={null}
+              onTogglePosition={noop}
+              onOpenChart={noop}
+              onOpenLightweightChart={noop}
+              onOpenLimitClose={noop}
+              onOpenLogs={noop}
+              onOpenAddFunds={noop}
+              onOpenEditSettings={noop}
+              onOpenNotes={noop}
+              onOpenTradeHistory={noop}
+              onCheckSlippage={noop}
+              onRefetch={noop}
+              exitProgress={progress}
+            />
+          </NotificationContext.Provider>
+        </ConfirmContext.Provider>
+      </QueryClientProvider>
+    )
+    expect(screen.getByText('Sale in progress')).toBeTruthy()
+    expect(screen.getByText(/1,234 of 16,385 AVT sold/)).toBeTruthy()
+  })
+})
+
 describe('PositionCard price bar effects (AERO-USDC, in the bag)', () => {
   test('effects ON and past the backend TP gate: fx canvas renders, no plain green fill', () => {
     localStorage.setItem('pricebar-effects', JSON.stringify({ enabled: true }))
