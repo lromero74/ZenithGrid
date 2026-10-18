@@ -105,6 +105,7 @@ this is what it means in this repo.)
   `release/v3.x` is forward-merged into `main`. Prod deploys a tag, never a branch tip.
   Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create a `v4.*` tag before v4.0.0. Paths owned by both backends change in both with a
   parity test. Full rules: CLAUDE.md, "Release Lines".
+  Before merging anything into `release/v3.x`, run `python3 scripts/check_release_lineage.py <branch>`; it must print `lineage OK`.
 - **New work in dev branches** — never commit directly to `main` or `release/v3.x`. After required
   checks pass, merge and deploy work within the user's requested scope without
   asking for separate release confirmation. Honor any explicit request to hold a release.
