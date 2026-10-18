@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [v3.63.16] - 2026-10-18
+
+### Added
+
+- Sale in progress: when a large position is sold in chunks because the
+  market is too thin to sell it all at once, its card now shows a "Sale in
+  progress" badge, a progress bar (how much has sold, the number of chunks,
+  the average price) and an expandable table of each chunk.
+
+### Fixed
+
+- Bots release their database connection before scanning their pairs,
+  which removes the last long-held connections behind the earlier
+  "database busy" slowdowns.
+
 ## [v3.63.15] - 2026-10-18
 
 ### Fixed

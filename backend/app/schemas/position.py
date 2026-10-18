@@ -6,6 +6,17 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, computed_field
 
 
+class ExitProgress(BaseModel):
+    """Chunked-exit sale in progress, from partial_sell trades since the last buy."""
+
+    sold_base: float
+    chunks: int
+    avg_price: float
+    remaining_base: float
+    started_at: datetime
+    last_chunk_at: datetime
+
+
 class PositionResponse(BaseModel):
     id: int
     bot_id: Optional[int] = None
