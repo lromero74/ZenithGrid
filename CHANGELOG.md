@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [v3.63.18] - 2026-10-18
+
+### Security
+
+- Updated the backend's software libraries to their latest releases. This
+  replaces the login-token library, which had an unpatched vulnerability,
+  with a maintained one. A security scan now reports no known
+  vulnerabilities. Existing logins and passwords keep working.
+
+### Changed
+
+- The backend now runs on Python 3.13.
+- Moved to Google's current Gemini library (the old one is no longer
+  supported).
+
 ## [v3.63.17] - 2026-10-18
 
 ### Added
