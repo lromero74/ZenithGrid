@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [v3.63.15] - 2026-10-18
+
+### Fixed
+
+- Bots no longer run the database out of connections under load. Each pair
+  used to hold a database connection open while waiting on the exchange,
+  which in busy moments aborted whole bot cycles; the account check now
+  happens once per bot cycle and the connection is released before trading.
+
+### Changed
+
+- Disclosure for v3.63.14: that release also carried a change to how the
+  live price stream fetches and publishes finished candles (fetching no
+  longer waits on publishing, and slower timeframes now share the request
+  budget evenly with one-minute candles). It was reviewed on the
+  development line but not listed in that release's notes. It has been
+  re-reviewed and is working normally.
+- Release tooling now refuses to bring development-line changes into the
+  production release line by accident.
+
 ### Fixed
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.
