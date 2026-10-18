@@ -16,9 +16,12 @@ from app.trading_engine.execution_mode import (
     POST_ONLY_LIMIT,
     resolve_execution_type,
 )
-from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, check_sell_slippage
+from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, _fmt_price, check_sell_slippage
 from app.trading_engine.chunked_exit import plan_chunked_exit
-from app.trading_engine.ladder_exit import LADDER_MODE, has_active_ladder, place_ladder_exit
+from app.trading_engine.ladder_exit import (
+    ALREADY_RESTING_MSG, LADDER_MODE, get_ladder_steps, get_reserved_base, has_active_ladder, place_ladder_exit,
+)
+from app.services.exchange_paper import exchange_is_paper
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
@@ -287,6 +290,21 @@ async def _decide_and_execute_sell(
 
     if is_protective and await _resting_exit_orders_exist(db, position, config):
         await _cancel_limit_close_for_protective(db, exchange, position)
+        if position.status == "closed":
+            reason = f"Position closed by limit-ladder fills during protective cancel: {sell_reason}"
+            return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
+        # A ladder step whose cancel failed still reserves its base on the exchange: sell only the
+        # free remainder (never the full base), or hold if nothing is free; retried next cycle.
+        reserved = await get_reserved_base(db, position.id)
+        if reserved > 0:
+            free = float(position.total_base_acquired or 0.0) - reserved
+            logger.error(
+                f"Position #{position.id}: ladder cancel failed, {reserved} base still reserved by resting steps"
+            )
+            if free <= 0:
+                reason = f"Protective exit waiting: ladder step cancel failed ({reserved} base still resting)"
+                return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
+            signal_data["_base_amount_override"] = free
 
     trade, profit_quote, profit_pct = await _execute_position_close(
         ctx, position, signal_data, is_protective,
@@ -428,7 +446,7 @@ async def _check_sell_gates(
 
     # A resting limit ladder owns the exit until it drains: no new TP market/chunk attempts
     if not is_protective and await has_active_ladder(db, position.id):
-        reason = "Limit ladder resting; waiting for fills"
+        reason = await _ladder_hold_reason(db, position.id)
         await _record_signal(db, position, "hold", "hold", reason, current_price, signal_data)
         return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
 
@@ -439,15 +457,16 @@ async def _check_sell_gates(
         and config.get("slippage_guard", False)
     ):
         proceed, guard_reason = await check_sell_slippage(exchange, product_id, position, config)
-        if not proceed and ladder_mode and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
-            # Opt-in: rest a ladder of limit sells from the floor instead of a market chunk
-            placed, ladder_msg = await place_ladder_exit(db, exchange, ctx.bot, position, config)
-            if placed:
-                logger.info(f"  🪜 {ladder_msg}")
-                await _record_signal(db, position, "hold", "hold", ladder_msg, current_price, signal_data)
-                return {"action": "hold", "reason": ladder_msg, "signal": signal_data, "position": position}
-            guard_reason = ladder_msg
-        elif not proceed and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
+        if not proceed and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
+            # Paper fills limits instantly at market (ignores the floor): never ladder on paper
+            if ladder_mode and not await exchange_is_paper(exchange):
+                placed, ladder_msg = await place_ladder_exit(db, exchange, ctx.bot, position, config)
+                if placed or ladder_msg == ALREADY_RESTING_MSG:
+                    logger.info(f"  🪜 {ladder_msg}")
+                    await _record_signal(db, position, "hold", "hold", ladder_msg, current_price, signal_data)
+                    return {"action": "hold", "reason": ladder_msg, "signal": signal_data, "position": position}
+                # Ladder mode must never make a TP less sellable than default mode
+                logger.warning(f"  🪜 {ladder_msg}; falling back to market chunk")
             # Book too thin for the full size only: sell the largest chunk at the floor
             chunk, chunk_msg = await plan_chunked_exit(exchange, product_id, position, config)
             if chunk > 0:
@@ -490,6 +509,14 @@ async def _check_sell_gates(
     return None
 
 
+async def _ladder_hold_reason(db, position_id: int) -> str:
+    """Hold reason for a resting ladder, naming its lowest (floor) price."""
+    steps = [x for x in await get_ladder_steps(db, position_id) if x["status"] == "placed"]
+    if not steps:
+        return "Limit ladder resting; waiting for fills"
+    return f"Limit ladder resting from floor {_fmt_price(min(x['price'] for x in steps))}; waiting for fills"
+
+
 async def _resting_exit_orders_exist(db, position: Position, config: Dict[str, Any]) -> bool:
     """True when a resting limit close or limit-ladder step could block a protective market sell.
 
@@ -503,7 +530,11 @@ async def _resting_exit_orders_exist(db, position: Position, config: Dict[str, A
 
 
 async def _cancel_limit_close_for_protective(db, exchange, position: Position) -> None:
-    """Cancel a resting limit-close before a protective market sell."""
+    """Cancel a resting limit-close / ladder before a protective market sell.
+
+    Ladder fills are booked inside the cancel (``cancel_pending_orders_on_exchange``), and the
+    booking mutates this same ``position`` object, so the market sell is sized from the
+    post-booking ``total_base_acquired``."""
     logger.warning(
         f"  ⚠️ Protective exit for position #{position.id}: canceling resting "
         f"limit-close (order_id: {position.limit_close_order_id}) before market sell"
