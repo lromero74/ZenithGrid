@@ -172,6 +172,10 @@ class CoinbaseStreamSupervisor(
         self._repair_quiet_keys: set[tuple[str, str]] = set()
         # Listed series REST proved have nothing older than their first candle (young listings).
         self._repair_young_keys: set[tuple[str, str]] = set()
+        # 200-verified empty buckets per series (repair verdicts): the warmup
+        # row counts them as covered so thin pairs can complete. Read only
+        # when computing warmup rows; never parks, never gates evaluation.
+        self._warmup_verified_empty: dict[tuple[str, str], frozenset[int]] = {}
         self._live_gap_unhealed: dict[tuple[str, str], int] = {}
         # P1d: consecutive-404 confirmation per product (stream-global
         # exchange truth, like the listing). Feeds from the repair loop AND
@@ -366,6 +370,8 @@ class CoinbaseStreamSupervisor(
                     repair_windows=repaired.coverage_windows,
                     authoritative_empty_starts=repaired.authoritative_empty_starts,
                 )
+                for key, starts in repaired.authoritative_empty_starts.items():
+                    self._warmup_verified_empty[key] = self._warmup_verified_empty.get(key, frozenset()) | starts
                 log_repair_result(repaired, logger=logger)
                 update_repair_backoff(
                     set(repaired.completed) | set(repaired.errors),
@@ -589,7 +595,10 @@ class CoinbaseStreamSupervisor(
             } | dead_keys | (self._repair_young_keys & set(self._requirements))
             self.health.record_warmup(self.warmup_tracker.observe(
                 (
-                    self._warmup_row(store, product_id, timeframe, lookback, now)
+                    self._warmup_row(
+                        store, product_id, timeframe, lookback, now,
+                        authoritative_empty_starts=self._warmup_verified_empty.get((product_id, timeframe)),
+                    )
                     for (product_id, timeframe), lookback in self._requirements.items()
                 ),
                 now=now,
@@ -600,10 +609,12 @@ class CoinbaseStreamSupervisor(
             self.health.record_history_telemetry(history_telemetry)
 
     @staticmethod
-    def _warmup_row(store: CandleStore, product_id: str, timeframe: str, lookback: int, now: datetime):
+    def _warmup_row(store: CandleStore, product_id: str, timeframe: str, lookback: int, now: datetime,
+                    authoritative_empty_starts: frozenset[int] | None = None):
         """One warmup row; a quiet minute still awaiting REST confirmation is
         not counted as missing history (display only: evaluation gates are
-        unchanged)."""
+        unchanged). Buckets gap_repair 200-verified as empty count as covered;
+        they never park the series, they complete it."""
         held = store.contiguous_count(product_id, timeframe, lookback)
         state = store.get_health(product_id, timeframe).value
         if held < lookback and state == ProductStreamState.WARMING.value:
@@ -611,6 +622,7 @@ class CoinbaseStreamSupervisor(
                 [candle.start for candle in store.get_history(product_id, timeframe)],
                 TIMEFRAME_MAP[timeframe], now_ts=now.timestamp(),
                 window_seconds=WARMUP_CONFIRMATION_WINDOW_SECONDS,
+                authoritative_empty_starts=authoritative_empty_starts,
             ))
             if held >= lookback:
                 state = ProductStreamState.HEALTHY.value
@@ -1034,6 +1046,9 @@ class CoinbaseStreamSupervisor(
                 }
                 self._repair_quiet_keys = {
                     key for key in self._repair_quiet_keys if key in requirements
+                }
+                self._warmup_verified_empty = {
+                    key: starts for key, starts in self._warmup_verified_empty.items() if key in requirements
                 }
                 self._repair_young_keys &= set(requirements)
             if self.route_ownership_controller is not None:

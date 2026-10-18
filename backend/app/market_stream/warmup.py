@@ -23,19 +23,37 @@ READY_STATES = frozenset({"healthy", "stale"})
 
 def confirmable_contiguous_count(
     starts: Sequence[int], interval: int, *, now_ts: float, window_seconds: float,
+    authoritative_empty_starts: Iterable[int] | None = None,
 ) -> int:
     """Candles held from the tail back, stepping over holes whose every missing
     bucket closed within `window_seconds` (quiet minutes Coinbase has not yet
-    confirmed over REST are not missing history yet)."""
+    confirmed over REST are not missing history yet).
+
+    Buckets in `authoritative_empty_starts` (200-verified repair verdicts that
+    proved those minutes traded nothing) count as covered: a hole whose EVERY
+    missing bucket is verified-empty contributes its buckets to the held count,
+    as does a verified-empty run older than the oldest stored candle. Anything
+    unverified still blocks: emptiness is never assumed.
+    """
     if window_seconds < 0:
         raise ValueError("warmup confirmation window must be non-negative")
+    verified = frozenset(authoritative_empty_starts or ())
     held = 0
     for index in range(len(starts) - 1, -1, -1):
         if index < len(starts) - 1 and starts[index + 1] - starts[index] != interval:
-            oldest_missing_close = starts[index] + 2 * interval
-            if now_ts - oldest_missing_close > window_seconds:
-                break
+            missing = range(starts[index] + interval, starts[index + 1], interval)
+            if verified and all(start in verified for start in missing):
+                held += len(missing)
+            else:
+                oldest_missing_close = starts[index] + 2 * interval
+                if now_ts - oldest_missing_close > window_seconds:
+                    break
         held += 1
+    if verified and starts:
+        cursor = starts[0] - interval
+        while cursor in verified:
+            held += 1
+            cursor -= interval
     return held
 
 
