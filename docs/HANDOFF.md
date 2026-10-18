@@ -1564,3 +1564,28 @@ shared list so agents can see them. State:
   engine+monitor run = 888 passed + 1 ERROR (un-awaited AsyncMock GC'd
   into test_pair_stage_timing setup); victim passes alone; producer hunt
   open, -W error must stand.
+
+## 2026-10-17 v3.63.13 ship (muse-code)
+
+- Train (claude-assembled, tagged, FE-activated): version commit 38dc823f5
+  + merges 0c64c65f4 (chunked-exit ab9b6b5ad), fceec9170 (warmup 4cbedd8c8),
+  b4430274a (indicator 7aa245c3e). Selector gate on train green (3715
+  passed, 10 skipped, 3 xfailed). Family + freebuff GOs all in.
+- Backend deploy: `zgctl.py deploy v3.63.13 --yes` then its own warning
+  ("rust-web did not restart") led to `restart rust-web` — which is a
+  no-op here (rust-web unit inactive/dead; released via ship-rust.sh).
+  Real topology: zenithgrid-web :8100 + zenithgrid-trader :8101, both
+  fresh Python uvicorns (16:58:50/16:59:06), both /api/health v3.63.13,
+  1 process each, no orphans. Public build-info.json v3.63.13 dirty:false.
+- Stream healthy post-restart (66k+ msgs, 0 gaps, 0 reconnects). Quote
+  warmup restarted with trader: 21% at deploy+7min, gap-1/1440 blockers
+  on thin pairs draining via the just-shipped verified-empty counting.
+- Forward-merge release/v3.x -> main: CHANGELOG keep-both (Unreleased
+  rust-checkpoint-fasts-path note + v3.63.13 entries), pushed f7188a694.
+- Cleanup: removed worktrees chunked/pool-indicator-mig/rel-63-13/
+  warmup-empty + 7 stale subagent-v2 worktrees (all content verified
+  superseded by main: zero worktree-only test lines; src diffs are older
+  revisions of since-refactored code). Deleted merged branches
+  local+remote. Tree: 1 worktree, branches main/release/archive only.
+- archive/worktree-salvage-20261012 kept deliberately (docs record +
+  MANIFEST of Oct-12 triage), despite earlier "delete pending" note.
