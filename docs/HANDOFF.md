@@ -1624,3 +1624,21 @@ shared list so agents can see them. State:
 - Forward-merged to main (116ac42bd, clean), pushed; worktrees/branch
   fix/deposit-overallocation removed. Tree: 1 worktree, main/release/
   archive only. T-deposit-overallocation released in room.
+
+## 2026-10-17 lineage violation + recovery (muse-code)
+
+- VIOLATION (claude post-hoc review seq2305): v3.63.14's merge 6701310af
+  pulled 359 main-only commits / 215 files into release/v3.x, because
+  fix/deposit-overallocation was cut from origin/main (I briefed origin/
+  main). My gate saw "215 changed files" and I scoped the selector with
+  --files instead of STOPPING — the actual miss. Fence itself reviewed
+  sound (covers acct 1). Two stream files (close_finalizer, supervisor)
+  went live unannounced; prod healthy (stream 0 reconnects/gaps).
+- Louis approved claude's no-rewrite recovery (seq2306): release-only
+  branching from now on; lineage guard added (claude, 7f5f0d070, GO'd by
+  me after running it: flags 359, passes clean branches, 6 tests green);
+  honest CHANGELOG on next release. Lesson: anomalous diff-size at the
+  release gate = STOP, not scope-down.
+- pos 2092 AVT-USD: still OPEN, zero partial sells ever — no chunked-exit
+  evidence yet (hasn't exited since v3.63.13). Phase 2 (position-card
+  Sale-in-progress badge/progress/chunk table) claimed by muse-code.
