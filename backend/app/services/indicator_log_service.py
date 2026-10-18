@@ -3,6 +3,13 @@ Indicator Log Service
 
 Logs indicator condition evaluations to the database for non-AI bots.
 This allows users to see which conditions matched and why.
+
+Volume caution: evaluation logging is frequent (every signal check), so the
+isolated write below runs on the bounded non-critical pool via
+app.database.run_noncritical_write and drops loudly (CRITICAL log, returns
+None) instead of waiting when the pool is saturated. Drops under load are BY
+DESIGN — the drop count is the signal to tune the non-critical pool size,
+not a reason to move this back onto the trading write pool.
 """
 
 import logging
@@ -13,7 +20,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.database import async_session_maker as _default_session_maker
+from app.database import run_noncritical_write
 from app.models import Bot, IndicatorLog
 
 logger = logging.getLogger(__name__)
@@ -53,9 +60,11 @@ async def log_indicator_evaluation(
     """
     Log an indicator condition evaluation to the database.
 
-    Uses an isolated session so that a "database is locked" error on
-    this diagnostic write cannot poison the caller's trading session
-    and cause trade execution to fail.
+    Uses an isolated session on the non-critical pool (via
+    app.database.run_noncritical_write) so that a "database is locked" error
+    on this diagnostic write cannot poison the caller's trading session
+    and cause trade execution to fail. Pool exhaustion drops loudly
+    (CRITICAL log, returns None) — eval logging is loss-tolerant telemetry.
 
     Args:
         db: Database session (unused — kept for API compatibility)
@@ -74,13 +83,12 @@ async def log_indicator_evaluation(
         evaluation_latency_ms: Optional elapsed time from candle close to diagnostic write
 
     Returns:
-        IndicatorLog record if created, None on error
+        IndicatorLog record if created, None on error or pool-exhaustion drop
     """
     if not conditions_detail:
         return None
 
     try:
-        sm = session_maker or _default_session_maker
         semaphore = get_indicator_log_semaphore()
         if semaphore.locked():
             logger.debug(
@@ -92,15 +100,22 @@ async def log_indicator_evaluation(
             return None
 
         async with semaphore:
-            async with sm() as log_db:
+            holder: Dict[str, Any] = {}
+
+            async def _write(log_db: AsyncSession) -> None:
+                # run_noncritical_write commits on success, so a scope miss is
+                # recorded in the holder (no raise: a raise would burn retries
+                # and log a bogus CRITICAL drop for a plain authz skip).
                 if account_id is not None or user_id is not None:
                     if any(type(value) is not int or value <= 0 for value in (account_id, user_id, bot_id)):
-                        return None
+                        holder["skipped"] = True
+                        return
                     scoped_bot = await log_db.scalar(select(Bot.id).where(
                         Bot.id == bot_id, Bot.account_id == account_id, Bot.user_id == user_id,
                     ))
                     if scoped_bot is None:
-                        return None
+                        holder["skipped"] = True
+                        return
                 log_entry = IndicatorLog(
                     bot_id=bot_id,
                     timestamp=utcnow(),
@@ -116,13 +131,19 @@ async def log_indicator_evaluation(
                     current_price=current_price,
                 )
                 log_db.add(log_entry)
-                await log_db.commit()
+                holder["entry"] = log_entry
+
+            # session_maker=None falls back to the non-critical pool inside
+            # run_noncritical_write (tests inject a recording/fake factory).
+            ok = await run_noncritical_write("indicator-log", _write, session_factory=session_maker)
+            if not ok or holder.get("skipped") or "entry" not in holder:
+                return None
 
         logger.debug(
             f"Logged indicator evaluation: bot={bot_id}, pair={product_id}, "
             f"phase={phase}, met={conditions_met}, conditions={len(conditions_detail)}"
         )
-        return log_entry
+        return holder["entry"]
 
     except Exception as e:
         logger.error(f"Failed to log indicator evaluation: {e}")
