@@ -6430,13 +6430,6 @@
       "_safe_new_deal_block"
     ]
   },
-  "backend/app/trading_engine/signal_processor/dca_reserve.py": {
-    "classes": {},
-    "functions": [
-      "compute_dca_reserve",
-      "dca_reserve_block"
-    ]
-  },
   "backend/app/trading_engine/signal_processor/post_admission_checks.py": {
     "classes": {},
     "functions": [

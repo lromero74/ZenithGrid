@@ -27,7 +27,6 @@ from app.trading_engine.signal_processor.buy_gate_helpers import (
     _log_entry_gate_telemetry,
 )
 from app.trading_engine.signal_processor.collapse_gate import _safe_new_deal_block
-from app.trading_engine.signal_processor.dca_reserve import dca_reserve_block
 from app.trading_engine.signal_processor.soft_block_gate import _evaluate_soft_block
 from app.trading_engine.cancel_safe import (
     OrderFinalizeFailedDuringCancellation,
@@ -489,12 +488,6 @@ async def _decide_buy(
             # ENTRY_GATE_ENFORCE and blocks here with slot release. The
             # helper can never raise: telemetry must not kill a valid buy.
             await _log_entry_gate_telemetry(ctx, strategy, signal_data)
-
-        if should_buy:
-            reserve_block = await dca_reserve_block(ctx, quote_amount)
-            if reserve_block is not None:
-                _release_ceiling_reservation()
-                return False, 0, reserve_block
 
         if not should_buy:
             _release_ceiling_reservation()
