@@ -56,6 +56,8 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
     handleDustSettingsSave,
     handleSweepNow,
     toggleDustOpen,
+    blacklistLiquidation,
+    handleBlacklistLiquidationSave,
   } = usePortfolioManagement(accounts, userId)
 
   // ─── Render ─────────────────────────────────────────────────────────────────
@@ -152,6 +154,23 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
                     {opt.label}
                   </button>
                 ))}
+              </div>
+
+              {/* ───── Blacklisted coins ───── */}
+              <div className="border-t border-slate-600 pt-3 mb-4">
+                <label className={`flex items-center gap-2 ${!canWriteAccount ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+                  <input
+                    type="checkbox"
+                    checked={blacklistLiquidation[account.id]?.auto_liquidate_blacklisted ?? false}
+                    onChange={(e) => handleBlacklistLiquidationSave(account.id, { auto_liquidate_blacklisted: e.target.checked })}
+                    disabled={!canWriteAccount}
+                    className="w-4 h-4"
+                  />
+                  <span className="text-sm font-medium text-slate-200">Auto-sell positions in blacklisted coins</span>
+                </label>
+                <p className="text-xs text-slate-500 mt-1 ml-6">
+                  When a coin is blacklisted (by you or the coin review), open positions in it are closed at market. Coins newly blacklisted are closed automatically.
+                </p>
               </div>
 
               {/* ───── Auto-Buy Panel ───── */}

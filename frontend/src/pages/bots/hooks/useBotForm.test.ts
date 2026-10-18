@@ -544,6 +544,36 @@ describe('useBotForm', () => {
     })
   })
 
+  test('handleSubmit strips BLACKLISTED from allowed_categories before save', () => {
+    const createBot = { mutate: vi.fn() }
+    const formData = createFormData({
+      name: 'Legacy Bot',
+      product_ids: ['ETH-BTC'],
+      strategy_type: 'dca_bot_v2',
+      strategy_config: {
+        base_order_percentage: 5,
+        allowed_categories: ['APPROVED', 'BLACKLISTED'],
+      },
+    })
+    const props = createDefaultProps({ createBot, formData })
+    const { result } = renderHook(() => useBotForm(props))
+
+    const mockEvent = { preventDefault: vi.fn() } as unknown as React.FormEvent
+
+    act(() => {
+      result.current.handleSubmit(mockEvent)
+    })
+
+    expect(createBot.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        strategy_config: expect.objectContaining({
+          base_order_percentage: 5,
+          allowed_categories: ['APPROVED'],
+        }),
+      }),
+    )
+  })
+
   test('handleSubmit shows toast and returns when validation errors exist', () => {
     const createBot = { mutate: vi.fn() }
     const validationErrors: ValidationError[] = [
