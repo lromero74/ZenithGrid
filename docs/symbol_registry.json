@@ -3190,6 +3190,7 @@
       "_note_fetch_budget_hold",
       "_note_stranded_positions",
       "_reset_fetch_budget_holds",
+      "_resolve_account_eligibility",
       "_resolve_strategy",
       "_rest_entry_authorization",
       "_settle_pair_session",

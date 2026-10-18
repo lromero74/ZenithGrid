@@ -191,7 +191,7 @@ class TestPrePairSetupIsolation:
 
         dispatched = []
 
-        async def _fake_sequential(_runner, _bot, pairs, _positions, _skip_ai):
+        async def _fake_sequential(_runner, _bot, pairs, _positions, _skip_ai, account_eligible=None, **_kw):
             dispatched.extend(pairs)
             return {pid: {"action": "none", "reason": "setup-fallback"} for pid in pairs}
 

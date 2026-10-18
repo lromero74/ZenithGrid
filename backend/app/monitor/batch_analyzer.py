@@ -355,6 +355,7 @@ def _build_candles_by_timeframe(
 async def _execute_batch_analysis(
     monitor, db: AsyncSession, bot: Bot, pairs_data: Dict[str, Any],
     strategy: Any, open_positions: list, skip_ai_analysis: bool, budget_info: dict,
+    account_eligible: bool | None = None,
 ) -> Dict[str, Any]:
     """Run AI batch analysis and execute trading logic for each pair.
 
@@ -432,7 +433,10 @@ async def _execute_batch_analysis(
                 )
             signal_data["_already_logged"] = True
 
-            result = await monitor.execute_trading_logic(db, bot, product_id, signal_data, pair_info)
+            result = await monitor.execute_trading_logic(
+                db, bot, product_id, signal_data, pair_info,
+                account_eligible=account_eligible,
+            )
             results[product_id] = result
 
             await asyncio.sleep(compute_pair_processing_delay())
@@ -476,7 +480,8 @@ def _update_position_errors(open_positions: list, failed_pairs: dict, successful
 
 
 async def process_bot_batch(
-    monitor, db: AsyncSession, bot: Bot, trading_pairs: List[str], strategy: Any, skip_ai_analysis: bool = False
+    monitor, db: AsyncSession, bot: Bot, trading_pairs: List[str], strategy: Any, skip_ai_analysis: bool = False,
+    account_eligible: bool | None = None,
 ) -> Dict[str, Any]:
     """
     Process multiple trading pairs using AI batch analysis (single API call for all pairs)
@@ -525,6 +530,7 @@ async def process_bot_batch(
         # Phase 5: Run AI analysis + execute trades
         results = await _execute_batch_analysis(
             monitor, db, bot, pairs_data, strategy, open_positions, skip_ai_analysis, budget_info,
+            account_eligible=account_eligible,
         )
 
         # Phase 6: Update position error tracking
