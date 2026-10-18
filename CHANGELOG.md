@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [v3.63.17] - 2026-10-18
+
+### Added
+
+- New account setting: "Auto-sell positions in blacklisted coins" (off by
+  default). When on, open positions in coins that are blacklisted, by you or
+  by the coin review, are closed at market, for paper and real accounts.
+  Coins you approve yourself are exempt, and delist-risk coins are never
+  auto-sold.
+- Deals holding a blacklisted coin now show a red halo on their card.
+
+### Changed
+
+- Bots can no longer be set to trade blacklisted coins.
+
+### Fixed
+
+- A leftover too small to sell (below the exchange's minimum order) now
+  closes the deal instead of leaving it open forever.
+- Force-closing a deal whose last crumb is dust now reports success instead
+  of an error.
+
 ## [v3.63.16] - 2026-10-18
 
 ### Added
