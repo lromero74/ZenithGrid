@@ -42,6 +42,33 @@ def configs():
         {"base_order_type": "fixed", "max_safety_orders": None},
         {"base_order_type": "fixed", "max_safety_orders": 2.0, "base_order_fixed": 3},
         {"base_order_type": "fixed", "max_safety_orders": 2, "safety_order_volume_scale": None},
+        # Strict numeric_config_value keys (base_order_btc / base_order_fixed /
+        # safety_order_btc): a present bool, null, string (incl. non-finite
+        # spellings) or non-finite number raises ValueError. A non-finite f64
+        # cannot ride in a serde_json number, so the non-finite shapes are the
+        # string spellings here; the Rust unit test covers the f64 path directly.
+        {"base_order_type": "fixed_btc", "base_order_btc": True, "max_safety_orders": 2},
+        {"base_order_type": "fixed_btc", "base_order_btc": False, "max_safety_orders": 2},
+        {"base_order_type": "fixed_btc", "base_order_btc": None, "max_safety_orders": 2},
+        {"base_order_type": "fixed_btc", "base_order_btc": "0.001", "max_safety_orders": 2},
+        {"base_order_type": "fixed_btc", "base_order_btc": "NaN", "max_safety_orders": 2},
+        {"base_order_type": "fixed_btc", "base_order_btc": "Infinity", "max_safety_orders": 2},
+        {"base_order_type": "fixed", "base_order_fixed": True, "max_safety_orders": 2},
+        {"base_order_type": "fixed", "base_order_fixed": None, "max_safety_orders": 2},
+        {"base_order_type": "fixed", "base_order_fixed": "5", "max_safety_orders": 2},
+        {"base_order_type": "fixed", "base_order_fixed": "-Infinity", "max_safety_orders": 2},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed", "safety_order_btc": True},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed", "safety_order_btc": False},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed_btc", "safety_order_btc": None},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed", "safety_order_btc": "0.0002"},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed", "safety_order_btc": "NaN"},
+        {"base_order_type": "fixed", "base_order_fixed": 5, "max_safety_orders": 2,
+         "safety_order_type": "fixed", "safety_order_btc": "Infinity"},
     ]
     types = ["percentage", "fixed", "fixed_btc", "fixed_usd"]
     so_types = ["percentage_of_base", "fixed", "fixed_btc", "other"]
@@ -92,7 +119,7 @@ def main():
                 except Exception as e:  # Python raises -> Rust must too (500)
                     case["error"] = type(e).__name__
                 cases.append(case)
-    OUT.write_text(json.dumps(cases, indent=1) + "\n")
+    OUT.write_text(json.dumps(cases, sort_keys=True, indent=1) + "\n")
     print(f"wrote {len(cases)} cases to {OUT.relative_to(ROOT)}")
 
 

@@ -626,3 +626,115 @@ def test_propguard_history_bad_params(pair, params):
 @pytest.mark.covers(PG_HIST)
 def test_propguard_history_requires_auth(pair):
     pair.call("GET", f"/api/propguard/{seed.PROP_ACCOUNT}/history").assert_same()
+
+
+# ---------------------------------------------------------------------------
+# Performance trio (self-report endpoints — shape parity, never values)
+# ---------------------------------------------------------------------------
+# Each backend reports its OWN process state (its own timing rings, its own
+# pool, its own host counters), so bodies can never be byte-equal across the
+# pair. These tests assert identical STATUS plus identical SHAPE on both
+# sides (keys, types, non-negativity, documented bounds). Values are
+# wall-clock/process-local by design — see docs/RUST_ROUTE_BURNDOWN.md.
+
+PERF_SUMMARY = "GET /api/performance/summary"
+PERF_CAPACITY = "GET /api/performance/capacity"
+PERF_CLIENT = "POST /api/performance/client"
+
+
+def _assert_timing_entry(entry):
+    assert set(entry) == {"count", "p50_ms", "p95_ms", "max_ms"}, entry
+    assert isinstance(entry["count"], int) and entry["count"] >= 0
+    for key in ("p50_ms", "p95_ms", "max_ms"):
+        assert isinstance(entry[key], (int, float)) and entry[key] >= 0, entry
+
+
+def _assert_timing_section(section):
+    assert isinstance(section, dict), section
+    for key, entry in section.items():
+        _assert_timing_entry(entry)
+
+
+@pytest.mark.covers(PERF_SUMMARY)
+def test_performance_summary_shape(pair):
+    result = pair.call("GET", "/api/performance/summary", token=ADMIN)
+    assert result.py.status == result.rs.status == 200
+    for side in (result.py.json, result.rs.json):
+        assert set(side) == {"server", "client"}, side
+        _assert_timing_section(side["server"])
+        _assert_timing_section(side["client"])
+
+
+@pytest.mark.covers(PERF_SUMMARY)
+def test_performance_summary_requires_superuser(pair):
+    for token in (None, USER):
+        result = pair.call("GET", "/api/performance/summary", token=token)
+        assert result.py.status == result.rs.status, (token, result.py.status)
+
+
+@pytest.mark.covers(PERF_CAPACITY)
+def test_performance_capacity_shape(pair):
+    result = pair.call("GET", "/api/performance/capacity", token=ADMIN)
+    assert result.py.status == result.rs.status == 200
+    for side in (result.py.json, result.rs.json):
+        assert set(side) == {"process_role", "resource_plan", "host", "write", "read"}, side
+        assert isinstance(side["process_role"], str)
+        plan = side["resource_plan"]
+        for key in ("pg_max_connections", "usable", "monitor_slots", "api_slots",
+                    "read_slots", "bot_concurrency_max", "pair_concurrency_max"):
+            assert key in plan and isinstance(plan[key], int), (key, plan)
+        assert set(side["host"]) == {"cpu", "memory"}, side["host"]
+        for pool in (side["write"], side["read"]):
+            if pool is None:
+                continue
+            for key in ("label", "pool_class", "size", "checked_in", "checked_out",
+                        "overflow", "max_overflow", "capacity", "utilization_pct"):
+                assert key in pool, (key, pool)
+
+
+@pytest.mark.covers(PERF_CAPACITY)
+def test_performance_capacity_requires_superuser(pair):
+    for token in (None, USER):
+        result = pair.call("GET", "/api/performance/capacity", token=token)
+        assert result.py.status == result.rs.status, (token, result.py.status)
+
+
+@pytest.mark.covers(PERF_CLIENT)
+def test_performance_client_roundtrip(pair):
+    body = {"route": "/bots",
+            "timings": {"zenith:bootstrap-to-first-paint": 123.4}}
+    result = pair.call("POST", "/api/performance/client", token=USER, json_body=body)
+    assert result.py.status == result.rs.status == 204
+
+
+@pytest.mark.covers(PERF_CLIENT)
+@pytest.mark.parametrize("body", [
+    {"route": "/bots", "timings": {}},
+    {"route": "no-leading-slash", "timings": {"zenith:bootstrap-to-x": 1.0}},
+    {"route": "/bots", "timings": {"wrong-prefix": 1.0}},
+    {"route": "/bots", "timings": {"zenith:bootstrap-to-x": -5.0}},
+    {"route": "/bots", "timings": {"zenith:bootstrap-to-x": 120001.0}},
+])
+def test_performance_client_accepts_and_sanitizes(pair, body):
+    # Python sanitizes out-of-contract names/values but still answers 204;
+    # the Rust port must match that contract exactly.
+    result = pair.call("POST", "/api/performance/client", token=USER, json_body=body)
+    assert result.py.status == result.rs.status == 204
+
+
+@pytest.mark.covers(PERF_CLIENT)
+def test_performance_client_rejects_oversize_contract(pair):
+    # Pydantic max_length violations 422 on Python; Rust must agree.
+    long_route = {"route": "/x" * 41, "timings": {}}
+    many_timings = {"route": "/bots",
+                    "timings": {f"zenith:bootstrap-to-m{i}": 1.0 for i in range(21)}}
+    for body in (long_route, many_timings):
+        result = pair.call("POST", "/api/performance/client", token=USER, json_body=body)
+        assert result.py.status == result.rs.status == 422
+
+
+@pytest.mark.covers(PERF_CLIENT)
+def test_performance_client_requires_auth(pair):
+    result = pair.call("POST", "/api/performance/client",
+                       json_body={"route": "/x", "timings": {}})
+    assert result.py.status == result.rs.status, result.py.status

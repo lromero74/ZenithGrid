@@ -4,14 +4,12 @@ Status (2026-10-01): subagent draft reviewed; doubt resolutions + rollout
 order below are the orchestrator's recommendations (Claude's C-023 order
 adopted verbatim; SPA-denominator rule specified, implementation deferred
 to the performance-trio branch because it needs a full parity regen).
-Base: `origin/main` @ `234db0fc`. Ledger split verified: 394 routes /
-329 rust / 329 verified; 65 not-yet-ported (61 unpinned + 4 pinned).
-
 Base: `origin/main` @ `234db0fc` (worktree `.claude/worktrees/p1b-burndown`, detached HEAD).
 Ledger: `parity/route_ledger.json` summary = 394 routes / 329 rust / 329 verified;
 recounted from the `routes` array: 394 rows, 329 `rust:true`, **65 not-yet-ported** (61 unpinned + 4 `pinned:true`). Split is accurate on this base.
 Rule context: Phase 0 forbids permanent pins/stubs at 394/394 — the 4 current pins are staged-rollout pins (bucket iii), each with a removal plan below.
-Method: imported the worktree app (`backend/app/main.py`) with `backend/.venv`, mapped 64/65 keys to endpoints
+Update (trio delta, C-042 S1): the performance trio ported summary + client (331/394 rust-served), while `GET /api/performance/capacity` joined bucket (iii) as the 5th pin — Rust serves the identical shape for sandbox parity, but live traffic stays on Python so Python pool visibility never silently disappears while Python is the trading engine. Unpin condition: retire when the Python web process is retired.
+Method: imported the worktree app (`backend/app/main.py`) with the backend venv, mapped 64/65 keys to endpoints
 (SPA catch-all is registered conditionally in `main.py:837-853` only when `frontend/dist` exists, so it has no endpoint row),
 then grepped each handler + one callee level for live-client markers (`get_exchange_client_for_account`, `get_coinbase_for_account`,
 `CoinbaseClient`, `httpx`/`requests`/`urllib`, `ws_manager`, singletons, `trafilatura`/`edge-tts`/AI providers, Valkey/redis) — never guessed from the path name.
@@ -20,8 +18,8 @@ then grepped each handler + one callee level for live-client markers (`get_excha
 
 - (i) portable now (pure DB/compute, no live exchange data): **3**
 - (ii) client/state-dependent (needs a Rust live counterpart + live verification, stays python-side per HANDOFF hard rule): **58** (signed-client reads 19 / signed-client live-mutating 6 / public market REST 6 / other live-or-stateful 27)
-- (iii) currently pinned (`PYTHON_ROUTED`, nginx exact-entry) with unpin plan: **4**
-- Total not-yet-ported: **65** (329 + 65 = 394)
+- (iii) currently pinned (`PYTHON_ROUTED`, nginx exact-entry) with unpin plan: **5** (4 perps + capacity)
+- Total not-yet-ported: **65** (329 + 65 = 394; trio delta serves 331 with capacity pinned)
 
 ## (i) Portable now (3)
 
@@ -107,9 +105,9 @@ Live-verification note (group): diff vs live public Coinbase REST (or the Python
 
 Live-verification note (group): each needs its named Rust counterpart (live fetch, AI/synth client, Valkey client, WS/presence in phase 6, settings/credential ownership) AND a live check of the named behavior (rendered article/TTS audio, AI summary content, geo-enriched admin list, warmup numbers from a publishing trader); sandbox-green proves only the miss/empty path.
 
-## (iii) Pinned routes with unpin plans (4)
+## (iii) Pinned routes with unpin plans (5)
 
-All four are `PYTHON_ROUTED` (`parity/ledger.py`) + nginx exact-entry pins (`nginx_rust_map.shadowed_python_routes`, enforced by `test_ledger.py::test_client_dependent_routes_stay_python_side`-adjacent pin test). General rule per HANDOFF-8: roll out the signed client to one route at a time with live verification each (the fee-summary 0.9.16/0.9.17 trajectory), never just delete the key.
+All five are `PYTHON_ROUTED` (`parity/ledger.py`) + nginx exact-entry pins (`nginx_rust_map.shadowed_python_routes`, enforced by `test_ledger.py::test_client_dependent_routes_stay_python_side`-adjacent pin test). General rule per HANDOFF-8: roll out the signed client to one route at a time with live verification each (the fee-summary 0.9.16/0.9.17 trajectory), never just delete the key.
 
 ### `GET /api/perps/products`
 
@@ -148,12 +146,17 @@ Unpin plan:
 2. Recorded-response unit tests both sides; parity scenarios for validation/auth/DB-observable paths.
 3. LIVE-MUTATING: verify bracket replace on a paper perps position (confirm resting orders actually move), then remove key from PYTHON_ROUTED + nginx pin.
 
-## Open doubts (for the orchestrator)
+### `GET /api/performance/capacity`
 
-- `GET/POST /api/settings` as (ii-d): GET alone reads a process-global singleton and could look portable, but POST writes `.env` + mutates live client creds in-process — kept as a pair in (ii-d). If the orchestrator wants GET split out to (i), say so.
-- `POST /api/reports/preview` as (ii-d): body is DB + local PDF (portable) but the default path (`generate_ai_summary is not False`) calls a live AI provider — kept in (ii-d); an AI-off variant could move to (i).
-- `GET /api/performance/*` + `POST /api/performance/client` as (i): pure in-process compute, but server-timing aggregates are wall-clock — parity scenarios must assert shape/keys, not values, and ledger.py currently keeps them PYTHON_ONLY ('no Rust counterpart parity could prove'). Moving them needs that stance revisited.
-- `GET /{full_path:path}` (SPA catch-all) sits in (ii-d) as by-design python-side (Rust is API-only); it is in neither PYTHON_ONLY (deliberately, per ledger comment) nor PYTHON_ROUTED. Confirm it stays out of the burn-down denominator or gets an explicit design pin.
+Why pinned: capacity reports the PYTHON web process's DB pool and host counters; the Rust port reports Rust's own 10-connection pool and host counters instead. Routing live traffic to Rust would silently retire Python pool visibility while Python is still the trading engine (today's incident class was exactly a Python pool exhaustion).
+
+Unpin plan:
+1. Retire the Python web process (Rust serves all live traffic).
+2. Remove the key from PYTHON_ROUTED + the nginx exact-entry pin (test_ledger.py enforces pin presence while listed).
+
+## Open doubts — resolved (see Doubt resolutions above)
+
+The four doubts raised here (settings pair, reports/preview, performance trio stance, SPA denominator) are answered under Doubt resolutions; this section is kept as the original record.
 
 ## Recommended rollout order (dependencies first)
 

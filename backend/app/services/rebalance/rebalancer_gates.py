@@ -9,14 +9,27 @@ via is_rebalancer_gated / is_rebalancer_bot_overweight.
 Extracted from multi_bot_monitor to keep that module under the size limit.
 """
 
+import logging
 import time
 from typing import Any, Dict, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+logger = logging.getLogger(__name__)
+
+# A gate held longer than this without a fresh mark is stale (monitor stopped
+# marking): the funnel releases it with a loud log rather than holding new
+# base orders forever. Hours-scale on purpose — well under the 25h the
+# deposit-overallocation contract advances its clocks by.
+REBALANCER_GATE_TIMEOUT_SECONDS = 6 * 3600
+
 # Bot IDs gated by the rebalancer on their most recent cycle (resets on restart)
 _gated_bots: set = set()
+
+# time.monotonic() of the last mark_gated per bot (refreshed every mark, so an
+# actively-maintained gate never goes stale; reset on restart like the sets)
+_gated_at: Dict[int, float] = {}
 
 # Bot IDs currently overweight per the bot budget rebalancer (resets on restart)
 _overweight_bots: set = set()
@@ -39,11 +52,40 @@ def is_rebalancer_bot_overweight(bot_id: int) -> bool:
 def mark_gated(bot_id: int) -> None:
     """Gate a bot — block its new base orders until the quote rebalances."""
     _gated_bots.add(bot_id)
+    _gated_at[bot_id] = time.monotonic()
 
 
 def clear_gated(bot_id: int) -> None:
     """Un-gate a bot (fresh data says its quote is no longer overweight)."""
     _gated_bots.discard(bot_id)
+    _gated_at.pop(bot_id, None)
+
+
+def is_rebalancer_gate_expired(bot_id: int) -> bool:
+    """True when a held gate is stale (no fresh mark within the timeout).
+
+    Unknown age (gated without a timestamp) fails closed → not expired.
+    Per-bot keying keeps paper/real and cross-account gates independent.
+    """
+    if bot_id not in _gated_bots:
+        return False
+    marked = _gated_at.get(bot_id)
+    if marked is None:
+        return False
+    return (time.monotonic() - marked) >= REBALANCER_GATE_TIMEOUT_SECONDS
+
+
+def release_stale_rebalancer_gate(bot_id: int) -> bool:
+    """Clear a stale gate with a loud log. Returns True when released."""
+    if not is_rebalancer_gate_expired(bot_id):
+        return False
+    clear_gated(bot_id)
+    logger.warning(
+        "Rebalancer gate timeout expired for bot %s — releasing stale fence "
+        "so new base orders are admitted again",
+        bot_id,
+    )
+    return True
 
 
 def mark_overweight(bot_id: int) -> None:
@@ -78,6 +120,7 @@ async def clear_rebalancer_gates_for_account(
     for bid in bot_ids:
         if bid in _gated_bots:
             _gated_bots.discard(bid)
+            _gated_at.pop(bid, None)
             removed += 1
         if bid in _overweight_bots:
             _overweight_bots.discard(bid)

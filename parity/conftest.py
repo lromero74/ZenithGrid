@@ -15,6 +15,7 @@ Run: ``backend/venv/bin/python3 -m pytest parity -q`` (see parity/README.md).
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import subprocess
@@ -34,6 +35,25 @@ import safety  # noqa: E402
 # Never let a live credential reach either backend (see safety.py).
 safety.scrub_environment()
 
+
+def _pin_frontend_dist() -> None:
+    """main.py only registers the SPA catch-all (GET /{full_path:path}) and /assets
+    when a built frontend exists, so parity results used to depend on whether that
+    checkout happened to hold frontend/dist (fresh worktrees do not). Pin a stub
+    build so the Python route table is the same everywhere. Must run before
+    app.main is imported."""
+    import tempfile
+
+    import app.utils.resource_paths as resource_paths
+
+    stub = Path(tempfile.mkdtemp(prefix="parity-dist-"))
+    (stub / "assets").mkdir()
+    (stub / "index.html").write_text("<!doctype html><title>parity</title>", encoding="utf-8")
+    resource_paths.get_frontend_dist_path = lambda: stub
+
+
+_pin_frontend_dist()
+
 RUN_DB = "zenith_parity_run"
 SEED_DB = "zenith_parity_seed"
 JWT_SECRET = "parity-jwt-secret-not-for-production-0123456789abcdef"
@@ -48,6 +68,9 @@ PARITY_ENV = {
     "ENVIRONMENT": "development",
     "SINGLE_USER_MODE": "false",
     "REDIS_URL": "redis://127.0.0.1:1/0",  # unreachable on purpose: hermetic
+    # Rust portfolio cache off: the suite drives trades then reads through one
+    # long-lived server process, so any caching would serve stale fixtures.
+    "ZENITH_PORTFOLIO_CACHE_OFF": "1",
     "ENCRYPTION_KEY": "emVuaXRoLXBhcml0eS1mZXJuZXQta2V5LTMyYnl0ZXM=",
 }
 os.environ.update(PARITY_ENV)
@@ -74,14 +97,78 @@ def database():
     return seed
 
 
+# Safety rule: the Rust subprocess must not reach the internet either. reqwest
+# (feature system-proxy) honours these, so every outbound call fails fast;
+# loopback (harness -> Rust, Rust -> parity Postgres) bypasses the proxy.
+_BLACKHOLE = "http://127.0.0.1:9"
+BLACKHOLE_PROXY_ENV = {
+    **{k: _BLACKHOLE for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")},
+    "NO_PROXY": "127.0.0.1,localhost",
+    "no_proxy": "127.0.0.1,localhost",
+}
+
+
 @pytest.fixture(scope="session")
 def rust_binary():
     subprocess.run(["cargo", "build", "--quiet"], cwd=ROOT / "backend-rs", check=True)
-    return ROOT / "backend-rs" / "target" / "debug" / "zenith-server"
+    # Honour CARGO_TARGET_DIR (parallel agents/worktrees build into their own dirs).
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "backend-rs" / "target")
+    if not target.is_absolute():
+        target = ROOT / "backend-rs" / target
+    return target / "debug" / "zenith-server"
+
+
+class SesCapture:
+    """Loopback stand-in for SES: records every SendEmail form the Rust server
+    posts (the Rust process has no other route out). ``status`` can be flipped
+    to exercise the send-failure paths."""
+
+    def __init__(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from urllib.parse import parse_qsl
+
+        self.sent: list[dict] = []
+        self.status = 200
+        cap = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+                cap.sent.append({"form": dict(parse_qsl(body)), "auth": self.headers.get("Authorization", "")})
+                self.send_response(cap.status)
+                self.end_headers()
+                self.wfile.write(b"<SendEmailResponse/>")
+
+            def log_message(self, *a):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def reset(self):
+        self.sent.clear()
+        self.status = 200
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 @pytest.fixture(scope="session")
-def rust_server(database, rust_binary):
+def ses_capture():
+    cap = SesCapture()
+    yield cap
+    cap.close()
+
+
+FRONTEND_URL = "https://parity.test"
+SES_SENDER = "noreply@parity.test"
+
+
+@pytest.fixture(scope="session")
+def rust_server(database, rust_binary, ses_capture):
     port = _free_port()
     env = {
         **os.environ,
@@ -91,6 +178,16 @@ def rust_server(database, rust_binary):
         "ZENITH_ENV_FILE": "/nonexistent/.env",
         "ZENITH_REPO_ROOT": str(ROOT),
         "RUST_LOG": "warn",
+        # Rust-only SES wiring: fake keys + loopback capture endpoint, so the
+        # email sends are observable without any real network or credential.
+        "EMAIL_PROVIDER": "ses",
+        "SES_ENABLED": "true",
+        "SES_SENDER_EMAIL": SES_SENDER,
+        "AWS_ACCESS_KEY_ID": "AKIDPARITYFAKE",
+        "AWS_SECRET_ACCESS_KEY": "parity-fake-secret",
+        "SES_ENDPOINT_URL": ses_capture.url,
+        "FRONTEND_URL": FRONTEND_URL,
+        **BLACKHOLE_PROXY_ENV,
     }
     proc = subprocess.Popen([str(rust_binary)], env=env)
     base = f"http://127.0.0.1:{port}"
@@ -153,7 +250,20 @@ def _close_shared_http_sessions():
     asyncio.run(close_shared_session())
 
 
+_COVERS_DUMP_ENV = "PARITY_COVERS_DUMP"
+
+
+class _CoveredOnly(list):
+    """Stand-in for the item list: carries precomputed covers() routes."""
+
+    def __init__(self, routes: set[str]):
+        super().__init__()
+        self.routes = routes
+
+
 def covered_routes(session_items) -> set[str]:
+    if isinstance(session_items, _CoveredOnly):
+        return set(session_items.routes)
     covered: set[str] = set()
     for item in session_items:
         for mark in item.iter_markers("covers"):
@@ -161,6 +271,43 @@ def covered_routes(session_items) -> set[str]:
     return covered
 
 
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(session, config, items):
+    # Remember the FULL collection before -k deselects anything: route coverage
+    # comes from every scenario's covers() markers, so a subset run must not
+    # compute (or --write-ledger) a ledger from only the selected tests.
+    config._parity_all_items = list(items)
+    # Child of _full_suite_covered_routes(): report coverage instead of testing.
+    dump = os.environ.get(_COVERS_DUMP_ENV)
+    if dump:
+        Path(dump).write_text(json.dumps(sorted(covered_routes(items))))
+
+
+def _full_suite_covered_routes(tmp_dir: Path) -> set[str]:
+    """covers() routes of the WHOLE parity suite, via a collect-only child.
+
+    Needed when the run was narrowed by file (`pytest parity/test_ledger.py`):
+    only that file is collected, so coverage computed from the live items
+    would be empty and every ledger test would misreport (the old
+    "pre-existing" red trio)."""
+    out = tmp_dir / "covers.json"
+    env = {**os.environ, _COVERS_DUMP_ENV: str(out)}
+    subprocess.run(
+        [sys.executable, "-m", "pytest", str(Path(__file__).parent), "--collect-only", "-q"],
+        check=True, env=env, capture_output=True, cwd=str(Path(__file__).parent),
+    )
+    return set(json.loads(out.read_text()))
+
+
 @pytest.fixture(scope="session")
-def all_items(request):
-    return request.session.items
+def all_items(request, tmp_path_factory):
+    """Full-suite collection, or (when narrowed by file) a stand-in carrying
+    the full suite's covers() routes. Consumers only call covered_routes()."""
+    items = getattr(request.config, "_parity_all_items", request.session.items)
+    if os.environ.get(_COVERS_DUMP_ENV):
+        return items
+    args = [a for a in request.config.args if a not in ("", ".")]
+    root = Path(__file__).parent.resolve()
+    if any(Path(a.split("::")[0]).resolve() != root for a in args):
+        return _CoveredOnly(_full_suite_covered_routes(tmp_path_factory.mktemp("covers")))
+    return items

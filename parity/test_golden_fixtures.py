@@ -5,6 +5,7 @@ fixture is regenerated -- and then the Rust golden test fails until Rust is
 updated to match.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -14,12 +15,97 @@ from pathlib import Path
 GOLDEN = Path(__file__).with_name("golden")
 
 
-def test_sizing_fixture_is_current(tmp_path):
-    committed = json.loads((GOLDEN / "sizing.json").read_text())
-    subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)
-    regenerated = json.loads((GOLDEN / "sizing.json").read_text())
-    (GOLDEN / "sizing.json").write_text(json.dumps(committed, indent=1) + "\n")
-    assert regenerated == committed, "parity/golden/sizing.json is stale: rerun gen_sizing.py"
+def test_indicators_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    IndicatorCalculator fills its result dict by iterating the required_indicators
+    set, so without sort_keys=True the fixture's key order flips with the hash
+    seed and the regenerated golden can byte-differ for order alone. Regenerate
+    under two seeds, restore the committed bytes, and require all three match.
+    """
+    path = GOLDEN / "indicators.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_indicators.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_indicators.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, "parity/golden/indicators.json is stale: rerun gen_indicators.py"
+
+
+def test_conditions_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    Required-indicator extraction returns sets (sorted explicitly in the
+    generator); regenerate under two seeds, restore the committed bytes, and
+    require all three to match.
+    """
+    path = GOLDEN / "conditions.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_conditions.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_conditions.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, "parity/golden/conditions.json is stale: rerun gen_conditions.py"
+
+
+def test_strategy_helpers_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The fixture is built by running the real strategy methods, whose
+    required-indicator extraction returns sets and whose per-timeframe loop
+    iterates a dict built from those sets; regenerate under two seeds, restore
+    the committed bytes, and require all three to match.
+    """
+    path = GOLDEN / "strategy_helpers.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_strategy_helpers.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_strategy_helpers.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/strategy_helpers.json is stale: rerun gen_strategy_helpers.py")
+
+
+def test_strategy_decisions_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The fixture drives the strategy's condition machinery, whose
+    required-indicator extraction returns sets; regenerate under two seeds,
+    restore the committed bytes, and require all three to match.
+    """
+    path = GOLDEN / "strategy_decisions.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_strategy_decisions.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], (
+        "gen_strategy_decisions.py output depends on PYTHONHASHSEED")
+    assert outputs[0] == committed, (
+        "parity/golden/strategy_decisions.json is stale: rerun gen_strategy_decisions.py")
 
 
 def test_so_per_order_fixture_is_current_and_hash_seed_independent():
@@ -45,6 +131,107 @@ def test_so_per_order_fixture_is_current_and_hash_seed_independent():
         "gen_so_per_order.py output depends on PYTHONHASHSEED")
     assert outputs[0] == committed, (
         "parity/golden/so_per_order.json is stale: rerun gen_so_per_order.py")
+
+
+def test_signal_sell_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The sell-decision fixture drives the real signal-processor sell gate, whose
+    indicator assembly walks dicts built from condition sets; regenerate under
+    two seeds, restore the committed bytes, and require all three to match.
+    """
+    path = GOLDEN / "signal_sell.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_signal_sell.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_signal_sell.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/signal_sell.json is stale: rerun gen_signal_sell.py")
+
+
+def test_signal_buy_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    The buy-decision fixture drives the real signal-processor buy path, whose
+    strategy/condition machinery and blacklist walks depend on set/dict order;
+    regenerate under two seeds, restore the committed bytes, and require all
+    three to match.
+    """
+    path = GOLDEN / "signal_buy.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_signal_buy.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_signal_buy.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/signal_buy.json is stale: rerun gen_signal_buy.py")
+
+
+def test_exit_guards_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    It drives the real trailing_stops / book_depth_guard functions over
+    list/dict inputs; regenerate under two seeds, restore the committed bytes,
+    and require all three to match.
+    """
+    path = GOLDEN / "exit_guards.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_exit_guards.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_exit_guards.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/exit_guards.json is stale: rerun gen_exit_guards.py")
+
+
+def test_exec_helpers_fixture_is_current_and_hash_seed_independent():
+    """The generator must be byte-identical regardless of PYTHONHASHSEED.
+
+    It drives the real execution-path helpers (and the cooldown math through a
+    stub AsyncSession); regenerate under two seeds, restore the committed
+    bytes, and require all three to match.
+    """
+    path = GOLDEN / "exec_helpers.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_exec_helpers.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_exec_helpers.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/golden/exec_helpers.json is stale: rerun gen_exec_helpers.py")
+
+
+def test_sizing_fixture_is_current(tmp_path):
+    committed = json.loads((GOLDEN / "sizing.json").read_text())
+    subprocess.run([sys.executable, str(GOLDEN / "gen_sizing.py")], check=True, capture_output=True)
+    regenerated = json.loads((GOLDEN / "sizing.json").read_text())
+    (GOLDEN / "sizing.json").write_text(json.dumps(committed, indent=1) + "\n")
+    assert regenerated == committed, "parity/golden/sizing.json is stale: rerun gen_sizing.py"
 
 
 STREAM = Path(__file__).with_name("stream")
@@ -119,3 +306,54 @@ def test_rust_checkpoint_lua_is_pythons():
 
     rust = Path(__file__).resolve().parents[1] / "backend-rs" / "src" / "stream" / "save_history.lua"
     assert rust.read_text() == _SAVE_HISTORY_LUA, "backend-rs/src/stream/save_history.lua drifted from Python"
+
+
+def test_email_fixture_is_current():
+    """Rendered transactional emails + SES form body (Rust: tests/golden_email.rs)."""
+    committed = (GOLDEN / "email.json").read_text()
+    try:
+        subprocess.run([sys.executable, str(GOLDEN / "gen_email.py")], check=True, capture_output=True)
+        regenerated = (GOLDEN / "email.json").read_text()
+    finally:
+        (GOLDEN / "email.json").write_text(committed)
+    assert json.loads(regenerated) == json.loads(committed), "parity/golden/email.json is stale: rerun gen_email.py"
+
+
+def test_email_fixture_is_hermetic_to_machine_custom_brand(tmp_path, monkeypatch):
+    """A machine-local (gitignored) custom brand must not change the golden.
+
+    gen_email.py pins rendering to the committed template brand
+    (branding/template/brand.json). Stage a white-label brand in a temp dir, point
+    brand_service's own custom-brand constant at it (never the real
+    branding/custom/), regenerate, and require byte-identical output. Without the
+    pin in gen_email.py this picks up the temp brand and fails.
+    """
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    (custom / "brand.json").write_text(json.dumps({
+        "name": "Romero Tech Solutions",
+        "shortName": "Romero Tech Solutions",
+        "tagline": "A Totally Different Platform",
+        "copyright": "Romero Tech Solutions",
+        "colors": {"primary": "#ff0000", "primaryHover": "#dd0000"},
+    }))
+
+    spec = importlib.util.spec_from_file_location("gen_email", GOLDEN / "gen_email.py")
+    gen_email = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen_email)
+
+    # Emulate a machine whose branding/custom/brand.json is this temp brand.
+    monkeypatch.setattr(gen_email.brand_service, "_CUSTOM_DIR", custom)
+    monkeypatch.setattr(gen_email.brand_service, "_brand_config", None)
+
+    path = GOLDEN / "email.json"
+    committed = path.read_bytes()
+    try:
+        gen_email.main()
+        regenerated = path.read_bytes()
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert regenerated == committed, (
+        "gen_email.py leaked a machine-local custom brand into the golden: it must pin "
+        "the committed template brand and ignore branding/custom/brand.json"
+    )

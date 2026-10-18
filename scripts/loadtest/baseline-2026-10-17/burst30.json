@@ -1,0 +1,206 @@
+{
+  "scenario": "burst",
+  "bots": 30,
+  "products": 50,
+  "accounts": 3,
+  "pairs_per_bot": 3,
+  "fake_latency_ms": 0.0,
+  "headroom": 1.0,
+  "pair_delay_s": 0.1,
+  "bot_concurrency": 4,
+  "pair_concurrency": 2,
+  "cpu_count": 10,
+  "cycles": [
+    {
+      "bots_due": 30,
+      "wall_s": 2.862,
+      "cpu_s": 3.688,
+      "cpu_over_wall": 1.288,
+      "decision_ms": {
+        "n": 90,
+        "p50": 1450.0,
+        "p95": 2581.9,
+        "p99": 2749.8,
+        "max": 2749.8
+      },
+      "order_ms": {
+        "n": 60,
+        "p50": 1469.0,
+        "p95": 2556.9,
+        "p99": 2639.0,
+        "max": 2639.0
+      },
+      "orders": {
+        "entry": 60,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {
+        "entry": {
+          "n": 60,
+          "p50": 1469.0,
+          "p95": 2556.9,
+          "p99": 2639.0,
+          "max": 2639.0
+        }
+      },
+      "loop_lag_ms": {
+        "n": 56,
+        "p50": 0.4,
+        "p95": 2.1,
+        "p99": 36.8,
+        "max": 36.8
+      },
+      "exchange": {
+        "candle_calls": 100,
+        "unique_product_timeframes": 100,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 230,
+        "demand_unique_keys": 150,
+        "calls_by_method": {
+          "list_products": 5,
+          "get_candles": 100,
+          "get_current_price": 180,
+          "get_product": 34
+        },
+        "total_rest_calls": 319,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 30,
+      "wall_s": 3.464,
+      "cpu_s": 4.956,
+      "cpu_over_wall": 1.431,
+      "decision_ms": {
+        "n": 90,
+        "p50": 1508.2,
+        "p95": 3156.8,
+        "p99": 3347.9,
+        "max": 3347.9
+      },
+      "order_ms": {
+        "n": 0,
+        "p50": 0.0,
+        "p95": 0.0,
+        "p99": 0.0,
+        "max": 0.0
+      },
+      "orders": {
+        "entry": 0,
+        "dca": 0,
+        "exit": 0
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {},
+      "loop_lag_ms": {
+        "n": 69,
+        "p50": 0.3,
+        "p95": 1.3,
+        "p99": 6.8,
+        "max": 6.8
+      },
+      "exchange": {
+        "candle_calls": 100,
+        "unique_product_timeframes": 100,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 230,
+        "demand_unique_keys": 150,
+        "calls_by_method": {
+          "get_candles": 100
+        },
+        "total_rest_calls": 100,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 0
+      }
+    },
+    {
+      "bots_due": 30,
+      "wall_s": 3.327,
+      "cpu_s": 5.187,
+      "cpu_over_wall": 1.559,
+      "decision_ms": {
+        "n": 90,
+        "p50": 1545.0,
+        "p95": 3063.1,
+        "p99": 3200.1,
+        "max": 3200.1
+      },
+      "order_ms": {
+        "n": 90,
+        "p50": 1667.9,
+        "p95": 3082.5,
+        "p99": 3213.1,
+        "max": 3213.1
+      },
+      "orders": {
+        "entry": 30,
+        "dca": 30,
+        "exit": 30
+      },
+      "order_errors": 0,
+      "order_ms_by_kind": {
+        "entry": {
+          "n": 30,
+          "p50": 1835.0,
+          "p95": 3155.3,
+          "p99": 3213.1,
+          "max": 3213.1
+        },
+        "dca": {
+          "n": 30,
+          "p50": 1640.7,
+          "p95": 3003.5,
+          "p99": 3082.5,
+          "max": 3082.5
+        },
+        "exit": {
+          "n": 30,
+          "p50": 1650.4,
+          "p95": 2995.9,
+          "p99": 3087.3,
+          "max": 3087.3
+        }
+      },
+      "loop_lag_ms": {
+        "n": 65,
+        "p50": 0.2,
+        "p95": 1.1,
+        "p99": 55.0,
+        "max": 55.0
+      },
+      "exchange": {
+        "candle_calls": 100,
+        "unique_product_timeframes": 100,
+        "calls_per_unique_key": 1.0,
+        "demand_requests": 230,
+        "demand_unique_keys": 150,
+        "calls_by_method": {
+          "get_candles": 100,
+          "get_current_price": 210,
+          "get_product": 16
+        },
+        "total_rest_calls": 326,
+        "unexpected_methods": {}
+      },
+      "exit_vs_other": {
+        "exits": 30,
+        "first_exit_s": 0.166,
+        "last_exit_s": 3.087,
+        "entry_dca_orders": 60,
+        "entry_dca_before_last_exit": 57,
+        "exits_after_first_entry_dca": 29
+      }
+    }
+  ],
+  "logged_errors": 0,
+  "error_samples": [],
+  "network_blocked": 0,
+  "loopback_connections": 0
+}

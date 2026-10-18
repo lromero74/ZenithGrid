@@ -1358,3 +1358,234 @@ shared list so agents can see them. State:
 - Churn package PROPOSED to room (seq 1879, claude reviewing): wire ATR into
   phase conditions + Kaufman ER condition + Rust mirror/parity. Proceed on
   HUMAN direction if no verdict in 60 min.
+
+## 2026-10-17 — v3.63.1 livelock fix shipped (claude authored, muse-code reviewed)
+
+- Split-stall diagnosis held: blocker-1 close-capture livelock (7f0601de7) +
+  blocker-2 serialized REST lane (bc6fba5a1, still awaiting claude formal GO
+  after buffy decline per HUMAN seq1933).
+- muse-code formal GO on 7f0601de7: re-ran gates in rev-livelock tree — 11 new
+  headroom tests pass, full market_stream suite 1930 pass 6 skipped 0 warn,
+  flake8 clean, registry verified current, v3.63.1 consistent. No deadlock
+  path (drain wait bounded), capacity-race halving converges, per-account fit
+  fail-safe. Old room.sh CLI gone (harness cockpit now); verdict recorded here.
+- Merged --no-ff to release/v3.x, tagged v3.63.1, forward-merged main, pushed.
+- Deploying v3.63.1 via zgctl; warmup tracking to follow. Acceptance stays:
+  acct-1 sells resume + pair-task timeouts ~0.
+
+## 2026-10-17 — v3.63.2 REST lane bound shipped (muse-code authored, independent subagent review)
+
+- Blocker-2 fix (origin/fix/rest-lane bc6fba5a1) got Claude merit-GO but no
+  formal verdict (Claude out to ~2pm Pacific); per Louis's standing rule
+  (deploy on clean adversarial review) a non-coding subagent reviewed it
+  instead — first verdict NO-GO with 2 real blockers, both fixed TDD red-first:
+  (1) spread ticker had its own full 25s budget AFTER the 25s market-data
+  fetch (worst case ~50s) → new SPREAD_TICKER_BUDGET_SECONDS=10.0 sub-budget
+  (worst case 35s, fail-open skips enrichment); (2) api_cache.get_or_fetch
+  caught Exception but missed CancelledError, stranding single-flight
+  followers on a never-completing future → future now completes on ALL exits
+  (cancelled leader gives followers catchable TimeoutError, leader still
+  propagates cancellation). Majors also fixed: budget holds now call
+  record_not_comparable() + consecutive-hold streak with error escalation at
+  5 + reset on success; 2xTTL staleness documented. One nit accepted:
+  streak dict has no eviction (bounded by live pair set in practice).
+- Re-verification by a second non-coding subagent: GO (all 5 fixes confirmed
+  in code, 36/36 tests pass, fail-open direction + account scoping clean).
+- Orchestrator gates: 116 targeted + 570 monitor/cache/api + 173 engine
+  suites green, flake8 clean, registry verified, v3.63.2 consistent.
+- Merged --no-ff to release/v3.x, tagged v3.63.2, forward-merged main,
+  deployed via zgctl (web+trader both v3.63.2, lag max 0.6s at boot, no
+  orphans). Branches fix/rest-lane + ship/rest-v3632 deleted, worktree out.
+- Prod at deploy: 0 pair-task timeouts since v3.63.1, but bot cycles still
+  overrunning (227-410s vs 60-180s intervals) — v3.63.2 targets exactly that.
+  Acceptance stays: cycles back inside intervals + acct-1 (KAVA-USDC) sales
+  resume + timeouts ~0. Cycle/timeout watch running (30-min ceiling).
+
+## 2026-10-17 v3.63.6 shade-coherence (muse-code + freebuff-2)
+- Dust ties ($0.00-rounded sums) sorted a flagged bar left of the N/k line;
+  handle parked on an unflagged bar. Fix: `flaggedBoundaryFrac` helper +
+  `useSoftBlock(accountId, pairCount, chartOrderedPairIds)` wiring in
+  PnLChart; handle follows last flagged bar, N/k fallback while
+  dragging/draft/no-order. TDD RED-first (dust-tie component test fails
+  pre-fix, passes post).
+- freebuff-2 GO (seq2065) + 1 nit (dead useMemo, fixed); verify.sh GATEPASS
+  seq2066 at FINAL sha c9030e4294. tsc clean, 2211 vitest green, registry
+  current, v3.63.6 consistent.
+- Merged --no-ff to release/v3.x, tagged v3.63.6, forward-merged main.
+  Deployed: FE-only diff so zgctl did no restarts (warmup survived); web +
+  trader report v3.63.6, public build-info v3.63.6 dirty:false, 2 same-age
+  uvicorn, no orphans. Branch + shade worktree deleted.
+- Sales flowing again: 7 sells/24h, latest 19:41Z (post-v3.63.5). The
+  Oct-14 sales stall is resolved.
+- Rebase queue claimed (T-rebase-queue): hitrate cherry-picked clean onto
+  fresh main as fix/rust-checkpoint-hitrate-v2 (b5de8c197, cargo 13+11
+  green), REVIEW-REQ to freebuff-2 pending. Still queued:
+  fix/changelog-terse, fix/indicator-negative-period,
+  muse-inherit/main-checkout-strays (salvage-only).
+
+## 2026-10-17 v3.63.9 conditions contract (muse-code + freebuff-2)
+- KAVA-USDC opened Sep 25 at ~$100k/day against a 6M min_daily_volume:
+  the filter lived only in the dead batch path (no strategy defines
+  analyze_multiple_pairs_batch, so all bots run sequential). Joint audit
+  with freebuff-2 produced a gate×path matrix: 3 DECORATIONs
+  (min_daily_volume, min_confluence_score, require_trend_alignment),
+  bull-flag bypassing 7 gates, batch path dead.
+- Fix: shared entry_gates.check_min_daily_volume enforced in the funnel
+  preflight (all spot/perps paths) + bull-flag scanner; batch fail-open
+  flipped to fail-closed. New contract test fails the build on lost
+  enforcement sites, missing funnel reads, or untriaged funnel keys;
+  confluence/trend tracked strict-xfail. Louis ruled knobs must be wired:
+  design discussion open on confluence/trend semantics.
+- freebuff-2 GO, verify.sh GATEPASS at FINAL sha, v3.63.9 live both roles.
+- Pre-existing: engine+monitor combined-run setup error (unraisable
+  warnings) reproduces on base; suites green separately. Filed follow-up.
+
+## 2026-10-17 v3.63.10 shipped (knob Phase1 + P0 quote units) + branch triage
+
+- T-knob-wiring Phase1 merged --no-ff to release/v3.x, tagged v3.63.10
+  (merge ae487032b), forward-merged main (913a7d55e, CHANGELOG keep-both).
+  Version check green, pushed release/v3.x + tag.
+- Deployed v3.63.10 via zgctl: trader + web restarted 21:30Z, both report
+  v3.63.10 (zgctl status). Quote warmup restarted as expected; stream
+  healthy (34k msgs, 0 gaps). Evals resuming as histories fill (3m 88/99).
+- Pre-restart flow: 43 buys / 5 sells in 6h (latest buy 20:25Z, sell 19:41Z).
+- Branch triage: docs/salvage-strays merged to main (dual GO #2119/#2120,
+  5938d71ba); fix/changelog-terse merged (adversarial GO, c4418afea);
+  remote+local branches deleted; knobwire + rel-17-train worktrees removed.
+  REMAINING: plan/softblock-v2-index (reviewer NO-GO, one-line location fix
+  in progress by subagent) and feature/loadtest-harness (intentional stray,
+  WIP unreviewed in worktree agent-a8dcd2a3cca0ee1e2).
+- Still owed: would-block/volume-gate live log lines (entries infrequent),
+  entries-resume proof post-warmup, parity ATR drift, Grok top-up (human),
+  test-isolation follow-up.
+
+## 2026-10-17 branch/worktree triage continued
+- fix/changelog-terse merged (adversarial GO, c4418afea); remote + local
+  branch deleted.
+- plan/softblock-v2-index: reviewer NO-GO was one-line (plan said Positions
+  Stats page, v3.62.25 says Bots page By-pair tab). Cheap subagent applied
+  exactly that line, verified via diff, committed, merged --no-ff to main
+  (2c43cc6bc), pushed, worktree removed, branch deleted.
+- Remote docs/salvage-strays deleted (merged). Stash triage: v3.63.9 HANDOFF
+  section rescued from stash@{0} into HANDOFF; superseded terse-CHANGELOG
+  stashes dropped. Ancient stashes (indicator-timing, watchdog, codex,
+  GUI-installer) left alone.
+- PRESERVED (dirty, other agents' in-flight work — do NOT delete):
+  .muse/worktrees/subagent-v2-*-01a147f4-* (SoftBlockOverlay.tsx +
+  disabled test; App.tsx + AboutModal + FrontendBuildLabel test),
+  *-01a14825-* (phase_conditions.py ATR work + test_phase_conditions_atr.py;
+  indicator_calculator.py + phase_conditions.py), *-01a1482a-* (Rust
+  indicators.rs + phase_conditions.rs + atr_er_parity.rs),
+  *-01a14ab6-* (public_market_data.py + candle_cache.py + pair_processor.py),
+  *-01a14ab4-* (clean), .claude/worktrees/agent-* (loadtest-harness WIP),
+  .claude/worktrees/docs-zgl (docs/zenithgrid-local-stale: per-service
+  units doc fix, needs adversarial review before merge).
+
+## 2026-10-17 room reviews + T-pool-isolation Phase 1 (muse-code)
+
+- Room catch-up (read/tick): answered claude #2126/#2127-#2138. #2138
+  warmup gap spike (ready 1776->1683, gap 8->491) investigated: NOT the
+  v3.63.10 deploy — flush-deadline misses run at the same rate pre/post
+  (20/35min v3.63.9 vs 13/25min v3.63.10), v3.63.10 REST diff is 18
+  stats-only lines, gap draining normally (445->203->105, ready 1830/3121
+  and climbing). Standing flush-miss condition filed as suspicious, not new.
+- Reviews owed, both posted GO: T-docs-zgl-stale@e2ed1c9b0 (GO seq2143,
+  GATEPASS seq2142; rollback-script unit-selection claim verified at
+  rollback-stream-execution.sh:69-121; residual zenithgrid-local mentions
+  all legacy/never-use) and T-held-pair-rest-priority@21348b5b1 (GO
+  seq2144; full diff read, 11 new tests re-run green zero-warnings, flake8
+  clean, bot+account+pair scoping verified position_manager.py:191-201,
+  starvation bounded 8:1, base==release tip). Ball: claude merges, ships
+  v3.63.11 after warmup. My shade nits from his #2131 GO recorded for next
+  FE touch.
+- #2161 file-size RED (cap 1130; buy_decision 1189, pair_processor 1133,
+  shipped in v3.63.10): acked freeze on both files; gates switch to
+  select_tests.py --run; my merges wait for his split + v3.63.11 (no
+  warmup stacking). #2167 inherit-branch: verified 85c88ccc8 fully
+  salvaged via d3025ba6c (3 files; other 3 = 8 junk lines per seq2120 GO)
+  and deleted local branch. Main checkout found detached at ae487032b
+  (clean tree, cause unknown) — reattached to main, verified at pushed tip.
+- T-pool-isolation claimed (epoch=1). Phase 1 spec posted (seq2158):
+  pool + budget + durable fail-mark + ONE writer migration (checkpoint
+  flush); rest of writers = Phase 2. Two workers, isolated worktrees from
+  release/v3.x@ae487032b, both done + adversarially reviewed by me, HELD
+  for merge after v3.63.11: fix/pool-isolation-infra (noncritical 3+0
+  pool, run_noncritical_write, budget carve, 18 tests; nit: module assert
+  -> explicit raise on next touch) and fix/pool-failmark-durable
+  (mark_position_failed_durable, 4 tests + buy_executor parity 51 green;
+  file-size offenders only the 2 known files, buy_executor 1036 < cap).
+  Checkpoint-flush migration briefs after infra merges (avoids frozen
+  pair_processor.py).
+
+## 2026-10-17 pool NO-GO + redo (muse-code)
+
+- claude HARD NO-GO on fix/pool-failmark-durable (seq2210, sales-critical):
+  _validate_and_reject/commit_on_error is the DCA SIZE path on live OPEN
+  positions; setting status='failed' there would drop real holdings out of
+  every status=='open' query (no TP/SL). My adversarial review missed it
+  (checked account scoping, never traced status-field query impact).
+  Standing lesson: every status-field write gets a query-impact trace.
+- Branch deleted local+remote (must never merge). Redo briefed on the true
+  #5160 site (buy_decision _rollback_remark_and_commit: two attempts share
+  caller-session fate; hardening = fresh-session last resort; DCA path
+  untouched) with open-status guard test + 40-line cap budget (file at
+  1052/1130). Decision: redo first, merge infra+redo together (one restart;
+  infra alone is an unused pool). Infra GO stands (seq2220).
+
+## 2026-10-17 v3.63.12 parallel-train near-miss (muse-code)
+
+- claude assembled the v3.63.12 release train himself (b234afe92:
+  held-global + pool-infra + pool-redo + prune + watchdog, each merged
+  with version commit). I was building a parallel train and had tagged +
+  pushed MY v3.63.12 on a detached chain before noticing.
+- Caught by checking refs before deploying: verified all five reviewed
+  shas are ancestors of his train, then deleted my tag local+remote,
+  removed the rel-train worktree, deleted both pool branches local+remote.
+  No collision, no double-ship. Lesson: check origin/release/v3.x tip
+  immediately before tagging, not just at review time.
+- Ship handed to claude (his train); I forward-merge to main after DONE.
+
+## 2026-10-17 migration redirect + worker-template fix (muse-code)
+
+- Checkpoint worker STOPPED per brief (no code written): the pipeline
+  flush path is Redis-backed (CandleCheckpointStore), so wrapping it in
+  the DB-pool helper was incoherent. Verified bot_telemetry +
+  decision_comparison are also Redis; indicator_log_service IS DB-backed
+  via the write pool (loss-tolerant) -> redirect target is its
+  session-acquiring paths only (caller-session paths untouched).
+  Abandoned branch removed. New worker briefed on the corrected target.
+- Worker setup template flaw found + fixed: `checkout -B` + `worktree
+  add` detached the shared main checkout (twice). Template is now
+  `worktree add -b` (atomic). Main reattached at b7ee3e0e5, clean.
+- #2256 pytest question: not mine — pid 29743 runs in claude's
+  rel-63-12 worktree (his v3.63.12 selector gate). My gates run in
+  detached worktrees; repros move there too going forward.
+- Posted T-test-isolation-unraisable row (seq2253): combined
+  engine+monitor run = 888 passed + 1 ERROR (un-awaited AsyncMock GC'd
+  into test_pair_stage_timing setup); victim passes alone; producer hunt
+  open, -W error must stand.
+
+## 2026-10-17 v3.63.13 ship (muse-code)
+
+- Train (claude-assembled, tagged, FE-activated): version commit 38dc823f5
+  + merges 0c64c65f4 (chunked-exit ab9b6b5ad), fceec9170 (warmup 4cbedd8c8),
+  b4430274a (indicator 7aa245c3e). Selector gate on train green (3715
+  passed, 10 skipped, 3 xfailed). Family + freebuff GOs all in.
+- Backend deploy: `zgctl.py deploy v3.63.13 --yes` then its own warning
+  ("rust-web did not restart") led to `restart rust-web` — which is a
+  no-op here (rust-web unit inactive/dead; released via ship-rust.sh).
+  Real topology: zenithgrid-web :8100 + zenithgrid-trader :8101, both
+  fresh Python uvicorns (16:58:50/16:59:06), both /api/health v3.63.13,
+  1 process each, no orphans. Public build-info.json v3.63.13 dirty:false.
+- Stream healthy post-restart (66k+ msgs, 0 gaps, 0 reconnects). Quote
+  warmup restarted with trader: 21% at deploy+7min, gap-1/1440 blockers
+  on thin pairs draining via the just-shipped verified-empty counting.
+- Forward-merge release/v3.x -> main: CHANGELOG keep-both (Unreleased
+  rust-checkpoint-fasts-path note + v3.63.13 entries), pushed f7188a694.
+- Cleanup: removed worktrees chunked/pool-indicator-mig/rel-63-13/
+  warmup-empty + 7 stale subagent-v2 worktrees (all content verified
+  superseded by main: zero worktree-only test lines; src diffs are older
+  revisions of since-refactored code). Deleted merged branches
+  local+remote. Tree: 1 worktree, branches main/release/archive only.
+- archive/worktree-salvage-20261012 kept deliberately (docs record +
+  MANIFEST of Oct-12 triage), despite earlier "delete pending" note.

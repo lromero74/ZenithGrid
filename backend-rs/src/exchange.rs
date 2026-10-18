@@ -50,7 +50,7 @@ pub fn jwt_uri(method: &str, request_path: &str) -> String {
 
 /// Raw HMAC-SHA256 (RFC 2104) over `sha2`, avoiding a second `hmac`-crate
 /// version next to the one already paired with `sha1` elsewhere.
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
     let mut kb = [0u8; BLOCK];
     if key.len() > BLOCK {
@@ -700,17 +700,36 @@ impl<T: Transport> CoinbaseClient<T> {
     }
 
     /// `GET /api/v3/brokerage/market/products` (mirrors
-    /// `public_market_data.list_products` without the 1-hour cache: the
-    /// caller owns caching, like the fee-summary `FeeCache`).
-    pub async fn list_products(&self) -> Result<Vec<Value>, ExchangeError> {
+    /// `public_market_data.list_products`, including its 1-hour cache: the
+    /// catalog is served from the global `public_all_products` entry when
+    /// fresh, exactly like Python; `bypass_cache` forces a fresh fetch like
+    /// Python's `bypass_cache` / the router's `force_refresh`. Fetch errors
+    /// propagate and store nothing, like Python's get-then-set pattern.)
+    pub async fn list_products(&self, bypass_cache: bool) -> Result<Vec<Value>, ExchangeError> {
+        let cache = crate::portfolio_cache::global();
+        let key = crate::portfolio_cache::products_key();
+        if !bypass_cache
+            && let Some(cached) = cache.get_body(&key)
+            && let Some(products) = cached.as_array()
+        {
+            return Ok(products.clone());
+        }
         let res = self
             .request("GET", "/api/v3/brokerage/market/products", None)
             .await?;
-        Ok(res
+        let out = res
             .get("products")
             .and_then(|p| p.as_array())
             .cloned()
-            .unwrap_or_default())
+            .unwrap_or_default();
+        if !bypass_cache {
+            cache.set_body(
+                &key,
+                Value::Array(out.clone()),
+                crate::portfolio_cache::PRODUCTS_TTL,
+            );
+        }
+        Ok(out)
     }
 
     /// `GET /api/v3/brokerage/market/products/{product_id}` (mirrors
@@ -813,28 +832,281 @@ impl<T: Transport> CoinbaseClient<T> {
 
     /// Mirrors `get_current_price` / `_hmac_current_price`: stable pairs
     /// resolve to 1.0 without a ticker; HMAC keeps the legacy last-trade
-    /// `price` field (refusing 0.0); CDP uses the mid-price with the
-    /// most-recent-trade fallback.
+    /// `price` field (refusing 0.0, deliberately uncached like Python's
+    /// `_hmac_current_price`); CDP uses the mid-price with the
+    /// most-recent-trade fallback, cached `PRICE_TTL` under `price_` exactly
+    /// like Python's CDP `get_current_price` path.
     pub async fn current_price(&self, product_id: &str) -> Result<f64, ExchangeError> {
         if let Some(p) = stable_pair_price(product_id) {
             return Ok(p);
         }
-        let ticker = self.get_ticker(product_id).await?;
         if self.auth_type() == AuthType::Hmac {
+            let ticker = self.get_ticker(product_id).await?;
             return ticker_last_price(&ticker).ok_or_else(|| {
                 ExchangeError::Local(format!(
                     "Invalid/missing price for {product_id}; refusing to return 0.0"
                 ))
             });
         }
-        ticker_mid_price(&ticker)
-            .or_else(|| ticker_trade_price(&ticker))
-            .ok_or_else(|| {
-                ExchangeError::Local(format!(
-                    "Invalid/missing price for {product_id}; refusing to return 0.0"
-                ))
+        let key = crate::portfolio_cache::price_key(product_id);
+        crate::portfolio_cache::global()
+            .get_or_fetch(&key, crate::portfolio_cache::PRICE_TTL, || async {
+                let ticker = self.get_ticker(product_id).await?;
+                ticker_mid_price(&ticker)
+                    .or_else(|| ticker_trade_price(&ticker))
+                    .ok_or_else(|| {
+                        ExchangeError::Local(format!(
+                            "Invalid/missing price for {product_id}; refusing to return 0.0"
+                        ))
+                    })
             })
+            .await
     }
+
+    /// Mirror of the post-trade `trading_client.invalidate_balance_cache()`
+    /// calls in `buy_executor` / `sell_bookkeeping`: a placed order may fill
+    /// and move balances, so drop the cached balances/aggregates
+    /// (best-effort, like Python's try/except around the call). Scoped to
+    /// this client's account; an unscoped client falls back to Python's
+    /// account-less branch (clear every scoped balance/aggregate key).
+    /// Call on Ok responses only — rejects never reach the exchange.
+    fn note_trade(&self) {
+        let cache = crate::portfolio_cache::global();
+        match self.account_id {
+            Some(id) => cache.invalidate_account(id),
+            None => cache.invalidate_all(),
+        }
+    }
+
+    /// `POST /api/v3/brokerage/orders` market IOC (mirrors
+    /// `create_market_order`: `size` wins when both are given, and at least
+    /// one is required). Amounts are caller-formatted decimal strings:
+    /// Python's product-precision padding lives in `product_precision`, so a
+    /// later certified task ports that table rather than this client
+    /// guessing decimals. Rejects arrive as 2xx `success: false` (passed
+    /// through like Python) or non-2xx `ExchangeError::Status`.
+    pub async fn create_market_order(
+        &self,
+        product_id: &str,
+        side: &str,
+        size: Option<&str>,
+        funds: Option<&str>,
+        client_order_id: Option<&str>,
+    ) -> Result<Value, ExchangeError> {
+        // Python truthiness: "" falls through like None (never submit empty sizes).
+        let size = size.filter(|s| !s.is_empty());
+        let funds = funds.filter(|f| !f.is_empty());
+        let mut config = serde_json::Map::new();
+        if let Some(s) = size {
+            parse_order_amount(s, "size")?;
+            config.insert("base_size".to_string(), Value::String(s.to_string()));
+        } else if let Some(f) = funds {
+            parse_order_amount(f, "funds")?;
+            config.insert("quote_size".to_string(), Value::String(f.to_string()));
+        } else {
+            return Err(ExchangeError::Local(
+                "Must specify either size or funds".to_string(),
+            ));
+        }
+        let body = serde_json::json!({
+            "client_order_id": resolve_client_order_id(client_order_id)?,
+            "product_id": product_id,
+            "side": side,
+            "order_configuration": {"market_market_ioc": config},
+        });
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
+        let res = self
+            .request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await;
+        // A placed order may fill: drop this account's cached
+        // balances/aggregates so the next aggregate read re-prices
+        // (mirrors the post-trade `invalidate_balance_cache`).
+        if res.is_ok() {
+            self.note_trade();
+        }
+        res
+    }
+
+    /// `POST /api/v3/brokerage/orders` limit GTC/GTD (mirrors
+    /// `create_limit_order`: `time_in_force == "gtd"` needs `end_time`
+    /// pre-formatted as `%Y-%m-%dT%H:%M:%SZ`; anything else falls back to
+    /// GTC like Python's else-branch). `funds` converts to base size via
+    /// f64 funds/price floored to the product's base increment (mirrors
+    /// `format_base_amount_for_product` quantize-DOWN); prefer
+    /// `size` when the caller already holds a precision-formatted base
+    /// amount. `funds` converts via the product's own base increment and
+    /// `limit_price` formats at the product's quote precision (mirrors
+    /// `order_api.create_limit_order` through `crate::precision`); both
+    /// quantize DOWN, never up. Unknown products fall back to 8 decimals
+    /// here, while Python's `ensure_product_precision` fail-closed fetch
+    /// refuses funds orders for them — wiring must decide refuse-vs-fallback.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_limit_order(
+        &self,
+        product_id: &str,
+        side: &str,
+        limit_price: &str,
+        size: Option<&str>,
+        funds: Option<&str>,
+        time_in_force: &str,
+        end_time: Option<&str>,
+        post_only: bool,
+        client_order_id: Option<&str>,
+    ) -> Result<Value, ExchangeError> {
+        // Python truthiness: "" falls through like None (never submit empty sizes).
+        let size = size.filter(|s| !s.is_empty());
+        let funds = funds.filter(|f| !f.is_empty());
+        let price = parse_order_amount(limit_price, "limit price")?;
+        let base_size = if let Some(s) = size {
+            parse_order_amount(s, "size")?;
+            s.to_string()
+        } else if let Some(f) = funds {
+            let quote = parse_order_amount(f, "funds")?;
+            format_base_quotient(quote, price, product_id)?
+        } else {
+            return Err(ExchangeError::Local(
+                "Must specify either size or funds".to_string(),
+            ));
+        };
+        let mut config = serde_json::Map::new();
+        config.insert("base_size".to_string(), Value::String(base_size));
+        config.insert(
+            "limit_price".to_string(),
+            Value::String(crate::precision::format_quote_amount_for_product(
+                price, product_id,
+            )),
+        );
+        config.insert("post_only".to_string(), Value::Bool(post_only));
+        let key = if time_in_force == "gtd" {
+            let end = end_time.ok_or_else(|| {
+                ExchangeError::Local("end_time is required for GTD orders".to_string())
+            })?;
+            config.insert("end_time".to_string(), Value::String(end.to_string()));
+            "limit_limit_gtd"
+        } else {
+            "limit_limit_gtc"
+        };
+        let body = serde_json::json!({
+            "client_order_id": resolve_client_order_id(client_order_id)?,
+            "product_id": product_id,
+            "side": side,
+            "order_configuration": {key: config},
+        });
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("order body encode failed: {e}")))?;
+        let res = self
+            .request("POST", "/api/v3/brokerage/orders", Some(&body_str))
+            .await;
+        // Same post-trade invalidation as market orders (limit fills move
+        // balances too). Cancels are excluded — Python invalidates only
+        // after fills, never after cancel.
+        if res.is_ok() {
+            self.note_trade();
+        }
+        res
+    }
+
+    /// `GET /api/v3/brokerage/orders/historical/{order_id}` returning the
+    /// unwrapped `order` object when present (mirrors `get_order`: both
+    /// CDP and HMAC nest details under `order`).
+    pub async fn get_order(&self, order_id: &str) -> Result<Value, ExchangeError> {
+        let res = self
+            .request(
+                "GET",
+                &format!("/api/v3/brokerage/orders/historical/{order_id}"),
+                None,
+            )
+            .await?;
+        Ok(res.get("order").cloned().unwrap_or(res))
+    }
+
+    /// `POST /api/v3/brokerage/orders/batch_cancel` for one order (mirrors
+    /// `cancel_order`).
+    pub async fn cancel_order(&self, order_id: &str) -> Result<Value, ExchangeError> {
+        self.cancel_orders(std::slice::from_ref(&order_id)).await
+    }
+
+    /// `POST /api/v3/brokerage/orders/batch_cancel` for many (mirrors
+    /// `CoinbaseClient.cancel_orders`, including the empty short-circuit).
+    pub async fn cancel_orders(&self, order_ids: &[&str]) -> Result<Value, ExchangeError> {
+        if order_ids.is_empty() {
+            return Ok(serde_json::json!({"results": []}));
+        }
+        let body = serde_json::json!({"order_ids": order_ids});
+        let body_str = serde_json::to_string(&body)
+            .map_err(|e| ExchangeError::Local(format!("cancel body encode failed: {e}")))?;
+        self.request(
+            "POST",
+            "/api/v3/brokerage/orders/batch_cancel",
+            Some(&body_str),
+        )
+        .await
+    }
+}
+
+/// Idempotency key for order placement.
+///
+/// Mirrors `_resolve_client_order_id` + `validate_client_order_id`: a
+/// caller-supplied id must be 1-128 chars of `[A-Za-z0-9._:-]`; otherwise
+/// a fresh `<epoch-ms>-<32-hex>` id is generated, matching Python's
+/// `f"{int(time.time() * 1000)}-{uuid4hex}"`.
+pub fn resolve_client_order_id(client_order_id: Option<&str>) -> Result<String, ExchangeError> {
+    match client_order_id {
+        None => {
+            let ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|e| ExchangeError::Local(format!("clock error: {e}")))?
+                .as_millis();
+            Ok(format!("{ms}-{}", uuid::Uuid::new_v4().simple()))
+        }
+        Some(id) => {
+            let ok = (1..=128).contains(&id.len())
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'));
+            if ok {
+                Ok(id.to_string())
+            } else {
+                Err(ExchangeError::Local(
+                    "client_order_id must be 1-128 bounded ASCII identifier characters".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+/// Fail-closed amount parse for the order write path. Mirrors Python
+/// `float()` (accepts the same spellings, rejects garbage) plus the
+/// services-layer `size <= 0` refusal and the precision formatter's inability
+/// to represent NaN/Inf (`decimal.InvalidOperation`). Market amounts stay
+/// caller-formatted strings, so this validates without reformatting.
+fn parse_order_amount(raw: &str, field: &str) -> Result<f64, ExchangeError> {
+    let amount: f64 = raw
+        .parse()
+        .map_err(|_| ExchangeError::Local(format!("invalid {field} amount: {raw}")))?;
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err(ExchangeError::Local(format!(
+            "invalid {field} amount: {raw}"
+        )));
+    }
+    Ok(amount)
+}
+
+/// Funds-to-base conversion at the product's own base increment (mirrors
+/// `order_api.create_limit_order`'s `format_base_amount_for_product(funds /
+/// limit_price, product_id)`: quantize DOWN, never up, so the base size
+/// cannot exceed what the funds cover).
+fn format_base_quotient(quote: f64, price: f64, product_id: &str) -> Result<String, ExchangeError> {
+    let base = quote / price;
+    if !base.is_finite() || base <= 0.0 {
+        return Err(ExchangeError::Local(format!(
+            "invalid funds amount: {quote}/{price} is not a positive finite base size"
+        )));
+    }
+    Ok(crate::precision::format_base_amount_for_product(
+        base, product_id,
+    ))
 }
 
 /// One-hour per-account fee cache (mirrors `fee_summary_service._CACHE_TTL`
@@ -1096,6 +1368,7 @@ mod tests {
         calls: AtomicUsize,
         seen_auth: Mutex<Vec<Option<String>>>,
         seen: Mutex<Vec<(String, String)>>,
+        seen_bodies: Mutex<Vec<Option<String>>>,
     }
 
     impl MockTransport {
@@ -1105,6 +1378,7 @@ mod tests {
                 calls: AtomicUsize::new(0),
                 seen_auth: Mutex::new(Vec::new()),
                 seen: Mutex::new(Vec::new()),
+                seen_bodies: Mutex::new(Vec::new()),
             }
         }
 
@@ -1116,6 +1390,10 @@ mod tests {
                 .map(|(m, u)| format!("{m} {u}"))
                 .collect()
         }
+
+        fn bodies(&self) -> Vec<Option<String>> {
+            self.seen_bodies.lock().unwrap().clone()
+        }
     }
 
     impl Transport for MockTransport {
@@ -1124,13 +1402,17 @@ mod tests {
             method: &str,
             url: &str,
             headers: &HashMap<String, String>,
-            _body: Option<&str>,
+            body: Option<&str>,
         ) -> Result<(u16, Value), ExchangeError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.seen
                 .lock()
                 .unwrap()
                 .push((method.to_string(), url.to_string()));
+            self.seen_bodies
+                .lock()
+                .unwrap()
+                .push(body.map(str::to_string));
             let auth_val = headers
                 .get("Authorization")
                 .cloned()
@@ -1299,7 +1581,7 @@ mod tests {
             200,
             serde_json::json!({"products": [{"product_id": "BTC-USD", "price": "50000"}]}),
         )]);
-        let out = client.list_products().await.unwrap();
+        let out = client.list_products(true).await.unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["product_id"], "BTC-USD");
         assert_eq!(
@@ -1307,7 +1589,33 @@ mod tests {
             vec!["GET https://api.coinbase.com/api/v3/brokerage/market/products".to_string()]
         );
         let empty = hmac_client(vec![(200, serde_json::json!({}))]);
-        assert!(empty.list_products().await.unwrap().is_empty());
+        assert!(empty.list_products(true).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_products_serves_1h_catalog_cache() {
+        // Item 2: Python's `list_products` caches the catalog 1h under the
+        // global `public_all_products` key — a second call must not hit the
+        // wire (the script holds no second response: a refetch errors), and
+        // `bypass_cache` forces a fresh fetch like Python's `force_refresh`.
+        let client = hmac_client(vec![
+            (
+                200,
+                serde_json::json!({"products": [{"product_id": "BTC-USD"}]}),
+            ),
+            (
+                200,
+                serde_json::json!({"products": [{"product_id": "ETH-USD"}]}),
+            ),
+        ]);
+        let first = client.list_products(false).await.unwrap();
+        assert_eq!(first[0]["product_id"], "BTC-USD");
+        let second = client.list_products(false).await.unwrap();
+        assert_eq!(second[0]["product_id"], "BTC-USD");
+        let fresh = client.list_products(true).await.unwrap();
+        assert_eq!(fresh[0]["product_id"], "ETH-USD");
+        assert_eq!(client.transport.calls.load(Ordering::SeqCst), 2);
+        crate::portfolio_cache::global().delete(&crate::portfolio_cache::products_key());
     }
 
     #[tokio::test]
@@ -1414,12 +1722,159 @@ mod tests {
             serde_json::json!({"best_bid": "100", "best_ask": "102"}),
         )]);
         assert_eq!(client.current_price("ETH-BTC").await.unwrap(), 101.0);
-        // Most-recent-trade fallback when bid/ask are missing.
+        // Most-recent-trade fallback when bid/ask are missing (a different
+        // product: the CDP price cache is global, so reusing ETH-BTC here
+        // would serve the leg above's cached mid instead of this fixture).
         let trades = cdp_client(vec![(
             200,
             serde_json::json!({"trades": [{"price": "99.5"}]}),
         )]);
-        assert_eq!(trades.current_price("ETH-BTC").await.unwrap(), 99.5);
+        assert_eq!(trades.current_price("LTC-BTC").await.unwrap(), 99.5);
+    }
+
+    /// Serializes the tests that assert against the process-global cache:
+    /// trade invalidation clears shared prefixes, so two such tests must
+    /// never interleave. Async-aware mutex: the guard is held across the
+    /// mocked order calls below (clippy `await_holding_lock` clean).
+    async fn cache_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
+        static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        LOCK.lock().await
+    }
+
+    #[tokio::test]
+    async fn market_order_invalidates_account_aggregate() {
+        // Item 1: a trade between two aggregate reads must not serve the
+        // 300s-stale value — placing an order drops this account's cached
+        // balances and aggregates, like Python's post-trade
+        // `invalidate_balance_cache` (buy_executor / sell_bookkeeping).
+        let _guard = cache_test_lock().await;
+        let acct = 200_001; // unique: the global cache is process-shared
+        let cache = crate::portfolio_cache::global();
+        let agg = crate::portfolio_cache::aggregate_usd_key(acct);
+        let bal = crate::portfolio_cache::balance_key("BTC", acct);
+        cache.set(agg.clone(), 100.0, crate::portfolio_cache::AGGREGATE_TTL);
+        cache.set(bal.clone(), 1.5, crate::portfolio_cache::BALANCE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            Some(acct),
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_market_order("BTC-USD", "BUY", Some("0.001"), None, Some("t-1"))
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&agg), None);
+        assert_eq!(cache.get(&bal), None);
+    }
+
+    #[tokio::test]
+    async fn limit_order_invalidates_account_balances() {
+        // Limit placements fill too — same post-trade invalidation.
+        let _guard = cache_test_lock().await;
+        let acct = 200_002;
+        let cache = crate::portfolio_cache::global();
+        let bal = crate::portfolio_cache::balance_key("USD", acct);
+        let agg = crate::portfolio_cache::aggregate_btc_key(acct);
+        cache.set(bal.clone(), 500.0, crate::portfolio_cache::BALANCE_TTL);
+        cache.set(agg.clone(), 0.01, crate::portfolio_cache::AGGREGATE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            Some(acct),
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "50000",
+                Some("0.001"),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("t-2"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&bal), None);
+        assert_eq!(cache.get(&agg), None);
+    }
+
+    #[tokio::test]
+    async fn unscoped_order_clears_global_scopes() {
+        // No account scope: mirror Python's account-less
+        // `invalidate_balance_cache(None)` — every scoped balance/aggregate
+        // key goes, global market prices stay.
+        let _guard = cache_test_lock().await;
+        let cache = crate::portfolio_cache::global();
+        let bal = crate::portfolio_cache::balance_key("BTC", 7);
+        let agg = crate::portfolio_cache::aggregate_usd_key(8);
+        let price = crate::portfolio_cache::price_key("BTC-USD");
+        cache.set(bal.clone(), 1.0, crate::portfolio_cache::BALANCE_TTL);
+        cache.set(agg.clone(), 2.0, crate::portfolio_cache::AGGREGATE_TTL);
+        cache.set(price.clone(), 64000.0, crate::portfolio_cache::PRICE_TTL);
+        let creds = Credentials::Hmac {
+            api_key: "k".to_string(),
+            api_secret: "s".to_string(),
+        };
+        let client = CoinbaseClient::new(
+            creds,
+            None,
+            MockTransport::new(vec![(200, serde_json::json!({"success": true}))]),
+        );
+        client
+            .create_market_order("BTC-USD", "BUY", Some("0.001"), None, Some("t-3"))
+            .await
+            .unwrap();
+        assert_eq!(cache.get(&bal), None);
+        assert_eq!(cache.get(&agg), None);
+        assert_eq!(cache.get(&price), Some(64000.0));
+        cache.delete(&price);
+    }
+
+    #[tokio::test]
+    async fn rejected_order_keeps_cache() {
+        // Validation rejects never reach the exchange (no trade), so the
+        // cache is untouched — invalidation happens on Ok only.
+        let _guard = cache_test_lock().await;
+        let acct = 200_004;
+        let cache = crate::portfolio_cache::global();
+        let agg = crate::portfolio_cache::aggregate_usd_key(acct);
+        cache.set(agg.clone(), 100.0, crate::portfolio_cache::AGGREGATE_TTL);
+        let client = hmac_client(vec![]);
+        let _ = client
+            .create_market_order("BTC-USD", "BUY", None, Some("0"), Some("t-4"))
+            .await
+            .unwrap_err();
+        assert!(client.transport.urls().is_empty());
+        assert_eq!(cache.get(&agg), Some(100.0));
+        cache.delete(&agg);
+    }
+
+    #[tokio::test]
+    async fn current_price_cdp_serves_60s_price_cache() {
+        // Item 3: Python's CDP `get_current_price` caches 60s under
+        // `price_`; a second read must not hit the wire even when upstream
+        // moved (the script holds no second response — a refetch errors).
+        let client = cdp_client(vec![(
+            200,
+            serde_json::json!({"best_bid": "100", "best_ask": "102"}),
+        )]);
+        assert_eq!(client.current_price("AVAX-USD").await.unwrap(), 101.0);
+        assert_eq!(client.current_price("AVAX-USD").await.unwrap(), 101.0);
+        assert_eq!(client.transport.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            crate::portfolio_cache::global().get(&crate::portfolio_cache::price_key("AVAX-USD")),
+            Some(101.0)
+        );
     }
 
     #[test]
@@ -1448,6 +1903,552 @@ mod tests {
         let client = CoinbaseClient::new(creds, Some(42), t);
         assert_eq!(client.account_id, Some(42));
         assert_eq!(client.auth_type(), AuthType::Hmac);
+    }
+
+    // ===== Spot order write path (port of `order_api.py`) =====
+    // Request bodies below were recorded from the Python authority by
+    // replaying `create_market_order` / `create_limit_order` /
+    // `cancel_order` / `get_order` against a stub `request_func` and
+    // capturing (method, endpoint, data). Response fixtures mirror the
+    // shapes Python callers observe (`success_response` / `error_response`
+    // on place, `results` on batch cancel, `order` wrapper on get).
+
+    fn last_body(client: &CoinbaseClient<MockTransport>) -> Value {
+        let bodies = client.transport.bodies();
+        assert_eq!(bodies.len(), 1);
+        serde_json::from_str(bodies[0].as_ref().expect("write calls send a body")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn place_market_order_posts_python_shaped_body() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({
+                "success": true,
+                "success_response": {"order_id": "order-abc-123", "status": "FILLED"},
+                "error_response": {},
+            }),
+        )]);
+        let out = client
+            .create_market_order("BTC-USD", "BUY", Some("0.00100000"), None, Some("fix-id-1"))
+            .await
+            .unwrap();
+        assert_eq!(out["success_response"]["order_id"], "order-abc-123");
+        assert_eq!(
+            client.transport.urls(),
+            vec!["POST https://api.coinbase.com/api/v3/brokerage/orders".to_string()]
+        );
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({
+                "client_order_id": "fix-id-1",
+                "product_id": "BTC-USD",
+                "side": "BUY",
+                "order_configuration": {"market_market_ioc": {"base_size": "0.00100000"}},
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn place_market_order_funds_variant_uses_quote_size() {
+        let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        client
+            .create_market_order("BTC-USD", "BUY", None, Some("50.00"), Some("fix-id-9"))
+            .await
+            .unwrap();
+        assert_eq!(
+            last_body(&client)["order_configuration"],
+            serde_json::json!({"market_market_ioc": {"quote_size": "50.00"}})
+        );
+    }
+
+    #[tokio::test]
+    async fn place_market_order_requires_size_or_funds() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", None, None, Some("fix-id-1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_market_order_empty_size_is_missing() {
+        // Python truthiness: "" falls through like None (never submits empty base_size).
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", Some(""), None, Some("fix-id-2"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_market_order_empty_funds_is_missing() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", None, Some(""), Some("fix-id-3"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_limit_order_empty_size_is_missing() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "50000",
+                Some(""),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("fix-id-4"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_reject_insufficient_funds_passes_through() {
+        // Coinbase reports rejects as 200 + success:false (mirrors the
+        // `error_response.message == INSUFFICIENT_FUND` shape the Python
+        // trading router branches on).
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({
+                "success": false,
+                "failure_reason": "UNKNOWN_FAILURE_REASON",
+                "success_response": {},
+                "error_response": {"message": "INSUFFICIENT_FUND"},
+            }),
+        )]);
+        let out = client
+            .create_market_order("BTC-USD", "BUY", None, Some("999999.00"), Some("fix-id-1"))
+            .await
+            .unwrap();
+        assert_eq!(out["success"], false);
+        assert_eq!(out["error_response"]["message"], "INSUFFICIENT_FUND");
+    }
+
+    // ===== Write-client validation guards (fail-closed, pre-wiring gate) =====
+    // Python authority (`backend/app/coinbase_api/order_api.py`): truthiness
+    // on size/funds, `float()` parse, product-precision quantize-DOWN; the
+    // services layer rejects non-positive sizes. This unwired client enforces
+    // the union at its boundary so a future wiring cannot submit
+    // NaN/Inf/negative/zero amounts or misattributed errors.
+
+    fn local_msg(err: &ExchangeError) -> &str {
+        match err {
+            ExchangeError::Local(m) => m,
+            other => panic!("expected Local error, got {other}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn market_rejects_nonfinite_and_nonpositive_funds() {
+        for bad in ["nan", "inf", "-inf", "-100", "0", "0.00", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_market_order("BTC-USD", "BUY", None, Some(bad), Some("fix-id-1"))
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid funds amount"),
+                "funds {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn market_rejects_nonfinite_and_nonpositive_size() {
+        for bad in ["nan", "inf", "-5", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_market_order("BTC-USD", "BUY", Some(bad), None, Some("fix-id-1"))
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid size amount"),
+                "size {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_rejects_nonfinite_and_nonpositive_funds() {
+        for bad in ["nan", "inf", "-100", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    "50000",
+                    None,
+                    Some(bad),
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid funds amount"),
+                "funds {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_rejects_bad_price_even_when_size_given() {
+        for bad in ["nan", "inf", "-5", "0", "abc"] {
+            let client = hmac_client(vec![]);
+            let err = client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    bad,
+                    Some("0.01"),
+                    None,
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                local_msg(&err).contains("invalid limit price"),
+                "price {bad:?} got: {err}"
+            );
+            assert!(client.transport.urls().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_funds_with_unparsable_price_reports_price_not_missing_size() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "BTC-USD",
+                "BUY",
+                "abc",
+                None,
+                Some("100"),
+                "gtc",
+                None,
+                false,
+                Some("fix-id-1"),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            local_msg(&err).contains("invalid limit price"),
+            "got: {err}"
+        );
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn limit_funds_formats_base_to_product_precision() {
+        // Mirrors `format_base_amount_for_product` quantize-DOWN + 8-decimal
+        // shape for 8-decimal products (the Python default and seed norm):
+        // 10/3 floors to 3.33333333, never the raw f64 quotient.
+        for (funds, price, want) in [
+            ("100", "50000", "0.00200000"),
+            ("10", "3", "3.33333333"),
+            ("100", "333.333", "0.30000030"),
+        ] {
+            let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+            client
+                .create_limit_order(
+                    "BTC-USD",
+                    "BUY",
+                    price,
+                    None,
+                    Some(funds),
+                    "gtc",
+                    None,
+                    false,
+                    Some("fix-id-1"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                last_body(&client)["order_configuration"]["limit_limit_gtc"]["base_size"],
+                serde_json::json!(want),
+                "funds={funds} price={price}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn limit_applies_product_precision_at_both_sites() {
+        // XLM-BTC: base_increment "1" (precision 0) — funds convert to a
+        // whole number with no decimals; quote_decimals 8 pads the price.
+        let client = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        client
+            .create_limit_order(
+                "XLM-BTC",
+                "BUY",
+                "2",
+                None,
+                Some("10"),
+                "gtc",
+                None,
+                false,
+                Some("fix-id-1"),
+            )
+            .await
+            .unwrap();
+        let cfg = &last_body(&client)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["base_size"], serde_json::json!("5"));
+        assert_eq!(cfg["limit_price"], serde_json::json!("2.00000000"));
+
+        // DASH-BTC: quote_decimals 6 — limit price floors to 6, never up.
+        // `size` passthrough is untouched by this port.
+        let dash = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        dash.create_limit_order(
+            "DASH-BTC",
+            "BUY",
+            "0.00010174",
+            Some("1.0"),
+            None,
+            "gtc",
+            None,
+            false,
+            Some("fix-id-2"),
+        )
+        .await
+        .unwrap();
+        let cfg = &last_body(&dash)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["limit_price"], serde_json::json!("0.000101"));
+        assert_eq!(cfg["base_size"], serde_json::json!("1.0"));
+
+        // Unknown product: 8-decimal fallback exactly like Python, floored.
+        let unk = hmac_client(vec![(200, serde_json::json!({"success": true}))]);
+        unk.create_limit_order(
+            "FOO-BAR",
+            "BUY",
+            "3",
+            None,
+            Some("10"),
+            "gtc",
+            None,
+            false,
+            Some("fix-id-3"),
+        )
+        .await
+        .unwrap();
+        let cfg = &last_body(&unk)["order_configuration"]["limit_limit_gtc"];
+        assert_eq!(cfg["base_size"], serde_json::json!("3.33333333"));
+        assert_eq!(cfg["limit_price"], serde_json::json!("3.00000000"));
+    }
+
+    #[tokio::test]
+    async fn place_invalid_product_maps_to_status() {
+        let client = hmac_client(vec![(
+            400,
+            serde_json::json!({
+                "success": false,
+                "error_response": {"error": "INVALID_PRODUCT_ID", "message": "Invalid product id BAD-USD"},
+                "success_response": {},
+            }),
+        )]);
+        let err = client
+            .create_market_order("BAD-USD", "BUY", Some("1.0"), None, Some("fix-id-1"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Status(400, _)));
+    }
+
+    #[test]
+    fn client_order_id_generated_and_validated() {
+        let generated = resolve_client_order_id(None).unwrap();
+        let (ms, rand) = generated
+            .split_once('-')
+            .expect("generated id has ms-rand shape");
+        assert!(ms.parse::<u64>().is_ok());
+        assert_eq!(rand.len(), 32);
+        assert!(rand.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            resolve_client_order_id(Some("fix-id-1")).unwrap(),
+            "fix-id-1"
+        );
+        for bad in ["", "has space", "bang!", "x".repeat(129).as_str()] {
+            assert!(
+                matches!(
+                    resolve_client_order_id(Some(bad)),
+                    Err(ExchangeError::Local(_))
+                ),
+                "rejects {bad:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_client_order_id_sends_no_request() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_market_order("BTC-USD", "BUY", Some("1.0"), None, Some("no good"))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn place_limit_gtc_and_gtd_match_python_shapes() {
+        let client = hmac_client(vec![
+            (200, serde_json::json!({"success": true})),
+            (200, serde_json::json!({"success": true})),
+        ]);
+        client
+            .create_limit_order(
+                "ETH-USD",
+                "SELL",
+                "2500.00",
+                Some("0.50000000"),
+                None,
+                "gtc",
+                None,
+                false,
+                Some("fix-id-2"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({
+                "client_order_id": "fix-id-2",
+                "product_id": "ETH-USD",
+                "side": "SELL",
+                "order_configuration": {"limit_limit_gtc": {
+                    "limit_price": "2500.00", "post_only": false, "base_size": "0.50000000",
+                }},
+            })
+        );
+        client
+            .create_limit_order(
+                "ETH-USD",
+                "BUY",
+                "2400.00",
+                Some("0.25000000"),
+                None,
+                "gtd",
+                Some("2026-01-02T03:04:05Z"),
+                true,
+                Some("fix-id-3"),
+            )
+            .await
+            .unwrap();
+        let bodies = client.transport.bodies();
+        let gtd: Value = serde_json::from_str(bodies[1].as_ref().unwrap()).unwrap();
+        assert_eq!(
+            gtd["order_configuration"],
+            serde_json::json!({"limit_limit_gtd": {
+                "limit_price": "2400.00", "end_time": "2026-01-02T03:04:05Z",
+                "post_only": true, "base_size": "0.25000000",
+            }})
+        );
+    }
+
+    #[tokio::test]
+    async fn place_limit_gtd_requires_end_time() {
+        let client = hmac_client(vec![]);
+        let err = client
+            .create_limit_order(
+                "ETH-USD",
+                "BUY",
+                "2400.00",
+                Some("0.25"),
+                None,
+                "gtd",
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ExchangeError::Local(_)));
+        assert!(client.transport.urls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_order_unwraps_order_key_like_python() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"order": {"order_id": "order-abc-123", "status": "FILLED"}}),
+        )]);
+        let out = client.get_order("order-abc-123").await.unwrap();
+        assert_eq!(out["status"], "FILLED");
+        assert_eq!(
+            client.transport.urls(),
+            vec![
+                "GET https://api.coinbase.com/api/v3/brokerage/orders/historical/order-abc-123"
+                    .to_string()
+            ]
+        );
+        let bare = hmac_client(vec![(200, serde_json::json!({"order_id": "x"}))]);
+        assert_eq!(bare.get_order("x").await.unwrap()["order_id"], "x");
+    }
+
+    #[tokio::test]
+    async fn get_unknown_order_maps_to_status() {
+        let client = hmac_client(vec![(404, serde_json::json!({"message": "not found"}))]);
+        let err = client.get_order("nope").await.unwrap_err();
+        assert!(matches!(err, ExchangeError::Status(404, _)));
+    }
+
+    #[tokio::test]
+    async fn cancel_order_posts_batch_cancel() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"results": [{"order_id": "order-abc-123", "success": true}]}),
+        )]);
+        let out = client.cancel_order("order-abc-123").await.unwrap();
+        assert!(out["results"][0]["success"].as_bool().unwrap());
+        assert_eq!(
+            client.transport.urls(),
+            vec!["POST https://api.coinbase.com/api/v3/brokerage/orders/batch_cancel".to_string()]
+        );
+        assert_eq!(
+            last_body(&client),
+            serde_json::json!({"order_ids": ["order-abc-123"]})
+        );
+    }
+
+    #[tokio::test]
+    async fn cancel_unknown_order_surfaces_failure_shape() {
+        let client = hmac_client(vec![(
+            200,
+            serde_json::json!({"results": [{
+                "order_id": "nope", "success": false,
+                "failure_reason": "UNKNOWN_CANCEL_ORDER_ERROR",
+            }]}),
+        )]);
+        let out = client.cancel_order("nope").await.unwrap();
+        assert_eq!(out["results"][0]["success"], false);
+    }
+
+    #[tokio::test]
+    async fn cancel_orders_empty_short_circuits_like_python() {
+        let client = hmac_client(vec![]);
+        let out = client.cancel_orders(&[]).await.unwrap();
+        assert_eq!(out, serde_json::json!({"results": []}));
+        assert!(client.transport.urls().is_empty());
     }
 
     const TEST_KEY_NAME: &str = "test-key-name";

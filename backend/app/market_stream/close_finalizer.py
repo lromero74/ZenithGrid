@@ -34,6 +34,42 @@ class CanonicalCloseFinalization:
     skipped: tuple[tuple[str, str, int], ...]
 
 
+def _canonical_pass_budgets(available: int, *, native_ends_pending: bool) -> tuple[int, int]:
+    """Per-pass request budgets as (one-minute cap, native cap).
+
+    Slow natives share at most half of a pass so 1m (which feeds every
+    evaluation) is never starved; conversely one-minute ends leave that
+    half untouched while native ends wait, so a large 1m backlog cannot
+    starve natives either. Without pending native ends the 1m cap is the
+    whole pass, exactly as before.
+    """
+    native_budget = available // 2
+    if native_ends_pending:
+        return available - native_budget, native_budget
+    return available, native_budget
+
+
+def merge_canonical_finalizations(results: Iterable[CanonicalCloseFinalization]) -> CanonicalCloseFinalization:
+    """Combine passes into one publication; a later pass wins for the same candle."""
+    finalized: dict[tuple[int, str, int], ClosedCandle] = {}
+    comparisons: list[tuple[ClosedCandle, ClosedCandle]] = []
+    deferred: set[tuple[str, str, int]] = set()
+    skipped: set[tuple[str, str, int]] = set()
+    for result in results:
+        for candle in result.finalized:
+            finalized[(candle.start, candle.product_id, TIMEFRAME_MAP[candle.timeframe])] = candle
+        comparisons.extend(result.comparisons)
+        deferred.update(result.deferred)
+        skipped.update(result.skipped)
+    return CanonicalCloseFinalization(
+        finalized=tuple(finalized[key] for key in sorted(finalized)),
+        comparisons=tuple(sorted(comparisons, key=lambda pair: (
+            pair[0].start, pair[0].product_id, TIMEFRAME_MAP[pair[0].timeframe]))),
+        deferred=tuple(sorted(deferred)),
+        skipped=tuple(sorted(skipped)),
+    )
+
+
 @dataclass(frozen=True)
 class _PendingCanonicalClose:
     candle: ClosedCandle
@@ -323,6 +359,43 @@ class CanonicalCloseFinalizer:
                 by_end.setdefault(end, []).append(pending)
         return by_end
 
+    def _close_reference_requirements(
+        self,
+        candidates: list[_PendingCanonicalClose],
+        end: int,
+    ) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], ClosedCandle]]:
+        """Per-series REST window sizes for one close end plus 1m priors.
+
+        Pure-move extraction from finalize_ready_candles: native continuity
+        stays window-anchored while 1m series extend through verified priors.
+        """
+        requirements: dict[tuple[str, str], int] = {}
+        for candidate in candidates:
+            candle = candidate.candle
+            key = (candle.product_id, candle.timeframe)
+            requirements[key] = max(
+                requirements.get(key, CANONICAL_CLOSE_CONFIRMATION_LOOKBACK),
+                (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
+            )
+        prior_candles: dict[tuple[str, str], ClosedCandle] = {}
+        for key, count in tuple(requirements.items()):
+            if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
+                # Native continuity is window-anchored, not 1m-anchored.
+                continue
+            prior = self._canonical_priors.get(key)
+            continuity = (end - prior.start - 60) // 60 if prior is not None else 0
+            if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
+                count = max(count, continuity)
+                requirements[key] = count
+                if end - count * 60 == prior.start + 60:
+                    prior_candles[key] = prior
+            if key not in prior_candles and any(
+                candidate.reference_only and candidate.candle.product_id == key[0]
+                for candidate in candidates
+            ):
+                requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
+        return requirements, prior_candles
+
     async def finalize_ready_candles(
         self,
         *,
@@ -355,10 +428,18 @@ class CanonicalCloseFinalizer:
         skipped: list[tuple[str, str, int]] = []
         ordered_ends = self._ordered_close_ends(by_end)
         # T-cutover2: slow natives share at most half of this pass so 1m (which
-        # feeds every evaluation) is never starved. Quota-skipped ends stay
-        # pending untouched for the next pass.
-        native_budget = available // 2
+        # feeds every evaluation) is never starved; while native ends wait,
+        # 1m ends are capped at the other half so natives drain too.
+        # Quota-skipped ends stay pending untouched for the next pass.
+        native_ends_pending = self._native_canonical_enabled and any(
+            all(candidate.candle.timeframe != "ONE_MINUTE" for candidate in batch)
+            for batch in by_end.values()
+        )
+        one_minute_cap, native_budget = _canonical_pass_budgets(
+            available, native_ends_pending=native_ends_pending,
+        )
         native_spent = 0
+        one_minute_spent = 0
         stop_finalization = False
         for end in ordered_ends:
             if available <= 0:
@@ -368,6 +449,8 @@ class CanonicalCloseFinalizer:
                 candidate.candle.timeframe != "ONE_MINUTE" for candidate in end_batch
             )
             if native_end and native_spent >= native_budget:
+                continue
+            if not native_end and one_minute_spent >= one_minute_cap:
                 continue
             spent_before = self._request_count
             priority_candidates = [
@@ -379,31 +462,9 @@ class CanonicalCloseFinalizer:
             for candidates in (priority_candidates, fresh_candidates):
                 if not candidates or available <= 0:
                     continue
-                requirements = {}
-                for candidate in candidates:
-                    candle = candidate.candle
-                    key = (candle.product_id, candle.timeframe)
-                    requirements[key] = max(
-                        requirements.get(key, CANONICAL_CLOSE_CONFIRMATION_LOOKBACK),
-                        (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
-                    )
-                prior_candles = {}
-                for key, count in tuple(requirements.items()):
-                    if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
-                        # Native continuity is window-anchored, not 1m-anchored.
-                        continue
-                    prior = self._canonical_priors.get(key)
-                    continuity = (end - prior.start - 60) // 60 if prior is not None else 0
-                    if 0 < continuity <= MAX_COINBASE_CANDLES_PER_REQUEST:
-                        count = max(count, continuity)
-                        requirements[key] = count
-                        if end - count * 60 == prior.start + 60:
-                            prior_candles[key] = prior
-                    if key not in prior_candles and any(
-                        candidate.reference_only and candidate.candle.product_id == key[0]
-                        for candidate in candidates
-                    ):
-                        requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
+                if not native_end and one_minute_spent >= one_minute_cap:
+                    continue
+                requirements, prior_candles = self._close_reference_requirements(candidates, end)
                 backfill_limit = getattr(self.backfill, "max_requests_per_run", available)
                 if (
                     not isinstance(backfill_limit, int)
@@ -418,16 +479,22 @@ class CanonicalCloseFinalizer:
                     (candidate.candle.product_id, candidate.candle.timeframe)
                     for candidate in candidates if candidate.reference_only
                 }
+                if native_end:
+                    end_limit = min(available, backfill_limit)
+                else:
+                    end_limit = min(available, backfill_limit, one_minute_cap - one_minute_spent)
                 result = await self.backfill.backfill_requirements(
                     requirements,
                     end=end,
-                    request_limit=min(available, backfill_limit),
+                    request_limit=end_limit,
                     **({"prior_candles": prior_candles} if prior_candles else {}),
                     **({"priority_keys": hole_keys} if hole_keys else {}),
                 )
                 self._window_requests += result.request_count
                 self._request_count += result.request_count
                 available = max(0, available - result.request_count)
+                if not native_end:
+                    one_minute_spent += result.request_count
                 capacity_deferred = set(result.deferred)
                 # Retain validated intermediate minutes as well as queued raw
                 # closes. Quiet minutes have no raw event to queue, but their

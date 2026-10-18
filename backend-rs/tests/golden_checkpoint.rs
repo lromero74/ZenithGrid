@@ -10,7 +10,7 @@ mod common;
 use common::start_redis;
 use serde_json::{Value, json};
 use zenith::stream::checkpoint::{
-    CandleCheckpointStore, CheckpointError, Namespace, decode_candle, encode_candle,
+    CandleCheckpointStore, CheckpointError, FlushMode, Namespace, decode_candle, encode_candle,
 };
 use zenith::stream::models::ClosedCandle;
 
@@ -31,8 +31,15 @@ fn from_encoded(product_id: &str, timeframe: &str, raw: &str) -> ClosedCandle {
     decode_candle(product_id, timeframe, raw).unwrap()
 }
 
+/// Suffix-hash side keys (`:h`) are Rust-protocol metadata: the Python path
+/// that recorded this fixture never writes them, and the differential spec
+/// pins list-content equality only for the same reason. The golden compares
+/// the Python-visible keyspace, so side keys are filtered from the dump —
+/// their lifecycle is pinned by the differential (prime/heal/progression),
+/// not here.
 async fn dump(conn: &mut redis::aio::MultiplexedConnection) -> Value {
     let mut keys: Vec<String> = redis::cmd("KEYS").arg("*").query_async(conn).await.unwrap();
+    keys.retain(|k| !k.ends_with(":h"));
     keys.sort();
     let mut out = serde_json::Map::new();
     for key in keys {
@@ -130,7 +137,7 @@ async fn checkpoint_store_matches_python_golden() {
                     histories.insert((p.to_string(), t.to_string()), h);
                 }
                 store
-                    .save_checkpoints(&candles, &histories, None)
+                    .save_checkpoints(&candles, &histories, None, FlushMode::Full)
                     .await
                     .unwrap();
                 assert_state(i, &dump(&mut raw).await, &op["state"]);
@@ -224,7 +231,12 @@ async fn shadow_namespace_never_touches_python_keys() {
         r#"{"v":2,"s":1790006400,"o":"1","h":"2","l":"0.5","c":"1.5","q":"3","n":4,"x":false,"xn":0,"xt":0}"#,
     );
     store
-        .save_checkpoints(std::slice::from_ref(&c), &HashMap::new(), None)
+        .save_checkpoints(
+            std::slice::from_ref(&c),
+            &HashMap::new(),
+            None,
+            FlushMode::Full,
+        )
         .await
         .unwrap();
     let keys: Vec<String> = redis::cmd("KEYS")
@@ -268,7 +280,9 @@ async fn invalid_input_writes_nothing() {
         vec![good.clone(), bad_product],
     ] {
         assert!(matches!(
-            store.save_checkpoints(&batch, &HashMap::new(), None).await,
+            store
+                .save_checkpoints(&batch, &HashMap::new(), None, FlushMode::Full)
+                .await,
             Err(CheckpointError::Invalid(_))
         ));
     }
@@ -279,7 +293,7 @@ async fn invalid_input_writes_nothing() {
     )]);
     assert!(matches!(
         store
-            .save_checkpoints(std::slice::from_ref(&good), &hist, None)
+            .save_checkpoints(std::slice::from_ref(&good), &hist, None, FlushMode::Full)
             .await,
         Err(CheckpointError::Invalid(_))
     ));
@@ -314,6 +328,7 @@ async fn unreachable_server_reports_the_whole_batch_as_failed() {
             &[good.clone(), good],
             &HashMap::new(),
             Some(std::time::Duration::from_secs(2)),
+            FlushMode::Full,
         )
         .await
         .unwrap_err();

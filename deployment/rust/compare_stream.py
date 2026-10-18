@@ -16,8 +16,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
+import time
+import urllib.error
+import urllib.request
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation
 
 REQUIREMENTS_KEY = "zenith:market-stream:requirements"
 PY_HISTORY = "zenith:market-stream:candle-history"
@@ -26,6 +31,25 @@ FIELDS = ("o", "h", "l", "c", "q", "n", "x", "xn", "xt")
 # Market values only: Python's canonical REST-finalized candles carry n=0, so
 # trade-count metadata differs from raw live candles with identical prices.
 OHLCV = ("o", "h", "l", "c", "q")
+
+# Timeframes Coinbase serves natively (THREE_MINUTE / FOUR_HOUR are synthetic).
+NATIVE_SECONDS = {"ONE_MINUTE": 60, "FIVE_MINUTE": 300, "FIFTEEN_MINUTE": 900, "ONE_HOUR": 3600,
+                  "ONE_DAY": 86400}
+CB_FIELDS = {"o": "open", "h": "high", "l": "low", "c": "close", "q": "volume"}
+CB_URL = "https://api.coinbase.com/api/v3/brokerage/market/products/{product}/candles"
+CB_MAX_CANDLES = 350
+SETTLE_SECONDS = 3600
+
+
+def ohlcv_equal(a: dict, b: dict, numeric: bool = False) -> bool:
+    """Market values agree. Exact encoded equality by default; `numeric` compares
+    as decimals (Coinbase formats numbers differently from our encoding)."""
+    if not numeric:
+        return all(a.get(f) == b.get(f) for f in OHLCV)
+    try:
+        return all(Decimal(str(a.get(f))) == Decimal(str(b.get(f))) for f in OHLCV)
+    except (InvalidOperation, ValueError):
+        return False
 
 
 def decode(entries) -> dict[int, dict]:
@@ -53,10 +77,15 @@ def classify(py: dict, rs: dict) -> str:
     return "metadata"
 
 
-def compare_series(py_entries, rs_entries) -> dict:
+def compare_series(py_entries, rs_entries, canonical_only=False) -> dict:
     """Overlap statistics for one series. Equality is exact on the encoded
     fields (values AND their decimal formatting)."""
     py, rs = decode(py_entries), decode(rs_entries)
+
+    # Filter to canonical candles if requested (ONE_MINUTE specific logic)
+    if canonical_only:
+        py = {k: v for k, v in py.items() if not v.get("x", True) and v.get("n") == 0}
+        rs = {k: v for k, v in rs.items() if not v.get("x", True) and v.get("n") == 0}
     overlap = sorted(set(py) & set(rs))
     result = {"python": len(py), "rust": len(rs), "overlap": len(overlap), "match": 0, "ohlcv_match": 0,
               "mismatch": defaultdict(int), "examples": []}
@@ -66,7 +95,7 @@ def compare_series(py_entries, rs_entries) -> dict:
         result["rust_only_in_overlap"] = sum(1 for s in rs if lo <= s <= hi and s not in py)
     for start in overlap:
         a, b = py[start], rs[start]
-        if all(a.get(f) == b.get(f) for f in OHLCV):
+        if ohlcv_equal(a, b):
             result["ohlcv_match"] += 1
         if all(a.get(f) == b.get(f) for f in FIELDS):
             result["match"] += 1
@@ -104,10 +133,128 @@ def summarize(per_series: dict[tuple[str, str], dict], examples: int) -> dict:
     return by_tf
 
 
+class RateLimited(Exception):
+    """Coinbase answered HTTP 429."""
+
+
+def coinbase_fetch(product: str, timeframe: str, start: int, end: int) -> list[dict]:
+    """One public, unauthenticated candles request (<= 350 candles)."""
+    url = (CB_URL.format(product=product)
+           + f"?start={start}&end={end}&granularity={timeframe}")
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:  # noqa: S310 fixed https URL
+            return json.loads(resp.read().decode())["candles"]
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            raise RateLimited() from exc
+        raise
+
+
+def settled_overlap(py_entries, rs_entries, timeframe: str, now: float) -> dict[int, tuple[dict, dict]]:
+    """start -> (python, rust) for candles both hold whose window closed >= 1h ago."""
+    secs = NATIVE_SECONDS[timeframe]
+    py, rs = decode(py_entries), decode(rs_entries)
+    cutoff = now - SETTLE_SECONDS
+    return {s: (py[s], rs[s]) for s in sorted(set(py) & set(rs)) if s + secs <= cutoff}
+
+
+def pick_series(candidates: list, n: int, seed: int) -> list:
+    """Deterministic: sort, then a seeded sample of up to n."""
+    ordered = sorted(candidates)
+    return random.Random(seed).sample(ordered, min(n, len(ordered)))
+
+
+def request_span(starts: list[int], secs: int) -> tuple[int, int]:
+    """(start, end) covering the most recent <= 350 candles of `starts`."""
+    end = starts[-1] + secs
+    return max(starts[0], end - CB_MAX_CANDLES * secs), end
+
+
+def score_candle(py: dict, rs: dict, cb: dict) -> str:
+    cbc = {f: cb.get(name) for f, name in CB_FIELDS.items()}
+    p, r = ohlcv_equal(py, cbc, numeric=True), ohlcv_equal(rs, cbc, numeric=True)
+    return "both_match_cb" if p and r else "py_only_matches_cb" if p else \
+        "rs_only_matches_cb" if r else "neither_matches_cb"
+
+
+def _empty_gt() -> dict:
+    return {"compared": 0, "both_match_cb": 0, "py_only_matches_cb": 0, "rs_only_matches_cb": 0,
+            "neither_matches_cb": 0, "examples": []}
+
+
+def tally_series(tally: dict, product: str, overlap: dict, cb_candles: list[dict], examples: int) -> None:
+    by_start = {}
+    for c in cb_candles:
+        try:
+            by_start[int(c["start"])] = c
+        except (KeyError, ValueError, TypeError):
+            continue
+    for start in sorted(set(overlap) & set(by_start)):
+        py, rs = overlap[start]
+        verdict = score_candle(py, rs, by_start[start])
+        tally["compared"] += 1
+        tally[verdict] += 1
+        if verdict != "both_match_cb" and len(tally["examples"]) < examples:
+            tally["examples"].append({"product": product, "start": start, "python": py, "rust": rs,
+                                      "coinbase": by_start[start]})
+
+
+def finish_gt(tally: dict) -> dict:
+    n = tally["compared"]
+    tally["py_cb_match_pct"] = round(100.0 * (tally["both_match_cb"] + tally["py_only_matches_cb"]) / n, 3) \
+        if n else None
+    tally["rs_cb_match_pct"] = round(100.0 * (tally["both_match_cb"] + tally["rs_only_matches_cb"]) / n, 3) \
+        if n else None
+    return tally
+
+
+def ground_truth(lists: dict, n: int, seed: int, interval: float, max_requests: int, examples: int,
+                 now: float, fetch, clock=time.monotonic, sleep=time.sleep) -> dict:
+    """Three-way (python / rust / coinbase) agreement on settled candles.
+    `lists` maps (product, timeframe) -> (python_entries, rust_entries)."""
+    cands = {}
+    for (product, tf), (py_e, rs_e) in lists.items():
+        if tf in NATIVE_SECONDS:
+            overlap = settled_overlap(py_e, rs_e, tf, now)
+            if overlap:
+                cands[(product, tf)] = overlap
+    out = {"requests": 0, "errors": 0, "rate_limited": False, "by_timeframe": {}}
+    last = None
+    for product, tf in pick_series(list(cands), n, seed):
+        if out["requests"] >= max_requests:
+            break
+        if last is not None and clock() - last < interval:
+            sleep(interval - (clock() - last))
+        last = clock()
+        out["requests"] += 1
+        starts = sorted(cands[(product, tf)])
+        window = request_span(starts, NATIVE_SECONDS[tf])
+        try:
+            cb = fetch(product, tf, *window)
+        except RateLimited:
+            out["rate_limited"] = True
+            break
+        except Exception:  # noqa: BLE001 per-request failures are counted, never fatal
+            out["errors"] += 1
+            continue
+        tally = out["by_timeframe"].setdefault(tf, _empty_gt())
+        tally_series(tally, product, cands[(product, tf)], cb, examples)
+    out["by_timeframe"] = {tf: finish_gt(t) for tf, t in sorted(out["by_timeframe"].items())}
+    return out
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
     parser.add_argument("--examples", type=int, default=3)
+    parser.add_argument("--canonical-only", action="store_true",
+                        help="Compare only canonical candles (synthetic=false & n=0) from both sides for ONE_MINUTE")
+    parser.add_argument("--ground-truth", type=int, default=0, metavar="N",
+                        help="Also check up to N series against Coinbase's own candles (public REST)")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--now", type=float, default=None, help="Override 'now' (epoch seconds)")
+    parser.add_argument("--gt-interval", type=float, default=2.0, help="Min seconds between Coinbase requests")
+    parser.add_argument("--gt-max-requests", type=int, default=60)
     args = parser.parse_args(argv)
 
     import redis  # the backend venv has it
@@ -124,13 +271,23 @@ def main(argv=None) -> int:
         pipe.lrange(f"{PY_HISTORY}:{p}:{t}", 0, -1)
         pipe.lrange(f"{RS_HISTORY}:{p}:{t}", 0, -1)
     lists = pipe.execute()
-    per_series = {key: compare_series(lists[2 * i], lists[2 * i + 1]) for i, key in enumerate(ordered)}
+    per_series = {
+        key: compare_series(lists[2 * i], lists[2 * i + 1], args.canonical_only)
+        for i, key in enumerate(ordered)
+    }
     health = r.get("zenith:market-stream-rs:health")
-    print(json.dumps({
+    summary = {
         "requirements_version": json.loads(raw).get("version"),
         "rust_health": json.loads(health) if health else None,
         "by_timeframe": summarize(per_series, args.examples),
-    }, indent=1))
+        "canonical_filter": args.canonical_only,
+    }
+    if args.ground_truth > 0:
+        pairs = {key: (lists[2 * i], lists[2 * i + 1]) for i, key in enumerate(ordered)}
+        summary["ground_truth"] = ground_truth(
+            pairs, args.ground_truth, args.seed, args.gt_interval, args.gt_max_requests, args.examples,
+            args.now if args.now is not None else time.time(), coinbase_fetch)
+    print(json.dumps(summary, indent=1))
     return 0
 
 

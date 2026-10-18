@@ -11,7 +11,10 @@ Offline notes (parity blocks network, seed accounts carry no API keys):
 - Seed bots carry NULLs in non-nullable BotResponse columns, so Python's
   BotResponse validation fails and the unhandled-handler 500s; the port
   mirrors that 500. Full-shape BotResponse assertions use freshly created
-  (fully populated) rows via clone/copy/create responses.
+  (fully populated) rows via clone/copy/create responses — except USER_BOT
+  and ADMIN_BOT, whose rows seed.py backfills so list/detail/rebalancer
+  routes assert genuine 200-shape parity (a both-sides-500 assert_same would
+  pass vacuously and hide port gaps like T-rust-rebalancer-dynamic-max).
 """
 
 import json
@@ -263,9 +266,11 @@ def test_update_writes_through(pair):
     {"product_id": "ETH-BTC"},
 ])
 def test_update_rejections(pair, body):
+    # ignore updated_at: bodies that pass validation write on both sides
+    # seconds apart, so exact equality is impossible (see BOT_VOLATILE note).
     pair.call("PUT", f"/api/bots/{seed.USER_BOT}",
               token=seed.token(seed.USER_ID),
-              json_body=body).assert_same()
+              json_body=body, ignore={"updated_at"}).assert_same()
 
 
 @pytest.mark.covers(UPDATE)
@@ -602,7 +607,7 @@ def test_ai_log_create_access(pair, user_id, bot_id):
     res = pair.call("POST", f"/api/bots/{bot_id}/logs",
                     token=seed.token(user_id),
                     json_body={"thinking": "t", "decision": "d"})
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(AI_POST)
@@ -781,7 +786,7 @@ def test_scanner_log_create_access(pair, user_id, bot_id):
                     token=seed.token(user_id),
                     json_body={"product_id": "ETH-USD", "scan_type": "s",
                                "decision": "d", "reason": "r"})
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
@@ -845,7 +850,7 @@ def test_scanner_log_clear(pair, params):
 def test_scanner_log_clear_access(pair, user_id, bot_id):
     res = pair.call("DELETE", f"/api/bots/{bot_id}/scanner-logs",
                     token=seed.token(user_id))
-    res.assert_rbac_gap(RBAC_GAP) if user_id == seed.OTHER_ID else res.assert_same()
+    res.assert_same()
 
 
 @pytest.mark.covers(SCAN_POST)
@@ -892,6 +897,30 @@ def test_validate_config_requires_auth(pair):
     pair.call("POST", "/api/bots/validate-config",
               json_body={"product_ids": ["ETH-USD"],
                          "strategy_config": {}}).assert_same()
+
+
+@pytest.mark.covers(VALIDATE)
+@pytest.mark.parametrize("strategy_config", [
+    {"max_safety_orders": "three"},
+    {"grace_safety_orders": "lots"},
+    {"max_safety_orders": "3.5"},
+    {"max_safety_orders": -1},
+    {"grace_safety_orders": -2},
+])
+def test_validate_config_malformed_counts(pair, strategy_config):
+    # Drift 06e62f7: malformed counts are a 400 naming
+    # SO_PREVIEW_INVALID_CONFIG, never silently ignored. ADMIN owns the seed
+    # paper account, so the request reaches the counts guard (USER_ID would
+    # 400 on the missing client on both sides — a vacuous pass).
+    result = pair.call("POST", "/api/bots/validate-config",
+                       token=seed.token(seed.ADMIN_ID),
+                       json_body={"product_ids": ["ETH-USD"],
+                                  "strategy_config": strategy_config,
+                                  "quote_balance": 100.0})
+    result.assert_same()
+    # Vacuity guard: Python must take the counts-400 path, not an earlier one.
+    assert result.py.status == 400
+    assert "SO_PREVIEW_INVALID_CONFIG" in json.dumps(result.py.json)
 
 
 @pytest.mark.covers(WORST)
@@ -963,6 +992,60 @@ def test_rebalancer_save(pair):
 
 
 @pytest.mark.covers(REBAL_PUT)
+def test_rebalancer_save_dynamic_max(pair):
+    # Dynamic max fields (migration 109) must persist identically on both
+    # backends — T-rust-rebalancer-dynamic-max: the Rust PUT used to drop
+    # them, so a later Rust-served GET lost the toggle.
+    pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+              json_body={"account_id": seed.USER_ACCOUNT,
+                         "base_currency": "USD", "max_total_pct": 120.0,
+                         "max_floor_pct": 50.0,
+                         "dynamic_max_enabled": True,
+                         "dynamic_max_suggest_only": False,
+                         "bots": [{"bot_id": seed.USER_BOT, "enabled": True,
+                                   "target_pct": 50.0}]},
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
+    # Fresh currency exercises the INSERT branch (dynamic columns written on
+    # insert with model defaults for anything omitted).
+    pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+              json_body={"account_id": seed.USER_ACCOUNT,
+                         "base_currency": "EUR", "max_total_pct": 110.0,
+                         "max_floor_pct": 60.0,
+                         "dynamic_max_enabled": True,
+                         "bots": [{"bot_id": seed.USER_BOT, "enabled": True,
+                                   "target_pct": 40.0}]},
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
+
+
+@pytest.mark.covers(REBAL_PUT)
+@pytest.mark.parametrize("body", [
+    {"account_id": seed.USER_ACCOUNT, "base_currency": "USD",
+     "max_total_pct": 100.0, "max_floor_pct": 0,
+     "bots": []},
+    {"account_id": seed.USER_ACCOUNT, "base_currency": "USD",
+     "max_total_pct": 100.0, "max_floor_pct": 120.0,
+     "bots": []},
+    # Fresh currency exercises the INSERT branch floor validation.
+    {"account_id": seed.USER_ACCOUNT, "base_currency": "EUR",
+     "max_total_pct": 100.0, "max_floor_pct": 0,
+     "bots": []},
+])
+def test_rebalancer_save_dynamic_max_rejections(pair, body):
+    # Floor validation mirrors Python verbatim (range, then <= ceiling).
+    # tables= proves atomicity parity: Python rolls rejected requests back,
+    # so the Rust side must leave the tables untouched too.
+    pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+              json_body=body,
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
+
+
+@pytest.mark.covers(REBAL_PUT)
 @pytest.mark.parametrize("body", [
     {"account_id": seed.USER_ACCOUNT, "base_currency": "USD",
      "max_total_pct": 100.0,
@@ -983,8 +1066,13 @@ def test_rebalancer_save(pair):
      "max_total_pct": 100.0, "bots": []},
 ])
 def test_rebalancer_save_rejections(pair, body):
+    # tables= pins atomicity parity too: several of these bodies write the
+    # group row before rejecting (400/403), and Python rolls that back.
     pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
-              json_body=body).assert_same()
+              json_body=body,
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
 
 
 @pytest.mark.covers(REBAL_PUT)

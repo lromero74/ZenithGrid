@@ -41,6 +41,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::exchange;
 use crate::jbody::{self, Errors};
 use crate::params::Params;
+use crate::portfolio_cache;
 use crate::pyfmt::no_neg_zero;
 use crate::pytime::{opt_iso, utcnow};
 
@@ -716,6 +717,18 @@ fn paper_wallet(raw: Option<&str>) -> [f64; 5] {
 /// `public_market_data.get_current_price` calls on the paper path of
 /// `get_account_balances`: any failure is an unhandled 500, like Python).
 async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
+    // Price cache mirrors Python's `price_` keys (PRICE_CACHE_TTL) with the
+    // same negative-cache behavior on 404-class failures.
+    let cache = portfolio_cache::global();
+    let key = portfolio_cache::price_key(product_id);
+    if cache.is_not_found(&key) {
+        return Err(ApiError::internal(format!(
+            "public ticker {product_id} not found (negative cached)"
+        )));
+    }
+    if let Some(cached) = cache.get(&key) {
+        return Ok(cached);
+    }
     let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
     let url = format!(
         "{}/api/v3/brokerage/market/products/{product_id}/ticker",
@@ -723,14 +736,17 @@ async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
     );
     let resp = http.get(&url).send().await.map_err(ApiError::internal)?;
     if !resp.status().is_success() {
+        cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
         return Err(ApiError::internal(format!(
             "public ticker {product_id} HTTP {}",
             resp.status()
         )));
     }
     let ticker: Value = resp.json().await.map_err(ApiError::internal)?;
-    exchange::ticker_mid_price(&ticker)
-        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))
+    let mid = exchange::ticker_mid_price(&ticker)
+        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))?;
+    cache.set(key, mid, portfolio_cache::PRICE_TTL);
+    Ok(mid)
 }
 
 /// Open-position rows for the reserved-capital math.
@@ -853,13 +869,18 @@ async fn get_balances(
         }
     };
 
+    let cache = portfolio_cache::global();
     let wallet: [f64; 5];
     let current_price: f64;
     let btc_usd_price: f64;
     if paper {
         wallet = paper_wallet(paper_balances.as_deref());
-        current_price = public_mid_price("ETH-BTC").await?;
-        btc_usd_price = public_mid_price("BTC-USD").await?;
+        // Independent reads — fan out (public prices are cacheable market
+        // data shared by every account, like Python's `price_` keys).
+        let (eth_btc, btc_usd) =
+            tokio::join!(public_mid_price("ETH-BTC"), public_mid_price("BTC-USD"));
+        current_price = eth_btc?;
+        btc_usd_price = btc_usd?;
     } else {
         // MUST use THIS account's client — never the user's default CEX
         // (mirrors the `get_exchange_client_for_account(db, account.id)`
@@ -869,15 +890,43 @@ async fn get_balances(
                 "No exchange client for account {id}"
             )));
         };
-        let mut w = [0.0; 5];
-        w[0] = client.btc_balance().await.map_err(client_err)?;
-        w[1] = client.eth_balance().await.map_err(client_err)?;
-        w[2] = client.currency_balance("USD").await.map_err(client_err)?;
-        w[3] = client.currency_balance("USDC").await.map_err(client_err)?;
-        w[4] = client.currency_balance("USDT").await.map_err(client_err)?;
-        wallet = w;
-        current_price = client.current_price("ETH-BTC").await.map_err(client_err)?;
-        btc_usd_price = client.current_price("BTC-USD").await.map_err(client_err)?;
+        // Independent balance/price reads — fan out through the portfolio
+        // cache (60s TTLs, account-scoped keys, mirroring Python) so ~7
+        // serial RTTs collapse to ~1, like Python's `asyncio.gather`.
+        // Keys bound first: the joined futures borrow them across awaits.
+        let k_btc = portfolio_cache::balance_key("BTC", id);
+        let k_eth = portfolio_cache::balance_key("ETH", id);
+        let k_usd = portfolio_cache::balance_key("USD", id);
+        let k_usdc = portfolio_cache::balance_key("USDC", id);
+        let k_usdt = portfolio_cache::balance_key("USDT", id);
+        let k_eth_btc = portfolio_cache::price_key("ETH-BTC");
+        let k_btc_usd = portfolio_cache::price_key("BTC-USD");
+        let fetched = tokio::join!(
+            cache.get_or_fetch(&k_btc, portfolio_cache::BALANCE_TTL, || client
+                .btc_balance()),
+            cache.get_or_fetch(&k_eth, portfolio_cache::BALANCE_TTL, || client
+                .eth_balance()),
+            cache.get_or_fetch(&k_usd, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USD")),
+            cache.get_or_fetch(&k_usdc, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USDC")),
+            cache.get_or_fetch(&k_usdt, portfolio_cache::BALANCE_TTL, || client
+                .currency_balance("USDT")),
+            cache.get_or_fetch(&k_eth_btc, portfolio_cache::PRICE_TTL, || client
+                .current_price("ETH-BTC")),
+            cache.get_or_fetch(&k_btc_usd, portfolio_cache::PRICE_TTL, || client
+                .current_price("BTC-USD")),
+        );
+        let (w0, w1, w2, w3, w4, eth_btc, btc_usd) = fetched;
+        wallet = [
+            w0.map_err(client_err)?,
+            w1.map_err(client_err)?,
+            w2.map_err(client_err)?,
+            w3.map_err(client_err)?,
+            w4.map_err(client_err)?,
+        ];
+        current_price = eth_btc.map_err(client_err)?;
+        btc_usd_price = btc_usd.map_err(client_err)?;
     }
 
     let (in_positions, in_pending) = reserved_capital(&state.db, id).await?;
@@ -1130,12 +1179,22 @@ async fn aggregate_usd_value(
 /// `account_router._build_aggregate_response`: quote discovery from the
 /// product list over the base quote set, every sub-call degrading to 0.0
 /// like `_safe_call`).
+///
+/// Python caches the aggregate *values* on this route, not the response: the
+/// per-quote budgets and the BTC/USD aggregates go through `api_cache` with
+/// `aggregate_quote_{quote}_{account_id}` / `aggregate_btc_{account_id}` /
+/// `aggregate_usd_{account_id}` for `AGGREGATE_VALUE_CACHE_TTL` (300s), keyed
+/// per account, while the envelope (quote discovery, price fields) is
+/// recomputed every request. This port does the same — see
+/// `portfolio_cache::get_or_fetch_aggregate`.
 async fn build_aggregate_response(
     client: &exchange::CoinbaseClient<exchange::ReqwestTransport>,
     db: &sqlx::PgPool,
     account_id: i32,
 ) -> Value {
-    let products: Option<Vec<Value>> = client.list_products().await.ok();
+    // 1h-cached catalog, like Python's `list_products()` on this route
+    // (no `force_refresh` here — the aggregate route never bypasses).
+    let products: Option<Vec<Value>> = client.list_products(false).await.ok();
     let mut quotes = std::collections::BTreeSet::from(
         ["USD", "BTC", "ETH", "USDC", "USDT", "EUR"].map(str::to_string),
     );
@@ -1155,18 +1214,33 @@ async fn build_aggregate_response(
         }
     }
     let price_map = bulk_price_map(products.as_deref().unwrap_or(&[]));
+    let cache = portfolio_cache::global();
     let mut market_values = Map::new();
     for quote in &quotes {
-        // Every sub-call degrades to 0.0 like `_safe_call`.
-        let v = market_budget(client, db, account_id, quote, &price_map)
+        // Every sub-call degrades to 0.0 like `_safe_call` — and, like Python,
+        // a failed sub-call caches nothing (`get_or_fetch` stores on success
+        // only).
+        let key = portfolio_cache::aggregate_quote_key(quote, account_id);
+        let v = cache
+            .get_or_fetch_aggregate(&key, || {
+                market_budget(client, db, account_id, quote, &price_map)
+            })
             .await
             .unwrap_or(0.0);
         market_values.insert(quote.clone(), json!(no_neg_zero(v)));
     }
-    let aggregate_btc = aggregate_btc_value(client, db, account_id, &price_map)
+    let btc_key = portfolio_cache::aggregate_btc_key(account_id);
+    let aggregate_btc = cache
+        .get_or_fetch_aggregate(&btc_key, || {
+            aggregate_btc_value(client, db, account_id, &price_map)
+        })
         .await
         .unwrap_or(0.0);
-    let aggregate_usd = aggregate_usd_value(client, products.as_deref(), &price_map)
+    let usd_key = portfolio_cache::aggregate_usd_key(account_id);
+    let aggregate_usd = cache
+        .get_or_fetch_aggregate(&usd_key, || {
+            aggregate_usd_value(client, products.as_deref(), &price_map)
+        })
         .await
         .unwrap_or(0.0);
     let btc_usd_price = client.current_price("BTC-USD").await.unwrap_or(0.0);
@@ -1190,7 +1264,10 @@ async fn build_aggregate_response(
 /// `account_router.get_aggregate_value`: explicit `account_id` is scoped to
 /// accessible accounts (clientless accounts yield the zeroed payload);
 /// without it, the owned paper account (only when no live CEX exists) or
-/// the owned primary CEX is valued.
+/// the owned primary CEX is valued. Caching is Python's per-value
+/// `aggregate_*_{account_id}` api_cache entries (300s, see
+/// `build_aggregate_response`) — there is no response-level cache in Python
+/// for this route.
 async fn get_aggregate_value(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -3240,7 +3317,8 @@ pub(crate) fn validate_invite_email(errors: &mut Errors, raw: &Value) -> Option<
 
 /// POST /api/accounts/{account_id}/sharing/invite -> 201 (owner-only).
 /// Rate-limited per account and per inviter; the invitation email and the
-/// websocket push are non-fatal in Python and skipped here.
+/// websocket push are non-fatal in Python; the email is sent here, the
+/// websocket push is not ported.
 async fn invite_member(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -3365,6 +3443,43 @@ async fn invite_member(
         Some(&normalized),
     )
     .await?;
+    // Invitation email is non-fatal (Python logs and continues). The
+    // websocket push to a connected invitee is NOT ported (see module docs).
+    let acct: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT name, type FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+    let account_name = acct.map_or_else(
+        || "your account".to_string(),
+        |(n, t)| {
+            let label = if t.as_deref() == Some("cex") {
+                "CEX"
+            } else {
+                "DEX"
+            };
+            format!("{n} ({label})")
+        },
+    );
+    let inviter = user
+        .user
+        .display_name
+        .clone()
+        .filter(|d| !d.is_empty())
+        .unwrap_or_else(|| user.user.email.clone());
+    crate::email::send_invitation(
+        state.mailer.as_ref(),
+        &state.brand,
+        &state.settings.frontend_url,
+        &crate::email::Invite {
+            to: &email,
+            token: &token,
+            inviter_name: &inviter,
+            role: &role,
+            account_name: &account_name,
+        },
+    )
+    .await;
     Ok((
         StatusCode::CREATED,
         Json(json!({

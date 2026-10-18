@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::start_redis;
 use zenith::stream::checkpoint::{
-    CandleCheckpointStore, CheckpointError, Namespace, decode_candle,
+    CandleCheckpointStore, CheckpointError, FlushMode, Namespace, decode_candle,
 };
 use zenith::stream::models::ClosedCandle;
 
@@ -69,7 +69,9 @@ async fn poisoned_series_does_not_fail_the_tick() {
     // Before: the legacy all-or-nothing save fail-fasts the whole tick on the
     // one bad series and writes nothing (the retry-storm root cause).
     assert!(matches!(
-        store.save_checkpoints(&latest, &histories, None).await,
+        store
+            .save_checkpoints(&latest, &histories, None, FlushMode::Full)
+            .await,
         Err(CheckpointError::Invalid(_))
     ));
     let keys: Vec<String> = redis::cmd("KEYS")
@@ -82,7 +84,12 @@ async fn poisoned_series_does_not_fail_the_tick() {
     // After: the isolated flush persists the healthy series and reports only
     // the poisoned one for retry.
     let summary = store
-        .save_checkpoints_isolated(&latest, &histories, Some(Duration::from_secs(5)))
+        .save_checkpoints_isolated(
+            &latest,
+            &histories,
+            Some(Duration::from_secs(5)),
+            FlushMode::Full,
+        )
         .await;
     assert_eq!(
         summary.written,
@@ -134,7 +141,12 @@ async fn only_the_failed_series_needs_retry() {
     // First attempt fails (over capacity) — this is the only series the flush
     // re-dirties.
     let summary = store
-        .save_checkpoints_isolated(latest, &histories, Some(Duration::from_secs(5)))
+        .save_checkpoints_isolated(
+            latest,
+            &histories,
+            Some(Duration::from_secs(5)),
+            FlushMode::Full,
+        )
         .await;
     assert!(summary.written.is_empty());
     assert_eq!(summary.failed.len(), 1);
@@ -150,7 +162,12 @@ async fn only_the_failed_series_needs_retry() {
         vec![("ETH-USD".to_string(), "ONE_MINUTE".to_string())]
     );
     let summary = store
-        .save_checkpoints_isolated(latest, &histories, Some(Duration::from_secs(5)))
+        .save_checkpoints_isolated(
+            latest,
+            &histories,
+            Some(Duration::from_secs(5)),
+            FlushMode::Full,
+        )
         .await;
     assert_eq!(summary.written.len(), 1);
     assert!(summary.failed.is_empty(), "{summary:?}");
@@ -181,7 +198,7 @@ async fn zero_timeout_fails_closed_without_writing() {
     let latest = vec![hist.last().unwrap().clone()];
     let histories = HashMap::from([(("BTC-USD".to_string(), "ONE_MINUTE".to_string()), hist)]);
     let summary = store
-        .save_checkpoints_isolated(&latest, &histories, Some(Duration::ZERO))
+        .save_checkpoints_isolated(&latest, &histories, Some(Duration::ZERO), FlushMode::Full)
         .await;
     assert!(summary.written.is_empty());
     assert_eq!(summary.failed.len(), 1);

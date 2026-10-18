@@ -38,12 +38,14 @@ use crate::AppState;
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
+use crate::news_metrics::{self, Clock, Metric};
 use crate::params::Params;
 use crate::pyfmt::{py_round, py_title};
 use crate::pytime::{isoformat, utcnow};
 use crate::routes::news_static::DATA;
 
 pub const NEWS_WRITE: &str = "news:write";
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -102,27 +104,33 @@ pub fn router() -> Router<AppState> {
 // ---------------------------------------------------------------------------
 
 /// `ZENITH_REPO_ROOT`, falling back to `".."` exactly like `main.rs`.
-fn repo_root() -> PathBuf {
+pub(crate) fn repo_root() -> PathBuf {
     std::env::var("ZENITH_REPO_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(".."))
 }
 
-fn backend_dir() -> PathBuf {
+pub(crate) fn backend_dir() -> PathBuf {
     repo_root().join("backend")
 }
 
 /// Read a repo-root JSON cache file. `None` when missing or unparsable
 /// (Python catches `json.JSONDecodeError`/`ValueError` and returns `None`).
 fn read_cache_file(name: &str) -> Option<Value> {
-    let text = std::fs::read_to_string(repo_root().join(name)).ok()?;
+    read_cache_file_in(&repo_root(), name)
+}
+
+/// `read_cache_file` against an explicit directory (the metrics fetch/serve
+/// core takes the directory as a parameter so it is testable).
+pub(crate) fn read_cache_file_in(dir: &std::path::Path, name: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(dir.join(name)).ok()?;
     serde_json::from_str(&text).ok()
 }
 
 /// `news_cache._parse_naive_utc`: ISO strings, offset-aware converted to UTC
 /// and stripped; unparsable (or missing, defaulting to `"2000-01-01"`) makes
 /// the cache look expired.
-fn parse_cached_at(cache: &Value) -> Option<NaiveDateTime> {
+pub(crate) fn parse_cached_at(cache: &Value) -> Option<NaiveDateTime> {
     let raw = cache
         .get("cached_at")
         .and_then(Value::as_str)
@@ -159,9 +167,9 @@ fn parse_naive_utc(raw: &str) -> Option<NaiveDateTime> {
     None
 }
 
-/// Fresh cache file or `None` (expired/unparsable/missing).
-fn fresh_cache(name: &str, ttl_secs: i64) -> Option<Value> {
-    let cache = read_cache_file(name)?;
+/// Fresh cache file in `dir` or `None` (expired/unparsable/missing).
+pub(crate) fn fresh_cache_in(dir: &std::path::Path, name: &str, ttl_secs: i64) -> Option<Value> {
+    let cache = read_cache_file_in(dir, name)?;
     let cached_at = parse_cached_at(&cache)?;
     if (utcnow() - cached_at).num_seconds() > ttl_secs {
         return None;
@@ -964,48 +972,61 @@ async fn get_metric_history(
             .map(|(v, at)| json!({ "value": v, "recorded_at": isoformat(at) }))
             .collect()
     };
+    // Prune old data periodically (piggyback on reads, like Python).
+    if !rows.is_empty() {
+        news_metrics::spawn_prune(&state.db);
+    }
     Ok(Json(json!({ "metric_name": metric_name, "data": data })))
 }
 
 // ---------------------------------------------------------------------------
-// Cached metric GETs (fresh file or 503; no live fetch on this side)
+// Metric GETs: fresh cache -> live fetch (cache + snapshots written) -> stale
+// cache -> 503, exactly like news_metrics_router.py
 // ---------------------------------------------------------------------------
 
-/// Serve a fresh repo-root cache file; when the upstream fetch fails Python
-/// falls back to the stale file (`stale=True`), else the endpoint's 503.
-/// This side never attempts the fetch, so fresh-miss + stale-hit returns the
-/// stale file directly.
-fn cached_or_unavailable(name: &str, ttl_secs: i64, detail: &str) -> ApiResult<Json<Value>> {
-    if let Some(cache) = fresh_cache(name, ttl_secs) {
-        return Ok(Json(cache));
+/// Resolve a metric through `news_metrics::resolve` and record its snapshots.
+async fn metric_value(state: &AppState, metric: Metric) -> Option<Value> {
+    let r = news_metrics::resolve(
+        news_metrics::shared_http(),
+        &repo_root(),
+        Clock::system(),
+        metric,
+    )
+    .await;
+    if !r.snapshots.is_empty() {
+        news_metrics::spawn_snapshots(&state.db, r.snapshots);
     }
-    if let Some(stale) = read_cache_file(name) {
-        return Ok(Json(stale));
-    }
-    Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, detail))
+    r.value
 }
 
-/// Same, but normalized through the endpoint's pydantic response model:
-/// missing optional fields are filled with their defaults, unknown extras
-/// are dropped, and a missing required field is a 500 (FastAPI's
+/// Raw cache JSON, or the endpoint's 503.
+async fn cached_or_unavailable(
+    state: &AppState,
+    metric: Metric,
+    detail: &str,
+) -> ApiResult<Json<Value>> {
+    metric_value(state, metric)
+        .await
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, detail))
+}
+
+/// Same, normalized through the endpoint's pydantic response model: missing
+/// optional fields are filled with their defaults, unknown extras are
+/// dropped, and a missing required field is a 500 (FastAPI's
 /// `ResponseValidationError`), exactly like `Model(**cache)`.
-fn modeled_or_unavailable(
-    name: &str,
-    ttl_secs: i64,
+async fn modeled_or_unavailable(
+    state: &AppState,
+    metric: Metric,
     detail: &str,
     model: fn(&Value) -> Option<Value>,
 ) -> ApiResult<Json<Value>> {
-    if let Some(cache) = fresh_cache(name, ttl_secs) {
-        return Ok(Json(
-            model(&cache).ok_or_else(|| ApiError::internal("cache shape"))?,
-        ));
-    }
-    if let Some(stale) = read_cache_file(name) {
-        return Ok(Json(
-            model(&stale).ok_or_else(|| ApiError::internal("cache shape"))?,
-        ));
-    }
-    Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, detail))
+    let cache = metric_value(state, metric)
+        .await
+        .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, detail))?;
+    Ok(Json(
+        model(&cache).ok_or_else(|| ApiError::internal("cache shape"))?,
+    ))
 }
 
 /// `FearGreedResponse`: `time_until_update` defaults to null.
@@ -1048,70 +1069,95 @@ fn us_debt_model(cache: &Value) -> Option<Value> {
     }))
 }
 
-async fn metric_fear_greed(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_fear_greed(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     modeled_or_unavailable(
-        "fear_greed_cache.json",
-        3_600,
+        &state,
+        Metric::FearGreed,
         "Fear/Greed data temporarily unavailable",
         fg_model,
     )
+    .await
 }
 
-async fn metric_block_height(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_block_height(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     modeled_or_unavailable(
-        "block_height_cache.json",
-        600,
+        &state,
+        Metric::BlockHeight,
         "BTC block height data temporarily unavailable",
         block_height_model,
     )
+    .await
 }
 
-async fn metric_us_debt(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_us_debt(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     modeled_or_unavailable(
-        "us_debt_cache.json",
-        86_400,
+        &state,
+        Metric::UsDebt,
         "US debt data temporarily unavailable",
         us_debt_model,
     )
+    .await
 }
 
-async fn metric_btc_dominance(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_btc_dominance(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "btc_dominance_cache.json",
-        900,
+        &state,
+        Metric::BtcDominance,
         "BTC dominance data temporarily unavailable",
     )
+    .await
 }
 
-async fn metric_altseason(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_altseason(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "altseason_cache.json",
-        900,
+        &state,
+        Metric::Altseason,
         "Altseason index data temporarily unavailable",
     )
+    .await
 }
 
-async fn metric_stablecoin_mcap(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_stablecoin_mcap(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "stablecoin_mcap_cache.json",
-        900,
+        &state,
+        Metric::StablecoinMcap,
         "Stablecoin mcap data temporarily unavailable",
     )
+    .await
 }
 
 /// Total market cap rides on the BTC-dominance cache file (stale fallback
 /// included, like the other metric endpoints).
-async fn metric_total_market_cap(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_total_market_cap(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
-    let cache = fresh_cache("btc_dominance_cache.json", 900)
-        .or_else(|| read_cache_file("btc_dominance_cache.json"));
-    match cache {
+    match metric_value(&state, Metric::BtcDominance).await {
         Some(cache) => Ok(Json(json!({
             "total_market_cap": cache.get("total_market_cap").cloned().unwrap_or(json!(0)),
             "cached_at": cache.get("cached_at").cloned().unwrap_or(Value::Null),
@@ -1146,15 +1192,17 @@ fn btc_supply(height: i64) -> Value {
 
 async fn metric_btc_supply(user: CurrentUser) -> ApiResult<Json<Value>> {
     let _ = user;
-    let cache = match fresh_cache("block_height_cache.json", 600) {
-        Some(c) => c,
-        None => {
-            // Python retries the fetch once; unreachable here means 503.
-            return Err(ApiError::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Could not fetch block height",
-            ));
-        }
+    let r = news_metrics::resolve_block_height_no_stale(
+        news_metrics::shared_http(),
+        &repo_root(),
+        Clock::system(),
+    )
+    .await;
+    let Some(cache) = r.value else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Could not fetch block height",
+        ));
     };
     let height = cache.get("height").and_then(Value::as_i64).unwrap_or(0);
     let mut result = btc_supply(height);
@@ -1165,45 +1213,61 @@ async fn metric_btc_supply(user: CurrentUser) -> ApiResult<Json<Value>> {
     Ok(Json(result))
 }
 
-async fn metric_mempool(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_mempool(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "mempool_cache.json",
-        900,
+        &state,
+        Metric::Mempool,
         "Mempool data temporarily unavailable",
     )
+    .await
 }
 
-async fn metric_hash_rate(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_hash_rate(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "hash_rate_cache.json",
-        900,
+        &state,
+        Metric::HashRate,
         "Hash rate data temporarily unavailable",
     )
+    .await
 }
 
-async fn metric_lightning(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_lightning(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "lightning_cache.json",
-        900,
+        &state,
+        Metric::Lightning,
         "Lightning data temporarily unavailable",
     )
+    .await
 }
 
-async fn metric_ath(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_ath(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
     let _ = user;
-    cached_or_unavailable("ath_cache.json", 900, "ATH data temporarily unavailable")
+    cached_or_unavailable(&state, Metric::Ath, "ATH data temporarily unavailable").await
 }
 
-async fn metric_btc_rsi(user: CurrentUser) -> ApiResult<Json<Value>> {
+async fn metric_btc_rsi(
+    State(state): State<AppState>,
+    user: CurrentUser,
+) -> ApiResult<Json<Value>> {
     let _ = user;
     cached_or_unavailable(
-        "btc_rsi_cache.json",
-        900,
+        &state,
+        Metric::BtcRsi,
         "BTC RSI data temporarily unavailable",
     )
+    .await
 }
 
 /// GET /api/news/debt-ceiling-history — static data, clamped limit.
@@ -1832,6 +1896,7 @@ async fn update_tts_voice_subs(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let updates = obj.as_ref().and_then(|o| {

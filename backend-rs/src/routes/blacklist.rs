@@ -23,6 +23,7 @@ use crate::params::form_urlencoded_pairs;
 use crate::pytime::isoformat;
 
 pub const BLACKLIST_WRITE: &str = "blacklist:write";
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 const ALLOWED_CATEGORIES_KEY: &str = "allowed_coin_categories";
 const AI_REVIEW_PROVIDER_KEY: &str = "ai_review_provider";
 const LAST_COMPLETED_KEY: &str = "coin_review_last_completed_at";
@@ -380,6 +381,7 @@ async fn set_user_override(
     Path(symbol): Path<String>,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let (category, reason) = match &obj {
@@ -445,6 +447,7 @@ async fn remove_user_override(
     user: CurrentUser,
     Path(symbol): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let normalized = symbol.to_uppercase().trim().to_string();
     let existing: Option<(i32,)> = sqlx::query_as(
         "SELECT id FROM trading.blacklisted_coins WHERE symbol = $1 AND user_id = $2",

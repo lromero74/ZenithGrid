@@ -1962,6 +1962,7 @@
       "CanonicalCloseFinalizer": [
         "__init__",
         "_attested_empty_native_close",
+        "_close_reference_requirements",
         "_ordered_close_ends",
         "_ready_close_batches",
         "finalization_telemetry",
@@ -1974,7 +1975,10 @@
         "seed_canonical_priors"
       ]
     },
-    "functions": []
+    "functions": [
+      "_canonical_pass_budgets",
+      "merge_canonical_finalizations"
+    ]
   },
   "backend/app/market_stream/coinbase_protocol.py": {
     "classes": {},
@@ -2898,7 +2902,9 @@
         "_acceptance_requirements_for",
         "_apply_parity_invalidations",
         "_drain_pipeline_provisional_closes",
+        "_fetch_canonical_closes",
         "_observe_task",
+        "_publish_canonical_closes",
         "_reconcile_subscriptions",
         "_reconcile_subscriptions_locked",
         "_record_candle_health",
@@ -5262,9 +5268,11 @@
       "clear_rebalancer_gates_for_account",
       "get_bot_rebalancer_group",
       "is_rebalancer_bot_overweight",
+      "is_rebalancer_gate_expired",
       "is_rebalancer_gated",
       "mark_gated",
-      "mark_overweight"
+      "mark_overweight",
+      "release_stale_rebalancer_gate"
     ]
   },
   "backend/app/services/rebalance/soft_block_weights.py": {

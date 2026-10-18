@@ -18,6 +18,7 @@ use crate::params::Params;
 use crate::routes::friends::SOCIAL_CHAT;
 
 pub const ADMIN_USERS: &str = "admin:users";
+pub const PREFERENCES_WRITE: &str = "preferences:write";
 
 static DISPLAY_NAME_RE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^[a-zA-Z0-9_\-]{3,20}$").expect("display-name pattern"));
@@ -89,6 +90,7 @@ async fn set_display_name(
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let raw = match &obj {
