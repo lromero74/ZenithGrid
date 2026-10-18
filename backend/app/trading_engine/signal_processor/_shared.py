@@ -27,6 +27,11 @@ from app.trading_engine.soft_ceiling_config import (
 
 logger = logging.getLogger(__name__)
 
+# Last ungated soft-ceiling per bot id — recompute-then-commit anchor: while a
+# target-configured bot is gated, the ceiling never exceeds this (idle deposit
+# cash cannot raise it). Only target-configured bots are tracked.
+_soft_ceiling_committed: Dict[int, int] = {}
+
 # Module-level singleton — IndicatorCalculator is stateless, no need to re-instantiate per call
 _indicator_calc = IndicatorCalculator()
 
@@ -533,6 +538,29 @@ async def calculate_soft_ceiling(
         effective_max = await apply_dynamic_ceiling(ctx.db, bot, effective_max, user_max)
     except Exception as exc:
         logger.warning("Dynamic ceiling decay skipped for bot %s: %s", getattr(bot, "id", None), exc)
+
+    # 8. Rebalance-pending hysteresis: with a rebalancer target configured, the
+    # ceiling inputs use the TARGET-era supportable level, never raw idle cash.
+    # Ungated, commit the recomputed value; gated, never exceed the anchor.
+    from app.services.rebalance.rebalancer_gates import is_rebalancer_gated
+    _target_configured = bool(
+        getattr(bot, "bot_rebalancer_enabled", False)
+        and (getattr(bot, "bot_rebalancer_target_pct", 0) or 0) > 0
+    )
+    if _target_configured and getattr(bot, "id", None) is not None:
+        if is_rebalancer_gated(bot.id):
+            _anchor = _soft_ceiling_committed.get(bot.id)
+            if _anchor is None:
+                _anchor = getattr(bot, "soft_ceiling_effective_max", None)
+            if _anchor is not None and effective_max > int(_anchor):
+                logger.info(
+                    "  🏠 Soft Ceiling held at %s for gated bot %s"
+                    " (rebalance-pending; raw recompute %s ignored)",
+                    int(_anchor), bot.id, effective_max,
+                )
+                effective_max = int(_anchor)
+        else:
+            _soft_ceiling_committed[bot.id] = effective_max
 
     logger.info(
         f"  🏠 Soft Ceiling: budget={total_budget:.2f}, "
