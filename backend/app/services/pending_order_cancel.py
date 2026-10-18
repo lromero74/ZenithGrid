@@ -174,27 +174,34 @@ async def _book_ladder_fills(
     if not isinstance(data, dict) or not data:
         return True
     position = None
+    order_id = order.order_id  # read before a savepoint rollback expires the instance
     try:
         # local import: trading_engine sits above services; ladder_exit imports services — keep deferred
         from app.trading_engine.ladder_exit import reconcile_ladder_order
         position = await db.get(Position, order.position_id)
         if position is not None:
-            await reconcile_ladder_order(db, exchange, position, order, data)
+            # SAVEPOINT: a failure undoes only this booking, never the caller's other uncommitted work
+            # (manual, not ``async with``: the booking commits itself, which a context manager forbids)
+            savepoint = await db.begin_nested()
+            try:
+                await reconcile_ladder_order(db, exchange, position, order, data)
+            except BaseException:
+                if savepoint.is_active:
+                    await savepoint.rollback()
+                raise
         return True
     except Exception as e:
-        logger.error("cancel_pending: booking ladder fills for %s failed: %s", order.order_id, e, exc_info=True)
+        logger.error("cancel_pending: booking ladder fills for %s failed: %s", order_id, e, exc_info=True)
         await _rollback_and_reload(db, order, position, *[o for o in siblings if o is not order])
         return False
 
 
 async def _rollback_and_reload(db: AsyncSession, *objs: Any) -> None:
-    """Roll back a failed booking, then reload the objects the caller still holds (rollback expires them).
+    """After a failed booking (its SAVEPOINT already rolled back), reload the objects the caller holds.
 
-    Safe for callers: the booking path commits as it goes, so the only uncommitted work a rollback
-    can discard is what the successful path would have committed together with the booking anyway.
+    Only the booking's own writes were undone, so the caller's other pending changes survive.
     """
     try:
-        await db.rollback()
         for obj in objs:
             if obj is not None:
                 await db.refresh(obj)
