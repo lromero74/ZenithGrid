@@ -17,6 +17,15 @@ export const dashboardApi = {
 };
 
 
+export interface ExitProgress {
+  sold_base: number;
+  chunks: number;
+  avg_price: number;
+  remaining_base: number;
+  started_at: string;
+  last_chunk_at: string;
+}
+
 export interface UpdatePositionSettingsRequest {
   take_profit_percentage?: number;
   max_safety_orders?: number;
@@ -115,6 +124,10 @@ export const positionsApi = {
       alltime_profit_usd: number;
       alltime_profit_by_quote: Record<string, number>;
     }>('/positions/realized-pnl', { params: accountId ? { account_id: accountId } : {} }).then((res) => res.data),
+  getExitProgress: (accountId: number) =>
+    api.get<Record<number, ExitProgress>>('/positions/exit-progress/by-account', {
+      params: { account_id: accountId },
+    }).then((res) => res.data),
   getPageSummary: (accountId: number) =>
     api.get<{
       completed_stats: CompletedStats;

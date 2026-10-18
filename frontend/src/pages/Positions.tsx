@@ -19,6 +19,7 @@ import { PanicSellModal } from '../components/positions/PanicSellModal'
 import { positionsApi } from '../services/api'
 import { usePermission } from '../hooks/usePermission'
 import { usePositionsData } from './positions/hooks/usePositionsData'
+import { useExitProgress } from './positions/hooks/useExitProgress'
 import { usePositionMutations } from './positions/hooks/usePositionMutations'
 import { usePositionCloseRefresh } from './positions/hooks/usePositionCloseRefresh'
 import { usePositionFilters } from './positions/hooks/usePositionFilters'
@@ -96,6 +97,8 @@ export default function Positions() {
     currentPrices,
     refetchPositions,
   } = usePositionsData({ selectedAccountId })
+
+  const { exitProgressByPosition } = useExitProgress({ selectedAccountId })
 
   // Use custom hooks for mutations
   const {
@@ -611,6 +614,7 @@ export default function Positions() {
                         canWrite={canWritePositions}
                         aiOpinion={aiOpinionsByPosition?.[position.id] ?? null}
                         aiOpinionFetched={aiOpinionsFetched}
+                        exitProgress={exitProgressByPosition[position.id] ?? null}
                         forceCardLayout={viewMode !== 'table'}
                         soDisplayLimit={soDisplayLimit}
                       />
