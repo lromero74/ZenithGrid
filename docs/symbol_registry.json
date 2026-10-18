@@ -5268,9 +5268,11 @@
       "clear_rebalancer_gates_for_account",
       "get_bot_rebalancer_group",
       "is_rebalancer_bot_overweight",
+      "is_rebalancer_gate_expired",
       "is_rebalancer_gated",
       "mark_gated",
-      "mark_overweight"
+      "mark_overweight",
+      "release_stale_rebalancer_gate"
     ]
   },
   "backend/app/services/rebalance/soft_block_weights.py": {
