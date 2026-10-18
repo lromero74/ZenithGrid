@@ -288,6 +288,16 @@ class TestSellGateLadder:
         ctx.exchange.get_product_book.assert_not_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("cfg_extra", [{"thin_book_exit_mode": "market_chunks"}, {}],
+                             ids=["mode_market_chunks", "mode_absent"])
+    async def test_active_ladder_blocks_market_attempt_even_after_mode_switched_off(self, cfg_extra):
+        ctx = _ctx(_b((1.0, 200)))
+        res, placer = await _gates(ctx, {}, {**GCFG, **cfg_extra}, active=True)
+        assert res["action"] == "hold" and "Limit ladder resting" in res["reason"]
+        placer.assert_not_awaited()
+        ctx.exchange.get_product_book.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_protective_exit_ignores_ladder(self):
         ctx = _ctx(_b((1.0, 5)))
         res, placer = await _gates(ctx, {}, {**GCFG, "thin_book_exit_mode": "limit_ladder"},

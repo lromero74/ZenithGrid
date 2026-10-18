@@ -427,7 +427,7 @@ async def _check_sell_gates(
     ladder_mode = config.get("thin_book_exit_mode") == LADDER_MODE
 
     # A resting limit ladder owns the exit until it drains: no new TP market/chunk attempts
-    if ladder_mode and not is_protective and await has_active_ladder(db, position.id):
+    if not is_protective and await has_active_ladder(db, position.id):
         reason = "Limit ladder resting; waiting for fills"
         await _record_signal(db, position, "hold", "hold", reason, current_price, signal_data)
         return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
