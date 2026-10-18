@@ -830,6 +830,51 @@ function DCABudgetConfigForm({
                   : ''}
               </p>
             </div>
+            <div className="md:col-span-2">
+              <label htmlFor="thin-book-exit-mode" className="block text-sm font-medium text-slate-300 mb-1">
+                Thin-Book Exit
+              </label>
+              <select
+                id="thin-book-exit-mode"
+                value={config.thin_book_exit_mode || 'market_chunks'}
+                onChange={(e) => updateConfig('thin_book_exit_mode', e.target.value)}
+                className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+              >
+                <option value="market_chunks">Market chunks (sell what the book can absorb)</option>
+                <option value="limit_ladder">Limit ladder (rest limit sells above the profit floor)</option>
+              </select>
+              <p className="text-xs text-slate-400 mt-1">
+                What to do when the order book is too thin to sell the whole position at your profit floor.
+              </p>
+            </div>
+            {config.thin_book_exit_mode === 'limit_ladder' && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Ladder Steps</label>
+                  <input
+                    type="number"
+                    {...numericProps(config.thin_book_ladder_steps, 3, v => updateConfig('thin_book_ladder_steps', v), true)}
+                    min="2"
+                    max="5"
+                    step="1"
+                    className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+                  />
+                  <p className="text-xs text-slate-400 mt-1">Number of resting limit sells (2-5)</p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Ladder Step %</label>
+                  <input
+                    type="number"
+                    {...numericProps(config.thin_book_ladder_step_pct, 0.5, v => updateConfig('thin_book_ladder_step_pct', v))}
+                    min="0.05"
+                    max="5"
+                    step="0.05"
+                    className="w-full bg-slate-700 text-white px-3 py-2 rounded border border-slate-600"
+                  />
+                  <p className="text-xs text-slate-400 mt-1">Price gap between steps, starting at the profit floor</p>
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>

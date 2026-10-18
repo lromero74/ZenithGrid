@@ -18,6 +18,7 @@ from app.trading_engine.execution_mode import (
 )
 from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, check_sell_slippage
 from app.trading_engine.chunked_exit import plan_chunked_exit
+from app.trading_engine.ladder_exit import LADDER_MODE, has_active_ladder, place_ladder_exit
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
 from app.trading_engine.order_logger import save_ai_log
 from app.trading_engine.perps_executor import execute_perps_close
@@ -284,7 +285,7 @@ async def _decide_and_execute_sell(
     if hold_result is not None:
         return hold_result
 
-    if is_protective and position.closing_via_limit:
+    if is_protective and await _resting_exit_orders_exist(db, position, config):
         await _cancel_limit_close_for_protective(db, exchange, position)
 
     trade, profit_quote, profit_pct = await _execute_position_close(
@@ -423,6 +424,14 @@ async def _check_sell_gates(
                 "position": position,
             }
 
+    ladder_mode = config.get("thin_book_exit_mode") == LADDER_MODE
+
+    # A resting limit ladder owns the exit until it drains: no new TP market/chunk attempts
+    if ladder_mode and not is_protective and await has_active_ladder(db, position.id):
+        reason = "Limit ladder resting; waiting for fills"
+        await _record_signal(db, position, "hold", "hold", reason, current_price, signal_data)
+        return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
+
     # Slippage guard for market sells (skip for protective — exit now)
     if (
         not is_protective
@@ -430,7 +439,15 @@ async def _check_sell_gates(
         and config.get("slippage_guard", False)
     ):
         proceed, guard_reason = await check_sell_slippage(exchange, product_id, position, config)
-        if not proceed and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
+        if not proceed and ladder_mode and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
+            # Opt-in: rest a ladder of limit sells from the floor instead of a market chunk
+            placed, ladder_msg = await place_ladder_exit(db, exchange, ctx.bot, position, config)
+            if placed:
+                logger.info(f"  🪜 {ladder_msg}")
+                await _record_signal(db, position, "hold", "hold", ladder_msg, current_price, signal_data)
+                return {"action": "hold", "reason": ladder_msg, "signal": signal_data, "position": position}
+            guard_reason = ladder_msg
+        elif not proceed and (guard_reason or "").startswith(DEPTH_BLOCK_PREFIX):
             # Book too thin for the full size only: sell the largest chunk at the floor
             chunk, chunk_msg = await plan_chunked_exit(exchange, product_id, position, config)
             if chunk > 0:
@@ -471,6 +488,18 @@ async def _check_sell_gates(
         }
 
     return None
+
+
+async def _resting_exit_orders_exist(db, position: Position, config: Dict[str, Any]) -> bool:
+    """True when a resting limit close or limit-ladder step could block a protective market sell.
+
+    The ladder is checked in the DB even if the mode flag has since been switched off, so a
+    stop-loss can never be left unable to sell because base is reserved by a resting step."""
+    return bool(
+        position.closing_via_limit
+        or config.get("thin_book_exit_mode") == LADDER_MODE
+        or await has_active_ladder(db, position.id)
+    )
 
 
 async def _cancel_limit_close_for_protective(db, exchange, position: Position) -> None:
