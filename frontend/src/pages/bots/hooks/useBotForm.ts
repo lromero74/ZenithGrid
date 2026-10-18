@@ -369,6 +369,19 @@ export function useBotForm({
         return
       }
 
+      // The backend 400s on BLACKLISTED in allowed_categories, so legacy
+      // configs carrying it are sanitized before save (create and update).
+      const rawStrategyConfig = formData.strategy_config || {}
+      const rawAllowedCategories = rawStrategyConfig.allowed_categories
+      const strategyConfig = rawAllowedCategories?.includes('BLACKLISTED')
+        ? {
+            ...rawStrategyConfig,
+            allowed_categories: rawAllowedCategories.filter(
+              (c: string) => c !== 'BLACKLISTED',
+            ),
+          }
+        : rawStrategyConfig
+
       const check_interval_seconds =
         formData.check_interval_seconds ?? 300
       const reserved_btc_balance =
@@ -393,9 +406,9 @@ export function useBotForm({
         reserved_usd_balance,
         budget_percentage,
         check_interval_seconds,
-        strategy_config: editingBot ? formData.strategy_config : {
+        strategy_config: editingBot ? strategyConfig : {
           streaming_enabled: true,
-          ...formData.strategy_config,
+          ...strategyConfig,
         },
         exchange_type: formData.exchange_type,
         chain_id: formData.chain_id,

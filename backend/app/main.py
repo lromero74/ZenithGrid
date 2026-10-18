@@ -30,6 +30,7 @@ from app.accounts_routers import account_value_router  # Account value history t
 from app.accounts_routers import account_sharing_router  # Account co-management & invitations
 from app.accounts_routers import accounts_query_router  # Multi-account queries (GET)
 from app.accounts_routers import accounts_mutation_router  # Multi-account mutations (POST/PUT/DELETE)
+from app.accounts_routers import blacklist_liquidation_router  # Blacklist auto-liquidation toggle
 from app.routers import ai_cost_router  # AI usage/cost summary (Phase F)
 from app.routers import ai_credentials_router  # Per-user AI provider keys
 from app.routers import auth_router  # User authentication
@@ -294,6 +295,7 @@ app.include_router(positions_router.router)  # New routers
 app.include_router(account_router.router)
 app.include_router(accounts_query_router.router)  # Multi-account queries (GET)
 app.include_router(accounts_mutation_router.router)  # Multi-account mutations (POST/PUT/DELETE)
+app.include_router(blacklist_liquidation_router.router)  # Blacklist auto-liquidation toggle
 app.include_router(market_data_router.router)
 app.include_router(settings_router.router)
 app.include_router(system_router.router)

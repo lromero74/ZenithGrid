@@ -36,6 +36,8 @@ const mockGetRebalanceSettings = vi.fn()
 const mockUpdateRebalanceSettings = vi.fn()
 const mockGetRebalanceStatus = vi.fn()
 const mockGetDustSettings = vi.fn()
+const mockGetBlacklistLiquidationSettings = vi.fn()
+const mockUpdateBlacklistLiquidationSettings = vi.fn()
 const mockBotsApiGetAll = vi.fn()
 const mockGetAccountBots = vi.fn()
 
@@ -57,6 +59,10 @@ vi.mock('../../services/api', () => ({
       last_sweep_at: null,
       dust_positions: [],
     }),
+  },
+  blacklistLiquidationApi: {
+    getSettings: (...args: unknown[]) => mockGetBlacklistLiquidationSettings(...args),
+    updateSettings: (...args: unknown[]) => mockUpdateBlacklistLiquidationSettings(...args),
   },
   botsApi: {
     getBots: (...args: unknown[]) => mockBotsApiGetAll(...args),
@@ -160,6 +166,8 @@ describe('PortfolioManagement — cache writeback on mode toggle', () => {
     mockUpdateRebalanceSettings.mockResolvedValue(makeRebalanceSettings(false))
     mockGetRebalanceStatus.mockResolvedValue(makeRebalanceStatus(false))
     mockGetDustSettings.mockResolvedValue(makeDustSettings())
+    mockGetBlacklistLiquidationSettings.mockResolvedValue({ auto_liquidate_blacklisted: false })
+    mockUpdateBlacklistLiquidationSettings.mockImplementation(async (_id: unknown, s: unknown) => s)
     mockBotsApiGetAll.mockResolvedValue([])
     mockGetAccountBots.mockResolvedValue({ account_id: ACCOUNT_ID, bots: [] })
   })
