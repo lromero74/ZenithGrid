@@ -19,7 +19,8 @@ from app.trading_engine.execution_mode import (
 from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, _fmt_price, check_sell_slippage
 from app.trading_engine.chunked_exit import plan_chunked_exit
 from app.trading_engine.ladder_exit import (
-    ALREADY_RESTING_MSG, LADDER_MODE, get_ladder_steps, get_reserved_base, has_active_ladder, place_ladder_exit,
+    ALREADY_RESTING_MSG, LADDER_MODE, cancel_steps_if_position_closed, exit_size_override, get_ladder_steps,
+    has_active_ladder, place_ladder_exit, prepare_market_exit,
 )
 from app.services.exchange_paper import exchange_is_paper
 from app.trading_engine.buy_executor_close_short import execute_buy_close_short
@@ -289,26 +290,31 @@ async def _decide_and_execute_sell(
         return hold_result
 
     if is_protective and await _resting_exit_orders_exist(db, position, config):
-        await _cancel_limit_close_for_protective(db, exchange, position)
-        if position.status == "closed":
+        logger.warning(
+            f"  ⚠️ Protective exit for position #{position.id}: canceling resting exit orders "
+            f"(limit-close {position.limit_close_order_id}) before market sell"
+        )
+        closed, free_base = await prepare_market_exit(db, exchange, position)
+        if closed:
             reason = f"Position closed by limit-ladder fills during protective cancel: {sell_reason}"
-            return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
+            await _record_signal(db, position, signal_data.get("signal_type", "sell"), "sell",
+                                 reason, current_price, signal_data)
+            return {"action": "sell", "reason": reason, "profit_pct": position.profit_percentage,
+                    "profit_quote": position.profit_quote, "position_id": position.id,
+                    "signal": signal_data, "position": position}
         # A ladder step whose cancel failed still reserves its base on the exchange: sell only the
         # free remainder (never the full base), or hold if nothing is free; retried next cycle.
-        reserved = await get_reserved_base(db, position.id)
-        if reserved > 0:
-            free = float(position.total_base_acquired or 0.0) - reserved
-            logger.error(
-                f"Position #{position.id}: ladder cancel failed, {reserved} base still reserved by resting steps"
-            )
-            if free <= 0:
-                reason = f"Protective exit waiting: ladder step cancel failed ({reserved} base still resting)"
-                return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
-            signal_data["_base_amount_override"] = free
+        if free_base <= 0:
+            reason = "Protective exit waiting: ladder step cancel failed (all base still resting)"
+            return {"action": "hold", "reason": reason, "signal": signal_data, "position": position}
+        override = exit_size_override(position, free_base)
+        if override is not None:
+            signal_data["_base_amount_override"] = override
 
     trade, profit_quote, profit_pct = await _execute_position_close(
         ctx, position, signal_data, is_protective,
     )
+    await cancel_steps_if_position_closed(db, exchange, position)
 
     if trade is None:
         if position.status == "closed":
@@ -527,33 +533,3 @@ async def _resting_exit_orders_exist(db, position: Position, config: Dict[str, A
         or config.get("thin_book_exit_mode") == LADDER_MODE
         or await has_active_ladder(db, position.id)
     )
-
-
-async def _cancel_limit_close_for_protective(db, exchange, position: Position) -> None:
-    """Cancel a resting limit-close / ladder before a protective market sell.
-
-    Ladder fills are booked inside the cancel (``cancel_pending_orders_on_exchange``), and the
-    booking mutates this same ``position`` object, so the market sell is sized from the
-    post-booking ``total_base_acquired``."""
-    logger.warning(
-        f"  ⚠️ Protective exit for position #{position.id}: canceling resting "
-        f"limit-close (order_id: {position.limit_close_order_id}) before market sell"
-    )
-    try:
-        # local import: breaks cycle with app.services.pending_order_cancel — do NOT lift to top-level
-        from app.services.pending_order_cancel import (
-            cancel_pending_orders_on_exchange,
-            cancel_position_limit_close,
-        )
-        await cancel_pending_orders_on_exchange(
-            db, exchange, position_ids=[position.id], mark_cancelled=True,
-        )
-        await cancel_position_limit_close(exchange, position)
-    except Exception as cancel_err:
-        logger.warning(
-            "Protective exit: cancel before market sell failed for position %s: %s",
-            position.id, cancel_err,
-        )
-        # Still clear flags so execute_sell(force_market) is not blocked
-        position.closing_via_limit = False
-        position.limit_close_order_id = None

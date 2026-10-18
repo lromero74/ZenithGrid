@@ -3385,6 +3385,7 @@
       "_close_positions_by_sell",
       "_execute_panic_sell",
       "_init_task",
+      "_panic_sell_one",
       "_phase_close_positions",
       "_phase_disable_automation",
       "_phase_stop_bots",
@@ -4940,8 +4941,8 @@
     "classes": {},
     "functions": [
       "_apply_polled_ladder_order",
-      "_cancel_leftover_steps",
       "_snapshot_ladder_orders",
+      "_sweep_orphaned_steps",
       "check_all_pending_ladder_orders"
     ]
   },
@@ -5113,6 +5114,8 @@
       "_order_confirmed_terminal",
       "_order_terminal_state",
       "_poll_order_until_terminal",
+      "_remark_canceled",
+      "_rollback_and_reload",
       "cancel_exchange_order_id",
       "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
@@ -6275,15 +6278,21 @@
       "_announce_fill",
       "_fmt_size",
       "_is_ladder",
+      "_lock_and_refresh",
       "_place_step",
       "_plan_for_position",
       "_step_status",
+      "cancel_leftover_ladder_steps",
+      "cancel_steps_if_position_closed",
+      "exit_size_override",
       "get_ladder_steps",
       "get_reserved_base",
       "has_active_ladder",
       "ladder_params",
+      "last_position_trade",
       "place_ladder_exit",
       "plan_ladder_steps",
+      "prepare_market_exit",
       "reconcile_ladder_order"
     ]
   },
@@ -6473,7 +6482,6 @@
     "classes": {},
     "functions": [
       "_build_market_context",
-      "_cancel_limit_close_for_protective",
       "_check_sell_gates",
       "_decide_and_execute_sell",
       "_execute_position_close",

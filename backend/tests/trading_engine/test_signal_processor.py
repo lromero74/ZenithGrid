@@ -940,6 +940,10 @@ class TestProcessSignal:
                 new_callable=AsyncMock,
                 side_effect=mock_execute_sell,
             ),
+            patch(  # mock db: no ladder rows to look up
+                "app.trading_engine.signal_processor.sell_decision.has_active_ladder",
+                new_callable=AsyncMock, return_value=False,
+            ),
             patch(
                 "app.trading_engine.signal_processor.sell_decision._record_signal",
                 new_callable=AsyncMock,

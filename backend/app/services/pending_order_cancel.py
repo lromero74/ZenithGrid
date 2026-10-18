@@ -152,27 +152,59 @@ def _is_ladder_row(order: Any) -> bool:
     return str(getattr(order, "trade_type", "") or "").startswith("ladder_step")
 
 
-async def _book_ladder_fills(db: AsyncSession, exchange: Any, order: Any) -> None:
+async def _book_ladder_fills(
+    db: AsyncSession, exchange: Any, order: Any, siblings: Sequence[Any] = (),
+) -> bool:
     """Book any fill of a limit-ladder step (fills are real sells, never to be lost on cancel).
 
     Reads the live order and runs the ladder reconcile, which books only the delta over what the
     row already holds, so it is safe to call before AND after the cancel. Failures are logged,
-    never raised: a failed read must not block the cancel (the monitor reconciles open rows).
+    never raised (a failed read must not block the cancel; the monitor reconciles open rows), and
+    the session is rolled back so half-applied booking state can never be flushed by a later commit.
+    Returns False only when it had to roll back (the caller must re-apply its own unflushed edits).
     """
     get_order = getattr(exchange, "get_order", None)
     if not callable(get_order):
-        return
+        return True
+    try:
+        data = await get_order(order.order_id)
+    except Exception as e:  # nothing was touched: no rollback, the cancel (and the monitor) carry on
+        logger.error("cancel_pending: reading ladder order %s failed: %s", order.order_id, e, exc_info=True)
+        return True
+    if not isinstance(data, dict) or not data:
+        return True
+    position = None
     try:
         # local import: trading_engine sits above services; ladder_exit imports services — keep deferred
         from app.trading_engine.ladder_exit import reconcile_ladder_order
-        data = await get_order(order.order_id)
-        if not isinstance(data, dict) or not data:
-            return
         position = await db.get(Position, order.position_id)
         if position is not None:
             await reconcile_ladder_order(db, exchange, position, order, data)
+        return True
     except Exception as e:
         logger.error("cancel_pending: booking ladder fills for %s failed: %s", order.order_id, e, exc_info=True)
+        await _rollback_and_reload(db, order, position, *[o for o in siblings if o is not order])
+        return False
+
+
+async def _rollback_and_reload(db: AsyncSession, *objs: Any) -> None:
+    """Roll back a failed booking, then reload the objects the caller still holds (rollback expires them).
+
+    Safe for callers: the booking path commits as it goes, so the only uncommitted work a rollback
+    can discard is what the successful path would have committed together with the booking anyway.
+    """
+    try:
+        await db.rollback()
+        for obj in objs:
+            if obj is not None:
+                await db.refresh(obj)
+    except Exception as e:
+        logger.error("cancel_pending: rollback after failed ladder booking failed: %s", e, exc_info=True)
+
+
+def _remark_canceled(marked: Sequence[Any], now: Any) -> None:
+    for o in marked:
+        o.status, o.canceled_at = "canceled", now
 
 
 async def cancel_pending_orders_on_exchange(
@@ -199,6 +231,7 @@ async def cancel_pending_orders_on_exchange(
     cancelled = 0
     failed = 0
     now = utcnow()
+    marked: List[Any] = []  # rows marked canceled this call (unflushed; a booking rollback would drop them)
 
     for order in orders:
         order_id = getattr(order, "order_id", None)
@@ -207,7 +240,8 @@ async def cancel_pending_orders_on_exchange(
         attempted += 1
         ladder = _is_ladder_row(order)
         if ladder:
-            await _book_ladder_fills(db, exchange, order)  # fill-before-cancel
+            if not await _book_ladder_fills(db, exchange, order, orders):  # fill-before-cancel
+                _remark_canceled(marked, now)
             if order.status not in _OPEN_STATUSES:
                 cancelled += 1  # fully filled (or already terminal): nothing left to cancel
                 continue
@@ -232,12 +266,15 @@ async def cancel_pending_orders_on_exchange(
         else:
             ok = cancel_ok
         if ladder and ok:
-            await _book_ladder_fills(db, exchange, order)  # a fill may have landed during the cancel
+            if not await _book_ladder_fills(db, exchange, order, orders):  # a fill may have landed mid-cancel
+                _remark_canceled(marked, now)
+                ok = False  # unbooked fill: keep the row open so the monitor books it, never mark it canceled
         if ok:
             cancelled += 1
             if mark_cancelled and order.status in _OPEN_STATUSES:
                 order.status = "canceled"
                 order.canceled_at = now
+                marked.append(order)
         else:
             failed += 1
             # Leave status pending/partially_filled so monitors still track a
