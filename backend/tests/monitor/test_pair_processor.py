@@ -595,10 +595,13 @@ class TestPairProcessorCommitBehavior:
             db_session.commit = AsyncMock()
 
             await process_bot_pair(
-                monitor, db_session, bot, "ETH-BTC", commit=True
+                monitor, db_session, bot, "ETH-BTC", commit=True,
+                account_eligible=True,
             )
 
         # Exactly one commit: the final one. No mid-processing commit.
+        # account_eligible is passed in so no eligibility SELECT/settle runs here;
+        # the None path (query + settle) is covered by the txn-hold regression tests.
         assert db_session.commit.call_count == 1
 
 
