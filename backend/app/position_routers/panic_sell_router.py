@@ -30,6 +30,7 @@ from app.services.portfolio_conversion_service import (
 )
 from app.services.rebalance import rebalance_monitor
 from app.services.rebalance import rebalancer_gates
+from app.trading_engine.ladder_exit import cancel_steps_if_position_closed, exit_size_override, prepare_market_exit
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -480,6 +481,7 @@ async def _close_positions_by_cancel(
             errors.append(f"Cancel open orders failed: {e}")
         for position in positions:
             try:
+                await db.refresh(position)  # ladder fills may have been booked (even by another session)
                 await cancel_position_limit_close(exchange, position)
             except Exception as e:
                 errors.append(f"Cancel limit close #{position.id}: {e}")
@@ -487,8 +489,9 @@ async def _close_positions_by_cancel(
     now = utcnow()
     for idx, position in enumerate(positions, 1):
         try:
-            position.status = "cancelled"
-            position.closed_at = now
+            if position.status == "open":  # never overwrite a position closed by ladder fills
+                position.status = "cancelled"
+                position.closed_at = now
             positions_acted += 1
         except Exception as e:
             positions_failed += 1
@@ -504,6 +507,35 @@ async def _close_positions_by_cancel(
     return positions_acted
 
 
+async def _panic_sell_one(db, exchange, bot, position, current_price: float) -> None:
+    """Market-sell one position after clearing its resting exits (ladder-aware)."""
+    from app.strategies import StrategyRegistry
+    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
+
+    strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
+    # Cancel every resting exit order (limit close + ladder, booking ladder fills) so none can race
+    # the market sell; a ladder-closed position is not sold, a partial one sells only free base.
+    closed, free_base = await prepare_market_exit(db, exchange, position)
+    if closed:
+        return
+    if free_base <= 0:
+        raise ValueError("ladder step cancel failed: all base still resting; retry later")
+    override = exit_size_override(position, free_base)
+    # Set exit_reason BEFORE execute_sell so panic-sold positions are
+    # excluded from win rate denominator (bot_stats_service.py line 147)
+    position.exit_reason = "manual"
+    engine = StrategyTradingEngine(
+        db=db, exchange=exchange, bot=bot,
+        strategy=strategy, product_id=position.product_id,
+    )
+    await engine.execute_sell(
+        position=position, current_price=current_price,
+        signal_data={"_base_amount_override": override} if override is not None else None,
+        force_market=True,  # bypass _validate_market_fallback profit check
+    )
+    await cancel_steps_if_position_closed(db, exchange, position)
+
+
 async def _close_positions_by_sell(
     db, task_id: str, account_id: int, positions, total: int, errors: List[str],
 ):
@@ -514,12 +546,7 @@ async def _close_positions_by_sell(
     """
     positions_acted = 0
     positions_failed = 0
-    from app.strategies import StrategyRegistry
-    from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
 
     exchange = await get_exchange_client_for_account(db, account_id)
     if not exchange:
@@ -559,23 +586,7 @@ async def _close_positions_by_sell(
             current_price = price_map.get(position.product_id)
             if current_price is None:
                 raise ValueError(f"No price for {position.product_id}")
-
-            strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
-            # Cancel the exchange limit-close first, then clear DB flags so
-            # sell_executor will not early-return and the resting maker order
-            # cannot race the market sell.
-            await cancel_position_limit_close(exchange, position)
-            # Set exit_reason BEFORE execute_sell so panic-sold positions are
-            # excluded from win rate denominator (bot_stats_service.py line 147)
-            position.exit_reason = "manual"
-            engine = StrategyTradingEngine(
-                db=db, exchange=exchange, bot=bot,
-                strategy=strategy, product_id=position.product_id,
-            )
-            await engine.execute_sell(
-                position=position, current_price=current_price, signal_data=None,
-                force_market=True,  # bypass _validate_market_fallback profit check
-            )
+            await _panic_sell_one(db, exchange, bot, position, current_price)
             positions_acted += 1
         except Exception as e:
             positions_failed += 1

@@ -13,9 +13,9 @@ from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
-from app.models import PendingOrder
+from app.models import PendingOrder, Position, Trade
 from app.services.order_validation import get_product_minimums
 from app.trading_engine.book_depth_guard import _fmt_price, fetch_sell_book, sell_floor
 from app.trading_engine.cancel_safe import run_order_finalize
@@ -191,6 +191,21 @@ async def _place_step(db, exchange, bot, position, index, price, size, batch_ts)
     return record
 
 
+async def _lock_and_refresh(db: Any, pending: PendingOrder, position: Position) -> None:
+    """Re-read the step row (row-locked on Postgres) and its position from the DB.
+
+    The monitor and the cancel paths reconcile the same row on separate sessions; whatever was
+    loaded earlier may be stale. SQLite ignores FOR UPDATE, so the compare-and-set in
+    ``reconcile_ladder_order`` is the actual guard; this just narrows the window.
+    """
+    await db.flush()  # the session is autoflush=False: keep unflushed edits across populate_existing
+    for model, obj in ((PendingOrder, pending), (Position, position)):
+        await db.execute(
+            select(model).where(model.id == obj.id).with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+
 async def reconcile_ladder_order(
     db: Any, exchange: Any, position: Any, pending: PendingOrder, order_data: Dict[str, Any],
 ) -> Optional[Any]:
@@ -199,15 +214,31 @@ async def reconcile_ladder_order(
     Each new fill increment goes through ``_create_sell_trade_record`` (the same booking as a
     market sell): ``partial_sell`` while inventory remains, full close when the remainder is
     sub-lot/below exchange minimums or the last step fills. Replays are idempotent: only the
-    delta over ``pending.filled_base_amount`` is booked. Returns the Trade when one was booked.
+    delta over ``pending.filled_base_amount`` is booked, and the claim on that delta is an atomic
+    compare-and-set on the row, so two concurrent reconciles (monitor + cancel path, separate
+    sessions) can never both book it. Returns the Trade when one was booked.
     """
+    await _lock_and_refresh(db, pending, position)
     status = str(order_data.get("status") or "").upper()
     filled = float(order_data.get("filled_size") or 0)
     value = float(order_data.get("filled_value") or 0)
     fees = float(order_data.get("total_fees") or 0)
-    new_base = filled - float(pending.filled_base_amount or 0)
+    old_filled = float(pending.filled_base_amount or 0)
+    new_base = filled - old_filled
     trade = None
     if new_base > 1e-12 and position.status == "open":
+        claimed = await db.execute(
+            update(PendingOrder)
+            .where(PendingOrder.id == pending.id,
+                   func.coalesce(PendingOrder.filled_base_amount, 0) == old_filled)
+            .values(filled_base_amount=filled, filled_quote_amount=value)
+            .execution_options(synchronize_session=False)
+        )
+        if claimed.rowcount != 1:
+            logger.info("Ladder order %s: fill already booked by a concurrent reconcile; skipping",
+                        pending.order_id)
+            await db.refresh(pending)
+            return None
         new_quote = value - float(pending.filled_quote_amount or 0)
         new_fee = max(0.0, fees - sum(float(f.get("fee") or 0) for f in (pending.fills or [])))
         price = new_quote / new_base
@@ -282,3 +313,74 @@ async def get_ladder_steps(db: Any, position_id: int) -> List[Dict[str, Any]]:
     if all(s["status"] == "cancelled" and s["filled_base"] == 0 for s in steps):
         return []
     return sorted(steps, key=lambda s: s["price"])
+
+
+async def cancel_leftover_ladder_steps(db: Any, exchange: Any, position: Position) -> None:
+    """A closed position must not leave resting ladder orders on the exchange."""
+    try:
+        # local import: services.pending_order_cancel imports this module lazily — keep deferred
+        from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
+        await cancel_pending_orders_on_exchange(db, exchange, position_ids=[position.id], mark_cancelled=True)
+        await db.commit()
+    except Exception as e:
+        logger.warning("Ladder: cancelling leftover steps of closed position %s failed: %s", position.id, e)
+
+
+async def cancel_steps_if_position_closed(db: Any, exchange: Any, position: Position) -> None:
+    """After a market exit: a position that closed (e.g. sub-lot remainder) must leave no resting step."""
+    if position.status != "open" and await has_active_ladder(db, position.id):
+        await cancel_leftover_ladder_steps(db, exchange, position)
+
+
+async def prepare_market_exit(db: Any, exchange: Any, position: Position) -> Tuple[bool, float]:
+    """Clear every resting exit order before a market exit. Returns ``(closed, free_base)``.
+
+    The ONE entry for protective / force / failsafe / panic / bot-sell-all market exits. Cancels
+    the position's resting orders (limit close + ladder steps, booking ladder fills before and
+    after each cancel), refreshes the position from the DB, then reports:
+
+    * ``closed`` - booked fills already closed the position: do NOT market-sell; report the
+      position's real P&L (``position.profit_quote`` / ``profit_percentage``) and
+      ``last_position_trade``.
+    * ``free_base`` - base not reserved by a step that is still open (cancel failed). Sell at most
+      this much (``exit_size_override``); 0 means hold and retry next cycle.
+    """
+    # local import: services.pending_order_cancel imports this module lazily — keep deferred
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange, cancel_position_limit_close
+    try:
+        await cancel_pending_orders_on_exchange(db, exchange, position_ids=[position.id], mark_cancelled=True)
+    except Exception as e:
+        logger.warning("Market exit: cancel resting orders for position %s failed: %s", position.id, e)
+    try:
+        await db.flush()
+        await db.refresh(position)  # a concurrent session may have booked fills
+    except Exception as e:
+        logger.error("Market exit: refreshing position %s failed (state may be stale): %s", position.id, e)
+    try:
+        await cancel_position_limit_close(exchange, position)
+    except Exception as e:
+        logger.warning("Market exit: cancel limit-close for position %s failed: %s", position.id, e)
+        position.closing_via_limit = False  # a dead limit-close must not block execute_sell(force_market)
+        position.limit_close_order_id = None
+    if position.status != "open":
+        await cancel_leftover_ladder_steps(db, exchange, position)
+        return True, 0.0
+    reserved = await get_reserved_base(db, position.id)
+    held = float(position.total_base_acquired or 0.0)
+    if reserved > 0:
+        logger.error("Position #%s: ladder cancel failed, %s base still reserved by resting steps",
+                     position.id, reserved)
+    return False, max(0.0, held - reserved)
+
+
+def exit_size_override(position: Position, free_base: float) -> Optional[float]:
+    """Base amount to cap the market sell at, or None when the whole position is free."""
+    held = float(position.total_base_acquired or 0.0)
+    return free_base if free_base < held - 1e-12 else None
+
+
+async def last_position_trade(db: Any, position: Position) -> Optional[Trade]:
+    """Most recent Trade booked on the position (the last ladder fill when a ladder closed it)."""
+    return (await db.execute(
+        select(Trade).where(Trade.position_id == position.id).order_by(Trade.id.desc()).limit(1)
+    )).scalars().first()

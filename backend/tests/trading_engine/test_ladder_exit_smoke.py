@@ -112,7 +112,7 @@ class TestSmokeFillBeforeCancelRealPaths:
              patch("app.trading_engine.position_close_service.StrategyTradingEngine") as eng:
             trade, _, _ = await pcs.close_position_at_market(db_session, cl, pos, bot, "manual")
         eng.assert_not_called()
-        assert trade is None and pos.status == "closed"
+        assert trade is not None and pos.status == "closed"  # last ladder fill, real P&L
         assert len(await _trades(db_session, pos)) == 3 and isinstance(Trade, type)
 
     @pytest.mark.asyncio

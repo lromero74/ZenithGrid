@@ -22,8 +22,9 @@ from app.services.monitors.limit_order_snapshot import (
     PendingLimitOrderSnapshot,
     _poll_limit_order_without_db,
 )
-from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
-from app.trading_engine.ladder_exit import OPEN_STATUSES, _is_ladder, reconcile_ladder_order
+from app.trading_engine.ladder_exit import (
+    OPEN_STATUSES, _is_ladder, cancel_leftover_ladder_steps, reconcile_ladder_order,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -62,16 +63,31 @@ async def _apply_polled_ladder_order(session_maker, snapshot, exchange, order_da
                 apply_exchange = refreshed
         await reconcile_ladder_order(db, apply_exchange, position, pending, order_data or {})
         if position.status == "closed":
-            await _cancel_leftover_steps(db, apply_exchange, position)
+            await cancel_leftover_ladder_steps(db, apply_exchange, position)
 
 
-async def _cancel_leftover_steps(db: AsyncSession, exchange, position: Position) -> None:
-    """A closed position must not leave resting ladder orders on the exchange."""
-    try:
-        await cancel_pending_orders_on_exchange(db, exchange, position_ids=[position.id], mark_cancelled=True)
-        await db.commit()
-    except Exception as e:
-        logger.warning("Ladder: cancelling leftover steps of closed position %s failed: %s", position.id, e)
+async def _sweep_orphaned_steps(session_maker) -> None:
+    """Cancel resting ladder steps whose position is no longer open (closed/cancelled by any path)."""
+    async with session_maker() as db:
+        rows = (await db.execute(
+            select(Position.id, Position.account_id)
+            .join(PendingOrder, PendingOrder.position_id == Position.id)
+            .where(_is_ladder(), PendingOrder.status.in_(OPEN_STATUSES), Position.status != "open")
+            .distinct()
+        )).all()
+    for position_id, account_id in rows:
+        try:
+            async with session_maker() as db:
+                exchange = await get_exchange_client_for_account(db, account_id) if account_id else None
+                position = await db.get(Position, position_id)
+                if exchange is None or position is None:
+                    logger.warning("Ladder sweep: no exchange/position for closed position %s", position_id)
+                    continue
+                logger.warning("Ladder sweep: position %s is %s but has resting ladder steps; cancelling",
+                               position_id, position.status)
+                await cancel_leftover_ladder_steps(db, exchange, position)
+        except Exception as e:
+            logger.error("Ladder sweep failed for position %s: %s", position_id, e, exc_info=True)
 
 
 async def check_all_pending_ladder_orders(*, session_maker=None) -> None:
@@ -108,3 +124,4 @@ async def check_all_pending_ladder_orders(*, session_maker=None) -> None:
             except Exception as e:
                 logger.error("Error reconciling ladder order %s (position %s): %s",
                              snap.order_id, snap.position_id, e, exc_info=True)
+    await _sweep_orphaned_steps(session_maker)

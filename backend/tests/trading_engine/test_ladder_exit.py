@@ -18,6 +18,7 @@ from app.trading_engine.ladder_exit import (
     has_active_ladder,
     place_ladder_exit,
     plan_ladder_steps,
+    prepare_market_exit,
     reconcile_ladder_order,
 )
 from app.trading_engine.signal_processor import sell_decision
@@ -368,7 +369,7 @@ class TestProtectiveCancelsLadder:
         ex = _exchange()
         await _place(db_session, bot, pos, ex)
         assert await sell_decision._resting_exit_orders_exist(db_session, pos, {})  # mode off, ladder rests
-        await sell_decision._cancel_limit_close_for_protective(db_session, ex, pos)
+        await prepare_market_exit(db_session, ex, pos)
         assert ex.cancel_order.await_count == 3
         assert not await sell_decision._resting_exit_orders_exist(db_session, pos, {})
 
@@ -681,7 +682,7 @@ class TestFillBeforeCancel:
                    new_callable=AsyncMock, return_value=True):
             res = await sell_decision._decide_and_execute_sell(ctx, pos, sig, [], None)
         close.assert_not_awaited()
-        assert res["action"] == "hold" and pos.status == "closed"
+        assert res["action"] == "sell" and pos.status == "closed" and res["profit_quote"] == pos.profit_quote
 
     @pytest.mark.asyncio
     async def test_force_close_path_books_fills_and_skips_sell_when_closed(self, db_session):
@@ -696,7 +697,7 @@ class TestFillBeforeCancel:
                    new_callable=AsyncMock, return_value=True), \
              patch("app.strategies.StrategyRegistry.get_strategy", return_value=MagicMock()):
             trade, _, _ = await pcs.close_position_at_market(db_session, cl, pos, bot, "manual")
-        assert trade is None and pos.status == "closed"
+        assert trade is not None and pos.status == "closed"  # the last ladder fill, not a dust close
         assert len(await _trades(db_session, pos)) == 3
 
 
