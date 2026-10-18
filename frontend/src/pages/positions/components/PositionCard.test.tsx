@@ -58,7 +58,7 @@ const exitOrder = {
   fill_pct: 0,
 }
 
-function renderCard(position: PositionWithPnL, currentPrice = 3000) {
+function renderCard(position: PositionWithPnL, currentPrice = 3000, extraProps: Record<string, unknown> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const noop = () => {}
   return render(
@@ -83,6 +83,7 @@ function renderCard(position: PositionWithPnL, currentPrice = 3000) {
             onOpenTradeHistory={noop}
             onCheckSlippage={noop}
             onRefetch={noop}
+            {...extraProps}
           />
         </NotificationContext.Provider>
       </ConfirmContext.Provider>
@@ -248,5 +249,22 @@ describe('PositionCard price bar effects (AERO-USDC, in the bag)', () => {
     expect(screen.getByTestId('price-bar-fx')).toBeTruthy()
     expect(container.querySelector('.bg-green-500')).toBeNull()
     localStorage.clear()
+  })
+})
+
+describe('PositionCard blacklist halo', () => {
+  test('blacklisted position renders a red halo, clean position does not', () => {
+    const { container, unmount } = renderCard(makePosition(), 3000, { isBlacklisted: true })
+    const halo = container.firstChild as HTMLElement
+    expect(halo.className).toContain('ring-red-500')
+    expect(halo.className).toContain('border-red-500')
+    expect(halo.getAttribute('title')).toMatch(/blacklisted/i)
+    unmount()
+
+    const clean = renderCard(makePosition())
+    const plain = clean.container.firstChild as HTMLElement
+    expect(plain.className).not.toContain('ring-red-500')
+    expect(plain.className).toContain('border-slate-700')
+    clean.unmount()
   })
 })

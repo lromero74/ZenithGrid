@@ -158,6 +158,7 @@ vi.mock('../services/api', () => ({
       completed_stats: {}, realized_pnl: {}, balances: {},
     }),
     getExitProgress: vi.fn().mockResolvedValue({}),
+    getBlacklistedByAccount: vi.fn().mockResolvedValue({ position_ids: [] }),
   },
 }))
 

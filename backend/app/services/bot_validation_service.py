@@ -317,6 +317,12 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
     """
     if not config:
         return
+    allowed_categories = config.get("allowed_categories") or []
+    if any(str(c).upper() == "BLACKLISTED" for c in allowed_categories):
+        raise ValidationError(
+            "allowed_categories: BLACKLISTED coins cannot be traded by a bot. "
+            "Approve the coin on the Blacklist page instead if you want to trade it."
+        )
     if "streaming_enabled" in config and not isinstance(config["streaming_enabled"], bool):
         raise ValidationError("streaming_enabled: expected a boolean")
     # Lazy import to avoid any import-cycle at module load.
