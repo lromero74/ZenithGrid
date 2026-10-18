@@ -10,10 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from fastapi.routing import APIRoute
 
 from app.auth.dependencies import Perm
 from app.main import app
+from tests.route_helpers import iter_api_routes
 
 # (method, path, permission(s) required)
 LOCKED = [
@@ -95,8 +95,8 @@ PAPER_TRADER = _user([p for p in Perm if p.value.split(":")[0] in
 
 
 def _find(method, path):
-    for r in app.routes:
-        if isinstance(r, APIRoute) and method in r.methods and r.path.rstrip("/") == path.rstrip("/"):
+    for r in iter_api_routes(app):
+        if method in r.methods and r.path.rstrip("/") == path.rstrip("/"):
             return r
     raise AssertionError(f"route not found: {method} {path}")
 

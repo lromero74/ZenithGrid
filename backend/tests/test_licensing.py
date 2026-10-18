@@ -15,7 +15,7 @@ import time
 from unittest.mock import patch
 
 import pytest
-from jose import jwt as jose_jwt
+import jwt as pyjwt
 
 from app.licensing import (
     HardwareFingerprintError,
@@ -171,7 +171,7 @@ def _make_test_token(**overrides):
         "issued_at": "2026-07-03T00:00:00Z",
     }
     payload.update(overrides)
-    return jose_jwt.encode(payload, _TEST_PRIVATE_KEY, algorithm="ES256")
+    return pyjwt.encode(payload, _TEST_PRIVATE_KEY, algorithm="ES256")
 
 
 class TestPostToRts:
@@ -233,7 +233,7 @@ class TestActivateLicense:
         """Defense in depth -- never persist a token whose signature we
         can't verify, even if RTS claims success."""
         cache_path = tmp_path / "license_cache.json"
-        bad_token = jose_jwt.encode(
+        bad_token = pyjwt.encode(
             {"license_id": "x", "plan_name": "standard", "expires_at": None, "hardware_fingerprint": "stable-uuid"},
             "not-the-real-key-just-a-string-long-enough-for-hs256",
             algorithm="HS256",
@@ -277,7 +277,7 @@ class TestVerifyLicenseLocally:
 
     def test_raises_on_expired_token(self, tmp_path):
         cache_path = tmp_path / "license_cache.json"
-        token = jose_jwt.encode(
+        token = pyjwt.encode(
             {
                 "license_id": "license-123", "plan_name": "standard", "expires_at": None,
                 "hardware_fingerprint": "stable-uuid", "iat": int(time.time()) - 100000,

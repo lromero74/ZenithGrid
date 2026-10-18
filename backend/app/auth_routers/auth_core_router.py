@@ -9,9 +9,8 @@ import random
 import uuid
 from datetime import timedelta
 
-import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,7 +87,7 @@ async def login(
     if not user:
         # S1: Timing equalization — run bcrypt on dummy hash so response
         # time is indistinguishable from a real password check.
-        bcrypt.checkpw(request.password.encode('utf-8'), _DUMMY_HASH.encode())
+        verify_password(request.password, _DUMMY_HASH)
         _record_attempt(client_ip, username=record_username)
         logger.warning(f"Login attempt for unknown email: {request.email}")
         raise HTTPException(
@@ -513,7 +512,7 @@ async def logout(
 
             await db.commit()
             logger.info(f"Token revoked for user: {current_user.email}")
-        except JWTError:
+        except jwt.PyJWTError:
             pass  # Token already invalid — nothing to revoke
 
     return {"message": "Logged out successfully"}

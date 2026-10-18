@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from app.database import get_db, get_read_db
+from tests.route_helpers import iter_api_routes
 
 
 def _get_direct_dep_callables(route: APIRoute) -> set:
@@ -25,8 +26,8 @@ def _get_direct_dep_callables(route: APIRoute) -> set:
 
 
 def _find_route(app: FastAPI, method: str, path: str) -> APIRoute:
-    for route in app.routes:
-        if isinstance(route, APIRoute) and method in route.methods and route.path == path:
+    for route in iter_api_routes(app):
+        if method in route.methods and route.path == path:
             return route
     raise AssertionError(f"Route {method} {path} not found")
 

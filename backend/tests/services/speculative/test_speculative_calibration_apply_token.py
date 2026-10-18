@@ -5,7 +5,7 @@ Tests for app.services.speculative.speculative_calibration_apply_token.
 from datetime import timedelta
 from app.utils.timeutil import utcnow
 
-from jose import jwt
+import jwt
 
 from app.config import settings
 from app.services.speculative.speculative_calibration_apply_token import (
