@@ -137,3 +137,29 @@ async def test_remainder_below_lot_size_closes_the_deal(held, sold, precision, e
         )
     assert (pos.status == "closed") is expect_closed
     assert trade.trade_type == ("sell" if expect_closed else "partial_sell")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "valid, expect_closed",
+    [
+        (False, True),   # remainder is a whole lot but below the exchange quote/base minimum
+        (True, False),   # remainder meets minimums -> genuine partial
+    ],
+)
+async def test_remainder_below_exchange_minimum_closes_the_deal(valid, expect_closed):
+    """A remainder >= one lot can still be unsellable (quote_min_size x price / base_min_size)."""
+    from unittest.mock import patch
+
+    pos = _position(total_base_acquired=10.0, total_quote_spent=10.0, entry_fees_quote=0.0)
+    with patch("app.trading_engine.sell_bookkeeping.get_base_precision", return_value=2), \
+            patch("app.services.order_validation.validate_order_size",
+                  new=AsyncMock(return_value=(valid, None if valid else "below minimum"))) as vos:
+        trade, _p, _pct = await _create_sell_trade_record(
+            _db(), _exchange(), pos, "OID-M", "ABC-USD",
+            actual_base_sold=9.9, quote_received=9.9, actual_price=1.0, fee_quote=0.0, signal_data=None,
+        )
+    assert (pos.status == "closed") is expect_closed
+    kwargs = vos.await_args.kwargs
+    assert kwargs["base_amount"] == pytest.approx(0.1)
+    assert kwargs["quote_amount"] == pytest.approx(0.1)
