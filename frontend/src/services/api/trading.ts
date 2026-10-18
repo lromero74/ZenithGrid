@@ -17,6 +17,13 @@ export const dashboardApi = {
 };
 
 
+export interface LadderStep {
+  price: number;
+  base_size: number;
+  filled_base: number;
+  status: 'placed' | 'filled' | 'cancelled';
+}
+
 export interface ExitProgress {
   sold_base: number;
   chunks: number;
@@ -24,6 +31,7 @@ export interface ExitProgress {
   remaining_base: number;
   started_at: string;
   last_chunk_at: string;
+  ladder_steps?: LadderStep[];
 }
 
 export interface UpdatePositionSettingsRequest {

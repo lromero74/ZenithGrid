@@ -4285,7 +4285,8 @@
       "validate_bidirectional_budget_config",
       "validate_quote_currency",
       "validate_safety_order_config",
-      "validate_strategy_config_bounds"
+      "validate_strategy_config_bounds",
+      "validate_thin_book_exit_config"
     ]
   },
   "backend/app/services/brand_service.py": {
@@ -4933,6 +4934,15 @@
     },
     "functions": [
       "is_stable_pair"
+    ]
+  },
+  "backend/app/services/monitors/ladder_order_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_apply_polled_ladder_order",
+      "_cancel_leftover_steps",
+      "_snapshot_ladder_orders",
+      "check_all_pending_ladder_orders"
     ]
   },
   "backend/app/services/monitors/limit_order_monitor.py": {
@@ -6257,6 +6267,23 @@
       "reconcile_order_fill"
     ]
   },
+  "backend/app/trading_engine/ladder_exit.py": {
+    "classes": {},
+    "functions": [
+      "_announce_fill",
+      "_fmt_size",
+      "_is_ladder",
+      "_place_step",
+      "_plan_for_position",
+      "_step_status",
+      "get_ladder_steps",
+      "has_active_ladder",
+      "ladder_params",
+      "place_ladder_exit",
+      "plan_ladder_steps",
+      "reconcile_ladder_order"
+    ]
+  },
   "backend/app/trading_engine/order_logger.py": {
     "classes": {},
     "functions": [
@@ -6451,6 +6478,7 @@
       "_prepare_market_context_with_previous",
       "_resolve_sell_decision",
       "_resolve_take_profit_mode",
+      "_resting_exit_orders_exist",
       "_verify_mark_profit_allows_sell"
     ]
   },
