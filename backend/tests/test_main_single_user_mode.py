@@ -31,7 +31,8 @@ MAIN_PY = Path(__file__).resolve().parents[1] / "app" / "main.py"
 EXPECTED_MODULE_LEVEL_INCLUDES = {
     "auth_router.router", "bots_router", "order_history_router", "templates_router",
     "positions_router.router", "account_router.router", "accounts_query_router.router",
-    "accounts_mutation_router.router", "market_data_router.router", "settings_router.router",
+    "accounts_mutation_router.router", "blacklist_liquidation_router.router",
+    "market_data_router.router", "settings_router.router",
     "system_router.router", "strategies_router.router", "blacklist_router.router",
     "news_router.router", "sources_router.router", "ai_credentials_router.router",
     "ai_cost_router.router", "coin_icons_router.router", "paper_trading_router.router",
