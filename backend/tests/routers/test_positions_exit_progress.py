@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.models import Account, Position, Trade, User
-from app.position_routers.position_query_router import get_positions_exit_progress
+from app.position_routers.position_exit_progress_router import get_positions_exit_progress
 
 T0 = datetime(2026, 1, 1, 12, 0, 0)
 

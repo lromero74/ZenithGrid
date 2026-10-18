@@ -3412,6 +3412,12 @@
       "update_position_settings"
     ]
   },
+  "backend/app/position_routers/position_exit_progress_router.py": {
+    "classes": {},
+    "functions": [
+      "get_positions_exit_progress"
+    ]
+  },
   "backend/app/position_routers/position_limit_orders_router.py": {
     "classes": {},
     "functions": [
@@ -3451,7 +3457,6 @@
       "get_position_ai_opinions",
       "get_position_trades",
       "get_positions",
-      "get_positions_exit_progress",
       "get_positions_summary",
       "get_realized_pnl",
       "set_soft_block_config_endpoint"
