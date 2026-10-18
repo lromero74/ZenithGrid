@@ -110,7 +110,7 @@ class TestSessionPolicyResolution:
 
 class TestTokenSessionId:
     def test_access_token_includes_sid(self):
-        from jose import jwt
+        import jwt
         from app.config import settings
         token = create_access_token(1, "test@test.com", session_id="test-sid-123")
         payload = jwt.decode(
@@ -119,7 +119,7 @@ class TestTokenSessionId:
         assert payload["sid"] == "test-sid-123"
 
     def test_access_token_without_sid(self):
-        from jose import jwt
+        import jwt
         from app.config import settings
         token = create_access_token(1, "test@test.com")
         payload = jwt.decode(
@@ -128,7 +128,7 @@ class TestTokenSessionId:
         assert "sid" not in payload
 
     def test_refresh_token_includes_sid(self):
-        from jose import jwt
+        import jwt
         from app.config import settings
         token = create_refresh_token(1, session_id="test-sid-456")
         payload = jwt.decode(
@@ -137,7 +137,7 @@ class TestTokenSessionId:
         assert payload["sid"] == "test-sid-456"
 
     def test_refresh_token_without_sid(self):
-        from jose import jwt
+        import jwt
         from app.config import settings
         token = create_refresh_token(1)
         payload = jwt.decode(

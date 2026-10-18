@@ -50,59 +50,37 @@ def test_router_import_applies_endpoint():
     assert cm.WSS_URL == ep.wss_url(ep.EDGE_TTS_ENDPOINT)
 
 
-def _upstream_fixed(version: str, default_url: str) -> bool:
-    """Decide whether the upstream edge-tts library has the fix for the new host.
+def _upstream_fixed(default_url: str) -> bool:
+    """True once the upstream edge-tts library itself targets the new host.
 
-    Returns True if either:
-      - The library version is > 7.2.8 (upstream likely shipped the fix), OR
-      - The default_url already contains the new host api.msedgeservices.com
-
-    Args:
-        version: edge-tts version string (e.g., "7.2.8", "7.2.9rc1", "7.3.0.post1")
-        default_url: the library's default WSS_URL from edge_tts.constants
-
-    Returns:
-        True if the fix is present (workaround can be removed), False if still needed.
+    Decided by the library's default WSS_URL only. A version-number heuristic
+    is wrong: edge-tts 7.3.1 (> 7.2.8) still ships the retired
+    speech.platform.bing.com host, so a newer version proves nothing.
     """
-    # Check if the new host is already in the default URL
-    if "api.msedgeservices.com" in default_url:
-        return True
-
-    # Check if version > 7.2.8 (handles pre-releases, post-releases, etc.)
-    try:
-        installed = Version(version)
-        threshold = Version("7.2.8")
-        return installed > threshold
-    except Exception:
-        # Unparseable version string: assume workaround still needed (conservative)
-        return False
+    return "api.msedgeservices.com" in default_url
 
 
-@pytest.mark.parametrize("version,url,expected", [
-    # (version, default_url, _upstream_fixed should return)
-    ("7.2.8", "wss://speech.platform.bing.com/consumer/...", False),
-    ("7.2.8", "wss://api.msedgeservices.com/tts/...", True),
-    ("7.2.9", "wss://speech.platform.bing.com/consumer/...", True),
-    ("7.3.0rc1", "wss://speech.platform.bing.com/consumer/...", True),
-    ("7.3.0.post1", "wss://speech.platform.bing.com/consumer/...", True),
-    ("not-a-valid-version", "wss://speech.platform.bing.com/consumer/...", False),
+@pytest.mark.parametrize("url,expected", [
+    ("wss://speech.platform.bing.com/consumer/...", False),
+    ("wss://api.msedgeservices.com/tts/...", True),
+    ("", False),
 ])
-def test_upstream_fixed_decision_function(version, url, expected):
-    """Prove both branches of _upstream_fixed work: version check and URL check."""
-    assert _upstream_fixed(version, url) is expected
+def test_upstream_fixed_decision_function(url, expected):
+    """Prove both branches of _upstream_fixed: old host -> workaround needed, new host -> fixed."""
+    assert _upstream_fixed(url) is expected
 
 
 def test_upstream_edge_tts_still_needs_workaround():
     """Offline test: verify the installed edge-tts still lacks the new host support.
 
-    Once rany2/edge-tts#491 ships (or edge-tts > 7.2.8 is released), this test will fail,
+    Once rany2/edge-tts#491 ships (the library default URL moves to the new host), this test will fail,
     signaling that the workaround in app/services/edge_tts_endpoint.py and the call in
     news_tts_router.py can be removed.
     """
     installed_version = importlib.metadata.version("edge-tts")
     library_default_url = EDGE_TTS_WSS_URL
 
-    if _upstream_fixed(installed_version, library_default_url):
+    if _upstream_fixed(library_default_url):
         raise AssertionError(
             f"edge-tts upstream now supports the new host (version {installed_version}): "
             f"remove app/services/edge_tts_endpoint.py and its call in news_tts_router.py "

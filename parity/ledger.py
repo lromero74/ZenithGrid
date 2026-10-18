@@ -307,23 +307,26 @@ TRADING_PATH = {
 
 
 def python_routes(app) -> list[dict]:
-    from fastapi.routing import APIRoute, APIWebSocketRoute
+    from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 
     def deps(dependant, out):
         for sub in dependant.dependencies:
             out.add(getattr(sub.call, "__name__", str(sub.call)))
             deps(sub, out)
 
+    # FastAPI >= 0.146 includes routers lazily: iter_route_contexts flattens them, and the
+    # context (not .original_route) carries the effective prefixed path and dependencies.
     rows = []
-    for r in app.routes:
+    for ctx in iter_route_contexts(app.routes):
+        r = ctx.original_route
         if isinstance(r, APIRoute):
             names: set = set()
-            deps(r.dependant, names)
+            deps(ctx.dependant, names)
             auth = sorted(n for n in names if n.startswith(("get_current", "require")))
-            for method in sorted(r.methods - {"HEAD"}):
-                rows.append({"method": method, "path": r.path, "auth": auth})
+            for method in sorted(ctx.methods - {"HEAD"}):
+                rows.append({"method": method, "path": ctx.path, "auth": auth})
         elif isinstance(r, APIWebSocketRoute):
-            rows.append({"method": "WS", "path": r.path, "auth": ["token_query"]})
+            rows.append({"method": "WS", "path": ctx.path, "auth": ["token_query"]})
     return sorted(rows, key=lambda x: (x["path"], x["method"]))
 
 

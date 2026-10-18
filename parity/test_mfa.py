@@ -38,7 +38,7 @@ USER_VOLATILE = ["updated_at", "last_login_at"]
 
 import pyotp  # noqa: E402
 from cryptography.fernet import Fernet  # noqa: E402
-from jose import jwt  # noqa: E402
+import jwt  # noqa: E402
 
 
 def encrypted(secret: str = TEST_SECRET) -> str:
@@ -332,7 +332,7 @@ def test_mfa_verify_email_code_session_binding(pair):
     import json as _json
     body = _json.loads(result.py.body)
     assert body["session_policy"] == {"session_timeout_minutes": 60}
-    access = jwt.get_unverified_claims(body["access_token"])
+    access = jwt.decode(body["access_token"], options={"verify_signature": False})
     assert access.get("sid"), "session-bound token must carry sid"
 
 
