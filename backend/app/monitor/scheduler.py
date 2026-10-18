@@ -161,6 +161,17 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
         next_run_time=startup_time + timedelta(seconds=30),
     )
 
+    from app.services.monitors.blacklist_liquidation_monitor import run_blacklist_liquidation_once
+    scheduler.add_job(
+        run_blacklist_liquidation_once,
+        IntervalTrigger(minutes=5),
+        id="blacklist_liquidation",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        next_run_time=startup_time + timedelta(minutes=3),
+    )
+
     from app.services.reports.report_scheduler import run_report_scheduler_once
     scheduler.add_job(
         run_report_scheduler_once,

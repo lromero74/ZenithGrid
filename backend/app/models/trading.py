@@ -19,6 +19,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
+from sqlalchemy.sql import expression
 
 from app.database import Base
 
@@ -100,6 +101,10 @@ class Account(Base):
     # to the exchange minimum. Set above the minimum to deliberately keep some dust.
     dust_sweep_threshold_usd = Column(Float, default=0.0)
     dust_last_sweep_at = Column(DateTime, nullable=True)
+
+    # Auto-liquidate open positions whose coin is (effectively) blacklisted.
+    # Account-level (not exchange-level): the verdict covers any coin. Off by default.
+    auto_liquidate_blacklisted = Column(Boolean, default=False, nullable=False, server_default=expression.false())
 
     # Speculative preset bucket — hard cap on total cost basis deployed across
     # all bots whose strategy_config.is_speculative == True. Zero (default)

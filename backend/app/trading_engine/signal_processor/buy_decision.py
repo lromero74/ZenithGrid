@@ -11,12 +11,11 @@ import weakref
 from app.utils.timeutil import utcnow
 from typing import Any, Dict, Optional, Tuple
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.currency_utils import format_with_usd, get_quote_currency
-from app.models import BlacklistedCoin, Position
+from app.models import Position
 from app.services.exchange_paper import exchange_is_paper
 from app.services.indicator_log_service import log_indicator_evaluation
 from app.trading_engine.book_depth_guard import check_buy_slippage
@@ -341,45 +340,25 @@ async def _evaluate_blacklist_category(
     with empty category/reason. If blocked, allowed=False and reason
     contains the user-facing explanation.
     """
-    from sqlalchemy import or_
+    from app.services.coin_category_filter import (
+        category_from_reason,
+        effective_blacklist_entries,
+        get_account_exchange,
+    )
 
     db, bot = ctx.db, ctx.bot
     product_id = ctx.product_id
     base_symbol = product_id.split("-")[0]
 
-    blacklist_query = select(BlacklistedCoin).where(
-        BlacklistedCoin.symbol == base_symbol,
-        or_(
-            BlacklistedCoin.user_id == bot.user_id,
-            BlacklistedCoin.user_id.is_(None),
-        ),
-    )
-    blacklist_result = await db.execute(blacklist_query)
-    blacklist_entries = blacklist_result.scalars().all()
-
-    # Prefer user-specific entry over global
-    blacklisted_entry = None
-    for entry in blacklist_entries:
-        if entry.user_id is not None:
-            blacklisted_entry = entry
-            break
-    if blacklisted_entry is None and blacklist_entries:
-        blacklisted_entry = blacklist_entries[0]
+    exchange_name = await get_account_exchange(db, getattr(bot, "account_id", None))
+    entries = await effective_blacklist_entries(db, [base_symbol], bot.user_id, exchange_name)
+    blacklisted_entry = entries.get(base_symbol.upper())
 
     if blacklisted_entry is None:
         return True, "", ""
 
     reason = blacklisted_entry.reason or ""
-    if reason.startswith("[APPROVED]"):
-        coin_category = "APPROVED"
-    elif reason.startswith("[BORDERLINE]"):
-        coin_category = "BORDERLINE"
-    elif reason.startswith("[QUESTIONABLE]"):
-        coin_category = "QUESTIONABLE"
-    elif reason.startswith("[MEME]"):
-        coin_category = "MEME"
-    else:
-        coin_category = "BLACKLISTED"
+    coin_category = category_from_reason(reason)
 
     allowed_categories = ["APPROVED"]
     if bot.strategy_config and bot.strategy_config.get("allowed_categories"):

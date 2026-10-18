@@ -597,3 +597,12 @@ class TestSafetyOrderOverridesValidation:
         validate_strategy_config_bounds(
             "indicator_based",
             _so_cfg(grace_budget_pct_by_market={"USD": None}))
+
+
+class TestBlacklistedCategoryGuard:
+    def test_blacklisted_in_allowed_categories_rejected(self):
+        with pytest.raises(ValidationError, match="BLACKLISTED"):
+            validate_strategy_config_bounds("macd_dca", {"allowed_categories": ["APPROVED", "blacklisted"]})
+
+    def test_other_categories_allowed(self):
+        validate_strategy_config_bounds("macd_dca", {"allowed_categories": ["APPROVED", "MEME", "DELIST_RISK"]})
