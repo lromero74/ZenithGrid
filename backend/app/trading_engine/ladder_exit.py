@@ -31,6 +31,7 @@ OPEN_STATUSES = ("pending", "partially_filled")
 _CANCELLED_STATUSES = ("canceled", "cancelled", "expired", "failed", "orphaned")
 DEFAULT_STEPS, MIN_STEPS, MAX_STEPS = 3, 2, 5
 DEFAULT_STEP_PCT = 0.5
+ALREADY_RESTING_MSG = "Limit ladder already resting"
 
 
 def ladder_params(config: Dict[str, Any]) -> Tuple[int, float]:
@@ -92,6 +93,17 @@ async def has_active_ladder(db: Any, position_id: int) -> bool:
     return row is not None
 
 
+async def get_reserved_base(db: Any, position_id: int) -> float:
+    """Base still reserved by this position's resting ladder steps (unfilled remainder)."""
+    rows = (await db.execute(
+        select(PendingOrder).where(
+            PendingOrder.position_id == position_id, _is_ladder(),
+            PendingOrder.status.in_(OPEN_STATUSES),
+        )
+    )).scalars().all()
+    return sum(max(0.0, float(r.base_amount or 0) - float(r.filled_base_amount or 0)) for r in rows)
+
+
 def _fmt_size(size: float) -> str:
     return format(Decimal(str(size)).normalize(), "f")
 
@@ -131,7 +143,7 @@ async def place_ladder_exit(
     — the next TP cycle after the ladder drains re-evaluates it).
     """
     if await has_active_ladder(db, position.id):
-        return False, "Limit ladder already resting"
+        return False, ALREADY_RESTING_MSG
     plan, floor_price, msg = await _plan_for_position(exchange, position, config)
     if not plan:
         return False, msg
@@ -156,8 +168,8 @@ async def place_ladder_exit(
 async def _place_step(db, exchange, bot, position, index, price, size, batch_ts) -> PendingOrder:
     resp = await exchange.create_limit_order(
         product_id=position.product_id, side="SELL", limit_price=price,
-        size=_fmt_size(size), time_in_force="gtc",
-    )
+        size=_fmt_size(size),
+    )  # no time_in_force: not every client accepts it; the default is GTC everywhere
     reason = propguard_block_reason(resp) if isinstance(resp, dict) else None
     if reason:
         raise ValueError(reason)

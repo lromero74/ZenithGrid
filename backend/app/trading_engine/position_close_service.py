@@ -56,6 +56,10 @@ async def close_position_at_market(
             position.id, e,
         )
 
+    if position.status == "closed":
+        # ladder fills booked during the cancel closed it: nothing left to market-sell
+        return None, 0.0, 0.0
+
     # Stamp the reason BEFORE execute_sell so it is included in the commit.
     position.exit_reason = exit_reason
 

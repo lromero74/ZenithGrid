@@ -232,6 +232,7 @@ async def _gates(ctx, sig, cfg, protective=False, active=False, place=(True, "La
     with patch.object(sell_decision, "_verify_mark_profit_allows_sell",
                       new_callable=AsyncMock, return_value=(True, "")), \
          patch.object(sell_decision, "_record_signal", new_callable=AsyncMock), \
+         patch.object(sell_decision, "get_ladder_steps", new_callable=AsyncMock, return_value=[]), \
          patch.object(sell_decision, "has_active_ladder", new_callable=AsyncMock, return_value=active), \
          patch.object(sell_decision, "place_ladder_exit", new_callable=AsyncMock,
                       return_value=place) as placer, \
@@ -251,12 +252,27 @@ class TestSellGateLadder:
         assert "_base_amount_override" not in sig
 
     @pytest.mark.asyncio
-    async def test_ladder_placement_failure_holds_without_market_chunk(self):
+    async def test_ladder_placement_failure_falls_back_to_market_chunk(self):
         sig = {}
         res, _ = await _gates(_ctx(_b((1.0, 200))), sig, {**GCFG, "thin_book_exit_mode": "limit_ladder"},
                               place=(False, "Limit ladder paused: x"))
-        assert res["action"] == "hold" and "paused" in res["reason"]
-        assert "_base_amount_override" not in sig
+        assert res is None and sig["chunked_exit"] is True and sig["_base_amount_override"] > 0
+
+    @pytest.mark.asyncio
+    async def test_already_resting_holds_without_chunk(self):
+        sig = {}
+        res, _ = await _gates(_ctx(_b((1.0, 200))), sig, {**GCFG, "thin_book_exit_mode": "limit_ladder"},
+                              place=(False, "Limit ladder already resting"))
+        assert res["action"] == "hold" and "_base_amount_override" not in sig
+
+    @pytest.mark.asyncio
+    async def test_paper_exchange_never_ladders_uses_chunk(self):
+        sig = {}
+        ctx = _ctx(_b((1.0, 200)))
+        ctx.exchange.is_paper_trading = MagicMock(return_value=True)
+        res, placer = await _gates(ctx, sig, {**GCFG, "thin_book_exit_mode": "limit_ladder"})
+        placer.assert_not_awaited()
+        assert res is None and sig["chunked_exit"] is True
 
     @pytest.mark.asyncio
     async def test_default_mode_still_chunks_and_never_places_ladder(self):
@@ -514,3 +530,238 @@ class TestClosedPositionLeavesNoRestingSteps:
         assert pos.status == "closed"
         assert ex.cancel_order.await_count == 2
         assert not await has_active_ladder(db_session, pos.id)
+
+
+# ---------------------------------------------------------------- review fixes
+
+class _StrictClient:
+    """create_limit_order signature of paper/base/prop-guard clients: NO time_in_force."""
+
+    def __init__(self):
+        self.orders, self.cancelled, self.book = [], [], {}
+
+    async def get_product_book(self, product_id, limit=50):
+        return {"pricebook": {"bids": [{"price": "1.01", "size": "1000"}], "asks": []}}
+
+    async def create_limit_order(self, product_id, side, limit_price, size=None, funds=None,
+                                 post_only=False, client_order_id=None):
+        self.orders.append((limit_price, size))
+        return {"success_response": {"order_id": f"s-{len(self.orders)}"}}
+
+    async def cancel_order(self, order_id):
+        self.cancelled.append(order_id)
+        return True
+
+    async def get_order(self, order_id):
+        return self.book.get(order_id, {"status": "CANCELLED", "filled_size": "0",
+                                        "filled_value": "0", "total_fees": "0"})
+
+
+class TestStrictClientAndFallback:
+    @pytest.mark.asyncio
+    async def test_place_ladder_on_signature_strict_client_no_typeerror(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        cl = _StrictClient()
+        placed, _ = await _place(db_session, bot, pos, cl)
+        assert placed and len(cl.orders) == 3
+
+    @pytest.mark.asyncio
+    async def test_first_step_rejection_reports_not_placed_so_gate_chunks(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        placed, msg = await _place(db_session, bot, pos, _exchange(place_fail_at=1))
+        assert not placed and "paused" in msg
+
+
+def _fill(size, price, status="FILLED"):
+    return {"status": status, "filled_size": str(size), "filled_value": str(size * price),
+            "total_fees": "0"}
+
+
+async def _cancel_all(db, cl, pos):
+    with patch("app.trading_engine.sell_bookkeeping._remainder_meets_minimums",
+               new_callable=AsyncMock, return_value=True):
+        return await cancel_pending_orders_on_exchange(db, cl, position_ids=[pos.id], mark_cancelled=True)
+
+
+async def _trades(db, pos):
+    return (await db.execute(select(Trade).where(Trade.position_id == pos.id)
+                             .order_by(Trade.id))).scalars().all()
+
+
+class TestFillBeforeCancel:
+    @pytest.mark.asyncio
+    async def test_step_filled_before_cancel_is_booked_and_stays_filled(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        cl.book["s-1"] = _fill(100, 1.01)
+        res = await _cancel_all(db_session, cl, pos)
+        assert res["failed"] == 0
+        assert [t.trade_type for t in await _trades(db_session, pos)] == ["partial_sell"]
+        assert pos.total_base_acquired == pytest.approx(200)
+        row = (await db_session.execute(select(PendingOrder).where(PendingOrder.order_id == "s-1"))).scalar_one()
+        assert row.status == "filled"
+        assert "s-1" not in cl.cancelled
+
+    @pytest.mark.asyncio
+    async def test_partial_fill_delta_booked_then_remainder_cancelled(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        cl.book["s-2"] = _fill(40, 1.01, status="OPEN")
+        orig = cl.cancel_order
+
+        async def cancel(oid):
+            await orig(oid)
+            if oid == "s-2":  # more fills land while cancelling, then it goes terminal
+                cl.book["s-2"] = _fill(50, 1.01, status="CANCELLED")
+            return True
+
+        cl.cancel_order = cancel
+        await _cancel_all(db_session, cl, pos)
+        trades = await _trades(db_session, pos)
+        assert sum(t.base_amount for t in trades) == pytest.approx(50)
+        assert pos.total_base_acquired == pytest.approx(250)
+        row = (await db_session.execute(select(PendingOrder).where(PendingOrder.order_id == "s-2"))).scalar_one()
+        assert row.status == "canceled" and row.filled_base_amount == pytest.approx(50)
+
+    @pytest.mark.asyncio
+    async def test_all_steps_filled_closes_position(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        for oid in ("s-1", "s-2", "s-3"):
+            cl.book[oid] = _fill(100, 1.01)
+        await _cancel_all(db_session, cl, pos)
+        assert pos.status == "closed" and cl.cancelled == []
+
+    @pytest.mark.asyncio
+    async def test_protective_sell_after_fill_before_cancel_sizes_from_remainder(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        pos.strategy_config_snapshot = {}
+        pos.direction, pos.product_type = "long", "spot"
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        cl.book["s-1"] = _fill(100, 1.01)
+        ctx = TradeContext(db=db_session, exchange=cl, trading_client=MagicMock(), bot=bot,
+                           product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
+        seen = {}
+
+        async def fake_close(c, position, *a, **k):
+            seen["base"] = position.total_base_acquired
+            return MagicMock(), 1.0, 2.0
+
+        sig = {"signal_type": "sell", "_webhook_force_sell": True, "exit_kind": "webhook",
+               "exit_trigger_reason": "stop"}
+        with patch.object(sell_decision, "_execute_position_close", side_effect=fake_close), \
+             patch.object(sell_decision, "_record_signal", new_callable=AsyncMock), \
+             patch.object(sell_decision, "save_ai_log", new_callable=AsyncMock), \
+             patch("app.trading_engine.sell_bookkeeping._remainder_meets_minimums",
+                   new_callable=AsyncMock, return_value=True):
+            res = await sell_decision._decide_and_execute_sell(ctx, pos, sig, [], None)
+        assert res["action"] == "sell" and seen["base"] == pytest.approx(200)
+
+    @pytest.mark.asyncio
+    async def test_protective_sell_skipped_when_fills_closed_position(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        pos.strategy_config_snapshot = {}
+        pos.direction, pos.product_type = "long", "spot"
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        for oid in ("s-1", "s-2", "s-3"):
+            cl.book[oid] = _fill(100, 1.01)
+        ctx = TradeContext(db=db_session, exchange=cl, trading_client=MagicMock(), bot=bot,
+                           product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
+        sig = {"signal_type": "sell", "_webhook_force_sell": True, "exit_kind": "webhook",
+               "exit_trigger_reason": "stop"}
+        close = AsyncMock()
+        with patch.object(sell_decision, "_execute_position_close", close), \
+             patch.object(sell_decision, "_record_signal", new_callable=AsyncMock), \
+             patch("app.trading_engine.sell_bookkeeping._remainder_meets_minimums",
+                   new_callable=AsyncMock, return_value=True):
+            res = await sell_decision._decide_and_execute_sell(ctx, pos, sig, [], None)
+        close.assert_not_awaited()
+        assert res["action"] == "hold" and pos.status == "closed"
+
+    @pytest.mark.asyncio
+    async def test_force_close_path_books_fills_and_skips_sell_when_closed(self, db_session):
+        from app.trading_engine import position_close_service as pcs
+        _, _, bot, pos = await _seed(db_session)
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+        for oid in ("s-1", "s-2", "s-3"):
+            cl.book[oid] = _fill(100, 1.01)
+        cl.get_current_price = AsyncMock(return_value=1.0)
+        with patch("app.trading_engine.sell_bookkeeping._remainder_meets_minimums",
+                   new_callable=AsyncMock, return_value=True), \
+             patch("app.strategies.StrategyRegistry.get_strategy", return_value=MagicMock()):
+            trade, _, _ = await pcs.close_position_at_market(db_session, cl, pos, bot, "manual")
+        assert trade is None and pos.status == "closed"
+        assert len(await _trades(db_session, pos)) == 3
+
+
+class TestProtectiveCancelFailure:
+    @pytest.mark.asyncio
+    async def test_failed_step_cancel_sells_only_unreserved_base(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        pos.strategy_config_snapshot = {}
+        pos.direction, pos.product_type = "long", "spot"
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+
+        async def cancel(oid):
+            if oid == "s-3":
+                raise RuntimeError("boom")
+            return True
+
+        cl.cancel_order = cancel
+
+        async def still_open(oid):
+            return _fill(0, 1.01, status="OPEN") if oid == "s-3" else _fill(0, 1.01, status="CANCELLED")
+
+        cl.get_order = still_open
+        ctx = TradeContext(db=db_session, exchange=cl, trading_client=MagicMock(), bot=bot,
+                           product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
+        sig = {"signal_type": "sell", "_webhook_force_sell": True, "exit_kind": "webhook",
+               "exit_trigger_reason": "stop"}
+        close = AsyncMock(return_value=(MagicMock(), 1.0, 2.0))
+        with patch.object(sell_decision, "_execute_position_close", close), \
+             patch.object(sell_decision, "_record_signal", new_callable=AsyncMock), \
+             patch.object(sell_decision, "save_ai_log", new_callable=AsyncMock), \
+             patch("app.services.pending_order_cancel.asyncio.sleep", new_callable=AsyncMock):
+            await sell_decision._decide_and_execute_sell(ctx, pos, sig, [], None)
+        assert sig["_base_amount_override"] == pytest.approx(200)  # 300 - 100 still resting
+
+    @pytest.mark.asyncio
+    async def test_all_cancels_fail_holds_instead_of_selling(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        pos.strategy_config_snapshot = {}
+        pos.direction, pos.product_type = "long", "spot"
+        cl = _StrictClient()
+        await _place(db_session, bot, pos, cl)
+
+        async def cancel(oid):
+            raise RuntimeError("boom")
+
+        cl.cancel_order = cancel
+        cl.get_order = AsyncMock(return_value=_fill(0, 1.01, status="OPEN"))
+        ctx = TradeContext(db=db_session, exchange=cl, trading_client=MagicMock(), bot=bot,
+                           product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
+        sig = {"signal_type": "sell", "_webhook_force_sell": True, "exit_kind": "webhook",
+               "exit_trigger_reason": "stop"}
+        close = AsyncMock()
+        with patch.object(sell_decision, "_execute_position_close", close), \
+             patch.object(sell_decision, "_record_signal", new_callable=AsyncMock), \
+             patch("app.services.pending_order_cancel.asyncio.sleep", new_callable=AsyncMock):
+            res = await sell_decision._decide_and_execute_sell(ctx, pos, sig, [], None)
+        close.assert_not_awaited()
+        assert res["action"] == "hold" and "cancel failed" in res["reason"]
+
+
+class TestHoldReasonNamesFloor:
+    @pytest.mark.asyncio
+    async def test_resting_ladder_hold_reason_includes_floor_price(self, db_session):
+        _, _, bot, pos = await _seed(db_session)
+        await _place(db_session, bot, pos, _StrictClient())
+        reason = await sell_decision._ladder_hold_reason(db_session, pos.id)
+        assert "floor $1.00" in reason

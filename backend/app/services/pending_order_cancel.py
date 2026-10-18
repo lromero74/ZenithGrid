@@ -148,6 +148,33 @@ async def _poll_order_until_terminal(
     return last
 
 
+def _is_ladder_row(order: Any) -> bool:
+    return str(getattr(order, "trade_type", "") or "").startswith("ladder_step")
+
+
+async def _book_ladder_fills(db: AsyncSession, exchange: Any, order: Any) -> None:
+    """Book any fill of a limit-ladder step (fills are real sells, never to be lost on cancel).
+
+    Reads the live order and runs the ladder reconcile, which books only the delta over what the
+    row already holds, so it is safe to call before AND after the cancel. Failures are logged,
+    never raised: a failed read must not block the cancel (the monitor reconciles open rows).
+    """
+    get_order = getattr(exchange, "get_order", None)
+    if not callable(get_order):
+        return
+    try:
+        # local import: trading_engine sits above services; ladder_exit imports services — keep deferred
+        from app.trading_engine.ladder_exit import reconcile_ladder_order
+        data = await get_order(order.order_id)
+        if not isinstance(data, dict) or not data:
+            return
+        position = await db.get(Position, order.position_id)
+        if position is not None:
+            await reconcile_ladder_order(db, exchange, position, order, data)
+    except Exception as e:
+        logger.error("cancel_pending: booking ladder fills for %s failed: %s", order.order_id, e, exc_info=True)
+
+
 async def cancel_pending_orders_on_exchange(
     db: AsyncSession,
     exchange: Any,
@@ -178,6 +205,12 @@ async def cancel_pending_orders_on_exchange(
         if not order_id:
             continue
         attempted += 1
+        ladder = _is_ladder_row(order)
+        if ladder:
+            await _book_ladder_fills(db, exchange, order)  # fill-before-cancel
+            if order.status not in _OPEN_STATUSES:
+                cancelled += 1  # fully filled (or already terminal): nothing left to cancel
+                continue
         cancel_ok = await cancel_exchange_order_id(exchange, order_id)
         # Confirm via get_order when available:
         # - terminal → success (even if cancel API failed — already gone)
@@ -198,9 +231,11 @@ async def cancel_pending_orders_on_exchange(
                 )
         else:
             ok = cancel_ok
+        if ladder and ok:
+            await _book_ladder_fills(db, exchange, order)  # a fill may have landed during the cancel
         if ok:
             cancelled += 1
-            if mark_cancelled:
+            if mark_cancelled and order.status in _OPEN_STATUSES:
                 order.status = "canceled"
                 order.canceled_at = now
         else:
