@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.20] - 2026-10-18
+
+### Security
+
+- Updated the web app's libraries to their latest compatible releases. A
+  security scan of everything the browser loads now reports no known
+  vulnerabilities.
+
 ## [v3.63.19] - 2026-10-18
 
 ### Added

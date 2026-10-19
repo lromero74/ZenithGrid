@@ -530,8 +530,8 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
                                     <Tooltip
                                       contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #475569', borderRadius: '6px' }}
                                       itemStyle={{ color: '#e2e8f0' }}
-                                      formatter={(value: number) => [`${value.toFixed(1)}%`, '']}
-                                      labelFormatter={(name: string) => name}
+                                      formatter={(value) => [`${Number(value ?? 0).toFixed(1)}%`, '']}
+                                      labelFormatter={(label) => label ?? ''}
                                     />
                                   </PieChart>
                                 </ResponsiveContainer>
