@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from jose import JWTError, jwt
+import jwt
 
 from app.utils.resource_paths import get_backend_root
 
@@ -142,11 +142,11 @@ def _post_to_rts(path: str, payload: dict, base_url: str) -> dict:
 def _verify_token(token: str) -> dict:
     """Verifies a license token's ES256 signature against the embedded
     public key and checks its expiry. Raises LicenseInvalidError rather
-    than propagating python-jose's JWTError -- callers shouldn't need to
+    than propagating PyJWT's PyJWTError -- callers shouldn't need to
     know which JWT library is in use."""
     try:
         return jwt.decode(token, ZENITHGRID_LICENSE_PUBLIC_KEY, algorithms=["ES256"])
-    except JWTError as e:
+    except jwt.PyJWTError as e:
         message = str(e)
         if "expired" in message.lower():
             raise LicenseInvalidError(f"License token has expired: {e}") from e

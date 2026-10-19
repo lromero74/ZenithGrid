@@ -7,9 +7,9 @@ GET /api/bots/{id}/logs, 2026-09-25). Most routes already declare
 """
 
 from annotated_types import Ge
-from fastapi.routing import APIRoute
 
 from app.main import app
+from tests.route_helpers import iter_api_routes
 
 PAGINATION_PARAMS = {"offset", "skip"}
 
@@ -23,9 +23,7 @@ def _lower_bound(field) -> int | None:
 
 def test_every_offset_param_is_non_negative():
     unbounded = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in iter_api_routes(app):
         for field in route.dependant.query_params:
             if field.name in PAGINATION_PARAMS:
                 ge = _lower_bound(field)
