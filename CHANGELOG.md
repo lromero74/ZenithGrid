@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.63.21] - 2026-10-18
+
+### Security
+
+- Updated the market-data connection library and the Ethereum library to
+  their latest compatible releases, and removed three unused libraries.
+
 ## [v3.63.20] - 2026-10-18
 
 ### Security
