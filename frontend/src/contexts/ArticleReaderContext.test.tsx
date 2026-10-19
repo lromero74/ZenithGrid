@@ -129,12 +129,11 @@ describe('ArticleReaderContext offline wait', () => {
       error: null,
     })
     vi.mocked(authFetch).mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
-    if (!URL.createObjectURL) {
-      // @ts-expect-error jsdom stub
-      URL.createObjectURL = vi.fn(() => 'blob:mock')
-      // @ts-expect-error jsdom stub
-      URL.revokeObjectURL = vi.fn()
-    }
+    // jsdom 30 ships a createObjectURL that crashes on real Blobs — always stub.
+    // @ts-expect-error jsdom stub
+    URL.createObjectURL = vi.fn(() => 'blob:mock')
+    // @ts-expect-error jsdom stub
+    URL.revokeObjectURL = vi.fn()
     // jsdom media stub: play() must return a promise for keepalive handling
     window.HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve()) as never
     window.HTMLMediaElement.prototype.pause = vi.fn() as never
