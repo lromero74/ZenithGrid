@@ -6,7 +6,7 @@ from datetime import timedelta
 from app.utils.timeutil import utcnow
 
 import pytest
-from jose import jwt
+import jwt
 
 from app.config import settings
 from app.services.speculative.speculative_calibration_token import (

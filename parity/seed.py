@@ -876,7 +876,7 @@ def token(user_id: int, email: str = "x@parity.test", session_id: str | None = N
 
 def raw_token(claims: dict, secret: str | None = None) -> str:
     """Arbitrary claims, signed like the backend does (or with ``secret``)."""
-    from jose import jwt
+    import jwt
 
     from app.config import settings
 

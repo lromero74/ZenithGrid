@@ -56,36 +56,31 @@ class TestGeminiClientWrapperKwargs:
     """Ensure GeminiClientWrapper forwards kwargs like system_instruction."""
 
     def test_forward_system_instruction(self):
-        """GeminiClientWrapper.GenerativeModel must pass **kwargs to genai."""
-        import google.generativeai as genai
+        """GeminiClientWrapper.GenerativeModel must pass **kwargs to the model."""
         from app.services.ai_service import GeminiClientWrapper
 
         wrapper = GeminiClientWrapper(api_key="fake-key")
 
-        # Patch attributes on the real module — works regardless of import order
-        with patch.object(genai, "configure") as mock_configure, \
-             patch.object(genai, "GenerativeModel") as mock_gen_model:
+        with patch("app.utils.gemini_client.GeminiModel") as mock_gen_model:
             wrapper.GenerativeModel(
                 "gemini-2.0-flash",
                 system_instruction="You are a helpful assistant.",
             )
-            mock_configure.assert_called_once_with(api_key="fake-key")
             mock_gen_model.assert_called_once_with(
+                "fake-key",
                 "gemini-2.0-flash",
                 system_instruction="You are a helpful assistant.",
             )
 
     def test_forward_no_extra_kwargs(self):
         """Works fine without extra kwargs too."""
-        import google.generativeai as genai
         from app.services.ai_service import GeminiClientWrapper
 
         wrapper = GeminiClientWrapper(api_key="fake-key")
 
-        with patch.object(genai, "configure"), \
-             patch.object(genai, "GenerativeModel") as mock_gen_model:
+        with patch("app.utils.gemini_client.GeminiModel") as mock_gen_model:
             wrapper.GenerativeModel("gemini-2.0-flash")
-            mock_gen_model.assert_called_once_with("gemini-2.0-flash")
+            mock_gen_model.assert_called_once_with("fake-key", "gemini-2.0-flash")
 
 
 # ---------------------------------------------------------------------------
