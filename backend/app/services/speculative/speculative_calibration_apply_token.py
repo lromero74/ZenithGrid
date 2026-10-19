@@ -17,7 +17,7 @@ from datetime import timedelta
 from typing import Optional
 from urllib.parse import quote
 
-from jose import JWTError, jwt
+import jwt
 
 from app.config import settings
 from app.services.speculative.speculative_calibration_token import (
@@ -58,7 +58,7 @@ def decode_apply_proposal_token(token: str) -> Optional[dict]:
             token, settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
         )
-    except JWTError:
+    except jwt.PyJWTError:
         return None
     except Exception:
         logger.exception("decode_apply_proposal_token: unexpected decode error")

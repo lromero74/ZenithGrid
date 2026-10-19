@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
-from jose import jwt
+import jwt
 
 from app.auth_routers.helpers import (
     _build_user_response,
@@ -73,6 +73,20 @@ class TestVerifyPassword:
         """Edge case: unicode passwords hash and verify correctly."""
         hashed = hash_password("p@ssw0rd!")
         assert verify_password("p@ssw0rd!", hashed) is True
+
+    def test_verify_password_longer_than_72_bytes_is_truncated_like_bcrypt_4(self):
+        """Edge: bcrypt>=5 raises on >72 bytes; we truncate so long passwords keep working."""
+        long_pw = "a" * 100
+        hashed = hash_password(long_pw)
+        assert verify_password(long_pw, hashed) is True
+        # Only the first 72 bytes count (legacy bcrypt behaviour; old hashes still verify).
+        assert verify_password("a" * 72 + "different tail", hashed) is True
+        assert verify_password("a" * 71, hashed) is False
+
+    def test_verify_password_multibyte_truncation_does_not_raise(self):
+        """Failure guard: multibyte passwords whose bytes exceed 72 must not 500."""
+        pw = "é" * 50  # 100 bytes
+        assert verify_password(pw, hash_password(pw)) is True
 
 
 # =============================================================================

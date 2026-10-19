@@ -14,7 +14,7 @@ from typing import Optional
 import bcrypt
 import httpx
 from fastapi import HTTPException, Request, status
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -108,7 +108,7 @@ def decode_device_trust_token(token: str) -> Optional[dict]:
         if payload.get("type") != "device_trust":
             return None
         return payload
-    except JWTError:
+    except jwt.PyJWTError:
         return None
 
 
@@ -236,7 +236,7 @@ async def _decode_mfa_token(mfa_token: str) -> int:
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
         )
-    except JWTError:
+    except jwt.PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired MFA token. Please login again.",

@@ -5,7 +5,7 @@ than the 30-minute production access-token lifetime, so late tests failed with
 "Expired token" (21 spurious failures, 2026-10-01).
 """
 
-from jose import jwt
+import jwt
 
 import seed
 from app.config import settings

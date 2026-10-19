@@ -145,7 +145,7 @@ class TestCreateAccessToken:
 
     def test_token_can_be_decoded(self):
         """Happy path: token payload contains expected fields."""
-        from jose import jwt
+        import jwt
         from app.config import settings
 
         token = create_access_token(user_id=42, email="user@example.com")
@@ -162,7 +162,7 @@ class TestCreateRefreshToken:
 
     def test_creates_refresh_token(self):
         """Happy path: creates a refresh token with type=refresh."""
-        from jose import jwt
+        import jwt
         from app.config import settings
 
         token = create_refresh_token(user_id=1)
@@ -176,7 +176,7 @@ class TestCreateMfaToken:
 
     def test_creates_mfa_token(self):
         """Happy path: creates an MFA token with type=mfa."""
-        from jose import jwt
+        import jwt
         from app.config import settings
 
         token = create_mfa_token(user_id=5)
