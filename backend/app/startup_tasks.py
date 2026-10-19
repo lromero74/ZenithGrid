@@ -24,6 +24,7 @@ async def run_limit_order_monitor():
         check_all_pending_limit_orders,
         sweep_orphaned_pending_orders,
     )
+    from app.services.monitors.ladder_order_monitor import check_all_pending_ladder_orders
     from app.services.monitors.safety_order_monitor import check_all_pending_safety_orders
 
     # Run startup reconciliation once
@@ -99,6 +100,10 @@ async def run_limit_order_monitor():
             # positions (long BUY adds + short SELL adds). Distinct from the
             # close monitor above — must never close a position.
             await check_all_pending_safety_orders(session_maker=async_session_maker)
+
+            # Opt-in thin-book limit ladders: book each filled ladder step as a
+            # partial_sell (final fill closes the position).
+            await check_all_pending_ladder_orders(session_maker=async_session_maker)
 
             # Periodic orphaned record sweep (every ~5 minutes)
             sweep_counter += 1

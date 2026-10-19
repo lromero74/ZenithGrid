@@ -1,13 +1,22 @@
 """Position-related Pydantic schemas"""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
 
 
+class LadderStep(BaseModel):
+    """One resting limit-ladder sell: placed (resting), filled, or cancelled."""
+
+    price: float
+    base_size: float
+    filled_base: float = 0.0
+    status: Literal["placed", "filled", "cancelled"]
+
+
 class ExitProgress(BaseModel):
-    """Chunked-exit sale in progress, from partial_sell trades since the last buy."""
+    """Sale in progress: partial_sell chunks since the last buy plus any limit-ladder steps."""
 
     sold_base: float
     chunks: int
@@ -15,6 +24,7 @@ class ExitProgress(BaseModel):
     remaining_base: float
     started_at: datetime
     last_chunk_at: datetime
+    ladder_steps: List[LadderStep] = []
 
 
 class PositionResponse(BaseModel):

@@ -13,6 +13,9 @@ export const buildExitProgressLabel = (
   const baseSymbol = getBaseCurrency(productId).symbol
   const sold = formatCompactBase(progress.sold_base)
   const whole = formatCompactBase(total)
+  if (progress.chunks === 0 && (progress.ladder_steps?.length ?? 0) > 0) {
+    return `${whole} ${baseSymbol} on resting limit steps - waiting for fills`
+  }
   return (
     `${sold} of ${whole} ${baseSymbol} sold (${pct.toFixed(1)}%) - ` +
     `${progress.chunks} ${progress.chunks === 1 ? 'chunk' : 'chunks'} - ` +
