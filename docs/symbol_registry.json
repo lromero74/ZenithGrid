@@ -4237,6 +4237,7 @@
   "backend/app/services/auth_helpers.py": {
     "classes": {},
     "functions": [
+      "_bcrypt_secret",
       "get_user_by_email",
       "hash_password",
       "verify_password"
@@ -6582,6 +6583,24 @@
       "effective_confluence_threshold",
       "trend_allows_entry",
       "trend_direction"
+    ]
+  },
+  "backend/app/utils/gemini_client.py": {
+    "classes": {
+      "GeminiChat": [
+        "__init__",
+        "send_message_async"
+      ],
+      "GeminiModel": [
+        "__init__",
+        "_config",
+        "generate_content",
+        "generate_content_async",
+        "start_chat"
+      ]
+    },
+    "functions": [
+      "_to_part"
     ]
   },
   "backend/app/utils/html_escape.py": {

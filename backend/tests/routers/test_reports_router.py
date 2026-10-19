@@ -4,6 +4,7 @@ and account-scoped filtering for goals, schedules, and reports.
 """
 
 import math
+from tests.route_helpers import iter_route_ctx
 from app.utils.timeutil import utcnow
 import pytest
 from datetime import datetime, timedelta
@@ -1025,9 +1026,7 @@ class TestReportsRouteOrdering:
 
         # Find the first route that matches GET /api/reports/expense-categories
         matched = None
-        for route in app.routes:
-            if not hasattr(route, "matches"):
-                continue
+        for route in iter_route_ctx(app):
             scope = {
                 "type": "http",
                 "method": "GET",
@@ -1056,9 +1055,7 @@ class TestReportsRouteOrdering:
         from app.routers.reports_crud_router import get_report
 
         matched = None
-        for route in app.routes:
-            if not hasattr(route, "matches"):
-                continue
+        for route in iter_route_ctx(app):
             scope = {
                 "type": "http",
                 "method": "GET",

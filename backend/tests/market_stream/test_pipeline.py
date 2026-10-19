@@ -3949,7 +3949,7 @@ def _canonical_backfill_rollup_seconds(history_minutes: int) -> float:
     return time.perf_counter() - started
 
 
-def test_canonical_backfill_rollup_is_not_quadratic_in_history():
+def test_canonical_backfill_rollup_is_not_quadratic_in_history(gc_paused):
     """Prod (2026-09-25, after v3.54.4): as warmup finalized older minutes,
     every canonical close re-rolled all later windows and each window copied
     and linearly scanned the whole history -- O(n^2) per product, climbing the
@@ -3990,7 +3990,7 @@ def _incremental_rollup_seconds(history_minutes: int, repeats: int = 30) -> floa
     return elapsed
 
 
-def test_incremental_rollup_cost_does_not_grow_with_history_length():
+def test_incremental_rollup_cost_does_not_grow_with_history_length(gc_paused):
     """Prod (2026-09-25, after v3.54.4): as warmup filled 1-minute histories,
     every rollup pass copied whole histories and scanned them linearly per
     target window, climbing the trader's event loop back to ~95% CPU.
