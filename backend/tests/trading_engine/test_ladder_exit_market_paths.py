@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.models import PendingOrder
+from app.models import PendingOrder, Position
 from app.position_routers import panic_sell_router as psr
 from app.services import pending_order_cancel as poc
 from app.trading_engine import ladder_exit, position_close_service as pcs
@@ -424,3 +424,71 @@ class TestOtherMarketExitCallers:
                                                           pos, 1.0, "bull flag stop")
         eng.return_value.execute_sell.assert_not_awaited()
         assert closed and pq == pytest.approx(pos.profit_quote)
+
+
+# ---------------------------------------------------------------- monitor-path atomicity + commit contract
+
+
+class _ClosingSM:
+    """session_maker over the test session; leaving the block closes it, i.e. rolls back uncommitted work."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def __call__(self):
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def ctx():
+            try:
+                yield self.session
+            finally:
+                await self.session.rollback()
+        return ctx()
+
+
+class TestMonitorBookingAtomicity:
+    @pytest.mark.asyncio
+    async def test_exception_mid_booking_leaves_no_partial_state(self, db_session):
+        from app.services.monitors import ladder_order_monitor as lom
+        _, _, pos, cl = await _ladder(db_session, {"s-1": (100, "FILLED")})
+        pos_id = pos.id  # ids captured: the closing session expires every instance
+        snap = lom.PendingLimitOrderSnapshot(
+            position_id=pos_id, account_id=pos.account_id, order_id="s-1", base_amount=100, limit_price=1.01)
+        with patch("app.trading_engine.ladder_exit._create_sell_trade_record",
+                   AsyncMock(side_effect=RuntimeError("db blew up"))), \
+                pytest.raises(RuntimeError):
+            await lom._apply_polled_ladder_order(_ClosingSM(db_session), snap, cl, _fill(100, 1.01))
+        row = (await db_session.execute(
+            select(PendingOrder).where(PendingOrder.order_id == "s-1")
+            .execution_options(populate_existing=True))).scalar_one()
+        assert row.status == "pending" and (row.filled_base_amount or 0) == 0 and not row.fills
+        pos = await db_session.get(Position, pos_id)
+        assert await _trades(db_session, pos) == []
+        with MINS_OK:  # the next poll books it exactly once
+            await lom._apply_polled_ladder_order(_ClosingSM(db_session), snap, cl, _fill(100, 1.01))
+        assert len(await _trades(db_session, pos)) == 1
+
+
+class TestBookingCommitFailureContract:
+    @pytest.mark.asyncio
+    async def test_commit_failure_discards_whole_transaction_and_row_stays_open(self, db_session):
+        """Pins the documented contract: the booking commits, so a failing commit loses the caller's
+        uncommitted work too (callers must commit their own edits before cancelling). Nothing raises,
+        nothing is half-booked, and the row stays open for the monitor."""
+        _, _, pos, cl = await _ladder(db_session, {"s-1": (100, "FILLED")})
+        row = (await db_session.execute(select(PendingOrder).where(PendingOrder.order_id == "s-1"))).scalar_one()
+        pos.exit_trigger_reason = "caller-uncommitted-edit"
+        real_commit = db_session.commit
+
+        async def failing_commit():
+            await db_session.rollback()
+            raise RuntimeError("commit failed")
+
+        with MINS_OK, patch.object(db_session, "commit", failing_commit):
+            assert await poc._book_ladder_fills(db_session, cl, row, [row]) is False
+        await db_session.refresh(pos)
+        assert pos.exit_trigger_reason != "caller-uncommitted-edit"
+        assert await _trades(db_session, pos) == []
+        assert row.status == "pending" and not row.fills
+        db_session.commit = real_commit

@@ -146,3 +146,26 @@ async def test_job_continues_after_one_failure(db_session):
     await db_session.refresh(second)
     assert second.status == "closed"
     assert first.status == "open"
+
+
+@pytest.mark.asyncio
+async def test_held_position_is_not_counted_closed_and_is_retried(db_session, caplog):
+    """close_position_at_market returns (None,0,0) with the position OPEN when its base is reserved."""
+    import logging
+    u = await _user(db_session, "held@example.com")
+    acct, bot = await _acct(db_session, u, True)
+    _bl(db_session, "HLD", None, None)
+    pos = await _pos(db_session, acct, bot, "HLD-USD")
+    await db_session.commit()
+    held = AsyncMock(return_value=(None, 0.0, 0.0))
+    ex = AsyncMock(return_value=object())
+    with patch.object(mon, "close_position_at_market", held), \
+            patch.object(mon, "get_exchange_client_for_account", ex), \
+            caplog.at_level(logging.WARNING):
+        assert await mon.run_blacklist_liquidation_once(_SM(db_session)) == 0
+        assert pos.status == "open"
+        assert "NOT closed" in caplog.text and "retry" in caplog.text
+        # still eligible next cycle: retried, and counted once it finally closes
+        with patch.object(mon, "close_position_at_market", _close_mock()):
+            assert await mon.run_blacklist_liquidation_once(_SM(db_session)) == 1
+    assert held.await_count == 1 and pos.status == "closed"
