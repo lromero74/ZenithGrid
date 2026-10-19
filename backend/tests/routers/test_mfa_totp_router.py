@@ -368,7 +368,7 @@ class TestMfaVerify:
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
             MagicMock(
-                jwt_secret_key="secret",
+                jwt_secret_key="mfa-test-secret-key-at-least-32-bytes",
                 jwt_algorithm="HS256",
                 jwt_access_token_expire_minutes=30,
             ),
@@ -404,7 +404,7 @@ class TestMfaVerify:
             side_effect=jwt.PyJWTError("expired"),
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
-            MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
+            MagicMock(jwt_secret_key="mfa-test-secret-key-at-least-32-bytes", jwt_algorithm="HS256"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await mfa_verify(
@@ -437,7 +437,7 @@ class TestMfaVerify:
             return_value={"type": "access", "sub": "1"},
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
-            MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
+            MagicMock(jwt_secret_key="mfa-test-secret-key-at-least-32-bytes", jwt_algorithm="HS256"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await mfa_verify(
@@ -474,7 +474,7 @@ class TestMfaVerify:
             return_value=None,
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
-            MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
+            MagicMock(jwt_secret_key="mfa-test-secret-key-at-least-32-bytes", jwt_algorithm="HS256"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await mfa_verify(
@@ -512,7 +512,7 @@ class TestMfaVerify:
             return_value=user,
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
-            MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
+            MagicMock(jwt_secret_key="mfa-test-secret-key-at-least-32-bytes", jwt_algorithm="HS256"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await mfa_verify(
@@ -561,7 +561,7 @@ class TestMfaVerify:
             return_value=secret,
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
-            MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
+            MagicMock(jwt_secret_key="mfa-test-secret-key-at-least-32-bytes", jwt_algorithm="HS256"),
         ):
             with pytest.raises(HTTPException) as exc_info:
                 await mfa_verify(
@@ -633,7 +633,7 @@ class TestMfaVerify:
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
             MagicMock(
-                jwt_secret_key="secret",
+                jwt_secret_key="mfa-test-secret-key-at-least-32-bytes",
                 jwt_algorithm="HS256",
                 jwt_access_token_expire_minutes=30,
             ),
