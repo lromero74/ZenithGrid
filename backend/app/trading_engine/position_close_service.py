@@ -12,6 +12,9 @@ from typing import Any, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot, Position
+from app.trading_engine.ladder_exit import (
+    cancel_steps_if_position_closed, exit_size_override, last_position_trade, prepare_market_exit,
+)
 from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
 logger = logging.getLogger(__name__)
@@ -31,12 +34,11 @@ async def close_position_at_market(
     ``execute_sell`` does. ``trade`` is None when no fill was booked; a
     position that was closed as dust (nothing sellable) also has a None trade
     but ``position.status == "closed"`` -- use :func:`is_closed_as_dust`.
+    When booked ladder fills already closed the position, the last fill's Trade and the
+    position's real P&L are returned and nothing is sold; when a ladder step could not be
+    cancelled only the unreserved base is sold (none -> ``(None, 0.0, 0.0)``, position stays open).
     Exceptions from the exchange propagate to the caller.
     """
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
     from app.strategies import StrategyRegistry
 
     if current_price is None:
@@ -44,17 +46,20 @@ async def close_position_at_market(
 
     strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
 
-    # Cancel resting limits before the market close (panic/sell-all parity).
-    try:
-        await cancel_pending_orders_on_exchange(
-            db, exchange, position_ids=[position.id], mark_cancelled=True,
+    # Cancel resting limits (limit close + ladder, booking ladder fills) before the market close.
+    closed, free_base = await prepare_market_exit(db, exchange, position)
+    if closed:
+        # ladder fills booked during the cancel closed it: nothing left to market-sell
+        trade = await last_position_trade(db, position)
+        return trade, position.profit_quote or 0.0, position.profit_percentage or 0.0
+    if free_base <= 0:
+        logger.error(
+            "close_position_at_market: position %s held - ladder step cancel failed, all base still resting",
+            position.id,
         )
-        await cancel_position_limit_close(exchange, position)
-    except Exception as e:
-        logger.warning(
-            "close_position_at_market: exchange cancel failed for position %s: %s",
-            position.id, e,
-        )
+        return None, 0.0, 0.0
+    override = exit_size_override(position, free_base)
+    signal_data = {"_base_amount_override": override} if override is not None else None
 
     # Stamp the reason BEFORE execute_sell so it is included in the commit.
     position.exit_reason = exit_reason
@@ -64,12 +69,14 @@ async def close_position_at_market(
     engine = StrategyTradingEngine(
         db=db, exchange=exchange, bot=bot, strategy=strategy, product_id=position.product_id,
     )
-    return await engine.execute_sell(
+    result = await engine.execute_sell(
         position=position,
         current_price=current_price,
-        signal_data=None,
+        signal_data=signal_data,
         force_market=True,
     )
+    await cancel_steps_if_position_closed(db, exchange, position)
+    return result
 
 
 def is_closed_as_dust(trade: Any, position: Position) -> bool:

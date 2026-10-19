@@ -152,6 +152,7 @@ def _make_db():
 
     result_mock = MagicMock()
     result_mock.scalars.return_value = scalars_mock
+    result_mock.first.return_value = None  # no resting limit ladder
 
     db.execute = AsyncMock(return_value=result_mock)
     return db
@@ -211,8 +212,8 @@ def _patch_externals():
     """Patch external dependencies for all signal processor tests.
 
     log_order_to_history + log_indicator_evaluation are imported in the
-    buy_gate_helpers submodule (log_indicator_evaluation also in buy_decision); save_ai_log is imported in both the top-level
-    orchestrator and the sell_decision submodule, so both sites are patched.
+    buy_gate_helpers submodule (log_indicator_evaluation also in buy_decision); save_ai_log is imported in both the
+    top-level orchestrator and the sell_decision submodule, so both sites are patched.
     """
     with (
         patch("app.trading_engine.signal_processor.buy_gate_helpers.log_order_to_history", new_callable=AsyncMock),
@@ -938,6 +939,10 @@ class TestProcessSignal:
                 "app.trading_engine.signal_processor.sell_decision.execute_sell",
                 new_callable=AsyncMock,
                 side_effect=mock_execute_sell,
+            ),
+            patch(  # mock db: no ladder rows to look up
+                "app.trading_engine.signal_processor.sell_decision.has_active_ladder",
+                new_callable=AsyncMock, return_value=False,
             ),
             patch(
                 "app.trading_engine.signal_processor.sell_decision._record_signal",

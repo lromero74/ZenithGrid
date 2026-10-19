@@ -132,6 +132,7 @@ def _make_db():
     scalars_mock.first.return_value = None
     result_mock = MagicMock()
     result_mock.scalars.return_value = scalars_mock
+    result_mock.first.return_value = None  # no resting limit ladder
     db.execute = AsyncMock(return_value=result_mock)
     return db
 

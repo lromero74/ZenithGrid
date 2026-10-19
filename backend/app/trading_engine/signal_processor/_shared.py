@@ -14,6 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.indicators.indicator_calculator import IndicatorCalculator
 from app.models import OrderHistory, Position, Signal
+from app.trading_engine.ladder_exit import (
+    cancel_steps_if_position_closed, exit_size_override, last_position_trade, prepare_market_exit,
+)
 from app.trading_engine.position_quote import deployed_quote
 from app.trading_engine.sell_executor import execute_sell
 from app.trading_engine.dynamic_ceiling import apply_dynamic_ceiling
@@ -250,23 +253,40 @@ async def _handle_ai_failsafe(
         }
     position = fresh_position
 
-    # Failsafe is a hard safety net: cancel any resting limit close / entry
+    # Failsafe is a hard safety net: cancel any resting limit close / ladder / entry
     # orders and force a market exit. A far-from-market limit must not block
     # profit protection when AI analysis has already failed.
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
-    try:
-        await cancel_pending_orders_on_exchange(
-            db, exchange, position_ids=[position.id], mark_cancelled=True,
+    closed, free_base = await prepare_market_exit(db, exchange, position)
+    if closed:
+        # Booked ladder fills already closed the position: nothing to sell, report their real P&L.
+        logger.warning(f"  🛡️ Failsafe: position #{position.id} already closed by limit-ladder fills")
+        return {
+            "action": "failsafe_sell",
+            "reason": failsafe_reason,
+            "signal": None,
+            "trade": await last_position_trade(db, position),
+            "position": position,
+            "profit_quote": position.profit_quote or 0.0,
+            "profit_percentage": position.profit_percentage or 0.0,
+        }
+    if free_base <= 0:
+        logger.error(
+            f"  🛡️ Failsafe held for position #{position.id}: ladder step cancel failed, "
+            f"all base still resting; retrying next cycle"
         )
-        await cancel_position_limit_close(exchange, position)
-    except Exception as e:
-        logger.warning(
-            "  🛡️ Failsafe: cancel resting orders failed for position %s: %s",
-            position.id, e,
-        )
+        return {
+            "action": "failsafe_sell_failed",
+            "reason": f"{failsafe_reason} (waiting: ladder step cancel failed)",
+            "position_id": position.id,
+        }
+    failsafe_signal = {
+        "signal_type": "sell",
+        "confidence": 100,
+        "reasoning": failsafe_reason,
+    }
+    override = exit_size_override(position, free_base)
+    if override is not None:
+        failsafe_signal["_base_amount_override"] = override  # never sell base a resting step reserves
 
     trade, profit_quote, profit_pct = await execute_sell(
         db=db,
@@ -276,13 +296,10 @@ async def _handle_ai_failsafe(
         product_id=product_id,
         position=position,
         current_price=current_price,
-        signal_data={
-            "signal_type": "sell",
-            "confidence": 100,
-            "reasoning": failsafe_reason,
-        },
+        signal_data=failsafe_signal,
         force_market=True,
     )
+    await cancel_steps_if_position_closed(db, exchange, position)
 
     if trade is None:
         logger.error(

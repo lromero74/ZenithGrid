@@ -131,3 +131,84 @@ async def test_other_user_cannot_read_account_progress(db_session):
     with pytest.raises(HTTPException) as exc:
         await get_positions_exit_progress(account_id=account.id, db=db_session, current_user=other)
     assert exc.value.status_code in (403, 404)
+
+
+# ---- limit-ladder steps ride along with exit progress ----
+
+from unittest.mock import AsyncMock, MagicMock, patch  # noqa: E402
+
+from app.models import Bot  # noqa: E402
+from app.trading_engine.ladder_exit import place_ladder_exit  # noqa: E402
+
+_LADDER_CFG = {"take_profit_mode": "fixed", "max_sell_slippage_pct": 0.5,
+               "thin_book_ladder_steps": 3, "thin_book_ladder_step_pct": 0.5}
+_MINS = {"base_min_size": "1", "quote_min_size": "1", "base_increment": "1", "quote_increment": "0.0001"}
+
+
+async def _ladder(db, owner, account, pos):
+    bot = Bot(user_id=owner.id, account_id=account.id, name="lb", strategy_type="indicator_based",
+              strategy_config={}, product_ids=["ETH-USD"])
+    db.add(bot)
+    await db.flush()
+    pos.bot_id = bot.id
+    ex = MagicMock()
+    ex.get_product_book = AsyncMock(return_value={"pricebook": {
+        "bids": [{"price": "1.01", "size": "1000"}], "asks": []}})
+    n = {"i": 0}
+
+    async def create(**kw):
+        n["i"] += 1
+        return {"success_response": {"order_id": f"{pos.id}-ord-{n['i']}"}}
+
+    ex.create_limit_order = AsyncMock(side_effect=create)
+    with patch("app.trading_engine.ladder_exit.get_product_minimums", new_callable=AsyncMock,
+               return_value=_MINS):
+        placed, _ = await place_ladder_exit(db, ex, bot, pos, _LADDER_CFG)
+    assert placed
+
+
+@pytest.mark.asyncio
+async def test_resting_ladder_alone_is_a_sale_in_progress_with_steps(db_session):
+    owner = await _user(db_session, "exit_l1@example.com")
+    account = await _account(db_session, owner, "L1")
+    pos = await _position(db_session, owner, account, total_base=300.0)
+    await _ladder(db_session, owner, account, pos)
+
+    result = await get_positions_exit_progress(account_id=account.id, db=db_session, current_user=owner)
+    progress = result[pos.id]
+    assert progress.sold_base == 0 and progress.chunks == 0
+    assert progress.remaining_base == pytest.approx(300.0)
+    assert [s.status for s in progress.ladder_steps] == ["placed"] * 3
+    assert sum(s.base_size for s in progress.ladder_steps) == pytest.approx(300.0)
+    assert progress.ladder_steps[0].price < progress.ladder_steps[2].price
+
+
+@pytest.mark.asyncio
+async def test_ladder_steps_attach_to_existing_chunk_progress(db_session):
+    owner = await _user(db_session, "exit_l2@example.com")
+    account = await _account(db_session, owner, "L2")
+    pos = await _position(db_session, owner, account, total_base=300.0)
+    db_session.add_all([
+        _trade(pos.id, "buy", "initial", 100, 100, 1, T0),
+        _trade(pos.id, "sell", "partial_sell", 10, 20, 2, T0 + timedelta(hours=1)),
+    ])
+    await _ladder(db_session, owner, account, pos)
+
+    result = await get_positions_exit_progress(account_id=account.id, db=db_session, current_user=owner)
+    assert result[pos.id].chunks == 1 and len(result[pos.id].ladder_steps) == 3
+
+
+@pytest.mark.asyncio
+async def test_ladder_steps_never_leak_across_accounts_or_users(db_session):
+    owner = await _user(db_session, "exit_l3@example.com")
+    other = await _user(db_session, "exit_l4@example.com")
+    mine = await _account(db_session, owner, "Mine")
+    theirs = await _account(db_session, other, "Theirs")
+    my_pos = await _position(db_session, owner, mine)
+    their_pos = await _position(db_session, other, theirs)
+    await _ladder(db_session, other, theirs, their_pos)
+
+    result = await get_positions_exit_progress(account_id=mine.id, db=db_session, current_user=owner)
+    assert result == {} and my_pos.id not in result
+    with pytest.raises(HTTPException):
+        await get_positions_exit_progress(account_id=theirs.id, db=db_session, current_user=owner)
