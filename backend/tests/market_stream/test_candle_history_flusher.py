@@ -9,7 +9,6 @@ next flush; the loop never dies on an iteration failure.
 """
 
 import asyncio
-import gc
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -438,7 +437,7 @@ class TestBoundEvictionCost:
     outage must not block the event loop inside the close path — that stall
     is exactly what the flusher exists to prevent."""
 
-    async def test_full_buffer_enqueue_stays_fast_and_evicts_oldest(self, pipeline_factory):
+    async def test_full_buffer_enqueue_stays_fast_and_evicts_oldest(self, pipeline_factory, gc_paused):
         products = [f"P{i:03}-USD" for i in range(30)]
         requirements = {(product, "FIVE_MINUTE"): 10 for product in products}
         pipeline = pipeline_factory(requirements)
@@ -458,17 +457,12 @@ class TestBoundEvictionCost:
 
         # CPU time, not wall time: other processes loading the machine must not fail
         # this; a quadratic eviction would still blow far past the bound. The cyclic GC
-        # is paused for the measurement: a full-suite heap makes one collection cost more
+        # is paused (gc_paused fixture): a full-suite heap makes one collection cost more
         # than the bound, which says nothing about the eviction algorithm under test.
         next_batch = batch(cap, 10_000)
-        gc.collect()
-        gc.disable()
-        try:
-            started = time.process_time()
-            assert pipeline.persist_closed_history(next_batch) == 10_000
-            elapsed = time.process_time() - started
-        finally:
-            gc.enable()
+        started = time.process_time()
+        assert pipeline.persist_closed_history(next_batch) == 10_000
+        elapsed = time.process_time() - started
 
         assert elapsed < 0.25, f"eviction blocked the loop for {elapsed:.2f}s CPU"
         assert pipeline.history_buffer_depth() == cap
