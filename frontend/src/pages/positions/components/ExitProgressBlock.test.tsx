@@ -91,6 +91,60 @@ describe('buildExitProgressLabel', () => {
   })
 })
 
+const ladderOnly: ExitProgress = {
+  sold_base: 0,
+  chunks: 0,
+  avg_price: 0,
+  remaining_base: 300,
+  started_at: '2026-01-01T12:00:00',
+  last_chunk_at: '2026-01-01T12:00:00',
+  ladder_steps: [
+    { price: 1.005, base_size: 100, filled_base: 100, status: 'filled' },
+    { price: 1.01, base_size: 100, filled_base: 0, status: 'placed' },
+    { price: 1.015, base_size: 100, filled_base: 0, status: 'cancelled' },
+  ],
+}
+
+function renderWith(p: ExitProgress) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <ExitProgressBlock position={position} progress={p} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('ExitProgressBlock limit steps', () => {
+  test('renders the Limit steps table with price, qty and status', () => {
+    renderWith(ladderOnly)
+    expect(screen.getByText('Sale in progress')).toBeTruthy()
+    expect(screen.getByText('Limit steps')).toBeTruthy()
+    expect(screen.getByText('Placed')).toBeTruthy()
+    expect(screen.getByText('Filled')).toBeTruthy()
+    expect(screen.getByText('Cancelled')).toBeTruthy()
+    expect(screen.getAllByText(/\(33%\)/)).toHaveLength(3)
+    expect(screen.getByText('Price')).toBeTruthy()
+    expect(screen.getByText('Qty')).toBeTruthy()
+  })
+
+  test('ladder-only progress labels resting steps and hides the chunks expander', () => {
+    renderWith(ladderOnly)
+    expect(screen.getByText('300 AVT on resting limit steps - waiting for fills')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /chunks/ })).toBeNull()
+  })
+
+  test('no Limit steps table when the position has no ladder', () => {
+    renderBlock({ trades: chunkTrades })
+    expect(screen.queryByText('Limit steps')).toBeNull()
+  })
+
+  test('chunks and ladder steps render together', () => {
+    renderWith({ ...progress, ladder_steps: ladderOnly.ladder_steps })
+    expect(screen.getByText('Limit steps')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /View chunks \(3\)/ })).toBeTruthy()
+  })
+})
+
 describe('ExitProgressBlock', () => {
   beforeEach(() => {
     vi.mocked(positionsApi.getTrades).mockReset()
