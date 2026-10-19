@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 
-// jsdom 28 ships `window.localStorage` / `window.sessionStorage` as empty
+// jsdom ships `window.localStorage` / `window.sessionStorage` as empty
 // objects rather than real Storage instances — `getItem` / `setItem` / `clear`
 // are undefined. Install an in-memory Web Storage implementation so tests
 // that touch localStorage behave the way they would in a real browser.
@@ -39,6 +39,22 @@ if (needsPolyfill(globalThis.sessionStorage)) {
   const ss = new MemoryStorage()
   Object.defineProperty(globalThis, 'sessionStorage', { value: ss, configurable: true, writable: true })
   Object.defineProperty(window, 'sessionStorage', { value: ss, configurable: true, writable: true })
+}
+
+// jsdom 30 ships a `URL.createObjectURL` that crashes on real Blobs
+// (`Cannot read properties of undefined (reading '_buffer')`). The app only
+// needs an opaque blob: URL string, so always stub it in tests.
+if (typeof URL.createObjectURL !== 'function' || !String(URL.createObjectURL).includes('blob:mock')) {
+  Object.defineProperty(URL, 'createObjectURL', {
+    value: () => 'blob:mock',
+    configurable: true,
+    writable: true,
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    value: () => {},
+    configurable: true,
+    writable: true,
+  })
 }
 
 // jsdom does not implement ResizeObserver, which chart components use to
