@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import Bot, Position, User
 from app.auth.dependencies import require_permission, Perm
+from app.trading_engine.ladder_exit import cancel_steps_if_position_closed, exit_size_override, prepare_market_exit
 from app.services.bot_lifecycle import (
     BotStartBlocked,
     activate_bot,
@@ -184,6 +185,7 @@ async def cancel_all_positions(
                 mark_cancelled=True,
             )
             for position in positions:
+                await db.refresh(position)  # ladder fills booked during the cancel may have closed it
                 await cancel_position_limit_close(exchange, position)
     except Exception as e:
         logger.warning(
@@ -197,8 +199,9 @@ async def cancel_all_positions(
 
     for position in positions:
         try:
-            position.status = "cancelled"
-            position.closed_at = utcnow()
+            if position.status == "open":  # never overwrite a position closed by ladder fills
+                position.status = "cancelled"
+                position.closed_at = utcnow()
             cancelled_count += 1
         except Exception as e:
             failed_count += 1
@@ -273,10 +276,7 @@ async def sell_all_positions(
 
     # Cancel resting entry/exit limits before market-selling so they cannot
     # race the market order (parity with panic sell / v3.33.1).
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
     pos_ids = [p.id for p in positions]
     try:
         await cancel_pending_orders_on_exchange(
@@ -297,7 +297,16 @@ async def sell_all_positions(
             if current_price is None:
                 raise ValueError(f"Could not fetch price for {position.product_id}")
 
-            await cancel_position_limit_close(exchange, position)
+            # Cancel every resting exit (limit close + ladder, booking ladder fills); a ladder-closed
+            # position is not sold again, a partial one sells only the unreserved base.
+            closed, free_base = await prepare_market_exit(db, exchange, position)
+            if closed:
+                sold_count += 1
+                total_profit_quote += position.profit_quote or 0.0
+                continue
+            if free_base <= 0:
+                raise ValueError("ladder step cancel failed: all base still resting; retry later")
+            override = exit_size_override(position, free_base)
 
             # Force market so limit/post-only TP configs and mid limit-close
             # states do not skip or re-rest maker orders.
@@ -307,9 +316,10 @@ async def sell_all_positions(
             trade, profit_quote, profit_pct = await engine.execute_sell(
                 position=position,
                 current_price=current_price,
-                signal_data=None,
+                signal_data={"_base_amount_override": override} if override is not None else None,
                 force_market=True,
             )
+            await cancel_steps_if_position_closed(db, exchange, position)
 
             sold_count += 1
             total_profit_quote += profit_quote

@@ -69,12 +69,17 @@ async def cancel_position(
                 await cancel_pending_orders_on_exchange(
                     db, exchange, position_ids=[position.id], mark_cancelled=True,
                 )
+                await db.refresh(position)  # ladder fills booked during the cancel may have closed it
                 await cancel_position_limit_close(exchange, position)
             except Exception as e:
                 logger.warning(
                     "cancel_position: exchange cancel failed for position %s: %s",
                     position_id, e,
                 )
+
+        if position.status != "open":  # closed by booked ladder fills: never overwrite with 'cancelled'
+            await db.commit()
+            return {"message": f"Position {position_id} was already closed by filled limit-ladder steps"}
 
         position.status = "cancelled"
         position.closed_at = utcnow()
