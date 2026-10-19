@@ -2182,7 +2182,8 @@ CREATE TABLE trading.accounts (
     rebalance_target_usdt_pct double precision DEFAULT 0.0,
     min_balance_usdt double precision DEFAULT 0.0,
     speculative_allocation_pct double precision DEFAULT 0.0 NOT NULL,
-    speculative_calibration_last_alerted_at timestamp without time zone
+    speculative_calibration_last_alerted_at timestamp without time zone,
+    auto_liquidate_blacklisted boolean DEFAULT false NOT NULL
 );
 
 
@@ -2417,7 +2418,15 @@ CREATE TABLE trading.bot_rebalancer_groups (
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     adaptive_enabled boolean DEFAULT false NOT NULL,
-    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL
+    adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL,
+    max_floor_pct double precision,
+    dynamic_max_enabled boolean DEFAULT false NOT NULL,
+    dynamic_max_suggest_only boolean DEFAULT true NOT NULL,
+    dm_effective_max_pct double precision,
+    dm_stress double precision,
+    dm_calm_streak integer,
+    dm_state character varying(10),
+    dm_computed_at timestamp without time zone
 );
 
 
