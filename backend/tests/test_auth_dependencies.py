@@ -5,7 +5,7 @@ from app.utils.timeutil import utcnow
 from datetime import timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException
-from jose import jwt
+import jwt
 
 from app.auth.dependencies import (
     check_token_revocation,
@@ -20,7 +20,7 @@ from app.auth.dependencies import (
 # Helpers
 # ---------------------------------------------------------------------------
 
-TEST_SECRET = "test-secret-key-for-unit-tests"
+TEST_SECRET = "test-secret-key-for-unit-tests-32b+"
 TEST_ALGORITHM = "HS256"
 
 
@@ -69,7 +69,7 @@ class TestDecodeToken:
 
     def test_invalid_signature_raises_401(self, mock_settings):
         payload = {"sub": "1", "type": "access", "exp": utcnow() + timedelta(hours=1)}
-        token = _make_token(payload, secret="wrong-secret")
+        token = _make_token(payload, secret="wrong-secret-wrong-secret-wrong-secret")
 
         with pytest.raises(HTTPException) as exc_info:
             decode_token(token)
@@ -95,7 +95,7 @@ class TestDecodeToken:
         """A bad-signature (non-expiry) token IS suspicious — keep it at warning."""
         import logging
         token = _make_token({"sub": "1", "type": "access", "exp": utcnow() + timedelta(hours=1)},
-                            secret="wrong-secret")
+                            secret="wrong-secret-wrong-secret-wrong-secret")
         with caplog.at_level(logging.DEBUG, logger="app.auth.dependencies"):
             with pytest.raises(HTTPException):
                 decode_token(token)

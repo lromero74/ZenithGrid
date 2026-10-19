@@ -386,7 +386,7 @@ class TestMfaVerify:
     async def test_verify_login_invalid_token_raises_401(self):
         """Failure: invalid JWT MFA token raises 401."""
         from app.auth_routers.mfa_totp_router import mfa_verify
-        from jose import JWTError
+        import jwt
 
         request = MagicMock()
         request.mfa_token = "invalid_token"
@@ -401,7 +401,7 @@ class TestMfaVerify:
             "app.auth_routers.mfa_totp_router._record_mfa_attempt",
         ), patch(
             "app.auth_routers.mfa_totp_router.jwt.decode",
-            side_effect=JWTError("expired"),
+            side_effect=jwt.PyJWTError("expired"),
         ), patch(
             "app.auth_routers.mfa_totp_router.settings",
             MagicMock(jwt_secret_key="secret", jwt_algorithm="HS256"),
