@@ -319,3 +319,36 @@ describe('per-safety-order conditions (toggle-gated)', () => {
     expect(so1.textContent).not.toMatch(/server: TF below global/i)
   })
 })
+
+
+describe('thin-book exit mode (slippage guard)', () => {
+  it('is hidden until the slippage guard is on', () => {
+    renderForm(vi.fn(), { slippage_guard: false })
+    expect(screen.queryByLabelText('Thin-Book Exit')).toBeNull()
+  })
+
+  it('defaults to market chunks and hides ladder inputs', () => {
+    renderForm(vi.fn(), { slippage_guard: true })
+    const select = screen.getByLabelText('Thin-Book Exit') as HTMLSelectElement
+    expect(select.value).toBe('market_chunks')
+    expect(screen.queryByText('Ladder Steps')).toBeNull()
+  })
+
+  it('selecting limit ladder saves the mode', () => {
+    const onChange = vi.fn()
+    renderForm(onChange, { slippage_guard: true })
+    fireEvent.change(screen.getByLabelText('Thin-Book Exit'), { target: { value: 'limit_ladder' } })
+    const saved = onChange.mock.calls.at(-1)[0] as Record<string, unknown>
+    expect(saved.thin_book_exit_mode).toBe('limit_ladder')
+  })
+
+  it('shows steps and step % inputs in ladder mode and saves integer steps', () => {
+    const onChange = vi.fn()
+    renderForm(onChange, { slippage_guard: true, thin_book_exit_mode: 'limit_ladder' })
+    expect(screen.getByText('Ladder Step %')).toBeInTheDocument()
+    const stepsInput = screen.getByText('Ladder Steps').closest('div')!.querySelector('input')!
+    fireEvent.change(stepsInput, { target: { value: '4' } })
+    const saved = onChange.mock.calls.at(-1)[0] as Record<string, unknown>
+    expect(saved.thin_book_ladder_steps).toBe(4)
+  })
+})

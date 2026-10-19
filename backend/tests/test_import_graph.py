@@ -51,6 +51,7 @@ PINNED_DEFERRED_SCCS = (
         "app.services.pending_order_cancel",
         "app.services.rebalance.rebalance_monitor",
         "app.services.seasonality_service",
+        "app.trading_engine.ladder_exit",  # prepare_market_exit defers pending_order_cancel, which defers ladder_exit
         "app.trading_engine.sell_executor",
         "app.trading_engine.sell_executor_short",
         "app.trading_engine.signal_processor",

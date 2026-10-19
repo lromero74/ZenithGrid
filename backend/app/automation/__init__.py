@@ -27,6 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AutomationRule, Bot, Position
+from app.trading_engine.ladder_exit import cancel_steps_if_position_closed, exit_size_override, prepare_market_exit
 from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
@@ -202,10 +203,7 @@ async def execute_sell_all_positions(
     exchange: Any,
 ) -> str:
     """Market-sell all open positions for a bot or all bots on the account."""
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
+    from app.services.pending_order_cancel import cancel_pending_orders_on_exchange
     from app.strategies import StrategyRegistry
     from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
@@ -237,14 +235,25 @@ async def execute_sell_all_positions(
             if not bot:
                 continue
 
-            await cancel_position_limit_close(exchange, pos)
+            closed, free_base = await prepare_market_exit(db, exchange, pos)
+            if closed:  # booked ladder fills already closed it: nothing to sell
+                sold += 1
+                continue
+            if free_base <= 0:
+                logger.error(f"Position {pos.id}: ladder step cancel failed, all base resting; retry later")
+                continue
+            override = exit_size_override(pos, free_base)
 
             strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
             engine = StrategyTradingEngine(
                 db=db, exchange=exchange, bot=bot, strategy=strategy,
                 product_id=pos.product_id,
             )
-            trade, _, _ = await engine.execute_sell(pos, price, force_market=True)
+            trade, _, _ = await engine.execute_sell(
+                pos, price, signal_data={"_base_amount_override": override} if override is not None else None,
+                force_market=True,
+            )
+            await cancel_steps_if_position_closed(db, exchange, pos)
             if trade is not None or getattr(pos, "status", None) == "closed":
                 sold += 1
         except Exception as e:
