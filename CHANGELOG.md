@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [v3.63.19] - 2026-10-18
+
+### Added
+
+- New optional take-profit mode for thin order books: "Limit steps". When a
+  take-profit sale is too big for the order book, the bot can place a few
+  resting limit sell orders at and above your profit floor instead of selling
+  in market chunks. The "Sale in progress" panel shows each step's price,
+  amount and status. Off by default; turn it on per bot under the slippage
+  guard settings. Paper accounts keep using market chunks.
+
+### Changed
+
+- Every way of closing a deal (stop-loss, failsafe, panic sell, sell-all,
+  manual close) now first cancels any resting exit orders and records any
+  fills, so a sale is never counted twice or missed.
+
 ## [v3.63.18] - 2026-10-18
 
 ### Security

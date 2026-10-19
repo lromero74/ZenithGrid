@@ -49,6 +49,9 @@ export interface StrategyConfig {
   slippage_guard?: boolean;
   max_buy_slippage_pct?: number;
   max_sell_slippage_pct?: number;
+  thin_book_exit_mode?: 'market_chunks' | 'limit_ladder';
+  thin_book_ladder_steps?: number;
+  thin_book_ladder_step_pct?: number;
   risk_tolerance?: string;
   // execution
   base_execution_type?: string;

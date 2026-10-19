@@ -79,6 +79,8 @@ async def _gates(ctx, sig, protective=False, cfg=CFG, pos=None):
     with patch("app.trading_engine.signal_processor.sell_decision._verify_mark_profit_allows_sell",
                new_callable=AsyncMock, return_value=(True, "")), \
          patch("app.trading_engine.signal_processor.sell_decision._record_signal", new_callable=AsyncMock), \
+         patch("app.trading_engine.signal_processor.sell_decision.has_active_ladder",
+               new_callable=AsyncMock, return_value=False), \
          patch("app.trading_engine.chunked_exit.get_product_minimums",
                new_callable=AsyncMock, return_value=MINS):
         return await _check_sell_gates(ctx, pos or _pos(), sig, cfg, protective)
