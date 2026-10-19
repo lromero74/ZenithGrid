@@ -9,6 +9,7 @@ next flush; the loop never dies on an iteration failure.
 """
 
 import asyncio
+import gc
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -456,10 +457,18 @@ class TestBoundEvictionCost:
         oldest_key = ("P000-USD", "FIVE_MINUTE", BASE_START)
 
         # CPU time, not wall time: other processes loading the machine must not fail
-        # this; a quadratic eviction would still blow far past the bound.
-        started = time.process_time()
-        assert pipeline.persist_closed_history(batch(cap, 10_000)) == 10_000
-        elapsed = time.process_time() - started
+        # this; a quadratic eviction would still blow far past the bound. The cyclic GC
+        # is paused for the measurement: a full-suite heap makes one collection cost more
+        # than the bound, which says nothing about the eviction algorithm under test.
+        next_batch = batch(cap, 10_000)
+        gc.collect()
+        gc.disable()
+        try:
+            started = time.process_time()
+            assert pipeline.persist_closed_history(next_batch) == 10_000
+            elapsed = time.process_time() - started
+        finally:
+            gc.enable()
 
         assert elapsed < 0.25, f"eviction blocked the loop for {elapsed:.2f}s CPU"
         assert pipeline.history_buffer_depth() == cap
