@@ -117,7 +117,7 @@ class TestDismissEndpoint:
     async def test_expired_token_rejected(self, db_session, owner_user_account):
         user, account = owner_user_account
         from datetime import timedelta
-        from jose import jwt
+        import jwt
         from app.config import settings
 
         # Manually forge an expired token.
@@ -144,7 +144,7 @@ class TestDismissEndpoint:
         access token) must not be accepted."""
         user, account = owner_user_account
         from datetime import timedelta
-        from jose import jwt
+        import jwt
         from app.config import settings
         access_like = jwt.encode(
             {

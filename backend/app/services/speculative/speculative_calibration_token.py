@@ -24,7 +24,7 @@ from datetime import timedelta
 from typing import Optional
 from urllib.parse import quote
 
-from jose import JWTError, jwt
+import jwt
 
 from app.config import settings
 
@@ -71,7 +71,7 @@ def decode_dismiss_token(token: str) -> Optional[dict]:
             token, settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
         )
-    except JWTError:
+    except jwt.PyJWTError:
         return None
     except Exception:
         # Defensive — some jwt backends raise generic ValueErrors on bad input.

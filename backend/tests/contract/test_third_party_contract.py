@@ -651,12 +651,11 @@ async def test_ai_providers_list_models():
             raise ThirdPartyContractChanged(f"{label}: client construction failed: {exc}") from exc
         try:
             if provider == "gemini":
-                # No list method on the app's per-request wrapper (it avoids
-                # module-global configure for thread safety); the hourly
-                # single-threaded canary configures explicitly instead.
-                google_genai = pytest.importorskip("google.generativeai")
-                google_genai.configure(api_key=client.api_key)
-                models = await asyncio.to_thread(google_genai.list_models)
+                # No list method on the app's per-request wrapper; the canary
+                # builds a google-genai client with the same key instead.
+                google_genai = pytest.importorskip("google.genai")
+                genai_client = google_genai.Client(api_key=client.api_key)
+                models = await asyncio.to_thread(lambda: list(genai_client.models.list()))
                 names = [m.name for m in models]
             else:
                 # Anthropic + all OpenAI-compatible clients (openai/grok/groq).

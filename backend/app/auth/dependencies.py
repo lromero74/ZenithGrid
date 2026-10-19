@@ -14,8 +14,7 @@ from typing import Dict, Optional, Tuple
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
-from jose.exceptions import ExpiredSignatureError
+import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -40,8 +39,8 @@ def decode_token(token: str) -> dict:
             algorithms=[settings.jwt_algorithm],
         )
         return payload
-    except JWTError as e:
-        if isinstance(e, ExpiredSignatureError):
+    except jwt.PyJWTError as e:
+        if isinstance(e, jwt.ExpiredSignatureError):
             # Routine: access tokens expire by design and the client silently
             # refreshes. Debug-level so it doesn't masquerade as a real error.
             logger.debug("JWT expired (client will refresh)")

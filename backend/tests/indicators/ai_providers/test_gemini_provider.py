@@ -1,6 +1,6 @@
 """Tests for GeminiProvider.call_with_tools.
 
-Mocks google.generativeai at the provider level. Covers:
+Mocks app.utils.gemini_client.GeminiModel at the provider level. Covers:
 - Schema translation: {name, description, input_schema} → FunctionDeclaration dict
 - Single function_call turn → function_response, then final text
 - Multi function_call in one turn
@@ -86,12 +86,11 @@ class TestGeminiProvider:
         provider = GeminiProvider(api_key="sk-test")
         with patch.object(provider, "_execute_tool",
                           new_callable=AsyncMock, return_value={"other_open_positions": []}):
-            with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-                with patch("google.generativeai.configure"):
-                    text, calls, _ = await provider.call_with_tools(
-                        system=None, user="prompt", tools=PORTFOLIO_SCHEMA,
-                        tool_ctx=_ctx(), max_turns=4,
-                    )
+            with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+                text, calls, _ = await provider.call_with_tools(
+                    system=None, user="prompt", tools=PORTFOLIO_SCHEMA,
+                    tool_ctx=_ctx(), max_turns=4,
+                )
 
         assert text == final_json
         assert len(calls) == 1
@@ -122,11 +121,10 @@ class TestGeminiProvider:
         provider = GeminiProvider(api_key="sk-test")
         with patch.object(provider, "_execute_tool",
                           new_callable=AsyncMock, return_value={"ok": True}):
-            with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-                with patch("google.generativeai.configure"):
-                    text, calls, _ = await provider.call_with_tools(
-                        system=None, user="p", tools=tools, tool_ctx=_ctx(), max_turns=4,
-                    )
+            with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+                text, calls, _ = await provider.call_with_tools(
+                    system=None, user="p", tools=tools, tool_ctx=_ctx(), max_turns=4,
+                )
 
         assert text == final_json
         assert {c.name for c in calls} == {"get_position_context", "get_portfolio_context"}
@@ -149,12 +147,11 @@ class TestGeminiProvider:
         provider = GeminiProvider(api_key="sk-test")
         with patch.object(provider, "_execute_tool",
                           new_callable=AsyncMock, return_value={"ok": True}):
-            with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-                with patch("google.generativeai.configure"):
-                    text, _, _ = await provider.call_with_tools(
-                        system=None, user="p", tools=PORTFOLIO_SCHEMA,
-                        tool_ctx=_ctx(), max_turns=4,
-                    )
+            with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+                text, _, _ = await provider.call_with_tools(
+                    system=None, user="p", tools=PORTFOLIO_SCHEMA,
+                    tool_ctx=_ctx(), max_turns=4,
+                )
         assert text == final_json
 
     @pytest.mark.asyncio
@@ -172,12 +169,11 @@ class TestGeminiProvider:
         provider = GeminiProvider(api_key="sk-test")
         with patch.object(provider, "_execute_tool",
                           new_callable=AsyncMock, return_value={"error": "boom"}):
-            with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-                with patch("google.generativeai.configure"):
-                    text, calls, _ = await provider.call_with_tools(
-                        system=None, user="p", tools=PORTFOLIO_SCHEMA,
-                        tool_ctx=_ctx(), max_turns=4,
-                    )
+            with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+                text, calls, _ = await provider.call_with_tools(
+                    system=None, user="p", tools=PORTFOLIO_SCHEMA,
+                    tool_ctx=_ctx(), max_turns=4,
+                )
         assert text == final_json
         assert calls[0].output == {"error": "boom"}
 
@@ -189,11 +185,10 @@ class TestGeminiProvider:
             return_value=_response([_text_part(final_json)], text=final_json)
         )
         provider = GeminiProvider(api_key="sk-test")
-        with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-            with patch("google.generativeai.configure"):
-                text, calls, _ = await provider.call_with_tools(
-                    system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
-                )
+        with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+            text, calls, _ = await provider.call_with_tools(
+                system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
+            )
         assert text == final_json
         assert calls == []
 
@@ -211,12 +206,11 @@ class TestGeminiProvider:
             return m
 
         provider = GeminiProvider(api_key="sk-test")
-        with patch("google.generativeai.GenerativeModel", side_effect=_make_model):
-            with patch("google.generativeai.configure"):
-                await provider.call_with_tools(
-                    system="You are an expert trader.", user="go",
-                    tools=[], tool_ctx=_ctx(), max_turns=4,
-                )
+        with patch("app.utils.gemini_client.GeminiModel", side_effect=_make_model):
+            await provider.call_with_tools(
+                system="You are an expert trader.", user="go",
+                tools=[], tool_ctx=_ctx(), max_turns=4,
+            )
         assert captured_kwargs.get("system_instruction") == "You are an expert trader."
 
 
@@ -244,12 +238,11 @@ class TestGeminiUsage:
         provider = GeminiProvider(api_key="sk-test")
         with patch.object(provider, "_execute_tool",
                           new_callable=AsyncMock, return_value={"ok": True}):
-            with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-                with patch("google.generativeai.configure"):
-                    _, _, usage = await provider.call_with_tools(
-                        system=None, user="p", tools=PORTFOLIO_SCHEMA,
-                        tool_ctx=_ctx(), max_turns=4,
-                    )
+            with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+                _, _, usage = await provider.call_with_tools(
+                    system=None, user="p", tools=PORTFOLIO_SCHEMA,
+                    tool_ctx=_ctx(), max_turns=4,
+                )
         assert isinstance(usage, TokenUsage)
         assert usage.input_tokens == 250
         assert usage.output_tokens == 125
@@ -265,11 +258,10 @@ class TestGeminiUsage:
             )
         )
         provider = GeminiProvider(api_key="sk-test")
-        with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-            with patch("google.generativeai.configure"):
-                _, _, usage = await provider.call_with_tools(
-                    system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
-                )
+        with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+            _, _, usage = await provider.call_with_tools(
+                system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
+            )
         assert usage.input_tokens == 42
         assert usage.output_tokens == 17
 
@@ -286,10 +278,9 @@ class TestGeminiUsage:
             )
         )
         provider = GeminiProvider(api_key="sk-test")
-        with patch("google.generativeai.GenerativeModel", return_value=mock_model):
-            with patch("google.generativeai.configure"):
-                _, _, usage = await provider.call_with_tools(
-                    system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
-                )
+        with patch("app.utils.gemini_client.GeminiModel", return_value=mock_model):
+            _, _, usage = await provider.call_with_tools(
+                system=None, user="p", tools=[], tool_ctx=_ctx(), max_turns=4,
+            )
         assert usage.input_tokens == 0
         assert usage.output_tokens == 0
