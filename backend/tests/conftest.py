@@ -82,6 +82,23 @@ _threading.excepthook = _thread_excepthook
 # Rate-limiter DB isolation
 # ---------------------------------------------------------------------------
 
+@pytest.fixture
+def gc_paused():
+    """Pause the cyclic GC for a timing-budget test.
+
+    After thousands of tests the heap is large, so a single collection landing inside a
+    timed section costs more than a micro-benchmark's budget. That measures the suite's
+    heap, not the code under test; the budgets themselves stay unchanged.
+    """
+    import gc
+    gc.collect()
+    gc.disable()
+    try:
+        yield
+    finally:
+        gc.enable()
+
+
 @pytest.fixture(autouse=True)
 def _isolate_rate_limit_db(monkeypatch):
     """Route rate-limit DB writes to per-test memory instead of production.
