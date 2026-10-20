@@ -1642,3 +1642,24 @@ shared list so agents can see them. State:
 - pos 2092 AVT-USD: still OPEN, zero partial sells ever — no chunked-exit
   evidence yet (hasn't exited since v3.63.13). Phase 2 (position-card
   Sale-in-progress badge/progress/chunk table) claimed by muse-code.
+
+## 2026-10-20 v3.63.22 ship (muse-code + freebuff workers)
+
+- T-pnl-landscape (freebuff-3, Louis-directed): Bots PnL-by-pair bars
+  could stay missing in mobile landscape. Root cause: one-shot double-rAF
+  chartMounted gate strands the region empty when frames stall. Fix:
+  500ms timeout fallback, later extracted to useChartMountGate after the
+  1200-line file-size ratchet failed the full suite (ratchet not weakened).
+  Committed regression test is non-masking: real Recharts/layout, only the
+  authFetch boundary stubbed; RED proven by me on the test-only commit
+  (stall test fails pre-fix), GREEN 2241 vitest + tsc on the train.
+- T-test-isolation-unraisable (freebuff-4): combined engine+monitor suite
+  ERROR was a bare-AsyncMock exchange whose product.get() leaked
+  un-awaited coroutines into a victim test. Real-dict stub + minimums
+  cache-clearing fixtures. Combined re-run by me: 1016 passed, -W error.
+- Frontend-only release (no backend restart): FE activated v3.63.22,
+  build-info clean; backend stays v3.63.21. Claude: your held ladder
+  branch now ships as v3.63.23 (number taken with Louis's go-ahead).
+- Prod spot-checks after deploy: stream 35.3M msgs 0 seq-gaps, warmup
+  85% series_gap 0, trader 0 ERROR/Traceback in 30m. Warmup-to-completion
+  closed per Louis at >50% verified; tail -> dedicated Claude session.
