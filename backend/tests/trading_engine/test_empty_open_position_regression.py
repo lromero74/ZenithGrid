@@ -15,6 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from app.cache import api_cache
 from app.market_stream.entry_authorizer import (
     EntryAttemptCompleteOutcome,
     EntryAttemptReleaseOutcome,
@@ -47,6 +48,18 @@ def _exchange():
     exchange = AsyncMock()
     exchange.get_btc_usd_price.return_value = 1.0
     exchange.is_paper_trading = MagicMock(return_value=True)
+    # get_product must return a real dict: production get_product_minimums
+    # calls product.get(...) synchronously. A bare AsyncMock returns an
+    # AsyncMock product whose .get() creates un-awaited coroutines that leak
+    # into later tests under -W error (see T-test-isolation-unraisable).
+    exchange.get_product.return_value = {
+        "quote_min_size": "1.00",
+        "base_min_size": "0.00000001",
+        "quote_currency_id": "USDC",
+        "base_currency_id": "XSGD",
+        "quote_increment": "0.01",
+        "base_increment": "0.00000001",
+    }
     return exchange
 
 
@@ -120,6 +133,15 @@ def _preflight_patches():
             return_value=(True, ""),
         ),
     )
+
+
+@pytest.fixture(autouse=True)
+async def _clear_minimums_cache():
+    """get_product_minimums memoizes per product for an hour: clear XSGD-USDC
+    so each test sees its own exchange fake, not a cached dict."""
+    await api_cache.delete("product_minimums_XSGD-USDC")
+    yield
+    await api_cache.delete("product_minimums_XSGD-USDC")
 
 
 async def _assert_single_failed_empty_position(db_session):

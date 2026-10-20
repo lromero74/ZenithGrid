@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.cache import api_cache
 from app.market_stream.entry_authorizer import (
     EntryAttemptCompleteOutcome,
     EntryAttemptReleaseOutcome,
@@ -42,6 +43,15 @@ def _stub_restricted_pair_guard():
         yield
 
 
+@pytest.fixture(autouse=True)
+async def _clear_minimums_cache():
+    """get_product_minimums memoizes per product for an hour: clear BTC-USD
+    so each test sees its own exchange fake, not a cached dict."""
+    await api_cache.delete("product_minimums_BTC-USD")
+    yield
+    await api_cache.delete("product_minimums_BTC-USD")
+
+
 def _session(authorizer=None):
     decision = ExecutionDecision(10, 41, 7, "BTC-USD", "ONE_MINUTE", 1_784_067_000, "base_order")
     request = EntryAuthorizationRequest(
@@ -61,6 +71,18 @@ def _session(authorizer=None):
 def _context(session):
     db = AsyncMock()
     exchange = AsyncMock()
+    # get_product must return a real dict: production get_product_minimums
+    # calls product.get(...) synchronously. A bare AsyncMock returns an
+    # AsyncMock product whose .get() creates un-awaited coroutines that leak
+    # into later tests under -W error (see T-test-isolation-unraisable).
+    exchange.get_product.return_value = {
+        "quote_min_size": "1.00",
+        "base_min_size": "0.00000001",
+        "quote_currency_id": "USD",
+        "base_currency_id": "BTC",
+        "quote_increment": "0.01",
+        "base_increment": "0.00000001",
+    }
     exchange.get_btc_usd_price.return_value = 50_000.0
     bot = MagicMock(
         id=41,
