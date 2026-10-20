@@ -2,7 +2,7 @@
 
 Translates canonical Anthropic-style tool schemas into Gemini's FunctionDeclaration
 dicts. The SDK accepts `tools=[{"function_declarations": [...]}]` on the model
-constructor.
+constructor (app.utils.gemini_client wraps the google-genai SDK).
 
 Loop protocol:
 1. start_chat(...) to get a stateful chat object that preserves history.
@@ -12,7 +12,7 @@ Loop protocol:
 3. If any part is a function_call, execute the tool and reply with a
    `function_response` part. Otherwise return the first text.
 
-System prompt is passed as `system_instruction=` to GenerativeModel.
+System prompt is passed as `system_instruction=` to the model.
 """
 
 from __future__ import annotations
@@ -89,9 +89,8 @@ class GeminiProvider:
         tool_ctx: "ToolContext",
         max_turns: int = 4,
     ) -> Tuple[str, List[NormalizedToolCall], TokenUsage]:
-        import google.generativeai as genai
+        from app.utils.gemini_client import GeminiModel
 
-        genai.configure(api_key=self.api_key)
         tool_decls = translate_schema(tools)
 
         model_kwargs: Dict[str, Any] = {}
@@ -100,7 +99,7 @@ class GeminiProvider:
         if tool_decls:
             model_kwargs["tools"] = [{"function_declarations": tool_decls}]
 
-        model = genai.GenerativeModel(self.model, **model_kwargs)
+        model = GeminiModel(self.api_key, self.model, **model_kwargs)
         usage = TokenUsage()
 
         # No-tools path: plain generate_content_async, no chat state needed.

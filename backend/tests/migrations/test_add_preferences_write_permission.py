@@ -3,8 +3,11 @@
 import importlib.util
 import os
 import sqlite3
+from contextlib import closing
 import sys
 from unittest.mock import patch
+
+import pytest
 
 _MIGRATIONS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "migrations"))
 _ROOT = os.path.abspath(os.path.join(_MIGRATIONS_DIR, "..", ".."))
@@ -34,12 +37,15 @@ def _load():
 migration = _load()
 
 
-def _db():
-    conn = sqlite3.connect(":memory:")
-    conn.executescript(_SCHEMA)
-    conn.executemany("INSERT INTO roles (name) VALUES (?)", [(r,) for r in _ROLES])
-    conn.commit()
-    return conn
+@pytest.fixture
+def conn():
+    """In-memory DB with the roles seeded; always closed (py3.13 warns on unclosed sqlite3 connections)."""
+    c = sqlite3.connect(":memory:")
+    c.executescript(_SCHEMA)
+    c.executemany("INSERT INTO roles (name) VALUES (?)", [(r,) for r in _ROLES])
+    c.commit()
+    yield c
+    c.close()
 
 
 def _granted(conn):
@@ -51,15 +57,13 @@ def _granted(conn):
 
 
 class TestPreferencesWriteMigration:
-    def test_creates_permission_and_grants_non_viewer_roles(self):
-        conn = _db()
+    def test_creates_permission_and_grants_non_viewer_roles(self, conn):
         with patch.object(migration, "is_postgres", return_value=False):
             migration.run(conn)
         assert _granted(conn) == {"trader", "paper_trader", "admin", "super_admin"}
         assert "viewer" not in _granted(conn)
 
-    def test_idempotent_run_twice(self):
-        conn = _db()
+    def test_idempotent_run_twice(self, conn):
         with patch.object(migration, "is_postgres", return_value=False):
             migration.run(conn)
             migration.run(conn)
@@ -68,12 +72,12 @@ class TestPreferencesWriteMigration:
         assert conn.execute("SELECT COUNT(*) FROM role_permissions").fetchone()[0] == 4
 
     def test_missing_roles_are_skipped(self):
-        conn = sqlite3.connect(":memory:")
-        conn.executescript(_SCHEMA)
-        conn.execute("INSERT INTO roles (name) VALUES ('trader')")
-        with patch.object(migration, "is_postgres", return_value=False):
-            migration.run(conn)
-        assert _granted(conn) == {"trader"}
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.executescript(_SCHEMA)
+            conn.execute("INSERT INTO roles (name) VALUES ('trader')")
+            with patch.object(migration, "is_postgres", return_value=False):
+                migration.run(conn)
+            assert _granted(conn) == {"trader"}
 
 
 class TestSeedPaths:

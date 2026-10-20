@@ -5,9 +5,9 @@
  */
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
-  accountApi, autoBuyApi, rebalanceApi, dustApi,
+  accountApi, autoBuyApi, rebalanceApi, dustApi, blacklistLiquidationApi,
   type AutoBuySettings, type RebalanceSettings, type RebalanceStatus,
-  type DustSweepSettings,
+  type DustSweepSettings, type BlacklistLiquidationSettings,
 } from '../../services/api'
 import { usePermission } from '../../hooks/usePermission'
 import {
@@ -61,6 +61,7 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
   )
   const [sweeping, setSweeping] = useState<number | null>(null)
   const [dustOpen, setDustOpen] = useState<Record<number, boolean>>({})
+  const [blacklistLiquidation, setBlacklistLiquidation] = useState<Record<number, BlacklistLiquidationSettings>>({})
   const [loading, setLoading] = useState(!cacheRef.current)
   const fetchingIdentityRef = useRef<string | null>(null)
   const requestIdentityRef = useRef('')
@@ -88,6 +89,7 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
       setAutoBuySettings({})
       setRebalanceSettings({})
       setDustSettings({})
+      setBlacklistLiquidation({})
       setStatuses({})
       setMessage(null)
       setSaving(null)
@@ -168,7 +170,16 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
           return { accountId: account.id, data: null }
         }
       })),
-    ]).then(([abResults, rbResults, dustResults]) => {
+      Promise.all(cexAccounts.map(async (account) => {
+        try {
+          const data = await blacklistLiquidationApi.getSettings(account.id)
+          return { accountId: account.id, data }
+        } catch (err) {
+          console.error(`Failed to load blacklist liquidation settings for account ${account.id}:`, err)
+          return { accountId: account.id, data: null }
+        }
+      })),
+    ]).then(([abResults, rbResults, dustResults, blResults]) => {
       if (!active || requestIdentityRef.current !== requestIdentity) return
       const abMap: Record<number, AutoBuySettings> = {}
       abResults.forEach(({ accountId, data }) => { if (data) abMap[accountId] = data })
@@ -181,6 +192,10 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
       const dustMap: Record<number, DustSweepSettings> = {}
       dustResults.forEach(({ accountId, data }) => { if (data) dustMap[accountId] = data })
       setDustSettings(dustMap)
+
+      const blMap: Record<number, BlacklistLiquidationSettings> = {}
+      blResults.forEach(({ accountId, data }) => { if (data) blMap[accountId] = data })
+      setBlacklistLiquidation(blMap)
 
       const nextCache: PortfolioCache = {
         version: 3,
@@ -556,6 +571,39 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
     }
   }
 
+  // ─── Blacklist liquidation handlers ─────────────────────────────────────────
+
+  const handleBlacklistLiquidationSave = async (accountId: number, updates: { auto_liquidate_blacklisted: boolean }) => {
+    const actionIdentity = requestIdentityRef.current
+    // Optimistic local update so the toggle feels instant
+    setBlacklistLiquidation(prev => ({
+      ...prev,
+      [accountId]: { ...prev[accountId], ...updates },
+    }))
+    try {
+      const result = await blacklistLiquidationApi.updateSettings(accountId, updates)
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
+      setBlacklistLiquidation(prev => ({
+        ...prev,
+        [accountId]: { ...prev[accountId], ...result },
+      }))
+      setMessage({ type: 'success', text: 'Blacklist liquidation settings saved' })
+      setTimeout(() => {
+        if (requestIdentityRef.current === actionIdentity) setMessage(null)
+      }, 3000)
+    } catch (err) {
+      if (!actionIdentity || requestIdentityRef.current !== actionIdentity) return
+      // Revert on failure — reload the server value
+      try {
+        const refreshed = await blacklistLiquidationApi.getSettings(accountId)
+        if (requestIdentityRef.current !== actionIdentity) return
+        setBlacklistLiquidation(prev => ({ ...prev, [accountId]: refreshed }))
+      } catch { /* ignore reload error */ }
+      if (requestIdentityRef.current !== actionIdentity) return
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save blacklist liquidation settings' })
+    }
+  }
+
   const toggleDustOpen = (accountId: number) => {
     setDustOpen(prev => {
       const newVal = !prev[accountId]
@@ -607,5 +655,7 @@ export function usePortfolioManagement(accounts: Account[], userId: number) {
     handleDustSettingsSave,
     handleSweepNow,
     toggleDustOpen,
+    blacklistLiquidation,
+    handleBlacklistLiquidationSave,
   }
 }

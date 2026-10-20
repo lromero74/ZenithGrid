@@ -115,6 +115,7 @@ import {
   accountValueApi,
   reportsApi,
   transfersApi,
+  blacklistLiquidationApi,
 } from './api'
 
 const apiInternals = () => api as typeof api & TestApiInternals
@@ -602,6 +603,26 @@ describe('positionsApi', () => {
     expect(api.get).toHaveBeenCalledWith('/positions/completed/stats', { params: {} })
   })
 
+  test('getExitProgress scopes the request to an account', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { 7: { sold_base: 10, chunks: 1 } } })
+
+    const result = await positionsApi.getExitProgress(5)
+    expect(api.get).toHaveBeenCalledWith('/positions/exit-progress/by-account', {
+      params: { account_id: 5 },
+    })
+    expect(result).toEqual({ 7: { sold_base: 10, chunks: 1 } })
+  })
+
+  test('getBlacklistedByAccount scopes the request to an account', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { position_ids: [7] } })
+
+    const result = await positionsApi.getBlacklistedByAccount(5)
+    expect(api.get).toHaveBeenCalledWith('/positions/blacklisted/by-account', {
+      params: { account_id: 5 },
+    })
+    expect(result).toEqual({ position_ids: [7] })
+  })
+
   test('getPageSummary always scopes the consolidated request to an account', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: { completed_stats: {}, realized_pnl: {}, balances: {} } })
 
@@ -873,6 +894,31 @@ describe('accountApi', () => {
     const result = await accountApi.getConversionStatus('abc')
     expect(api.get).toHaveBeenCalledWith('/account/conversion-status/abc')
     expect(result.status).toBe('running')
+  })
+})
+
+describe('blacklistLiquidationApi', () => {
+  beforeEach(() => {
+    vi.mocked(api.get).mockReset()
+    vi.mocked(api.put).mockReset()
+  })
+
+  test('getSettings calls the account-scoped endpoint', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { auto_liquidate_blacklisted: true } })
+
+    const result = await blacklistLiquidationApi.getSettings(5)
+    expect(api.get).toHaveBeenCalledWith('/accounts/5/blacklist-liquidation-settings')
+    expect(result).toEqual({ auto_liquidate_blacklisted: true })
+  })
+
+  test('updateSettings sends the toggle body', async () => {
+    vi.mocked(api.put).mockResolvedValue({ data: { auto_liquidate_blacklisted: false } })
+
+    const result = await blacklistLiquidationApi.updateSettings(5, { auto_liquidate_blacklisted: false })
+    expect(api.put).toHaveBeenCalledWith('/accounts/5/blacklist-liquidation-settings', {
+      auto_liquidate_blacklisted: false,
+    })
+    expect(result).toEqual({ auto_liquidate_blacklisted: false })
   })
 })
 

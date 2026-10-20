@@ -2,6 +2,117 @@
 
 ## [Unreleased]
 
+## [v3.63.22] - 2026-10-20
+
+### Fixed
+
+- PnL by pair chart could stay empty on mobile in landscape — it now
+  always appears, even when the phone stalls animation frames.
+
+## [v3.63.21] - 2026-10-18
+
+### Security
+
+- Updated the market-data connection library and the Ethereum library to
+  their latest compatible releases, and removed three unused libraries.
+
+## [v3.63.20] - 2026-10-18
+
+### Security
+
+- Updated the web app's libraries to their latest compatible releases. A
+  security scan of everything the browser loads now reports no known
+  vulnerabilities.
+
+## [v3.63.19] - 2026-10-18
+
+### Added
+
+- New optional take-profit mode for thin order books: "Limit steps". When a
+  take-profit sale is too big for the order book, the bot can place a few
+  resting limit sell orders at and above your profit floor instead of selling
+  in market chunks. The "Sale in progress" panel shows each step's price,
+  amount and status. Off by default; turn it on per bot under the slippage
+  guard settings. Paper accounts keep using market chunks.
+
+### Changed
+
+- Every way of closing a deal (stop-loss, failsafe, panic sell, sell-all,
+  manual close) now first cancels any resting exit orders and records any
+  fills, so a sale is never counted twice or missed.
+
+## [v3.63.18] - 2026-10-18
+
+### Security
+
+- Updated the backend's software libraries to their latest releases. This
+  replaces the login-token library, which had an unpatched vulnerability,
+  with a maintained one. A security scan now reports no known
+  vulnerabilities. Existing logins and passwords keep working.
+
+### Changed
+
+- The backend now runs on Python 3.13.
+- Moved to Google's current Gemini library (the old one is no longer
+  supported).
+
+## [v3.63.17] - 2026-10-18
+
+### Added
+
+- New account setting: "Auto-sell positions in blacklisted coins" (off by
+  default). When on, open positions in coins that are blacklisted, by you or
+  by the coin review, are closed at market, for paper and real accounts.
+  Coins you approve yourself are exempt, and delist-risk coins are never
+  auto-sold.
+- Deals holding a blacklisted coin now show a red halo on their card.
+
+### Changed
+
+- Bots can no longer be set to trade blacklisted coins.
+
+### Fixed
+
+- A leftover too small to sell (below the exchange's minimum order) now
+  closes the deal instead of leaving it open forever.
+- Force-closing a deal whose last crumb is dust now reports success instead
+  of an error.
+
+## [v3.63.16] - 2026-10-18
+
+### Added
+
+- Sale in progress: when a large position is sold in chunks because the
+  market is too thin to sell it all at once, its card now shows a "Sale in
+  progress" badge, a progress bar (how much has sold, the number of chunks,
+  the average price) and an expandable table of each chunk.
+
+### Fixed
+
+- Bots release their database connection before scanning their pairs,
+  which removes the last long-held connections behind the earlier
+  "database busy" slowdowns.
+
+## [v3.63.15] - 2026-10-18
+
+### Fixed
+
+- Bots no longer run the database out of connections under load. Each pair
+  used to hold a database connection open while waiting on the exchange,
+  which in busy moments aborted whole bot cycles; the account check now
+  happens once per bot cycle and the connection is released before trading.
+
+### Changed
+
+- Disclosure for v3.63.14: that release also carried a change to how the
+  live price stream fetches and publishes finished candles (fetching no
+  longer waits on publishing, and slower timeframes now share the request
+  budget evenly with one-minute candles). It was reviewed on the
+  development line but not listed in that release's notes. It has been
+  re-reviewed and is working normally.
+- Release tooling now refuses to bring development-line changes into the
+  production release line by accident.
+
 ### Fixed
 
 - The Rust shadow stream's checkpoint fast path now stays incremental on candle series with gaps (minutes with no trades), which is most series. Previously any gap forced a full resend, so only about 17% of updates took the fast path.

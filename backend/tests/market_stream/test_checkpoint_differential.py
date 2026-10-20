@@ -366,7 +366,7 @@ async def test_incremental_shape3_accepts_at_width_1460(redis_server):
         await client.aclose()
 
 
-async def test_incremental_caller_cpu_within_budget():
+async def test_incremental_caller_cpu_within_budget(gc_paused):
     """C-102(3/4): caller-side per-flush CPU (shape decision + prior AND new
     token digests, exactly the store's at-cap shape-3 work, measured without
     I/O) stays under 1 ms/series at every width, with p50 under 200 usec

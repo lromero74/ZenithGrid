@@ -302,6 +302,36 @@ def build_so_condition_preview(config: Optional[Dict[str, Any]]) -> Dict[str, An
     return {"orders": orders}
 
 
+THIN_BOOK_EXIT_MODES = ("market_chunks", "limit_ladder")
+
+
+def validate_thin_book_exit_config(config: Optional[Dict[str, Any]]) -> None:
+    """Reject bad thin-book exit keys (opt-in limit ladder). Absent keys are fine (defaults).
+
+    thin_book_exit_mode: market_chunks | limit_ladder; thin_book_ladder_steps: integer 2-5;
+    thin_book_ladder_step_pct: finite number in [0.05, 5]. Raises ValidationError (-> HTTP 400).
+    """
+    if not config:
+        return
+    errors: List[str] = []
+    mode = config.get("thin_book_exit_mode")
+    if mode is not None and mode not in THIN_BOOK_EXIT_MODES:
+        errors.append(f"Thin-Book Exit: must be one of {list(THIN_BOOK_EXIT_MODES)}")
+    steps = config.get("thin_book_ladder_steps")
+    if steps is not None and (
+        isinstance(steps, bool) or not isinstance(steps, int) or not 2 <= steps <= 5
+    ):
+        errors.append("Ladder Steps: must be a whole number from 2 to 5")
+    pct = config.get("thin_book_ladder_step_pct")
+    if pct is not None and (
+        isinstance(pct, bool) or not isinstance(pct, (int, float))
+        or not math.isfinite(pct) or not 0.05 <= pct <= 5.0
+    ):
+        errors.append("Ladder Step %: must be a number from 0.05 to 5")
+    if errors:
+        raise ValidationError("Invalid strategy configuration: " + "; ".join(errors))
+
+
 def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) -> None:
     """Reject strategy_config values that fall outside the strategy's *own declared*
     parameter bounds (min_value/max_value/options) or are the wrong type / non-finite.
@@ -317,8 +347,15 @@ def validate_strategy_config_bounds(strategy_type: str, config: Optional[dict]) 
     """
     if not config:
         return
+    allowed_categories = config.get("allowed_categories") or []
+    if any(str(c).upper() == "BLACKLISTED" for c in allowed_categories):
+        raise ValidationError(
+            "allowed_categories: BLACKLISTED coins cannot be traded by a bot. "
+            "Approve the coin on the Blacklist page instead if you want to trade it."
+        )
     if "streaming_enabled" in config and not isinstance(config["streaming_enabled"], bool):
         raise ValidationError("streaming_enabled: expected a boolean")
+    validate_thin_book_exit_config(config)
     # Lazy import to avoid any import-cycle at module load.
     from app.strategies import StrategyRegistry
     try:

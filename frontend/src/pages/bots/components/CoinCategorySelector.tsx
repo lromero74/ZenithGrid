@@ -82,9 +82,15 @@ interface CoinCategorySelectorProps {
 
 /**
  * Renders the Allowed Coin Categories section with
- * checkboxes for each category (APPROVED, BORDERLINE,
- * QUESTIONABLE, MEME, BLACKLISTED) plus the
+ * checkboxes for each tradeable category (APPROVED, BORDERLINE,
+ * QUESTIONABLE, MEME) plus the
  * Max Synthetic Candles % input.
+ *
+ * BLACKLISTED is not selectable: the backend rejects it in
+ * allowed_categories with a 400. Legacy configs containing it are
+ * sanitized out on load/toggle/save. The badgeStyles map above keeps
+ * its BLACKLISTED entry for display (CategoryBadge still labels
+ * blacklisted coins).
  */
 export function CoinCategorySelector({
   formData,
@@ -96,11 +102,15 @@ export function CoinCategorySelector({
     marketCategoryCounts,
     categoriesLoaded,
   } = coinCategoryData
-  const allowedCategories =
+  // The backend 400s on BLACKLISTED in allowed_categories, so legacy
+  // configs carrying it are sanitized here for display; any toggle or
+  // save then writes back the clean list.
+  const allowedCategories = (
     formData.strategy_config?.allowed_categories || [
       'APPROVED',
       'BORDERLINE',
     ]
+  ).filter((c: string) => c !== 'BLACKLISTED')
 
   const categories = [
     {
@@ -131,12 +141,6 @@ export function CoinCategorySelector({
       color: 'purple' as const,
     },
     {
-      value: 'BLACKLISTED',
-      label: 'Blacklisted',
-      description: 'Scams, abandoned projects',
-      color: 'red' as const,
-    },
-    {
       value: 'DELIST_RISK',
       label: 'Delist Risk',
       description: 'At risk of Coinbase delisting (thin liquidity) — auto-flagged',
@@ -157,11 +161,12 @@ export function CoinCategorySelector({
     categoryValue: string,
     isChecked: boolean
   ) => {
-    const currentCategories =
+    const currentCategories = (
       formData.strategy_config?.allowed_categories || [
         'APPROVED',
         'BORDERLINE',
       ]
+    ).filter((c: string) => c !== 'BLACKLISTED')
     const newCategories = isChecked
       ? [...currentCategories, categoryValue]
       : currentCategories.filter(

@@ -246,7 +246,7 @@ class TestForceClosePositionManagerAccess:
             "app.strategies.StrategyRegistry.get_strategy",
             return_value=mock_strategy,
         ), patch(
-            "app.position_routers.position_actions_router.StrategyTradingEngine",
+            "app.trading_engine.position_close_service.StrategyTradingEngine",
             return_value=mock_engine,
         ):
             result = await force_close_position(

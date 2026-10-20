@@ -76,6 +76,14 @@
       "list_speculative_weights_proposals"
     ]
   },
+  "backend/app/accounts_routers/blacklist_liquidation_router.py": {
+    "classes": {},
+    "functions": [
+      "_response",
+      "get_blacklist_liquidation_settings",
+      "update_blacklist_liquidation_settings"
+    ]
+  },
   "backend/app/ai_team/agent_memory.py": {
     "classes": {
       "AgentMemory": [
@@ -3190,6 +3198,7 @@
       "_note_fetch_budget_hold",
       "_note_stranded_positions",
       "_reset_fetch_budget_holds",
+      "_resolve_account_eligibility",
       "_resolve_strategy",
       "_rest_entry_authorization",
       "_settle_pair_session",
@@ -3376,6 +3385,7 @@
       "_close_positions_by_sell",
       "_execute_panic_sell",
       "_init_task",
+      "_panic_sell_one",
       "_phase_close_positions",
       "_phase_disable_automation",
       "_phase_stop_bots",
@@ -3409,6 +3419,19 @@
       "resize_all_budgets",
       "resize_position_budget",
       "update_position_settings"
+    ]
+  },
+  "backend/app/position_routers/position_blacklisted_router.py": {
+    "classes": {},
+    "functions": [
+      "_base_symbol",
+      "get_blacklisted_positions_by_account"
+    ]
+  },
+  "backend/app/position_routers/position_exit_progress_router.py": {
+    "classes": {},
+    "functions": [
+      "get_positions_exit_progress"
     ]
   },
   "backend/app/position_routers/position_limit_orders_router.py": {
@@ -4214,6 +4237,7 @@
   "backend/app/services/auth_helpers.py": {
     "classes": {},
     "functions": [
+      "_bcrypt_secret",
       "get_user_by_email",
       "hash_password",
       "verify_password"
@@ -4263,7 +4287,8 @@
       "validate_bidirectional_budget_config",
       "validate_quote_currency",
       "validate_safety_order_config",
-      "validate_strategy_config_bounds"
+      "validate_strategy_config_bounds",
+      "validate_thin_book_exit_config"
     ]
   },
   "backend/app/services/brand_service.py": {
@@ -4453,8 +4478,10 @@
       "_row_applies_to_exchange",
       "category_from_reason",
       "category_of",
+      "effective_blacklist_entries",
       "filter_pairs_by_allowed_categories",
       "get_account_exchange",
+      "is_liquidation_eligible",
       "reset_account_exchange_cache",
       "resolve_blacklist_entries"
     ]
@@ -4863,6 +4890,16 @@
       "run_ban_monitor_once"
     ]
   },
+  "backend/app/services/monitors/blacklist_liquidation_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_base_symbol",
+      "_eligible_position_ids",
+      "_liquidate_one",
+      "liquidate_account",
+      "run_blacklist_liquidation_once"
+    ]
+  },
   "backend/app/services/monitors/debt_ceiling_monitor.py": {
     "classes": {
       "DebtCeilingMonitor": [
@@ -4899,6 +4936,15 @@
     },
     "functions": [
       "is_stable_pair"
+    ]
+  },
+  "backend/app/services/monitors/ladder_order_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_apply_polled_ladder_order",
+      "_snapshot_ladder_orders",
+      "_sweep_orphaned_steps",
+      "check_all_pending_ladder_orders"
     ]
   },
   "backend/app/services/monitors/limit_order_monitor.py": {
@@ -5063,10 +5109,14 @@
   "backend/app/services/pending_order_cancel.py": {
     "classes": {},
     "functions": [
+      "_book_ladder_fills",
+      "_is_ladder_row",
       "_load_open_pending_orders",
       "_order_confirmed_terminal",
       "_order_terminal_state",
       "_poll_order_until_terminal",
+      "_remark_canceled",
+      "_rollback_and_reload",
       "cancel_exchange_order_id",
       "cancel_pending_for_bots",
       "cancel_pending_orders_on_exchange",
@@ -6223,6 +6273,30 @@
       "reconcile_order_fill"
     ]
   },
+  "backend/app/trading_engine/ladder_exit.py": {
+    "classes": {},
+    "functions": [
+      "_announce_fill",
+      "_fmt_size",
+      "_is_ladder",
+      "_lock_and_refresh",
+      "_place_step",
+      "_plan_for_position",
+      "_step_status",
+      "cancel_leftover_ladder_steps",
+      "cancel_steps_if_position_closed",
+      "exit_size_override",
+      "get_ladder_steps",
+      "get_reserved_base",
+      "has_active_ladder",
+      "ladder_params",
+      "last_position_trade",
+      "place_ladder_exit",
+      "plan_ladder_steps",
+      "prepare_market_exit",
+      "reconcile_ladder_order"
+    ]
+  },
   "backend/app/trading_engine/order_logger.py": {
     "classes": {},
     "functions": [
@@ -6244,6 +6318,13 @@
     "functions": [
       "execute_perps_close",
       "execute_perps_open"
+    ]
+  },
+  "backend/app/trading_engine/position_close_service.py": {
+    "classes": {},
+    "functions": [
+      "close_position_at_market",
+      "is_closed_as_dust"
     ]
   },
   "backend/app/trading_engine/position_manager.py": {
@@ -6291,6 +6372,7 @@
       "_create_sell_trade_record",
       "_handle_unconfirmed_close",
       "_post_sell_operations",
+      "_remainder_meets_minimums",
       "record_unconfirmed_fill"
     ]
   },
@@ -6401,14 +6483,15 @@
     "classes": {},
     "functions": [
       "_build_market_context",
-      "_cancel_limit_close_for_protective",
       "_check_sell_gates",
       "_decide_and_execute_sell",
       "_execute_position_close",
       "_is_protective_exit",
+      "_ladder_hold_reason",
       "_prepare_market_context_with_previous",
       "_resolve_sell_decision",
       "_resolve_take_profit_mode",
+      "_resting_exit_orders_exist",
       "_verify_mark_profit_allows_sell"
     ]
   },
@@ -6500,6 +6583,24 @@
       "effective_confluence_threshold",
       "trend_allows_entry",
       "trend_direction"
+    ]
+  },
+  "backend/app/utils/gemini_client.py": {
+    "classes": {
+      "GeminiChat": [
+        "__init__",
+        "send_message_async"
+      ],
+      "GeminiModel": [
+        "__init__",
+        "_config",
+        "generate_content",
+        "generate_content_async",
+        "start_chat"
+      ]
+    },
+    "functions": [
+      "_to_part"
     ]
   },
   "backend/app/utils/html_escape.py": {

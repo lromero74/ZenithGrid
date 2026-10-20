@@ -11,7 +11,7 @@ from app.utils.timeutil import utcnow
 
 import pytest
 from fastapi import HTTPException
-from jose import jwt
+import jwt
 
 from app.config import settings
 from app.indicators.speculative_signals import DEFAULT_WEIGHTS

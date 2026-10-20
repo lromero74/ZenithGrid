@@ -10,6 +10,9 @@ async def test_webhook_force_sell_skips_strategy_should_sell():
 
     ctx = MagicMock()
     ctx.db = AsyncMock()
+    no_ladder = MagicMock()
+    no_ladder.first.return_value = None  # protective path looks for a resting limit ladder
+    ctx.db.execute = AsyncMock(return_value=no_ladder)
     ctx.exchange = MagicMock()
     ctx.trading_client = MagicMock()
     ctx.bot = MagicMock()

@@ -34,6 +34,7 @@ from app.market_stream.ownership import rest_owns_new_entries
 from app.services.bot_scan_telemetry import update_bot_scan_telemetry
 from app.monitor.batch_analyzer import process_bot_batch as _process_bot_batch
 from app.monitor.bull_flag_processor import process_bull_flag_bot as _process_bull_flag_bot
+from app.monitor.pair_processor import _settle_pair_session
 from app.monitor.pair_processor import process_bot_pair as _process_bot_pair
 from app.services.loop_health import bot_cycles
 from app.services.realmoney_audit import set_subsystem
@@ -130,6 +131,11 @@ class BotRunnerMixin:
                 await update_bot_scan_telemetry(bot.account_id, bot.id, finished_at=utcnow().isoformat())
                 return _early
 
+            # Resolve stream eligibility ONCE per bot cycle and reuse it for
+            # every pair below. A per-pair SELECT here would open a DB
+            # transaction in each pair session right before trading network
+            # calls (idle in transaction, pool exhaustion).
+            bot_account_eligible = await stream_account_eligible(db, bot.account_id)
             if not rest_owns_new_entries(
                 bot.account_id,
                 bot.id,
@@ -137,7 +143,7 @@ class BotRunnerMixin:
                 StreamMarketDataConfig.from_settings(settings),
                 strategy_type=bot.strategy_type,
                 strategy_config=bot.strategy_config or {},
-                account_eligible=await stream_account_eligible(db, bot.account_id),
+                account_eligible=bot_account_eligible,
                 bot_market_type=bot.market_type or "spot",
                 bot_exchange_type=bot.exchange_type,
             ):
@@ -178,12 +184,20 @@ class BotRunnerMixin:
             if supports_batch:
                 logger.debug("Calling process_bot_batch()...")
                 logger.info(f"🚀 Using BATCH analysis mode - {len(trading_pairs)} pairs in 1 API call!")
-                result = await _process_bot_batch(self, db, bot, trading_pairs, strategy, skip_ai_analysis)
+                result = await _process_bot_batch(
+                    self, db, bot, trading_pairs, strategy, skip_ai_analysis,
+                    account_eligible=bot_account_eligible,
+                )
                 logger.debug("process_bot_batch() returned")
             else:
                 logger.info("Using sequential analysis mode")
+                # Each pair opens its own session; end the parent's read
+                # transaction so it is not idle-in-transaction for the whole
+                # pair phase (pins write-pool connections).
+                await _settle_pair_session(db)
                 result = await _process_pairs_sequentially(
-                    self, bot, trading_pairs, open_positions, skip_ai_analysis
+                    self, bot, trading_pairs, open_positions, skip_ai_analysis,
+                    account_eligible=bot_account_eligible,
                 )
 
             top_level_error = str(result.get("error", "")) if isinstance(result, dict) else ""
@@ -268,14 +282,16 @@ class BotRunnerMixin:
             return None
 
     async def execute_trading_logic(
-        self, db: AsyncSession, bot: Bot, product_id: str, signal_data: Dict[str, Any], pair_data: Dict[str, Any]
+        self, db: AsyncSession, bot: Bot, product_id: str, signal_data: Dict[str, Any], pair_data: Dict[str, Any],
+        account_eligible: bool | None = None,
     ) -> Dict[str, Any]:
         """Execute trading logic for a single pair based on AI signal"""
         # Reuse existing process_bot_pair logic but with pre-analyzed signal
         # This avoids code duplication
         # Pass commit=False to prevent mid-batch commits that corrupt the session
         return await _process_bot_pair(
-            self, db, bot, product_id, pre_analyzed_signal=signal_data, pair_data=pair_data, commit=False
+            self, db, bot, product_id, pre_analyzed_signal=signal_data, pair_data=pair_data, commit=False,
+            account_eligible=account_eligible,
         )
 
     async def _process_single_bot(
@@ -509,6 +525,7 @@ async def _run_pair_phase(label, pairs, task_factory, results: Dict[str, Any], b
 
 async def _process_pairs_sequentially(
     runner, bot: Bot, trading_pairs, open_positions, skip_ai_analysis: bool,
+    account_eligible: bool | None = None,
 ) -> Dict[str, Any]:
     """Sequential (non-batch) pair processing with bounded concurrency."""
     open_count = len(open_positions)
@@ -552,6 +569,7 @@ async def _process_pairs_sequentially(
                             runner, pair_db, bot, product_id,
                             skip_ai_analysis=skip_ai_analysis,
                             open_positions_count=open_count,
+                            account_eligible=account_eligible,
                         ),
                         timeout=PAIR_TASK_TIMEOUT_SECONDS,
                     )
