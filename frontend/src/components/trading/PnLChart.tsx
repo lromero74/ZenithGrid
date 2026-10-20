@@ -15,6 +15,12 @@ import { HouseIndex } from './HouseIndex'
 const USD_LOG_C = 1
 const BTC_LOG_C = 0.000001
 
+// Upper bound for the deferred chart mount when animation frames stall
+// (mobile landscape rotation/backgrounding can starve rAF around mount).
+// The normal path still mounts in two frames (~33ms); this only fires when
+// no frame arrives, so it never delays the portrait/desktop mount.
+const CHART_MOUNT_FALLBACK_MS = 500
+
 interface PnLDataPoint {
   timestamp: string
   date: string
@@ -124,14 +130,18 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
   const btcSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
   const usdSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
 
-  // Defer chart mount by two frames so ResponsiveContainer measures a valid container size
+  // Defer chart mount by two frames so ResponsiveContainer measures a valid container size.
+  // The timeout fallback guarantees the mount even when frames stall around mount
+  // (seen on mobile landscape: tab active, chart region permanently empty, no recovery).
+  // Without it the one-shot rAF gate strands the by_day/by_pair region empty forever.
   const [chartMounted, setChartMounted] = useState(false)
   useEffect(() => {
     let cancelled = false
     requestAnimationFrame(() => {
       requestAnimationFrame(() => { if (!cancelled) setChartMounted(true) })
     })
-    return () => { cancelled = true }
+    const fallback = window.setTimeout(() => { if (!cancelled) setChartMounted(true) }, CHART_MOUNT_FALLBACK_MS)
+    return () => { cancelled = true; window.clearTimeout(fallback) }
   }, [])
 
   // Notify parent when timeRange changes (skip initial mount to avoid stomping localStorage)
