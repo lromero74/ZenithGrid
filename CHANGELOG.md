@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.63.22] - 2026-10-20
+
+### Fixed
+
+- PnL by pair chart could stay empty on mobile in landscape — it now
+  always appears, even when the phone stalls animation frames.
+
 ## [v3.63.21] - 2026-10-18
 
 ### Security
