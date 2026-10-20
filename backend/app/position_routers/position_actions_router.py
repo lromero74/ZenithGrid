@@ -21,7 +21,7 @@ from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.limit_close_service import place_limit_close
 
-from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
+from app.trading_engine.position_close_service import close_position_at_market, is_closed_as_dust
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -69,12 +69,17 @@ async def cancel_position(
                 await cancel_pending_orders_on_exchange(
                     db, exchange, position_ids=[position.id], mark_cancelled=True,
                 )
+                await db.refresh(position)  # ladder fills booked during the cancel may have closed it
                 await cancel_position_limit_close(exchange, position)
             except Exception as e:
                 logger.warning(
                     "cancel_position: exchange cancel failed for position %s: %s",
                     position_id, e,
                 )
+
+        if position.status != "open":  # closed by booked ladder fills: never overwrite with 'cancelled'
+            await db.commit()
+            return {"message": f"Position {position_id} was already closed by filled limit-ladder steps"}
 
         position.status = "cancelled"
         position.closed_at = utcnow()
@@ -148,43 +153,13 @@ async def force_close_position(
                     "requires_confirmation": True,
                 }
 
-        # Create strategy instance for this bot
-        from app.strategies import StrategyRegistry
-        from app.services.pending_order_cancel import (
-            cancel_pending_orders_on_exchange,
-            cancel_position_limit_close,
+        trade, profit_quote, profit_percentage = await close_position_at_market(
+            db, exchange, position, bot, "manual", current_price=current_price,
         )
 
-        strategy = StrategyRegistry.get_strategy(bot.strategy_type, bot.strategy_config)
-
-        # Cancel resting limits before market force-close (panic/sell-all parity).
-        try:
-            await cancel_pending_orders_on_exchange(
-                db, exchange, position_ids=[position.id], mark_cancelled=True,
-            )
-            await cancel_position_limit_close(exchange, position)
-        except Exception as e:
-            logger.warning(
-                "force_close: exchange cancel failed for position %s: %s",
-                position_id, e,
-            )
-
-        # Mark as manual close BEFORE execute_sell so it's included in the commit
-        position.exit_reason = "manual"
-
-        # Force market so limit/post-only TP and mid limit-close states do not
-        # skip or re-rest maker orders.
-        engine = StrategyTradingEngine(
-            db=db, exchange=exchange, bot=bot, strategy=strategy, product_id=position.product_id
-        )
-        trade, profit_quote, profit_percentage = await engine.execute_sell(
-            position=position,
-            current_price=current_price,
-            signal_data=None,
-            force_market=True,
-        )
-
-        if trade is None:
+        # A dust close (nothing sellable) books no fill but closes the deal:
+        # that is success, not a failed force-close.
+        if trade is None and not is_closed_as_dust(trade, position):
             raise HTTPException(
                 status_code=409,
                 detail="Force-close did not produce a market fill; position may still be open. "

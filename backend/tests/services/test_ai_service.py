@@ -12,7 +12,7 @@ functions in ai_service.py, so we patch them at their source packages.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import google.generativeai  # noqa: F401 -- imported so patch("google.generativeai") works
+import app.utils.gemini_client  # noqa: F401 -- imported so patch("app.utils.gemini_client.GeminiModel") works
 
 from app.services.ai_service import get_ai_client, get_ai_analysis, GeminiClientWrapper
 
@@ -114,7 +114,7 @@ class TestGetAiClientCredentials:
         mock_db = AsyncMock()
 
         with patch("app.services.ai_credential_service.get_user_api_key", new_callable=AsyncMock) as mock_get_key, \
-             patch("google.generativeai"):
+             patch("app.utils.gemini_client.GeminiModel"):
             mock_get_key.return_value = "user-gem-key"
 
             client = await get_ai_client("gemini", user_id=3, db=mock_db)
@@ -187,7 +187,7 @@ class TestGetAiClientCredentials:
     async def test_system_fallback_gemini(self):
         """Uses system Gemini key when no user credential."""
         with patch("app.config.settings") as mock_settings, \
-             patch("google.generativeai"):
+             patch("app.utils.gemini_client.GeminiModel"):
             mock_settings.gemini_api_key = "sys-gem-key"
 
             client = await get_ai_client("gemini")
@@ -256,7 +256,7 @@ class TestGetAiClientProviders:
     async def test_gemini_returns_wrapper(self):
         """Gemini provider returns GeminiClientWrapper."""
         with patch("app.config.settings") as mock_settings, \
-             patch("google.generativeai"):
+             patch("app.utils.gemini_client.GeminiModel"):
             mock_settings.gemini_api_key = "gem-key"
 
             client = await get_ai_client("gemini")
@@ -359,7 +359,7 @@ class TestGetAiClientProviders:
     async def test_mixed_case_gemini(self):
         """Mixed-case 'Gemini' is correctly normalized."""
         with patch("app.config.settings") as mock_settings, \
-             patch("google.generativeai"):
+             patch("app.utils.gemini_client.GeminiModel"):
             mock_settings.gemini_api_key = "key"
 
             client = await get_ai_client("GEMINI")
@@ -380,46 +380,41 @@ class TestGeminiClientWrapper:
         wrapper = GeminiClientWrapper(api_key="test-gem-key")
         assert wrapper.api_key == "test-gem-key"
 
-    @patch("google.generativeai")
-    def test_generative_model_configures_and_creates(self, mock_genai):
-        """GenerativeModel() configures genai and creates model."""
-        mock_model = MagicMock()
-        mock_genai.GenerativeModel.return_value = mock_model
-
+    @patch("app.utils.gemini_client.GeminiModel")
+    def test_generative_model_binds_api_key_and_creates(self, MockModel):
+        """GenerativeModel() builds a GeminiModel bound to this wrapper's key."""
         wrapper = GeminiClientWrapper(api_key="gem-key")
         result = wrapper.GenerativeModel("gemini-2.0-flash")
 
-        mock_genai.configure.assert_called_once_with(api_key="gem-key")
-        mock_genai.GenerativeModel.assert_called_once_with("gemini-2.0-flash")
-        assert result == mock_model
+        MockModel.assert_called_once_with("gem-key", "gemini-2.0-flash")
+        assert result == MockModel.return_value
 
-    @patch("google.generativeai")
-    def test_generative_model_passes_kwargs(self, mock_genai):
-        """Extra kwargs are forwarded to genai.GenerativeModel."""
+    @patch("app.utils.gemini_client.GeminiModel")
+    def test_generative_model_passes_kwargs(self, MockModel):
+        """Extra kwargs are forwarded to GeminiModel."""
         wrapper = GeminiClientWrapper(api_key="key")
         wrapper.GenerativeModel("gemini-pro", generation_config={"temp": 0.5})
 
-        mock_genai.GenerativeModel.assert_called_once_with(
-            "gemini-pro", generation_config={"temp": 0.5}
+        MockModel.assert_called_once_with(
+            "key", "gemini-pro", generation_config={"temp": 0.5}
         )
 
-    @patch("google.generativeai")
-    def test_generative_model_default_model_name(self, mock_genai):
+    @patch("app.utils.gemini_client.GeminiModel")
+    def test_generative_model_default_model_name(self, MockModel):
         """Default model name is gemini-2.0-flash."""
-        wrapper = GeminiClientWrapper(api_key="key")
-        wrapper.GenerativeModel()
+        GeminiClientWrapper(api_key="key").GenerativeModel()
 
-        mock_genai.GenerativeModel.assert_called_once_with("gemini-2.0-flash")
+        MockModel.assert_called_once_with("key", "gemini-2.0-flash")
 
-    @patch("google.generativeai")
-    def test_multiple_model_instances_reconfigure(self, mock_genai):
-        """Creating multiple models calls configure each time."""
+    @patch("app.utils.gemini_client.GeminiModel")
+    def test_each_model_gets_own_key_binding(self, MockModel):
+        """No shared global state: every model is built with the wrapper's own key."""
         wrapper = GeminiClientWrapper(api_key="key-1")
         wrapper.GenerativeModel("model-a")
         wrapper.GenerativeModel("model-b")
 
-        assert mock_genai.configure.call_count == 2
-        assert mock_genai.GenerativeModel.call_count == 2
+        assert MockModel.call_count == 2
+        assert all(c.args[0] == "key-1" for c in MockModel.call_args_list)
 
 
 # ---------------------------------------------------------------------------

@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Bot
 from app.strategies.bull_flag_scanner import log_scanner_decision, scan_for_bull_flag_opportunities
+from app.trading_engine.ladder_exit import cancel_steps_if_position_closed, exit_size_override, prepare_market_exit
 from app.trading_engine.order_submit import extract_order_id
 from app.trading_engine.trailing_stops import (
     check_bull_flag_exit_conditions,
@@ -79,29 +80,17 @@ async def _execute_bull_flag_exit(
     reason: str,
 ) -> Tuple[bool, Optional[float], Optional[float]]:
     """Market-close via shared sell executor. Returns (closed, profit_quote, profit_pct)."""
-    # local import: breaks cycle with app.services.pending_order_cancel — do NOT lift to top-level
-    from app.services.pending_order_cancel import (
-        cancel_pending_orders_on_exchange,
-        cancel_position_limit_close,
-    )
     from app.strategies import StrategyRegistry
     # local import: breaks cycle with app.trading_engine.trading_engine_v2 — do NOT lift to top-level
     from app.trading_engine.trading_engine_v2 import StrategyTradingEngine
 
-    try:
-        await cancel_pending_orders_on_exchange(
-            db, monitor.exchange, position_ids=[position.id], mark_cancelled=True,
-        )
-    except Exception as e:
-        logger.warning(
-            "bull_flag exit: cancel pending for position %s failed: %s", position.id, e,
-        )
-    try:
-        await cancel_position_limit_close(monitor.exchange, position)
-    except Exception as e:
-        logger.warning(
-            "bull_flag exit: cancel limit-close for position %s failed: %s", position.id, e,
-        )
+    closed_by_fills, free_base = await prepare_market_exit(db, monitor.exchange, position)
+    if closed_by_fills:  # booked ladder fills already closed it: nothing to sell
+        return True, position.profit_quote, position.profit_percentage
+    if free_base <= 0:
+        logger.error("bull_flag exit: position %s held - ladder step cancel failed, retry later", position.id)
+        return False, None, None
+    override = exit_size_override(position, free_base)
 
     strategy = StrategyRegistry.get_strategy(
         bot.strategy_type, bot.strategy_config or {},
@@ -120,9 +109,11 @@ async def _execute_bull_flag_exit(
             "exit_kind": "protective",
             "exit_trigger_reason": reason,
             "signal_type": "sell",
+            **({"_base_amount_override": override} if override is not None else {}),
         },
         force_market=True,
     )
+    await cancel_steps_if_position_closed(db, monitor.exchange, position)
 
     closed = trade is not None or getattr(position, "status", None) == "closed"
     if closed and getattr(position, "status", None) != "closed":

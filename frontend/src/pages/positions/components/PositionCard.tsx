@@ -14,6 +14,8 @@ import {
 import { getFeeAdjustedProfitMultiplier, isExitPending, isDustQuoteValue, toUsdNotional, formatDustLabel, getRemainingBaseAmount } from '../../../components/positions/positionUtils'
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
+import { ExitProgressBlock } from './ExitProgressBlock'
+import type { ExitProgress } from '../../../services/api'
 import { ExecutionModeToggle } from './ExecutionModeToggle'
 import { CoinCategoryBadge } from '../../../components/positions/CoinCategoryBadge'
 import { api, botsApi } from '../../../services/api'
@@ -50,6 +52,13 @@ interface PositionCardProps {
   canWrite?: boolean
   aiOpinion?: AIOpinionLog | null
   aiOpinionFetched?: boolean
+  exitProgress?: ExitProgress | null
+  /**
+   * True when the position's base coin is liquidation-eligible on the
+   * blacklist (backend GET /api/positions/blacklisted/by-account). Renders
+   * a red halo so blacklisted coins stand out on the open-positions page.
+   */
+  isBlacklisted?: boolean
   /**
    * Page-wide cap on upcoming safety/grace levels drawn on the card's price
    * bar. 'all' shows the full ladder; a number shows breached levels plus
@@ -87,6 +96,8 @@ export const PositionCard = memo(function PositionCard({
   canWrite = true,
   aiOpinion,
   aiOpinionFetched,
+  exitProgress,
+  isBlacklisted = false,
   forceCardLayout = false,
   soDisplayLimit = 'all',
 }: PositionCardProps) {
@@ -171,7 +182,10 @@ export const PositionCard = memo(function PositionCard({
   }
 
   return (
-    <div className="bg-slate-800 rounded-lg border border-slate-700">
+    <div
+      className={`bg-slate-800 rounded-lg border ${isBlacklisted ? 'border-red-500 ring-2 ring-red-500/70' : 'border-slate-700'}`}
+      {...(isBlacklisted ? { title: 'Coin is blacklisted — auto-sell may close this position' } : {})}
+    >
       {/* Deal Row - Horizontal Layout */}
       <div
         className="p-4 cursor-pointer hover:bg-slate-750 transition-colors"
@@ -438,6 +452,10 @@ export const PositionCard = memo(function PositionCard({
               <div className="mt-1 break-all text-slate-500">Exchange order: {position.exit_order_id}</div>
             )}
           </div>
+        )}
+
+        {exitProgress && (
+          <ExitProgressBlock position={position} progress={exitProgress} trades={trades} />
         )}
 
         {/* Budget Usage Bar */}

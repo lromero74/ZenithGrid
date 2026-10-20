@@ -23,7 +23,7 @@ async def get_ai_client(provider: str = "anthropic", user_id: Optional[int] = No
         db: Optional database session for fetching user credentials
 
     Returns:
-        AI client instance (AsyncAnthropic, AsyncOpenAI, or genai GenerativeModel)
+        AI client instance (AsyncAnthropic, AsyncOpenAI, or a GeminiClientWrapper)
 
     Raises:
         ValueError: If provider is invalid or credentials are missing
@@ -90,25 +90,19 @@ async def get_ai_client(provider: str = "anthropic", user_id: Optional[int] = No
 
 class GeminiClientWrapper:
     """
-    Per-request Gemini client wrapper that avoids the global genai.configure() race condition.
+    Per-request Gemini client wrapper holding one user's API key.
 
-    Instead of calling genai.configure(api_key=...) which sets state on the module-global
-    object (unsafe when multiple users call concurrently), this creates model instances
-    with the API key passed directly.
+    Every model gets its own ``genai.Client`` (see app.utils.gemini_client), so
+    there is no module-global configure() state to race between users.
     """
 
     def __init__(self, api_key: str):
         self.api_key = api_key
 
     def GenerativeModel(self, model_name: str = "gemini-2.0-flash", **kwargs):
-        """Create a model instance with per-request API key."""
-        import google.generativeai as genai
-        # Configure with this specific key before creating the model
-        # genai requires configure() before model creation, but we do it
-        # in a contained scope. For true thread safety, we use the
-        # client_options approach if available.
-        genai.configure(api_key=self.api_key)
-        return genai.GenerativeModel(model_name, **kwargs)
+        """Create a model instance bound to this wrapper's API key."""
+        from app.utils.gemini_client import GeminiModel
+        return GeminiModel(self.api_key, model_name, **kwargs)
 
 
 async def get_ai_analysis(

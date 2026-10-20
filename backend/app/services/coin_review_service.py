@@ -236,21 +236,17 @@ async def _call_openai(prompt: str) -> str:
 
 async def _call_gemini(prompt: str) -> str:
     """Call Google Gemini API."""
-    import google.generativeai as genai
+    from app.utils.gemini_client import GeminiModel
 
     api_key = settings.gemini_api_key
     if not api_key:
         raise ValueError("GEMINI_API_KEY not configured")
 
-    genai.configure(api_key=api_key)
-    model = genai.GenerativeModel("gemini-2.0-flash")
+    model = GeminiModel(api_key, "gemini-2.0-flash")
     response = await asyncio.to_thread(
         model.generate_content,
         prompt,
-        generation_config=genai.GenerationConfig(
-            temperature=0,
-            max_output_tokens=8192,
-        )
+        generation_config={"temperature": 0, "max_output_tokens": 8192},
     )
 
     return response.text

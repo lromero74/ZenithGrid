@@ -56,6 +56,8 @@ async def test_failsafe_cancels_limit_and_force_markets():
         new_callable=AsyncMock,
         return_value={"attempted": 1, "cancelled": 1, "failed": 0},
     ) as mock_cancel_pending, patch(
+        "app.trading_engine.ladder_exit.get_reserved_base", new_callable=AsyncMock, return_value=0.0,
+    ), patch(
         "app.services.pending_order_cancel.cancel_position_limit_close",
         new_callable=AsyncMock,
         return_value=True,
@@ -90,6 +92,8 @@ async def test_failsafe_returns_failed_when_no_fill():
         "app.services.pending_order_cancel.cancel_pending_orders_on_exchange",
         new_callable=AsyncMock,
         return_value={"attempted": 0, "cancelled": 0, "failed": 0},
+    ), patch(
+        "app.trading_engine.ladder_exit.get_reserved_base", new_callable=AsyncMock, return_value=0.0,
     ), patch(
         "app.services.pending_order_cancel.cancel_position_limit_close",
         new_callable=AsyncMock,

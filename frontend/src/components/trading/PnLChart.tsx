@@ -7,6 +7,7 @@ import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { authFetch } from '../../services/api'
 import { symlog, symlogInverse, formatLogBtcTick, loadLogScalePref, saveLogScalePref } from '../../utils/symlog'
 import { SOFT_BLOCK_FILL_OPACITY, softBlockReason } from './softBlock'
+import { useChartMountGate } from './useChartMountGate'
 import { useSoftBlock } from './useSoftBlock'
 import { SoftBlockControls, SoftBlockHandle } from './SoftBlockOverlay'
 import { HouseIndex } from './HouseIndex'
@@ -124,15 +125,9 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
   const btcSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
   const usdSeriesRef = useRef<ISeriesApi<'Line'> | null>(null)
 
-  // Defer chart mount by two frames so ResponsiveContainer measures a valid container size
-  const [chartMounted, setChartMounted] = useState(false)
-  useEffect(() => {
-    let cancelled = false
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => { if (!cancelled) setChartMounted(true) })
-    })
-    return () => { cancelled = true }
-  }, [])
+  // Deferred mount so ResponsiveContainer measures a valid size (see hook:
+  // two frames normally, timeout fallback when frames stall on mobile).
+  const chartMounted = useChartMountGate()
 
   // Notify parent when timeRange changes (skip initial mount to avoid stomping localStorage)
   const isFirstRender = useRef(true)
