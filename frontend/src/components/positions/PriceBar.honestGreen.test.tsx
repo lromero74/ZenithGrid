@@ -1,7 +1,7 @@
 /**
  * T-honest-green regression (RED-first): green must be earned.
  * Longs with a measurable fee-adjusted breakeven:
- * - Buy -> breakeven renders NEUTRAL (track slate, no color claim),
+ * - Buy -> breakeven renders AMBER (fee coverage), green only above it;
  *   carrying the fee-zone tooltip (amount in quote currency + %);
  * - green starts only at breakeven; red below Buy unchanged;
  * - current-price label/tick follow the same net zones.
@@ -44,7 +44,7 @@ const fills = (container: HTMLElement, color: string) =>
   [...container.querySelectorAll(`.absolute.h-full.rounded-full.${color}`)] as HTMLElement[]
 
 describe('PriceBar honest green (longs)', () => {
-  test('inside the fee zone: neutral, not green, not amber; tooltip explains the zone', () => {
+  test('inside the fee zone: amber, not green; tooltip explains the zone', () => {
     const { container } = render(
       <PriceBar
         position={position({ tp_min_profit_price: 103.2244 })}
@@ -53,17 +53,17 @@ describe('PriceBar honest green (longs)', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(0)
-    expect(fills(container, 'bg-amber-500').length).toBe(0)
-    const title = fills(container, 'bg-slate-700')[0].getAttribute('title') ?? ''
+    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    const title = fills(container, 'bg-amber-500')[0].getAttribute('title') ?? ''
     expect(title).toContain('Fee coverage zone')
     expect(title).toContain('trading fees')
     expect(title).toContain('1.2072 USDC')
     expect(title).toContain('1.21%')
   })
 
-  test('above breakeven: neutral fee leg plus green profit leg; label green', () => {
+  test('above breakeven: amber fee leg plus green profit leg; label green', () => {
     const { container } = render(
       <PriceBar
         position={position({ tp_min_profit_price: 103.2244 })}
@@ -72,7 +72,7 @@ describe('PriceBar honest green (longs)', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(1)
     expect(screen.getByText('+0.80% 102.00 USDC').className).toContain('text-green-400')
   })
@@ -87,12 +87,12 @@ describe('PriceBar honest green (longs)', () => {
       />,
     )
     expect(fills(container, 'bg-red-500').length).toBe(1)
-    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    expect(fills(container, 'bg-amber-500').length).toBe(0)
     expect(fills(container, 'bg-green-500').length).toBe(0)
     expect(screen.getByText('-1.60% 99.00 USDC').className).toContain('text-red-400')
   })
 
-  test('in-zone label claims no color (neutral slate)', () => {
+  test('in-zone label claims no color (net slate)', () => {
     render(
       <PriceBar
         position={position({ tp_min_profit_price: 103.2244 })}
@@ -114,12 +114,12 @@ describe('PriceBar honest green (longs)', () => {
       />,
     )
     expect(fills(container, 'bg-green-500').length).toBe(1)
-    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    expect(fills(container, 'bg-amber-500').length).toBe(0)
   })
 })
 
 describe('PriceBar honest green: shorts unchanged', () => {
-  test('gross single fill, no neutral band', () => {
+  test('gross single fill, no fee band', () => {
     const { container } = render(
       <PriceBar
         position={position({ direction: 'short', tp_min_profit_price: null })}
@@ -152,7 +152,7 @@ describe('PriceBar honest green: shorts mirror on the cover breakeven', () => {
       ...overrides,
     }) as never
 
-  test('inside the fee zone: neutral, not green; tooltip explains the zone', () => {
+  test('inside the fee zone: amber, not green; tooltip explains the zone', () => {
     const { container } = render(
       <PriceBar
         position={shortPosition()}
@@ -161,15 +161,15 @@ describe('PriceBar honest green: shorts mirror on the cover breakeven', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(0)
-    const title = fills(container, 'bg-slate-700')[0].getAttribute('title') ?? ''
+    const title = fills(container, 'bg-amber-500')[0].getAttribute('title') ?? ''
     expect(title).toContain('Fee coverage zone')
     expect(title).toContain('1.1928 USDC')
     expect(title).toContain('1.19%')
   })
 
-  test('below cover breakeven: neutral fee leg plus green profit leg; label green', () => {
+  test('below cover breakeven: amber fee leg plus green profit leg; label green', () => {
     const { container } = render(
       <PriceBar
         position={shortPosition()}
@@ -178,7 +178,7 @@ describe('PriceBar honest green: shorts mirror on the cover breakeven', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(1)
     expect(screen.getByText('+0.80% 98.00 USDC').className).toContain('text-green-400')
   })
@@ -193,7 +193,7 @@ describe('PriceBar honest green: shorts mirror on the cover breakeven', () => {
       />,
     )
     expect(fills(container, 'bg-red-500').length).toBe(1)
-    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    expect(fills(container, 'bg-amber-500').length).toBe(0)
     expect(screen.getByText('-1.00% 101.00 USDC').className).toContain('text-red-400')
     expect(screen.getByText('MP 102.00 USDC')).toBeTruthy()
   })
