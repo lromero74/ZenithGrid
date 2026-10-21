@@ -69,6 +69,37 @@ export const estimateNetClosePreview = ({
   return { grossProceeds, feeRate, exitFeeEstimate, costBasis, netProfit, netProfitPct }
 }
 
+/**
+ * Fee-adjusted breakeven price for a LONG: the price at which closing nets
+ * exactly zero (proceeds net of exit fee cover spent + entry fees).
+ *
+ * Same calibration as `estimateNetClosePreview` (entry leg actually paid,
+ * taker-rate fallback) — no new fee math, just the closed-form inverse:
+ * P = costBasis / (base * (1 - f)). Null when uncomputable (no base,
+ * degenerate fee rate, non-positive cost) so callers fall back to the
+ * un-banded rendering instead of drawing a bogus line.
+ */
+export interface BreakevenInput {
+  baseAmount: number
+  quoteSpent: number
+  entryFeesQuote?: number
+  fallbackFeeRate?: number
+}
+
+export const feeAdjustedBreakevenPrice = ({
+  baseAmount,
+  quoteSpent,
+  entryFeesQuote = 0,
+  fallbackFeeRate = SELL_FEE_RATE,
+}: BreakevenInput): number | null => {
+  const spent = quoteSpent || 0
+  const entryFees = entryFeesQuote || 0
+  const feeRate = spent > 0 && entryFees > 0 ? entryFees / spent : fallbackFeeRate
+  const costBasis = spent + entryFees
+  if (!(baseAmount > 0) || !(costBasis > 0) || !(feeRate < 1)) return null
+  return costBasis / baseAmount / (1 - feeRate)
+}
+
 export interface PrimedInput {
   direction: 'long' | 'short' | string
   entryPrice: number

@@ -593,10 +593,12 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       entryLineSeries.setData(entryLineData)
       positionLinesRef.current.push(entryLineSeries)
 
-      // Take Profit line - uses configured profit target with fee adjustment
+      // Take Profit line - the backend net trigger when the payload carries
+      // it (the price the engine actually sells at); gross target as fallback.
       const configuredTakeProfit = getTakeProfitPercent(position, bot)
       const takeProfitMultiplier = getFeeAdjustedProfitMultiplier(configuredTakeProfit)
-      const takeProfitPrice = position.average_buy_price * takeProfitMultiplier
+      const takeProfitPrice = position.tp_min_profit_price
+        ?? position.average_buy_price * takeProfitMultiplier
       const takeProfitSeries = chartRef.current.addLineSeries({
         color: '#10b981',
         lineWidth: 2,
@@ -850,9 +852,10 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
   const calculateGainLoss = () => {
     const currentPriceValue = currentPrice || (chartData.length > 0 ? chartData[chartData.length - 1].close : 0)
     const entryPrice = position.average_buy_price
-    // Use configured take profit with fee adjustment
+    // Distance-to-target tracks the marked TP line: net trigger when present.
     const configuredTakeProfit = getTakeProfitPercent(position, bot)
-    const profitTarget = entryPrice * getFeeAdjustedProfitMultiplier(configuredTakeProfit)
+    const profitTarget = position.tp_min_profit_price
+      ?? entryPrice * getFeeAdjustedProfitMultiplier(configuredTakeProfit)
 
     // Share the single TS mirror of the backend authority `calculate_profit`
     // (fee-NET P&L, divide-guarded) instead of a third gross copy.
