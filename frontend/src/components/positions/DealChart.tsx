@@ -25,7 +25,7 @@ import type { Position, Trade, StrategyConfig } from '../../types'
 import type { IndicatorSettings } from '../../utils/indicators/types'
 import {
   getTakeProfitPercent,
-  getFeeAdjustedProfitMultiplier,
+  takeProfitFallbackPrice,
   estimateNetClosePreview,
   formatPrice,
   type IndicatorConfig
@@ -594,11 +594,18 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       positionLinesRef.current.push(entryLineSeries)
 
       // Take Profit line - the backend net trigger when the payload carries
-      // it (the price the engine actually sells at); gross target as fallback.
+      // it (the price the engine actually sells at); the ONE converged
+      // fallback (tp_min_profit_price semantics) when it does not.
       const configuredTakeProfit = getTakeProfitPercent(position, bot)
-      const takeProfitMultiplier = getFeeAdjustedProfitMultiplier(configuredTakeProfit)
       const takeProfitPrice = position.tp_min_profit_price
-        ?? position.average_buy_price * takeProfitMultiplier
+        ?? takeProfitFallbackPrice({
+          entryPrice: position.average_buy_price,
+          targetPct: configuredTakeProfit,
+          quoteSpent: (position.direction ?? 'long') === 'long'
+            ? position.total_quote_spent
+            : position.short_total_sold_quote,
+          entryFeesQuote: position.entry_fees_quote,
+        })
       const takeProfitSeries = chartRef.current.addLineSeries({
         color: '#10b981',
         lineWidth: 2,
@@ -855,7 +862,14 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     // Distance-to-target tracks the marked TP line: net trigger when present.
     const configuredTakeProfit = getTakeProfitPercent(position, bot)
     const profitTarget = position.tp_min_profit_price
-      ?? entryPrice * getFeeAdjustedProfitMultiplier(configuredTakeProfit)
+      ?? takeProfitFallbackPrice({
+        entryPrice,
+        targetPct: configuredTakeProfit,
+        quoteSpent: (position.direction ?? 'long') === 'long'
+          ? position.total_quote_spent
+          : position.short_total_sold_quote,
+        entryFeesQuote: position.entry_fees_quote,
+      })
 
     // Share the single TS mirror of the backend authority `calculate_profit`
     // (fee-NET P&L, divide-guarded) instead of a third gross copy.

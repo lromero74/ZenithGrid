@@ -4,7 +4,7 @@ import { ModalClose } from '../shared/ModalClose'
 import type { Position } from '../../types'
 import type { IndicatorConfig } from '../../utils/indicators/types'
 import { AVAILABLE_INDICATORS } from '../../utils/indicators/definitions'
-import { getFeeAdjustedProfitMultiplier, calculateSOLevels } from '../positions/positionUtils'
+import { takeProfitFallbackPrice, calculateSOLevels } from '../positions/positionUtils'
 import { useChartData } from '../LightweightChartModal/hooks/useChartData'
 import { useMainChart } from '../LightweightChartModal/hooks/useMainChart'
 import { useIndicatorRendering } from '../LightweightChartModal/hooks/useIndicatorRendering'
@@ -118,8 +118,15 @@ export default function LightweightChartModal({
                 || position.bot_config?.min_profit_percentage
                 || position.bot_config?.take_profit_percentage
                 || 2.0
-              // Apply fee adjustment to profit target
-              const targetPrice = position.average_buy_price * getFeeAdjustedProfitMultiplier(profitTargetPercent)
+              // Converged MP fallback (tp_min_profit_price semantics, calibrated).
+              const targetPrice = takeProfitFallbackPrice({
+                entryPrice: position.average_buy_price,
+                targetPct: profitTargetPercent,
+                quoteSpent: (position.direction ?? 'long') === 'long'
+                  ? position.total_quote_spent
+                  : position.short_total_sold_quote,
+                entryFeesQuote: position.entry_fees_quote,
+              })
 
               return (
                 <div className="flex items-center gap-3 text-xs">
