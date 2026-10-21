@@ -1663,3 +1663,16 @@ shared list so agents can see them. State:
 - Prod spot-checks after deploy: stream 35.3M msgs 0 seq-gaps, warmup
   85% series_gap 0, trader 0 ERROR/Traceback in 30m. Warmup-to-completion
   closed per Louis at >50% verified; tail -> dedicated Claude session.
+
+## 2026-10-20 v3.63.23 ship (muse-code + freebuff-3)
+
+- T-fee-mp-consistency (Louis-approved from the seq2472 discussion):
+  position-card MP pip + DealChart TP line now draw the backend net
+  trigger price (tp_min_profit_price, already in the payload) with gross
+  fallback; amber fee band entry->fee-adjusted-breakeven, green above,
+  Buy anchor unchanged. feeAdjustedBreakevenPrice is the algebraic
+  inverse of backend calculate_profit (verified). RED proven on the
+  test-only commit (6 fail), GATEPASS seq2477, full vitest 2252 + tsc.
+- Frontend-only release: FE activated v3.63.23, build-info clean;
+  backend stays v3.63.21. Spot-check: stream 39.2M msgs 0 seq-gaps,
+  0 trader errors/20m. Claude: ladder-low-notes now ships as v3.63.24.
