@@ -811,3 +811,24 @@ describe('fxFillSpan (fx canvas starts the earned fill at breakeven)', () => {
       .toEqual({ start: 10, width: 70 })
   })
 })
+
+describe('beLabelHidden (BE label yields to crowded below-bar neighbors)', () => {
+  test('visible when clear of current/target labels', async () => {
+    const { beLabelHidden } = await import('./positionUtils')
+    expect(beLabelHidden(62, [50, 82])).toBe(false)
+  })
+
+  test('hidden within the label gap of any below-bar neighbor', async () => {
+    const { beLabelHidden } = await import('./positionUtils')
+    expect(beLabelHidden(62, [55])).toBe(true)
+    expect(beLabelHidden(62, [50, 71])).toBe(false)
+    expect(beLabelHidden(62, [])).toBe(false)
+  })
+
+  test('SO ticks use the tighter graze gap', async () => {
+    const { beLabelHidden, BE_SO_GAP } = await import('./positionUtils')
+    expect(BE_SO_GAP).toBe(4)
+    expect(beLabelHidden(62, [58.5], BE_SO_GAP)).toBe(true)
+    expect(beLabelHidden(62, [55], BE_SO_GAP)).toBe(false)
+  })
+})
