@@ -110,12 +110,29 @@ describe('PriceBar BE marker (shorts)', () => {
     const { container } = render(
       <PriceBar
         position={shortPosition()}
-        currentPrice={98}
-        pnl={pnl(98, 0.8)}
+        currentPrice={95}
+        pnl={pnl(95, -2)}
         strategyConfig={strategyConfig}
       />,
     )
     expect(screen.getByText('BE 98.81 USDC')).toBeTruthy()
+    const ticks = beTicks(container)
+    expect(ticks.length).toBe(1)
+    expect(ticks[0].parentElement!.getAttribute('title')).toBe(
+      'Break-even after fees: 98.81 USDC',
+    )
+  })
+
+  test('crowded short BE: label hides, tick + tooltip stay', () => {
+    const { container } = render(
+      <PriceBar
+        position={shortPosition()}
+        currentPrice={99}
+        pnl={pnl(99, -0.4)}
+        strategyConfig={strategyConfig}
+      />,
+    )
+    expect(screen.queryByText('BE 98.81 USDC')).toBeNull()
     const ticks = beTicks(container)
     expect(ticks.length).toBe(1)
     expect(ticks[0].parentElement!.getAttribute('title')).toBe(
