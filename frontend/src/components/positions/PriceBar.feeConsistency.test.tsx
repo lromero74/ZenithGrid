@@ -77,7 +77,7 @@ describe('PriceBar net MP pip', () => {
     expect(screen.queryByText('MP 102.00 USDC')).toBeNull()
   })
 
-  test('pip falls back to the gross target when the net price is absent', () => {
+  test('pip falls back to the converged target (tp semantics) when the net price is absent', () => {
     render(
       <PriceBar
         position={position({ tp_min_profit_price: null })}
@@ -86,7 +86,9 @@ describe('PriceBar net MP pip', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(screen.getByText('MP 102.00 USDC')).toBeTruthy()
+    // 100 * 1.006*1.02/0.994 ~= 103.2309: the shared fallback, not gross 102.
+    expect(screen.getByText('MP 103.23 USDC')).toBeTruthy()
+    expect(screen.queryByText('MP 102.00 USDC')).toBeNull()
   })
 })
 

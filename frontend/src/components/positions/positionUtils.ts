@@ -27,6 +27,29 @@ export const getFeeAdjustedProfitMultiplier = (
   return netMultiplier / (1 - feeRate)
 }
 
+export interface FeeCalibrationInput {
+  /** Quote basis the entry fee was paid on: longs total_quote_spent, shorts short_total_sold_quote. */
+  spent: number
+  entryFeesQuote?: number | null
+  fallbackFeeRate?: number
+}
+
+/**
+ * Per-leg fee rate calibrated from the entry leg actually paid, falling back
+ * to the taker rate with no recorded entry fee. Mirrors the backend authority
+ * `position_exit_fee_rate` (backend/app/services/pnl_service.py), including
+ * its short basis (shorts calibrate against the sold quote, never
+ * total_quote_spent). Single home for the calibration — no inline copies.
+ */
+export const resolveFeeRate = ({
+  spent,
+  entryFeesQuote = 0,
+  fallbackFeeRate = SELL_FEE_RATE,
+}: FeeCalibrationInput): number => {
+  const fees = entryFeesQuote || 0
+  return spent > 0 && fees > 0 ? fees / spent : (fallbackFeeRate ?? SELL_FEE_RATE)
+}
+
 export interface NetClosePreviewInput {
   limitPrice: number
   baseAmount: number
@@ -60,7 +83,7 @@ export const estimateNetClosePreview = ({
 }: NetClosePreviewInput): NetClosePreview => {
   const spent = quoteSpent || 0
   const entryFees = entryFeesQuote || 0
-  const feeRate = spent > 0 && entryFees > 0 ? entryFees / spent : fallbackFeeRate
+  const feeRate = resolveFeeRate({ spent, entryFeesQuote: entryFees, fallbackFeeRate })
   const grossProceeds = limitPrice * baseAmount
   const exitFeeEstimate = grossProceeds * feeRate
   const costBasis = spent + entryFees
@@ -79,6 +102,108 @@ export const estimateNetClosePreview = ({
  * degenerate fee rate, non-positive cost) so callers fall back to the
  * un-banded rendering instead of drawing a bogus line.
  */
+export interface CoverBreakevenInput {
+  baseSold: number
+  soldQuote: number
+  entryFeesQuote?: number | null
+  fallbackFeeRate?: number
+}
+
+/**
+ * Fee-adjusted cover-breakeven for a SHORT: the price at which buying back
+ * nets exactly zero (sold quote minus entry fees covers the cover cost plus
+ * the calibrated exit fee). Mirrors the backend authority `calculate_profit`
+ * short branch (backend/app/services/pnl_service.py). Null when uncomputable
+ * (no base, fees eat the proceeds, degenerate rate) so callers fall back to
+ * the un-banded rendering instead of drawing a bogus line.
+ */
+export const coverBreakevenPrice = ({
+  baseSold,
+  soldQuote,
+  entryFeesQuote = 0,
+  fallbackFeeRate = SELL_FEE_RATE,
+}: CoverBreakevenInput): number | null => {
+  const sold = soldQuote || 0
+  const entryFees = entryFeesQuote || 0
+  const feeRate = resolveFeeRate({ spent: sold, entryFeesQuote: entryFees, fallbackFeeRate })
+  const netProceeds = sold - entryFees
+  if (!(baseSold > 0) || !(netProceeds > 0) || !(feeRate < 1)) return null
+  return netProceeds / baseSold / (1 + feeRate)
+}
+
+export interface TakeProfitFallbackInput {
+  entryPrice: number
+  /** Configured net target percent (take_profit_percentage). */
+  targetPct: number
+  /** Quote basis for fee calibration: longs total_quote_spent, shorts short_total_sold_quote. */
+  quoteSpent?: number | null
+  entryFeesQuote?: number | null
+  fallbackFeeRate?: number
+}
+
+/**
+ * The ONE converged MP fallback, keyed to `tp_min_profit_price` semantics:
+ * entry * (1+f)(1+t)/(1-f) with the fee rate calibrated from the entry leg
+ * actually paid (flat taker fallback with no recorded fee) — the closed form
+ * of the backend `fee_adjusted_tp_floor` for spent/base == entry. Used by the
+ * PriceBar, the DealChart TP line + distance readout, and the PositionCard MP
+ * label alike, so every fallback marks the same price. Not a trigger, only
+ * the display fallback when the payload lacks the backend net price.
+ */
+export const takeProfitFallbackPrice = ({
+  entryPrice,
+  targetPct,
+  quoteSpent = 0,
+  entryFeesQuote = 0,
+  fallbackFeeRate = SELL_FEE_RATE,
+}: TakeProfitFallbackInput): number => {
+  const feeRate = resolveFeeRate({
+    spent: quoteSpent || 0,
+    entryFeesQuote: entryFeesQuote || 0,
+    fallbackFeeRate,
+  })
+  const t = targetPct / 100
+  if (!(feeRate >= 0) || !(feeRate < 1)) return entryPrice * (1 + t)
+  return entryPrice * ((1 + feeRate) * (1 + t) / (1 - feeRate))
+}
+
+export interface FxFillSpanInput {
+  entryPosition: number
+  currentPosition: number
+  breakevenPosition: number | null | undefined
+  direction: 'long' | 'short' | string
+}
+
+/**
+ * Canvas fill span for the fx layer: the earned fill starts at breakeven, so
+ * the fee-coverage zone paints bare track (neutral) instead of an unearned
+ * fill; inside the zone the span collapses to zero. Loss spans and the
+ * unmeasurable/short-circuit cases keep entry->current exactly as before.
+ * Pure geometry — unit-tested, no DOM.
+ */
+export const fxFillSpan = ({
+  entryPosition,
+  currentPosition,
+  breakevenPosition,
+  direction,
+}: FxFillSpanInput): { start: number; width: number } => {
+  const start0 = Math.min(entryPosition, currentPosition)
+  const width0 = Math.abs(currentPosition - entryPosition)
+  const be = breakevenPosition
+  if (be == null) return { start: start0, width: width0 }
+  const isLong = (direction ?? 'long') === 'long'
+  const bandActive = isLong ? be > entryPosition : be < entryPosition
+  if (!bandActive) return { start: start0, width: width0 }
+  if (isLong) {
+    if (currentPosition > be) return { start: be, width: currentPosition - be }
+    if (currentPosition > entryPosition) return { start: be, width: 0 }
+    return { start: start0, width: width0 }
+  }
+  if (currentPosition < be) return { start: currentPosition, width: be - currentPosition }
+  if (currentPosition < entryPosition) return { start: be, width: 0 }
+  return { start: start0, width: width0 }
+}
+
 export interface BreakevenInput {
   baseAmount: number
   quoteSpent: number
@@ -94,7 +219,7 @@ export const feeAdjustedBreakevenPrice = ({
 }: BreakevenInput): number | null => {
   const spent = quoteSpent || 0
   const entryFees = entryFeesQuote || 0
-  const feeRate = spent > 0 && entryFees > 0 ? entryFees / spent : fallbackFeeRate
+  const feeRate = resolveFeeRate({ spent, entryFeesQuote: entryFees, fallbackFeeRate })
   const costBasis = spent + entryFees
   if (!(baseAmount > 0) || !(costBasis > 0) || !(feeRate < 1)) return null
   return costBasis / baseAmount / (1 - feeRate)
