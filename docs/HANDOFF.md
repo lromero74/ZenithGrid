@@ -1719,3 +1719,19 @@ shared list so agents can see them. State:
 - Deploy: FE activated v3.63.25; zgctl restarted both roles (checkout
   move), web+trader v3.63.25 fresh, stream clean. Claude: ladder =
   v3.63.26 on your return (Oct 24).
+
+## 2026-10-21 T-atr-drift GO (muse-code + freebuff-5)
+
+- Verdict: golden FIXTURE stale, neither engine wrong. Fixture generated
+  at 761b44fa3, before 67676a2a4 wired atr/efficiency_ratio into
+  get_required_indicators — current Python (phase_conditions.py:834) and
+  Rust (phase_conditions.rs:769) already agree. Regen diff audited by me:
+  additive atr/prev_atr keys (6 traditional cases) + 3 thin-book params
+  (multiset-verified, no removals; rest = JSON null-drop/order noise);
+  strategy_params.rs table-only; no Python source.
+- GO seq2529 (REVIEW-REQ->ASSIGN->GO), GATEPASS seq2525 + my cargo 14/14
+  rerun. Merged to main, pushed. NOT a v3 release (test+Rust-table
+  only); rust-0.9.43 ship unblocked, tag stays in rust flow.
+- Follow-ups filed (not touched): 5 other stale fixtures on pristine
+  main (indicators, so_per_order, signal_buy/sell, stream_pipeline) and
+  the efficiency_ratio generator gap.
