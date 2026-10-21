@@ -756,3 +756,58 @@ describe('takeProfitNeedsCriteria (mirrors backend tp mode inference)', () => {
   })
 })
 
+
+describe('coverBreakevenPrice (short mirror of feeAdjustedBreakevenPrice)', () => {
+  test('cover price where closing nets zero, mirroring backend calculate_profit short branch', async () => {
+    const { coverBreakevenPrice } = await import('./positionUtils')
+    // sold 1000, base 10, entry fees 6 (0.6% leg): (1000-6)/(10*1.006) ~= 98.8072.
+    expect(
+      coverBreakevenPrice({ baseSold: 10, soldQuote: 1000, entryFeesQuote: 6 }),
+    ).toBeCloseTo(98.8072, 3)
+  })
+
+  test('null when uncomputable (no base, fees eat the proceeds, degenerate rate)', async () => {
+    const { coverBreakevenPrice } = await import('./positionUtils')
+    expect(coverBreakevenPrice({ baseSold: 0, soldQuote: 1000, entryFeesQuote: 6 })).toBeNull()
+    expect(coverBreakevenPrice({ baseSold: 10, soldQuote: 5, entryFeesQuote: 6 })).toBeNull()
+  })
+})
+
+describe('takeProfitFallbackPrice (single converged MP fallback, tp_min_profit_price semantics)', () => {
+  test('round-trip fee load: entry*(1+f)(1+t)/(1-f), calibrated from the entry leg paid', async () => {
+    const { takeProfitFallbackPrice } = await import('./positionUtils')
+    // 100 * 1.006 * 1.02 / 0.994 ~= 103.2309.
+    expect(
+      takeProfitFallbackPrice({ entryPrice: 100, targetPct: 2, quoteSpent: 1000, entryFeesQuote: 6 }),
+    ).toBeCloseTo(103.2309, 3)
+  })
+
+  test('flat taker fallback when the position recorded no entry fee', async () => {
+    const { takeProfitFallbackPrice } = await import('./positionUtils')
+    expect(
+      takeProfitFallbackPrice({ entryPrice: 100, targetPct: 2, quoteSpent: 100 }),
+    ).toBeCloseTo(103.2309, 3)
+  })
+})
+
+describe('fxFillSpan (fx canvas starts the earned fill at breakeven)', () => {
+  test('longs: profit spans breakeven->current, fee zone paints nothing, loss unchanged', async () => {
+    const { fxFillSpan } = await import('./positionUtils')
+    expect(fxFillSpan({ entryPosition: 10, currentPosition: 80, breakevenPosition: 40, direction: 'long' }))
+      .toEqual({ start: 40, width: 40 })
+    expect(fxFillSpan({ entryPosition: 10, currentPosition: 30, breakevenPosition: 40, direction: 'long' }))
+      .toEqual({ start: 40, width: 0 })
+    expect(fxFillSpan({ entryPosition: 50, currentPosition: 20, breakevenPosition: 70, direction: 'long' }))
+      .toEqual({ start: 20, width: 30 })
+  })
+
+  test('shorts: mirrored; null breakeven keeps entry->current', async () => {
+    const { fxFillSpan } = await import('./positionUtils')
+    expect(fxFillSpan({ entryPosition: 80, currentPosition: 20, breakevenPosition: 60, direction: 'short' }))
+      .toEqual({ start: 20, width: 40 })
+    expect(fxFillSpan({ entryPosition: 80, currentPosition: 70, breakevenPosition: 60, direction: 'short' }))
+      .toEqual({ start: 60, width: 0 })
+    expect(fxFillSpan({ entryPosition: 10, currentPosition: 80, breakevenPosition: null, direction: 'long' }))
+      .toEqual({ start: 10, width: 70 })
+  })
+})

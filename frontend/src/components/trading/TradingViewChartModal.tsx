@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { ModalClose } from '../shared/ModalClose'
-import { calculateSOLevels, getFeeAdjustedProfitMultiplier, getTakeProfitPercent } from '../positions/positionUtils'
+import { calculateSOLevels, takeProfitFallbackPrice, getSellFeeRate, getTakeProfitPercent } from '../positions/positionUtils'
 import { useCookieConsent } from '../privacy/CookieConsentContext'
 import type { Position } from '../../types'
 
@@ -246,7 +246,15 @@ export default function TradingViewChartModal({
                   <div className="w-3 h-0.5 bg-green-500" />
                   <span className="text-slate-400">Target (+{getTakeProfitPercent(position, botShim)}%):</span>
                   <span className="text-green-400 font-semibold">
-                    {(position.average_buy_price * getFeeAdjustedProfitMultiplier(getTakeProfitPercent(position, botShim), exchange))?.toFixed(8)}
+                    {(takeProfitFallbackPrice({
+                      entryPrice: position.average_buy_price,
+                      targetPct: getTakeProfitPercent(position, botShim),
+                      quoteSpent: (position.direction ?? 'long') === 'long'
+                        ? position.total_quote_spent
+                        : position.short_total_sold_quote,
+                      entryFeesQuote: position.entry_fees_quote,
+                      fallbackFeeRate: getSellFeeRate(exchange),
+                    }))?.toFixed(8)}
                   </span>
                 </div>
                 {(() => {
