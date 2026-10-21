@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.23] - 2026-10-20
+
+### Fixed
+
+- The position price bar now marks the true take-profit price (after
+  fees), and the run-up to break-even shades amber so it's clear when a
+  gain is still just covering fees.
+
 ## [v3.63.22] - 2026-10-20
 
 ### Fixed
