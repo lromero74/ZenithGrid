@@ -74,7 +74,7 @@ fn values(pairs: &[(&str, f64)]) -> IndicatorValues {
 #[test]
 fn er_flat_series_is_zero_not_nan() {
     assert_eq!(
-        ind::calculate_efficiency_ratio(&vec![100.0; 30], 14),
+        ind::calculate_efficiency_ratio(&vec![100.0; 30], 14).unwrap(),
         Some(0.0)
     );
 }
@@ -82,19 +82,27 @@ fn er_flat_series_is_zero_not_nan() {
 #[test]
 fn er_straight_series_is_one() {
     let closes: Vec<f64> = (0..30).map(|i| 100.0 + i as f64).collect();
-    assert_eq!(ind::calculate_efficiency_ratio(&closes, 14), Some(1.0));
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&closes, 14).unwrap(),
+        Some(1.0)
+    );
 }
 
 #[test]
 fn er_chop_is_below_point_three() {
-    let er = ind::calculate_efficiency_ratio(&chop_closes(), 14).unwrap();
+    let er = ind::calculate_efficiency_ratio(&chop_closes(), 14)
+        .unwrap()
+        .unwrap();
     assert!((er - 4.0 / 14.0).abs() < 1e-15, "er = {er}");
     assert!((0.0..0.3).contains(&er), "er = {er}");
 }
 
 #[test]
 fn er_short_series_is_none() {
-    assert_eq!(ind::calculate_efficiency_ratio(&[100.0, 101.0], 14), None);
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&[100.0, 101.0], 14).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -117,7 +125,8 @@ fn atr_wilder_small_fixture() {
         &[99.0, 101.0, 100.0],
         &[100.0, 102.0, 101.0],
         2,
-    );
+    )
+    .unwrap();
     assert_eq!(atr, Some(2.5));
 }
 
@@ -130,7 +139,10 @@ fn atr_wilder_expanding_fixture() {
         closed.iter().map(|x| x.low).collect(),
         closed.iter().map(|x| x.close).collect(),
     );
-    assert_eq!(ind::calculate_atr(&h, &l, &c, 14), Some(6.219538630843308));
+    assert_eq!(
+        ind::calculate_atr(&h, &l, &c, 14).unwrap(),
+        Some(6.219538630843308)
+    );
 }
 
 // --- phase-condition wiring ---
@@ -239,8 +251,8 @@ fn evaluate_atr_crossing_uses_previous_candle() {
     };
     let (h, l, c) = slice(39);
     let (ph, pl, pc) = slice(38);
-    let atr = ind::calculate_atr(&h, &l, &c, 14).unwrap();
-    let prev_atr = ind::calculate_atr(&ph, &pl, &pc, 14).unwrap();
+    let atr = ind::calculate_atr(&h, &l, &c, 14).unwrap().unwrap();
+    let prev_atr = ind::calculate_atr(&ph, &pl, &pc, 14).unwrap().unwrap();
     assert_ne!(atr, prev_atr);
     let cur = values(&[
         ("FIVE_MINUTE_atr_14", atr),
@@ -276,9 +288,13 @@ fn evaluate_atr_crossing_uses_previous_candle() {
 #[test]
 fn evaluate_er_chop_vs_trend() {
     let ev = PhaseConditionEvaluator::new(None);
-    let chop_er = ind::calculate_efficiency_ratio(&chop_closes(), 14).unwrap();
+    let chop_er = ind::calculate_efficiency_ratio(&chop_closes(), 14)
+        .unwrap()
+        .unwrap();
     let trend: Vec<f64> = (0..30).map(|i| 100.0 + i as f64).collect();
-    let trend_er = ind::calculate_efficiency_ratio(&trend, 14).unwrap();
+    let trend_er = ind::calculate_efficiency_ratio(&trend, 14)
+        .unwrap()
+        .unwrap();
     let chop = values(&[("FIVE_MINUTE_efficiency_ratio_14", chop_er)]);
     let trending = values(&[("FIVE_MINUTE_efficiency_ratio_14", trend_er)]);
     let is_chop = vec![
