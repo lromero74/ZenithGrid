@@ -43,6 +43,12 @@ class PositionResponse(BaseModel):
     total_quote_spent: float  # BTC or USD
     total_base_acquired: float  # ETH, ADA, etc.
     average_buy_price: float
+    # Short-entry aggregates (mirror of the long buy aggregates above): the
+    # whole-position basis for the cover-breakeven the UI draws for shorts.
+    # Optional: absent on legacy rows / non-short positions.
+    short_average_sell_price: Optional[float] = None
+    short_total_sold_base: Optional[float] = None
+    short_total_sold_quote: Optional[float] = None
     sell_price: Optional[float]
     total_quote_received: Optional[float]  # BTC or USD
     profit_quote: Optional[float]  # BTC or USD

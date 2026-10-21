@@ -154,7 +154,8 @@ async fn readable_position(
 const POSITION_COLUMNS: &str = "p.id, p.bot_id, p.account_id, p.user_attempt_number, p.user_deal_number, \
      p.product_id, p.status, p.opened_at, p.closed_at, p.direction, p.strategy_config_snapshot, \
      p.initial_quote_balance, p.max_quote_allowed, p.total_quote_spent, p.total_base_acquired, \
-     p.average_buy_price, p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, \
+     p.average_buy_price, p.short_average_sell_price, p.short_total_sold_base, p.short_total_sold_quote, \
+     p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, \
      p.entry_fees_quote, p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, \
      p.profit_usd, p.last_error_message, p.last_error_timestamp, p.notes, p.exit_reason, p.exit_source, \
      p.exit_trigger_reason, p.exit_process_role, p.exit_hostname, p.exit_order_id, p.closing_via_limit, p.tp_condition_armed, \
@@ -205,6 +206,9 @@ struct PositionRow {
     total_quote_spent: Option<f64>,
     total_base_acquired: Option<f64>,
     average_buy_price: Option<f64>,
+    short_average_sell_price: Option<f64>,
+    short_total_sold_base: Option<f64>,
+    short_total_sold_quote: Option<f64>,
     sell_price: Option<f64>,
     total_quote_received: Option<f64>,
     profit_quote: Option<f64>,
@@ -507,6 +511,7 @@ async fn get_positions(
         "SELECT p.id, p.bot_id, p.account_id, p.user_attempt_number, p.user_deal_number, p.product_id, \
            p.status, p.opened_at, p.closed_at, p.direction, p.strategy_config_snapshot, p.initial_quote_balance, \
            p.max_quote_allowed, p.total_quote_spent, p.total_base_acquired, p.average_buy_price, \
+           p.short_average_sell_price, p.short_total_sold_base, p.short_total_sold_quote, \
            p.sell_price, p.total_quote_received, p.profit_quote, p.profit_percentage, p.entry_fees_quote, \
            p.exit_fees_quote, p.btc_usd_price_at_open, p.btc_usd_price_at_close, p.profit_usd, \
            p.last_error_message, p.last_error_timestamp, p.notes, p.exit_reason, p.exit_source, \
@@ -755,6 +760,9 @@ async fn get_positions(
             total_quote_spent: required(pos.total_quote_spent, "total_quote_spent")?,
             total_base_acquired: required(pos.total_base_acquired, "total_base_acquired")?,
             average_buy_price: required(pos.average_buy_price, "average_buy_price")?,
+            short_average_sell_price: pos.short_average_sell_price,
+            short_total_sold_base: pos.short_total_sold_base,
+            short_total_sold_quote: pos.short_total_sold_quote,
             sell_price: if open_list { None } else { pos.sell_price },
             total_quote_received: if open_list {
                 None
@@ -841,6 +849,9 @@ struct PositionOut {
     total_quote_spent: f64,
     total_base_acquired: f64,
     average_buy_price: f64,
+    short_average_sell_price: Option<f64>,
+    short_total_sold_base: Option<f64>,
+    short_total_sold_quote: Option<f64>,
     sell_price: Option<f64>,
     total_quote_received: Option<f64>,
     profit_quote: Option<f64>,
@@ -977,6 +988,9 @@ async fn get_position(
         total_quote_spent: required(pos.total_quote_spent, "total_quote_spent")?,
         total_base_acquired: required(pos.total_base_acquired, "total_base_acquired")?,
         average_buy_price: required(pos.average_buy_price, "average_buy_price")?,
+        short_average_sell_price: pos.short_average_sell_price,
+        short_total_sold_base: pos.short_total_sold_base,
+        short_total_sold_quote: pos.short_total_sold_quote,
         sell_price: pos.sell_price,
         total_quote_received: pos.total_quote_received,
         profit_quote: pos.profit_quote,
