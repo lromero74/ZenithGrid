@@ -1676,3 +1676,16 @@ shared list so agents can see them. State:
 - Frontend-only release: FE activated v3.63.23, build-info clean;
   backend stays v3.63.21. Spot-check: stream 39.2M msgs 0 seq-gaps,
   0 trader errors/20m. Claude: ladder-low-notes now ships as v3.63.24.
+
+## 2026-10-20 changelog visibility fix
+
+- Louis: user-facing changelog missing entries. Cause: /api/changelog
+  parses CHANGELOG.md from the HOST checkout, which frontend-only
+  releases (.22/.23) never moved past v3.63.21. Entries were written all
+  along; the serving tree was stale. Fix: zgctl deploy v3.63.23 — it
+  detected frontend-only changes, activated FE, moved the checkout,
+  restarted NOTHING (web/trader still the .21 processes, warmup intact
+  at 77.5%, stream continuous). Both health roles now report v3.63.23
+  (version reads live from the tag; runtime code identical .21==.23).
+  Lesson: frontend-only releases still need the checkout moved, or the
+  changelog + reported version lag silently.
