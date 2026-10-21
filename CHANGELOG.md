@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.25] - 2026-10-20
+
+### Fixed
+
+- The position price bar now labels its break-even point ("BE") where
+  green starts, and shades the run-up to it yellow — hover it to see how
+  much of that stretch is fee coverage.
+
 ## [v3.63.24] - 2026-10-20
 
 ### Fixed

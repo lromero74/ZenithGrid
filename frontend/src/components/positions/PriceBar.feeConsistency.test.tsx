@@ -4,9 +4,10 @@
  *
  * - MP pip sits at the backend net trigger (tp_min_profit_price) when the
  *   payload carries it, gross target only as fallback when null/absent.
- * - Fee band (longs, T-honest-green supersedes the amber band): entry ->
- *   breakeven renders NEUTRAL track-slate (no color claim), green only
- *   above breakeven; below entry stays red as today.
+ * - Fee band (longs, T-be-marker-amber restores amber): entry -> breakeven
+ *   renders AMBER (fee coverage), green only above breakeven; below entry
+ *   stays red as today. A BE tick marks where green starts (see beMarker).
+ *   (T-honest-green briefly rendered this stretch neutral track-slate.)
  * - $/% display basis unchanged; shorts keep today's behavior.
  *
  * Non-masking: the real PriceBar and real fee math run; pnl is a data stub
@@ -43,9 +44,9 @@ const strategyConfig = {
 const pnl = (currentPrice: number, percent: number) =>
   ({ currentPrice, percent }) as never
 
-// Fill segments share `absolute h-full rounded-full`; SO ticks do not — and
-// the bar track itself is `bg-slate-700 rounded-full`, so the selector must
-// scope to the absolute fill segments to count the neutral fee leg.
+// Fill segments share `absolute h-full rounded-full`; SO ticks do not, so
+// the selector scopes to the absolute fill segments (the bar track shares
+// plain `rounded-full`, and grace ticks share neither prefix).
 const fills = (container: HTMLElement, color: string) =>
   [...container.querySelectorAll(`.absolute.h-full.rounded-full.${color}`)] as HTMLElement[]
 
@@ -93,7 +94,7 @@ describe('PriceBar net MP pip', () => {
 })
 
 describe('PriceBar fee band (longs)', () => {
-  test('between entry and breakeven: neutral, not green', () => {
+  test('between entry and breakeven: amber, not green', () => {
     const { container } = render(
       <PriceBar
         position={position({ tp_min_profit_price: 103.2244 })}
@@ -102,11 +103,11 @@ describe('PriceBar fee band (longs)', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(0)
   })
 
-  test('above breakeven: neutral fee leg plus green profit leg', () => {
+  test('above breakeven: amber fee leg plus green profit leg', () => {
     const { container } = render(
       <PriceBar
         position={position({ tp_min_profit_price: 103.2244 })}
@@ -115,7 +116,7 @@ describe('PriceBar fee band (longs)', () => {
         strategyConfig={strategyConfig}
       />,
     )
-    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-amber-500').length).toBe(1)
     expect(fills(container, 'bg-green-500').length).toBe(1)
   })
 
@@ -129,7 +130,7 @@ describe('PriceBar fee band (longs)', () => {
       />,
     )
     expect(fills(container, 'bg-red-500').length).toBe(1)
-    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    expect(fills(container, 'bg-amber-500').length).toBe(0)
     expect(fills(container, 'bg-green-500').length).toBe(0)
   })
 

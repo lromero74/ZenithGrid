@@ -8,6 +8,8 @@
 import { memo, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
 import {
+  BE_SO_GAP,
+  beLabelHidden,
   coverBreakevenPrice,
   feeAdjustedBreakevenPrice,
   fxFillSpan,
@@ -395,10 +397,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     : undefined
   // Honest-green band: longs with a measurable breakeven strictly above
   // entry (shorts mirrored: cover breakeven strictly below entry) split the
-  // fill. Entry -> breakeven renders NEUTRAL (the track's own slate: no color
-  // claim for gains that only cover fees); green starts at breakeven, red on
-  // the loss side as today. Everything else (unmeasurable breakeven, the fx
-  // canvas path) renders today's single fill with identical geometry.
+  // fill. Entry -> breakeven renders AMBER (fee coverage: gains here only
+  // cover fees); green starts at breakeven, red on the loss side as today.
+  // Everything else (unmeasurable breakeven, the fx canvas path) renders
+  // today's single fill with identical geometry.
   const isShortBand = priceData.direction !== 'long'
   const showFeeBand = !fxActive
     && priceData.breakevenPosition != null
@@ -416,7 +418,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         : priceData.currentPosition <= (priceData.breakevenPosition as number) ? 'fee' : 'profit')
       : (priceData.currentPosition >= priceData.entryPosition ? 'loss'
         : priceData.currentPosition >= (priceData.breakevenPosition as number) ? 'fee' : 'profit')
-  // Hover text for the neutral fee-coverage stretch: what the zone is plus
+  // Hover text for the amber fee-coverage stretch: what the zone is plus
   // how much of the price line it spans, in the market (quote) currency via
   // the existing formatPrice + this pair's quote, with the % width too.
   const feeZoneTitle = showFeeBand
@@ -456,7 +458,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       }
       const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
         key: 'fill-fee',
-        className: `${base} bg-slate-700`,
+        className: `${base} bg-amber-500`,
         style: segStyle(priceData.entryPosition, Math.min(priceData.currentPosition, be)),
         title: feeZoneTitle,
       }]
@@ -475,13 +477,12 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         className: `${base} bg-red-500${glowClass}`,
         style: segStyle(priceData.entryPosition, priceData.currentPosition),
       }]
-    }
-    const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
-      key: 'fill-fee',
-      className: `${base} bg-slate-700`,
-      style: segStyle(Math.max(priceData.currentPosition, be), priceData.entryPosition),
-      title: feeZoneTitle,
-    }]
+    }      const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
+        key: 'fill-fee',
+        className: `${base} bg-amber-500`,
+        style: segStyle(Math.max(priceData.currentPosition, be), priceData.entryPosition),
+        title: feeZoneTitle,
+      }]
     if (priceData.currentPosition < be) {
       segs.push({
         key: 'fill-profit',
@@ -516,10 +517,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       >
         <div className="relative w-full h-2 bg-slate-700 rounded-full">
           {/* Fill between entry and current. A measurable breakeven splits
-              it (longs above entry, shorts mirrored below): neutral
-              track-slate across the fee-coverage zone (entry->breakeven),
-              green only past breakeven; red on the loss side as today.
-              Unmeasurable breakeven keeps the single fill exactly as before. */}
+              it (longs above entry, shorts mirrored below): amber across
+              the fee-coverage zone (entry->breakeven), green only past
+              breakeven; red on the loss side as today. Unmeasurable
+              breakeven keeps the single fill exactly as before. */}
           {fillSegments.map((seg, i) => {
             const lastTitle = i === fillSegments.length - 1 ? primedTitle : undefined
             const title = seg.title && lastTitle ? `${seg.title} \u00b7 ${lastTitle}` : seg.title ?? lastTitle
@@ -602,6 +603,50 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             </div>
             {targetPos === 'top' && <div className={`w-px ${targetTier.tick} bg-emerald-400`} />}
           </div>
+
+          {/* Break-even tick: marks exactly where green starts, drawn in the
+              SO tick pattern below the bar. No pointer-events-none: the tick
+              carries the fee-adjusted breakeven tooltip. The label yields
+              (hides, tick stays) when a below-row neighbor crowds it. */}
+          {priceData.breakevenPosition != null && priceData.breakevenPrice != null && (() => {
+            // Wide bottom-row labels (current/target) bury the BE text inside
+            // BE_LABEL_GAP; Buy always renders up top. The tiny
+            // two-row-staggered SO ticks only ever graze it (BE_SO_GAP).
+            const beNeighbors: number[] = []
+            if (priceData.currentPos === 'bottom') beNeighbors.push(priceData.currentPosition)
+            if (priceData.targetPos === 'bottom') beNeighbors.push(priceData.targetPosition)
+            const beSoNeighbors = priceData.dcaPrices.map(
+              (dca) => ((dca.price - priceData.minPrice) / priceData.priceRange) * 100,
+            )
+            const hideBeLabel = beLabelHidden(
+              priceData.breakevenPosition as number,
+              beNeighbors,
+            ) || beLabelHidden(
+              priceData.breakevenPosition as number,
+              beSoNeighbors,
+              BE_SO_GAP,
+            )
+            const bePrice = priceData.breakevenPrice as number
+            return (
+              <div
+                className="absolute z-10 flex flex-col items-center"
+                style={{
+                  ...labelShadow,
+                  left: `${Math.max(0, Math.min(100, priceData.breakevenPosition as number))}%`,
+                  transform: 'translateX(-50%)',
+                  top: '100%',
+                }}
+                title={`Break-even after fees: ${formatPrice(bePrice, position.product_id || 'ETH-BTC')}`}
+              >
+                <div className="w-px h-2 bg-amber-500" />
+                {!hideBeLabel && (
+                  <div className="text-[8px] text-amber-500 whitespace-nowrap mt-0.5">
+                    BE {formatPrice(bePrice, position.product_id || 'ETH-BTC')}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           {/* DCA Level Tick Marks - show all remaining DCA targets */}
           {priceData.dcaPrices.map((dca, idx) => {
