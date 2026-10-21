@@ -132,3 +132,69 @@ describe('PriceBar honest green: shorts unchanged', () => {
     expect(fills(container, 'bg-amber-500').length).toBe(0)
   })
 })
+
+describe('PriceBar honest green: shorts mirror on the cover breakeven', () => {
+  // Short entry anchor is the populated short aggregate (prod shape:
+  // average_buy_price stays 0 for shorts). Cover breakeven mirrors the
+  // backend short branch of calculate_profit:
+  // (1000-6)/(10*1.006) ~= 98.8072, fee zone ~= 1.1928 USDC ~= 1.19%.
+  const shortPosition = (overrides = {}) =>
+    ({
+      average_buy_price: 0,
+      short_average_sell_price: 100,
+      short_total_sold_base: 10,
+      short_total_sold_quote: 1000,
+      entry_fees_quote: 6,
+      safety_orders_deployed: 0,
+      direction: 'short',
+      product_id: 'ADA-USDC',
+      strategy_config_snapshot: {},
+      ...overrides,
+    }) as never
+
+  test('inside the fee zone: neutral, not green; tooltip explains the zone', () => {
+    const { container } = render(
+      <PriceBar
+        position={shortPosition()}
+        currentPrice={99.5}
+        pnl={pnl(99.5, -0.1)}
+        strategyConfig={strategyConfig}
+      />,
+    )
+    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-green-500').length).toBe(0)
+    const title = fills(container, 'bg-slate-700')[0].getAttribute('title') ?? ''
+    expect(title).toContain('Fee coverage zone')
+    expect(title).toContain('1.1928 USDC')
+    expect(title).toContain('1.19%')
+  })
+
+  test('below cover breakeven: neutral fee leg plus green profit leg; label green', () => {
+    const { container } = render(
+      <PriceBar
+        position={shortPosition()}
+        currentPrice={98}
+        pnl={pnl(98, 0.8)}
+        strategyConfig={strategyConfig}
+      />,
+    )
+    expect(fills(container, 'bg-slate-700').length).toBe(1)
+    expect(fills(container, 'bg-green-500').length).toBe(1)
+    expect(screen.getByText('+0.80% 98.00 USDC').className).toContain('text-green-400')
+  })
+
+  test('above entry: red only, label red; gross MP pip unchanged', () => {
+    const { container } = render(
+      <PriceBar
+        position={shortPosition()}
+        currentPrice={101}
+        pnl={pnl(101, -1)}
+        strategyConfig={strategyConfig}
+      />,
+    )
+    expect(fills(container, 'bg-red-500').length).toBe(1)
+    expect(fills(container, 'bg-slate-700').length).toBe(0)
+    expect(screen.getByText('-1.00% 101.00 USDC').className).toContain('text-red-400')
+    expect(screen.getByText('MP 102.00 USDC')).toBeTruthy()
+  })
+})
