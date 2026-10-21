@@ -1708,3 +1708,14 @@ shared list so agents can see them. State:
 - Deploy: FE activated + backend restarted (schema additive); both
   roles v3.63.24 fresh processes; changelog serves .24 entry; stream
   restarted clean (warmup 14.4% and climbing, per >50% rule).
+
+## 2026-10-21 v3.63.25 ship (muse-code + freebuff-3)
+
+- T-be-marker-amber (Louis): BE tick at the fee-adjusted breakeven where
+  green starts (SO-tick pattern, tooltip "Break-even after fees: <price>",
+  label hides on crowding, tick stays) + amber Buy->BE segment restored
+  with the fee-coverage hover; shorts mirrored. RED proven (6 fail
+  pre-fix), GATEPASS seq2510, GO seq2511, 2276 vitest on train.
+- Deploy: FE activated v3.63.25; zgctl restarted both roles (checkout
+  move), web+trader v3.63.25 fresh, stream clean. Claude: ladder =
+  v3.63.26 on your return (Oct 24).
