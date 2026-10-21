@@ -204,6 +204,27 @@ export const fxFillSpan = ({
   return { start: start0, width: width0 }
 }
 
+/** Minimum bar-% gap a wide below-bar label (bottom current/target) must
+ * keep from the BE tick before the BE label yields. The tick itself always
+ * renders with the tooltip; only the text hides. */
+export const BE_LABEL_GAP = 8
+
+/** Same, for the tiny two-row-staggered SO ticks (they only ever graze). */
+export const BE_SO_GAP = 4
+
+/**
+ * Whether the BE label must hide to avoid an unreadable overlap: true when
+ * any neighbor sits within `gap` bar-%. Callers pass the current/target
+ * positions only when those labels render on the bottom row (top-row labels
+ * never share the BE row), and the SO tick positions with BE_SO_GAP.
+ */
+export const beLabelHidden = (
+  bePosition: number,
+  neighborPositions: number[],
+  gap: number = BE_LABEL_GAP,
+): boolean =>
+  neighborPositions.some((n) => Math.abs(bePosition - n) < gap)
+
 export interface BreakevenInput {
   baseAmount: number
   quoteSpent: number
