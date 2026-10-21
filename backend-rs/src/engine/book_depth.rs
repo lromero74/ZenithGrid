@@ -20,7 +20,7 @@ use crate::engine::pnl::resolve_take_profit_mode;
 use crate::engine::pyconfig::{as_num, truthy};
 use crate::engine::strategy::exits::strategy_tp_floor;
 use crate::engine::strategy::types::Position;
-use crate::pyfmt::{py_fixed, py_str};
+use crate::pyfmt::{py_fixed, py_repr_float, py_str};
 
 /// The CPython exception kinds the engine's pure ports reproduce.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +366,131 @@ pub fn check_buy_slippage(
         }
     }
     Ok((true, None))
+}
+
+/// The depth-block prefix (`book_depth_guard.DEPTH_BLOCK_PREFIX`): a slippage
+/// reason starting with this prefix means the book is too thin for the full
+/// size and is a candidate for a chunked exit. Single source for the sell
+/// gate (`signal::sell_decision`) and the golden harness.
+pub const DEPTH_BLOCK_PREFIX: &str = "Insufficient book depth";
+
+/// `chunked_exit` no-bids pause message (byte-mirror of `chunked_exit.py`).
+pub const CHUNKED_NO_BIDS: &str = "Chunked exit paused: no bids";
+
+/// Port of `chunked_exit.max_sellable_chunk`: largest base amount `<= max_base`
+/// sellable into `bids` (best first) with cumulative VWAP `>= min_vwap_price`.
+/// Returns `(chunk_base, vwap)`; `(0, 0)` when the chunk is below `min_base`
+/// or would strand a sub-minimum remainder. Malformed levels raise the same
+/// `GuardError` as the slippage walk (Python's `float()` raise); the
+/// book/minimums fetch failure stays at the Python boundary and arrives here
+/// as caller-side chunk inputs.
+pub fn max_sellable_chunk(
+    bids: &[Value],
+    max_base: f64,
+    min_vwap_price: f64,
+    min_base: f64,
+) -> GuardResult<(f64, f64)> {
+    let mut base = 0.0;
+    let mut quote = 0.0;
+    for level in bids {
+        let price = level_field(level, "price")?;
+        let size = level_field(level, "size")?;
+        if price <= 0.0 || size <= 0.0 {
+            continue;
+        }
+        let remaining = max_base - base;
+        let mut take = if size < remaining { size } else { remaining };
+        let mut limited = false;
+        if price < min_vwap_price {
+            let slack = quote - min_vwap_price * base;
+            let allowed = if slack > 0.0 {
+                slack / (min_vwap_price - price)
+            } else {
+                0.0
+            };
+            if allowed < take {
+                take = allowed.max(0.0);
+                limited = true;
+            }
+        }
+        base += take;
+        quote += take * price;
+        if limited || base >= max_base - 1e-12 {
+            break;
+        }
+    }
+    if base >= max_base - 1e-12 {
+        base = max_base;
+    } else if max_base - base < min_base {
+        base = max_base - min_base; // never strand sub-minimum dust
+    }
+    if base <= 0.0 || base < min_base {
+        return Ok((0.0, 0.0));
+    }
+    let vwap = chunk_vwap(bids, base)?;
+    Ok((base, vwap))
+}
+
+fn chunk_quote_for(bids: &[Value], amount: f64) -> GuardResult<f64> {
+    let mut remaining = amount;
+    let mut total = 0.0;
+    for level in bids {
+        let price = level_field(level, "price")?;
+        let size = level_field(level, "size")?;
+        let fill = if remaining < size { remaining } else { size };
+        if fill > 0.0 {
+            total += fill * price;
+            remaining -= fill;
+        }
+        if remaining <= 1e-12 {
+            break;
+        }
+    }
+    Ok(total)
+}
+
+fn chunk_vwap(bids: &[Value], amount: f64) -> GuardResult<f64> {
+    Ok(chunk_quote_for(bids, amount)? / amount)
+}
+
+/// Port of `chunked_exit`'s fixed-mode floor (`sell_floor` fixed branch):
+/// `best_bid * (1 - max_sell_slippage_pct / 100)`. `best_bid <= 0` means no
+/// floor (`sell_floor` returns `None`, the caller uses `0.0`). The
+/// `config.get(key) or 0.5` fallback applies to any falsy value, like Python.
+pub fn chunk_fixed_floor(best_bid: f64, config: &Map<String, Value>) -> GuardResult<f64> {
+    if best_bid <= 0.0 {
+        return Ok(0.0);
+    }
+    let raw_max = cfg_or(config, "max_sell_slippage_pct", json!(0.5));
+    let max_sell = as_num(&raw_max, "max_sell_slippage_pct")
+        .map_err(GuardError::from_pyconfig)?
+        .f();
+    Ok(best_bid * (1.0 - max_sell / 100.0))
+}
+
+/// Byte-mirror of the `chunked_exit.plan_chunked_exit` success message:
+/// `f"Chunked exit: selling {chunk:.8f} of {total:.8f} base (VWAP
+/// {_fmt_price(vwap)} >= floor {_fmt_price(floor_price)})"`.
+pub fn chunk_success_message(chunk: f64, total: f64, vwap: f64, floor_price: f64) -> String {
+    format!(
+        "Chunked exit: selling {} of {} base (VWAP {} >= floor {})",
+        py_fixed(chunk, 8),
+        py_fixed(total, 8),
+        fmt_price(vwap),
+        fmt_price(floor_price)
+    )
+}
+
+/// Byte-mirror of the `chunked_exit.plan_chunked_exit` no-chunk pause:
+/// `f"Chunked exit paused: no chunk >= min {min_base} fillable at floor
+/// {_fmt_price(floor_price)}"`. `{min_base}` is Python `str(float)`, hence
+/// `py_repr_float`.
+pub fn chunk_no_chunk_message(min_base: f64, floor_price: f64) -> String {
+    format!(
+        "Chunked exit paused: no chunk >= min {} fillable at floor {}",
+        py_repr_float(min_base),
+        fmt_price(floor_price)
+    )
 }
 
 #[cfg(test)]
