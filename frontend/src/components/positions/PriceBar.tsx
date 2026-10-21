@@ -368,15 +368,43 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const primedTitle = takeProfitPrimed
     ? 'Take profit primed — a modest move could close this (not a guarantee)'
     : undefined
-  // Fee band engages only for longs with breakeven strictly above entry
-  // (always true when measurable and fees are non-negative); everything
-  // else renders today's single fill with identical geometry and classes.
+  // Honest-green band: only longs with a measurable breakeven strictly above
+  // entry split the fill. Buy -> breakeven renders NEUTRAL (the track's own
+  // slate: no color claim for gains that only cover fees); green starts at
+  // breakeven, red below Buy as today. Everything else (shorts,
+  // unmeasurable breakeven, the fx canvas path) renders today's single fill
+  // with identical geometry and classes.
   const showFeeBand = !fxActive
     && priceData.direction === 'long'
     && priceData.breakevenPosition != null
     && priceData.breakevenPrice != null
     && priceData.breakevenPrice > priceData.entryPrice
-  const fillSegments: { key: string; className: string; style: { left: string; width: string } }[] = (() => {
+  // Net zone of the current price while the band is active: profit only above
+  // breakeven, loss only below Buy, fee-coverage in between. Null keeps the
+  // gross sign decisions exactly as before.
+  const bandZone: 'profit' | 'fee' | 'loss' | null = !showFeeBand ? null
+    : priceData.currentPosition <= priceData.entryPosition ? 'loss'
+    : priceData.currentPosition <= (priceData.breakevenPosition as number) ? 'fee' : 'profit'
+  // Hover text for the neutral fee-coverage stretch: what the zone is plus
+  // how much of the price line it spans, in the market (quote) currency via
+  // the existing formatPrice + this pair's quote, with the % width too.
+  const feeZoneTitle = showFeeBand
+    ? (() => {
+      const bePrice = priceData.breakevenPrice as number
+      const width = bePrice - priceData.entryPrice
+      const widthPct = (width / priceData.entryPrice) * 100
+      return `Fee coverage zone \u2014 gains here only cover trading fees, not net profit yet (${formatPrice(width, position.product_id || 'ETH-BTC')}, ${widthPct.toFixed(2)}%)`
+    })()
+    : undefined
+  const currentLabelColor = bandZone === 'fee' ? 'text-slate-400'
+    : bandZone === 'profit' ? 'text-green-400'
+    : bandZone === 'loss' ? 'text-red-400'
+    : priceData.isProfit ? 'text-green-400' : 'text-red-400'
+  const currentTickColor = bandZone === 'fee' ? 'bg-slate-400'
+    : bandZone === 'profit' ? 'bg-green-400'
+    : bandZone === 'loss' ? 'bg-red-400'
+    : priceData.isProfit ? 'bg-green-400' : 'bg-red-400'
+  const fillSegments: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = (() => {
     const base = 'absolute h-full rounded-full'
     const glowClass = !fxActive && takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''
     if (!showFeeBand) {
@@ -394,10 +422,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       }]
     }
     const be = priceData.breakevenPosition as number
-    const segs = [{
+    const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
       key: 'fill-fee',
-      className: `${base} bg-amber-500`,
+      className: `${base} bg-slate-700`,
       style: segStyle(priceData.entryPosition, Math.min(priceData.currentPosition, be)),
+      title: feeZoneTitle,
     }]
     if (priceData.currentPosition > be) {
       segs.push({
@@ -433,17 +462,22 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       >
         <div className="relative w-full h-2 bg-slate-700 rounded-full">
           {/* Fill between entry and current. Longs with a measurable breakeven
-              split it: amber across the fee-coverage zone (entry->breakeven),
-              green only above breakeven; red below entry, shorts, and the
-              fx canvas path keep the single fill exactly as before. */}
-          {fillSegments.map((seg, i) => (
-            <div
-              key={seg.key}
-              className={seg.className}
-              title={i === fillSegments.length - 1 ? primedTitle : undefined}
-              style={seg.style}
-            />
-          ))}
+              split it: neutral track-slate across the fee-coverage zone
+              (entry->breakeven), green only above breakeven; red below entry,
+              shorts, and the fx canvas path keep the single fill exactly as
+              before. */}
+          {fillSegments.map((seg, i) => {
+            const lastTitle = i === fillSegments.length - 1 ? primedTitle : undefined
+            const title = seg.title && lastTitle ? `${seg.title} \u00b7 ${lastTitle}` : seg.title ?? lastTitle
+            return (
+              <div
+                key={seg.key}
+                className={seg.className}
+                title={title}
+                style={seg.style}
+              />
+            )
+          })}
 
           {fxActive && fxIntensity && (
             <PriceBarFx
@@ -481,11 +515,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               ...(currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
-            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${currentTier.margin}`}>
+            {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
+            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${currentLabelColor} ${currentTier.margin}`}>
               {pnl.percent >= 0 ? '+' : ''}{pnl.percent.toFixed(2)}% {formatPrice(priceData.currentPriceValue, position.product_id || 'ETH-BTC')}
             </div>
-            {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
           </div>
 
           {/* Target Price (MP) */}
