@@ -6471,9 +6471,9 @@ ALTER TABLE ONLY trading.trades
 -- when more than one migration is missing (see parity/README.md).
 --
 
-ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN max_floor_pct double precision;
-ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_enabled boolean DEFAULT false NOT NULL;
-ALTER TABLE trading.bot_rebalancer_groups ADD COLUMN dynamic_max_suggest_only boolean DEFAULT true NOT NULL;
+-- NOTE: the migration-109 columns above already exist in this dump's CREATE
+-- TABLE (refreshed prod dump); the ADD COLUMN statements were removed —
+-- duplicates abort the load under ON_ERROR_STOP and broke build_template.
 
 
 --
