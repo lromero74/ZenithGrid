@@ -62,7 +62,8 @@ vi.mock('../../services/api', () => ({
   },
 }))
 
-// avg 100, t=2%: gross fee-adjusted target = 100 * 1.02/0.994 ~= 102.6156.
+// avg 100, t=2%: converged fallback = 100 * 1.006*1.02/0.994 ~= 103.2309
+// (no recorded entry fee on the fixture, so the flat taker rate applies).
 // Backend net trigger fixture: 103.2244.
 const position = (overrides = {}) =>
   ({
@@ -109,10 +110,10 @@ describe('DealChart net take-profit line', () => {
     }
   })
 
-  test('TP line falls back to the gross target when the net price is absent', async () => {
+  test('TP line falls back to the converged target when the net price is absent', async () => {
     await mount(position({ tp_min_profit_price: null }))
     for (const v of tpSeriesValues()) {
-      expect(v).toBeCloseTo(102.6156, 2)
+      expect(v).toBeCloseTo(103.2309, 2)
     }
   })
 })

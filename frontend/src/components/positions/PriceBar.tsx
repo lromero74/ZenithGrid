@@ -8,10 +8,13 @@
 import { memo, useEffect, useMemo, useRef, useState, useLayoutEffect } from 'react'
 import { formatPrice, calculateDCAPrices } from './index'
 import {
+  coverBreakevenPrice,
   feeAdjustedBreakevenPrice,
+  fxFillSpan,
   getFeeAdjustedProfitMultiplier,
   isExitPending,
   isTakeProfitPrimed,
+  takeProfitFallbackPrice,
   takeProfitNeedsCriteria,
 } from './positionUtils'
 import { PRIMED_GLOW_EVENT, isPrimedGlowEnabled } from './primedGlow'
@@ -42,7 +45,13 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const priceData = useMemo(() => {
     if (!pnl) return null
 
-    const entryPrice = position.average_buy_price
+    // Entry anchor: average buy for longs; the populated short-sell average
+    // for shorts (average_buy_price stays 0 on short positions — the long
+    // field is unpopulated there, never a zero anchor).
+    const isLongEntry = (position.direction ?? 'long') === 'long'
+    const entryPrice = isLongEntry
+      ? position.average_buy_price
+      : (position.short_average_sell_price ?? position.average_buy_price)
 
     // Don't render price markers for new positions with no fills yet
     if (!entryPrice || entryPrice === 0) {
@@ -58,20 +67,31 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     const isLong = (position.direction ?? 'long') === 'long'
     const grossTargetPrice = entryPrice * (1 + minProfitPercent / 100)
     // Longs mark the backend gate's own net-of-fees trigger price (the price
-    // the engine actually sells at); gross markup is only the fallback when
-    // the payload lacks it. Shorts keep the gross target (no backend value).
+    // the engine actually sells at); the ONE converged fallback mirrors the
+    // gate's own floor when the payload lacks it. Shorts keep the gross
+    // target (the gate — and tp_min_profit_price — are long-only).
     const targetPrice = isLong
-      ? position.tp_min_profit_price ?? grossTargetPrice
+      ? position.tp_min_profit_price ?? takeProfitFallbackPrice({
+        entryPrice,
+        targetPct: minProfitPercent,
+        quoteSpent: position.total_quote_spent ?? 0,
+        entryFeesQuote: position.entry_fees_quote ?? 0,
+      })
       : grossTargetPrice
-    // Fee-adjusted breakeven (longs only): below it a close nets a loss.
-    // Null when uncomputable — the bar then keeps the single-fill rendering.
+    // Fee-adjusted breakeven: longs below it (shorts above their cover
+    // breakeven) net a loss on close. Null when uncomputable — the bar then
+    // keeps the single-fill rendering.
     const breakevenPrice = isLong
       ? feeAdjustedBreakevenPrice({
         baseAmount: position.total_base_acquired ?? 0,
         quoteSpent: position.total_quote_spent ?? 0,
         entryFeesQuote: position.entry_fees_quote ?? 0,
       })
-      : null
+      : coverBreakevenPrice({
+        baseSold: position.short_total_sold_base ?? 0,
+        soldQuote: position.short_total_sold_quote ?? 0,
+        entryFeesQuote: position.entry_fees_quote ?? 0,
+      })
 
     // Calculate DCA levels using price_deviation and step_scale
     const priceDeviation = strategyConfig.price_deviation || 2.0
@@ -147,7 +167,12 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
       ? ((breakevenPrice - minPrice) / priceRange) * 100
       : null
 
-    const isProfit = currentPriceValue >= entryPrice
+    // Gross fallback sign when no band is measurable: direction-aware so a
+    // short falling below entry reads as profit. The band zones above are
+    // net-based and take precedence whenever breakeven is measurable.
+    const isProfit = isLong
+      ? currentPriceValue >= entryPrice
+      : currentPriceValue <= entryPrice
     const fillStart = Math.min(entryPosition, currentPosition)
     const fillWidth = Math.abs(currentPosition - entryPosition)
 
@@ -368,15 +393,49 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const primedTitle = takeProfitPrimed
     ? 'Take profit primed — a modest move could close this (not a guarantee)'
     : undefined
-  // Fee band engages only for longs with breakeven strictly above entry
-  // (always true when measurable and fees are non-negative); everything
-  // else renders today's single fill with identical geometry and classes.
+  // Honest-green band: longs with a measurable breakeven strictly above
+  // entry (shorts mirrored: cover breakeven strictly below entry) split the
+  // fill. Entry -> breakeven renders NEUTRAL (the track's own slate: no color
+  // claim for gains that only cover fees); green starts at breakeven, red on
+  // the loss side as today. Everything else (unmeasurable breakeven, the fx
+  // canvas path) renders today's single fill with identical geometry.
+  const isShortBand = priceData.direction !== 'long'
   const showFeeBand = !fxActive
-    && priceData.direction === 'long'
     && priceData.breakevenPosition != null
     && priceData.breakevenPrice != null
-    && priceData.breakevenPrice > priceData.entryPrice
-  const fillSegments: { key: string; className: string; style: { left: string; width: string } }[] = (() => {
+    && (isShortBand
+      ? priceData.breakevenPrice < priceData.entryPrice
+      : priceData.breakevenPrice > priceData.entryPrice)
+  // Net zone of the current price while the band is active: profit only past
+  // breakeven (above for longs, below for shorts), loss only past entry on
+  // the wrong side, fee-coverage in between. Null keeps the sign decisions
+  // exactly as before.
+  const bandZone: 'profit' | 'fee' | 'loss' | null = !showFeeBand ? null
+    : !isShortBand
+      ? (priceData.currentPosition <= priceData.entryPosition ? 'loss'
+        : priceData.currentPosition <= (priceData.breakevenPosition as number) ? 'fee' : 'profit')
+      : (priceData.currentPosition >= priceData.entryPosition ? 'loss'
+        : priceData.currentPosition >= (priceData.breakevenPosition as number) ? 'fee' : 'profit')
+  // Hover text for the neutral fee-coverage stretch: what the zone is plus
+  // how much of the price line it spans, in the market (quote) currency via
+  // the existing formatPrice + this pair's quote, with the % width too.
+  const feeZoneTitle = showFeeBand
+    ? (() => {
+      const bePrice = priceData.breakevenPrice as number
+      const width = Math.abs(bePrice - priceData.entryPrice)
+      const widthPct = (width / priceData.entryPrice) * 100
+      return `Fee coverage zone \u2014 gains here only cover trading fees, not net profit yet (${formatPrice(width, position.product_id || 'ETH-BTC')}, ${widthPct.toFixed(2)}%)`
+    })()
+    : undefined
+  const currentLabelColor = bandZone === 'fee' ? 'text-slate-400'
+    : bandZone === 'profit' ? 'text-green-400'
+    : bandZone === 'loss' ? 'text-red-400'
+    : priceData.isProfit ? 'text-green-400' : 'text-red-400'
+  const currentTickColor = bandZone === 'fee' ? 'bg-slate-400'
+    : bandZone === 'profit' ? 'bg-green-400'
+    : bandZone === 'loss' ? 'bg-red-400'
+    : priceData.isProfit ? 'bg-green-400' : 'bg-red-400'
+  const fillSegments: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = (() => {
     const base = 'absolute h-full rounded-full'
     const glowClass = !fxActive && takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''
     if (!showFeeBand) {
@@ -386,24 +445,48 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         style: segStyle(priceData.fillStart, priceData.fillStart + priceData.fillWidth),
       }]
     }
-    if (priceData.currentPosition <= priceData.entryPosition) {
+    const be = priceData.breakevenPosition as number
+    if (!isShortBand) {
+      if (priceData.currentPosition <= priceData.entryPosition) {
+        return [{
+          key: 'fill-loss',
+          className: `${base} bg-red-500${glowClass}`,
+          style: segStyle(priceData.currentPosition, priceData.entryPosition),
+        }]
+      }
+      const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
+        key: 'fill-fee',
+        className: `${base} bg-slate-700`,
+        style: segStyle(priceData.entryPosition, Math.min(priceData.currentPosition, be)),
+        title: feeZoneTitle,
+      }]
+      if (priceData.currentPosition > be) {
+        segs.push({
+          key: 'fill-profit',
+          className: `${base} bg-green-500${glowClass}`,
+          style: segStyle(be, priceData.currentPosition),
+        })
+      }
+      return segs
+    }
+    if (priceData.currentPosition >= priceData.entryPosition) {
       return [{
         key: 'fill-loss',
         className: `${base} bg-red-500${glowClass}`,
-        style: segStyle(priceData.currentPosition, priceData.entryPosition),
+        style: segStyle(priceData.entryPosition, priceData.currentPosition),
       }]
     }
-    const be = priceData.breakevenPosition as number
-    const segs = [{
+    const segs: { key: string; className: string; style: { left: string; width: string }; title?: string }[] = [{
       key: 'fill-fee',
-      className: `${base} bg-amber-500`,
-      style: segStyle(priceData.entryPosition, Math.min(priceData.currentPosition, be)),
+      className: `${base} bg-slate-700`,
+      style: segStyle(Math.max(priceData.currentPosition, be), priceData.entryPosition),
+      title: feeZoneTitle,
     }]
-    if (priceData.currentPosition > be) {
+    if (priceData.currentPosition < be) {
       segs.push({
         key: 'fill-profit',
         className: `${base} bg-green-500${glowClass}`,
-        style: segStyle(be, priceData.currentPosition),
+        style: segStyle(priceData.currentPosition, be),
       })
     }
     return segs
@@ -432,28 +515,43 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
         style={fxActive ? { paddingTop: headroom.top, paddingBottom: headroom.bottom } : undefined}
       >
         <div className="relative w-full h-2 bg-slate-700 rounded-full">
-          {/* Fill between entry and current. Longs with a measurable breakeven
-              split it: amber across the fee-coverage zone (entry->breakeven),
-              green only above breakeven; red below entry, shorts, and the
-              fx canvas path keep the single fill exactly as before. */}
-          {fillSegments.map((seg, i) => (
-            <div
-              key={seg.key}
-              className={seg.className}
-              title={i === fillSegments.length - 1 ? primedTitle : undefined}
-              style={seg.style}
-            />
-          ))}
+          {/* Fill between entry and current. A measurable breakeven splits
+              it (longs above entry, shorts mirrored below): neutral
+              track-slate across the fee-coverage zone (entry->breakeven),
+              green only past breakeven; red on the loss side as today.
+              Unmeasurable breakeven keeps the single fill exactly as before. */}
+          {fillSegments.map((seg, i) => {
+            const lastTitle = i === fillSegments.length - 1 ? primedTitle : undefined
+            const title = seg.title && lastTitle ? `${seg.title} \u00b7 ${lastTitle}` : seg.title ?? lastTitle
+            return (
+              <div
+                key={seg.key}
+                className={seg.className}
+                title={title}
+                style={seg.style}
+              />
+            )
+          })}
 
-          {fxActive && fxIntensity && (
+          {fxActive && fxIntensity && (() => {
+            // The canvas paints the EARNED fill: rebased to start at
+            // breakeven so the fee zone stays bare track under fx too.
+            const span = fxFillSpan({
+              entryPosition: priceData.entryPosition,
+              currentPosition: priceData.currentPosition,
+              breakevenPosition: priceData.breakevenPosition,
+              direction: priceData.direction,
+            })
+            return (
             <PriceBarFx
-              fillStartPct={Math.max(0, Math.min(100, priceData.fillStart))}
-              fillWidthPct={Math.max(0, Math.min(100 - priceData.fillStart, priceData.fillWidth))}
+              fillStartPct={Math.max(0, Math.min(100, span.start))}
+              fillWidthPct={Math.max(0, Math.min(100 - span.start, span.width))}
               intensity={fxIntensity}
               fx={fx}
               seed={seedFromId(position.id)}
             />
-          )}
+            )
+          })()}
 
           {/* Buy Price */}
           <div
@@ -481,11 +579,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               ...(currentPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
-            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${priceData.isProfit ? 'text-green-400' : 'text-red-400'} ${currentTier.margin}`}>
+            {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
+            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${currentLabelColor} ${currentTier.margin}`}>
               {pnl.percent >= 0 ? '+' : ''}{pnl.percent.toFixed(2)}% {formatPrice(priceData.currentPriceValue, position.product_id || 'ETH-BTC')}
             </div>
-            {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${priceData.isProfit ? 'bg-green-400' : 'bg-red-400'}`} />}
+            {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
           </div>
 
           {/* Target Price (MP) */}

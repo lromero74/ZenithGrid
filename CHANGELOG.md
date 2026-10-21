@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.63.24] - 2026-10-20
+
+### Fixed
+
+- The position price bar is now honest about profit: green starts only
+  once a gain truly clears trading fees (for shorts, once covering truly
+  profits). The stretch before break-even stays neutral, with a hover
+  note showing how much of it is fee coverage.
+
 ## [v3.63.23] - 2026-10-20
 
 ### Fixed
