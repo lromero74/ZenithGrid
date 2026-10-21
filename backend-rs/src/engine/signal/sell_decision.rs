@@ -39,6 +39,8 @@ pub use crate::engine::execution::{
     LIMIT, MARKET, POST_ONLY_LIMIT, mid_price, resolve_execution_type,
 };
 
+use crate::engine::book_depth::DEPTH_BLOCK_PREFIX;
+
 // =========================================================================
 // protective-exit classification
 // =========================================================================
@@ -202,6 +204,7 @@ fn mark_profit_inner(
 
 /// Injected inputs for [`check_sell_gates`]. The IO each gate reads (mark
 /// profit, order-book slippage, the pending limit-close flags) arrives as data.
+#[derive(Debug, Clone, Copy)]
 pub struct SellGateInputs<'a> {
     pub is_protective: bool,
     /// `_verify_mark_profit_allows_sell`'s outcome (only read when non-protective).
@@ -214,6 +217,16 @@ pub struct SellGateInputs<'a> {
     pub slippage_proceed: bool,
     pub slippage_reason: Option<&'a str>,
     pub closing_via_limit: bool,
+    /// Chunked-exit inputs, caller-computed (same pattern as slippage: the book
+    /// fetch + `plan_chunked_exit` stay at the Python boundary).
+    /// `Some(chunk)` when `plan_chunked_exit` returns chunk > 0 for a
+    /// depth-blocked sell; `None` when the chunk path was not taken or paused.
+    pub chunk_override: Option<f64>,
+    /// Pause message when the chunk path was taken but no chunk clears the
+    /// floor (`plan_chunked_exit` chunk == 0). `None` when the chunk path was
+    /// not taken or succeeded. The book/minimums fetch failure arrives here
+    /// as data (Rust has no book fetch).
+    pub chunk_hold_reason: Option<&'a str>,
 }
 
 /// Port of `_check_sell_gates`: the pre-sell gate ordering. Returns the hold
@@ -230,10 +243,26 @@ pub fn check_sell_gates(inputs: &SellGateInputs) -> Option<String> {
         && inputs.slippage_guard
         && !inputs.slippage_proceed
     {
-        return Some(format!(
-            "Slippage guard: {}",
-            inputs.slippage_reason.unwrap_or("None")
-        ));
+        let reason = inputs.slippage_reason.unwrap_or("None");
+        // Depth-block only: the book cannot absorb the full size, so the
+        // chunked exit (`chunked_exit.plan_chunked_exit`) gets a chance before
+        // the slippage hold. Any other slippage reason is a hard hold.
+        // Mirrors `sell_decision._check_sell_gates` (ladder mode is
+        // Python-side; the golden has no ladder config, so chunk directly).
+        if reason.starts_with(DEPTH_BLOCK_PREFIX) {
+            if inputs.chunk_override.is_some_and(|c| c > 0.0) {
+                // Chunk clears the floor: proceed to the pending-limit dedupe
+                // (the caller records `_base_amount_override`/`chunked_exit`
+                // on `signal_data`, as Python does before this step).
+            } else if let Some(msg) = inputs.chunk_hold_reason {
+                return Some(format!("Slippage guard: {msg}"));
+            } else {
+                // No chunk data (legacy callers): preserve the old hold.
+                return Some(format!("Slippage guard: {reason}"));
+            }
+        } else {
+            return Some(format!("Slippage guard: {reason}"));
+        }
     }
     if inputs.closing_via_limit && !inputs.is_protective {
         return Some("Limit close order already pending".to_string());
@@ -289,6 +318,10 @@ pub struct SellInputs<'a> {
     pub slippage_proceed: bool,
     pub slippage_reason: Option<&'a str>,
     pub closing_via_limit: bool,
+    /// Caller-computed chunked-exit outcome for a depth-blocked sell (same
+    /// pattern as slippage). `Some(chunk)` proceeds; `Some(msg)` pauses.
+    pub chunk_override: Option<f64>,
+    pub chunk_hold_reason: Option<&'a str>,
 }
 
 #[derive(Debug, Clone)]
@@ -341,15 +374,39 @@ pub fn decide_sell(inputs: &mut SellInputs) -> PyResult<SellDecision> {
             inputs.current_price,
         )
     };
+    let slippage_guard = inputs.config.get("slippage_guard").is_some_and(truthy);
+    // Chunked exit mutates `signal_data` before the pending-limit dedupe (even
+    // when the dedupe later blocks): mirror `sell_decision._check_sell_gates`,
+    // which sets `_base_amount_override`/`chunked_exit` once the chunk clears
+    // the floor.
+    let depth_blocked = !is_protective
+        && execution_type.as_str() == Some(MARKET)
+        && slippage_guard
+        && !inputs.slippage_proceed
+        && inputs
+            .slippage_reason
+            .unwrap_or("None")
+            .starts_with(DEPTH_BLOCK_PREFIX);
+    if depth_blocked && inputs.chunk_override.is_some_and(|c| c > 0.0) {
+        inputs.signal_data.insert(
+            "_base_amount_override".to_string(),
+            json!(inputs.chunk_override.unwrap()),
+        );
+        inputs
+            .signal_data
+            .insert("chunked_exit".to_string(), json!(true));
+    }
     let gate_hold = check_sell_gates(&SellGateInputs {
         is_protective,
         mark_profit_allowed: mark_allowed,
         mark_profit_reason: &mark_reason,
         execution_type: &execution_type,
-        slippage_guard: inputs.config.get("slippage_guard").is_some_and(truthy),
+        slippage_guard,
         slippage_proceed: inputs.slippage_proceed,
         slippage_reason: inputs.slippage_reason,
         closing_via_limit: inputs.closing_via_limit,
+        chunk_override: inputs.chunk_override,
+        chunk_hold_reason: inputs.chunk_hold_reason,
     });
 
     Ok(SellDecision {
