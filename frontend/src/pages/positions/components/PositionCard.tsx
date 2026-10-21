@@ -11,7 +11,7 @@ import {
   AISentimentIcon,
   PriceBar,
 } from '../../../components/positions'
-import { getFeeAdjustedProfitMultiplier, isExitPending, isDustQuoteValue, toUsdNotional, formatDustLabel, getRemainingBaseAmount } from '../../../components/positions/positionUtils'
+import { takeProfitFallbackPrice, isExitPending, isDustQuoteValue, toUsdNotional, formatDustLabel, getRemainingBaseAmount } from '../../../components/positions/positionUtils'
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
 import { ExitProgressBlock } from './ExitProgressBlock'
@@ -267,7 +267,14 @@ export const PositionCard = memo(function PositionCard({
               )}
               {strategyConfig.take_profit_percentage && (
                 <div>
-                  MP: {((getFeeAdjustedProfitMultiplier(strategyConfig.take_profit_percentage) - 1) * 100).toFixed(2)}%
+                  MP: {((takeProfitFallbackPrice({
+                    entryPrice: 1,
+                    targetPct: strategyConfig.take_profit_percentage,
+                    quoteSpent: (position.direction ?? 'long') === 'long'
+                      ? position.total_quote_spent
+                      : position.short_total_sold_quote,
+                    entryFeesQuote: position.entry_fees_quote,
+                  }) - 1) * 100).toFixed(2)}%
                   <span className="text-slate-500 ml-1">(net {strategyConfig.take_profit_percentage}%)</span>
                 </div>
               )}

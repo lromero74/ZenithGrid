@@ -1,7 +1,7 @@
 import { IChartApi, ISeriesApi, Time, LineStyle } from 'lightweight-charts'
 import type { Position } from '../../../types'
 import type { CandleData } from '../../../utils/indicators/types'
-import { getFeeAdjustedProfitMultiplier, calculateSOLevels } from '../../positions/positionUtils'
+import { takeProfitFallbackPrice, calculateSOLevels } from '../../positions/positionUtils'
 
 /**
  * Renders position reference lines on the chart
@@ -37,8 +37,16 @@ export function addPositionLines(
     || position.bot_config?.take_profit_percentage
     || 2.0  // Default to 2% if not configured
 
-  // Apply fee adjustment to profit target
-  const targetPrice = avgBuyPrice * getFeeAdjustedProfitMultiplier(profitTargetPercent)
+  // Converged MP fallback (tp_min_profit_price semantics, calibrated). The
+  // percent priority above is this chart's own (min-first) and unchanged.
+  const targetPrice = takeProfitFallbackPrice({
+    entryPrice: avgBuyPrice,
+    targetPct: profitTargetPercent,
+    quoteSpent: (position.direction ?? 'long') === 'long'
+      ? position.total_quote_spent
+      : position.short_total_sold_quote,
+    entryFeesQuote: position.entry_fees_quote,
+  })
 
   // Entry price line (orange)
   const entrySeries = chartRef.addLineSeries({
