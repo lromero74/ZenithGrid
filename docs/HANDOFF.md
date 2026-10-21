@@ -1689,3 +1689,22 @@ shared list so agents can see them. State:
   (version reads live from the tag; runtime code identical .21==.23).
   Lesson: frontend-only releases still need the checkout moved, or the
   changelog + reported version lag silently.
+
+## 2026-10-20 v3.63.24 ship (muse-code + freebuff-3)
+
+- T-honest-green (Louis option 2): price-bar green now starts at the
+  fee-adjusted breakeven for longs and at cover-breakeven for shorts;
+  Buy->breakeven is neutral with the fee-coverage hover; sign colors
+  (label/tick/fx) re-based on net. Phase-0 proved one booking funnel:
+  base/DCA/grace all update Position totals via _book_trade_fill, so
+  the breakeven basis is the user's whole-position experience. Shorts
+  got short_* payload fields in BOTH Python and Rust (parity 170/170);
+  three MP fallbacks converged to one helper matching the backend
+  floor closed form. First review NO-GO'd (shorts/fallback/fx missing),
+  fixed on delta, GATEPASS seq2502, GO seq2503.
+- Pre-existing, NOT this train (verified failing identically on base):
+  Rust golden_strategy_helpers traditional_indicators (ATR parity
+  drift), Mac-venv env collection errors (google.genai etc.).
+- Deploy: FE activated + backend restarted (schema additive); both
+  roles v3.63.24 fresh processes; changelog serves .24 entry; stream
+  restarted clean (warmup 14.4% and climbing, per >50% rule).
