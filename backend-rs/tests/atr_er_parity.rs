@@ -316,3 +316,117 @@ fn evaluate_er_chop_vs_trend() {
             .0
     );
 }
+
+// --- item 5: deterministic ER cases (flat / walk / crossing_above + prev_) ---
+//
+// All oracles below were produced by the authoritative Python implementation
+// (`IndicatorCalculator.calculate_efficiency_ratio`, same interpreter that
+// generates the golden fixtures). The walk is formula-built (no RNG), so
+// nothing reseeds or reshuffles any existing fixture stream; existing tests
+// above are untouched.
+
+/// Deterministic walk: steady 0.5/candle climb with a period-4 ±0.6 wobble.
+fn walk_closes() -> Vec<f64> {
+    (0..30)
+        .map(|i| 100.0 + i as f64 * 0.5 + ((i % 4) as f64 - 1.5) * 0.4)
+        .collect()
+}
+
+/// First `n_closed` walk closes as candles + one live candle (excluded from
+/// indicator math, exactly like `straight_candles`).
+fn walk_candles(n_closed: usize, live_close: f64) -> Vec<ind::Candle> {
+    let mut out: Vec<ind::Candle> = walk_closes()[..n_closed]
+        .iter()
+        .map(|&c| candle(c + 0.1, c - 0.1, c))
+        .collect();
+    out.push(candle(live_close + 0.1, live_close - 0.1, live_close));
+    out
+}
+
+#[test]
+fn er_deterministic_walk_pins_value() {
+    // CPython oracle: calculate_efficiency_ratio(walk, 14).
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&walk_closes(), 14).unwrap(),
+        Some(0.5254237288135635)
+    );
+    // One fewer close shifts the period-14 window onto the other phase.
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&walk_closes()[..28], 14).unwrap(),
+        Some(0.6500000000000036)
+    );
+}
+
+#[test]
+fn er_flat_and_walk_through_calculator_with_previous() {
+    let req: std::collections::BTreeSet<String> =
+        ["efficiency_ratio_14".to_string()].into_iter().collect();
+    // 29 closed walk candles + 1 live: current over 29 closes, prev_ over 28.
+    let got = ind::calculate_all_indicators(&walk_candles(29, 200.0), &req, true).unwrap();
+    assert_eq!(got["efficiency_ratio_14"], Some(0.5254237288135635));
+    assert_eq!(got["prev_efficiency_ratio_14"], Some(0.6500000000000036));
+    let mut flat: Vec<ind::Candle> = (0..29).map(|_| candle(100.1, 99.9, 100.0)).collect();
+    flat.push(candle(200.1, 199.9, 200.0));
+    let got = ind::calculate_all_indicators(&flat, &req, true).unwrap();
+    assert_eq!(got["efficiency_ratio_14"], Some(0.0));
+    assert_eq!(got["prev_efficiency_ratio_14"], Some(0.0));
+}
+
+#[test]
+fn evaluate_er_crossing_above_uses_prev_keys() {
+    let ev = PhaseConditionEvaluator::new(None);
+    let req: std::collections::BTreeSet<String> =
+        ["efficiency_ratio_14".to_string()].into_iter().collect();
+    let raw = ind::calculate_all_indicators(&walk_candles(29, 200.0), &req, true).unwrap();
+    let mut cur = IndicatorValues::new();
+    for (k, v) in raw {
+        let key = if let Some(rest) = k.strip_prefix("prev_") {
+            format!("prev_FIVE_MINUTE_{rest}")
+        } else {
+            format!("FIVE_MINUTE_{k}")
+        };
+        cur.insert(key, v.map_or(Value::Null, Value::from));
+    }
+    let er = cur["FIVE_MINUTE_efficiency_ratio_14"].as_f64().unwrap();
+    let prev_er = cur["prev_FIVE_MINUTE_efficiency_ratio_14"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(er, 0.5254237288135635);
+    assert_eq!(prev_er, 0.6500000000000036);
+    // Directional semantics (`phase_conditions._check_crossing`, verified against
+    // CPython): crossing_above needs prev <= threshold < current. Here the walk
+    // falls (prev 0.65 > current 0.5254), so crossing_above at the midpoint is
+    // false while crossing_below is true.
+    let midpoint = (er + prev_er) / 2.0;
+    let crossing = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_above", "value": midpoint, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&crossing, "and", &cur, None, false)
+            .0
+    );
+    let crossing = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_below", "value": midpoint, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        ev.evaluate_phase_conditions(&crossing, "and", &cur, None, false)
+            .0
+    );
+    // A line outside [prev, current] is never a fresh cross.
+    let low = er.min(prev_er) - 1.0;
+    let high = er.max(prev_er) + 1.0;
+    let cond = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_below", "value": low, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&cond, "and", &cur, None, false)
+            .0
+    );
+    let cond = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_above", "value": high, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&cond, "and", &cur, None, false)
+            .0
+    );
+}
