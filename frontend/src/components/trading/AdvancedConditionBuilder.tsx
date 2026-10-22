@@ -137,6 +137,13 @@ const STRENGTH_LEVELS: Record<string, { label: string; value: number }> = {
   very_strong: { label: 'Very Strong (>10%)', value: 10 },
 }
 
+// Dropdown label for a strength value (min % change). Falls back to the raw
+// number when no preset matches so compact labels never mislead.
+export function strengthLabelFor(value: number): string {
+  const hit = Object.values(STRENGTH_LEVELS).find(level => level.value === value)
+  return hit ? hit.label : String(value)
+}
+
 // Indicators that support increasing/decreasing
 const DIRECTIONAL_INDICATORS: ConditionType[] = [
   'rsi', 'vwap', 'volume_rsi', 'macd', 'stochastic', 'bb_percent', 'price_change',

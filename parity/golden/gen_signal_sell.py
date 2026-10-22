@@ -124,6 +124,17 @@ def snapshot_pos(obj) -> dict:
     return {key: getattr(obj, key, None) for key in SNAPSHOT_FIELDS}
 
 
+# Deterministic thin book for the chunked-exit path (ab9b6b5ad): 0.5 base
+# at the ticker best bid and nothing else. Mirrors the crafted HoldGateRecorder
+# premise in the market_guard depth-block cases ('0.5 of 1.0 fillable') so
+# `plan_chunked_exit` computes a real 0.5 chunk instead of the
+# 'book/minimums unavailable' paused hold (which would leak the stub's name
+# into the golden reasons). Only the 5 market_guard + depth-block + non-
+# protective `check_sell_gates` cases reach this path: every other section
+# patches `check_sell_slippage` the same way and never calls `get_product_book`.
+THIN_BOOK_BIDS = [{"price": "103.60", "size": "0.5"}]
+
+
 class StubExchange:
     def __init__(self, ticker):
         self._ticker = ticker
@@ -133,10 +144,45 @@ class StubExchange:
             raise self._ticker
         return self._ticker
 
+    async def get_product_book(self, product_id, limit=None):
+        return {"bids": [dict(level) for level in THIN_BOOK_BIDS]}
+
+
+class _EmptyExecuteResult:
+    """No rows: `.first()` -> None (no resting ladder), `.all()` -> []."""
+
+    def first(self):
+        return None
+
+    def all(self):
+        return []
+
+    def scalars(self):
+        return self
+
+    def scalar(self):
+        return None
+
+
+class StubEmptyDB:
+    """DB stand-in with empty tables: `has_active_ladder` -> False (the
+    00c949654 ladder guard in `_check_sell_gates` needs a live `db.execute`).
+    No `db is None` branches exist on the sell path, so swapping the old
+    `db=None` for this stub changes nothing else."""
+
+    async def execute(self, _query):
+        return _EmptyExecuteResult()
+
+    async def commit(self):
+        return None
+
+    async def rollback(self):
+        return None
+
 
 def ctx_for(ticker, current_price, product_id="BTC-USD"):
     return SimpleNamespace(
-        db=None, exchange=StubExchange(ticker), trading_client=None, bot=None,
+        db=StubEmptyDB(), exchange=StubExchange(ticker), trading_client=None, bot=None,
         product_id=product_id, current_price=current_price, strategy=None,
         entry_authorization=None, budget_note=None,
     )
