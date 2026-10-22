@@ -56,7 +56,7 @@ def test_lowercase_bearer_scheme_is_accepted(pair):
 @pytest.mark.covers(ME)
 @pytest.mark.parametrize("name,token_claims,secret", [
     ("expired", claims(exp=int(time.time()) - 5), None),
-    ("wrong-signature", claims(), "some-other-secret"),
+    ("wrong-signature", claims(), "some-other-secret-that-is-long-enough"),
     ("refresh-type", claims(type="refresh"), None),
     ("no-type", claims(type=None), None),
     ("revoked-jti", claims(jti=seed.REVOKED_JTI), None),
