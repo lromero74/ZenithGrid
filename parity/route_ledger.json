@@ -1,9 +1,9 @@
 {
  "summary": {
-  "routes": 397,
+  "routes": 401,
   "rust": 306,
   "verified": 306,
-  "api_routes": 396,
+  "api_routes": 400,
   "nginx_served": 1
  },
  "routes": [
@@ -203,6 +203,26 @@
    ],
    "rust": true,
    "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/accounts/{account_id}/blacklist-liquidation-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "PUT",
+   "path": "/api/accounts/{account_id}/blacklist-liquidation-settings",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
    "pinned": false
   },
   {
@@ -2739,12 +2759,32 @@
   },
   {
    "method": "GET",
+   "path": "/api/positions/blacklisted/by-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
    "path": "/api/positions/completed/stats",
    "auth": [
     "get_current_user"
    ],
    "rust": true,
    "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/positions/exit-progress/by-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
    "pinned": false
   },
   {
