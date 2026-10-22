@@ -111,6 +111,20 @@ fn div(a: f64, period: usize) -> Result<f64, IndicatorError> {
     }
 }
 
+/// Port of `IndicatorCalculator._require_valid_period`: a period must be a
+/// positive integer. Rust signatures already enforce integer-ness (`usize`
+/// callers cannot pass negatives, floats, or bools), so this checks the lower
+/// bound. Runs FIRST in every period-taking calculator, like Python.
+/// Raises [`IndicatorError::Invalid`] where Python raises `ValueError`.
+fn require_valid_period(period: i64, indicator: &str) -> Result<usize, IndicatorError> {
+    if period < 1 {
+        return Err(IndicatorError::Invalid(format!(
+            "{indicator}: invalid period {period} (must be a positive integer)"
+        )));
+    }
+    Ok(period as usize)
+}
+
 /// Python `xs[a:b]` for non-negative bounds (empty when a >= b, clamped to len).
 fn slice(xs: &[f64], a: usize, b: usize) -> &[f64] {
     let b = b.min(xs.len());
@@ -118,12 +132,17 @@ fn slice(xs: &[f64], a: usize, b: usize) -> &[f64] {
 }
 
 /// Wilder ATR (strategies/safety_order_spacing.py `calculate_atr`).
-pub fn calculate_atr(highs: &[f64], lows: &[f64], closes: &[f64], period: i64) -> Option<f64> {
+pub fn calculate_atr(
+    highs: &[f64],
+    lows: &[f64],
+    closes: &[f64],
+    period: i64,
+) -> Result<Option<f64>, IndicatorError> {
+    let period = require_valid_period(period, "atr")?;
     let n = highs.len().min(lows.len()).min(closes.len());
-    if period <= 0 || (n as i64) < period + 1 {
-        return None;
+    if (n as i64) < period as i64 + 1 {
+        return Ok(None);
     }
-    let period = period as usize;
     let true_ranges: Vec<f64> = (1..n)
         .map(|i| {
             let (h, l, pc) = (highs[i], lows[i], closes[i - 1]);
@@ -131,37 +150,42 @@ pub fn calculate_atr(highs: &[f64], lows: &[f64], closes: &[f64], period: i64) -
         })
         .collect();
     if true_ranges.len() < period {
-        return None;
+        return Ok(None);
     }
     let mut atr = py_sum(&true_ranges[..period]) / period as f64;
     for tr in &true_ranges[period..] {
         atr = (atr * (period - 1) as f64 + tr) / period as f64;
     }
     if !atr.is_finite() || atr < 0.0 {
-        return None;
+        return Ok(None);
     }
-    Some(atr)
+    Ok(Some(atr))
 }
 
 /// Kaufman Efficiency Ratio from closes only (port of
 /// `IndicatorCalculator.calculate_efficiency_ratio`): net change over path
 /// length. 1.0 is a straight trend, 0.0 is chop; a flat series (zero path
 /// length) is 0.0, never NaN. `None` when fewer than `period + 1` closes.
-pub fn calculate_efficiency_ratio(closes: &[f64], period: usize) -> Option<f64> {
+pub fn calculate_efficiency_ratio(
+    closes: &[f64],
+    period: usize,
+) -> Result<Option<f64>, IndicatorError> {
+    let period = require_valid_period(period as i64, "efficiency_ratio")?;
     if closes.len() < period + 1 {
-        return None;
+        return Ok(None);
     }
     let window = &closes[closes.len() - period - 1..];
     let net_change = (window[window.len() - 1] - window[0]).abs();
     let diffs: Vec<f64> = window.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
     let path_length = py_sum(&diffs);
     if path_length == 0.0 {
-        return Some(0.0);
+        return Ok(Some(0.0));
     }
-    Some(net_change / path_length)
+    Ok(Some(net_change / path_length))
 }
 
 pub fn calculate_rsi(prices: &[f64], period: usize) -> Result<Option<f64>, IndicatorError> {
+    let period = require_valid_period(period as i64, "rsi")?;
     if prices.len() < period + 1 {
         return Ok(None);
     }
@@ -189,19 +213,17 @@ pub fn calculate_rsi(prices: &[f64], period: usize) -> Result<Option<f64>, Indic
 }
 
 pub fn calculate_sma(prices: &[f64], period: usize) -> Result<Option<f64>, IndicatorError> {
+    let period = require_valid_period(period as i64, "sma")?;
     if prices.len() < period {
         return Ok(None);
     }
-    // Python: sum(prices[-period:]) / period (period 0 -> whole list / 0).
-    let window = if period == 0 {
-        prices
-    } else {
-        &prices[prices.len() - period..]
-    };
+    // Python: sum(prices[-period:]) / period.
+    let window = &prices[prices.len() - period..];
     div(py_sum(window), period).map(Some)
 }
 
 pub fn calculate_ema(prices: &[f64], period: usize) -> Result<Option<f64>, IndicatorError> {
+    let period = require_valid_period(period as i64, "ema")?;
     if prices.len() < period {
         return Ok(None);
     }
@@ -222,6 +244,9 @@ pub fn calculate_macd(
     slow_period: usize,
     signal_period: usize,
 ) -> Result<Option<Macd>, IndicatorError> {
+    let fast_period = require_valid_period(fast_period as i64, "macd")?;
+    let slow_period = require_valid_period(slow_period as i64, "macd")?;
+    let signal_period = require_valid_period(signal_period as i64, "macd")?;
     if prices.len() < slow_period + signal_period {
         return Ok(None);
     }
@@ -261,6 +286,7 @@ pub fn calculate_bollinger_bands(
     period: usize,
     std_dev: f64,
 ) -> Result<Option<(f64, f64, f64)>, IndicatorError> {
+    let period = require_valid_period(period as i64, "bollinger_bands")?;
     let Some(middle) = calculate_sma(prices, period)? else {
         return Ok(None);
     };
@@ -295,13 +321,10 @@ pub fn calculate_stochastic(
     k_period: usize,
     d_period: usize,
 ) -> Result<Option<(f64, Option<f64>)>, IndicatorError> {
+    let k_period = require_valid_period(k_period as i64, "stochastic")?;
+    let d_period = require_valid_period(d_period as i64, "stochastic")?;
     if closes.len() < k_period {
         return Ok(None);
-    }
-    if k_period == 0 {
-        return Err(IndicatorError::Invalid(
-            "stochastic k_period must be positive".into(),
-        ));
     }
     let n = closes.len();
     let k_value = stoch_k(&highs[n - k_period..], &lows[n - k_period..], closes[n - 1]);
@@ -429,11 +452,11 @@ pub fn calculate_all_indicators(
                 put(&mut out, key.clone(), Some(v));
             }
         } else if key.starts_with("atr_") {
-            if let Some(v) = calculate_atr(&highs, &lows, &closes, parse_int(parts[1])?) {
+            if let Some(v) = calculate_atr(&highs, &lows, &closes, parse_int(parts[1])?)? {
                 put(&mut out, key.clone(), Some(v));
             }
         } else if key.starts_with("efficiency_ratio_") {
-            if let Some(v) = calculate_efficiency_ratio(&closes, parse_period(parts[2])?) {
+            if let Some(v) = calculate_efficiency_ratio(&closes, parse_period(parts[2])?)? {
                 put(&mut out, key.clone(), Some(v));
             }
         } else if key == "vwap" {

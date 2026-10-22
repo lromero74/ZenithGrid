@@ -74,6 +74,7 @@ from app.trading_engine.position_quote import deployed_quote  # noqa: E402
 from app.trading_engine.signal_processor import _shared as SH  # noqa: E402
 from app.trading_engine.signal_processor import buy_ceiling_reservation as BCR  # noqa: E402
 from app.trading_engine.signal_processor import buy_decision as BD  # noqa: E402
+from app.trading_engine.signal_processor import buy_gate_helpers as BGH  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -295,8 +296,14 @@ def blacklist_cases():
                {"allowed_categories": None}]
     for entries in entry_sets:
         for cfg in configs:
-            rows = [SimpleNamespace(user_id=e["user_id"], reason=e["reason"])
-                    for e in entries]
+            # Stub BlacklistedCoin rows carry the columns the authoritative
+            # resolver reads (6c61f78af): symbol for the per-symbol lookup,
+            # exchange=None for global (applies to every exchange view), and
+            # distinct ids so newest-breaks-ties is deterministic. The
+            # serialized `entries` dicts below stay unchanged.
+            rows = [SimpleNamespace(symbol="XYZ", exchange=None, id=i + 1,
+                                    user_id=e["user_id"], reason=e["reason"])
+                    for i, e in enumerate(entries)]
             db = StubDB(rows=rows)
             bot = SimpleNamespace(user_id=1, strategy_config=cfg)
             ctx = SimpleNamespace(db=db, bot=bot, product_id="XYZ-USDC")
@@ -804,9 +811,9 @@ def buy_helper_cases(rng):
             bot = StubBot(reserved=0.0)
             ctx = ctx_for(bot, strategy, db=StubDB())
             with patch.object(BD, "log_indicator_evaluation", _noop), \
-                    patch.object(BD, "_is_duplicate_failed_order", _noop), \
-                    patch.object(BD, "log_order_to_history", _noop), \
-                    patch.object(BD, "OrderLogEntry",
+                    patch.object(BGH, "_is_duplicate_failed_order", _noop), \
+                    patch.object(BGH, "log_order_to_history", _noop), \
+                    patch.object(BGH, "OrderLogEntry",
                                  lambda **kw: SimpleNamespace(**kw)):
                 got = asyncio.run(BD._decide_buy_bot_stopped(
                     ctx, {}, SimpleNamespace(id=1), 0.0, 0.0))
@@ -963,9 +970,9 @@ def decide_buy_cases():
                 patch.object(BD, "_safe_new_deal_block", _no_block), \
                 patch.object(BD, "get_product_minimums", _minimums), \
                 patch.object(BD, "log_indicator_evaluation", _noop), \
-                patch.object(BD, "_is_duplicate_failed_order", _noop), \
-                patch.object(BD, "log_order_to_history", _noop), \
-                patch.object(BD, "OrderLogEntry", lambda **kw: SimpleNamespace(**kw)), \
+                patch.object(BGH, "_is_duplicate_failed_order", _noop), \
+                patch.object(BGH, "log_order_to_history", _noop), \
+                patch.object(BGH, "OrderLogEntry", lambda **kw: SimpleNamespace(**kw)), \
                 patch("app.trading_engine.signal_processor.post_admission_checks"
                       ".get_deal_cooldown_remaining", _cooldown), \
                 patch("app.services.speculative.speculative_bucket_service"
