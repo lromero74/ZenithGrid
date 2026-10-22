@@ -19,7 +19,7 @@
 //!   bot_strategy_data.json so stored configs match Python key-for-key.
 //!   The backend remains authoritative for live financial math.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -37,7 +37,7 @@ use crate::bot_telemetry;
 use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::params::Params;
-use crate::pyfmt::{no_neg_zero, py_repr_float, py_repr_num, py_truthy};
+use crate::pyfmt::{no_neg_zero, py_repr_float, py_repr_num, py_str, py_truthy};
 use crate::pytime::{isoformat, opt_iso, utcnow};
 
 pub const BOTS_WRITE: &str = "bots:write";
@@ -3657,6 +3657,251 @@ async fn clear_scanner_logs(
     Ok(Json(json!({ "deleted": deleted })))
 }
 
+/// Port of `safety_order_calculator` helpers + `build_so_condition_preview`
+/// (bot_validation_service.py:231, pure no-DB) for validate-config.
+/// Inheritance is resolved backend-side so the UI only renders: every order
+/// 1..ceiling gets {order_number, source, summary, inherited, fills}.
+/// Grace-range orders without their own entry report source `grace`.
+fn so_parse_count(config: &Map<String, Value>, key: &str, default: i64) -> Result<i64, ApiError> {
+    let raw = match config.get(key) {
+        None => return Ok(default),
+        Some(v) if !py_truthy(v) => return Ok(0),
+        Some(v) => v,
+    };
+    let n = crate::engine::pyconfig::py_int(raw).map_err(|_| {
+        ApiError::bad_request(
+            "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be integers",
+        )
+    })?;
+    if n < 0 {
+        return Err(ApiError::bad_request(
+            "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be >= 0",
+        ));
+    }
+    Ok(n)
+}
+
+fn so_flatten_conditions(expr: &Value) -> Vec<&Value> {
+    match expr {
+        Value::Array(items) => items.iter().filter(|v| v.is_object()).collect(),
+        Value::Object(obj) => {
+            let Some(groups) = obj.get("groups") else {
+                return Vec::new();
+            };
+            let Value::Array(groups) = groups else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for group in groups {
+                let Some(gobj) = group.as_object() else {
+                    continue;
+                };
+                let Some(conds) = gobj.get("conditions") else {
+                    continue;
+                };
+                let Value::Array(conds) = conds else {
+                    continue;
+                };
+                for cond in conds {
+                    if cond.is_object() {
+                        out.push(cond);
+                    }
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn so_count_conditions(expr: &Value) -> usize {
+    match expr {
+        Value::Array(items) => items.len(),
+        Value::Object(obj) => {
+            let Some(groups) = obj.get("groups") else {
+                return 0;
+            };
+            let Value::Array(groups) = groups else {
+                return 0;
+            };
+            let mut n = 0;
+            for group in groups {
+                let Some(gobj) = group.as_object() else {
+                    continue;
+                };
+                let Some(conds) = gobj.get("conditions") else {
+                    continue;
+                };
+                match conds {
+                    Value::Array(a) => n += a.len(),
+                    Value::String(s) if !s.is_empty() => n += s.chars().count(),
+                    Value::Object(o) if !o.is_empty() => n += o.len(),
+                    v if !py_truthy(v) => {}
+                    _ => {}
+                }
+            }
+            n
+        }
+        _ => 0,
+    }
+}
+
+fn so_timeframes(expr: &Value) -> Vec<String> {
+    let mut set = BTreeSet::new();
+    for cond in so_flatten_conditions(expr) {
+        if let Some(obj) = cond.as_object()
+            && let Some(tf) = obj.get("timeframe")
+            && py_truthy(tf)
+        {
+            if let Some(s) = tf.as_str() {
+                set.insert(s.to_string());
+            } else {
+                set.insert(py_str(tf));
+            }
+        }
+    }
+    set.into_iter().collect()
+}
+
+fn so_index_overrides(overrides: Option<&Value>, ceiling: i64) -> HashMap<i64, &Value> {
+    let mut map = HashMap::new();
+    let Some(Value::Array(items)) = overrides else {
+        return map;
+    };
+    for entry in items {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let Some(num_val) = obj.get("order_number") else {
+            continue;
+        };
+        if num_val.is_boolean() {
+            continue;
+        }
+        let Some(n) = num_val.as_i64() else {
+            continue;
+        };
+        if n <= 0 || n > ceiling || map.contains_key(&n) {
+            continue;
+        }
+        map.insert(n, entry);
+    }
+    map
+}
+
+fn so_resolve_sets<'a>(
+    config: &'a Map<String, Value>,
+    ceiling: i64,
+    global_conditions: &'a Value,
+) -> HashMap<i64, (String, &'a Value)> {
+    let mut resolved = HashMap::new();
+    if ceiling <= 0 {
+        return resolved;
+    }
+    let by_order = so_index_overrides(config.get("safety_order_overrides"), ceiling);
+    if by_order.is_empty() {
+        return resolved;
+    }
+    let mut cur_source = "global".to_string();
+    let mut cur_conds: &'a Value = global_conditions;
+    for order in 1..=ceiling {
+        if let Some(entry) = by_order.get(&order)
+            && let Some(obj) = entry.as_object()
+        {
+            let mode = obj.get("mode").and_then(|v| v.as_str()).unwrap_or("");
+            if (mode == "custom" || mode == "escalate")
+                && let Some(conds) = obj.get("conditions")
+                && so_count_conditions(conds) > 0
+            {
+                cur_source = if mode == "custom" {
+                    "custom".to_string()
+                } else {
+                    "escalated".to_string()
+                };
+                cur_conds = conds;
+            }
+        }
+        resolved.insert(order, (cur_source.clone(), cur_conds));
+    }
+    resolved
+}
+
+fn build_so_condition_preview(config: &Map<String, Value>) -> Result<Value, ApiError> {
+    let configured = so_parse_count(config, "max_safety_orders", 5)?;
+    let grace = so_parse_count(config, "grace_safety_orders", 0)?;
+    let ceiling = configured + grace.max(0);
+    let empty = Value::Array(Vec::new());
+    let global_conditions: &Value = config.get("safety_order_conditions").unwrap_or(&empty);
+    let by_order = so_index_overrides(config.get("safety_order_overrides"), ceiling);
+    let resolved = so_resolve_sets(config, ceiling, global_conditions);
+    let mut orders = Vec::new();
+    let mut last_explicit: Option<i64> = None;
+    for order in 1..=ceiling {
+        let explicit = by_order.contains_key(&order);
+        let (set_source, conditions) = match resolved.get(&order) {
+            Some((src, cond)) => (src.clone(), *cond),
+            None => ("global".to_string(), global_conditions),
+        };
+        let (source, inherited) = if explicit {
+            let src = set_source.clone();
+            last_explicit = Some(order);
+            (src, false)
+        } else if order > configured {
+            ("grace".to_string(), true)
+        } else {
+            (set_source.clone(), last_explicit.is_some())
+        };
+        let flat = so_flatten_conditions(conditions);
+        let timeframes = so_timeframes(conditions);
+        let mut fills = Vec::new();
+        for (index, cond) in flat.iter().enumerate() {
+            let obj = cond.as_object().expect("flatten only dicts");
+            let timeframe_val = if obj.contains_key("timeframe") {
+                obj.get("timeframe").cloned().unwrap_or(Value::Null)
+            } else {
+                Value::String("FIVE_MINUTE".to_string())
+            };
+            let get_str = |key: &str| -> String {
+                match obj.get(key) {
+                    None => "?".to_string(),
+                    Some(v) => py_str(v),
+                }
+            };
+            let label = format!(
+                "{} {} {} @ {}",
+                get_str("type"),
+                get_str("operator"),
+                get_str("value"),
+                py_str(&timeframe_val)
+            );
+            fills.push(json!({
+                "label": label,
+                "index": index as i64,
+                "id": obj.get("id").cloned().unwrap_or(Value::Null),
+                "type": obj.get("type").cloned().unwrap_or(Value::Null),
+                "operator": obj.get("operator").cloned().unwrap_or(Value::Null),
+                "value": obj.get("value").cloned().unwrap_or(Value::Null),
+                "timeframe": timeframe_val,
+            }));
+        }
+        let mut summary = format!("SO{order} - {source} - {} condition(s)", flat.len());
+        if !timeframes.is_empty() {
+            summary.push_str(&format!(" [{}]", timeframes.join(", ")));
+        }
+        if inherited && let Some(le) = last_explicit {
+            summary.push_str(&format!(" - inherits SO{le}"));
+        }
+        orders.push(json!({
+            "order_number": order,
+            "source": source,
+            "summary": summary,
+            "inherited": inherited,
+            "fills": fills,
+        }));
+    }
+    Ok(json!({"orders": orders}))
+}
+
 /// POST /api/bots/validate-config: minimum-order-size validation. Without a
 /// usable exchange client both backends report 400; the offline paper path
 /// below mirrors Python with the network blocked.
@@ -3684,8 +3929,6 @@ async fn validate_bot_config(
         strategy_config.expect("validated"),
         quote_balance.expect("validated"),
     );
-    let _ = strategy_config;
-
     // Real CEX account with keys first, else the user's paper account.
     let cex: Option<(i32, Option<String>, Option<String>, bool)> = sqlx::query_as(
         "SELECT id, api_key_name, api_private_key, is_paper_trading FROM trading.accounts \
@@ -3750,36 +3993,18 @@ async fn validate_bot_config(
             balance = None;
         }
     }
-    // Mirror of Python's `build_so_condition_preview` count guard (drift
-    // 06e62f7): malformed max_safety_orders/grace_safety_orders are a 400
-    // naming SO_PREVIEW_INVALID_CONFIG, never silently ignored. `int(x or 0)`
-    // with key defaults 5/0, so a missing key takes the default while any
-    // other falsy value reads as 0.
-    let so_count = |key: &str, default: i64| -> Result<i64, ApiError> {
-        let raw = match strategy_config.get(key) {
-            None => return Ok(default),
-            Some(v) if !py_truthy(v) => return Ok(0),
-            Some(v) => v,
-        };
-        let n = crate::engine::pyconfig::py_int(raw).map_err(|_| {
-            ApiError::bad_request(
-                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be integers",
-            )
-        })?;
-        if n < 0 {
-            return Err(ApiError::bad_request(
-                "[SO_PREVIEW_INVALID_CONFIG] max_safety_orders and grace_safety_orders must be >= 0",
-            ));
-        }
-        Ok(n)
-    };
-    let _so_configured = so_count("max_safety_orders", 5)?;
-    let _so_grace = so_count("grace_safety_orders", 0)?;
+    // Mirror of Python's `build_so_condition_preview` (drift 06e62f7):
+    // malformed max_safety_orders/grace_safety_orders are a 400 naming
+    // SO_PREVIEW_INVALID_CONFIG, never silently ignored. `int(x or 0)` with
+    // key defaults 5/0, so a missing key takes the default while any other
+    // falsy value reads as 0. The preview block rides on every response.
+    let so_preview = build_so_condition_preview(&strategy_config)?;
     if balance.unwrap_or(0.0) <= 0.0 {
         return Ok(Json(json!({
             "is_valid": false,
             "warnings": [],
             "message": "No quote currency balance available. Cannot validate.",
+            "so_condition_preview": so_preview,
         })));
     }
     let balance = balance.expect("positive");
@@ -3802,6 +4027,7 @@ async fn validate_bot_config(
             "warnings": [],
             "message": "No order percentage configured. Please set base_order_percentage, \
              safety_order_percentage, or initial_budget_percentage.",
+            "so_condition_preview": so_preview,
         })));
     }
     // Per-product minimums: offline every lookup falls back (paper: {} has no
@@ -3841,6 +4067,7 @@ async fn validate_bot_config(
                 warnings.len()
             )
         },
+        "so_condition_preview": so_preview,
     })))
 }
 
