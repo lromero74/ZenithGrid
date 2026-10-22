@@ -105,7 +105,7 @@ fn run_fn(case: &Value) -> Result<Vec<Option<f64>>, ind::IndicatorError> {
             &floats(&a["lows"]),
             &floats(&a["closes"]),
             a["period"].as_i64().unwrap(),
-        )],
+        )?],
         "bb" => {
             let r = ind::calculate_bollinger_bands(
                 &floats(&a["prices"]),
