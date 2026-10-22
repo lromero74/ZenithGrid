@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [v3.63.27] - 2026-10-21
+
+### Fixed
+
+- Refreshed the strategy test fixtures behind several bot decisions
+  (indicator periods, thin-book exits, stream recovery) and taught the
+  Rust engine the same rules, so backtests and live trading agree on
+  edge cases. No strategy behavior changes for valid configurations.
+
 ## [v3.63.25] - 2026-10-20
 
 ### Fixed
