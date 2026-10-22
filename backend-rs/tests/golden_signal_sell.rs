@@ -15,6 +15,7 @@
 //! without pinning the message.
 
 use serde_json::{Map, Value, json};
+use zenith::engine::book_depth::{chunk_fixed_floor, chunk_no_chunk_message, max_sellable_chunk};
 use zenith::engine::pyconfig::{PyResult, TypeError};
 use zenith::engine::signal::collapse_gate::{collapse_product_base, safe_new_deal_block};
 use zenith::engine::signal::market_context::{
@@ -331,19 +332,50 @@ fn check_sell_gates_matches_python() {
             verify_mark_profit_allows_sell(&exec_type, &pos, &config, ticker, current_price)
         };
         let slip_reason = as_opt_str(&case["slippage_reason"]);
+        let slippage_guard = config
+            .get("slippage_guard")
+            .is_some_and(zenith::engine::pyconfig::truthy);
+        let slippage_proceed = case["slippage_proceed"].as_bool().unwrap();
+        // Chunked-exit caller precompute (same pattern as slippage): only the
+        // depth-blocked non-protective MARKET+guard path reaches
+        // `plan_chunked_exit` in Python. Deterministic thin-book inputs mirror
+        // `gen_signal_sell.THIN_BOOK_BIDS`; `min_base` is the BTC-USD default
+        // (`order_validation.DEFAULT_MINIMUMS["USD"]["base_min_size"]`).
+        let depth_blocked = !is_protective
+            && exec_type.as_str() == Some("market")
+            && slippage_guard
+            && !slippage_proceed
+            && slip_reason
+                .as_deref()
+                .unwrap_or("None")
+                .starts_with("Insufficient book depth");
+        let (chunk_override, chunk_hold) = if depth_blocked {
+            let thin_bids = [serde_json::json!({"price": "103.60", "size": "0.5"})];
+            let total = pos.total_base_acquired.unwrap_or(0.0);
+            let floor = chunk_fixed_floor(103.6, &config).unwrap();
+            let (chunk, _) = max_sellable_chunk(&thin_bids, total, floor, 1e-8).unwrap();
+            if chunk > 0.0 {
+                (Some(chunk), None)
+            } else {
+                (None, Some(chunk_no_chunk_message(1e-8, floor)))
+            }
+        } else {
+            (None, None)
+        };
+        let chunk_hold_ref = chunk_hold.as_deref();
         let inputs = SellGateInputs {
             is_protective,
             mark_profit_allowed: allowed,
             mark_profit_reason: &mark_reason,
             execution_type: &exec_type,
-            slippage_guard: config
-                .get("slippage_guard")
-                .is_some_and(zenith::engine::pyconfig::truthy),
-            slippage_proceed: case["slippage_proceed"].as_bool().unwrap(),
+            slippage_guard,
+            slippage_proceed,
             slippage_reason: slip_reason.as_deref(),
             closing_via_limit: case["position"]["closing_via_limit"]
                 .as_bool()
                 .unwrap_or(false),
+            chunk_override,
+            chunk_hold_reason: chunk_hold_ref,
         };
         let got = check_sell_gates(&inputs);
         let want = as_opt_str(&case["expected"]);
@@ -386,6 +418,10 @@ fn decide_sell_matches_python() {
             closing_via_limit: case["position"]["closing_via_limit"]
                 .as_bool()
                 .unwrap_or(false),
+            // This section always proceeds through slippage, so the chunk
+            // path is never taken (Python never reaches `plan_chunked_exit`).
+            chunk_override: None,
+            chunk_hold_reason: None,
         };
         let got = decide_sell(&mut inputs);
         if case.get("error").is_some() {
@@ -665,6 +701,106 @@ fn post_admission_matches_python() {
         }
     }
     report("post_admission", failures);
+}
+
+/// Chunked-exit mutations: the fixture cannot pin chunk math (the override
+/// lives in unrecorded `signal_data`), so these committed tests pin it
+/// directly against the Python oracles (`chunked_exit.py` + `book_depth_guard`
+/// `_fmt_price`). Base case mirrors `gen_signal_sell.THIN_BOOK_BIDS` (0.5 base
+/// at the 103.6 best bid, 1.0 total, 0.5%-default floor 103.082, min 1e-8):
+/// chunk 0.5 proceeds; floor +1 tick (103.61) or a stranding `min_base` (0.6)
+/// pauses with the byte-exact hold message.
+#[test]
+fn chunked_exit_mutations_like_python() {
+    use zenith::engine::book_depth::{
+        CHUNKED_NO_BIDS, chunk_fixed_floor, chunk_no_chunk_message, chunk_success_message,
+    };
+    use zenith::engine::signal::sell_decision::MARKET;
+
+    assert_eq!(MARKET, "market");
+    assert_eq!(CHUNKED_NO_BIDS, "Chunked exit paused: no bids");
+
+    let thin_bids = [json!({"price": "103.60", "size": "0.5"})];
+    let config: Map<String, Value> =
+        serde_json::from_value(json!({"take_profit_order_type": "market", "slippage_guard": true}))
+            .unwrap();
+
+    // Fixed floor oracle: 103.6 * (1 - 0.5/100) = 103.082 (same IEEE double op
+    // as Python's `sell_floor` fixed branch).
+    let floor = chunk_fixed_floor(103.6, &config).unwrap();
+    assert!(bits(floor, 103.6 * (1.0 - 0.5 / 100.0)));
+    assert_eq!(
+        chunk_success_message(0.5, 1.0, 103.6, floor),
+        "Chunked exit: selling 0.50000000 of 1.00000000 base (VWAP $103.60 >= floor $103.08)"
+    );
+
+    // Base case proceeds through the slippage hold to the pending-limit dedupe.
+    let (chunk, vwap) = max_sellable_chunk(&thin_bids, 1.0, floor, 1e-8).unwrap();
+    assert!(bits(chunk, 0.5));
+    assert!(bits(vwap, 103.6));
+    let exec_market = json!("market");
+    let gate_base = SellGateInputs {
+        is_protective: false,
+        mark_profit_allowed: true,
+        mark_profit_reason: "",
+        execution_type: &exec_market,
+        slippage_guard: true,
+        slippage_proceed: false,
+        slippage_reason: Some("Insufficient book depth: only 0.5 of 1.0 base fillable"),
+        closing_via_limit: false,
+        chunk_override: Some(chunk),
+        chunk_hold_reason: None,
+    };
+    assert_eq!(check_sell_gates(&gate_base), None);
+    // Same chunk with a resting limit close still dedupes (fixture #177/#193).
+    let gate_pending = SellGateInputs {
+        closing_via_limit: true,
+        ..gate_base
+    };
+    assert_eq!(
+        check_sell_gates(&gate_pending),
+        Some("Limit close order already pending".to_string())
+    );
+
+    // Floor +1 tick (103.61 > 103.60 best): no chunk clears the floor.
+    let (no_chunk, no_vwap) = max_sellable_chunk(&thin_bids, 1.0, 103.61, 1e-8).unwrap();
+    assert_eq!((no_chunk, no_vwap), (0.0, 0.0));
+    let pause_msg = chunk_no_chunk_message(1e-8, 103.61);
+    assert_eq!(
+        pause_msg,
+        "Chunked exit paused: no chunk >= min 1e-08 fillable at floor $103.61"
+    );
+    let gate_paused = SellGateInputs {
+        chunk_override: None,
+        chunk_hold_reason: Some(&pause_msg),
+        closing_via_limit: false,
+        ..gate_base
+    };
+    assert_eq!(
+        check_sell_gates(&gate_paused),
+        Some(format!("Slippage guard: {pause_msg}"))
+    );
+
+    // Stranding min_base (0.6 strands the 0.5 remainder of the 1.0 total).
+    let (stranded, _) = max_sellable_chunk(&thin_bids, 1.0, floor, 0.6).unwrap();
+    assert_eq!(stranded, 0.0);
+    let (fits, _) = max_sellable_chunk(&thin_bids, 1.0, floor, 0.4).unwrap();
+    assert!(bits(fits, 0.5));
+    let strand_msg = chunk_no_chunk_message(0.6, floor);
+    assert_eq!(
+        strand_msg,
+        "Chunked exit paused: no chunk >= min 0.6 fillable at floor $103.08"
+    );
+    let gate_stranded = SellGateInputs {
+        chunk_override: None,
+        chunk_hold_reason: Some(&strand_msg),
+        closing_via_limit: false,
+        ..gate_base
+    };
+    assert_eq!(
+        check_sell_gates(&gate_stranded),
+        Some(format!("Slippage guard: {strand_msg}"))
+    );
 }
 
 #[test]

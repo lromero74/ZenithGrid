@@ -74,7 +74,7 @@ fn values(pairs: &[(&str, f64)]) -> IndicatorValues {
 #[test]
 fn er_flat_series_is_zero_not_nan() {
     assert_eq!(
-        ind::calculate_efficiency_ratio(&vec![100.0; 30], 14),
+        ind::calculate_efficiency_ratio(&vec![100.0; 30], 14).unwrap(),
         Some(0.0)
     );
 }
@@ -82,19 +82,27 @@ fn er_flat_series_is_zero_not_nan() {
 #[test]
 fn er_straight_series_is_one() {
     let closes: Vec<f64> = (0..30).map(|i| 100.0 + i as f64).collect();
-    assert_eq!(ind::calculate_efficiency_ratio(&closes, 14), Some(1.0));
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&closes, 14).unwrap(),
+        Some(1.0)
+    );
 }
 
 #[test]
 fn er_chop_is_below_point_three() {
-    let er = ind::calculate_efficiency_ratio(&chop_closes(), 14).unwrap();
+    let er = ind::calculate_efficiency_ratio(&chop_closes(), 14)
+        .unwrap()
+        .unwrap();
     assert!((er - 4.0 / 14.0).abs() < 1e-15, "er = {er}");
     assert!((0.0..0.3).contains(&er), "er = {er}");
 }
 
 #[test]
 fn er_short_series_is_none() {
-    assert_eq!(ind::calculate_efficiency_ratio(&[100.0, 101.0], 14), None);
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&[100.0, 101.0], 14).unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -117,7 +125,8 @@ fn atr_wilder_small_fixture() {
         &[99.0, 101.0, 100.0],
         &[100.0, 102.0, 101.0],
         2,
-    );
+    )
+    .unwrap();
     assert_eq!(atr, Some(2.5));
 }
 
@@ -130,7 +139,10 @@ fn atr_wilder_expanding_fixture() {
         closed.iter().map(|x| x.low).collect(),
         closed.iter().map(|x| x.close).collect(),
     );
-    assert_eq!(ind::calculate_atr(&h, &l, &c, 14), Some(6.219538630843308));
+    assert_eq!(
+        ind::calculate_atr(&h, &l, &c, 14).unwrap(),
+        Some(6.219538630843308)
+    );
 }
 
 // --- phase-condition wiring ---
@@ -239,8 +251,8 @@ fn evaluate_atr_crossing_uses_previous_candle() {
     };
     let (h, l, c) = slice(39);
     let (ph, pl, pc) = slice(38);
-    let atr = ind::calculate_atr(&h, &l, &c, 14).unwrap();
-    let prev_atr = ind::calculate_atr(&ph, &pl, &pc, 14).unwrap();
+    let atr = ind::calculate_atr(&h, &l, &c, 14).unwrap().unwrap();
+    let prev_atr = ind::calculate_atr(&ph, &pl, &pc, 14).unwrap().unwrap();
     assert_ne!(atr, prev_atr);
     let cur = values(&[
         ("FIVE_MINUTE_atr_14", atr),
@@ -276,9 +288,13 @@ fn evaluate_atr_crossing_uses_previous_candle() {
 #[test]
 fn evaluate_er_chop_vs_trend() {
     let ev = PhaseConditionEvaluator::new(None);
-    let chop_er = ind::calculate_efficiency_ratio(&chop_closes(), 14).unwrap();
+    let chop_er = ind::calculate_efficiency_ratio(&chop_closes(), 14)
+        .unwrap()
+        .unwrap();
     let trend: Vec<f64> = (0..30).map(|i| 100.0 + i as f64).collect();
-    let trend_er = ind::calculate_efficiency_ratio(&trend, 14).unwrap();
+    let trend_er = ind::calculate_efficiency_ratio(&trend, 14)
+        .unwrap()
+        .unwrap();
     let chop = values(&[("FIVE_MINUTE_efficiency_ratio_14", chop_er)]);
     let trending = values(&[("FIVE_MINUTE_efficiency_ratio_14", trend_er)]);
     let is_chop = vec![
@@ -297,6 +313,120 @@ fn evaluate_er_chop_vs_trend() {
     );
     assert!(
         ev.evaluate_phase_conditions(&is_trend, "and", &trending, None, false)
+            .0
+    );
+}
+
+// --- item 5: deterministic ER cases (flat / walk / crossing_above + prev_) ---
+//
+// All oracles below were produced by the authoritative Python implementation
+// (`IndicatorCalculator.calculate_efficiency_ratio`, same interpreter that
+// generates the golden fixtures). The walk is formula-built (no RNG), so
+// nothing reseeds or reshuffles any existing fixture stream; existing tests
+// above are untouched.
+
+/// Deterministic walk: steady 0.5/candle climb with a period-4 ±0.6 wobble.
+fn walk_closes() -> Vec<f64> {
+    (0..30)
+        .map(|i| 100.0 + i as f64 * 0.5 + ((i % 4) as f64 - 1.5) * 0.4)
+        .collect()
+}
+
+/// First `n_closed` walk closes as candles + one live candle (excluded from
+/// indicator math, exactly like `straight_candles`).
+fn walk_candles(n_closed: usize, live_close: f64) -> Vec<ind::Candle> {
+    let mut out: Vec<ind::Candle> = walk_closes()[..n_closed]
+        .iter()
+        .map(|&c| candle(c + 0.1, c - 0.1, c))
+        .collect();
+    out.push(candle(live_close + 0.1, live_close - 0.1, live_close));
+    out
+}
+
+#[test]
+fn er_deterministic_walk_pins_value() {
+    // CPython oracle: calculate_efficiency_ratio(walk, 14).
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&walk_closes(), 14).unwrap(),
+        Some(0.5254237288135635)
+    );
+    // One fewer close shifts the period-14 window onto the other phase.
+    assert_eq!(
+        ind::calculate_efficiency_ratio(&walk_closes()[..28], 14).unwrap(),
+        Some(0.6500000000000036)
+    );
+}
+
+#[test]
+fn er_flat_and_walk_through_calculator_with_previous() {
+    let req: std::collections::BTreeSet<String> =
+        ["efficiency_ratio_14".to_string()].into_iter().collect();
+    // 29 closed walk candles + 1 live: current over 29 closes, prev_ over 28.
+    let got = ind::calculate_all_indicators(&walk_candles(29, 200.0), &req, true).unwrap();
+    assert_eq!(got["efficiency_ratio_14"], Some(0.5254237288135635));
+    assert_eq!(got["prev_efficiency_ratio_14"], Some(0.6500000000000036));
+    let mut flat: Vec<ind::Candle> = (0..29).map(|_| candle(100.1, 99.9, 100.0)).collect();
+    flat.push(candle(200.1, 199.9, 200.0));
+    let got = ind::calculate_all_indicators(&flat, &req, true).unwrap();
+    assert_eq!(got["efficiency_ratio_14"], Some(0.0));
+    assert_eq!(got["prev_efficiency_ratio_14"], Some(0.0));
+}
+
+#[test]
+fn evaluate_er_crossing_above_uses_prev_keys() {
+    let ev = PhaseConditionEvaluator::new(None);
+    let req: std::collections::BTreeSet<String> =
+        ["efficiency_ratio_14".to_string()].into_iter().collect();
+    let raw = ind::calculate_all_indicators(&walk_candles(29, 200.0), &req, true).unwrap();
+    let mut cur = IndicatorValues::new();
+    for (k, v) in raw {
+        let key = if let Some(rest) = k.strip_prefix("prev_") {
+            format!("prev_FIVE_MINUTE_{rest}")
+        } else {
+            format!("FIVE_MINUTE_{k}")
+        };
+        cur.insert(key, v.map_or(Value::Null, Value::from));
+    }
+    let er = cur["FIVE_MINUTE_efficiency_ratio_14"].as_f64().unwrap();
+    let prev_er = cur["prev_FIVE_MINUTE_efficiency_ratio_14"]
+        .as_f64()
+        .unwrap();
+    assert_eq!(er, 0.5254237288135635);
+    assert_eq!(prev_er, 0.6500000000000036);
+    // Directional semantics (`phase_conditions._check_crossing`, verified against
+    // CPython): crossing_above needs prev <= threshold < current. Here the walk
+    // falls (prev 0.65 > current 0.5254), so crossing_above at the midpoint is
+    // false while crossing_below is true.
+    let midpoint = (er + prev_er) / 2.0;
+    let crossing = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_above", "value": midpoint, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&crossing, "and", &cur, None, false)
+            .0
+    );
+    let crossing = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_below", "value": midpoint, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        ev.evaluate_phase_conditions(&crossing, "and", &cur, None, false)
+            .0
+    );
+    // A line outside [prev, current] is never a fresh cross.
+    let low = er.min(prev_er) - 1.0;
+    let high = er.max(prev_er) + 1.0;
+    let cond = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_below", "value": low, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&cond, "and", &cur, None, false)
+            .0
+    );
+    let cond = vec![
+        json!({"type": "efficiency_ratio", "operator": "crossing_above", "value": high, "timeframe": "FIVE_MINUTE", "period": 14}),
+    ];
+    assert!(
+        !ev.evaluate_phase_conditions(&cond, "and", &cur, None, false)
             .0
     );
 }

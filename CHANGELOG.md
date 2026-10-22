@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [v3.63.27] - 2026-10-21
+
+### Fixed
+
+- Refreshed the strategy test fixtures behind several bot decisions
+  (indicator periods, thin-book exits, stream recovery) and taught the
+  Rust engine the same rules, so backtests and live trading agree on
+  edge cases. No strategy behavior changes for valid configurations.
+- Per-safety-order escalated rows now show the same strength names as
+  the condition dropdown (Any, Mild+, ...) instead of raw numbers.
+
 ## [v3.63.25] - 2026-10-20
 
 ### Fixed

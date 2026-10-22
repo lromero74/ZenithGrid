@@ -1385,10 +1385,14 @@ impl StreamCandlePipeline {
     }
 
     /// restore: after a restart, the current minute is quarantined and each
-    /// series reloads its persisted history (the checkpoint stays
-    /// authoritative at its own start; history fills the earlier lookback).
+    /// series reloads its persisted history (v3.63.4 `fd334d5dd`: the
+    /// checkpoint stays authoritative at its own start; history fills the
+    /// earlier lookback AND rows past the checkpoint start, which exist only
+    /// when the checkpoint save itself is stale — newest data wins).
     /// `loaded` maps restore_keys() to (checkpoint, history); absent = nothing
-    /// persisted. A series whose reload conflicts is counted and skipped.
+    /// persisted. A newest start already in the store (window restore or the
+    /// live edge) is covered: rows at or before it are skipped so overlapping
+    /// sources never conflict. A failed row is skipped, never the series.
     pub fn restore(
         &mut self,
         products: &[String],
@@ -1407,27 +1411,42 @@ impl StreamCandlePipeline {
             let interval = seconds(&key.1).unwrap();
             let at =
                 |start: i64| DateTime::from_timestamp(start + interval, 0).unwrap_or(started_at);
-            let mut result = Ok(true);
-            for stored in history {
-                if checkpoint.as_ref().is_some_and(|c| stored.start >= c.start) {
+            // Newest start already in the store is covered; one ascending pass
+            // over history + checkpoint (the history twin at the checkpoint
+            // start is dropped so the checkpoint stays authoritative there).
+            let mut covered_through = self.store.history(&key.0, &key.1).last().map(|c| c.start);
+            let mut pending: Vec<&ClosedCandle> = history
+                .iter()
+                .filter(|s| checkpoint.as_ref().is_none_or(|c| s.start != c.start))
+                .collect();
+            if let Some(c) = checkpoint {
+                pending.push(c);
+            }
+            pending.sort_by_key(|r| r.start);
+            for row in pending {
+                if covered_through.is_some_and(|t| row.start <= t) {
                     continue;
                 }
-                result = self.store.append(stored.clone(), at(stored.start));
-                if result.is_err() {
-                    break;
+                if self.store.append(row.clone(), at(row.start)).is_err() {
+                    // Conflict or corrupt row: skip the row, never the key.
+                    self.restore_failures += 1;
+                    continue;
                 }
-            }
-            if result.is_ok()
-                && let Some(c) = checkpoint
-            {
-                result = self.store.append(c.clone(), at(c.start));
-            }
-            if result.is_err() {
-                self.restore_failures += 1;
-                continue;
+                covered_through = Some(row.start);
             }
             if key.1 == "ONE_MINUTE" {
-                self.builder.restore_closed(&newest)?;
+                // Stale checkpoint save: the store ran past `newest`, so the
+                // builder seeds from the actual tail, not the checkpoint.
+                let seed = match covered_through {
+                    Some(t) if t > newest.start => self
+                        .store
+                        .history(&key.0, &key.1)
+                        .last()
+                        .cloned()
+                        .unwrap_or(newest),
+                    _ => newest,
+                };
+                self.builder.restore_closed(&seed)?;
             }
             restored += 1;
         }
