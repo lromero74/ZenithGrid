@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v3.63.28] - 2026-10-23
+
 ### Added
 
 - `zgctl up` / `zgctl down` start and stop the full stack (dry-run
