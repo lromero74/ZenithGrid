@@ -5,6 +5,8 @@
 //! in-window closes are absent. Only the read path lives here — the buy
 //! gate and config writes are not part of this port.
 
+use std::collections::HashSet;
+
 use chrono::Duration;
 use serde_json::{Value, json};
 use sqlx::Row;
@@ -82,6 +84,25 @@ async fn soft_block_config(
         enabled,
         n: n as i64,
     }))
+}
+
+/// Bottom-N blocked pair ids for one account. Mirrors
+/// `get_soft_blocked_pairs`: empty when no config row exists, when disabled,
+/// or when N=0 (off). Errors propagate — the rebalancer caller fails open to
+/// an empty set, exactly like the Python inner fail-open.
+pub async fn blocked_product_ids(db: &sqlx::PgPool, account_id: i64) -> ApiResult<HashSet<String>> {
+    let cfg = soft_block_config(db, account_id).await?;
+    match cfg {
+        Some(c) if c.enabled && c.n > 0 => {
+            let rankings = pair_rankings(db, account_id).await?;
+            Ok(rankings
+                .into_iter()
+                .take(c.n as usize)
+                .map(|r| r.product_id)
+                .collect())
+        }
+        _ => Ok(HashSet::new()),
+    }
 }
 
 /// The `by_pair=1` response shape. Mirrors the router branch: `blocked` is
