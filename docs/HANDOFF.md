@@ -1754,10 +1754,17 @@ shared list so agents can see them. State:
 - Merged 92756ab42 to release/v3.x, forward-merged main (3ac04c347),
   both pushed. CHANGELOG under [Unreleased]. NO tag, NO deploy (PC
   down). Worktree/branch cleaned.
-- QUEUED: stack.sh shim (brief scratch/stack-sh-brief.md — git-ignored,
-  survives /tmp clears; contract: parse `plan
-  --json` via python3 one-liner, never read services.toml, no
-  systemctl/ssh in bash, --yes passthrough, NO_COLOR + non-TTY
-  fallback). Blocked 3x by freebuff concurrent-session limit + fresh
-  login prompt. Retry when a slot frees. NIT-1/2/3 plan in
-  scratch/nit-plan.md still open.
+- QUEUED shim DONE 2026-10-23: stack.sh implemented (fix/fb-stack-sh
+  branch, in-session subagents after freebuff slots blocked).
+  Adversarial review GO-with-nit (E128, fixed, 14/14 + flake8 +
+  bash -n + smoke re-gated). My own read caught the real bug
+  pre-review: steady-state polling targeted ALL unit services (down/up
+  would always time out) — fixed via additive restart_units +
+  data_services plan --json fields + 4 tests incl. mutation proof.
+  Merged to release/v3.x + main, pushed, no tag, no deploy (PC down).
+  Branch/worktree cleaned. Merged-branch triage also done: deleted
+  fix/fb-gap2-softblock, fix/golden-followups-fixtures,
+  fix/fee-band-hover (all superseded/merged), chore/deps-latest +
+  deps worktree (clean, merged). Kept: archive salvage (deliberate),
+  ladder-low-notes (claude's). NIT-1/2/3 plan in scratch/nit-plan.md
+  still open. First live stack.sh run awaits PC return.
