@@ -377,6 +377,18 @@ pub const DEPTH_BLOCK_PREFIX: &str = "Insufficient book depth";
 /// `chunked_exit` no-bids pause message (byte-mirror of `chunked_exit.py`).
 pub const CHUNKED_NO_BIDS: &str = "Chunked exit paused: no bids";
 
+/// `chunked_exit` dust-terminus pause prefix (byte-mirror of `chunked_exit.py`:
+/// `f"Chunked exit paused: dust remainder {rem} below minimum {min} —
+/// chunking complete"`; the full message is built by
+/// [`crate::engine::signal::sell_decision::chunk_dust_message`]).
+pub const CHUNKED_DUST_REMAINDER_PREFIX: &str = "Chunked exit paused: dust remainder";
+
+/// `chunked_exit` stall-signal pause prefix (byte-mirror of `chunked_exit.py`:
+/// `f"Chunked exit paused: stalled — no fill progress since {ts} ({n} chunks
+/// sold)"`; the full message is built by
+/// [`crate::engine::signal::sell_decision::chunk_stall_message`]).
+pub const CHUNKED_STALLED_PREFIX: &str = "Chunked exit paused: stalled";
+
 /// Port of `chunked_exit.max_sellable_chunk`: largest base amount `<= max_base`
 /// sellable into `bids` (best first) with cumulative VWAP `>= min_vwap_price`.
 /// Returns `(chunk_base, vwap)`; `(0, 0)` when the chunk is below `min_base`

@@ -31,6 +31,7 @@ use crate::engine::pnl::resolve_take_profit_mode;
 use crate::engine::pyconfig::{PyResult, as_num, truthy};
 use crate::engine::strategy::exits::{should_sell, strategy_tp_floor};
 use crate::engine::strategy::types::{DecisionConfig, Position};
+use crate::pyfmt::py_repr_float;
 
 // `execution_mode.py` (the resolver, the modes and the ticker/mark-price reads)
 // lives in [`crate::engine::execution`]; re-exported here so this module's
@@ -425,4 +426,53 @@ pub fn decide_sell(inputs: &mut SellInputs) -> PyResult<SellDecision> {
 /// duplicate, so this simply re-exports the shared one for callers of this module.
 pub fn take_profit_mode(config: &Map<String, Value>) -> String {
     resolve_take_profit_mode(Some(config))
+}
+
+// =========================================================================
+// chunked-exit phase 2: dust terminus + stall signal (caller-side data)
+// =========================================================================
+
+/// Dust-terminus predicate (mirror of `plan_chunked_exit`'s
+/// `0 < remainder < min_base`): only a sub-minimum crumb remains, so chunking
+/// is complete. The hold reason arrives as caller-side chunk data (same
+/// pattern as the chunk path); the full-amount close lifecycle stays the sole
+/// owner of dust closes.
+pub fn is_dust_remainder(remainder: f64, min_base: f64) -> bool {
+    remainder > 0.0 && remainder < min_base
+}
+
+/// Byte-mirror of the `chunked_exit.plan_chunked_exit` dust-terminus pause:
+/// `f"Chunked exit paused: dust remainder {remainder} below minimum
+/// {min_base} — chunking complete"`. `{remainder}`/`{min_base}` are Python
+/// `str(float)`, hence `py_repr_float`.
+pub fn chunk_dust_message(remainder: f64, min_base: f64) -> String {
+    format!(
+        "Chunked exit paused: dust remainder {} below minimum {} — chunking complete",
+        py_repr_float(remainder),
+        py_repr_float(min_base)
+    )
+}
+
+/// Stall-signal predicate (mirror of `plan_chunked_exit`'s stall check): sold
+/// chunks, an unchanged remainder, and a last fill older than the
+/// `chunk_stall_minutes` window (default 30). Epoch seconds, like `now_epoch`.
+/// Pure signal — the caller still holds.
+pub fn is_stall_timed_out(
+    chunks: u64,
+    remainder_unchanged: bool,
+    now_epoch: f64,
+    last_chunk_epoch: f64,
+    stall_minutes: f64,
+) -> bool {
+    chunks > 0 && remainder_unchanged && (now_epoch - last_chunk_epoch) / 60.0 > stall_minutes
+}
+
+/// Byte-mirror of the `chunked_exit.plan_chunked_exit` stall pause:
+/// `f"Chunked exit paused: stalled — no fill progress since {ts} ({n} chunks
+/// sold)"`. `{ts}` is caller-side data (`str(last_chunk_at)` in Python); the
+/// Rust engine never formats timestamps.
+pub fn chunk_stall_message(since_ts: &str, chunks: u64) -> String {
+    format!(
+        "Chunked exit paused: stalled — no fill progress since {since_ts} ({chunks} chunks sold)"
+    )
 }
