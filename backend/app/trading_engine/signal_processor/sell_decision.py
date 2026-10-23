@@ -17,7 +17,7 @@ from app.trading_engine.execution_mode import (
     resolve_execution_type,
 )
 from app.trading_engine.book_depth_guard import DEPTH_BLOCK_PREFIX, _fmt_price, check_sell_slippage
-from app.trading_engine.chunked_exit import plan_chunked_exit
+from app.trading_engine.chunked_exit import get_exit_progress, plan_chunked_exit
 from app.trading_engine.ladder_exit import (
     ALREADY_RESTING_MSG, LADDER_MODE, cancel_steps_if_position_closed, exit_size_override, get_ladder_steps,
     has_active_ladder, place_ladder_exit, prepare_market_exit,
@@ -473,8 +473,12 @@ async def _check_sell_gates(
                     return {"action": "hold", "reason": ladder_msg, "signal": signal_data, "position": position}
                 # Ladder mode must never make a TP less sellable than default mode
                 logger.warning(f"  🪜 {ladder_msg}; falling back to market chunk")
-            # Book too thin for the full size only: sell the largest chunk at the floor
-            chunk, chunk_msg = await plan_chunked_exit(exchange, product_id, position, config)
+            # Book too thin for the full size only: sell the largest chunk at the floor.
+            # Stall observability rides along: progress (if any) tells plan whether
+            # the remainder has sat unfilled past chunk_stall_minutes.
+            progress = await get_exit_progress(db, position)
+            chunk, chunk_msg = await plan_chunked_exit(
+                exchange, product_id, position, config, progress=progress)
             if chunk > 0:
                 signal_data["_base_amount_override"] = chunk
                 signal_data["chunked_exit"] = True
