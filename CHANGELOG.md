@@ -11,6 +11,11 @@
   MainPID, deployed/checkout tags, and an honestly-labeled advisory
   health version. Rust units are skip-with-note; cloudflared/nginx are
   status-only. No production behavior changes (tooling only, host-side).
+- New `deployment/stack.sh` presentation shim: `up` / `down` /
+  `restart` / `status` / `watch` with TTY in-place rendering, `--yes`
+  gating, and steady-state polling against exactly the units the plan
+  restarts (data and rust units excluded where they stay put). No
+  production behavior changes (tooling only, host-side).
 
 ## [v3.63.27] - 2026-10-21
 
