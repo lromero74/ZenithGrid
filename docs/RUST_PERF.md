@@ -39,6 +39,7 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | rust-0.9.36 | 292/395 | 98 | 16.9x | 20.5x | 16.8x | 1800 MiB / 67 MiB |
 | rust-0.9.39 | 306/395 | 111 | 15.7x | 20.9x | 15.2x | 1390 MiB / 91 MiB |
 | rust-0.9.42 | 306/397 | 111 | 17.9x | 26.9x | 17.4x | 963 MiB / 109 MiB |
+| rust-0.9.44 | 306/401 | 111 | 16.9x | 14.5x | 17.1x | 947 MiB / 79 MiB |
 
 ## rust-0.1.0 (measured 2026-09-25T06:39:24Z, 400 req @ concurrency 8)
 
@@ -2130,3 +2131,119 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | `GET /api/users/display-name/check` | 11.324 / 15.78 | 1.161 / 5.187 | 9.8x | 681.8 | 5167.3 |
 | `GET /api/users/search` | 10.877 / 14.098 | 1.133 / 5.082 | 9.6x | 715.2 | 5062.1 |
 | `GET /api/version` | 3.326 / 8.826 | 1.094 / 4.284 | 3.0x | 1850.8 | 5728.5 |
+
+## rust-0.9.44 (measured 2026-10-23T07:15:09Z, 400 req @ concurrency 8)
+
+| Route | Python p50 / p99 ms | Rust p50 / p99 ms | p50 speedup | Python rps | Rust rps |
+|---|---|---|---|---|---|
+| `GET /api/` | 9.242 / 11.21 | 1.239 / 4.647 | 7.5x | 854.3 | 4984.7 |
+| `GET /api/account-value/activity` | 88.134 / 128.682 | 7.027 / 18.328 | 12.5x | 87.7 | 1059.4 |
+| `GET /api/account-value/history` | 80.845 / 99.402 | 4.381 / 6.81 | 18.5x | 96.7 | 1749.1 |
+| `GET /api/account-value/latest` | 61.748 / 81.135 | 2.101 / 3.575 | 29.4x | 128.7 | 3580.6 |
+| `GET /api/account/aggregate-value` | 62.478 / 201.411 | 23.018 / 49.426 | 2.7x | 121.0 | 321.7 |
+| `GET /api/account/balances` | 2409.925 / 9162.442 | 3.714 / 5.599 | 648.9x | 2.9 | 2078.3 |
+| `GET /api/accounts` | 98.502 / 111.063 | 4.658 / 7.678 | 21.1x | 80.1 | 1610.3 |
+| `GET /api/accounts/default` | 58.336 / 192.272 | 3.869 / 6.313 | 15.1x | 127.9 | 1979.6 |
+| `GET /api/admin/bans` | 52.413 / 88.031 | 2.846 / 5.917 | 18.4x | 147.7 | 2577.0 |
+| `GET /api/admin/groups` | 90.693 / 270.465 | 3.254 / 5.063 | 27.9x | 83.7 | 2400.5 |
+| `GET /api/admin/permissions` | 60.012 / 98.078 | 3.307 / 6.884 | 18.1x | 129.7 | 2210.2 |
+| `GET /api/admin/roles` | 107.267 / 276.738 | 3.713 / 6.194 | 28.9x | 69.2 | 2055.4 |
+| `GET /api/ai-credentials` | 58.267 / 96.625 | 2.667 / 4.771 | 21.8x | 134.4 | 2829.6 |
+| `GET /api/ai-credentials/status` | 54.87 / 212.61 | 2.545 / 4.299 | 21.6x | 133.6 | 3004.6 |
+| `GET /api/ai-providers` | 49.884 / 83.175 | 2.169 / 3.635 | 23.0x | 158.4 | 3493.0 |
+| `GET /api/ai/cost-summary` | 61.031 / 197.502 | 2.315 / 4.463 | 26.4x | 124.9 | 3210.5 |
+| `GET /api/alert-rules` | 56.478 / 91.002 | 2.235 / 3.954 | 25.3x | 141.0 | 3323.9 |
+| `GET /api/auth/disposable-domains` | 7.356 / 9.112 | 1.231 / 5.298 | 6.0x | 1068.6 | 5068.5 |
+| `GET /api/auth/me` | 42.367 / 67.31 | 2.01 / 4.329 | 21.1x | 185.4 | 3654.9 |
+| `GET /api/auth/mfa/devices` | 50.07 / 183.338 | 3.084 / 4.725 | 16.2x | 145.5 | 2489.8 |
+| `GET /api/auth/preferences/last-seen-history` | 47.014 / 75.699 | 2.147 / 3.888 | 21.9x | 168.3 | 3399.3 |
+| `GET /api/automation/rules` | 61.39 / 76.643 | 2.674 / 4.388 | 23.0x | 128.0 | 2867.1 |
+| `GET /api/blacklist/` | 97.392 / 300.817 | 5.771 / 9.899 | 16.9x | 70.4 | 1312.2 |
+| `GET /api/blacklist/ai-provider` | 57.083 / 95.025 | 2.726 / 4.16 | 20.9x | 138.5 | 2815.7 |
+| `GET /api/blacklist/categories` | 51.422 / 60.127 | 2.433 / 4.298 | 21.1x | 153.2 | 3099.2 |
+| `GET /api/blacklist/overrides/` | 53.154 / 200.402 | 2.482 / 4.133 | 21.4x | 141.5 | 3099.3 |
+| `GET /api/bots/` | 7912.659 / 9720.869 | 73.826 / 133.353 | 107.2x | 1.0 | 104.3 |
+| `GET /api/bots/rebalancer` | 46.823 / 62.81 | 2.038 / 3.81 | 23.0x | 168.7 | 3581.4 |
+| `GET /api/bots/{bot_id}` | 79.149 / 135.437 | 3.962 / 6.288 | 20.0x | 100.4 | 1930.0 |
+| `GET /api/bots/{bot_id}/decision-logs` | 85.699 / 221.971 | 3.491 / 5.686 | 24.5x | 88.5 | 2156.7 |
+| `GET /api/bots/{bot_id}/indicator-logs` | 62.892 / 116.175 | 2.848 / 4.362 | 22.1x | 122.8 | 2714.5 |
+| `GET /api/bots/{bot_id}/indicator-logs/scan-telemetry` | 62.847 / 191.015 | 3.715 / 5.28 | 16.9x | 119.6 | 2081.1 |
+| `GET /api/bots/{bot_id}/indicator-logs/summary` | 65.474 / 111.156 | 2.916 / 4.13 | 22.5x | 120.5 | 2636.2 |
+| `GET /api/bots/{bot_id}/logs` | 60.531 / 198.106 | 2.409 / 3.881 | 25.1x | 124.2 | 3182.5 |
+| `GET /api/bots/{bot_id}/scanner-logs` | 62.083 / 74.117 | 2.946 / 4.39 | 21.1x | 127.6 | 2580.1 |
+| `GET /api/bots/{bot_id}/stats` | 61.773 / 190.288 | 3.713 / 5.937 | 16.6x | 121.0 | 2032.7 |
+| `GET /api/brand` | 3.017 / 11.215 | 0.95 / 4.225 | 3.2x | 1741.1 | 6369.6 |
+| `GET /api/changelog` | 81.756 / 87.458 | 2.177 / 3.473 | 37.6x | 98.5 | 3418.9 |
+| `GET /api/chat/channels` | 107.217 / 258.438 | 4.385 / 7.108 | 24.5x | 72.6 | 1744.5 |
+| `GET /api/chat/search` | 53.239 / 68.353 | 1.944 / 4.105 | 27.4x | 147.4 | 3721.9 |
+| `GET /api/chat/unread` | 58.499 / 103.57 | 2.189 / 3.885 | 26.7x | 135.2 | 3436.2 |
+| `GET /api/donations` | 54.893 / 198.051 | 2.121 / 4.003 | 25.9x | 137.4 | 3551.0 |
+| `GET /api/donations/goal` | 56.698 / 68.841 | 2.236 / 4.113 | 25.4x | 139.8 | 3332.2 |
+| `GET /api/friends` | 70.825 / 210.493 | 2.005 / 3.607 | 35.3x | 107.1 | 3693.5 |
+| `GET /api/friends/blocked` | 51.9 / 89.336 | 2.364 / 4.286 | 22.0x | 150.0 | 3229.6 |
+| `GET /api/friends/requests` | 53.263 / 87.739 | 1.961 / 3.72 | 27.2x | 148.7 | 3765.4 |
+| `GET /api/friends/requests/sent` | 71.644 / 211.141 | 1.956 / 3.584 | 36.6x | 106.1 | 3757.8 |
+| `GET /api/game-history` | 57.728 / 70.685 | 2.368 / 3.828 | 24.4x | 136.5 | 3173.4 |
+| `GET /api/game-history/scores` | 50.524 / 181.17 | 2.004 / 3.489 | 25.2x | 148.9 | 3782.6 |
+| `GET /api/health` | 7.991 / 9.996 | 1.014 / 4.445 | 7.9x | 987.7 | 5996.9 |
+| `GET /api/health/version` | 8.483 / 11.612 | 0.984 / 4.936 | 8.6x | 928.8 | 6370.9 |
+| `GET /api/invitations/pending` | 52.496 / 61.08 | 2.024 / 3.687 | 25.9x | 151.8 | 3698.5 |
+| `GET /api/market-data` | 51.08 / 104.415 | 2.071 / 3.603 | 24.7x | 152.6 | 3631.2 |
+| `GET /api/market-stream/health` | 97.776 / 236.465 | 3.944 / 5.483 | 24.8x | 79.6 | 1927.9 |
+| `GET /api/market-stream/warmup` | 50.743 / 82.451 | 3.608 / 5.522 | 14.1x | 153.0 | 2132.7 |
+| `GET /api/news/` | 678.738 / 868.003 | 47.257 / 64.591 | 14.4x | 11.6 | 164.6 |
+| `GET /api/news/altseason-index` | 46.137 / 185.146 | 1.824 / 3.852 | 25.3x | 162.1 | 4020.9 |
+| `GET /api/news/article-page` | 44.485 / 49.117 | 1.751 / 3.475 | 25.4x | 179.1 | 4150.9 |
+| `GET /api/news/ath` | 45.251 / 79.034 | 1.795 / 3.775 | 25.2x | 174.8 | 4025.6 |
+| `GET /api/news/btc-block-height` | 43.531 / 178.054 | 1.764 / 3.987 | 24.7x | 170.6 | 4038.1 |
+| `GET /api/news/btc-dominance` | 45.571 / 76.915 | 1.963 / 3.56 | 23.2x | 171.8 | 3784.5 |
+| `GET /api/news/btc-rsi` | 49.802 / 59.871 | 2.099 / 4.192 | 23.7x | 159.6 | 3559.2 |
+| `GET /api/news/btc-supply` | 46.851 / 187.283 | 1.921 / 3.397 | 24.4x | 152.7 | 3894.9 |
+| `GET /api/news/cache-stats` | 68.981 / 98.333 | 29.046 / 43.16 | 2.4x | 113.8 | 260.7 |
+| `GET /api/news/categories` | 43.479 / 77.175 | 1.678 / 3.707 | 25.9x | 180.7 | 4204.9 |
+| `GET /api/news/debt-ceiling-history` | 47.647 / 181.413 | 2.295 / 4.111 | 20.8x | 157.7 | 3248.5 |
+| `GET /api/news/fear-greed` | 49.244 / 67.152 | 2.089 / 4.071 | 23.6x | 159.3 | 3480.0 |
+| `GET /api/news/hash-rate` | 44.078 / 74.171 | 1.794 / 3.623 | 24.6x | 177.5 | 4010.8 |
+| `GET /api/news/lightning` | 45.207 / 77.455 | 1.942 / 3.556 | 23.3x | 174.2 | 3795.2 |
+| `GET /api/news/matching-ids` | 13.613 / 17.515 | 1.211 / 5.987 | 11.2x | 578.2 | 4944.8 |
+| `GET /api/news/mempool` | 13.111 / 15.222 | 1.139 / 5.305 | 11.5x | 610.2 | 5006.8 |
+| `GET /api/news/sources` | 13.781 / 16.959 | 1.205 / 6.005 | 11.4x | 576.0 | 4824.0 |
+| `GET /api/news/stablecoin-mcap` | 12.699 / 15.653 | 1.054 / 4.894 | 12.0x | 622.1 | 5698.8 |
+| `GET /api/news/total-market-cap` | 13.364 / 17.048 | 1.073 / 5.141 | 12.5x | 589.2 | 5473.1 |
+| `GET /api/news/tts/voice-subscriptions` | 13.666 / 18.004 | 1.116 / 5.433 | 12.2x | 576.4 | 5174.6 |
+| `GET /api/news/tts/voices` | 13.649 / 18.046 | 1.184 / 5.356 | 11.5x | 576.8 | 4952.9 |
+| `GET /api/news/us-debt` | 12.89 / 18.66 | 1.169 / 4.852 | 11.0x | 610.1 | 5043.3 |
+| `GET /api/news/video-sources` | 13.424 / 19.729 | 1.276 / 5.576 | 10.5x | 583.7 | 4902.2 |
+| `GET /api/news/videos` | 13.312 / 19.375 | 1.082 / 4.785 | 12.3x | 588.6 | 5314.2 |
+| `GET /api/order-history/` | 8.986 / 10.967 | 1.102 / 4.457 | 8.2x | 878.4 | 5250.8 |
+| `GET /api/order-history/failed` | 9.284 / 11.357 | 1.186 / 5.297 | 7.8x | 853.5 | 5112.1 |
+| `GET /api/order-history/failed/paginated` | 9.191 / 10.866 | 1.157 / 4.881 | 7.9x | 856.8 | 5213.2 |
+| `GET /api/order-history/stats` | 10.099 / 13.848 | 1.068 / 4.839 | 9.5x | 790.0 | 5612.4 |
+| `GET /api/paper-trading/balance` | 13.453 / 15.468 | 1.161 / 5.09 | 11.6x | 590.9 | 5228.7 |
+| `GET /api/performance/summary` | 11.361 / 14.219 | 1.139 / 4.705 | 10.0x | 695.1 | 5286.2 |
+| `GET /api/perps/positions` | 14.891 / 24.181 | 1.271 / 5.339 | 11.7x | 504.6 | 4860.8 |
+| `GET /api/positions/` | 10.051 / 11.326 | 1.169 / 4.901 | 8.6x | 792.1 | 5062.8 |
+| `GET /api/positions/ai-opinions` | 11.835 / 15.754 | 1.102 / 5.251 | 10.7x | 671.3 | 5138.8 |
+| `GET /api/positions/completed/stats` | 10.179 / 14.32 | 1.185 / 5.396 | 8.6x | 767.8 | 4819.3 |
+| `GET /api/positions/pnl-timeseries` | 11.039 / 13.271 | 1.108 / 5.648 | 10.0x | 718.3 | 5512.5 |
+| `GET /api/positions/realized-pnl` | 10.657 / 15.674 | 1.172 / 5.17 | 9.1x | 728.6 | 5144.9 |
+| `GET /api/reports/ai-providers` | 14.706 / 17.812 | 1.062 / 6.061 | 13.8x | 538.3 | 5287.4 |
+| `GET /api/reports/expense-categories` | 15.473 / 21.198 | 1.417 / 5.613 | 10.9x | 507.6 | 4515.6 |
+| `GET /api/reports/goals` | 15.529 / 19.853 | 1.155 / 5.508 | 13.4x | 512.0 | 5096.3 |
+| `GET /api/reports/history` | 15.746 / 21.214 | 1.064 / 5.612 | 14.8x | 496.5 | 5449.0 |
+| `GET /api/reports/schedules` | 13.204 / 14.916 | 1.134 / 6.398 | 11.6x | 601.2 | 5047.8 |
+| `GET /api/sessions/active` | 14.777 / 18.708 | 1.452 / 5.149 | 10.2x | 540.2 | 4500.6 |
+| `GET /api/signals` | 13.112 / 16.624 | 1.339 / 5.466 | 9.8x | 600.9 | 4575.3 |
+| `GET /api/sources/` | 14.051 / 20.867 | 1.321 / 5.443 | 10.6x | 555.6 | 4583.3 |
+| `GET /api/sources/subscribed` | 14.319 / 24.867 | 1.016 / 5.042 | 14.1x | 544.2 | 5313.9 |
+| `GET /api/strategies/` | 11.758 / 14.356 | 1.044 / 4.693 | 11.3x | 672.0 | 5530.0 |
+| `GET /api/telegram/settings` | 16.0 / 19.476 | 1.099 / 5.121 | 14.6x | 494.0 | 5335.3 |
+| `GET /api/templates` | 9.815 / 11.557 | 1.027 / 5.166 | 9.6x | 802.3 | 5821.3 |
+| `GET /api/tournaments` | 15.134 / 18.2 | 1.099 / 6.345 | 13.8x | 525.1 | 5412.7 |
+| `GET /api/trades` | 12.069 / 16.627 | 1.165 / 5.185 | 10.4x | 653.5 | 5078.3 |
+| `GET /api/transfers` | 14.392 / 17.037 | 0.911 / 5.23 | 15.8x | 556.6 | 5877.3 |
+| `GET /api/transfers/recent-summary` | 14.857 / 18.669 | 1.308 / 5.646 | 11.4x | 537.9 | 4634.4 |
+| `GET /api/transfers/summary` | 15.387 / 18.258 | 1.14 / 5.561 | 13.5x | 511.5 | 5133.5 |
+| `GET /api/users/display-name/check` | 14.203 / 16.963 | 1.169 / 6.506 | 12.1x | 560.6 | 4961.7 |
+| `GET /api/users/search` | 16.132 / 20.984 | 1.128 / 4.522 | 14.3x | 491.4 | 5239.9 |
+| `GET /api/version` | 3.089 / 12.96 | 1.081 / 4.598 | 2.9x | 1775.5 | 5634.5 |
