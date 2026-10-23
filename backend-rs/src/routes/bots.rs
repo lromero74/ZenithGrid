@@ -19,7 +19,7 @@
 //!   bot_strategy_data.json so stored configs match Python key-for-key.
 //!   The backend remains authoritative for live financial math.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
@@ -39,6 +39,7 @@ use crate::jbody::{self, Errors};
 use crate::params::Params;
 use crate::pyfmt::{no_neg_zero, py_repr_float, py_repr_num, py_str, py_truthy};
 use crate::pytime::{isoformat, opt_iso, utcnow};
+use crate::soft_block;
 
 pub const BOTS_WRITE: &str = "bots:write";
 pub const BOTS_DELETE: &str = "bots:delete";
@@ -4168,6 +4169,121 @@ struct RebalancerGroupRow {
     dm_computed_at: Option<NaiveDateTime>,
 }
 
+/// Zero blocked ids, scale survivors pro-rata to preserve the total.
+/// Mirrors `apply_soft_block_redistribution` (soft_block_weights.py): no
+/// blocked ids among the targets, or no survivors at all, returns the
+/// targets unchanged; a single survivor takes the full total exactly.
+fn apply_soft_block_redistribution(
+    targets: &HashMap<i32, f64>,
+    blocked_ids: &HashSet<i32>,
+) -> HashMap<i32, f64> {
+    let relevant: HashSet<i32> = blocked_ids
+        .intersection(&targets.keys().copied().collect())
+        .copied()
+        .collect();
+    if relevant.is_empty() {
+        return targets.clone();
+    }
+    let survivors: Vec<i32> = targets
+        .keys()
+        .filter(|bid| !relevant.contains(bid))
+        .copied()
+        .collect();
+    if survivors.is_empty() {
+        return targets.clone();
+    }
+    let total: f64 = targets.values().sum();
+    if survivors.len() == 1 {
+        let sole = survivors[0];
+        return targets
+            .keys()
+            .map(|bid| (*bid, if *bid == sole { total } else { 0.0 }))
+            .collect();
+    }
+    let survivor_total: f64 = survivors.iter().map(|bid| targets[bid]).sum();
+    if survivor_total <= 0.0 {
+        return targets.clone();
+    }
+    let scale = total / survivor_total;
+    targets
+        .iter()
+        .map(|(bid, target)| {
+            (
+                *bid,
+                if survivors.contains(bid) {
+                    target * scale
+                } else {
+                    0.0
+                },
+            )
+        })
+        .collect()
+}
+
+/// Effective rebalancer weights for one (account, currency) group. Mirrors
+/// `get_effective_rebalancer_weights`: participants are rebalancer-enabled,
+/// non-grid bots with a positive target whose quote matches `currency`;
+/// a bot counts as blocked only when it has at least one configured pair
+/// and ALL of them are soft-blocked. Fails open to an empty map on DB
+/// error (callers then serve soft_blocked=false / effective_pct=None),
+/// and to target == effective when only the blocked-pair lookup fails —
+/// exactly like the Python inner/outer fail-open pair.
+async fn effective_rebalancer_weights(
+    state: &AppState,
+    account_id: i32,
+    currency: &str,
+    bots: &[&BotRow],
+    junctions: &HashMap<i32, Vec<String>>,
+) -> HashMap<i32, (bool, f64)> {
+    let mut targets: HashMap<i32, f64> = HashMap::new();
+    let mut pairs_by_bot: HashMap<i32, Vec<String>> = HashMap::new();
+    for bot in bots {
+        if bot.bot_rebalancer_enabled != Some(true) {
+            continue;
+        }
+        let target = match bot.bot_rebalancer_target_pct {
+            Some(t) if t > 0.0 => t,
+            _ => continue,
+        };
+        if bot.strategy_type.as_deref() == Some("grid") {
+            continue;
+        }
+        let junction = junctions.get(&bot.id).cloned().unwrap_or_default();
+        let pairs = trading_pairs(&junction, bot);
+        if quote_currency(&pairs) != currency {
+            continue;
+        }
+        targets.insert(bot.id, target);
+        pairs_by_bot.insert(bot.id, pairs);
+    }
+    if targets.is_empty() {
+        return HashMap::new();
+    }
+    // Inner fail-open: a blocked-pair lookup error behaves as "nothing
+    // blocked", so effective == target with soft_blocked=false.
+    let blocked_pairs: HashSet<String> =
+        soft_block::blocked_product_ids(&state.db, account_id as i64)
+            .await
+            .unwrap_or_default();
+    let blocked_ids: HashSet<i32> = targets
+        .keys()
+        .filter(|bid| {
+            pairs_by_bot.get(bid).is_some_and(|pairs| {
+                !pairs.is_empty() && pairs.iter().all(|p| blocked_pairs.contains(p))
+            })
+        })
+        .copied()
+        .collect();
+    let effective = apply_soft_block_redistribution(&targets, &blocked_ids);
+    targets
+        .keys()
+        .map(|bid| {
+            let eff = effective.get(bid).copied().unwrap_or(targets[bid]);
+            (*bid, (blocked_ids.contains(bid), eff))
+        })
+        .collect()
+}
+
 /// GET /api/bots/rebalancer: currency groups for an accessible account.
 async fn get_rebalancer_state(
     State(state): State<AppState>,
@@ -4217,10 +4333,33 @@ async fn get_rebalancer_state(
     let mut out = Vec::new();
     for currency in currencies {
         let group = group_map.get(currency.as_str());
+        // Soft-block v1.1: server-authoritative effective weights (zero-weight
+        // redistribution). Fails open to soft_blocked=false / effective_pct=None.
+        let weights = effective_rebalancer_weights(
+            &state,
+            account_id,
+            &currency,
+            &by_currency[&currency],
+            &junction_cache,
+        )
+        .await;
         let mut bot_list = Vec::new();
         for bot in &by_currency[&currency] {
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
-            bot_list.push(bot_response(bot, &junction, 0, 0, 0, 0, false, None)?);
+            let mut dumped = bot_response(bot, &junction, 0, 0, 0, 0, false, None)?;
+            if let Value::Object(map) = &mut dumped {
+                match weights.get(&bot.id) {
+                    Some((soft_blocked, effective_pct)) => {
+                        map.insert("soft_blocked".to_string(), json!(*soft_blocked));
+                        map.insert("effective_pct".to_string(), json!(*effective_pct));
+                    }
+                    None => {
+                        map.insert("soft_blocked".to_string(), json!(false));
+                        map.insert("effective_pct".to_string(), Value::Null);
+                    }
+                }
+            }
+            bot_list.push(dumped);
         }
         // Mirror app/bot_routers/bot_rebalancer_router.py::get_rebalancer_state:
         // floor falls back to the ceiling unless it is a finite number > 0.
