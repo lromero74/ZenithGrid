@@ -1735,3 +1735,29 @@ shared list so agents can see them. State:
 - Follow-ups filed (not touched): 5 other stale fixtures on pristine
   main (indicators, so_per_order, signal_buy/sell, stream_pipeline) and
   the efficiency_ratio generator gap.
+
+## 2026-10-23 stack wrapper part 1: zgctl verbs INTEGRATED (muse-code)
+
+- Locked design (2-round adversarial debate w/ freebuff-9, room seq
+  2987-2990): extend zgctl.py, stack.sh stays a thin presentation shim.
+- freebuff-10 implemented on fix/fb-stack-zgctl: `up [--yes]`
+  (full-stack only), `down [--yes] [--with-data]`, `plan --json`
+  (layers/dependents/warmup_services/units/refusals),
+  provenance-labeled `status` (MainPID/ActiveEnterTimestamp,
+  deployed/checkout/health-ADVISORY, cloudflared+nginx status-only),
+  warmup warnings, rust skip-with-note. TDD: NEW
+  deployment/test_zgctl_stack.py.
+- Adversarial review caught a REAL gap: absence-only tests passed on a
+  no-op down. Fixed (+2 positive --yes tests, mutation-proven), re-GO'd
+  by independent verifier. 10/10 green, flake8 clean, registry
+  verified, lineage OK.
+- Merged 92756ab42 to release/v3.x, forward-merged main (3ac04c347),
+  both pushed. CHANGELOG under [Unreleased]. NO tag, NO deploy (PC
+  down). Worktree/branch cleaned.
+- QUEUED: stack.sh shim (brief scratch/stack-sh-brief.md — git-ignored,
+  survives /tmp clears; contract: parse `plan
+  --json` via python3 one-liner, never read services.toml, no
+  systemctl/ssh in bash, --yes passthrough, NO_COLOR + non-TTY
+  fallback). Blocked 3x by freebuff concurrent-session limit + fresh
+  login prompt. Retry when a slot frees. NIT-1/2/3 plan in
+  scratch/nit-plan.md still open.
