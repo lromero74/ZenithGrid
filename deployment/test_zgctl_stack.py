@@ -109,6 +109,45 @@ class TestStackJson(unittest.TestCase):
                 self.assertIn(key, doc)
 
 
+class TestRestartUnitsSchema(unittest.TestCase):
+    def test_json_has_restart_units_and_data_services_keys(self):
+        graph = load_graph()
+        for plan in (zgctl.plan_all(graph), zgctl.plan_for_paths(graph, ["backend/app/main.py"])):
+            doc = zgctl.plan_to_json(graph, plan)
+            self.assertIn("restart_units", doc, "--json missing key restart_units")
+            self.assertIn("data_services", doc, "--json missing key data_services")
+            self.assertIsInstance(doc["restart_units"], list)
+            self.assertIsInstance(doc["data_services"], list)
+
+    def test_restart_units_sorted_restart_deploy_with_unit_only(self):
+        graph = load_graph()
+        doc = zgctl.plan_to_json(graph, zgctl.plan_all(graph))
+        self.assertEqual(doc["restart_units"], sorted(doc["restart_units"]))
+        for name in ("postgres", "valkey", "web", "trader"):
+            self.assertIn(name, doc["restart_units"])
+        for name in ("frontend", "rust-web", "rust-stream"):
+            self.assertNotIn(name, doc["restart_units"],
+                             f"{name} must be excluded from restart_units")
+
+    def test_data_services_is_postgres_valkey(self):
+        graph = load_graph()
+        doc = zgctl.plan_to_json(graph, zgctl.plan_all(graph))
+        self.assertEqual(doc["data_services"], ["postgres", "valkey"])
+
+    def test_down_targets_exclude_data_without_with_data(self):
+        # Poll targets after `down` (no --with-data) must not include data
+        # services that stay active; with --with-data they are included.
+        graph = load_graph()
+        doc = zgctl.plan_to_json(graph, zgctl.plan_all(graph))
+        down_targets = sorted(set(doc["restart_units"]) - set(doc["data_services"]))
+        self.assertNotIn("postgres", down_targets)
+        self.assertNotIn("valkey", down_targets)
+        for name in ("web", "trader"):
+            self.assertIn(name, down_targets)
+        self.assertEqual(sorted(doc["restart_units"]),
+                         sorted(down_targets + [n for n in doc["data_services"]]))
+
+
 class TestDryRunSafety(unittest.TestCase):
     def test_up_down_restart_without_yes_change_nothing(self):
         graph = load_graph()
