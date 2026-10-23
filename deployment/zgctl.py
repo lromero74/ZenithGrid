@@ -58,6 +58,9 @@ COMBINED_UNIT = "zenithgrid-local.service"
 # The tag the running code came from. The host checkout cannot supply this: by
 # the time `deploy` runs, it is already on the target tag.
 DEPLOY_STATE = Path.home() / ".zenithgrid" / "zgctl-deploy.json"
+RUST_RELEASE_NOTE = "released separately (deployment/rust/ship-rust.sh)"
+FRONTEND_REFUSAL = "frontend activation, never a restart"
+DATA_SERVICES = ("postgres", "valkey")
 
 
 class CommandFailed(RuntimeError):
@@ -334,6 +337,43 @@ def render_plan(graph: Graph, plan: Plan) -> str:
     return "\n".join(lines)
 
 
+def refusal_reason(graph: Graph, name: str) -> str | None:
+    """Why `name` is never unit-restarted by zgctl (None means restartable)."""
+    deploy = graph.services[name].deploy
+    if deploy == "rust":
+        return RUST_RELEASE_NOTE
+    if deploy == "frontend":
+        return FRONTEND_REFUSAL
+    return None
+
+
+def plan_to_json(graph: Graph, plan: Plan) -> dict:
+    """Machine-readable plan for the stack.sh thin shim (no TOML in bash)."""
+    dependents = {n: sorted(_dependents(graph, {n}) - {n}) for n in graph.services}
+    units = {n: (s.unit or None) for n, s in graph.services.items()}
+    refusals = {}
+    for n in graph.services:
+        reason = refusal_reason(graph, n)
+        if reason is not None:
+            refusals[n] = reason
+    return {
+        "layers": [list(layer) for layer in plan.restart],
+        "dependents": dependents,
+        "warmup_services": [graph.warmup] if graph.warmup else [],
+        "units": units,
+        "refusals": refusals,
+    }
+
+
+def warmup_warning(graph: Graph, plan: Plan) -> str | None:
+    """Warn when the plan restarts the quote-warmup holder (the trader)."""
+    restarting = {s for layer in plan.restart for s in layer}
+    if graph.warmup and graph.warmup in restarting:
+        return (f"WARNING: this plan restarts {graph.warmup}; "
+                "quote warmup restarts (~30 min).")
+    return None
+
+
 # --------------------------------------------------------------------------
 # Executor (fedora.local)
 # --------------------------------------------------------------------------
@@ -346,7 +386,12 @@ class RealHost:
         self.repo = repo
 
     def run(self, args, *, check: bool = True):
-        result = subprocess.run(list(args), cwd=self.repo, capture_output=True, text=True, timeout=300)
+        try:
+            result = subprocess.run(list(args), cwd=self.repo, capture_output=True, text=True, timeout=300)
+        except OSError as exc:
+            if check:
+                raise CommandFailed(f"{' '.join(args)}: {exc}")
+            return None
         if result.returncode != 0:
             if check:
                 raise CommandFailed(f"{' '.join(args)}: {(result.stderr or result.stdout).strip()}")
@@ -551,18 +596,160 @@ def adopt(graph: Graph, host, *, rollback: bool = False, unit_dir: Path | None =
     return ["Per-service units active (zenithgrid.target); rollback: zgctl adopt --rollback --yes"]
 
 
-def status(graph: Graph, host) -> list[str]:
-    split = host.run(["systemctl", "--user", "is-enabled", "--quiet", STACK_TARGET], check=False) is not None
+def _is_split(host) -> bool:
+    """True when the per-service target layout is enabled (else combined unit)."""
+    return host.run(["systemctl", "--user", "is-enabled", "--quiet", STACK_TARGET], check=False) is not None
+
+
+def _checkout_tag(host) -> str:
+    """Host checkout tag via git describe (proves checkout, never running code)."""
+    exact = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    if exact:
+        return exact
+    approx = (host.run(["git", "describe", "--tags"], check=False) or "").strip()
+    return approx or "unknown"
+
+
+def _tunnel_url() -> str:
+    """Tunnel URL from ~/.config/cloudflared (status-only, never managed)."""
+    try:
+        base = Path.home() / ".config" / "cloudflared"
+        if not base.is_dir():
+            return "unknown"
+        for path in sorted(base.glob("*")):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(errors="ignore")
+            except OSError:
+                continue
+            for token in text.split():
+                clean = token.strip("\"',;")
+                if clean.startswith("https://") and "." in clean:
+                    return clean
+            for line in text.splitlines():
+                low = line.strip().lower()
+                if "hostname" in low and ":" in line:
+                    _, _, val = line.partition(":")
+                    val = val.strip().strip("\"'")
+                    if val:
+                        return val
+    except Exception:
+        return "unknown"
+    return "unknown"
+
+
+def _cloudflared_info(host) -> tuple[str, str]:
+    state = (host.run(["systemctl", "--user", "is-active", "cloudflared"], check=False) or "unknown").strip()
+    return state, _tunnel_url()
+
+
+def _nginx_info(host) -> str:
+    out = host.run(["systemctl", "is-active", "nginx"], check=False)
+    if out is None:
+        out = host.run(["systemctl", "--user", "is-active", "nginx"], check=False)
+    return (out or "unknown").strip()
+
+
+def up(graph: Graph, host, *, yes: bool, gate_timeout: float = 240) -> list[str]:
+    """Start the FULL stack only (no service args). Dry-run unless yes."""
+    plan = plan_all(graph)
+    header = render_plan(graph, plan).splitlines()
+    warn = warmup_warning(graph, plan)
+    if warn:
+        header.append(warn)
+    if not yes:
+        return [*header, "Dry run: nothing changed (pass --yes to start full stack)."]
+    split = _is_split(host)
+    report = list(header)
+    for layer in plan.restart:
+        for name in layer:
+            if graph.services[name].deploy == "rust":
+                report.append(f"{name}: skipped for up ({RUST_RELEASE_NOTE})")
+    if split:
+        host.run(["systemctl", "--user", "start", STACK_TARGET])
+        report.append("started zenithgrid.target")
+    else:
+        host.run(["systemctl", "--user", "start", COMBINED_UNIT])
+        report.append(f"started {COMBINED_UNIT}")
+    for layer in plan.restart:
+        for name in layer:
+            if graph.services[name].deploy != "restart":
+                continue
+            _wait_ready(graph, name, host, gate_timeout)
+            report.append(f"{name}: ready")
+    return report
+
+
+def down(graph: Graph, host, *, yes: bool, with_data: bool = False) -> list[str]:
+    """Stop the FULL stack only (no service args). Dry-run unless yes."""
+    app = sorted(n for n, s in graph.services.items() if s.unit and s.deploy == "restart" and n not in DATA_SERVICES)
+    data = sorted(n for n in DATA_SERVICES if n in graph.services)
+    rust = sorted(n for n, s in graph.services.items() if s.deploy == "rust")
+    header = [f"Stop full stack: app={', '.join(app) or '-'}", f"data stays up unless --with-data: {', '.join(data)}"]
+    if rust:
+        header.append(f"rust skipped ({RUST_RELEASE_NOTE}): {', '.join(rust)}")
+    if graph.warmup and graph.warmup in set(app) | set(data):
+        header.append(f"WARNING: stopping {graph.warmup}; next start costs quote warmup (~30 min).")
+    if not yes:
+        suffix = " (add --with-data to include postgres/valkey)" if not with_data else ""
+        return [*header, f"Dry run: nothing changed (pass --yes to stop full stack{suffix})."]
+    split = _is_split(host)
+    report = list(header)
+    for name in rust:
+        report.append(f"{name}: skipped for down ({RUST_RELEASE_NOTE})")
+    if split:
+        if with_data:
+            host.run(["systemctl", "--user", "stop", STACK_TARGET])
+            report.append("stopped zenithgrid.target (including postgres/valkey)")
+        else:
+            units = [graph.services[n].unit for n in app if graph.services[n].unit]
+            if units:
+                host.run(["systemctl", "--user", "stop", *units])
+            report.append(f"stopped app units: {', '.join(app)} (postgres/valkey left running)")
+    else:
+        if not with_data:
+            raise DeployError(f"combined layout ({COMBINED_UNIT}) runs app and data in one unit: refusing down "
+                              "without --with-data (would stop postgres/valkey). Pass --with-data --yes.")
+        host.run(["systemctl", "--user", "stop", COMBINED_UNIT])
+        report.append(f"stopped {COMBINED_UNIT} (including data)")
+    started_at = host.now()
+    for role, port in UVICORN_PORTS.items():
+        killed = _kill_uvicorn_orphans(port, started_at, host)
+        if killed:
+            report.append(f"{role}: killed orphaned uvicorn {', '.join(killed)}")
+    for role, port in UVICORN_PORTS.items():
+        pattern = f"[u]vicorn app.main:app --host 127.0.0.1 --port {port}"
+        remaining = (host.run([*BOX, "pgrep", "-f", pattern], check=False) or "").split()
+        if remaining:
+            report.append(f"{role} port {port} still bound by {', '.join(remaining)} (orphan still serving)")
+        else:
+            report.append(f"{role} port {port} free")
+    return report
+
+
+def status(graph: Graph, host, state_path: Path | None = None) -> list[str]:
+    split = _is_split(host)
+    deployed = _read_state(DEPLOY_STATE if state_path is None else Path(state_path)) or "unknown"
+    checkout = _checkout_tag(host)
     lines = [f"Layout: {'per-service (zenithgrid.target)' if split else 'combined (zenithgrid-local.service)'}"]
     for name, s in graph.services.items():
         if not s.unit:
             continue
         state = (host.run(["systemctl", "--user", "is-active", s.unit], check=False) or "inactive").strip()
-        extra = ""
+        pid, entered = _unit_identity(host, s.unit)
+        health_ver = "n/a"
+        advisory = ""
         if name in UVICORN_PORTS:
             health = host.http_json(f"http://127.0.0.1:{UVICORN_PORTS[name]}/api/health") or {}
-            extra = f"  version={health.get('version')} role={health.get('process_role')}"
-        lines.append(f"  {name:<12} {s.unit:<30} {state}{extra}")
+            health_ver = str(health.get("version") or "unknown")
+            advisory = " (ADVISORY: health version proves checkout, not running code)"
+        lines.append(f"  {name:<12} {s.unit:<30} {state} MainPID={pid or '-'} "
+                     f"ActiveEnterTimestamp={entered or '-'} deployed={deployed} checkout={checkout} "
+                     f"health_version={health_ver}{advisory}")
+    cloud_state, tunnel = _cloudflared_info(host)
+    lines.append(f"  cloudflared  (status-only, never managed) {cloud_state} tunnel={tunnel}")
+    lines.append(f"  nginx        (status-only, never managed) {_nginx_info(host)} :80")
     return lines
 
 
@@ -574,12 +761,21 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("plan", help="minimal restart plan between two git refs")
     p.add_argument("refs", nargs="*", metavar="REF")
     p.add_argument("--all", action="store_true", help="full restart in dependency order")
+    p.add_argument("--json", action="store_true", help="machine-readable plan (layers/dependents/units/refusals)")
     x = sub.add_parser("paths", help="plan for explicit changed paths")
     x.add_argument("paths", nargs="+")
+    x.add_argument("--json", action="store_true", help="machine-readable plan")
     sub.add_parser("status", help="(fedora) units, readiness and versions")
     r = sub.add_parser("restart", help="(fedora) restart services and their dependents")
     r.add_argument("services", nargs="+")
     r.add_argument("--yes", action="store_true")
+    u = sub.add_parser("up", help="(fedora) start the full stack (no service args)")
+    u.add_argument("services", nargs="*", help="refused: up is full-stack only")
+    u.add_argument("--yes", action="store_true")
+    w = sub.add_parser("down", help="(fedora) stop the full stack (no service args)")
+    w.add_argument("services", nargs="*", help="refused: down is full-stack only")
+    w.add_argument("--yes", action="store_true")
+    w.add_argument("--with-data", action="store_true", help="also stop postgres/valkey (needs --yes too)")
     d = sub.add_parser("deploy", help="(fedora) check out TAG and restart only what changed")
     d.add_argument("tag")
     d.add_argument("--from", dest="from_ref", metavar="REF",
@@ -605,10 +801,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "restart":
             plan = plan_for_services(graph, args.services)
             print(render_plan(graph, plan))
+            warn = warmup_warning(graph, plan)
+            if warn:
+                print(warn)
             if args.yes:
                 print("\n".join(execute(graph, plan, host)))
             else:
                 print("Dry run: nothing changed (pass --yes to restart).")
+            return 0
+        if args.command == "up":
+            if args.services:
+                extra = ' '.join(args.services)
+                print(f"zgctl: up is full-stack only (no service args); got: {extra}", file=sys.stderr)
+                return 1
+            print("\n".join(up(graph, host, yes=args.yes)))
+            return 0
+        if args.command == "down":
+            if args.services:
+                print(f"zgctl: down is full-stack only (per-service down refused); got: {' '.join(args.services)}",
+                      file=sys.stderr)
+                return 1
+            # nginx/cloudflared are status-only, never managed: no verb touches them (status only reads them).
+            print("\n".join(down(graph, host, yes=args.yes, with_data=args.with_data)))
             return 0
         if args.command == "deploy":
             print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref)))
@@ -626,13 +840,25 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "graph":
         print(render_dot(graph) if args.dot else render_graph(graph))
     elif args.command == "paths":
-        print(render_plan(graph, plan_for_paths(graph, args.paths)))
+        plan = plan_for_paths(graph, args.paths)
+        if args.json:
+            print(json.dumps(plan_to_json(graph, plan), indent=2, sort_keys=True))
+        else:
+            print(render_plan(graph, plan))
     elif args.all:
-        print(render_plan(graph, plan_all(graph)))
+        plan = plan_all(graph)
+        if args.json:
+            print(json.dumps(plan_to_json(graph, plan), indent=2, sort_keys=True))
+        else:
+            print(render_plan(graph, plan))
     else:
         if len(args.refs) != 2:
             parser.error("plan needs FROM_REF TO_REF (or --all)")
-        print(render_plan(graph, plan_for_paths(graph, changed_paths(*args.refs))))
+        plan = plan_for_paths(graph, changed_paths(*args.refs))
+        if args.json:
+            print(json.dumps(plan_to_json(graph, plan), indent=2, sort_keys=True))
+        else:
+            print(render_plan(graph, plan))
     return 0
 
 

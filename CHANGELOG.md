@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `zgctl up` / `zgctl down` start and stop the full stack (dry-run
+  unless passed `--yes`; data services stop only with `--with-data`),
+  `zgctl plan --json` emits a machine-readable plan for the upcoming
+  `stack.sh` wrapper, and `zgctl status` now proves each unit with
+  MainPID, deployed/checkout tags, and an honestly-labeled advisory
+  health version. Rust units are skip-with-note; cloudflared/nginx are
+  status-only. No production behavior changes (tooling only, host-side).
+
 ## [v3.63.27] - 2026-10-21
 
 ### Fixed
