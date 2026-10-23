@@ -24,6 +24,7 @@ class ExitProgress(BaseModel):
     remaining_base: float
     started_at: datetime
     last_chunk_at: datetime
+    is_dust_remainder: bool = False
     ladder_steps: List[LadderStep] = []
 
 
