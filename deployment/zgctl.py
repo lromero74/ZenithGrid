@@ -356,12 +356,16 @@ def plan_to_json(graph: Graph, plan: Plan) -> dict:
         reason = refusal_reason(graph, n)
         if reason is not None:
             refusals[n] = reason
+    restart_units = sorted(n for n, s in graph.services.items() if s.unit and s.deploy == "restart")
+    data_services = [n for n in DATA_SERVICES if n in graph.services]
     return {
         "layers": [list(layer) for layer in plan.restart],
         "dependents": dependents,
         "warmup_services": [graph.warmup] if graph.warmup else [],
         "units": units,
         "refusals": refusals,
+        "restart_units": restart_units,
+        "data_services": data_services,
     }
 
 
