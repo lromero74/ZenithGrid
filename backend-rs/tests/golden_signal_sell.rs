@@ -809,3 +809,105 @@ fn force_webhook_and_gate_helpers() {
     assert!(!force_webhook(obj(&json!({"_webhook_force_sell": false}))));
     assert!(force_webhook(obj(&json!({"_force_sell": 1}))));
 }
+
+/// Chunked-exit phase 2 mutations: dust terminus + stall signal (caller-side
+/// data, 4b pattern). Oracles are the Python f-strings in `chunked_exit.py`:
+/// `{rem}`/`{min}` render with `str(float)` (hence `py_repr_float`); `{ts}`
+/// is `str(last_chunk_at)` passed through as caller-side data (the Rust
+/// engine never formats timestamps). Existing vectors above are untouched.
+#[test]
+fn chunked_exit_dust_and_stall_mutations_like_python() {
+    use zenith::engine::book_depth::{CHUNKED_DUST_REMAINDER_PREFIX, CHUNKED_STALLED_PREFIX};
+    use zenith::engine::signal::sell_decision::{
+        chunk_dust_message, chunk_stall_message, is_dust_remainder, is_stall_timed_out,
+    };
+
+    assert_eq!(
+        CHUNKED_DUST_REMAINDER_PREFIX,
+        "Chunked exit paused: dust remainder"
+    );
+    assert_eq!(CHUNKED_STALLED_PREFIX, "Chunked exit paused: stalled");
+
+    // Dust message byte-mirror: f"Chunked exit paused: dust remainder {total}
+    // below minimum {min_base} — chunking complete" with str(float) rendering.
+    let dust_msg = chunk_dust_message(0.5, 1.0);
+    assert_eq!(
+        dust_msg,
+        "Chunked exit paused: dust remainder 0.5 below minimum 1.0 — chunking complete"
+    );
+    assert!(dust_msg.starts_with(CHUNKED_DUST_REMAINDER_PREFIX));
+
+    // Dust ±1 satoshi flips (min 0.5): 0.49999999 strands dust, 0.5 does not.
+    assert!(is_dust_remainder(0.49999999, 0.5));
+    assert!(!is_dust_remainder(0.5, 0.5));
+    assert!(!is_dust_remainder(0.0, 0.5));
+    let exec_market = serde_json::json!("market");
+    let gate_base = SellGateInputs {
+        is_protective: false,
+        mark_profit_allowed: true,
+        mark_profit_reason: "",
+        execution_type: &exec_market,
+        slippage_guard: true,
+        slippage_proceed: false,
+        slippage_reason: Some("Insufficient book depth: only 0.2 of 0.5 base fillable"),
+        closing_via_limit: false,
+        chunk_override: None,
+        chunk_hold_reason: Some(&dust_msg),
+    };
+    assert_eq!(
+        check_sell_gates(&gate_base),
+        Some(format!("Slippage guard: {dust_msg}"))
+    );
+
+    // Stall message byte-mirror: f"Chunked exit paused: stalled — no fill
+    // progress since {ts} ({n} chunks sold)"; ts arrives as caller-side data.
+    let stall_msg = chunk_stall_message("2026-01-01 00:00:00", 2);
+    assert_eq!(
+        stall_msg,
+        "Chunked exit paused: stalled — no fill progress since 2026-01-01 00:00:00 (2 chunks sold)"
+    );
+    assert!(stall_msg.starts_with(CHUNKED_STALLED_PREFIX));
+
+    // Stall window ±1 min flips (window 30): 31 min stale holds, 29 min fresh proceeds.
+    assert!(is_stall_timed_out(
+        2,
+        true,
+        1_800.0,
+        1_800.0 - 31.0 * 60.0,
+        30.0
+    ));
+    assert!(!is_stall_timed_out(
+        2,
+        true,
+        1_800.0,
+        1_800.0 - 29.0 * 60.0,
+        30.0
+    ));
+    // No chunks, or a fill since the snapshot (remainder changed): never stalled.
+    assert!(!is_stall_timed_out(0, true, 1_800.0, 0.0, 30.0));
+    assert!(!is_stall_timed_out(2, false, 1_800.0, 0.0, 30.0));
+    // Custom window honored: 61 min stale at window 60 holds, 59 min does not.
+    assert!(is_stall_timed_out(
+        2,
+        true,
+        3_600.0,
+        3_600.0 - 61.0 * 60.0,
+        60.0
+    ));
+    assert!(!is_stall_timed_out(
+        2,
+        true,
+        3_600.0,
+        3_600.0 - 59.0 * 60.0,
+        60.0
+    ));
+    let gate_stalled = SellGateInputs {
+        chunk_override: None,
+        chunk_hold_reason: Some(&stall_msg),
+        ..gate_base
+    };
+    assert_eq!(
+        check_sell_gates(&gate_stalled),
+        Some(format!("Slippage guard: {stall_msg}"))
+    );
+}

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.models import Trade
 from app.services.order_validation import get_product_minimums
 from app.trading_engine.book_depth_guard import _fmt_price, fetch_sell_book, sell_floor
+from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +69,16 @@ def _vwap(bids: List[Dict[str, Any]], amount: float) -> float:
 
 async def plan_chunked_exit(
     exchange: Any, product_id: str, position: Any, config: Dict[str, Any],
+    progress: Optional[Dict[str, Any]] = None,
 ) -> Tuple[float, str]:
     """Plan a chunk for a depth-blocked sell. Returns (chunk_base, message);
-    chunk_base == 0 means pause (message is the hold reason)."""
+    chunk_base == 0 means pause (message is the hold reason).
+
+    ``progress`` is caller-side ``get_exit_progress`` output (same pattern as
+    the slippage inputs: this module does no DB reads). When it shows sold
+    chunks, an unchanged remainder, and a last fill older than the optional
+    ``chunk_stall_minutes`` config (default 30), the plan holds as stalled.
+    """
     try:
         book = await fetch_sell_book(exchange, product_id)
         pricebook = book.get("pricebook", book)
@@ -84,6 +92,34 @@ async def plan_chunked_exit(
         min_base = float(mins["base_min_size"])
     except Exception as e:
         return 0.0, f"Chunked exit paused: book/minimums unavailable ({e})"
+    # Dust terminus: only a sub-minimum crumb remains, so chunking is complete.
+    # Hold here. The full-amount close lifecycle is the SOLE owner of dust
+    # closes (sell_executor._prepare_market_sell_amount ->
+    # _close_sell_position_as_dust; full-close rule in
+    # sell_bookkeeping._create_sell_trade_record ~L121). This branch never sets
+    # an override and never closes: it must not fight the executor's
+    # dust-close path. Do NOT change the close lifecycle.
+    if 0 < total < min_base:
+        return 0.0, (f"Chunked exit paused: dust remainder {total} "
+                     f"below minimum {min_base} — chunking complete")
+    # Stall signal: chunks were sold but the remainder has not shrunk since
+    # the last recorded chunk and no fill has landed within chunk_stall_minutes
+    # (optional bot/strategy config, default 30). Pure signal — still holds.
+    if progress:
+        try:
+            stall_raw = config.get("chunk_stall_minutes", 30)
+            stall_minutes = float(30 if stall_raw is None else stall_raw)
+            prog_remaining = float(progress.get("remaining_base"))
+            prog_chunks = int(progress.get("chunks") or 0)
+            last_chunk_at = progress.get("last_chunk_at")
+            last_naive = (last_chunk_at.replace(tzinfo=None) if last_chunk_at.tzinfo
+                          else last_chunk_at)
+            age_minutes = (utcnow() - last_naive).total_seconds() / 60.0
+            if prog_chunks > 0 and prog_remaining == total and age_minutes > stall_minutes:
+                return 0.0, (f"Chunked exit paused: stalled — no fill progress since "
+                             f"{last_chunk_at} ({prog_chunks} chunks sold)")
+        except (TypeError, ValueError, AttributeError):
+            pass  # malformed progress/config: skip the stall signal, chunk normally
     chunk, vwap = max_sellable_chunk(bids, total, floor_price, min_base)
     if chunk <= 0:
         return 0.0, (f"Chunked exit paused: no chunk >= min {min_base} fillable at floor "
@@ -92,8 +128,15 @@ async def plan_chunked_exit(
                    f"(VWAP {_fmt_price(vwap)} >= floor {_fmt_price(floor_price)})")
 
 
-async def get_exit_progress(db: Any, position: Any) -> Optional[Dict[str, Any]]:
-    """Sale-in-progress state from 'partial_sell' trades since the position's last buy."""
+async def get_exit_progress(
+    db: Any, position: Any, min_base: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Sale-in-progress state from 'partial_sell' trades since the position's last buy.
+
+    ``min_base`` is the optional exchange base minimum: when given and the
+    remainder sits strictly below it, ``is_dust_remainder`` is True (the dust
+    terminus in ``plan_chunked_exit``). Callers without minimums get False.
+    """
     rows = (await db.execute(
         select(Trade).where(Trade.position_id == position.id).order_by(Trade.timestamp)
     )).scalars().all()
@@ -104,11 +147,17 @@ async def get_exit_progress(db: Any, position: Any) -> Optional[Dict[str, Any]]:
         return None
     sold = sum(float(t.base_amount or 0.0) for t in chunks)
     quote = sum(float(t.quote_amount or 0.0) for t in chunks)
+    remaining = float(position.total_base_acquired or 0.0)
+    try:
+        is_dust = min_base is not None and 0 < remaining < float(min_base)
+    except (TypeError, ValueError):
+        is_dust = False
     return {
         "sold_base": sold,
         "chunks": len(chunks),
         "avg_price": quote / sold if sold > 0 else 0.0,
-        "remaining_base": float(position.total_base_acquired or 0.0),
+        "remaining_base": remaining,
         "started_at": chunks[0].timestamp,
         "last_chunk_at": chunks[-1].timestamp,
+        "is_dust_remainder": bool(is_dust),
     }
