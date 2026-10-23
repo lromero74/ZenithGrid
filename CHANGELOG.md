@@ -17,6 +17,14 @@
   restarts (data and rust units excluded where they stay put). No
   production behavior changes (tooling only, host-side).
 
+### Fixed
+
+- Chunked exits now name their end states: a sub-minimum dust remainder
+  holds with a distinct "chunking complete" reason instead of the generic
+  pause, and a book that never deepens holds with a "stalled" reason once
+  no fill lands within the window. No fill, sizing, or close-lifecycle
+  changes — observability only, mirrored in the Rust engine.
+
 ## [v3.63.27] - 2026-10-21
 
 ### Fixed

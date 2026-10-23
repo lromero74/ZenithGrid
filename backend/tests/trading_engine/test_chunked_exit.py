@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.models import Trade
-from app.trading_engine.chunked_exit import get_exit_progress, max_sellable_chunk
+from app.trading_engine.chunked_exit import get_exit_progress, max_sellable_chunk, plan_chunked_exit
 from app.trading_engine.signal_processor.sell_decision import _check_sell_gates
 from app.trading_engine.trade_context import TradeContext
+from app.utils.timeutil import utcnow
 
 
 def _b(*levels):
@@ -75,14 +76,16 @@ def _ctx(book=None, fetch_exc=None):
 MINS = {"base_min_size": "1", "quote_min_size": "1", "quote_currency": "USD", "base_currency": "AVT"}
 
 
-async def _gates(ctx, sig, protective=False, cfg=CFG, pos=None):
+async def _gates(ctx, sig, protective=False, cfg=CFG, pos=None, progress=None):
     with patch("app.trading_engine.signal_processor.sell_decision._verify_mark_profit_allows_sell",
                new_callable=AsyncMock, return_value=(True, "")), \
          patch("app.trading_engine.signal_processor.sell_decision._record_signal", new_callable=AsyncMock), \
          patch("app.trading_engine.signal_processor.sell_decision.has_active_ladder",
                new_callable=AsyncMock, return_value=False), \
          patch("app.trading_engine.chunked_exit.get_product_minimums",
-               new_callable=AsyncMock, return_value=MINS):
+               new_callable=AsyncMock, return_value=MINS), \
+         patch("app.trading_engine.signal_processor.sell_decision.get_exit_progress",
+               new_callable=AsyncMock, return_value=progress):
         return await _check_sell_gates(ctx, pos or _pos(), sig, cfg, protective)
 
 
@@ -163,3 +166,153 @@ class TestGetExitProgress:
         ])
         await db_session.commit()
         assert await get_exit_progress(db_session, types.SimpleNamespace(id=4, total_base_acquired=5)) is None
+
+
+async def _plan(total, bids, mins, progress=None, cfg=CFG):
+    """Drive plan_chunked_exit directly with a stub book and minimums."""
+    ex = MagicMock()
+    ex.get_product_book = AsyncMock(
+        return_value={"pricebook": {"bids": bids, "asks": []}})
+    pos = _pos(total_base_acquired=total)
+    with patch("app.trading_engine.chunked_exit.get_product_minimums",
+               new_callable=AsyncMock, return_value=mins):
+        return await plan_chunked_exit(ex, "AVT-USD", pos, cfg, progress=progress)
+
+
+def _progress(total, chunks, age_minutes):
+    now = utcnow()
+    return {"sold_base": 10.0, "chunks": chunks, "avg_price": 1.0,
+            "remaining_base": total,
+            "started_at": now - timedelta(hours=2),
+            "last_chunk_at": now - timedelta(minutes=age_minutes)}
+
+
+class TestDustTerminus:
+    @pytest.mark.asyncio
+    async def test_dust_total_below_minimum_holds_with_dust_message(self):
+        chunk, msg = await _plan(0.5, _b((1.0, 200), (0.999, 97)), MINS)
+        assert chunk == 0.0
+        assert msg == "Chunked exit paused: dust remainder 0.5 below minimum 1.0 — chunking complete"
+
+    @pytest.mark.asyncio
+    async def test_dust_boundary_one_satoshi_flips(self):
+        mins = dict(MINS, base_min_size="0.5")
+        chunk, msg = await _plan(0.49999999, _b((1.0, 200)), mins)
+        assert chunk == 0.0
+        assert "dust remainder" in msg
+        chunk_ok, _ = await _plan(0.5, _b((1.0, 200)), mins)
+        assert chunk_ok == pytest.approx(0.5)
+
+    @pytest.mark.asyncio
+    async def test_dust_hold_through_sell_gates_sets_no_override(self):
+        # Book too thin for the 0.5 dust remainder -> depth block -> dust terminus.
+        ctx = _ctx(_b((1.0, 0.2)))
+        sig = {}
+        res = await _gates(ctx, sig, pos=_pos(total_base_acquired=0.5))
+        assert res["action"] == "hold"
+        assert "Chunked exit paused: dust remainder" in res["reason"]
+        assert "_base_amount_override" not in sig
+
+    @pytest.mark.asyncio
+    async def test_dust_terminus_wins_over_stall(self):
+        prog = _progress(0.5, 2, 120)
+        chunk, msg = await _plan(0.5, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+        assert chunk == 0.0
+        assert "dust remainder" in msg
+
+
+class TestStallSignal:
+    @pytest.mark.asyncio
+    async def test_stalled_progress_holds_with_stall_message(self):
+        prog = _progress(297.0, 2, 31)
+        chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+        assert chunk == 0.0
+        assert msg.startswith("Chunked exit paused: stalled — no fill progress since ")
+        assert msg.endswith("(2 chunks sold)")
+
+    @pytest.mark.asyncio
+    async def test_fresh_progress_proceeds_with_chunk(self):
+        prog = _progress(297.0, 2, 5)
+        chunk, _ = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+        assert chunk == pytest.approx(297)
+
+    @pytest.mark.asyncio
+    async def test_custom_stall_window_minutes(self):
+        cfg = dict(CFG, chunk_stall_minutes=60)
+        chunk, _ = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS,
+                               progress=_progress(297.0, 2, 31), cfg=cfg)
+        assert chunk == pytest.approx(297)
+        chunk_old, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS,
+                                     progress=_progress(297.0, 2, 61), cfg=cfg)
+        assert chunk_old == 0.0
+        assert "Chunked exit paused: stalled" in msg
+
+    @pytest.mark.asyncio
+    async def test_fill_since_snapshot_clears_stall(self):
+        prog = _progress(200.0, 2, 120)
+        chunk, _ = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+        assert chunk == pytest.approx(297)
+
+    @pytest.mark.asyncio
+    async def test_no_progress_skips_stall(self):
+        chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=None)
+        assert chunk == pytest.approx(297)
+        assert msg.startswith("Chunked exit: selling")
+
+
+class TestStallWiring:
+    @pytest.mark.asyncio
+    async def test_stale_progress_holds_through_gates(self):
+        # 100-deep book depth-blocks the 297 remainder; stale progress stalls.
+        prog = _progress(297.0, 2, 31)
+        ctx = _ctx(_b((1.0, 100)))
+        sig = {}
+        res = await _gates(ctx, sig, pos=_pos(total_base_acquired=297.0), progress=prog)
+        assert res["action"] == "hold"
+        assert "Chunked exit paused: stalled" in res["reason"]
+        assert "_base_amount_override" not in sig
+
+    @pytest.mark.asyncio
+    async def test_fresh_progress_chunks_through_gates(self):
+        prog = _progress(297.0, 2, 5)
+        ctx = _ctx(_b((1.0, 100)))
+        sig = {}
+        assert await _gates(ctx, sig, pos=_pos(total_base_acquired=297.0), progress=prog) is None
+        assert sig["_base_amount_override"] == pytest.approx(100)
+
+    @pytest.mark.asyncio
+    async def test_no_progress_chunks_unchanged(self):
+        ctx = _ctx(_b((1.0, 100)))
+        sig = {}
+        assert await _gates(ctx, sig, pos=_pos(total_base_acquired=297.0), progress=None) is None
+        assert sig["_base_amount_override"] == pytest.approx(100)
+
+
+class TestExitProgressDustFlag:
+    @pytest.mark.asyncio
+    async def test_is_dust_remainder_defaults_false(self, db_session):
+        t0 = datetime(2026, 1, 1)
+        db_session.add_all([
+            Trade(position_id=5, side="buy", base_amount=100, quote_amount=100, price=1,
+                  trade_type="initial", timestamp=t0),
+            Trade(position_id=5, side="sell", base_amount=40, quote_amount=40, price=1,
+                  trade_type="partial_sell", timestamp=t0 + timedelta(hours=1)),
+        ])
+        await db_session.commit()
+        p = await get_exit_progress(db_session, types.SimpleNamespace(id=5, total_base_acquired=60))
+        assert p["is_dust_remainder"] is False
+
+    @pytest.mark.asyncio
+    async def test_is_dust_remainder_true_when_remaining_below_min(self, db_session):
+        t0 = datetime(2026, 1, 1)
+        db_session.add_all([
+            Trade(position_id=6, side="buy", base_amount=100, quote_amount=100, price=1,
+                  trade_type="initial", timestamp=t0),
+            Trade(position_id=6, side="sell", base_amount=40, quote_amount=40, price=1,
+                  trade_type="partial_sell", timestamp=t0 + timedelta(hours=1)),
+        ])
+        await db_session.commit()
+        pos = types.SimpleNamespace(id=6, total_base_acquired=60)
+        assert (await get_exit_progress(db_session, pos, min_base=61))["is_dust_remainder"] is True
+        assert (await get_exit_progress(db_session, pos, min_base=60))["is_dust_remainder"] is False
+        assert (await get_exit_progress(db_session, pos, min_base=1))["is_dust_remainder"] is False
