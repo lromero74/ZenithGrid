@@ -11,15 +11,15 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
-tracked in [`docs/HANDOFF.md`](HANDOFF.md). `v3.63.33` and Rust web
-`rust-0.9.45` remain deployed on Lightsail while `v3.63.34` is prepared.
-Python still owns trader execution; the Rust stream is paused. At 16:53 UTC all
-three web/trader health endpoints returned HTTP 200, but that does not
-establish trading recovery: the Python trader used 94.5% CPU and about
-1.48 GiB RSS. At 16:52, candle coverage was 28.3% with 1,192/3,040 required
-series ready, three gaps, 1,430 stale cycles, and 3,543 capture-pending items.
-The 30-minute account-scoped trade check found no fresh paper trades for
-accounts 9 and 11. Warmup is incomplete and progress is unstable.
+tracked in [`docs/HANDOFF.md`](HANDOFF.md). Python `v3.63.34` and the Rust web
+binary `rust-0.9.45` are deployed on Lightsail; the Rust unit was not restarted
+for this Python-only change. Python still owns trader execution; the Rust
+stream is paused. At 17:08 UTC all three health endpoints returned HTTP 200,
+but that does not establish trading recovery: the Python trader used 83.7% CPU
+and about 1.13 GiB RSS at 17:12. Warmup was 11.7% at 17:11, with 584/3,111
+required series ready, 1,167 gaps, two stale cycles, and no completed
+evaluations. The post-restart 30-minute account-scoped trade check found no
+fresh paper trades for accounts 9 and 11. Warmup is incomplete.
 
 The 16:27 performance trace found a full 19,999/20,000-row candle-history
 write buffer, 32 deadline hits in 37 flush cycles, a 1,564-second age since a
@@ -30,10 +30,11 @@ for restart restore. Separately, 48 of the latest 50 Redis slow-log entries
 were full-history checkpoint EVALs (72.8 ms median, 224.6 ms maximum). The
 `prior_none` fallback's exact trigger is not yet identified. A fresh `perf`
 capture was denied by `perf_event_paranoid=4`; no new CPU profile was obtained.
-Release candidate merge `d2fd831f59ea734139fe2880322a303b40cd43c1` passed the
-selected critical path and static gates but has not been deployed. It batches
-history reads and upserts in Python; this does not change Rust trader
-readiness. Do not attribute the trader CPU to one proven cause. Keep Rust
+Release `v3.63.34` batches history reads and upserts in Python; early
+post-restart telemetry is not yet enough to prove a CPU improvement, and the
+previous trader shutdown timed out with 2,129 buffered candles unpersisted.
+This change does not alter Rust trader readiness. Do not attribute the trader
+CPU to one proven cause. Keep Rust
 stream paused until shared REST ownership, G1's
 >=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and G4's rollback
 drill pass.
