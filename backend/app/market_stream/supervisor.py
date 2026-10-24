@@ -71,7 +71,8 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 logger = logging.getLogger(__name__)
 
 SHUTDOWN_HEALTH_TIMEOUT_SECONDS = 2.0
-CLOSE_SWEEP_INTERVAL_SECONDS = 0.1
+CLOSE_SWEEP_INTERVAL_SECONDS = 0.4
+CANONICAL_FINALIZER_POLL_INTERVAL_SECONDS = 0.1
 # Quiet minutes are confirmed by REST after the publication grace plus a
 # finalizer pass; until then a hole is pending, not missing (warmup display).
 WARMUP_CONFIRMATION_WINDOW_SECONDS = CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS + 120
@@ -756,7 +757,7 @@ class CoinbaseStreamSupervisor(
         publisher_task = asyncio.create_task(publisher())
         try:
             while True:
-                await self.sleep(CLOSE_SWEEP_INTERVAL_SECONDS)
+                await self.sleep(CANONICAL_FINALIZER_POLL_INTERVAL_SECONDS)
                 try:
                     now = datetime.now(timezone.utc)
                     result = await self._fetch_canonical_closes(now=now)

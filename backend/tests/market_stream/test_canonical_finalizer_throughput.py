@@ -79,6 +79,28 @@ async def test_slow_publication_does_not_gate_the_next_rest_fetch_pass():
 
 
 @pytest.mark.asyncio
+async def test_canonical_finalizer_poll_interval_remains_one_tenth_second():
+    intervals = []
+    waiting = asyncio.Event()
+
+    async def sleep(interval):
+        intervals.append(interval)
+        waiting.set()
+        await asyncio.Future()
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(),
+        candle_pipeline=AsyncMock(), sleep=sleep,
+    )
+    task = asyncio.create_task(supervisor._run_canonical_close_finalizer())
+    await waiting.wait()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+    assert intervals == [0.1]
+
+
+@pytest.mark.asyncio
 async def test_publication_failure_does_not_stop_fetching():
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(enabled=True), redis=AsyncMock(),
