@@ -15,6 +15,36 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24 06:44 UTC)
+
+- **Production is still degraded and unchanged:** Lightsail runs Python
+  `v3.63.28` and Rust web `rust-0.9.44`. At 06:43 UTC, trader PID 76687 was at
+  95.7% CPU; health showed 8/30 bot cycles stale, oldest 1,176 seconds. No
+  restart or configuration/lease changes have been made.
+- **Root-cause evidence:** Redis checkpoint telemetry showed only 6,195
+  incrementals against 22,904 completed diverts, 14,058 forced writes, and
+  9,823 heals; 7.16 GB of checkpoint EVAL args. Planning-time `prior_none`
+  reached 29,207. Redis slowlog and trader logs show full candle-history Lua
+  calls and retained close retries around 2,247 candles. Exact CPU attribution
+  remains unproven; the checkpoint path is the strongest measured hotspot.
+- **Fix completed and reviewed:** `fix/checkpoint-incremental-encode-v3`
+  removes full-window encoding/memo allocation from successful incremental
+  checkpoint writes; Python and Rust encode bounded suffixes and changed
+  catch-up closes. Forced/heal/legacy/declined paths retain full serialization.
+  Regression was RED first; the selector caught and led to correction of a
+  catch-up suffix-width error before final approval. Exact final release
+  candidate `adc41c457` received Freebuff reviewer GO and passed its exact-SHA
+  GATEPASS: Python critical path 1,784 passed/8 skipped; Rust unit/integration
+  tests passed; fmt, Clippy with warnings denied, flake8, registry, version,
+  lineage, JSON, and diff checks passed.
+- **Release state:** release commit `adc41c457` is on `release/v3.x` and tagged
+  `v3.63.29`. The forward-merge candidate to `main` is built; pushing it to
+  `main` is next. Deployment to the current Lightsail production host remains
+  next. The architecture contract is recorded in `docs/architecture/backend.json` and
+  the release changelog. After deployment, track warmup, cycle health, CPU,
+  Redis checkpoint bytes/diverts, and verify both Python health roles report
+  `v3.63.29` before declaring performance recovery.
+
 ## Current update (2026-10-24 05:27 UTC)
 
 - The private S3 branding bucket `zenithgrid-branding-337185442097` contains
