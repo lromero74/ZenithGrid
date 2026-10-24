@@ -292,8 +292,11 @@ class StreamCandlePipeline(
         self,
         requirements: dict[tuple[str, str], int],
     ) -> dict[tuple[str, str], int]:
-        async with self._mutation_lock:
-            return self.configure_requirements(requirements)
+        # Wait for history persistence before taking the candle mutation lock:
+        # trade processing must not be held behind a slow database flush.
+        async with self._history_write_lock:
+            async with self._mutation_lock:
+                return self.configure_requirements(requirements)
 
     def get_close_watermarks(self) -> dict[str, datetime | None]:
         """Expose source-confirmed close boundaries only for subscribed minute series."""
