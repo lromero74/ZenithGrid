@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import time
+from bisect import bisect_right
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
@@ -33,10 +34,10 @@ HISTORY_FLUSH_CHUNK_TIMEOUT_SECONDS = 10.0
 #: Upper bound for one flush cycle across all its chunks. A huge buffered
 #: batch (hundreds of series) must still finish or stop within this bound
 #: instead of holding the flusher indefinitely; on expiry the cycle stops
-#: (one failure counted) and the rest stays buffered for the next cycle.
+#: and the rest stays buffered for the next cycle.
 HISTORY_CALL_DEADLINE_SECONDS = 15.0
 
-#: Cadence of the single background writer task.
+#: Cadence of the background writer cycle.
 HISTORY_FLUSH_INTERVAL_SECONDS = 30.0
 
 #: Cap for the graceful-shutdown drain: a hung database must not hang the
@@ -47,6 +48,10 @@ HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS = 60.0
 #: Maximum buffered candles. Over the bound the oldest-inserted entries are
 #: evicted first (counted in history_buffer_evicted).
 HISTORY_BUFFER_CAPACITY = 20000
+
+# Run a small, bounded number of independent series transactions at once. The
+# database write pool is shared with trading, so keep headroom for trade writes.
+HISTORY_FLUSH_MAX_CONCURRENCY = 2
 
 #: Minimum gap between repeated loop/busy warning lines; the counters carry
 #: the per-cycle truth so the log stays a short line.
@@ -81,7 +86,7 @@ def history_resume_enabled() -> bool:
 
 
 class StreamHistoryPersistenceMixin:
-    """Buffer closed candles on the close path; one flusher task writes them.
+    """Buffer closed candles on the close path; one flusher cycle writes them.
 
     The window per series is the pipeline's effective lookback plus the
     forming/live-edge candle. Reloaded history reproduces pre-restart state;
@@ -89,11 +94,12 @@ class StreamHistoryPersistenceMixin:
     Unconfigured (no session factory) the mixin is a no-op.
 
     Contract: ``persist_closed_history`` only enqueues and returns ENQUEUED
-    rows — it never awaits the database and never raises. The single writer
-    task owns every write: it flushes every ``history_flush_interval_seconds``
+    rows — it never awaits the database and never raises. One flusher task
+    owns every write cycle: it flushes every ``history_flush_interval_seconds``
     and drains on ``stop_history_flusher`` inside
-    ``HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS``. The per-chunk lock guards
-    only direct/external callers of ``_persist_one_chunk`` now.
+    ``HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS``. A cycle holds the writer lock
+    and allows bounded parallelism across independent series; direct/external
+    chunk writes still use the same lock.
     """
 
     _history_session_factory: Any
@@ -136,6 +142,7 @@ class StreamHistoryPersistenceMixin:
         owning pipeline's __init__ (kept here, next to the mixin that uses
         it, so the pipeline file stays under the size cap)."""
         self._history_buffer = {}
+        self._history_flush_cursor: tuple[str, str] | None = None
         self._history_flusher_task: asyncio.Task | None = None
         self._history_last_flush_at: float | None = None
         self._history_last_commit_at: float | None = None
@@ -260,14 +267,12 @@ class StreamHistoryPersistenceMixin:
         return accepted
 
     async def flush_history_buffer(self) -> int:
-        """Write one buffered snapshot, one series chunk at a time.
+        """Flush buffered series fairly with bounded independent transactions.
 
-        Chunks commit independently; a failed chunk stays buffered for the
-        next flush (never evicted because of the failure). The cycle stops
-        after ``history_call_deadline_seconds`` with the rest left buffered.
-        Never fatal: failures are logged and counted. Returns the rows
-        written this cycle. External cancellation still propagates
-        (CancelledError is not caught).
+        Each series commits independently. Failed or unattempted series stay
+        buffered, and a rotating cursor prevents early-sorted series from
+        monopolizing successive deadline-limited cycles. The small fan-out
+        keeps the shared database write pool available for trading.
         """
         factory = self._history_session_factory
         if factory is None:
@@ -300,43 +305,112 @@ class StreamHistoryPersistenceMixin:
         deadline = call_started + self.history_call_deadline_seconds
         written = 0
         drained = True
+        deadline_hit = False
+        pending: dict[
+            asyncio.Task[int | None],
+            tuple[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]],
+        ] = {}
+        all_series = sorted(grouped)
+        split = (
+            bisect_right(all_series, self._history_flush_cursor)
+            if self._history_flush_cursor is not None else 0
+        )
+        continuing_rotation = self._history_flush_cursor is not None and split < len(all_series)
+        series_order = all_series[split:] if continuing_rotation else all_series
         try:
-            for product_id, timeframe in sorted(grouped):
-                if time.monotonic() > deadline:
-                    self.history_flush_deadline_hits += 1
-                    drained = False
-                    # A hit deadline is a normal burst signal, not an error:
-                    # warn at most once a minute, debug the rest.
-                    now = time.monotonic()
-                    if now - self._history_last_deadline_log_at >= HISTORY_FLUSH_LOG_INTERVAL_SECONDS:
-                        self._history_last_deadline_log_at = now
-                        logger.warning("candle history flush call deadline exceeded (non-fatal)")
-                    else:
-                        logger.debug("candle history flush call deadline exceeded (non-fatal)")
-                    break
-                entries = sorted(grouped[(product_id, timeframe)], key=lambda e: e[1].start)
-                rows = await self._persist_one_chunk(
-                    factory, product_id, timeframe,
-                    tuple(candle for _, candle in entries),
-                    self._requirements[(product_id, timeframe)],
-                )
-                if rows is None:
-                    # Shed on a busy lock: stays buffered for the next flush.
-                    drained = False
-                    continue
-                if rows == 0:
-                    # Chunk failed (counted and logged inside): stays buffered.
-                    drained = False
-                    continue
-                written += rows
-                self.history_chunks_written += 1
-                self._history_last_commit_at = time.monotonic()
-                for buffer_key, candle in entries:
-                    current = self._history_buffer.get(buffer_key)
-                    # Identity-gated: a concurrent re-enqueue swaps in a newer
-                    # object, so this only removes data this cycle wrote.
-                    if current is not None and current is candle:
-                        del self._history_buffer[buffer_key]
+            if self._history_write_lock.locked():
+                # Direct/external writes keep the same busy-shed contract. A
+                # second flush cycle also lands here while the first owns the
+                # cycle lock, so it cannot duplicate in-flight series work.
+                self.history_write_dropped += len(grouped)
+                drained = False
+                now = time.monotonic()
+                if now - self._history_last_busy_log_at >= HISTORY_FLUSH_LOG_INTERVAL_SECONDS:
+                    self._history_last_busy_log_at = now
+                    logger.warning("candle history chunk skipped: writer busy (non-fatal)")
+            else:
+                async with self._history_write_lock:
+                    next_series = 0
+                    while next_series < len(series_order) or pending:
+                        while (
+                            next_series < len(series_order)
+                            and len(pending) < HISTORY_FLUSH_MAX_CONCURRENCY
+                            and time.monotonic() < deadline
+                        ):
+                            series = series_order[next_series]
+                            next_series += 1
+                            self._history_flush_cursor = series
+                            entries = sorted(grouped[series], key=lambda entry: entry[1].start)
+                            task = asyncio.create_task(
+                                self._persist_one_chunk(
+                                    factory,
+                                    series[0],
+                                    series[1],
+                                    tuple(candle for _, candle in entries),
+                                    self._requirements[series],
+                                    writer_lock_held=True,
+                                )
+                            )
+                            pending[task] = (series, entries)
+                        if not pending:
+                            deadline_hit = next_series < len(series_order)
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            deadline_hit = True
+                            break
+                        done, _ = await asyncio.wait(
+                            pending, timeout=remaining, return_when=asyncio.FIRST_COMPLETED
+                        )
+                        if not done:
+                            deadline_hit = True
+                            break
+                        for task in done:
+                            _, entries = pending.pop(task)
+                            rows = task.result()
+                            if rows is None or rows == 0:
+                                drained = False
+                                continue
+                            written += rows
+                            self.history_chunks_written += 1
+                            self._history_last_commit_at = time.monotonic()
+                            for buffer_key, candle in entries:
+                                current = self._history_buffer.get(buffer_key)
+                                # Identity-gated: a concurrent re-enqueue swaps in
+                                # a newer object, so only remove what this wrote.
+                                if current is not None and current is candle:
+                                    del self._history_buffer[buffer_key]
+                    if (
+                        continuing_rotation and not deadline_hit
+                        and next_series >= len(series_order) and not pending
+                    ):
+                        # Finish this scan before restarting from the first key;
+                        # failed early series then cannot monopolize deadlines.
+                        self._history_flush_cursor = None
+                    if deadline_hit:
+                        drained = False
+                        for task in pending:
+                            task.cancel()
+                        if pending:
+                            await asyncio.gather(*pending, return_exceptions=True)
+                        pending.clear()
+                        self.history_flush_deadline_hits += 1
+                        # A deadline is a normal burst signal, not an error:
+                        # warn at most once a minute, debug the rest.
+                        now = time.monotonic()
+                        if now - self._history_last_deadline_log_at >= HISTORY_FLUSH_LOG_INTERVAL_SECONDS:
+                            self._history_last_deadline_log_at = now
+                            logger.warning("candle history flush call deadline exceeded (non-fatal)")
+                        else:
+                            logger.debug("candle history flush call deadline exceeded (non-fatal)")
+        except BaseException:
+            # A child can fail unexpectedly (or this task can be cancelled).
+            # Never release the cycle lock while sibling writes are still live.
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            raise
         finally:
             self.history_last_call_seconds = time.monotonic() - call_started
             self.history_flush_cycles += 1
@@ -376,12 +450,14 @@ class StreamHistoryPersistenceMixin:
         timeframe: str,
         series_candles: tuple[ClosedCandle, ...],
         lookback: int,
+        *,
+        writer_lock_held: bool = False,
     ) -> int | None:
         """Write one series chunk; None when shed on a busy lock, 0 when failed.
 
-        The lock now guards only direct/external callers — the flusher is the
-        single writer — but the chunk keeps taking it so an external hold
-        still sheds (stays buffered for the next flush) instead of queueing.
+        The flush cycle holds the shared lock while its bounded child writes
+        run; direct/external callers still acquire it themselves, and shed
+        immediately if a cycle already owns it instead of queueing.
         Lock wait and write share the flusher's per-chunk timeout; durations
         feed the health telemetry.
         D2: pairs without a known, validated requirement write AND trim
@@ -394,7 +470,7 @@ class StreamHistoryPersistenceMixin:
                 timeframe,
             )
             return 0
-        if self._history_write_lock.locked():
+        if not writer_lock_held and self._history_write_lock.locked():
             self.history_write_dropped += 1
             logger.debug("candle history chunk skipped: writer busy (non-fatal)")
             now = time.monotonic()
@@ -404,6 +480,10 @@ class StreamHistoryPersistenceMixin:
             return None
 
         async def _run() -> int:
+            if writer_lock_held:
+                return await persist_one_series(
+                    factory, product_id, timeframe, series_candles, lookback
+                )
             async with self._history_write_lock:
                 return await persist_one_series(
                     factory, product_id, timeframe, series_candles, lookback
