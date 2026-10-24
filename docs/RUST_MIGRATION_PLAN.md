@@ -11,28 +11,33 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
-tracked in [`docs/HANDOFF.md`](HANDOFF.md). The 2026-10-24 profile includes
-about one fifth of weighted stacks in Python close-sweep paths. Candidate
-`0f4569df4c63e1a8479d0f8d5007c907b68b3905` combines a 400ms Python close-sweep
-cadence with Python/Rust checkpoint suffix bounds; it has exact GATEPASS #3404
-and Freebuff GO #3413, but has not been released or deployed. At 09:47, the
-Python trader still used 94.6% CPU and 11/30 bot cycles were stale; the 09:44
-warmup sample was 29.7% with five gaps. Paper trades were recorded after the
-trader restart, so release work need not wait for funded live trading.
-Actual-Redis regressions failed on the old planner bounds and pass in both
-implementations. Separate read-only Lightsail metrics from 08:30–09:00 UTC
-show CPU utilization near 30% and effectively zero burst reserve, likely
-contributing to the host's elevated CPU steal. Rust stream remains paused until
-shared REST budgeting and parity/cutover criteria are satisfied. The next
-directly relevant Rust slice is timed all-product close-feed sweeping and
-external-source handoff: Rust already has the candle pipeline and rollup code,
-but lacks the independent timed sweep branch. This could remove Python stream
-work before a Rust trader exists only after Rust owns the close feed and Python
-uses its external-source mode. It cannot reduce Python CPU while shadowed or
-paused, and Rust alone does not remove a depleted host CPU burst limit. Required
-gates include aggregate Coinbase REST budgeting, fresh cross-backend candle
-agreement, close-feed sequence/reconnect parity, paper canary, and rollback
-evidence; see [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md).
+tracked in [`docs/HANDOFF.md`](HANDOFF.md). Tag `v3.63.31` (`a186e4289`) is
+deployed to Lightsail; the Python close-sweep cadence is 400ms and bounded
+checkpoint planning is present in both Python and Rust. The shipper's 60-second
+health gate expired during cold trader restore, which completed at 10:08:11;
+there was no rollback, and all three application health endpoints returned
+HTTP 200/version `v3.63.31` by 10:09. At 10:19:41 trader health was 200, but
+PID 190207 used 88.6% CPU. Seven bots have each completed one post-deploy
+cycle; bots 59/61/54/40 have not repeated, and 59 is stale. Account-scoped
+checks found zero post-deploy trades for accounts 1/3/9/11. Warmup advanced to
+19.1% (749/3,098 ready), 20 gaps, and 88 evaluations at 10:19, but remains
+incomplete. Checkpoint EVAL/fallback volume was about 60% lower after rate
+normalization than the pre-deploy sample, but workloads differ; no CPU
+improvement is claimed. The initial 15-second `perf` sample mostly resolved to
+`_PyEval_EvalFrameDefault`; a later 10-second GIL-only `py-spy` profile (458
+main-thread samples) identifies active market-stream/candle work across
+`_run_shard`, `process_trades`, health publication, and warmup, without one
+dominant function or proof of a Rust CPU win. Obtain comparable checkpoint
+samples and keep validating fresh trading activity before making performance
+claims. Rust stream remains paused until shared REST budgeting and
+parity/cutover criteria are satisfied; the profile does not prove a Rust CPU
+win.
+The next directly relevant Rust slice remains timed all-product close-feed
+sweeping and external-source handoff; this cannot reduce Python CPU while Rust
+is shadowed or paused. Required gates include aggregate Coinbase REST
+budgeting, fresh cross-backend candle agreement, close-feed sequence/reconnect
+parity, paper canary, and rollback evidence; see
+[`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md).
 
 ## Goal and non-negotiables
 
@@ -387,7 +392,7 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 |---|---|---|
 | 0 Foundations | **core complete; release gate open** | Rust server, configuration, dotenv, error/security middleware, health endpoints, parity harness, route ledger, safety guards, static musl builds, and activation scripts are in place. Rust web is deployed as `rust-0.9.44`; v4.0.0 still waits for complete route/job/trading parity and decommission readiness. |
 | 0 Auth | **done** | `get_current_user` / `require_superuser` / `require_permission` ported; 26 differential scenarios cover every branch (mutation-checked); `GET /api/auth/me` |
-| 6 Stream (pulled forward, decision D) | **in progress; shadow temporarily paused** | Rust stream stays disabled after the 2026-10-24 Coinbase 429s: Python and Rust use separate process-local budgets. At 08:21 UTC the Python trader is healthy on `v3.63.30`, but warmup is 13.0% (584/3,111 series ready, 496 gaps), with 0 REST 429s and 51 evaluations since restart; active paper bot checks are fresh, but there have been no post-restart paper trades and some cycles are 613s. A live profile attributes CPU to Python websocket expansion, shard processing, candle-store continuity, and repair planning. The 2-vCPU `t3.large` showed 50.18% then 43.43% CPU steal in 8s/5s samples. CloudWatch CPU-credit/instance metrics are denied to the instance role. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work. Before shadow/cutover, establish aggregate public REST ownership and obtain a fresh cross-backend candle comparison (the latest documented comparison is `rust-0.9.0`, 2026-09-28). |
+| 6 Stream (pulled forward, decision D) | **in progress; shadow temporarily paused** | Rust stream remains disabled after the 2026-10-24 Coinbase 429s: Python and Rust have separate process-local budgets. Lightsail runs Python `v3.63.31`; at 10:19:41 trader health returned 200 but CPU was 88.6%. Seven bots each completed one post-deploy cycle, though bots 59/61/54/40 have not repeated and 59 is stale. Account-scoped checks found zero post-deploy trades for accounts 1/3/9/11. Warmup at 10:19 reached 19.1% with 20 gaps, incomplete. The GIL-only 10:16 py-spy profile identifies active market-stream/candle work but no single dominant function or proven Rust CPU win. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work. Before shadow/cutover, establish aggregate public REST ownership and obtain a fresh cross-backend candle comparison (the latest documented comparison is `rust-0.9.0`, 2026-09-28). |
 | Routes (phases 1–5) | **in progress** | The deployed `rust-0.9.44` nginx map sends 306/401 route-ledger entries to Rust; 306/399 `/api/` routes are mapped and parity-covered (76.7%). The other 93 API routes remain on Python. This measures HTTP route coverage only; it does not mean scheduled jobs or live trading have moved. See `parity/route_ledger.json` and `docs/RUST_PERF.md`. |
 | 5 Trading engine / exchange execution | **not cut over; priority for Rust completion** | `backend-rs` currently builds `zenith-server` and `zenith-stream`; there is no Rust trader binary. Golden-tested Rust indicator, strategy, sizing, and exit primitives are not yet the production decision/order path. The live trader and exchange execution remain Python. Add the missing stateful delisted-pair monitor and validate every exchange product before moving execution. |
 | 7–8 | not started | |
