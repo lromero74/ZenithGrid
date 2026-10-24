@@ -40,3 +40,18 @@ def test_lightsail_nginx_sets_security_headers():
     assert "www.youtube.com" in config
 
     assert "add_header Permissions-Policy" in config
+
+
+def test_websocket_locations_do_not_write_query_tokens_to_nginx_access_logs():
+    import re
+
+    configs = (
+        CONFIG,
+        ROOT / "deployment" / "rust" / "nginx-zenithgrid-fedora.conf",
+        ROOT / "deployment" / "nginx-trading-bot.conf",
+    )
+    for path in configs:
+        config = path.read_text()
+        location = re.search(r"location(?: \^~)? /ws \{(.*?)\n\s*\}", config, re.DOTALL)
+        assert location is not None, path
+        assert "access_log off;" in location.group(1), path
