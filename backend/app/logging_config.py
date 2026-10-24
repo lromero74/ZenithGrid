@@ -81,15 +81,23 @@ class TraceIdFilter(logging.Filter):
 
 
 class UvicornAccessRedactionFilter(logging.Filter):
-    """Redact credential values from Uvicorn's request-target access field."""
+    """Redact credential query values from every Uvicorn request-target log."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if record.name != "uvicorn.access" or not isinstance(record.args, tuple) or len(record.args) < 3:
+        try:
+            message = record.getMessage()
+        except Exception:
+            # A logging filter must never turn malformed log arguments into
+            # an application failure; leave the original record available.
             return True
-        args = list(record.args)
-        if isinstance(args[2], str):
-            args[2] = _CREDENTIAL_QUERY_PARAM.sub(r"\1[REDACTED]", args[2])
-            record.args = tuple(args)
+        redacted = _CREDENTIAL_QUERY_PARAM.sub(r"\1[REDACTED]", message)
+        if redacted != message:
+            # Uvicorn's access logger supplies the target as args[2], while
+            # its WebSocket protocol logger formats the target into
+            # ``uvicorn.error`` records. Redact the rendered message so both
+            # logger paths are covered before any handler formats the record.
+            record.msg = redacted
+            record.args = ()
         return True
 
 
@@ -142,9 +150,10 @@ def configure_logging(
     warning per bad knob — startup never crashes. Returns the effective
     (level, format) when applied so callers/tests can assert them.
     """
-    access_logger = logging.getLogger("uvicorn.access")
-    if not any(isinstance(item, UvicornAccessRedactionFilter) for item in access_logger.filters):
-        access_logger.addFilter(UvicornAccessRedactionFilter())
+    for logger_name in ("uvicorn.access", "uvicorn.error"):
+        uvicorn_logger = logging.getLogger(logger_name)
+        if not any(isinstance(item, UvicornAccessRedactionFilter) for item in uvicorn_logger.filters):
+            uvicorn_logger.addFilter(UvicornAccessRedactionFilter())
 
     want_level = level if level is not None else os.environ.get("LOG_LEVEL")
     want_format = format if format is not None else os.environ.get("LOG_FORMAT")

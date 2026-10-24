@@ -298,19 +298,38 @@ class TestUvicornAccessSecretRedaction:
         assert message.count("[REDACTED]") == 3
         assert "ok=1" in message
 
+    def test_websocket_protocol_log_redacts_token_from_uvicorn_error_logger(self):
+        from app.logging_config import UvicornAccessRedactionFilter
+
+        record = logging.LogRecord(
+            "uvicorn.error", logging.INFO, __file__, 1,
+            "WebSocket %s [accepted]", ("/ws?token=secret-value&client=web",), None,
+        )
+
+        assert UvicornAccessRedactionFilter().filter(record) is True
+        message = record.getMessage()
+        assert "secret-value" not in message
+        assert "token=[REDACTED]" in message
+        assert "client=web" in message
+
     def test_default_config_installs_redaction_without_changing_root(self):
         from app.logging_config import UvicornAccessRedactionFilter, configure_logging
 
         access_logger = logging.getLogger("uvicorn.access")
+        error_logger = logging.getLogger("uvicorn.error")
         original_filters = list(access_logger.filters)
+        original_error_filters = list(error_logger.filters)
         root = logging.getLogger()
         root_handlers = list(root.handlers)
         root_level = root.level
         try:
             access_logger.filters = []
+            error_logger.filters = []
             assert configure_logging() is None
             assert any(isinstance(item, UvicornAccessRedactionFilter) for item in access_logger.filters)
+            assert any(isinstance(item, UvicornAccessRedactionFilter) for item in error_logger.filters)
             assert root.handlers == root_handlers
             assert root.level == root_level
         finally:
             access_logger.filters = original_filters
+            error_logger.filters = original_error_filters

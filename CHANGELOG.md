@@ -4,6 +4,11 @@
 
 ## [v3.63.37] - 2026-10-24
 
+### Security
+
+- Redact WebSocket query credentials from Uvicorn protocol logs as well as
+  access logs.
+
 ### Changed
 
 - Keep sparse, ordered candle catch-up updates on the bounded incremental
