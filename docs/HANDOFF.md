@@ -37,29 +37,54 @@ If this file and reality disagree, fix the file.
   here. The post-deploy placeholder probe confirmed suppression; keep checking
   new logs and review log retention/access.
 
-## Current update (2026-10-24 21:13 UTC)
+## Current update (2026-10-24 21:40 UTC)
 
-- **Lightsail observations (19:45–21:10 UTC):** the 2-vCPU
-  `large_3_0` instance averaged about 30% CPU while BurstCapacityPercentage
-  was effectively zero. Guest `vmstat` samples showed 33–53% steal; the
-  trader process used about 88.7% CPU and 1.25 GiB RSS. This is a pressured
-  host snapshot, not a recovery signal or a root-cause finding.
-- **Warmup and execution remain incomplete:** the target count shifted from
-  3,051 to 2,393 and then 2,394 while reported progress fell from 33.4% to
-  24.2%. At 21:13 UTC, warmup showed 858/2,394 ready, 14 gap series, 10 live
-  gaps, zero 429s, 2,282 evaluations complete, 3,902 stale observations, and
-  one blocked evaluation/minute. Execution telemetry showed 1,434/1,650 active
-  routes and 3,769 renewal losses; 9/11 paper accounts had no trade since
-  restart. These are observations; no trading recovery is claimed.
-- **Shape-5 candidate status:** baseline Python candidate `25fb2f0` is
-  committed locally on `fix/checkpoint-shape5-sparse-v3`, but not pushed or
-  released. The elapsed-gap follow-up and nine-interval Redis regression are
-  uncommitted in that Python worktree; its selected critical path passed
-  1,809 tests with 9 skipped. In a
-  separate Rust parity worktree, the eviction-window ordering guard and two
-  Redis regressions are uncommitted; Rust workspace tests, formatting, and
-  Clippy passed on required `origin/main` base `f5e134d38`. Review both sides
-  before integration.
+- **Production is Lightsail v3.63.36 / Rust web rust-0.9.45.** At 21:34,
+  `:8100`, `:8101`, and `:8200` returned HTTP 200 and v3.63.36. Python web,
+  Python trader, Rust web, PostgreSQL, Redis, Nginx, and the backup timer are
+  active; Rust stream is inactive. Fedora remains stopped. No restart or deploy
+  occurred during this check.
+- **Trading and warmup are not healthy yet.** An account-scoped PostgreSQL
+  query found no trade rows on any account since the trader started at 19:46
+  UTC. At 21:37 active bot accounts had recent signal checks, but this does not
+  prove their decisions were evaluated successfully or that entries are
+  possible. The 21:39 stream snapshot reported 37.4% candle coverage
+  (998/2,382 series ready), 129 gap series, 116 live gaps, and zero REST rate
+  limit events. Warmup is incomplete.
+- **Host pressure remains severe.** The 21:34 `vmstat` samples showed 45–53%
+  CPU steal. Trader PID 40549 used 90.7% CPU and 1.27 GiB RSS. A 12-second
+  GIL-only `py-spy` sample collected 1,127 samples; the most frequent leaf
+  frames were WebSocket `expand_message` (53), JSON `raw_decode` (47), candle
+  history generation (28), SQLAlchemy row materialization (25), and contiguous
+  suffix checks (24). No single frame dominated this short sample.
+- **Redis checkpoint fallback is still a measured hot path.** At 21:39,
+  `prior_none` had reached 28,994 events since restart (shape 3: 14,520;
+  shape 5: 12,949; shape 4: 1,523; shape 1: 2). Checkpoint EVAL arguments
+  totaled 2.43 GB over 7,858 batches, with about 1,959 seconds of cumulative
+  client-side EVAL time. A 21:38 slowlog sample had 121 EVAL commands among
+  128 entries; mean EVAL time was 43.9 ms and max 147 ms.
+- **Durable candle history is saturated and can evict unpersisted rows.** The
+  21:39 telemetry reported a 20,000-row buffer at capacity, 425,777 evictions,
+  131 deadline hits, 3 write failures, no reported drops, a 15.6-second last
+  flush call, a 30.1-second max chunk, and 880 seconds since a fully drained
+  cycle. `flush_history_buffer()` currently scans the whole buffer to prune
+  removed series, scans it again to group rows, then sorts each series before
+  writing. With the buffer saturated, that repeated O(N) / O(N log N) work is
+  a concrete Big-O optimization target; it is a candidate contributor, not a
+  proven sole cause. Do not restart the trader until the in-memory backlog and
+  its persistence risk are accounted for.
+- **Shape-5 code is reviewed and gated, not integrated.** Python commit
+  `b152d8b9` has exact-tree GO #3804 and GATEPASS #3812; its selected path
+  passed 1,809 tests with 9 skipped. Rust commit `829a15cc` has exact-tree GO
+  #3810 and GATEPASS #3813; workspace tests, formatting, and Clippy passed.
+  The combined patch received GO #3791. `check-go` passes for both commits.
+  Neither commit has been merged, tagged, or deployed. Python release integration
+  and Rust main integration remain outstanding.
+- **Rust remains a partial backend migration.** The route ledger records 306 of
+  400 API routes Rust-served and parity-covered (76.5%); 94 remain Python-only.
+  Python still owns all live trading and scheduled jobs; no Rust trader binary
+  exists. Rust stream remains paused pending shared REST ownership, 24-hour
+  OHLCV agreement, a 48-hour paper canary, and rollback drill.
 
 ## Previous update (2026-10-24 20:25 UTC)
 
