@@ -36,7 +36,78 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 15:01 UTC)
+## Current update (2026-10-24 16:34 UTC)
+
+- **Lightsail remains the only active production host:** Python web, Python
+  trader, Rust web, and the database-backup timer are active. All three health
+  endpoints returned HTTP 200 with `v3.63.33` at 16:28 UTC. Fedora services
+  remain stopped/disabled. No production deployment or service change was
+  made during this investigation.
+- **Pre-deploy backup check:** PostgreSQL's latest archived WAL at 16:27:47Z
+  was present in S3 at 16 MiB with AES256 encryption. The Oct 24 full dump was
+  present at 370,639,225 bytes, also AES256. This was a presence/integrity
+  check, not a restore drill.
+- **Trading is still not verified:** the trader used 92.6% CPU and about
+  1.43 GB RSS at 16:27. The warmup watcher remains alive as local PID 26105;
+  its 16:34 sample showed 21.0% candle coverage (215,846 of 1,027,249
+  candles), 959/3,069 series ready, two gaps, zero 429s/live gaps, 623
+  evaluations complete, 165 stale cycles, and one blocked evaluation/minute.
+  The denominator changes as requirements refresh, so candle progress can
+  move in either direction. The history buffer was 19,999/20,000 with 145,696
+  evictions; 32 of 37 flush cycles hit the deadline, the last fully drained
+  cycle was 1,564 seconds earlier, and the last flush wrote 59 rows. Recent
+  logs still report delayed checkpoint delivery and stale bot cycles. A
+  position-to-account scoped query found zero paper trades in the last 30
+  minutes for accounts 9 and 11; their latest trades remain at 09:12:43Z and
+  09:28:02Z. Health OK does not mean trading has recovered.
+- **Checkpoint fallback is a confirmed hot path, but its trigger is unresolved:**
+  the latest 50 Redis slow-log entries included 48 legacy full-history EVALs;
+  those had a 72.8 ms median and a 224.6 ms maximum. Current process telemetry
+  showed 6,296 `prior_none` planning attempts, 5,631 completed diverted
+  writes, 2,657 heals, and 1,044 incremental writes. Planning and completed
+  counters can differ when batches fail and retry; telemetry does not identify
+  which shape or retained-history condition triggers `prior_none`. A new CPU
+  sampling attempt was blocked by `perf_event_paranoid=4`; no fresh profile was
+  obtained.
+- **PostgreSQL history writes are another concrete algorithmic hotspot:** the
+  production history table contained 1,072,772 rows. Source tracing found one
+  `INSERT .. ON CONFLICT` round trip per candle inside each series transaction.
+  A candidate now issues bounded multi-row upserts (up to 500 rows on
+  PostgreSQL, 60 on SQLite), preserves sorted lock order and last-input-wins
+  duplicate handling, and trims once after all batches. A 121-row SQLite
+  regression proves three INSERT statements instead of 121; cross-row
+  conflict and later-batch rollback tests cover correctness.
+- **Restart history loading is also being optimized:** the old loader issued
+  one query and materialized one ORM object per stored candle. The candidate
+  batches exact exchange/series requests in groups of 190, streams Core row
+  mappings, and applies each series' own lookback limit. Tests verify one
+  query for 12 series, two queries for 191 series, at most 999 SQLite binds,
+  and zero ORM entity loads. PostgreSQL compilation of a 500-row upsert used
+  7,009 bind parameters, below PostgreSQL's limit.
+- **Candidate state:** work is uncommitted on
+  `fix/history-resume-batch-v3` in
+  `.claude/worktrees/history-resume-batch-v3`. Luna reviewed the complete diff
+  and gave GO after the 190-series bind-limit correction. The changed
+  market-stream suites passed 85 tests with 5 skipped before the final
+  batch-boundary test was added; the updated store suite then passed 14/14.
+  The shipper's old 60-second backend health window was shorter than the
+  observed 3m startup. A red-first verifier test now covers more than 12 failed
+  probes; the shipper waits up to 420 seconds by default and accepts a
+  positive-integer `HEALTH_TIMEOUT_SECONDS` override. The focused shipper test
+  and `bash -n` passed.
+  A selected critical-path run reported 1,611 passed and 8 skipped, but had
+  six local Redis fixture startup errors; rerunning the affected Redis
+  production path independently passed 6/6. Rerun the full selected critical
+  path on the final commit before release. No candidate changes are deployed.
+- **Next:** finish the selected critical path on the final diff, commit and
+  request exact-SHA review, then prepare and deploy the production hotfix if
+  final gates pass. After restart, track warmup and account-scoped paper
+  trades. Continue instrumenting the checkpoint `prior_none` branches; do not
+  attribute the 90% trader CPU to one cause until measured. Rust web
+  `rust-0.9.45` is active, but Python still owns trader execution and Rust
+  stream remains paused.
+
+## Previous update (2026-10-24 15:01 UTC)
 
 - **Fedora is now safe-stated; Lightsail is the only active trader.** The
   approved Lightsail production move was already complete, but Fedora's user
