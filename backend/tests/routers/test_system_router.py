@@ -340,28 +340,65 @@ class TestBrandImageEndpoint:
     async def test_invalid_filename_returns_400(self):
         """Failure: path traversal in filename returns 400."""
         from fastapi import HTTPException
+        from starlette.requests import Request
         from app.routers.system_router import get_brand_image
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_brand_image("../../etc/passwd")
+            await get_brand_image("../../etc/passwd", Request({"type": "http", "headers": []}))
         assert exc_info.value.status_code == 400
 
     @pytest.mark.asyncio
     async def test_nonexistent_image_returns_404(self):
         """Failure: non-existent image file returns 404."""
         from fastapi import HTTPException
+        from starlette.requests import Request
         from app.routers.system_router import get_brand_image
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_brand_image("nonexistent-image.png")
+            await get_brand_image("nonexistent-image.png", Request({"type": "http", "headers": []}))
         assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_s3_brand_image_is_returned_with_private_cache_and_etag(self, monkeypatch):
+        from app.routers import system_router
+        from starlette.requests import Request
+
+        monkeypatch.setattr(
+            system_router, "get_brand_image_bytes", lambda _filename: (b"hero", "image/jpeg")
+        )
+
+        response = await system_router.get_brand_image(
+            "hero.jpg", Request({"type": "http", "headers": []})
+        )
+
+        assert response.status_code == 200
+        assert response.body == b"hero"
+        assert response.headers["cache-control"] == "private, max-age=300"
+        assert response.headers["etag"]
+
+    @pytest.mark.asyncio
+    async def test_brand_image_honors_matching_etag(self, monkeypatch):
+        import hashlib
+        from app.routers import system_router
+        from starlette.requests import Request
+
+        monkeypatch.setattr(
+            system_router, "get_brand_image_bytes", lambda _filename: (b"hero", "image/jpeg")
+        )
+        etag_hash = hashlib.sha256(b"hero").hexdigest()
+        etag = f'"{etag_hash}"'
+        request = Request({"type": "http", "headers": [(b"if-none-match", etag.encode())]})
+
+        response = await system_router.get_brand_image("hero.jpg", request)
+
+        assert response.status_code == 304
+        assert response.body == b""
 
     @pytest.mark.asyncio
     async def test_symlink_escaping_images_dir_returns_404(self, tmp_path, monkeypatch):
         """Failure: a symlink inside the images dir pointing outside it must not
         be served, even though its name contains no '..' or '/' to sanitize away."""
         from fastapi import HTTPException
-        from app.routers import system_router
         from app.routers.system_router import get_brand_image
 
         images_dir = tmp_path / "brand_images"
@@ -372,10 +409,12 @@ class TestBrandImageEndpoint:
         secret.write_bytes(b"leaked")
         (images_dir / "escape.png").symlink_to(secret)
 
-        monkeypatch.setattr(system_router, "get_brand_images_dir", lambda: images_dir)
+        from app.services import brand_service
+        monkeypatch.setattr(brand_service, "get_brand_images_dir", lambda: images_dir)
 
         with pytest.raises(HTTPException) as exc_info:
-            await get_brand_image("escape.png")
+            from starlette.requests import Request
+            await get_brand_image("escape.png", Request({"type": "http", "headers": []}))
         assert exc_info.value.status_code == 404
 
 

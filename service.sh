@@ -25,6 +25,10 @@ BACKEND_LOG="$SCRIPT_DIR/backend.log"
 FRONTEND_LOG="$SCRIPT_DIR/frontend.log"
 REDIS_LOG="$SCRIPT_DIR/redis.log"
 
+# Service status discovery is shared across systemd layouts (Fedora user units,
+# Lightsail system units, and legacy local units).
+source "$SCRIPT_DIR/deployment/service-status.sh"
+
 # Service names (for systemd).
 # On Linux, prefer the 'zenithgrid' unit (the Lightsail production name) if it
 # exists — it is NOT the same as the local-dev 'trading-bot-backend' unit.
@@ -80,20 +84,8 @@ SHUTDOWN_TIMEOUT=60
 # nginx directories for a config that proxies to our backend port.
 # Returns the path on stdout; returns 1 if not found.
 find_nginx_conf() {
-    local search_dirs="/etc/nginx/conf.d /etc/nginx/sites-enabled"
-    search_dirs="$search_dirs /etc/nginx/sites-available"
-    for dir in $search_dirs; do
-        [ -d "$dir" ] || continue
-        local found
-        found=$(grep -rl \
-            "proxy_pass http://127.0.0.1:${BACKEND_PORT}" \
-            "$dir" 2>/dev/null | head -1)
-        if [ -n "$found" ]; then
-            echo "$found"
-            return 0
-        fi
-    done
-    return 1
+    find_zenithgrid_nginx_conf "${BACKEND_PORT}|8200" \
+        /etc/nginx/conf.d /etc/nginx/sites-enabled
 }
 
 # Resolve and cache the nginx config path for this session.
@@ -718,7 +710,7 @@ stop_frontend() {
 # ── Display functions ───────────────────────────────────────────────
 
 show_status() {
-    echo -e "${BLUE}=== Trading Bot Status ===${NC}"
+    echo -e "${BLUE}=== ZenithGrid Service Status ===${NC}"
     echo ""
 
     if [ "$OS_TYPE" = "Darwin" ]; then
@@ -749,51 +741,42 @@ show_status() {
         return 0
     fi
 
-    local mode
+    show_zenithgrid_service_status
+
+    local mode conf
     mode=$(get_current_mode)
-    echo -e "Mode:     ${GREEN}$(echo "$mode" | tr '[:lower:]' '[:upper:]')${NC}"
+    conf=$(resolve_nginx_conf 2>/dev/null) || conf="(not found)"
     echo ""
-
-    # Backend status
-    echo -n "Backend:  "
-    if is_service_running "$BACKEND_SERVICE"; then
-        echo -e "${GREEN}RUNNING${NC}"
-        echo "          http://localhost:${BACKEND_PORT}"
+    if [ "$mode" = "dev" ]; then
+        echo "Nginx routing: DEV (frontend port ${FRONTEND_PORT})"
+        if port_listening "$FRONTEND_PORT"; then
+            echo "Frontend: RUNNING (Vite dev server on :${FRONTEND_PORT})"
+        else
+            echo "Frontend: STOPPED (no listener on :${FRONTEND_PORT})"
+        fi
+    elif [ "$mode" = "prod" ]; then
+        echo "Nginx routing: production (backend port ${BACKEND_PORT})"
+        echo "Frontend: production build served through the backend"
+    elif nginx_config_serves_static_frontend "$conf"; then
+        echo "Nginx routing: static frontend with route-based API upstreams"
+        if systemctl is-active --quiet nginx.service 2>/dev/null \
+            || systemctl --user is-active --quiet nginx.service 2>/dev/null; then
+            echo "Frontend: RUNNING (static release served by nginx)"
+        else
+            echo "Frontend: STOPPED (nginx is not active)"
+        fi
     else
-        echo -e "${RED}STOPPED${NC}"
-    fi
-
-    # Frontend status
-    echo -n "Frontend: "
-    if [ "$mode" = "prod" ]; then
-        echo -e "${GREEN}PRODUCTION (served by backend)${NC}"
-        echo "          http://localhost:$BACKEND_PORT"
-    elif is_service_running "$FRONTEND_SERVICE"; then
-        echo -e "${GREEN}RUNNING (dev mode)${NC}"
-        echo "          http://localhost:${FRONTEND_PORT}"
-    else
-        echo -e "${RED}STOPPED${NC}"
+        echo "Nginx routing: unknown from the detected config; service status above is independent"
+        echo "Frontend: routing mode unknown; check the active nginx config above"
     fi
 
     # Nginx config location
-    local conf
-    conf=$(resolve_nginx_conf 2>/dev/null) || conf="(not found)"
     echo ""
     echo -e "Nginx:    $conf"
 
-    # Check for mixed mode
     echo ""
-    check_mode_consistency 2>/dev/null || true
-
-    echo ""
-    echo -e "${BLUE}Detailed status:${NC}"
-    echo ""
-    sudo systemctl status "$BACKEND_SERVICE" --no-pager -l || true
-    if [ "$mode" != "prod" ]; then
-        echo ""
-        sudo systemctl status "$FRONTEND_SERVICE" \
-            --no-pager -l || true
-    fi
+    echo -e "${BLUE}Unit details:${NC}"
+    echo "Use systemctl status <unit> or systemctl --user status <unit> for logs and full unit details."
 }
 
 show_logs() {

@@ -12,6 +12,7 @@ Handles system-level endpoints:
 """
 
 import asyncio
+import hashlib
 import logging
 from app.utils.timeutil import utcnow
 import re
@@ -20,12 +21,10 @@ import time
 from datetime import timedelta
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import case, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from fastapi.responses import FileResponse
 
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings, AI_PROVIDER_BILLING_URLS
@@ -38,8 +37,7 @@ from app.performance_metrics import get_performance_snapshot, record_client_timi
 from app.market_stream.health import read_published_stream_health
 from app.redis_client import get_redis
 from app.services.loop_health import health_snapshot as loop_health_snapshot
-from app.services.brand_service import get_brand, get_brand_images_dir
-from app.static_cache import resolve_safe_static_path
+from app.services.brand_service import get_brand, get_brand_image_bytes
 from app.schemas import (
     DashboardStats,
     MarketDataResponse,
@@ -592,7 +590,7 @@ async def get_brand_config():
 
 
 @router.get("/api/brand/images/{filename}")
-async def get_brand_image(filename: str):
+async def get_brand_image(filename: str, request: Request):
     """Serve a brand image. Public endpoint (needed for login page)."""
     # Reject filenames with traversal characters outright (clearer 400 for the
     # common attack shape) before the resolve-and-contain check below, which
@@ -602,12 +600,25 @@ async def get_brand_image(filename: str):
     if not safe_name or safe_name != filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 
-    images_dir = get_brand_images_dir()
-    file_path = resolve_safe_static_path(images_dir, safe_name)
-    if not file_path or not file_path.is_file():
+    try:
+        image = get_brand_image_bytes(safe_name)
+    except RuntimeError as exc:
+        logger.error("Brand image storage is unavailable")
+        raise HTTPException(status_code=503, detail="Brand image unavailable") from exc
+    if image is None:
         raise HTTPException(status_code=404, detail="Image not found")
 
-    return FileResponse(file_path)
+    image_bytes, media_type = image
+    etag = f'"{hashlib.sha256(image_bytes).hexdigest()}"'
+    headers = {
+        "Cache-Control": "private, max-age=300",
+        "ETag": etag,
+        "X-Content-Type-Options": "nosniff",
+    }
+    supplied_etags = {tag.strip() for tag in request.headers.get("if-none-match", "").split(",")}
+    if "*" in supplied_etags or etag in supplied_etags:
+        return Response(status_code=304, headers=headers)
+    return Response(content=image_bytes, media_type=media_type, headers=headers)
 
 
 @router.get("/api/ai-providers")
