@@ -23,20 +23,116 @@ If this file and reality disagree, fix the file.
   remains intact. A subsequent internal replay against `/api/auth/me` returned
   HTTP 401, verifying that the revoked token is rejected. No token value or
   identifier is recorded here.
-- **Logging fix is pending deployment:** the reviewed change redacts
-  credential-bearing query values in Uvicorn access records and turns off Nginx
-  access logging for `/ws`. Until the tagged app and Nginx reload are live,
-  production can still write new query tokens to logs.
+- **Logging fix is live in v3.63.36:** credential-bearing query values are
+  redacted in Uvicorn access records, and the Lightsail Nginx `/ws` location
+  has access logging disabled. A harmless placeholder-token probe appeared
+  redacted in Uvicorn and absent from Nginx access logs after reload. Historical
+  log contents remain stored.
 - **Retained-log scan (2026-10-24 19:18 UTC):** 670 token-bearing request
   entries were found across the retained Nginx files and web-service journal.
   The scan decoded only JWT expiry/JTI claims in memory and printed counts; all
   entries were expired at scan time, with zero unrevoked unexpired JTIs. The
   previously exposed token remains individually revoked and verified rejected.
   Historical log contents remain stored; no token values or JTIs are recorded
-  here. Recheck after deployment for new entries and keep log retention/access
-  under review.
+  here. The post-deploy placeholder probe confirmed suppression; keep checking
+  new logs and review log retention/access.
 
-## Current update (2026-10-24 19:26 UTC)
+## Current update (2026-10-24 21:13 UTC)
+
+- **Lightsail observations (19:45–21:10 UTC):** the 2-vCPU
+  `large_3_0` instance averaged about 30% CPU while BurstCapacityPercentage
+  was effectively zero. Guest `vmstat` samples showed 33–53% steal; the
+  trader process used about 88.7% CPU and 1.25 GiB RSS. This is a pressured
+  host snapshot, not a recovery signal or a root-cause finding.
+- **Warmup and execution remain incomplete:** the target count shifted from
+  3,051 to 2,393 and then 2,394 while reported progress fell from 33.4% to
+  24.2%. At 21:13 UTC, warmup showed 858/2,394 ready, 14 gap series, 10 live
+  gaps, zero 429s, 2,282 evaluations complete, 3,902 stale observations, and
+  one blocked evaluation/minute. Execution telemetry showed 1,434/1,650 active
+  routes and 3,769 renewal losses; 9/11 paper accounts had no trade since
+  restart. These are observations; no trading recovery is claimed.
+- **Shape-5 candidate status:** baseline Python candidate `25fb2f0` is
+  committed locally on `fix/checkpoint-shape5-sparse-v3`, but not pushed or
+  released. The elapsed-gap follow-up and nine-interval Redis regression are
+  uncommitted in that Python worktree; its selected critical path passed
+  1,809 tests with 9 skipped. In a
+  separate Rust parity worktree, the eviction-window ordering guard and two
+  Redis regressions are uncommitted; Rust workspace tests, formatting, and
+  Clippy passed on required `origin/main` base `f5e134d38`. Review both sides
+  before integration.
+
+## Previous update (2026-10-24 20:25 UTC)
+
+- **v3.63.36 is deployed on Lightsail.** Python web and trader are active at
+  `:8100`/`:8101`; the native Rust web service is active at `:8200`. All three
+  health endpoints returned HTTP 200 and v3.63.36 at the latest verification.
+  Rust web is binary rust-0.9.45. No DB migration ran. Fedora remains stopped;
+  Lightsail is the only trading host.
+- **Credential logging protection is verified live.** The Nginx `/ws` access
+  log was disabled, `nginx -t` passed, and Nginx was gracefully reloaded.
+  A test request with a harmless placeholder token was redacted in Uvicorn
+  and absent from Nginx logs. The prior token remains revoked and was rejected
+  by `/api/auth/me`; historical log entries remain on-host.
+- **Warmup is progressing but incomplete.** The post-restart watcher started
+  at 19:49:34 UTC. At 20:25 it reported 12.9% candle coverage, 670/3,095
+  series ready, 39 gaps, 21 parked-exempt series, 11 active live gaps, 335
+  evaluations complete, 144 stale observations, one blocked evaluation/minute,
+  and zero REST 429s. Live gaps moved from zero at 20:24 back to 11 at 20:25;
+  counts fluctuate as requirements and repairs change. Do not infer completion
+  from the percentage or one good sample.
+- **Trading and performance are not yet accepted.** An account-scoped query
+  across all paper-trading accounts found zero fills in the preceding 30
+  minutes at 20:14 UTC; no later fresh-trade check has been recorded. At
+  20:19, the trader used 86.1% CPU and 1.15 GiB RSS; host samples showed
+  38-44% CPU steal and trader event-loop lag peaked at 16.8 seconds. Several
+  cycles were stale. These observations show production pressure but do not
+  isolate one cause.
+- **Redis checkpoint work is a measured hot spot.** A health snapshot queried
+  around 20:22 reported 12,553 `prior_none` events since restart: shape 3 =
+  6,623, shape 5 = 4,644, shape 4 = 1,284, shape 1 = 2. EVAL arguments
+  totaled 582.6 MB across 3,018 batches, with 568.3 seconds of cumulative
+  client-side EVAL time. In a separate recent slowlog sample, 95 of 100 slow
+  commands were full-history EVALs (47.4 ms mean, 87.6 ms max). The deployed
+  Shape-4 sparse-amendment fix remains active. The Shape-5 sparse catch-up
+  candidate anchors on the descriptor tail and counts retained candles rather
+  than elapsed buckets. Its three isolated Redis regressions pass. The coder
+  extracted candidate preparation to stay within file/function size caps;
+  focused tests and changed-file lint pass.
+- **Shape-5 selected critical path is green on the current candidate tree:**
+  1,809 passed, 9 skipped. Version consistency, symbol registry, release
+  lineage, JSON checks, changed-file Flake8, and diff checks pass. This is
+  still an uncommitted feature-branch candidate; Claude's exact-SHA review is
+  pending, and it is not released or deployed.
+- **Durable history writes still show backlog.** The 20:14 health snapshot was
+  at the 20,000-row buffer ceiling, with 29 flush-deadline hits, a 15.92-second
+  last flush call, and 188 seconds since a fully drained cycle; it reported
+  zero dropped rows and zero write failures. At 20:19, logs showed repeated
+  checkpoint delivery delays retaining roughly 700-900 candles for retry.
+  Keep tracking this separately from Redis checkpoint work.
+- **Repeated invalid-product candle requests are a smaller follow-up.** The
+  trader logged 15 Coinbase 400/404 responses in a five-minute sample. A
+  read-only review found the exact delisted-product candle 400 is not
+  negative-cached, while ticker 404s are. The request-volume impact has not
+  been independently measured; consider a 300-second product-level negative
+  cache after the Shape-5 change.
+- **Rust migration remains incomplete.** The current route ledger has 401
+  entries including one non-API route: 306/400 API routes are Rust-served and
+  parity-covered; 94 remain Python-only. Rust web is active, but Python still
+  owns trading and scheduled jobs; there is no Rust trader binary. Rust stream
+  remains paused pending shared REST ownership, 24-hour OHLCV agreement,
+  48-hour paper canary, and rollback drill.
+- **Main gate is complete:** the exact-main selected critical path passed
+  2,326 tests in 1,583.48 seconds. Version consistency, symbol registry,
+  architecture JSON, changed-file Flake8, Cargo formatting, and Clippy
+  (`-D warnings`) also passed on `f5e134d38`; the forward-merge is pushed to
+  `origin/main`. Merged local branches/worktrees and the merged remote Rust
+  REST-budget branch were cleaned up; dirty candidate worktrees were preserved.
+  Next: commit the reviewed Shape-5 candidate on its dev branch, integrate it
+  through the release line, then release/deploy only after final-SHA gates and
+  independent review pass. Continue warmup, fresh paper fills, CPU steal,
+  history flush, and checkpoint counters after any restart.
+
+## Previous update (2026-10-24 19:26 UTC)
 
 - **Production remains v3.63.35 on Lightsail.** Python web and trader units
   are active, both health endpoints report v3.63.35, and no DB migration ran.
