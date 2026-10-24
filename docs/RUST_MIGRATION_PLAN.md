@@ -12,14 +12,16 @@ by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
 tracked in [`docs/HANDOFF.md`](HANDOFF.md). `v3.63.33` and Rust web
-`rust-0.9.45` are deployed on Lightsail. Python still owns trader execution;
-the Rust stream is paused. At 16:28 UTC all three web/trader health endpoints
-returned HTTP 200, but that did not establish trading recovery: at 16:27 the
-Python trader used 92.6% CPU and about 1.43 GB RSS, candle coverage was 20.6%
-with 878/3,081 required series ready, and no fresh paper trades were found in
-the 30-minute account-scoped check for accounts 9 and 11. Warmup is incomplete.
+`rust-0.9.45` remain deployed on Lightsail while `v3.63.34` is prepared.
+Python still owns trader execution; the Rust stream is paused. At 16:53 UTC all
+three web/trader health endpoints returned HTTP 200, but that does not
+establish trading recovery: the Python trader used 94.5% CPU and about
+1.48 GiB RSS. At 16:52, candle coverage was 28.3% with 1,192/3,040 required
+series ready, three gaps, 1,430 stale cycles, and 3,543 capture-pending items.
+The 30-minute account-scoped trade check found no fresh paper trades for
+accounts 9 and 11. Warmup is incomplete and progress is unstable.
 
-The current performance trace found a full 19,999/20,000-row candle-history
+The 16:27 performance trace found a full 19,999/20,000-row candle-history
 write buffer, 32 deadline hits in 37 flush cycles, a 1,564-second age since a
 fully drained flush, and a latest 59-row write. PostgreSQL contained
 1,072,772 history rows. Source inspection found a per-candle upsert round trip;
@@ -28,8 +30,11 @@ for restart restore. Separately, 48 of the latest 50 Redis slow-log entries
 were full-history checkpoint EVALs (72.8 ms median, 224.6 ms maximum). The
 `prior_none` fallback's exact trigger is not yet identified. A fresh `perf`
 capture was denied by `perf_event_paranoid=4`; no new CPU profile was obtained.
-Do not claim any candidate is deployed or attribute the trader CPU to one
-proven cause. Keep Rust stream paused until shared REST ownership, G1's
+Release candidate merge `d2fd831f59ea734139fe2880322a303b40cd43c1` passed the
+selected critical path and static gates but has not been deployed. It batches
+history reads and upserts in Python; this does not change Rust trader
+readiness. Do not attribute the trader CPU to one proven cause. Keep Rust
+stream paused until shared REST ownership, G1's
 >=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and G4's rollback
 drill pass.
 See [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for current
