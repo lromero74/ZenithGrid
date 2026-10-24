@@ -11,40 +11,33 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
-tracked in [`docs/HANDOFF.md`](HANDOFF.md). Tag `v3.63.31` (`a186e4289`) is
-deployed to Lightsail; the Python close-sweep cadence is 400ms and bounded
-checkpoint planning is present in both Python and Rust. The Rust `CloseFeed`
-producer and Python `ExternalSourceConsumer`, including tests, already exist;
-stream validation and cutover gates remain. Around 10:24, the Rust producer
-health key was missing and the close stream's last entry was about 9.5 hours
-old. At 10:34 stream-execution health showed incomplete routes and lease-renewal
-losses. At 10:35:36 trader PID 190207 logged
-`Trading leader lease lost; terminating fail-closed` and exited status 70;
-systemd restarted it at 10:35:47 as PID 201921. By 10:58:47 trader health
-returned HTTP 200 with 923 loop samples (last 0.438s, max 5.388s,
-`sustained=false`), 90.4% CPU, and 1.47 GB RSS. Nineteen bot cycle records were
-present, ten were stale, none had completed a second cycle, and the slowest
-completed cycle was 821s. No post-restart trade was verified. At 10:55, three
-`vmstat` intervals showed 41–61% CPU steal. Thirty five-minute CloudWatch
-datapoints from 08:30–11:00Z showed CPU utilization between 29.676% and
-30.326%, with `BurstCapacityPercentage` between 0.0000185% and 0.0001032%,
-effectively exhausted. This is consistent with the `t3.large` running at
-baseline CPU and explains the contention signal, but not necessarily all slow
-bot work. The Lightsail instance role lacks `lightsail:GetInstanceMetricData`;
-metrics were read using the operator's local AWS CLI and IAM was not changed.
-Reset warmup was 20.3% (816/3,059 ready), 21 gaps, zero REST 429s, incomplete.
-The lease-loss cause remains unknown: do not attribute it to CPU, weaken
-fail-closed behavior, or claim Rust fixes it. This sample does not prove
-restored trading or resolve the incident.
+tracked in [`docs/HANDOFF.md`](HANDOFF.md). Python `v3.63.34` and the Rust web
+binary `rust-0.9.45` are deployed on Lightsail; the Rust unit was not restarted
+for this Python-only change. Python still owns trader execution; the Rust
+stream is paused. At 17:08 UTC all three health endpoints returned HTTP 200,
+but that does not establish trading recovery: the Python trader used 83.7% CPU
+and about 1.13 GiB RSS at 17:12. Warmup was 11.7% at 17:11, with 584/3,111
+required series ready, 1,167 gaps, two stale cycles, and no completed
+evaluations. The post-restart 30-minute account-scoped trade check found no
+fresh paper trades for accounts 9 and 11. Warmup is incomplete.
 
-A 10:16 GIL-only `py-spy` capture had 458 main-thread samples distributed
-across `_run_shard`, `process_trades`, `_publish_health`,
-`_record_candle_health`, and `warmup.observe`. It did not isolate one dominant
-function or prove a Rust CPU win. The host is also heavily contended, so Rust
-alone cannot remove CPU steal or burst-credit limits. Shared cross-process
-physical REST ownership, G1's >=99.5% OHLCV agreement over 24h, G3's 48h paper
-canary, and G4's rollback drill remain blockers. Keep Rust stream paused until
-those gates pass.
+The 16:27 performance trace found a full 19,999/20,000-row candle-history
+write buffer, 32 deadline hits in 37 flush cycles, a 1,564-second age since a
+fully drained flush, and a latest 59-row write. PostgreSQL contained
+1,072,772 history rows. Source inspection found a per-candle upsert round trip;
+a test-first candidate batches those upserts and uses streamed Core mappings
+for restart restore. Separately, 48 of the latest 50 Redis slow-log entries
+were full-history checkpoint EVALs (72.8 ms median, 224.6 ms maximum). The
+`prior_none` fallback's exact trigger is not yet identified. A fresh `perf`
+capture was denied by `perf_event_paranoid=4`; no new CPU profile was obtained.
+Release `v3.63.34` batches history reads and upserts in Python; early
+post-restart telemetry is not yet enough to prove a CPU improvement, and the
+previous trader shutdown timed out with 2,129 buffered candles unpersisted.
+This change does not alter Rust trader readiness. Do not attribute the trader
+CPU to one proven cause. Keep Rust
+stream paused until shared REST ownership, G1's
+>=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and G4's rollback
+drill pass.
 See [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for current
 cutover criteria and next steps.
 

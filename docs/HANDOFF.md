@@ -1,6 +1,189 @@
 # HANDOFF — plan, state, next steps
 
-## Current update (2026-10-24 14:14 UTC)
+**Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
+Hermes, or anyone else). It says what we are trying to do, what is done, what
+is in flight, and what to do next.
+
+## Keep this file current (required)
+
+Whoever works on the project updates this file **as they go**, not only at the
+end: when you finish, start, or abandon a piece of work, when prod changes, and
+before you stop (out of tokens, session ending, handing over). Edit the
+sections in place (State, Done, In flight, Next, Known issues), date entries
+as `YYYY-MM-DD`, and delete things that are no longer true. Commit it with the
+work it describes (docs-only changes can go straight to `release/v3.x` via a
+short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
+If this file and reality disagree, fix the file.
+
+## Security follow-up (2026-10-24)
+
+- **Contained:** At 10:35:46Z, one user's access token appeared in a WebSocket
+  query URL in an operations journal excerpt. Around 10:40Z, that token was
+  revoked through `auth.revoked_tokens` by JTI only. The user's refresh session
+  remains intact. A subsequent internal replay against `/api/auth/me` returned
+  HTTP 401, verifying that the revoked token is rejected. No token value or
+  identifier is recorded here.
+- **Open exposure:** Production Uvicorn access logging also records WebSocket
+  query tokens. Required follow-up: redact or suppress credential-bearing
+  query parameters in access logs and add a regression test proving tokens do
+  not appear in logged request URLs. The single-token revocation contains that
+  access token; it does not resolve the logging exposure.
+- **Scope observed:** Two Nginx access-log files contained 523 `/ws?token=`
+  request entries total, including 8 in the last 30 minutes. The Uvicorn journal
+  contained 9 such request entries in the last 30 minutes. These are request
+  counts, not unique tokens or users. No other token values were extracted or
+  revoked; only the token exposed in the tool output above was revoked and
+  verified rejected. Remaining unexpired credentials in log entries are an
+  open exposure; global containment has not been established.
+
+## Current update (2026-10-24 17:12 UTC)
+
+- **v3.63.34 is deployed on Lightsail:** tagged commit
+  `f1010fdb563621851853c3b483624e0374a77994` was released and deployed with
+  `--app-only`; no database migrations ran. Python web and trader health, plus
+  Rust web health, returned HTTP 200 and `v3.63.34` at 17:08 UTC. The Rust
+  binary remains `rust-0.9.45` and its service was not restarted; the health
+  version reflects the updated checkout tag. Fedora's user services were
+  inactive and its app/database/Redis ports had no listeners before deploy.
+- **Trader restart is healthy by endpoint but recovery is not established:**
+  Python trader PID 12956 started at 17:04:52 UTC; application startup completed
+  at 17:08:10. At 17:12 it used 83.7% CPU and about 1.13 GiB RSS, down from
+  94.5% CPU before deploy, but it remains high during warmup and the sample is
+  too early to attribute improvement to this release. On shutdown, the old
+  trader logged that 2,129 buffered candles could not be persisted before its
+  flush deadline. The new process is repairing history; verify recovery before
+  treating this as harmless or complete.
+- **Warmup watcher is active:** the post-deploy watcher runs as local PID 85480
+  and writes `/tmp/zenithgrid-v3.63.34-post-deploy-warmup.log`. Its 17:11 sample
+  showed 11.7% candle coverage (121,439/1,034,103), 584/3,111 series ready,
+  1,167 gaps, zero 429s/live gaps, zero evaluations complete, two stale cycles,
+  one blocked evaluation/minute, and zero capture/pending work. At 17:08 it had
+  1,440 gaps; gap count is falling while the readiness percentage fluctuates.
+  Warmup is incomplete.
+- **Trading is still unverified:** a correctly account-scoped query at 17:12
+  found zero paper trades in the preceding 30 minutes for accounts 9 and 11;
+  their latest trades remain 09:12:43Z and 09:28:02Z. Health 200 and three
+  reported bot-cycle entries do not establish fresh trading.
+- **Backups were present before deploy:** WAL segment
+  `00000001000000020000000C`, archived at 16:56:03Z, was present in S3 at
+  16 MiB with AES256; the Oct 24 full dump was present at 370,639,225 bytes
+  with AES256. This was an object check, not a restore drill.
+- **Release verification:** exact versioned SHA `f1010fdb563621851853c3b483624e0374a77994`
+  received Luna GO. The selected critical path passed 1,844 tests, 10 skipped,
+  and 7 subtests in 140.32 seconds; flake8, shell syntax, release lineage,
+  version consistency, symbol registry, JSON, and diff checks passed. The
+  frontend built successfully; Vite printed the existing 10-month Browserslist
+  data notice. The Lightsail shipper's seven-minute health window passed.
+- **Remaining hot spots and risks:** the 16:27 Redis slowlog still showed 48
+  full-history checkpoint EVALs among 50 entries (72.8 ms median, 224.6 ms
+  max); the `prior_none` trigger remains unknown. The current process could not
+  be profiled with `perf` because `perf_event_paranoid=4`; a five-second
+  `strace -c` showed Redis send/receive syscalls but did not explain Python CPU.
+  Token-bearing WebSocket query URLs remain an open logging exposure; see the
+  security follow-up above. Rust still does not own trading; its stream stays
+  paused pending its parity, shared REST, canary, and rollback gates.
+- **Next:** keep the warmup watcher running through completion, verify multiple
+  current bot cycles and fresh account-scoped paper trades, and investigate the
+  2,129 unpersisted shutdown candles plus the still-high trader CPU. Do not
+  claim performance or trading recovery from health endpoints alone.
+
+## Previous update (2026-10-24 16:05 UTC)
+
+- **Release and merge are live:** `v3.63.33` is tagged on `release/v3.x`,
+  pushed, merged to `main`, and deployed on Lightsail. Main SHA
+  `6a48d4122c08edfffb6fe0f13f1a8a31a0cdcd98` has independent Luna GO #3736 and
+  exact-SHA GATEPASS #3739. The critical path passed 6,233 tests, 10 skipped,
+  3 xfailed; the related login frontend tests passed (3 tests). Registry,
+  version consistency, release lineage, changed-file flake8, TypeScript, and
+  frontend build passed. The build printed the existing stale Browserslist
+  data notice.
+- **The deploy script timed out, then manual health checks passed:** the
+  off-host shipper activated the exact tag and frontend, then its 60-second
+  health window expired while Python trader startup restored history. It did
+  not roll back. After more than three minutes, `:8100`, `:8101`, and `:8200`
+  all returned HTTP 200 and `v3.63.33`. The `:8101` start took about 3m22s
+  after the app-only deploy and about 3m16s after reboot. Its logs showed many
+  rejected stored candle rows and repeated history-restore timeouts; Python
+  used about 85–95% CPU. Read-only source tracing found sequential PostgreSQL
+  history reads per `(product, timeframe)`, followed by Redis checkpoint/
+  history reads and startup gap repair before `:8101` binds. These are
+  candidate contributors; stage timings are not yet available. Redis timeout
+  logs omit the exception class. Extend the shipper's health window and
+  investigate the history restore path.
+- **Login branding is deployed:** `/api/brand` returns `hero.jpg`; the public
+  image proxy returns HTTP 200 `image/jpeg` (46,759 bytes), and production
+  JavaScript includes the 40% photo opacity. S3 remains private. The CSS and
+  image endpoint are verified; no browser screenshot was taken.
+- **Kernel reboot is complete:** Lightsail now runs `7.0.0-1014-aws`. Python
+  web/trader, Rust web, PostgreSQL, Redis, and the backup timer are active;
+  Rust shadow stream is inactive. Fedora services and backup/watchdog timers
+  remain stopped/disabled, leaving Lightsail as the sole trader and WAL
+  writer. The Oct 24 full dump is in S3 at 370,639,225 bytes (AES256); the
+  latest WAL object was verified at 16:02:14 UTC (16 MiB, AES256).
+- **Warmup and trading are still under observation:** post-reboot candle
+  coverage progress at 16:05 was 9.0%; 493 of 3,097 required series were
+  ready, with 2,125 history gaps, one evaluation complete, one blocked
+  evaluation/minute, zero 429s, and zero live gaps. Five
+  available bot records each show one completed cycle. Account-scoped trades
+  show one older fill at 15:16 on account 3 and no fill after deployment.
+  The warmup watcher is running at `/tmp/zenithgrid-v3.63.33-post-reboot-warmup.log`.
+- **Next:** Keep watching warmup, repeated bot cycles, and fresh account-scoped
+  paper trades. Add startup stage timings and exception-class logging, then
+  write a query-count regression test and batch the PostgreSQL history reads.
+  Continue the Rust trader port after measured parity work. Keep the Rust
+  shadow stream paused while Python owns warmup and trading. Do not declare
+  trading recovered until the warmup and fresh-trade evidence support it.
+
+## Previous update (2026-10-24 15:01 UTC)
+
+- **Fedora is now safe-stated; Lightsail is the only active trader.** The
+  approved Lightsail production move was already complete, but Fedora's user
+  target had restarted its trader and its PostgreSQL WAL archiver and backup
+  timer were also active. Fedora PostgreSQL had `archive_mode=on` pointed at
+  the shared S3 WAL prefix. Stopped and disabled the Fedora target, Python/Rust
+  app units, PostgreSQL, Redis, backup timer, and trader/stack watchdog timers.
+  Verified all checked units inactive/disabled and no 5433/6379/8100/8101/8200
+  listeners. Lightsail remains active; no DNS, database contents, snapshots,
+  or Lightsail service state was changed. The Fedora database files remain for
+  a future documented failback; its old data is stale and must be freshly
+  reconciled before any failback.
+- **Lightsail trading remains severely delayed:** At 15:00 UTC Python
+  `v3.63.32` trader PID 260230 had restarted at 14:51:17 (systemd
+  `NRestarts=7`), using about 91% CPU and 1.33 GB RSS. Health returned HTTP
+  200, but nine bot-cycle records each showed only one completed cycle and one
+  was stale. The account-scoped `trading.trades` → `trading.positions` query
+  found no trades in the preceding hour. Logs showed blocked evaluations for
+  warming/insufficient history, repeated delayed candle checkpoint delivery,
+  and a timeout. Three `vmstat` samples showed 27–42% CPU steal. These
+  observations support ongoing contention/backlog; they do not prove a single
+  root cause or a Rust performance gain.
+- **Live stream and branding endpoints work:** Redis stream health at 15:01
+  showed 110,184 messages, zero parse failures or sequence gaps, and fresh
+  messages; one sampled product was stale. Public `/api/brand` returns
+  `hero.jpg` and the public image route returns HTTP 200 `image/jpeg` (46,759
+  bytes). The deployed `v3.63.32` login still uses `opacity-20`; the candidate
+  raises this to `opacity-40`. The route and asset are verified, but the
+  on-screen result remains unverified because browser visual access was
+  denied.
+- **Combined candidate:** `fix/stream-position-overfetch-v3` is based on
+  `v3.63.32`, with changelog and architecture index prepared for `v3.63.33`.
+  Luna gave code GO in room #3708 before the latest host-state/version-doc
+  edits; the updated exact diff has a fresh review request pending. The
+  change groups entry-level DCA totals by selected open `(bot_id,
+  account_id)` positions rather than hydrating `Position.trades`; its tests
+  cover both directions, cascade thresholds, opposite-side closes, unloaded
+  relationships, and cross-account isolation. The login opacity change is
+  included. Final combined gates have not passed on this exact diff; no release
+  or deploy has occurred.
+- **Next:** Run final critical-path and release gates on the exact diff
+  (`check_version_consistency.py --expected v3.63.33` before tagging), then
+  proceed with the approved v3 release if they pass. The first gate attempt
+  was interrupted after 4,412 backend tests and the focused login tests
+  passed; it produced no GATEPASS. Track warmup and account-scoped paper trades
+  after any trader restart. Do not report
+  performance recovery until repeated cycles and fresh trades are verified.
+
+## Previous update (2026-10-24 14:14 UTC)
 
 - **v3.63.32 frontend release deployed:** The reviewed login-background
   visibility change is tagged and live. The Lightsail shipper activated the
@@ -58,89 +241,6 @@
   sustained host contention as a major contributor, not a sole proven cause.
   No trader restart, reboot, resize, or configuration change was made.
 
-**Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
-Hermes, or anyone else). It says what we are trying to do, what is done, what
-is in flight, and what to do next.
-
-## Keep this file current (required)
-
-Whoever works on the project updates this file **as they go**, not only at the
-end: when you finish, start, or abandon a piece of work, when prod changes, and
-before you stop (out of tokens, session ending, handing over). Edit the
-sections in place (State, Done, In flight, Next, Known issues), date entries
-as `YYYY-MM-DD`, and delete things that are no longer true. Commit it with the
-work it describes (docs-only changes can go straight to `release/v3.x` via a
-short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
-If this file and reality disagree, fix the file.
-
-## Security follow-up (2026-10-24)
-
-- **Contained:** At 10:35:46Z, one user's access token appeared in a WebSocket
-  query URL in an operations journal excerpt. Around 10:40Z, that token was
-  revoked through `auth.revoked_tokens` by JTI only. The user's refresh session
-  remains intact. A subsequent internal replay against `/api/auth/me` returned
-  HTTP 401, verifying that the revoked token is rejected. No token value or
-  identifier is recorded here.
-- **Open exposure:** Production Uvicorn access logging also records WebSocket
-  query tokens. Required follow-up: redact or suppress credential-bearing
-  query parameters in access logs and add a regression test proving tokens do
-  not appear in logged request URLs. The single-token revocation contains that
-  access token; it does not resolve the logging exposure.
-- **Scope observed:** Two Nginx access-log files contained 523 `/ws?token=`
-  request entries total, including 8 in the last 30 minutes. The Uvicorn journal
-  contained 9 such request entries in the last 30 minutes. These are request
-  counts, not unique tokens or users. No other token values were extracted or
-  revoked; only the token exposed in the tool output above was revoked and
-  verified rejected. Remaining unexpired credentials in log entries are an
-  open exposure; global containment has not been established.
-
-## Current update (2026-10-24 16:05 UTC)
-
-- **Release and merge are live:** `v3.63.33` is tagged on `release/v3.x`,
-  pushed, merged to `main`, and deployed on Lightsail. Main SHA
-  `6a48d4122c08edfffb6fe0f13f1a8a31a0cdcd98` has independent Luna GO #3736 and
-  exact-SHA GATEPASS #3739. The critical path passed 6,233 tests, 10 skipped,
-  3 xfailed; the related login frontend tests passed (3 tests). Registry,
-  version consistency, release lineage, changed-file flake8, TypeScript, and
-  frontend build passed. The build printed the existing stale Browserslist
-  data notice.
-- **The deploy script timed out, then manual health checks passed:** the
-  off-host shipper activated the exact tag and frontend, then its 60-second
-  health window expired while Python trader startup restored history. It did
-  not roll back. After more than three minutes, `:8100`, `:8101`, and `:8200`
-  all returned HTTP 200 and `v3.63.33`. The `:8101` start took about 3m22s
-  after the app-only deploy and about 3m16s after reboot. Its logs showed many
-  rejected stored candle rows and repeated history-restore timeouts; Python
-  used about 85–95% CPU. Read-only source tracing found sequential PostgreSQL
-  history reads per `(product, timeframe)`, followed by Redis checkpoint/
-  history reads and startup gap repair before `:8101` binds. These are
-  candidate contributors; stage timings are not yet available. Redis timeout
-  logs omit the exception class. Extend the shipper's health window and
-  investigate the history restore path.
-- **Login branding is deployed:** `/api/brand` returns `hero.jpg`; the public
-  image proxy returns HTTP 200 `image/jpeg` (46,759 bytes), and production
-  JavaScript includes the 40% photo opacity. S3 remains private. The CSS and
-  image endpoint are verified; no browser screenshot was taken.
-- **Kernel reboot is complete:** Lightsail now runs `7.0.0-1014-aws`. Python
-  web/trader, Rust web, PostgreSQL, Redis, and the backup timer are active;
-  Rust shadow stream is inactive. Fedora services and backup/watchdog timers
-  remain stopped/disabled, leaving Lightsail as the sole trader and WAL
-  writer. The Oct 24 full dump is in S3 at 370,639,225 bytes (AES256); the
-  latest WAL object was verified at 16:02:14 UTC (16 MiB, AES256).
-- **Warmup and trading are still under observation:** post-reboot candle
-  coverage progress at 16:05 was 9.0%; 493 of 3,097 required series were
-  ready, with 2,125 history gaps, one evaluation complete, one blocked
-  evaluation/minute, zero 429s, and zero live gaps. Five
-  available bot records each show one completed cycle. Account-scoped trades
-  show one older fill at 15:16 on account 3 and no fill after deployment.
-  The warmup watcher is running at `/tmp/zenithgrid-v3.63.33-post-reboot-warmup.log`.
-- **Next:** Keep watching warmup, repeated bot cycles, and fresh account-scoped
-  paper trades. Add startup stage timings and exception-class logging, then
-  write a query-count regression test and batch the PostgreSQL history reads.
-  Continue the Rust trader port after measured parity work. Keep the Rust
-  shadow stream paused while Python owns warmup and trading. Do not declare
-  trading recovered until the warmup and fresh-trade evidence support it.
-
 ## Previous update (2026-10-24 12:16 UTC)
 
 - **Trader restarted after losing the global leader lease:** At 12:05:16Z PID
@@ -170,7 +270,7 @@ If this file and reality disagree, fix the file.
   06:26Z). This confirms the scheduled full backup and current WAL stream; it
   is not a restore drill.
 
-## Current update (2026-10-24 12:02 UTC)
+## Previous update (2026-10-24 12:02 UTC)
 
 - **Trader remains operationally degraded:** At 11:40:43Z PID 201921 used
   93.0% CPU and 1.54 GB RSS; three `vmstat` intervals showed 38–43% CPU
@@ -220,7 +320,7 @@ If this file and reality disagree, fix the file.
   Rust web release only after exact-SHA review/gates; it must not restart the
   Python trader.
 
-## Current update (2026-10-24 10:58 UTC)
+## Previous update (2026-10-24 10:58 UTC)
 
 - **Trader remains responsive but operationally degraded:** At 10:58:47 the
   `v3.63.31` trader returned HTTP 200, about 23 minutes after PID 201921
@@ -691,34 +791,6 @@ If this file and reality disagree, fix the file.
   optimization or Rust port from the live profile. Do not enable Rust shadow
   without aggregate REST ownership and do not complete deployment until warmup
   and account-scoped activity meet the release criteria.
-
-## Previous update (2026-10-24 07:53 UTC)
-
-- **Release state:** `v3.63.30` is tagged and pushed on `release/v3.x` at
-  merge SHA `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`. The exact merge SHA
-  has Freebuff reviewer GO #3305 and exact critical-path GATEPASS #3306
-  (1,825 passed, 8 skipped); static, lint, version, registry, lineage, and
-  JSON checks are clean. The v3.63.30 tree is forward-merged into `main` with both release and
-  main-side handoff history preserved. Production has not been deployed.
-- **Production remains degraded:** Lightsail still runs Python `v3.63.29`;
-  trader PID 136260 was at 93.4% CPU and 20.1% memory in the 07:52 SSH sample.
-  At 07:51 the stream monitor reported 27.2% ready (1,205/3,042), 10 gaps,
-  0 REST 429s, capture pending 0, evaluation pending 166, stale count 10,069,
-  and 0 blocked evaluations/minute. Warmup is incomplete and fluctuates. The
-  bounded scan change targets `_warmup_row` (~4.8% of the prior profile), so
-  it is a measured incremental fix, not a complete explanation for CPU usage.
-- **Next deploy and performance work:** after the `main` forward merge and its
-  exact-SHA gates, deploy `v3.63.30` to `ssh zenithgrid-prod` with the canonical
-  Lightsail shipper and `--app-only` (Python web + trader; Rust web remains
-  untouched). Keep `watch_warmup.py` active across the trader restart, verify
-  both Python health roles and fresh cycle/trade activity, then capture another
-  py-spy sample. Continue with the measured websocket expansion and candle-store
-  paths. Check whether the OS upgrade still requires a reboot after app health
-  is re-established; do not combine an unassessed reboot with the deploy.
-- **Room state:** Codex retains the airplane for `T-trader-cpu` and
-  `T-warmup-bounded-scan`. Freebuff reviewer GO'd the exact release merge and
-  reported its own watcher armed; Codex's one-shot watcher is armed. Recheck
-  and re-arm both on every watcher exit.
 
 ## Previous update (2026-10-24 07:35 UTC)
 
