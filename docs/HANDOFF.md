@@ -23,21 +23,66 @@ If this file and reality disagree, fix the file.
   remains intact. A subsequent internal replay against `/api/auth/me` returned
   HTTP 401, verifying that the revoked token is rejected. No token value or
   identifier is recorded here.
-- **Logging fix is live in v3.63.36:** credential-bearing query values are
-  redacted in Uvicorn access records, and the Lightsail Nginx `/ws` location
-  has access logging disabled. A harmless placeholder-token probe appeared
-  redacted in Uvicorn and absent from Nginx access logs after reload. Historical
-  log contents remain stored.
+- **The v3.63.36 logging fix is incomplete:** Nginx access logging is disabled
+  for `/ws`, and the filter redacts `uvicorn.access` records. The WebSocket
+  protocol logs handshakes through `uvicorn.error`, which the filter did not
+  cover. The earlier placeholder probe did not exercise that logger. A follow-up
+  filter for both Uvicorn loggers is under review and has not been deployed.
+  Historical journal entries remain stored.
+- **Post-deploy credential containment (2026-10-24 22:10 UTC):** seven
+  distinct access-token JTIs appeared in WebSocket handshake records since the
+  v3.63.36 restart. Claims were decoded in memory only; all seven JTIs have
+  been added to `auth.revoked_tokens`, including one still unexpired at 22:10.
+  No token values or JTIs are recorded here. A later sample showed 16 retries
+  using the revoked token, all rejected with HTTP 403; those retries still
+  wrote the query value to the journal. Keep checking for newly issued logged
+  tokens until the redaction fix is live. At 22:13, an internal replay of a
+  still-unexpired logged token against `/api/auth/me` returned HTTP 401.
 - **Retained-log scan (2026-10-24 19:18 UTC):** 670 token-bearing request
   entries were found across the retained Nginx files and web-service journal.
   The scan decoded only JWT expiry/JTI claims in memory and printed counts; all
   entries were expired at scan time, with zero unrevoked unexpired JTIs. The
   previously exposed token remains individually revoked and verified rejected.
   Historical log contents remain stored; no token values or JTIs are recorded
-  here. The post-deploy placeholder probe confirmed suppression; keep checking
-  new logs and review log retention/access.
+  here. Recheck after deployment for new entries and keep log retention/access
+  under review.
 
-## Current update (2026-10-24 21:40 UTC)
+## Current update (2026-10-24 22:13 UTC)
+
+- **Production is on Lightsail, tag v3.63.36.** Python web (`:8100`), Python
+  trader (`:8101`), native Rust web (`:8200`, unit `zenithgrid-rs.service`),
+  PostgreSQL, Redis, and the backup timer are active. Nginx has `access_log
+  off` in the enabled `/ws` configuration, and `nginx -t` passes. No production
+  code or service restart occurred during this check. Fedora remains stopped.
+- **The trader remains severely overloaded.** At 22:04, trader PID 40549 used
+  91.6% CPU and 1.23 GiB RSS; a guest sample showed 38% CPU steal. Health at
+  22:06 had 9/30 bot cycles stale, a 526.8-second maximum cycle duration,
+  5,264.9 seconds maximum cycle age, and 18.6 seconds maximum event-loop lag.
+  An account-scoped `trading.trades` query found no fills after trader start at
+  19:46:16 UTC. Do not claim trading recovery.
+- **Warmup and durable history remain incomplete.** Redis health at 22:07
+  reported 40.7% candle progress (384,157/943,765), 1,056/2,378 series ready,
+  8 gap series, and an estimated 80.6 minutes remaining. The durable history
+  buffer was full at 20,000 rows, with 471,754 evictions, 168 deadline hits,
+  6 write failures, 0 reported drops, and 604 seconds since a fully drained
+  flush cycle. A restart of the trader would risk losing pending in-memory
+  history; keep a full trader restart held until the backlog drains or a safe
+  persistence plan is in place.
+- **Paper account 3 was reset directly in PostgreSQL.** Its nine bots were
+  replaced from live account 1 with matching strategy configuration and 1,684
+  product associations; all copies are stopped, reserved balances are zero,
+  and the paper balance is 10,000 USDC (other simulated currencies zero).
+  The account had no positions, trades, or pending orders before the reset.
+  Live account 1 retained its nine bots, five active bots, and original
+  balances. No schema migration was involved.
+- **Next:** ship the Uvicorn protocol-log redaction hotfix after independent
+  review with the verified Lightsail `--web-only` shipper mode; the trader and
+  its warmup will remain untouched. Then finish the Shape-5 release integration,
+  monitor durable-history recovery, and continue Rust trader migration and
+  Big-O hot-path work. Rust still serves 306/400 API routes; Python owns live
+  trading and scheduled jobs, and no Rust trader binary exists.
+
+## Previous update (2026-10-24 21:40 UTC)
 
 - **Production is Lightsail v3.63.36 / Rust web rust-0.9.45.** At 21:34,
   `:8100`, `:8101`, and `:8200` returned HTTP 200 and v3.63.36. Python web,
@@ -73,13 +118,14 @@ If this file and reality disagree, fix the file.
   a concrete Big-O optimization target; it is a candidate contributor, not a
   proven sole cause. Do not restart the trader until the in-memory backlog and
   its persistence risk are accounted for.
-- **Shape-5 code is reviewed and gated, not integrated.** Python commit
+- **Shape-5 code is reviewed and gated in its integration branch.** Python commit
   `b152d8b9` has exact-tree GO #3804 and GATEPASS #3812; its selected path
   passed 1,809 tests with 9 skipped. Rust commit `829a15cc` has exact-tree GO
   #3810 and GATEPASS #3813; workspace tests, formatting, and Clippy passed.
-  The combined patch received GO #3791. `check-go` passes for both commits.
-  Neither commit has been merged, tagged, or deployed. Python release integration
-  and Rust main integration remain outstanding.
+  The combined implementation received GO #3791. The Python change is now
+  merged into integration commit `343f349e`, with exact-SHA GO #3845 and
+  GATEPASS #3827; release-branch merge, tag, and deployment remain outstanding.
+  The Rust parity commit remains separate from `main`; its merge is pending.
 - **Rust remains a partial backend migration.** The route ledger records 306 of
   400 API routes Rust-served and parity-covered (76.5%); 94 remain Python-only.
   Python still owns all live trading and scheduled jobs; no Rust trader binary
