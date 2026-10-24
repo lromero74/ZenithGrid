@@ -36,7 +36,7 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 16:34 UTC)
+## Current update (2026-10-24 16:38 UTC)
 
 - **Lightsail remains the only active production host:** Python web, Python
   trader, Rust web, and the database-backup timer are active. All three health
@@ -47,19 +47,22 @@ If this file and reality disagree, fix the file.
   was present in S3 at 16 MiB with AES256 encryption. The Oct 24 full dump was
   present at 370,639,225 bytes, also AES256. This was a presence/integrity
   check, not a restore drill.
-- **Trading is still not verified:** the trader used 92.6% CPU and about
-  1.43 GB RSS at 16:27. The warmup watcher remains alive as local PID 26105;
-  its 16:34 sample showed 21.0% candle coverage (215,846 of 1,027,249
-  candles), 959/3,069 series ready, two gaps, zero 429s/live gaps, 623
-  evaluations complete, 165 stale cycles, and one blocked evaluation/minute.
+- **Trading is still not verified:** at 16:37 UTC the trader used 93.6% CPU
+  and about 1.41 GiB RSS. The warmup watcher remains alive as local PID 26105;
+  its 16:37 sample showed 23.5% candle coverage (241,337 of 1,026,952
+  candles), 1,021/3,066 series ready, zero reported gaps/429s/live gaps, 800
+  evaluations complete, 492 stale cycles, and one blocked evaluation/minute.
+  A correctly scoped query through `positions.account_id` and
+  `trades.position_id` found zero paper trades in the 30 minutes before
+  16:38 UTC for accounts 9 and 11; latest trades were 09:12:43Z and 09:28:02Z.
+  An initial query used the wrong timestamp column and failed; the production
+  schema confirms the correct field is `trading.trades.timestamp`.
   The denominator changes as requirements refresh, so candle progress can
-  move in either direction. The history buffer was 19,999/20,000 with 145,696
-  evictions; 32 of 37 flush cycles hit the deadline, the last fully drained
-  cycle was 1,564 seconds earlier, and the last flush wrote 59 rows. Recent
-  logs still report delayed checkpoint delivery and stale bot cycles. A
-  position-to-account scoped query found zero paper trades in the last 30
-  minutes for accounts 9 and 11; their latest trades remain at 09:12:43Z and
-  09:28:02Z. Health OK does not mean trading has recovered.
+  move in either direction. In the 16:27 UTC stream sample, the history buffer
+  was 19,999/20,000 with 145,696 evictions; 32 of 37 flush cycles hit the
+  deadline, the last fully drained cycle was 1,564 seconds earlier, and the
+  last flush wrote 59 rows. Recent logs still report delayed checkpoint
+  delivery and stale bot cycles. Health OK does not mean trading has recovered.
 - **Checkpoint fallback is a confirmed hot path, but its trigger is unresolved:**
   the latest 50 Redis slow-log entries included 48 legacy full-history EVALs;
   those had a 72.8 ms median and a 224.6 ms maximum. Current process telemetry
@@ -84,10 +87,13 @@ If this file and reality disagree, fix the file.
   query for 12 series, two queries for 191 series, at most 999 SQLite binds,
   and zero ORM entity loads. PostgreSQL compilation of a 500-row upsert used
   7,009 bind parameters, below PostgreSQL's limit.
-- **Candidate state:** work is uncommitted on
-  `fix/history-resume-batch-v3` in
-  `.claude/worktrees/history-resume-batch-v3`. Luna reviewed the complete diff
-  and gave GO after the 190-series bind-limit correction. The changed
+- **Candidate state:** commit `e882a298b10328b2a2bdeb62576c9920464a770d`
+  on `fix/history-resume-batch-v3` contains the history batching and shipper
+  timeout changes. Luna reviewed the code diff and gave GO after the
+  190-series bind-limit correction. The exact-commit review returned NO-GO
+  solely because this handoff still described the candidate as uncommitted and
+  asked for a commit. The handoff correction and timestamp clarification then
+  received Luna GO. The changed
   market-stream suites passed 85 tests with 5 skipped before the final
   batch-boundary test was added; the updated store suite then passed 14/14.
   The shipper's old 60-second backend health window was shorter than the
@@ -95,14 +101,19 @@ If this file and reality disagree, fix the file.
   probes; the shipper waits up to 420 seconds by default and accepts a
   positive-integer `HEALTH_TIMEOUT_SECONDS` override. The focused shipper test
   and `bash -n` passed.
-  A selected critical-path run reported 1,611 passed and 8 skipped, but had
-  six local Redis fixture startup errors; rerunning the affected Redis
-  production path independently passed 6/6. Rerun the full selected critical
-  path on the final commit before release. No candidate changes are deployed.
-- **Next:** finish the selected critical path on the final diff, commit and
-  request exact-SHA review, then prepare and deploy the production hotfix if
-  final gates pass. After restart, track warmup and account-scoped paper
-  trades. Continue instrumenting the checkpoint `prior_none` branches; do not
+  The selected critical-path run on the corrected candidate tree reported
+  1,844 passed, 10 skipped, and 7 subtests passed in 137.31 seconds. The run
+  began before the final documentation wording adjustment and is not a gate on
+  a post-correction commit. A prior selected run reported six local Redis
+  fixture startup errors, while the affected Redis production path
+  independently passed 6/6. Run the exact
+  selected critical path and static gates after committing the reviewed
+  handoff update. No candidate changes are deployed.
+- **Next:** commit the reviewed handoff update, rerun the selected critical
+  path and static gates on that final SHA, then prepare and deploy the
+  production hotfix if gates pass. After restart, track warmup and account-
+  scoped paper trades. Continue instrumenting the checkpoint `prior_none`
+  branches; do not
   attribute the 90% trader CPU to one cause until measured. Rust web
   `rust-0.9.45` is active, but Python still owns trader execution and Rust
   stream remains paused.
