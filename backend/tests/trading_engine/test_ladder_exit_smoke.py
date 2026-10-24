@@ -38,7 +38,13 @@ def _paper_client():
 
 
 async def _gate(exchange, cfg):
-    ctx = TradeContext(db=MagicMock(), exchange=exchange, trading_client=MagicMock(), bot=MagicMock(),
+    db = MagicMock()
+    db.execute = AsyncMock(
+        return_value=MagicMock(
+            scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+        )
+    )
+    ctx = TradeContext(db=db, exchange=exchange, trading_client=MagicMock(), bot=MagicMock(),
                        product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
     sig = {}
     with patch.object(sell_decision, "_verify_mark_profit_allows_sell",

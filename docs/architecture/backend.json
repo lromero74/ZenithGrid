@@ -1423,7 +1423,7 @@
     },
     {
       "file": "services/brand_service.py",
-      "purpose": "White-label branding configuration and customization",
+      "purpose": "White-label branding configuration and customization; reads shared brand settings and images from a private S3 bucket when configured, with local custom/template fallback",
       "type": "infrastructure"
     },
     {

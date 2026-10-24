@@ -37,7 +37,9 @@ def sample_health(host: str) -> dict:
                 "-o",
                 "ConnectTimeout=10",
                 host,
-                "journalctl --user -u zenithgrid-trader --since '1 min ago' --no-pager "
+                "if systemctl --user is-active --quiet zenithgrid-trader.service 2>/dev/null; then "
+                "journalctl --user -u zenithgrid-trader.service --since '1 min ago' --no-pager; "
+                "else sudo journalctl -u zenithgrid-trader.service --since '1 min ago' --no-pager; fi "
                 "| grep -c 'evaluation snapshot blocked'",
             ],
             capture_output=True,
@@ -55,7 +57,10 @@ def sample_health(host: str) -> dict:
                 "-o",
                 "ConnectTimeout=10",
                 host,
-                "distrobox enter zenith-box -- redis-cli GET zenith:market-stream:health",
+                "if command -v distrobox >/dev/null 2>&1 "
+                "&& distrobox list 2>/dev/null | grep -q 'zenith-box'; then "
+                "distrobox enter zenith-box -- redis-cli -p 6379 GET zenith:market-stream:health; "
+                "else redis-cli -h 127.0.0.1 -p 6379 GET zenith:market-stream:health; fi",
             ],
             capture_output=True,
             text=True,
@@ -252,7 +257,10 @@ def run(host: str, interval: int, log_path: str, allow_unready: int = 41) -> int
         return 5
 
     while True:
-        health = sample_health(host)
+        try:
+            health = sample_health(host)
+        except subprocess.TimeoutExpired:
+            health = None
         line = format_sample(health)
         print(line, flush=True)
 

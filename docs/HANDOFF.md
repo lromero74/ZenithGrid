@@ -15,6 +15,45 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24)
+
+- The private S3 branding bucket `zenithgrid-branding-337185442097` contains
+  `brand.json` and the custom login background. All four Block Public Access
+  controls are enabled; anonymous object GET returns 403. Both host `.env`
+  files have the bucket/region settings, but app code has not been deployed.
+- In-flight v3 release work adds Python S3 branding, a Lightsail/Fedora-aware
+  `service.sh status`, and a host-agnostic warmup watcher. The Rust S3 reader
+  is in `feature/s3-brand-assets-rust`. The v3 selected critical path passed
+  10,255 tests (88 skipped, 3 xfailed); Rust fmt, Clippy with warnings denied,
+  and cargo tests passed. Initial full parity found `x..y` status mismatch and
+  independent review found Rust accepted arbitrary extensions. Rust now matches
+  Python filename behavior, enforces the `.gif`, `.ico`, `.jpeg`, `.jpg`, `.png`,
+  `.svg`, `.webp` allowlist before cache/S3 access, and matches hidden `.jpg`
+  handling. Independent review found no remaining S3 security blocker. Targeted
+  gates pass (14 unit, 4 HTTP, 9 parity; all cargo gates); final full
+  differential parity passed 2,326/2,326.
+- Production apt upgrade is complete. At 02:54 UTC the host had not rebooted;
+  it still runs kernel `7.0.0-1012-aws`, and the reboot flag remains. Trader
+  exited at 02:48 with status 70, then its 02:51 startup failed because route
+  reconciliation returned `busy`; systemd retried and `:8101` returned 200 by
+  02:53. No lease was modified. Warmup restarted with this process: by 03:07
+  it was 13.2%, 245 history gaps, 20 live gaps, zero 429s, and one blocked
+  evaluation/min; evaluations had advanced to 92. The timeout-resilient
+  watcher is running. Hold deploy/reboot until recovery is stable; after the
+  eventual kernel reboot, track from the new process start.
+- The Lightsail web, trader, and Rust web units were active but disabled at
+  boot. They have now been enabled and remain active; PostgreSQL, Redis, nginx,
+  and the DB-backup timer were already enabled. The intentionally paused Rust
+  shadow stream remains disabled. Recheck this state immediately before reboot.
+- Branding diagnosis: Lightsail is still at `v3.63.28`. Python `:8100`, Rust
+  `:8200`, and public `/api/brand` return default JSON with an empty login
+  background. Private bucket `brand.json` references `hero.jpg`; the running
+  apps lack the S3 readers, so the frontend receives no image URL. The app's
+  configured IAM user credentials in mode-600 `.env` successfully read both
+  private objects; only the host shell AWS CLI instance role receives 403.
+  Python integration passed the v3 critical path; Rust final full parity is in
+  progress.
+
 ## Goals (owner: Louis)
 
 1. **Keep prod trading.** Trading must actually be happening; stream warmup
