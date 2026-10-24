@@ -21,9 +21,11 @@ If this file and reality disagree, fix the file.
   `brand.json` and the custom login background. All four Block Public Access
   controls are enabled; anonymous object GET returns 403. Both host `.env`
   files have the bucket/region settings, but app code has not been deployed.
-- In-flight v3 release work adds Python S3 branding, a Lightsail/Fedora-aware
-  `service.sh status`, and a host-agnostic warmup watcher. The Rust S3 reader
-  is in `feature/s3-brand-assets-rust`. The v3 selected critical path passed
+- The v3.63.29 candidate on `release/v3.x` and `main` now includes Python S3
+  branding, Lightsail/Fedora-aware `service.sh status`, a host-agnostic
+  warmup watcher, and the Paper Trading deposit/withdraw contract fix. It has
+  not been tagged or deployed. The Rust S3 reader remains separate in
+  `feature/s3-brand-assets-rust`. The v3 selected critical path passed
   10,255 tests (88 skipped, 3 xfailed); Rust fmt, Clippy with warnings denied,
   and cargo tests passed. Initial full parity found `x..y` status mismatch and
   independent review found Rust accepted arbitrary extensions. Rust now matches
@@ -624,14 +626,14 @@ costs the ~2h quote warmup, so before deploying:
 ## In flight
 
 - **T-paper-deposit-fix (Codex, 2026-10-24; merged to `release/v3.x`
-  at `7ae383895` and forward-merged into main; not tagged/deployed)**: the
+  at `7ae383895` and forward-merged into main; included in the untagged
+  v3.63.29 candidate)**: the
   v3.63.28 Settings manager sent
   paper deposit/withdraw values as JSON, but the FastAPI routes take scalar
   query parameters. Added UI regressions for both actions and changed the
   authenticated UI requests to query parameters. Focused Vitest (4 tests),
   ESLint for the touched component/tests, and frontend `tsc --noEmit` pass.
   Exact-SHA independent review GO (#3122) and GATEPASS (#3085) are recorded.
-  Tag/deployment are still pending the next coordinated release decision.
 
 - **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
   credits)**: release tip 29f4e0a39 (v3.61.3) merged to main with 2 conflict
