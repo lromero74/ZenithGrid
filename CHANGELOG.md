@@ -14,13 +14,10 @@
 - Make the warmup monitor read both Lightsail systemd/Redis and Fedora
   Distrobox telemetry so it can track either production host, and retry
   transient SSH timeouts instead of exiting.
-
-## [Unreleased]
-
-### Fixed
-
 - Paper Trading deposits and withdrawals now send currency and amount using
   the query parameters expected by the API, with validation and failure tests.
+
+## [Unreleased]
 
 ## [v3.63.28] - 2026-10-23
 
