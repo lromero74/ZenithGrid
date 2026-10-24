@@ -22,10 +22,12 @@ The backend runs natively on Lightsail. Python web and trader use `zenithgrid-we
 **Production status (2026-10-24):** Python web/trader and Rust web are on
 `v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`. Rust
 stream is disabled. The trader recovered after a five-minute history restore,
-but warmup and evaluation recovery remain in progress. At 08:21 UTC warmup was
-13.0% with 496 gaps; paper bots were checking, but no post-restart paper trades
-were recorded. Host samples showed 43-50% CPU steal; the instance role could
-not read CloudWatch CPU-credit metrics. See [`HANDOFF.md`](HANDOFF.md) for
+but warmup and evaluation recovery remain in progress. At 08:32 UTC warmup was
+12.4% with 57 gaps; paper bots were checking, but no post-restart paper trades
+were recorded. A 08:35 UTC sample showed 34.6% CPU steal; the instance role could
+not read CloudWatch CPU-credit metrics. A 400ms Python close-sweep candidate
+passed the selected suite locally but is unreviewed and not deployed; no
+production CPU improvement is claimed. See [`HANDOFF.md`](HANDOFF.md) for
 current health, warmup, profile, and verification details.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
