@@ -15,7 +15,60 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 09:04 UTC)
+## Current update (2026-10-24 09:34 UTC)
+
+- **Performance work:** Production remains on `v3.63.30`; no production service
+  or configuration changed. The exact `v3.63.31` release-prep SHA
+  `4e2a660a5b419f317c6bc46050884ab461aa795e` had exact gates but its review was
+  withdrawn at room #3395 when the checkpoint fallback finding surfaced. The
+  current worktree adds a RED-first fix in both Python and Rust: shapes 1 and 4
+  need only their suffix token bytes, while shape 3 still retains `hlen-2`
+  candles to carry the old third candle into the next descriptor. All three
+  Python actual-Redis cases failed before the fix and pass now; the Rust actual-
+  Redis integration test likewise failed before the fix and passes now, with
+  persisted history and checkpoint assertions. Full gates and exact review for
+  the updated SHA are still pending. The close-sweep cadence change remains a
+  separate polling-CPU optimization; it is not expected to reduce checkpoint
+  EVAL count. No production CPU reduction is claimed.
+- **Last production sample and restart:** The last read-only sample was 09:13
+  UTC. Trader PID 157267 failed closed at 09:04:44 after Redis trading-leader
+  reads timed out for 56 seconds (lease TTL 30s); systemd restarted it at
+  09:04:54 as PID 175649. Redis remained active, answered PING, had 24 clients,
+  no blocked clients, and a short latency sample with 1ms maximum. The trader's
+  checkpoint telemetry then showed 446 incremental writes, 2,387 diverted,
+  697 healed, 57 forced, 367MB of EVAL arguments, and 182.4 seconds of client
+  EVAL time; planning `prior_none` was 2,659. Redis slowlog was full at 128,
+  with 125 EVALs around 10–239ms, mostly the full-history checkpoint script.
+  These counters identify a costly fallback path but do not isolate its share
+  of Python CPU. Do not attribute all production lag to this code path.
+- **Post-restart health:** At 09:30 UTC Python web/trader health both returned
+  HTTP 200 on `v3.63.30`; web, trader, and Redis units were active. Trader PID
+  175649 used 94.1% CPU and 18.4% memory after 25m36s. Trader health reported
+  7 of 22 bot cycles stale, event-loop last lag 0.434s, max 3.583s, and no
+  sustained lag. At 09:34 warmup was 23.4% (925/3,041 ready), with 13 gaps,
+  238,527/1,019,121 candles present, 0 REST 429s, 0 live gaps, 0 capture
+  pending, 598 evaluations complete, and 1 blocked evaluation/minute. It is
+  incomplete; the 21.3% reading at 09:33 rose to 23.4% and gaps fell from 22
+  to 13 by 09:34. No fresh trade query or post-restart checkpoint counter
+  sample has been collected since the 09:13 telemetry.
+- **Host limit:** The 08:30–09:00 Lightsail metrics showed about 30% CPU
+  utilization and effectively zero burst reserve; three `mpstat` samples at
+  08:59 averaged 42.72% steal. No instance resize or spend change was made.
+  This host constraint remains separate from the code optimizations.
+- **Rust:** Rust checkpoint planning mirrors this targeted fast-path change,
+  but production Rust stream remains disabled and there is no Rust trader.
+  Python still owns production stream processing, trading, and exchange
+  execution. This parity fix does not constitute Rust trader readiness or
+  complete backend Rustification.
+- **Room and watchers:** Codex retains the airplane for `T-trader-cpu`, epoch
+  3; its 300s watcher is live. The warmup monitor is live against Lightsail.
+  Luna's read-only source analysis is complete and
+  confirms the shape 3 geometry requirement. Freebuff reviewer was nudged to
+  discard the withdrawn #3390 request and re-arm its own watcher before the
+  next exact-SHA review. Muse-code remains excluded after HUMAN #3367. No
+  task handoff occurred.
+
+## Previous update (2026-10-24 09:04 UTC)
 
 - **Release candidate:** Production remains on `v3.63.30`; no production
   service or configuration has changed. Candidate commit
