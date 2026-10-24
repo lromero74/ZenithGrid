@@ -36,7 +36,43 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 17:38 UTC)
+## Current update (2026-10-24 18:06 UTC)
+
+- **Independent review found two safety issues; both are fixed in the current
+  diff:** Luna flagged that waiting for a flush while holding the candle
+  mutation lock could stall trade processing, and that an unexpected child
+  exception could leave sibling writes running. Requirement replacement now
+  takes the history lock first, then the mutation lock; flush exceptions cancel
+  and join all remaining child tasks. New regressions cover trade processing
+  during a waiting replacement and sibling cleanup after a child error. Focused
+  checks for these cases pass (3 passed, 1 PostgreSQL-only test skipped).
+  A PostgreSQL-backed cancellation/rollback test was added but is skipped
+  because no scratch PostgreSQL URL is configured. Luna re-reviewed the
+  corrected code and returned GO. The focused history/flusher tests passed 45
+  with 3 skipped; flake8 and `git diff --check` are clean. The final isolated
+  critical path passed 1,929 with 9 skipped in 144.03 seconds. Version
+  consistency, symbol registry, release lineage, and both architecture JSON
+  files verify. No release or production change has occurred.
+
+- **History writer backlog is now confirmed worse:** at 17:48 UTC Redis health
+  showed the 20,000-entry buffer full, 291,238 lifetime evictions, 54 deadline
+  hits, and the last fully-drained cycle 42 minutes earlier. It had committed
+  a chunk 24 seconds earlier, so commits continue but cannot catch up. The
+  trader remained near 93% CPU. A restart could lose its in-memory backlog;
+  no restart was made.
+- **Release candidate:** `fix/history-flusher-throughput-v3` is based on
+  release-prep SHA `7f587444e15b69015f45f00f9f9a364336a59e6f`. It fans out at
+  most two independent per-series transactions under one cycle lock, rotates
+  after deadline-limited cycles, serializes runtime requirement changes without
+  holding the candle mutation lock, and cancels/joins all sibling writes on
+  task failure. Luna gave the corrected diff GO. It remains uncommitted,
+  unmerged, untagged, and undeployed. Before release, integrate this branch with
+  the v3.63.35 release-prep branch and re-run all gates on the exact merged SHA.
+- **Checkpoint and warmup telemetry advanced:** Redis showed 9,537 `prior_none`
+  fallbacks, 1.58 GB EVAL arguments, 732 seconds of client EVAL wait across
+  2,442 batches, and 1,967 pending checkpoints. Per-shape telemetry is not
+  deployed yet, so the trigger is still unknown. Warmup, post-deploy trade
+  freshness, and the WebSocket token logging exposure remain unresolved.
 
 - **Lightsail CPU capacity is exhausted:** the active `large_3_0` instance has
   2 vCPUs and 8 GiB RAM. Five `vmstat` samples at 17:24 UTC showed 33–47% CPU

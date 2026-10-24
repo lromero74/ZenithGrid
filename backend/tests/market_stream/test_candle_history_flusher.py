@@ -493,7 +493,9 @@ class TestFlushProgressGauges:
         )
         calls = []
 
-        async def slow_first_chunk(factory, product_id, timeframe, candles, lookback):
+        async def slow_first_chunk(
+            factory, product_id, timeframe, candles, lookback, *, writer_lock_held=False
+        ):
             calls.append((product_id, timeframe))
             if len(calls) == 1:
                 await asyncio.sleep(0.3)

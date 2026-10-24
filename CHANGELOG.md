@@ -9,6 +9,11 @@
 - Report `prior_none` checkpoint fallbacks by incremental shape so production
   telemetry can identify which fast-path precondition drives those Redis
   payloads.
+- Flush durable candle history with at most two independent series writes at
+  once, and rotate the series scan after deadline-limited cycles so slow early
+  keys cannot starve later keys. Runtime requirement replacement waits for the
+  active flush to finish before taking the candle mutation lock, so an
+  in-flight trim cannot use stale lookback limits or stall trade processing.
 
 ## [v3.63.34] - 2026-10-24
 
