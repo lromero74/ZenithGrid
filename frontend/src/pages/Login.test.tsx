@@ -39,11 +39,11 @@ vi.mock('../hooks/useCapsLock', () => ({ useCapsLock: () => false }))
 import Login from './Login'
 
 describe('Login brand background', () => {
-  test('renders the configured photo at a visible opacity', () => {
+  test('renders the configured photo at a clearly visible opacity', () => {
     render(<Login />)
 
     const background = screen.getByTestId('login-brand-background')
     expect(background).toHaveStyle({ backgroundImage: 'url("/api/brand/images/hero.jpg")' })
-    expect(background).toHaveClass('opacity-20')
+    expect(background).toHaveClass('opacity-40')
   })
 })

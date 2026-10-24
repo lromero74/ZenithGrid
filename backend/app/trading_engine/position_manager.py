@@ -9,7 +9,7 @@ Handles position CRUD operations:
 
 from app.utils.timeutil import utcnow
 from datetime import datetime, timedelta
-from typing import List, Optional
+from typing import List, Mapping, Optional
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -251,7 +251,12 @@ async def get_deal_cooldown_remaining(
     return max(cooldown_seconds - (checked_at - closed_at).total_seconds(), 0)
 
 
-def all_positions_exhausted_safety_orders(positions: List[Position], max_safety_orders: int) -> bool:
+def all_positions_exhausted_safety_orders(
+    positions: List[Position],
+    max_safety_orders: int,
+    *,
+    entry_trade_level_totals: Mapping[int, int] | None = None,
+) -> bool:
     """Check if every position has used all its safety orders.
 
     Uses count_deployed_safety_orders/entry_trades_for_position (the canonical
@@ -266,7 +271,12 @@ def all_positions_exhausted_safety_orders(positions: List[Position], max_safety_
     if not positions:
         return True  # No positions = allowed to open first one
     for pos in positions:
-        safety_count = count_deployed_safety_orders(entry_trades_for_position(pos))
+        if entry_trade_level_totals is None:
+            safety_count = count_deployed_safety_orders(entry_trades_for_position(pos))
+        else:
+            safety_count = count_deployed_safety_orders(
+                (), total_levels=entry_trade_level_totals.get(pos.id, 0),
+            )
         if safety_count < max_safety_orders:
             return False
     return True

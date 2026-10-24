@@ -4,6 +4,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.market_stream.requirements import StreamRequirementLoader
@@ -11,7 +12,7 @@ from app.market_stream.invalidation import (
     STREAM_SUBSCRIPTION_INVALIDATION_CHANNEL,
     StreamSubscriptionInvalidationPublisher,
 )
-from app.models import Account, AccountMembership, Bot, BotProduct, Position, User
+from app.models import Account, AccountMembership, Bot, BotProduct, Position, Trade, User
 from app.services.candle_requirements import build_bot_candle_requirements
 from app.utils.timeutil import utcnow
 
@@ -1037,3 +1038,184 @@ async def test_loader_does_not_enroll_opted_in_unsupported_execution_market(db_s
 
     loader = StreamRequirementLoader(session_factory=session_factory)
     assert (await loader.load_subscription_index({'BTC-USD'})).subscriptions == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["long", "short"])
+@pytest.mark.parametrize(("max_safety_orders", "expect_base_phase"), [(2, True), (3, False)])
+async def test_open_position_trade_aggregation_preserves_phase_requirements(
+    db_session, direction, max_safety_orders, expect_base_phase,
+):
+    user = User(email="stream-no-trade-overfetch@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add(user)
+    await db_session.flush()
+    account = Account(user_id=user.id, name="Coinbase", type="cex", exchange="coinbase", is_active=True)
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=user.id,
+        account_id=account.id,
+        name="Open position trade projection",
+        strategy_type="indicator_based",
+        strategy_config={
+            "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+            "take_profit_conditions": [{"indicator": "macd", "timeframe": "FIVE_MINUTE"}],
+            "max_simultaneous_same_pair": 2,
+            "max_safety_orders": max_safety_orders,
+        },
+        product_ids=["BTC-USD"],
+        is_active=True,
+    )
+    db_session.add(bot)
+    await db_session.flush()
+    position = Position(
+        bot_id=bot.id,
+        account_id=account.id,
+        user_id=user.id,
+        product_id="BTC-USD",
+        status="open",
+        direction=direction,
+    )
+    db_session.add(position)
+    await db_session.flush()
+    entry_side = "sell" if direction == "short" else "buy"
+    exit_side = "buy" if direction == "short" else "sell"
+    base_trade = Trade(
+        position_id=position.id,
+        side=entry_side,
+        quote_amount=100.0,
+        base_amount=0.1,
+        price=1000.0,
+        trade_type="initial",
+        dca_levels=1,
+        fee_quote=1.0,
+        trigger_reason="initial order",
+    )
+    cascade_trade = Trade(
+        position_id=position.id,
+        side=entry_side,
+        quote_amount=200.0,
+        base_amount=0.2,
+        price=900.0,
+        trade_type="dca",
+        dca_levels=2,
+    )
+    closing_trade = Trade(
+        position_id=position.id,
+        side=exit_side,
+        quote_amount=100.0,
+        base_amount=0.1,
+        price=1100.0,
+        trade_type="sell" if direction == "long" else "buy",
+        dca_levels=50,
+    )
+    db_session.add_all([base_trade, cascade_trade, closing_trade])
+    await db_session.flush()
+    for trade in (base_trade, cascade_trade, closing_trade):
+        db_session.expire(trade)
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        requirement_builder=lambda _bot, pairs: {
+            (pair, timeframe): 100
+            for pair in pairs
+            for timeframe in ("ONE_MINUTE", "FIVE_MINUTE")
+        },
+        stable_pair_predicate=lambda _pair: False,
+    )
+    index = await loader.load_subscription_index({"BTC-USD"})
+
+    subscription = index.subscription_for_bot(bot.id)
+    assert subscription.account_id == account.id
+    assert subscription.open_position_product_ids == ("BTC-USD",)
+    expected_evaluation_requirements = [("BTC-USD", "FIVE_MINUTE", 100)]
+    if expect_base_phase:
+        expected_evaluation_requirements.append(("BTC-USD", "ONE_MINUTE", 100))
+    assert subscription.evaluation_requirements == tuple(expected_evaluation_requirements)
+    assert "trades" in sa_inspect(position).unloaded
+
+
+@pytest.mark.asyncio
+async def test_open_position_trade_aggregation_isolated_by_account_and_user(db_session):
+    owner = User(email="stream-trade-scope-owner@example.com", hashed_password="x", created_at=utcnow())
+    outsider = User(email="stream-trade-scope-outsider@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add_all([owner, outsider])
+    await db_session.flush()
+    accounts = [
+        Account(user_id=owner.id, name="Owner A", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=owner.id, name="Owner B", type="cex", exchange="coinbase", is_active=True),
+        Account(user_id=outsider.id, name="Outsider", type="cex", exchange="coinbase", is_active=True),
+    ]
+    db_session.add_all(accounts)
+    await db_session.flush()
+    bots = [
+        Bot(
+            user_id=user.id,
+            account_id=account.id,
+            name=name,
+            strategy_type="indicator_based",
+            strategy_config={
+                "base_order_conditions": [{"indicator": "rsi", "timeframe": "ONE_MINUTE"}],
+                "take_profit_conditions": [{"indicator": "macd", "timeframe": "FIVE_MINUTE"}],
+                "max_simultaneous_same_pair": 2,
+                "max_safety_orders": 2,
+            },
+            product_ids=["BTC-USD"],
+            is_active=True,
+        )
+        for user, account, name in (
+            (owner, accounts[0], "Primary"),
+            (owner, accounts[1], "Same user other account"),
+            (outsider, accounts[2], "Different user"),
+        )
+    ]
+    db_session.add_all(bots)
+    await db_session.flush()
+    positions = [
+        Position(
+            bot_id=bot.id,
+            account_id=bot.account_id,
+            user_id=bot.user_id,
+            product_id="BTC-USD",
+            status="open",
+            direction="long",
+        )
+        for bot in bots
+    ]
+    db_session.add_all(positions)
+    await db_session.flush()
+    for position, deployed_levels in zip(positions, (1, 3, 3)):
+        db_session.add(Trade(
+            position_id=position.id,
+            side="buy",
+            quote_amount=100.0,
+            base_amount=0.1,
+            price=1000.0,
+            trade_type="initial",
+            dca_levels=deployed_levels,
+        ))
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session_factory():
+        yield db_session
+
+    loader = StreamRequirementLoader(
+        session_factory=session_factory,
+        category_filter=AsyncMock(),
+        stable_pair_predicate=lambda _pair: False,
+    )
+    index = await loader.load_subscription_index({"BTC-USD"})
+
+    for bot, account in zip(bots, accounts):
+        subscription = index.subscription_for_bot(bot.id)
+        assert subscription.account_id == account.id
+        expected = (("BTC-USD", "FIVE_MINUTE", 200),)
+        if bot.id != bots[0].id:
+            expected = (("BTC-USD", "FIVE_MINUTE", 200), ("BTC-USD", "ONE_MINUTE", 200))
+        assert subscription.evaluation_requirements == expected
