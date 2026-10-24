@@ -225,7 +225,10 @@ the stale snapshot's data into a live trader.
    `--backend` stops both application roles, runs migrations, and starts them.
    The branding release has no schema migration, so use `--web-only` to avoid
    resetting trader warmup. The shipper verifies the restarted role reports
-   the requested tag.
+   the requested tag. Backend health checks wait up to 420 seconds by default
+   for trader startup; set `HEALTH_TIMEOUT_SECONDS` to override this bound.
+   Passing health is only a startup gate: continue to monitor warmup and fresh
+   account-scoped trading activity before declaring the deploy successful.
 3. Ship the exact Rust tag with the Lightsail native-systemd shipper, passing
    the Python release tag expected by the host's shared version endpoint:
 

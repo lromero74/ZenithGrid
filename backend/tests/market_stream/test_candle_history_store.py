@@ -21,6 +21,7 @@ from app.market_stream.candle_history_store import (
 )
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
+from app.models.trading import StreamCandleHistory
 from app.market_stream.warmup import WarmupProgressTracker
 from app.utils.candle_utils import TIMEFRAME_MAP
 
@@ -106,6 +107,100 @@ class TestPersistAndLoad:
         assert loaded[("BTC-USD", "FIVE_MINUTE")] == tuple(candles)
 
     @pytest.mark.asyncio
+    async def test_load_history_windows_uses_one_select_for_many_series(self, async_engine):
+        from sqlalchemy import event
+
+        factory = _session_factory(async_engine)
+        lookbacks = {
+            (f"ASSET{index}-USD", "FIVE_MINUTE"): 1 + index % 5
+            for index in range(12)
+        }
+        stored_starts = [BASE_START + 300 * index for index in range(11)]
+        for product_id, timeframe in lookbacks:
+            await persist_one_series(
+                factory,
+                product_id,
+                timeframe,
+                _series(stored_starts, product_id=product_id, timeframe=timeframe),
+                lookback=10,
+            )
+
+        select_count = 0
+        orm_load_count = 0
+
+        def count_selects(conn, cursor, statement, parameters, context, executemany):
+            nonlocal select_count
+            if statement.lstrip().upper().startswith(("SELECT", "WITH")):
+                select_count += 1
+
+        def count_orm_loads(_instance, _context):
+            nonlocal orm_load_count
+            orm_load_count += 1
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", count_selects)
+        event.listen(StreamCandleHistory, "load", count_orm_loads)
+        try:
+            loaded = await load_history_windows(factory, lookbacks)
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", count_selects)
+            event.remove(StreamCandleHistory, "load", count_orm_loads)
+
+        assert select_count == 1
+        assert orm_load_count == 0
+        for key, lookback in lookbacks.items():
+            assert [candle.start for candle in loaded[key]] == stored_starts[-(lookback + 1):]
+
+    @pytest.mark.asyncio
+    async def test_load_history_windows_splits_at_safe_bind_limit(self, async_engine):
+        from sqlalchemy import event
+
+        factory = _session_factory(async_engine)
+        lookbacks = {
+            (f"ASSET{index}-USD", "FIVE_MINUTE"): 1
+            for index in range(191)
+        }
+        async with factory() as session:
+            session.add_all(
+                StreamCandleHistory(
+                    exchange="coinbase",
+                    product_id=product_id,
+                    timeframe=timeframe,
+                    start=BASE_START,
+                    open=Decimal("100"),
+                    high=Decimal("101"),
+                    low=Decimal("99"),
+                    close=Decimal("100"),
+                    volume=Decimal("1"),
+                    trade_count=1,
+                    is_synthetic=False,
+                    synthetic_count=0,
+                    synthetic_total=0,
+                )
+                for product_id, timeframe in lookbacks
+            )
+            await session.commit()
+
+        select_count = 0
+        max_bind_count = 0
+
+        def count_selects(conn, cursor, statement, parameters, context, executemany):
+            nonlocal select_count, max_bind_count
+            if statement.lstrip().upper().startswith(("SELECT", "WITH")):
+                select_count += 1
+                max_bind_count = max(max_bind_count, len(parameters))
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", count_selects)
+        try:
+            loaded = await load_history_windows(factory, lookbacks)
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", count_selects)
+
+        assert select_count == 2
+        assert max_bind_count <= 999
+        assert len(loaded) == 191
+        assert all(len(candles) == 1 for candles in loaded.values())
+
+    @pytest.mark.asyncio
     async def test_trim_on_write_bounds_series_to_window(self, async_engine):
         factory = _session_factory(async_engine)
         lookbacks = {("BTC-USD", "FIVE_MINUTE"): 5}
@@ -141,6 +236,70 @@ class TestPersistAndLoad:
 
         assert len(loaded[("BTC-USD", "FIVE_MINUTE")]) == 1
         assert loaded[("BTC-USD", "FIVE_MINUTE")][0].close == Decimal("99.95")
+
+    @pytest.mark.asyncio
+    async def test_persist_many_candles_batches_upsert_statements(self, async_engine):
+        from sqlalchemy import event
+
+        factory = _session_factory(async_engine)
+        candles = _series([BASE_START + 300 * index for index in range(121)])
+        insert_count = 0
+
+        def count_inserts(conn, cursor, statement, parameters, context, executemany):
+            nonlocal insert_count
+            if statement.lstrip().upper().startswith("INSERT"):
+                insert_count += 1
+
+        event.listen(async_engine.sync_engine, "before_cursor_execute", count_inserts)
+        try:
+            written = await persist_one_series(
+                factory, "BTC-USD", "FIVE_MINUTE", candles, lookback=121
+            )
+        finally:
+            event.remove(async_engine.sync_engine, "before_cursor_execute", count_inserts)
+
+        assert written == len(candles)
+        assert insert_count == 3  # SQLite chunks are bounded at 60 rows.
+
+    @pytest.mark.asyncio
+    async def test_persist_duplicate_starts_keeps_last_candle(self, async_engine):
+        factory = _session_factory(async_engine)
+        first = _candle(BASE_START, close="100")
+        last = _candle(BASE_START, close="101")
+
+        written = await persist_one_series(
+            factory, "BTC-USD", "FIVE_MINUTE", [first, last], lookback=5
+        )
+        loaded = await load_history_windows(factory, {("BTC-USD", "FIVE_MINUTE"): 5})
+
+        assert written == 2
+        assert len(loaded[("BTC-USD", "FIVE_MINUTE")]) == 1
+        assert loaded[("BTC-USD", "FIVE_MINUTE")][0].close == Decimal("101")
+
+    @pytest.mark.asyncio
+    async def test_multirow_upsert_updates_each_conflicting_candle(self, async_engine):
+        factory = _session_factory(async_engine)
+        starts = [BASE_START, BASE_START + 300]
+        await persist_one_series(
+            factory,
+            "BTC-USD",
+            "FIVE_MINUTE",
+            [_candle(starts[0], close="100"), _candle(starts[1], close="101")],
+            lookback=5,
+        )
+
+        await persist_one_series(
+            factory,
+            "BTC-USD",
+            "FIVE_MINUTE",
+            [_candle(starts[0], close="100.2"), _candle(starts[1], close="100.3")],
+            lookback=5,
+        )
+        loaded = await load_history_windows(factory, {("BTC-USD", "FIVE_MINUTE"): 5})
+
+        assert [candle.close for candle in loaded[("BTC-USD", "FIVE_MINUTE")]] == [
+            Decimal("100.2"), Decimal("100.3")
+        ]
 
 
 class TestRestartResume:

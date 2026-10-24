@@ -587,9 +587,9 @@ class TestDeterministicSeriesOrder:
         real_upsert = store._upsert_statement
         seen: list[str] = []
 
-        def _recording(dialect_name, record):
-            seen.append(record.product_id)
-            return real_upsert(dialect_name, record)
+        def _recording(dialect_name, records):
+            seen.extend(record.product_id for record in records)
+            return real_upsert(dialect_name, records)
 
         monkeypatch.setattr(store, "_upsert_statement", _recording)
 
@@ -605,10 +605,10 @@ class TestDeterministicSeriesOrder:
 
 class TestBatchAtomicity:
     @pytest.mark.asyncio
-    async def test_crash_mid_series_rolls_back_the_series(
+    async def test_crash_in_later_upsert_batch_rolls_back_the_series(
         self, async_engine, monkeypatch
     ):
-        """A mid-series crash rolls back that series' transaction.
+        """A later upsert-batch failure rolls back earlier writes in its transaction.
 
         One transaction per chunk: the store stays strict (the failed series
         raises) while the flusher keeps the failed chunk buffered for the
@@ -620,22 +620,22 @@ class TestBatchAtomicity:
         real_upsert = store._upsert_statement
         calls = 0
 
-        def _fail_on_second(dialect_name, record):
+        def _fail_on_second_batch(dialect_name, records):
             nonlocal calls
             calls += 1
             if calls >= 2:
-                raise RuntimeError("crash mid-series")
-            return real_upsert(dialect_name, record)
+                raise RuntimeError("crash in later upsert batch")
+            return real_upsert(dialect_name, records)
 
-        monkeypatch.setattr(store, "_upsert_statement", _fail_on_second)
+        monkeypatch.setattr(store, "_upsert_statement", _fail_on_second_batch)
 
-        with pytest.raises(RuntimeError, match="crash mid-series"):
+        with pytest.raises(RuntimeError, match="crash in later upsert batch"):
             await persist_one_series(
                 factory,
                 "BTC-USD",
                 "FIVE_MINUTE",
-                _series([BASE_START, BASE_START + 300]),
-                5,
+                _series([BASE_START + 300 * index for index in range(61)]),
+                61,
             )
 
         async with factory() as session:
