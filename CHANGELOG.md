@@ -16,6 +16,8 @@
   transient SSH timeouts instead of exiting.
 - Paper Trading deposits and withdrawals now send currency and amount using
   the query parameters expected by the API, with validation and failure tests.
+- Add a Lightsail web-only Python ship path, native Rust web activation with
+  rollback and route-map verification, and a Fedora/Lightsail switch checklist.
 
 ## [Unreleased]
 

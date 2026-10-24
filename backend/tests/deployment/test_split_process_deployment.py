@@ -52,6 +52,42 @@ def test_ship_script_migrates_between_stop_and_start_for_backend_mode():
     assert stop_index < migrate_index < start_index
 
 
+def test_ship_script_supports_app_only_without_migrating():
+    script = (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+    assert "--app-only" in script
+    app_only_block = script.split(
+        'echo "Restarting web and trader services without database migrations..."', 1
+    )[1]
+    app_only_block = app_only_block.split('\nelif [ "$MODE" = "--web-only" ]; then', 1)[0]
+    assert "restart zenithgrid-web.service zenithgrid-trader.service" in app_only_block
+    assert "systemctl stop" not in app_only_block
+    assert "update.py --migrate-only" not in app_only_block
+
+
+def test_ship_script_supports_web_only_without_restarting_trader():
+    script = (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+    assert "--web-only" in script
+    web_only_block = script.split('elif [ "$MODE" = "--web-only" ]; then', 1)[1]
+    web_only_block = web_only_block.split('\nfi\n\necho "Verifying production..."', 1)[0]
+    assert "restart zenithgrid-web.service" in web_only_block
+    assert "zenithgrid-trader.service" not in web_only_block
+    assert "systemctl stop" not in web_only_block
+    assert "update.py --migrate-only" not in web_only_block
+
+
+def test_ship_script_preflights_web_only_unit_before_uploading_artifacts():
+    script = (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+    preflight = script.split('if [ "$MODE" = "--web-only" ]; then', 1)[1]
+    preflight = preflight.split("fi", 1)[0]
+    assert "systemctl is-enabled --quiet zenithgrid-web.service" in preflight
+    assert script.index("systemctl is-enabled --quiet zenithgrid-web.service") < script.index(
+        'echo "Creating an off-host Git bundle'
+    )
+
+
 def test_ship_script_requires_explicit_ssh_target():
     # The old default (`zenithgrid-ls`) is a dead alias, and the standby must never be
     # shipped to by accident — so an unset SSH_TARGET fails fast, before any build or ssh.
@@ -63,3 +99,12 @@ def test_ship_script_requires_explicit_ssh_target():
     assert result.returncode != 0
     assert "SSH_TARGET" in result.stderr
     assert "zenithgrid-ls" not in (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+
+def test_lightsail_ship_script_transfers_release_git_bundle_off_host():
+    script = (DEPLOYMENT / "ship-lightsail.sh").read_text()
+
+    assert "git bundle create" in script
+    assert "release.bundle" in script
+    assert " fetch /tmp/zenithgrid-$VERSION.bundle " in script
+    assert " fetch origin " not in script

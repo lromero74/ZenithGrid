@@ -10,7 +10,11 @@ Migrate live ZenithGrid production (`bigtruckincrypto.com`,
 skill argument: `lightsail`, `fedora.local`, or `ec2`. Read
 `docs/DEPLOYMENT.md` (topology, per-host delta table, failback runbook) and
 `docs/DB_BACKUPS.md` (S3 relay, timer, WAL) first — they are authoritative;
-this skill adds the decision flow, not a second runbook.
+this skill adds the decision flow, not a second runbook. Use
+`docs/PRODUCTION_HOST_SWITCH.md` as the canonical end-to-end checklist for
+both promotion and failback; keep it current when a cutover reveals a missing
+prerequisite. The deployment and backup docs remain the host-specific
+reference.
 
 ## Hard invariants (never violate)
 

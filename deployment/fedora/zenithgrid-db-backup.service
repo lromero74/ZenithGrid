@@ -1,0 +1,14 @@
+# Nightly full backup from the Fedora production Distrobox.
+[Unit]
+Description=ZenithGrid production DB backup (nightly full to S3)
+After=network-online.target zenithgrid-postgres.service
+Wants=network-online.target zenithgrid-postgres.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60min
+Environment=PATH=/usr/pgsql-16/bin:/usr/bin:/bin:/usr/local/bin
+Environment=BACKEND_ENV=/home/louis/.config/zenithgrid-backup/backup-db.env
+Environment=PGPASSFILE=/home/louis/.config/zenithgrid-backup/pgpass
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/louis/.config/zenithgrid-backup/aws-creds
+ExecStart=/usr/bin/distrobox enter --name zenith-box --no-tty -- /bin/bash /home/louis/ZenithGrid/scripts/prod-db-backup.sh
