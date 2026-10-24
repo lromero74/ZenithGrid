@@ -36,7 +36,56 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 10:58 UTC)
+## Current update (2026-10-24 15:01 UTC)
+
+- **Fedora is now safe-stated; Lightsail is the only active trader.** The
+  approved Lightsail production move was already complete, but Fedora's user
+  target had restarted its trader and its PostgreSQL WAL archiver and backup
+  timer were also active. Fedora PostgreSQL had `archive_mode=on` pointed at
+  the shared S3 WAL prefix. Stopped and disabled the Fedora target, Python/Rust
+  app units, PostgreSQL, Redis, backup timer, and trader/stack watchdog timers.
+  Verified all checked units inactive/disabled and no 5433/6379/8100/8101/8200
+  listeners. Lightsail remains active; no DNS, database contents, snapshots,
+  or Lightsail service state was changed. The Fedora database files remain for
+  a future documented failback; its old data is stale and must be freshly
+  reconciled before any failback.
+- **Lightsail trading remains severely delayed:** At 15:00 UTC Python
+  `v3.63.32` trader PID 260230 had restarted at 14:51:17 (systemd
+  `NRestarts=7`), using about 91% CPU and 1.33 GB RSS. Health returned HTTP
+  200, but nine bot-cycle records each showed only one completed cycle and one
+  was stale. The account-scoped `trading.trades` → `trading.positions` query
+  found no trades in the preceding hour. Logs showed blocked evaluations for
+  warming/insufficient history, repeated delayed candle checkpoint delivery,
+  and a timeout. Three `vmstat` samples showed 27–42% CPU steal. These
+  observations support ongoing contention/backlog; they do not prove a single
+  root cause or a Rust performance gain.
+- **Live stream and branding endpoints work:** Redis stream health at 15:01
+  showed 110,184 messages, zero parse failures or sequence gaps, and fresh
+  messages; one sampled product was stale. Public `/api/brand` returns
+  `hero.jpg` and the public image route returns HTTP 200 `image/jpeg` (46,759
+  bytes). The deployed `v3.63.32` login still uses `opacity-20`; the candidate
+  raises this to `opacity-40`. The route and asset are verified, but the
+  on-screen result remains unverified because browser visual access was
+  denied.
+- **Combined candidate:** `fix/stream-position-overfetch-v3` is based on
+  `v3.63.32`, with changelog and architecture index prepared for `v3.63.33`.
+  Luna gave code GO in room #3708 before the latest host-state/version-doc
+  edits; the updated exact diff has a fresh review request pending. The
+  change groups entry-level DCA totals by selected open `(bot_id,
+  account_id)` positions rather than hydrating `Position.trades`; its tests
+  cover both directions, cascade thresholds, opposite-side closes, unloaded
+  relationships, and cross-account isolation. The login opacity change is
+  included. Final combined gates have not passed on this exact diff; no release
+  or deploy has occurred.
+- **Next:** Run final critical-path and release gates on the exact diff
+  (`check_version_consistency.py --expected v3.63.33` before tagging), then
+  proceed with the approved v3 release if they pass. The first gate attempt
+  was interrupted after 4,412 backend tests and the focused login tests
+  passed; it produced no GATEPASS. Track warmup and account-scoped paper trades
+  after any trader restart. Do not report
+  performance recovery until repeated cycles and fresh trades are verified.
+
+## Previous update (2026-10-24 10:58 UTC)
 
 - **Trader remains responsive but operationally degraded:** At 10:58:47 the
   `v3.63.31` trader returned HTTP 200, about 23 minutes after PID 201921

@@ -325,6 +325,11 @@ class TestSafetyOrderLevelCount:
         dca.dca_levels = None
         assert count_deployed_safety_orders([base, dca]) == 1
 
+    def test_helper_accepts_preaggregated_entry_levels(self):
+        from app.strategies.safety_order_calculator import count_deployed_safety_orders
+        assert count_deployed_safety_orders([], total_levels=4) == 3
+        assert count_deployed_safety_orders([], total_levels=0) == 0
+
     @pytest.mark.asyncio
     async def test_cascade_records_level_count_in_signal(self):
         """A 3-level cascade must stamp signal_data['dca_levels'] = 3 so the

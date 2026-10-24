@@ -19,27 +19,28 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 10:58 UTC):** Python `v3.63.31` remains the
-trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
-the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
-the trader as PID 201921 at 10:35:47. At 10:58:47 trader health returned HTTP
-200 with 923 event-loop samples (last 0.438s, max 5.388s,
-`sustained=false`); CPU was 90.4% and RSS 1.47 GB. Nineteen bot cycle records
-were present, none had a second completed cycle, ten were stale, and the
-slowest completed cycle was 821s. Logs showed cycle phase budget exhaustion,
-repeated 25s market-data timeouts, delayed checkpoint delivery (up to 1,003
-candles retained), and blocked evaluations. No post-restart trades were
-verified. A 10:55 `vmstat` sample showed 41–61% CPU steal across three
-intervals. Thirty five-minute CloudWatch datapoints from 08:30–11:00Z showed
-CPU utilization of 29.676–30.326% and `BurstCapacityPercentage` of
-0.0000185–0.0001032%, effectively exhausted. This is consistent with the
-`t3.large` holding at baseline CPU and explains the contention signal, but it
-does not establish that host capacity is the only cause of slow cycles. Warmup
-was 20.3% (816/3,059 ready), with 21 gaps, zero REST 429s, and remained
-incomplete. This sample does not establish restored trading or resolve the
-unknown 10:35 lease-loss cause. Preserve fail-closed semantics. Rust close-feed
-freshness, candle parity, shared physical REST ownership, 24h OHLCV agreement,
-48h paper canary, and rollback drill remain cutover blockers. See
+**Production status (2026-10-24 15:01 UTC):** Lightsail is production on
+Python `v3.63.32` / Rust web `rust-0.9.45`. Fedora's target, Python/Rust
+app units, PostgreSQL, Redis, backup timer, and trader/stack watchdog timers
+were stopped and disabled after a Fedora trader was found active alongside
+Lightsail. Fedora PostgreSQL had `archive_mode=on` configured for the shared
+S3 WAL prefix; its database and backup services are now inactive, leaving
+Lightsail as the only active writer. Fedora database files remain stale and
+require fresh failback reconciliation. The Lightsail trader PID 260230
+started at 14:51:17 UTC (`NRestarts=7`), used about 91% CPU / 1.33 GB RSS,
+and returned HTTP 200. Nine bot records each showed one completed cycle; one
+was stale. An account-scoped query found no trades in the prior hour. Logs
+showed blocked warmup evaluations, delayed checkpoints, and a timeout; three
+CPU samples showed 27–42% steal. This supports serious contention and backlog
+without establishing a single cause. The live stream had 110,184 messages
+with no parse failures or sequence gaps; one sampled product was stale.
+The private-S3 brand API and image route return `hero.jpg` and HTTP 200
+`image/jpeg`, but the deployed login still uses `opacity-20`; the candidate
+raises it to `opacity-40`. The exact reviewed SQL aggregate plus login change
+is not deployed, and its final combined gates remain pending. Rust
+close-feed freshness, candle parity, shared physical REST ownership, 24h
+OHLCV agreement, 48h paper canary, and rollback drill remain cutover blockers.
+See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
 for incident history and next checks.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
