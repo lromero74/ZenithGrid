@@ -6,6 +6,8 @@ Wants=network-online.target postgresql.service
 
 [Service]
 Type=oneshot
+User=ubuntu
+Group=ubuntu
 TimeoutStartSec=60min
 Environment=PATH=/usr/bin:/bin:/usr/local/bin
 Environment=BACKEND_ENV=/home/ubuntu/.config/zenithgrid-backup/backup-db.env
