@@ -32,12 +32,13 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::AppState;
 use crate::access::accessible_account_ids;
@@ -474,64 +475,54 @@ async fn get_changelog(
 // Brand image (public static file with traversal protection)
 // ---------------------------------------------------------------------------
 
-/// brand_service.get_brand_images_dir: the custom images dir when it exists
-/// and is non-empty, else the template one.
-fn brand_images_dir(repo_root: &std::path::Path) -> std::path::PathBuf {
-    let custom = repo_root.join("branding/custom/images");
-    if custom.is_dir()
-        && std::fs::read_dir(&custom).is_ok_and(|mut entries| entries.next().is_some())
-    {
-        return custom;
-    }
-    repo_root.join("branding/template/images")
-}
-
-fn image_mime(filename: &str) -> &'static str {
-    match filename
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_lowercase()
-        .as_str()
-    {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "svg" => "image/svg+xml",
-        "webp" => "image/webp",
-        "ico" => "image/x-icon",
-        _ => "application/octet-stream",
-    }
-}
-
 /// GET /api/brand/images/{filename} (public: needed for the login page)
 async fn get_brand_image(
     State(state): State<AppState>,
     Path(filename): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
-    // Reject traversal shapes outright (clearer 400), mirroring Python's
-    // chained replaces; the resolve-and-contain check below catches the rest
-    // (e.g. a symlink inside the images dir pointing outside it).
-    let safe_name = filename.replace(['/', '\\'], "").replace("..", "");
-    if safe_name.is_empty() || safe_name != filename {
+    if !crate::brand::is_safe_filename(&filename) {
         return Err(ApiError::bad_request("Invalid filename"));
     }
-    let root = brand_images_dir(state.version.repo_root());
-    let resolved_root = root.canonicalize().unwrap_or(root);
-    let candidate = resolved_root.join(&safe_name);
-    let resolved = candidate.canonicalize().ok();
-    let inside = resolved
-        .as_ref()
-        .is_some_and(|r| r.starts_with(&resolved_root));
-    if !inside || resolved.as_ref().is_none_or(|r| !r.is_file()) {
-        return Err(ApiError::not_found("Image not found"));
+    let image = match state.brand_assets.image(&filename).await {
+        Ok(Some(image)) => image,
+        Ok(None) => return Err(ApiError::not_found("Image not found")),
+        Err(error) => {
+            tracing::warn!("Brand image storage unavailable: {error}");
+            return Err(ApiError::service_unavailable(
+                "Brand image storage is unavailable",
+            ));
+        }
+    };
+    let etag = format!("\"{:x}\"", Sha256::digest(&image.bytes));
+    let cache_control = "private, max-age=300";
+    if if_none_match(&headers, &etag) {
+        return Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, etag)
+            .header(header::CACHE_CONTROL, cache_control)
+            .body(axum::body::Body::empty())
+            .map_err(ApiError::internal);
     }
-    let bytes = std::fs::read(resolved.expect("checked")).map_err(ApiError::internal)?;
     Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, image_mime(&safe_name))
-        .body(axum::body::Body::from(bytes))
+        .header(header::CONTENT_TYPE, image.content_type)
+        .header(header::CACHE_CONTROL, cache_control)
+        .header(header::ETAG, etag)
+        .body(axum::body::Body::from(image.bytes))
         .map_err(ApiError::internal)
+}
+
+fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|candidate| {
+                let candidate = candidate.trim();
+                candidate == "*" || candidate == etag || candidate.strip_prefix("W/") == Some(etag)
+            })
+        })
 }
 
 // ---------------------------------------------------------------------------

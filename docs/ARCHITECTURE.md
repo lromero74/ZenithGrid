@@ -19,29 +19,86 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 10:58 UTC):** Python `v3.63.31` remains the
+**Production status (2026-10-24 12:01 UTC):** Python `v3.63.31` remains the
 trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
 the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
-the trader as PID 201921 at 10:35:47. At 10:58:47 trader health returned HTTP
-200 with 923 event-loop samples (last 0.438s, max 5.388s,
-`sustained=false`); CPU was 90.4% and RSS 1.47 GB. Nineteen bot cycle records
-were present, none had a second completed cycle, ten were stale, and the
-slowest completed cycle was 821s. Logs showed cycle phase budget exhaustion,
-repeated 25s market-data timeouts, delayed checkpoint delivery (up to 1,003
-candles retained), and blocked evaluations. No post-restart trades were
-verified. A 10:55 `vmstat` sample showed 41–61% CPU steal across three
-intervals. Thirty five-minute CloudWatch datapoints from 08:30–11:00Z showed
-CPU utilization of 29.676–30.326% and `BurstCapacityPercentage` of
-0.0000185–0.0001032%, effectively exhausted. This is consistent with the
-`t3.large` holding at baseline CPU and explains the contention signal, but it
-does not establish that host capacity is the only cause of slow cycles. Warmup
-was 20.3% (816/3,059 ready), with 21 gaps, zero REST 429s, and remained
-incomplete. This sample does not establish restored trading or resolve the
-unknown 10:35 lease-loss cause. Preserve fail-closed semantics. Rust close-feed
-freshness, candle parity, shared physical REST ownership, 24h OHLCV agreement,
-48h paper canary, and rollback drill remain cutover blockers. See
+the trader as PID 201921 at 10:35:47. At 11:40:43 the trader used 93.0% CPU
+and 1.54 GB RSS; three `vmstat` intervals showed 38–43% CPU steal. Python web,
+trader, and Rust health returned HTTP 200 (0.07s, 0.32s, and 0.003s).
+At 12:01 the stream health snapshot showed warmup 38.5% (1,536/2,952 series
+ready), 79 gaps, and incomplete; 389,452/1,011,492 candles were present.
+Checkpoint telemetry showed 11,965 diverted writes, 14,397 `prior_none`
+diversions, 3.11 GB of EVAL arguments, and 1,414 seconds of EVAL batch time
+across 4,349 batches. A 128-entry Redis slowlog sample at 11:58 contained 121
+full-history checkpoint EVALs; median duration was 63 ms and maximum 161 ms.
+Trader logs recorded 2,844 missing route-lease events between 11:30 and 11:58,
+including 67 in the final five minutes. The Python controller renews routes
+sequentially every 10 seconds against 30-second leases. Checkpoint latency may
+be delaying renewals, but the renewal-cycle duration has not been measured and
+causation is unconfirmed. Health reported incomplete execution routes and
+ownership failures. The Rust
+listener (`zenith-server` PID 29862) is owned by the active
+`zenithgrid-rs.service`. An account-scoped query through
+`positions.account_id` found no trades in the preceding 30 minutes for paper
+accounts 9 and 11; their latest trades were 09:12:43Z and 09:28:02Z, both
+before the 10:35 restart. No post-restart trading is verified. Earlier
+observations show cycle phase budget exhaustion, repeated 25s market-data
+timeouts, delayed checkpoint delivery, and blocked evaluations. CloudWatch
+metrics from 08:30–11:00Z showed CPU utilization near 30% and effectively
+exhausted burst capacity, consistent with baseline CPU contention, but this
+does not establish that host capacity is the only cause of slow cycles. The
+12:01 warmup sample was 38.5% (1,536/2,952 ready), with 79 gaps; it was
+incomplete. This evidence does not establish
+restored trading or resolve the unknown 10:35 lease-loss cause. Preserve
+fail-closed semantics. Rust close-feed freshness, candle parity, shared
+physical REST ownership, 24h OHLCV agreement, 48h paper canary, and rollback
+drill remain cutover blockers. See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
 for incident history and next checks.
+
+**Production follow-up (2026-10-24 12:50 UTC):** Python `v3.63.32` is now
+serving the frontend; Rust remains `rust-0.9.44`. All three local health
+endpoints report `v3.63.32`. The 12:49 web-only release restarted Python web
+but left trader PID 227546 running; it used 93.1% CPU and about 1.50 GB RSS.
+Account-scoped checks still find no new trades for paper accounts 9 and 11
+(latest 09:12:43Z and 09:28:02Z). At 12:50:44Z, 397/490 products were
+healthy, 93 stale, and sequence gaps/parse failures remained zero. Warmup was
+28.0% (1,106/3,051 series ready, 82 gap series, 285,342/1,017,325 candles),
+incomplete with no ETA. Rust `/api/brand` still returns an empty login image;
+the private-S3 reader is reviewed and awaiting final rebased gates and release.
+
+A 20-second `py-spy` sample of the trader recorded 1,860 samples and 164
+sampling errors. SQLAlchemy `InstanceState` initialization was the largest
+sampled leaf (393 samples, 21.1%); other notable leaves included JSON decoding
+(66 samples, 3.5%) and market-stream candle/supervisor paths. The stream
+requirements query eagerly loads `Position.trades`, while this loader uses
+only position metadata and strategy snapshots. Removing that unused eager
+load is a high-value candidate, but profiling has not established it as the
+sole CPU cause. The REST checkpoint/history pressure documented below remains
+a separate plausible contributor, not a proven cause.
+
+**Production follow-up (2026-10-24 12:16 UTC):** The trader lost the Redis
+leader lease after a renewal timeout at 12:05:16Z and exited fail-closed at
+12:05:27Z. systemd restarted it as PID 227546; startup completed at 12:08:47Z,
+and web/trader health returned HTTP 200 at 12:09:03Z. The trader still used
+93.1% CPU and 1.35 GB RSS. Paper accounts 9 and 11 had no trades in the prior
+30 minutes (latest 09:12:43Z and 09:28:02Z). The market stream reported
+318/490 products healthy and 172 stale, with no sequence gaps or parse
+failures. Warmup completion and active trading remain unverified. Redis
+checkpoint load is a plausible contributor to the earlier lease losses, but
+causation remains unproven; do not bypass fail-closed lease ownership.
+
+At 12:16:29Z the post-restart market-stream snapshot had 432/490 products
+healthy, 58 stale, and zero sequence gaps or parse failures. Warmup was 17.8%
+(732/3,110 series ready), with 233 gap series and 184,006/1,032,663 candles
+present. Gap count improved from 682 at 12:13Z; warmup remains incomplete and
+its rate/ETA are unavailable.
+
+The Lightsail backup timer is enabled and active. The 2026-10-24 full dump
+completed and verified in S3 at 03:11:08Z (370,639,225 bytes); next run is
+scheduled for 2026-10-25 03:12Z. PostgreSQL's WAL archiver had 339 successful
+segments, latest at 12:11:51Z; its 9 failures were last observed 2026-09-23.
+Backup verification does not replace the monthly restore drill.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
@@ -53,6 +110,9 @@ Brand settings and login images are stored in the private S3 bucket
 same objects using the configured `ZENITH_BRANDING_S3_*` settings. S3 Block
 Public Access is enabled; the app proxies image bytes through `/api/brand`
 and `/api/brand/images/{filename}`, so browsers never access S3 directly.
+Rust's bounded S3 reader is included in `rust-0.9.45`; production remains on
+`rust-0.9.44` until that release is deployed, so public brand routes currently
+return the default brand configuration without the login image.
 
 ---
 

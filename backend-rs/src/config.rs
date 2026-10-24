@@ -58,6 +58,10 @@ pub struct Settings {
     pub ses_enabled: bool,
     pub aws_access_key_id: String,
     pub aws_secret_access_key: String,
+    /// Optional private S3-backed branding store. Empty bucket keeps local files authoritative.
+    pub branding_s3_bucket: String,
+    pub branding_s3_prefix: String,
+    pub branding_s3_region: String,
     pub frontend_url: String,
     /// Rust-only override of the SES endpoint (parity capture server). Empty
     /// = https://email.{ses_region}.amazonaws.com.
@@ -123,6 +127,9 @@ impl std::fmt::Debug for Settings {
             .field("ses_enabled", &self.ses_enabled)
             .field("aws_access_key_id", &"<redacted>")
             .field("aws_secret_access_key", &"<redacted>")
+            .field("branding_s3_bucket", &self.branding_s3_bucket)
+            .field("branding_s3_prefix", &self.branding_s3_prefix)
+            .field("branding_s3_region", &self.branding_s3_region)
             .field("frontend_url", &self.frontend_url)
             .field("ses_endpoint_url", &self.ses_endpoint_url)
             .finish()
@@ -280,6 +287,10 @@ impl Settings {
                 .unwrap_or(true),
             aws_access_key_id: var("aws_access_key_id").unwrap_or_default(),
             aws_secret_access_key: var("aws_secret_access_key").unwrap_or_default(),
+            branding_s3_bucket: var("zenith_branding_s3_bucket").unwrap_or_default(),
+            branding_s3_prefix: var("zenith_branding_s3_prefix").unwrap_or_default(),
+            branding_s3_region: var("zenith_branding_s3_region")
+                .unwrap_or_else(|| "us-east-1".into()),
             frontend_url: var("frontend_url").unwrap_or_default(),
             ses_endpoint_url: var("ses_endpoint_url").unwrap_or_default(),
         }
@@ -363,6 +374,9 @@ mod tests {
             ses_enabled: true,
             aws_access_key_id: "AKIA1234567890ABCDEF".to_string(),
             aws_secret_access_key: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY".to_string(),
+            branding_s3_bucket: String::new(),
+            branding_s3_prefix: String::new(),
+            branding_s3_region: "us-east-1".to_string(),
             frontend_url: "https://example.com".to_string(),
             ses_endpoint_url: String::new(),
         };

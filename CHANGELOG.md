@@ -15,6 +15,14 @@
 - Make the configured login background photo visible while keeping the login
   form readable.
 
+## [rust-0.9.45] - 2026-10-24
+
+### Fixed
+
+- The Rust web backend now reads brand settings and login background images
+  from the configured private S3 bucket, matching the Python backend while
+  keeping the bucket private and serving images through the application.
+
 ## [v3.63.31] - 2026-10-24
 
 ### Changed

@@ -1,22 +1,36 @@
 # HANDOFF — plan, state, next steps
 
-## Current update (2026-10-24 11:08 UTC)
+## Current update (2026-10-24 12:50 UTC)
 
-- **Cross-process REST budget implementation:** Work is in the uncommitted
-  `feat/rust-global-rest-budget` worktree at base
-  `91ba83c2d975a7e403c80bed02027964480ac0f3`, after the latest docs
-  forward-merge. A default-off opt-in Redis Lua
-  coordinator now gates Python and Rust stream candle requests and product
-  catalog lookups; Redis errors fail closed, and a 429 cooldown is shared.
-  Existing local owner limits and priority remain active. Python focused
-  stream/config suite passed 302 tests; Rust library passed 219 tests and the
-  disposable-Redis coordinator suite passed 2 tests. Python flake8, Rust fmt,
-  Clippy (`-D warnings`), symbol registry, and `git diff --check` pass on this
-  base. No production configuration, process, or service was changed.
-- **Next:** request Freebuff review of the uncommitted worktree diff. Keep this
-  change separate from G1 candle agreement, feed canary, rollback drill, and
-  full cross-process verification;
-  Rust stream remains off pending those gates.
+- **v3.63.32 frontend release deployed:** The reviewed login-background
+  visibility change is tagged and live. The Lightsail shipper activated the
+  frontend and restarted only Python web at 12:49 UTC; trader PID 227546 was
+  unchanged. Python web, trader, and Rust health all report `v3.63.32`, and
+  public `build-info.json` reports `sha=31b1f4865`, `dirty=false`.
+- **The background photo is still absent pending Rust branding support:**
+  Rust remains `rust-0.9.44`, and its `/api/brand` response has an empty
+  `images.loginBackground`. The bucket `zenithgrid-branding-337185442097`
+  remains private. The bounded Rust S3 brand reader is being rebased onto the
+  main branch after the v3.63.32 forward-merge; it still needs final exact-SHA
+  review/gates, a `rust-0.9.45` tag, and the native Lightsail Rust web ship.
+  That ship restarts only `zenithgrid-rs.service`, not the trader.
+- **Trader performance and trading remain degraded/unverified:** At 12:49 UTC
+  PID 227546 used 93.1% CPU and about 1.50 GB RSS. The API reported 1,881
+  event-loop samples, 0.032s last lag, 11.016s maximum, and
+  `sustained=false`. Account-scoped checks still found no new trades for paper
+  accounts 9 and 11; their latest fills are 09:12:43Z and 09:28:02Z.
+- **Warmup is progressing but incomplete:** At 12:50:44Z, 397/490 products
+  were healthy, 93 stale, and there were zero sequence gaps or parse failures.
+  Quote warmup was 28.0% (1,106/3,051 series ready; 82 gap series;
+  285,342/1,017,325 candles); ETA is unavailable. No trader restart occurred
+  during the v3.63.32 web-only deployment.
+- **CPU investigation narrowed to ORM loading:** A 20-second `py-spy` profile
+  recorded 1,860 samples; SQLAlchemy `InstanceState` construction was the
+  largest leaf (393 samples, 21.1%). The Python stream requirements loader
+  eagerly loads `Position.trades`, but this path uses position fields and
+  strategy snapshots only. This is a strong optimization candidate, not yet
+  proven to be the sole CPU cause. Next: delegate a TDD regression and minimal
+  removal of the unused eager load, then profile the resulting behavior.
 
 **Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
 Hermes, or anyone else). It says what we are trying to do, what is done, what
@@ -53,6 +67,85 @@ If this file and reality disagree, fix the file.
   revoked; only the token exposed in the tool output above was revoked and
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
+
+## Current update (2026-10-24 12:16 UTC)
+
+- **Trader restarted after losing the global leader lease:** At 12:05:16Z PID
+  201921 logged a Redis timeout while renewing the trading leader lease; at
+  12:05:27Z it exited fail-closed. systemd started PID 227546 at 12:05:38Z
+  (`NRestarts=3`). Candle history replay rejected many rows as corrupt but
+  non-fatal. Startup completed at 12:08:47Z. At 12:09:03Z both web and trader
+  health returned HTTP 200 (0.066s and 0.809s); trader event-loop lag showed
+  0.496s last / 0.842s max, not sustained. The trader still used 93.1% CPU
+  and 1.35 GB RSS. Redis was active and responsive. No manual production action
+  was taken.
+- **Trading is not verified restored:** An account-scoped query via
+  `trading.trades -> trading.positions.account_id` found zero new trades in the
+  prior 30 minutes for paper accounts 9 and 11; their latest trades remained
+  09:12:43Z and 09:28:02Z. At 12:16Z the trader remained active at 88.6% CPU
+  and 1.41 GB RSS. The 12:16:29Z market-stream snapshot had 432/490 products
+  healthy (58 stale), zero sequence gaps or parse failures, and warmup at
+  17.8% (732/3,110 series ready, 233 gaps, 184,006/1,032,663 candles). Gap
+  count improved from 682 at 12:13Z, but warmup remains incomplete and its
+  rate/ETA are unavailable. No new account-scoped trades were found. Do not
+  claim trading recovery without fresh trades and completed warmup.
+- **Backup path is working on Lightsail:** `zenithgrid-db-backup.timer` is
+  enabled and waiting for its next run at 2026-10-25 03:12 UTC. The 2026-10-24
+  full dump completed successfully at 03:11:08Z and was verified in S3 at
+  370,639,225 bytes. PostgreSQL WAL archiving reports 339 archived segments,
+  latest at 12:11:51Z; its 9 recorded failures are old (last 2026-09-23
+  06:26Z). This confirms the scheduled full backup and current WAL stream; it
+  is not a restore drill.
+
+## Current update (2026-10-24 12:02 UTC)
+
+- **Trader remains operationally degraded:** At 11:40:43Z PID 201921 used
+  93.0% CPU and 1.54 GB RSS; three `vmstat` intervals showed 38–43% CPU
+  steal. Python web and trader health returned HTTP 200 (0.07s and 0.32s),
+  and Rust health returned HTTP 200 (0.003s). The Rust listener is owned by
+  `zenith-server` PID 29862 under the active `zenithgrid-rs.service` unit.
+  Health responses do not prove trading progress. A fresh account-scoped query
+  through `positions.account_id` found no trades in the prior 30 minutes for
+  paper accounts 9 and 11; their latest trades remain 09:12:43Z and 09:28:02Z,
+  both before the 10:35 trader restart. No post-restart trade is verified.
+- **Login background root cause:** At 11:17Z Python `:8100/api/brand` returned
+  `images.loginBackground=hero.jpg`; Rust `:8200/api/brand` and public ingress
+  returned no background. Nginx routes both `/api/brand` and
+  `/api/brand/images/{filename}` to Rust. The production Rust unit reads the
+  same private `.env` S3 settings as Python, and the bucket is private. Rust
+  `rust-0.9.44` lacks the S3 brand reader, so the frontend gets the default
+  brand and never requests the photo. A current-main Rust implementation is
+  under test in `.claude/worktrees/rust-private-brand`; S3 unit tests passed
+  14/14, image HTTP tests 4/4, Rust library tests 231/231, and
+  `parity/test_system.py` passed 136/136. It has not been reviewed, tagged, or
+  deployed yet.
+- **Shared REST budget:** exact commit `c2410daddf08902f94eb074542e67ff6ecc9d246`
+  received Freebuff's formal GO #3537. Its first post-commit selector run
+  exposed a stale expected config snapshot: the new default-off
+  `shared_rest_budget_enabled` field was missing from the expected dictionary.
+  The expectation is fixed in candidate tree
+  `3ffb33cde04cda6e0863b7039b970d97285a2f742e1abc9d1f89c38f37d3066c`;
+  `test_config.py` passes 23/23 and the full critical-path selector is rerunning.
+  Freebuff has the exact-tree delta review request. No production setting has
+  been enabled.
+- A new sample confirms severe host contention, but it does not isolate the
+  application-side CPU cost or establish that host capacity is the only cause.
+  At 12:01:46Z the stream health snapshot showed warmup at 38.5% (1,536/2,952
+  series ready), 79 gaps, and incomplete; 389,452 of 1,011,492 candles were
+  present. The same snapshot reported 11,965 diverted checkpoint writes,
+  14,397 `prior_none` diversions, 3.11 GB of checkpoint EVAL arguments, and
+  1,414 seconds of measured EVAL batch time across 4,349 batches. Redis's
+  11:58 slowlog sample had 121 full-history checkpoint EVALs among 128 entries,
+  with a 63 ms median and 161 ms maximum. Logs recorded 2,844 missing route
+  leases from 11:30–11:58Z, including 67 in the last five minutes. The Python
+  controller renews routes sequentially on a 10-second interval with a
+  30-second lease. This makes checkpoint contention delaying renewals a
+  plausible hypothesis, not a confirmed causal link; renewal-cycle duration
+  has not been instrumented. Health still reported incomplete execution routes
+  and ownership failures. Rust stream remains paused, and no production change
+  has been made. Keep production cycle/trade checks active. Deploy the branding
+  Rust web release only after exact-SHA review/gates; it must not restart the
+  Python trader.
 
 ## Current update (2026-10-24 10:58 UTC)
 

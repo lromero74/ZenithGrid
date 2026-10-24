@@ -46,6 +46,32 @@ remaining warmup and fresh-trading gates.
 
 ## Current host state
 
+> **Read-only check (2026-10-24 12:50 UTC).** Production is Python
+> `v3.63.32` / Rust `rust-0.9.44`; Python web, trader, and Rust health all
+> return HTTP 200 and report app tag `v3.63.32`. The public build reports
+> `sha=31b1f4865`, `dirty=false`. The v3.63.32 web-only deployment restarted
+> Python web at 12:49:10 UTC; trader PID 227546 was not restarted and used
+> 93.1% CPU / about 1.50 GB RSS at 12:49. Paper accounts 9 and 11 still had
+> latest trades at 09:12:43Z and 09:28:02Z, so fresh trading is not verified.
+> At 12:50:44Z the stream reported 397/490 products healthy, 93 stale, and no
+> sequence gaps or parse failures. Warmup was 28.0% (1,106/3,051 ready,
+> 82 gap series, 285,342/1,017,325 candles) and incomplete. Public Rust
+> `/api/brand` still returns an empty `loginBackground`; the private-S3 reader
+> is not live until Rust `rust-0.9.45` is deployed. No trader service/config
+> change was made.
+
+> **Read-only check (2026-10-24 11:23 UTC).** Production remains Python
+> `v3.63.31` / Rust `rust-0.9.44`; all three local API health checks returned
+> 200. The trader (PID 201921) used 92.2% CPU / 1.52 GB RSS and host CPU steal
+> was 57%. Trader health took 3.62s at 11:22 and 0.24s at 11:23. Account-
+> scoped paper accounts 9 and 11 had no trades in the prior 30 minutes; their
+> last trades were 09:12:43Z and 09:28:02Z, before the 10:35 restart. Trading
+> recovery is unverified. Python branding returns `hero.jpg`, while Rust and
+> public `/api/brand` return no login image because nginx routes both brand
+> endpoints to Rust `rust-0.9.44`, which lacks the private-S3 reader. The Rust
+> fix is under review/testing and has not been deployed. No production service
+> was changed during this check.
+
 | Item | Value |
 |------|-------|
 | Host | Lightsail `zenithgrid-large`, Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB; $44/mo running) is production. PostgreSQL, Redis, nginx, secure backup timer, Python web/trader, and Rust web are active; Rust shadow stream is paused. Fedora app, database, Redis, and backup-timer units are stopped/disabled for failback. Static IP `98.82.198.202`; both snapshots are retained. Snapshot storage is billed by stored data. A warming trader previously exhausted the 4 GB `medium_3_0` burst credits in about an hour; current steady-state still needs a sustained Lightsail soak. |
@@ -58,7 +84,7 @@ remaining warmup and fresh-trading gates.
 | Fedora web frontend | nginx `:80` behind the Cloudflare Tunnel; source web app is stopped during the approved pause. |
 | TLS / DNS / ingress | Cloudflare edge TLS → proxied A records for the five inventoried names → Lightsail nginx `:443` using the origin certificate (Cloudflare SSL mode Full). The names are `bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, and `tradebot.romerotechsolutions.com`. Fedora retains its Cloudflare Tunnel for failback. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
 | Fedora failback app config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
-| Code version | Python `v3.63.31`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
+| Code version | Python `v3.63.32`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
 
 `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
 loops; a `trader` process must own the Redis `zenith:trading-leader` lease.
