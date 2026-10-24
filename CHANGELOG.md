@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v3.63.35] - 2026-10-24
+
 ### Changed
 
 - Report `prior_none` checkpoint fallbacks by incremental shape so production
