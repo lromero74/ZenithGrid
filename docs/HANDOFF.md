@@ -36,95 +36,56 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 18:11 UTC)
+## Current update (2026-10-24 19:01 UTC)
 
-- **Independent review found two safety issues; both are fixed in the current
-  diff:** Luna flagged that waiting for a flush while holding the candle
-  mutation lock could stall trade processing, and that an unexpected child
-  exception could leave sibling writes running. Requirement replacement now
-  takes the history lock first, then the mutation lock; flush exceptions cancel
-  and join all remaining child tasks. New regressions cover trade processing
-  during a waiting replacement and sibling cleanup after a child error. Focused
-  checks for these cases pass (3 passed, 1 PostgreSQL-only test skipped).
-  A PostgreSQL-backed cancellation/rollback test is skipped here because no
-  scratch PostgreSQL URL is configured. Luna re-reviewed the corrected code
-  and returned GO. On release SHA
-  `906115ac76ac325527afe338c86b282c3e355dee`, the focused history/flusher
-  tests passed 45 with 3 skipped and the isolated critical path passed 1,929
-  with 9 skipped in 145.13 seconds. Flake8, version consistency, symbol
-  registry, release lineage, and architecture JSON checks passed. The release
-  branch has been forward-merged into `main` as `57d420e887839ebd99c789071380cf3522106c1d`;
-  main's post-merge critical-path run is pending. Neither branch is tagged or
-  deployed yet.
-
-- **History writer backlog is worsening:** at 18:10 UTC Redis health showed
-  19,992 of 20,000 entries buffered, 476,973 lifetime evictions, 80 deadline
-  hits, and no fully drained cycle for about 62 minutes. The last chunk had
-  committed about 4 seconds before the sample, but throughput remains far below
-  arrivals. Warmup was 43.9% complete with zero reported gaps. Accounts 9 and
-  11 still had no trades newer than 09:12:43Z and 09:28:02Z. A trader restart
-  risks losing the remaining in-memory queue; no restart has been made. A
-  fresh manual database backup was started at 18:11 UTC and is still running;
-  the host's direct `aws s3 ls` check was denied, so completion must be verified
-  through the backup service's configured credentials and journal.
-- **Release candidate:** `fix/history-flusher-throughput-v3` started from
-  release-prep SHA `7f587444e15b69015f45f00f9f9a364336a59e6f` and is now merged
-  into `release/v3.x`. It fans out at most two independent per-series
-  transactions under one cycle lock, rotates after deadline-limited cycles,
-  serializes runtime requirement changes without holding the candle mutation
-  lock, and cancels/joins all sibling writes on task failure. Luna gave the
-  corrected diff GO. The candidate remains untagged and undeployed pending the
-  main post-merge gate, a verified fresh backup, and the production restart
-  decision.
-- **Checkpoint and warmup telemetry advanced:** Redis showed 9,537 `prior_none`
-  fallbacks, 1.58 GB EVAL arguments, 732 seconds of client EVAL wait across
-  2,442 batches, and 1,967 pending checkpoints. Per-shape telemetry is not
-  deployed yet, so the trigger is still unknown. Warmup, post-deploy trade
-  freshness, and the WebSocket token logging exposure remain unresolved.
-
-- **Lightsail CPU capacity is exhausted:** the active `large_3_0` instance has
-  2 vCPUs and 8 GiB RAM. Five `vmstat` samples at 17:24 UTC showed 33–47% CPU
-  steal. AWS Lightsail CPU metrics sampled through 17:20 UTC stayed near the
-  instance's 30% baseline, with burst capacity around 0.0006%. Memory pressure
-  is not indicated: 4.9 GiB was available and cgroup OOM counters were zero.
-  This is a separate likely contributor to slow trader cycles. The current
-  bundle costs $44/month; `xlarge_3_0` is $84/month with 4 vCPUs and 16 GiB RAM.
-  No resize was made. AWS documentation confirms the 30% baseline is the
-  average across the current plan's two vCPUs; sustained usage above baseline
-  exhausts burst capacity.
-- **Checkpoint full-history work remains substantial:** by 17:37 UTC Redis
-  telemetry showed 8,126 `prior_none` plans, 7,235 completed `diverted`
-  operations, 1.13 GB of EVAL arguments, and 554.7 seconds of client-side EVAL
-  wait time in 2,050 batches. The 891-count difference is consistent with
-  fallback plans not reaching successful completion accounting; repeated
-  delayed checkpoint delivery is also logged. At 17:24 the latest 100 Redis
-  slowlog entries contained 94 EVAL calls, all full-history scripts; this is a
-  latency-biased sample, not a total operation distribution.
-- **Fallback trigger is still not isolated:** `prior_none` can be caused by
-  missing/misaligned retained data on shapes 1, 3, or 4, or an incomplete
-  catch-up run on shape 5. The aggregate counter does not identify which shape
-  dominates. Candidate branch `fix/checkpoint-divert-shape-telemetry-v3` adds
-  bounded per-shape counters without changing checkpoint writes. Focused
-  checkpoint tests pass (21), flake8 passes, and Luna approved the telemetry
-  implementation before this final HANDOFF update.
-  The isolated critical path passed 1,924 tests with 8 skipped. An earlier
-  attempt overlapped another Redis integration run and produced fixture errors;
-  the isolated rerun was clean. Luna's read-only review identified a possible
-  shape-3 optimization if telemetry
-  confirms it is dominant: have Lua return the exact post-slide second start,
-  instead of requiring the local mirror to retain nearly the full window.
-  This is not implemented and needs Python/Rust parity tests before use.
-- **Trading remains degraded:** at 17:37 UTC trader PID 12956 used 91.9% CPU
-  and 1.39 GiB RSS. Warmup reached 22.2% with 3 gaps, zero 429s, zero live gaps,
-  and zero blocked evaluations per minute; it is still incomplete. The
-  account-scoped trade query still shows no fills after deployment (latest
-  remain 09:12:43Z and 09:28:02Z). Do not claim trading recovery.
-- **Next:** release the reviewed diagnostic when restart conditions are
-  acceptable, then use the live shape breakdown to choose a
-  correctness-preserving hot-path fix. Prepare a costed Lightsail capacity
-  decision separately; no bundle change has been authorized or made. Keep
-  checking warmup, fresh account-scoped fills, and checkpoint delivery. The
-  WebSocket token logging exposure remains open.
+- **v3.63.35 is released and deployed:** tag commit
+  `906115ac76ac325527afe338c86b282c3e355dee` is on `release/v3.x`; release was
+  forward-merged to `main` as `0b80ff3e39fd35a81d76201d7823362bff1baca1`.
+  Both branches and the tag were pushed. The Lightsail shipper deployed the
+  exact tag with `--app-only`; Python web and trader health both report
+  v3.63.35. No database migration ran. The frontend build succeeded; it emitted
+  the existing stale Browserslist data notice.
+- **Release gates passed:** Luna reviewed the final history-writer change GO.
+  Focused history/flusher tests: 45 passed, 3 skipped. On the release SHA, the
+  critical path passed 1,929 with 9 skipped. On the main merge SHA, the
+  critical path passed 9,924, 87 skipped, and 3 xfailed; all Rust tests passed
+  (233 in the primary crate plus the other workspace crates), and parity passed
+  2,326. Flake8, cargo fmt, clippy with `-D warnings`, version consistency,
+  symbol registry, release lineage, and architecture JSON checks passed. The
+  PostgreSQL-only cancellation/rollback test was skipped because no scratch
+  PostgreSQL URL was configured.
+- **Backup verified before restart:** the manual Lightsail backup completed at
+  18:15 UTC. `s3://zenithgrid-db-backups/zenithgrid/daily/zenithgrid-2026-10-24.dump`
+  is 343,447,128 bytes with AES256 server-side encryption; the backup service
+  returned `BACKUP-OK`.
+- **History writer is draining after deployment:** at 19:00 UTC the new
+  process had buffered 483 candles, with zero evictions, failures, or deadline
+  hits; it had written 93 chunks. Last chunk time was 0.18 seconds (maximum
+  2.48s in this short sample), and last commit age was under one second. This
+  is early post-restart evidence, not a sustained-load result.
+- **Checkpoint hotspot is now isolated to shape 4:** since startup the new
+  telemetry counted 135 `prior_none` fallbacks, all for shape 4, across 33 EVAL
+  batches; full-history arguments total 3.44 MB and client EVAL wait totals
+  6.09 seconds. This points the next optimization investigation at shape 4.
+- **Production is not recovered:** the trader restarted at 18:56:22 UTC and
+  was still warming at 19:00: 12.2% coverage, 2,405 gaps, and incomplete.
+  The account-scoped trade query still shows no post-deploy trades for accounts
+  9 and 11 (latest 09:12:43Z and 09:28:02Z). The warmup watcher is active at
+  `/tmp/zenithgrid-v3.63.34-post-restart-20261024-1834.log` and tracking the
+  post-deploy restart; do not claim trading recovery yet.
+- **Leader-lease failures remain a serious reliability signal:** the prior
+  trader exited fail-closed after Redis connection timeouts prevented renewal
+  for 34 seconds; a second lease loss was logged during the deploy shutdown.
+  At the last host sample, CPU steal ranged from 38–52%, the trader used about
+  80% CPU, and Redis processed about 1,869 ops/sec. No Lightsail resize was
+  made; the larger bundle costs more and needs a separate cost decision.
+- **Security follow-up remains open:** Uvicorn logs still contain WebSocket
+  query tokens. Only the one exposed token described above was revoked; global
+  containment has not been established.
+- **Next:** keep watching warmup, new bounded-flusher throughput, Redis lease
+  stability, fresh account-scoped paper trades, and blocked evaluations. Use
+  the shape-4 telemetry to choose the next Python/Rust-parity checkpoint fix.
+  Address token-bearing access-log output before calling the backend secure.
 
 ## Previous update (2026-10-24 17:12 UTC)
 
