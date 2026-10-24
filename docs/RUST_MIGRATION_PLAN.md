@@ -10,6 +10,12 @@ The original Python baseline was tag `v3.54.1`; current Python and Rust
 production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
+Latest production performance evidence and the Rust stream readiness gate are
+tracked in [`docs/HANDOFF.md`](HANDOFF.md). The 2026-10-24 profile includes
+about one fifth of weighted stacks in Python close-sweep paths; a 400ms cadence
+change is under local review and has not been deployed. Rust stream remains
+paused until shared REST budgeting and parity/cutover criteria are satisfied.
+
 ## Goal and non-negotiables
 
 Replace the FastAPI/SQLAlchemy backend with Rust with **zero loss of backend

@@ -15,7 +15,54 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 08:22 UTC)
+## Current update (2026-10-24 08:35 UTC)
+
+- **Release/docs:** `v3.63.30` remains the production tag on `release/v3.x`;
+  docs commit `c631bd1a9647685c9e915cb4fde5c159d98b72a5` is now on the release
+  branch with Freebuff GO #3340 and exact GATEPASS. Its forward merge to `main`
+  is being prepared; `HANDOFF.md` has conflicting 07:53 and 08:22 snapshots,
+  both of which must be retained as dated history. No production code or service
+  was changed during this docs merge.
+- **Current production health:** At 08:35 UTC, `zenithgrid-web.service` and
+  `zenithgrid-trader.service` were active; Rust stream remained inactive. Web
+  health returned v3.63.30. The first trader health request timed out at 5s;
+  a second request returned HTTP 200 about 16 seconds later (57.6ms app time).
+  Trader PID 157267 was using about 98% of one vCPU; three-sample guest CPU
+  steal averaged 34.63%. Health reports max event-loop lag 10.831s and multiple
+  stale bot cycles; several completed cycles took 500-613s. Recent logs show
+  checkpoint delivery retrying 2,143-2,156 candles and an evaluation blocked
+  on warming ONE_DAY history. Production remains degraded.
+- **Warmup:** Latest monitor sample, 08:32 UTC, was 12.4% (619/3,111 series
+  ready), 57 gaps, 148 evaluations completed, stale counter 222, 0 blocked/min,
+  0 REST 429s, capture backlog 0, pending 29. The gap count is falling, but
+  warmup remains incomplete and its percentage fluctuates with the denominator.
+- **CPU evidence and candidate:** A 15-second nonblocking py-spy profile from
+  08:23 (1,383 weighted samples) placed `run_close_sweep` in 21.3% of stacks
+  and `process_trades` in 22.9%; these inclusive stack counts overlap. Python
+  currently runs the all-product close sweep every 100ms. A candidate on
+  `fix/close-sweep-cadence-v3` changes the interval to 400ms (2.5 scans/s) to
+  reduce repeated scans while preserving the existing two-second close SLA.
+  The regression test was RED before the change; the selected suite passed
+  1,609 tests with 8 skipped and modified-file flake8 passed. The candidate is
+  uncommitted, unreviewed, and not deployed; measure another production profile
+  after any future release before claiming a CPU improvement.
+- **Rust readiness:** Rust web remains `rust-0.9.44` with 306/399 HTTP routes
+  covered. There is no Rust trader binary. Rust stream remains disabled because
+  its process-local REST budget is not coordinated with Python and candle
+  parity/cutover gates are not complete. The Rust actor sweeps rollups on
+  heartbeat messages; the production Python 100ms sweep is a separately
+  measured cost and this candidate does not itself complete Rustification.
+- **Room and local work:** Codex keeps the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its 300s one-shot watcher and warmup monitor are
+  active. Freebuff reviewer completed the exact docs review #3340 and re-armed
+  its watcher (tmux PID 15285). Muse code is out of tokens per HUMAN #3263;
+  no Muse tmux session exists to wake. Freebuff-5 has not acknowledged the
+  read-only restore analysis request or #3341; no task handoff occurred. The
+  only ZenithGrid tmux session is the reviewer; the user-owned harness and an
+  unrelated `freebuff-jh` session were left untouched. Dirty brand, shadow,
+  public-market-data-pool, and service-status worktrees were preserved.
+
+## Previous update (2026-10-24 08:22 UTC)
 
 - **Release/deploy:** `v3.63.30` is tagged on `release/v3.x` at
   `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`, and forward-merged to `main` at
