@@ -36,7 +36,53 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 17:12 UTC)
+## Current update (2026-10-24 17:38 UTC)
+
+- **Lightsail CPU capacity is exhausted:** the active `large_3_0` instance has
+  2 vCPUs and 8 GiB RAM. Five `vmstat` samples at 17:24 UTC showed 33–47% CPU
+  steal. AWS Lightsail CPU metrics sampled through 17:20 UTC stayed near the
+  instance's 30% baseline, with burst capacity around 0.0006%. Memory pressure
+  is not indicated: 4.9 GiB was available and cgroup OOM counters were zero.
+  This is a separate likely contributor to slow trader cycles. The current
+  bundle costs $44/month; `xlarge_3_0` is $84/month with 4 vCPUs and 16 GiB RAM.
+  No resize was made. AWS documentation confirms the 30% baseline is the
+  average across the current plan's two vCPUs; sustained usage above baseline
+  exhausts burst capacity.
+- **Checkpoint full-history work remains substantial:** by 17:37 UTC Redis
+  telemetry showed 8,126 `prior_none` plans, 7,235 completed `diverted`
+  operations, 1.13 GB of EVAL arguments, and 554.7 seconds of client-side EVAL
+  wait time in 2,050 batches. The 891-count difference is consistent with
+  fallback plans not reaching successful completion accounting; repeated
+  delayed checkpoint delivery is also logged. At 17:24 the latest 100 Redis
+  slowlog entries contained 94 EVAL calls, all full-history scripts; this is a
+  latency-biased sample, not a total operation distribution.
+- **Fallback trigger is still not isolated:** `prior_none` can be caused by
+  missing/misaligned retained data on shapes 1, 3, or 4, or an incomplete
+  catch-up run on shape 5. The aggregate counter does not identify which shape
+  dominates. Candidate branch `fix/checkpoint-divert-shape-telemetry-v3` adds
+  bounded per-shape counters without changing checkpoint writes. Focused
+  checkpoint tests pass (21), flake8 passes, and Luna approved the telemetry
+  implementation before this final HANDOFF update.
+  The isolated critical path passed 1,924 tests with 8 skipped. An earlier
+  attempt overlapped another Redis integration run and produced fixture errors;
+  the isolated rerun was clean. Luna's read-only review identified a possible
+  shape-3 optimization if telemetry
+  confirms it is dominant: have Lua return the exact post-slide second start,
+  instead of requiring the local mirror to retain nearly the full window.
+  This is not implemented and needs Python/Rust parity tests before use.
+- **Trading remains degraded:** at 17:37 UTC trader PID 12956 used 91.9% CPU
+  and 1.39 GiB RSS. Warmup reached 22.2% with 3 gaps, zero 429s, zero live gaps,
+  and zero blocked evaluations per minute; it is still incomplete. The
+  account-scoped trade query still shows no fills after deployment (latest
+  remain 09:12:43Z and 09:28:02Z). Do not claim trading recovery.
+- **Next:** release the reviewed diagnostic when restart conditions are
+  acceptable, then use the live shape breakdown to choose a
+  correctness-preserving hot-path fix. Prepare a costed Lightsail capacity
+  decision separately; no bundle change has been authorized or made. Keep
+  checking warmup, fresh account-scoped fills, and checkpoint delivery. The
+  WebSocket token logging exposure remains open.
+
+## Previous update (2026-10-24 17:12 UTC)
 
 - **v3.63.34 is deployed on Lightsail:** tagged commit
   `f1010fdb563621851853c3b483624e0374a77994` was released and deployed with
