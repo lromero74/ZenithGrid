@@ -16,7 +16,7 @@
       "auth": "JWT (python-jose) + TOTP MFA (pyotp) + Email MFA",
       "encryption": "MultiFernet (cryptography) with key rotation support",
       "email": "AWS SES (boto3, IAM role auth)",
-      "branding_assets": "Private S3 bucket, read by Python and Rust using application IAM credentials; public access blocked"
+      "branding_assets": "Private S3 bucket with public access blocked; Python and Rust proxy brand JSON and login images through the app using configured application credentials (Rust S3 reader ships in rust-0.9.45; production is still on rust-0.9.44)"
     },
     "frontend": {
       "framework": "React 18",

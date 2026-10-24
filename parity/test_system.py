@@ -139,6 +139,12 @@ def test_brand_image_missing(pair):
 
 
 @pytest.mark.covers(BRAND_IMAGE)
+@pytest.mark.parametrize("filename", ["notes.txt", ".jpg", "logo space.png", "café.png"])
+def test_brand_image_extension_and_safe_unusual_names(pair, filename):
+    pair.call("GET", f"/api/brand/images/{filename}").assert_same()
+
+
+@pytest.mark.covers(BRAND_IMAGE)
 @pytest.mark.parametrize("filename", ["..", "x..y", ".hidden"])
 def test_brand_image_traversal(pair, filename):
     pair.call("GET", f"/api/brand/images/{filename}").assert_same()

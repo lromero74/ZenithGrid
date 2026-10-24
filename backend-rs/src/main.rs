@@ -51,6 +51,17 @@ async fn main() -> anyhow::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(".."));
 
+    let brand_assets = zenith::brand::BrandAssets::from_settings(
+        repo_root.clone(),
+        &settings.branding_s3_bucket,
+        &settings.branding_s3_prefix,
+        &settings.branding_s3_region,
+        &settings.aws_access_key_id,
+        &settings.aws_secret_access_key,
+    )
+    .await?;
+    let brand = brand_assets.load().await;
+
     let db = PgPoolOptions::new()
         .max_connections(zenith::db::DB_POOL_MAX_CONNECTIONS)
         .connect_lazy_with(zenith::db::connect_options(&settings.database_url)?);
@@ -68,7 +79,8 @@ async fn main() -> anyhow::Result<()> {
     let state = AppState {
         settings: Arc::new(settings),
         db,
-        brand: Arc::new(zenith::brand::load(&repo_root)),
+        brand: Arc::new(brand),
+        brand_assets: Arc::new(brand_assets),
         version: Arc::new(GitVersion::new(repo_root)),
         started_at: pytime::utcnow(),
         resource_plan: Arc::new(zenith::performance::ResourcePlan::compute(pg_max, &role)),
