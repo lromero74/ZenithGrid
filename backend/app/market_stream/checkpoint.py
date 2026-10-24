@@ -933,9 +933,8 @@ class CandleCheckpointStore:
                     shape1_pre_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
                     shape3_pre_len = max(shape1_pre_len, desc.hlen - 2)
                     shape4_pre_len = min(_TOKEN_SUFFIX_LEN - 1, desc.hlen - 2)
-                    shape4_tail_ok = desc.hlen <= 2 or (
-                        len(pre_items) >= shape4_pre_len and pre_items[-1].start == desc.tail - interval
-                    )
+                    # Sparse timestamps are valid; Lua checks the suffix against Redis.
+                    shape4_tail_ok = desc.hlen <= 2 or len(pre_items) >= shape4_pre_len
                     if shape == 1 and len(pre_items) >= shape1_pre_len and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] recomputed from the retained
                         # tail (hlen-1 entries); the new token appends the

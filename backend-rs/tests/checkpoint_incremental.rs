@@ -1907,6 +1907,30 @@ async fn sparse_series_gaps_stay_incremental() {
             rig.assert_stored_equals_window(&format!("cap {capacity} step {step} retry"))
                 .await;
         }
+        // Guarantee a missing interval immediately before the amended tail.
+        rig.next_start += INTERVAL;
+        rig.window.push(candle(rig.next_start));
+        if rig.window.len() > rig.capacity {
+            let cut = rig.window.len() - rig.capacity;
+            rig.window.drain(..cut);
+        }
+        let sparse_close = rig.flush().await;
+        assert_eq!(
+            (sparse_close.incremental, sparse_close.fallback),
+            (1, 0),
+            "{sparse_close:?}"
+        );
+        let tail_start = rig.window.last().unwrap().start;
+        *rig.window.last_mut().unwrap() = candle_with(tail_start, "100.9");
+        let amendment = rig.flush().await;
+        assert_eq!(
+            (amendment.incremental, amendment.fallback),
+            (1, 0),
+            "sparse same-start amendment: {amendment:?} {:?}",
+            rig.store.divert_reasons()
+        );
+        rig.assert_stored_equals_window("sparse same-start amendment")
+            .await;
         assert_eq!(
             total_diverts(rig.store.divert_reasons()),
             0,
