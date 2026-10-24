@@ -13,8 +13,20 @@ by the Rust backend is tagged **v4.0.0**.
 Latest production performance evidence and the Rust stream readiness gate are
 tracked in [`docs/HANDOFF.md`](HANDOFF.md). The 2026-10-24 profile includes
 about one fifth of weighted stacks in Python close-sweep paths; a 400ms cadence
-change is under local review and has not been deployed. Rust stream remains
-paused until shared REST budgeting and parity/cutover criteria are satisfied.
+change has exact-SHA review GO and is in v3.63.31 release preparation, but has
+not been deployed. Separate read-only Lightsail metrics from 08:30–09:00 UTC
+show CPU utilization near 30% and effectively zero burst reserve, likely
+contributing to the host's elevated CPU steal. Rust stream remains paused until
+shared REST budgeting and parity/cutover criteria are satisfied. The next
+directly relevant Rust slice is timed all-product close-feed sweeping and
+external-source handoff: Rust already has the candle pipeline and rollup code,
+but lacks the independent timed sweep branch. This could remove Python stream
+work before a Rust trader exists only after Rust owns the close feed and Python
+uses its external-source mode. It cannot reduce Python CPU while shadowed or
+paused, and Rust alone does not remove a depleted host CPU burst limit. Required
+gates include aggregate Coinbase REST budgeting, fresh cross-backend candle
+agreement, close-feed sequence/reconnect parity, paper canary, and rollback
+evidence; see [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md).
 
 ## Goal and non-negotiables
 

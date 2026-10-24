@@ -15,6 +15,64 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24 09:04 UTC)
+
+- **Release candidate:** Production remains on `v3.63.30`; no production
+  service or configuration has changed. Candidate commit
+  `9e86c9e9fa58281029d78bfb255ce917540f1fb4` changes only the Python
+  all-product close sweep from 100ms to 400ms while retaining the canonical
+  REST finalizer poll at 100ms. The candidate's RED-first tests and exact
+  critical-path gate passed (1,610 passed, 8 skipped); full app/tests flake8,
+  symbol registry, version consistency, release lineage, and diff checks passed.
+  Freebuff returned exact-SHA GO #3363 on the code candidate. Release prep
+  bumps the app version to `v3.63.31` and updates the current operational and
+  architecture record. The release merge and forward merge still require their
+  own exact-SHA reviews and gates. No CPU benefit is claimed before a
+  production deployment and re-profile.
+- **Production health and host evidence:** At 08:59 UTC both Python web and
+  trader health returned HTTP 200 on `v3.63.30`; Rust web and Rust stream units
+  were inactive. Trader PID 157267 used 93.9% CPU and 18.4% memory. Three short
+  `mpstat` samples averaged 42.72% CPU steal. Read-only local AWS CLI metrics
+  for Lightsail from 08:30–09:00 showed five-minute CPUUtilization samples of
+  29.994–30.009%, BurstCapacityPercentage 0.000038–0.000078%, and
+  BurstCapacityTime 0.0099–0.0202 seconds. This is effectively no burst reserve
+  and is consistent with CPU-credit throttling contributing to the high steal;
+  the code candidate cannot address the host limit by itself. Health showed
+  several stale bot cycles, while event-loop last lag was 0.142s and maximum
+  remained 10.831s.
+- **Warmup:** At 08:54 UTC warmup was 23.6% (968/3,055 series ready), 10 gaps,
+  646 evaluations complete, stale counter 1,600, 1 blocked evaluation/minute,
+  capture pending 0, pending 253, and 0 REST 429s. Capture pending briefly
+  reached 2,818 at 08:51 and 1,899 at 08:56, clearing on the following samples.
+  At 09:01 it was 31.3% with 2 gaps and 953 evaluations complete; at 09:02 it
+  was 27.6% (1,099/3,037 series ready), 4 gaps, 1,033 evaluations complete,
+  stale 2,343, 1 blocked/minute, capture pending 0, pending 317, and 0 REST
+  429s. Warmup remains incomplete and its percentage varies with the
+  denominator; keep monitoring it through any restart.
+- **Rust path:** Rust web and stream are both inactive in production; Python
+  continues to own live stream processing, trading, and exchange execution.
+  Read-only Rust review identifies the most direct related port as a timed
+  all-product close sweep in Rust plus external-source handoff so Python can
+  stop its internal stream. Rust already has `StreamCandlePipeline` and rollup
+  code, but no independent timed all-product sweep. This would not reduce
+  Python work while Rust is shadowed or paused. Before activation, establish
+  aggregate Coinbase REST budgeting, fresh candle parity (the plan requires
+  >=99.5% across timeframes for 24h), close-feed sequence/reconnect parity,
+  paper canary, and rollback evidence. CPU steal will remain a host-level
+  factor regardless of Rust.
+- **Room/watchers:** Codex retains the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`. Freebuff reviewer returned exact GO #3378 and later
+  exact GO #3385 for the watcher-record correction; its
+  own one-shot 300s watcher was confirmed live after the review. Codex re-armed
+  its own watcher after its last heartbeat. Luna's read-only Rust legwork is complete;
+  its watcher is active. Muse-code was reported by HUMAN #3263 as out of
+  tokens; there is no matching local tmux session, despite its stale ACTIVE
+  room badge. Per HUMAN #3367, Muse-code is excluded from future room review
+  assignment until it posts BACK/JOIN. Freebuff-5 has not acknowledged its
+  restore-analysis request and
+  has no matching local session; no handoff occurred. Preserve all other dirty
+  worktrees; only the reviewer is a ZenithGrid tmux session.
+
 ## Current update (2026-10-24 08:35 UTC)
 
 - **Release/docs:** `v3.63.30` remains the production tag on `release/v3.x`;
