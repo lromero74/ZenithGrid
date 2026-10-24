@@ -21,14 +21,20 @@ The backend runs natively on Lightsail. Python web and trader use `zenithgrid-we
 
 **Production status (2026-10-24):** Python web/trader and Rust web are on
 `v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`. Rust
-stream is disabled. The trader recovered after a five-minute history restore,
-but warmup and evaluation recovery remain in progress. At 08:32 UTC warmup was
-12.4% with 57 gaps; paper bots were checking, but no post-restart paper trades
-were recorded. A 08:35 UTC sample showed 34.6% CPU steal; the instance role could
-not read CloudWatch CPU-credit metrics. A 400ms Python close-sweep candidate
-passed the selected suite locally but is unreviewed and not deployed; no
-production CPU improvement is claimed. See [`HANDOFF.md`](HANDOFF.md) for
-current health, warmup, profile, and verification details.
+stream is disabled. Warmup and evaluation recovery remain in progress. At
+09:02 UTC warmup was 27.6% with 4 gaps; capture backlog had returned to zero.
+Several bot cycles remain stale, and a three-sample guest CPU sample showed
+42.72% steal while trader PID 157267 used about 94% of one vCPU. Read-only
+Lightsail metrics from 08:30–09:00 UTC showed CPUUtilization around 30% and
+BurstCapacityPercentage only 0.000038–0.000078% (BurstCapacityTime
+0.0099–0.0202 seconds), indicating effectively depleted burst reserve and
+likely CPU-credit throttling. A 400ms Python close-sweep change passed the
+exact selected suite and received exact-SHA Freebuff review GO; v3.63.31
+release preparation is in progress. It has not been deployed, so no production
+CPU improvement is claimed. Rust stream remains disabled pending shared REST
+budget ownership, fresh Python/Rust candle parity, and cutover gates. See
+[`HANDOFF.md`](HANDOFF.md) for current health, warmup, profile, and verification
+details.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.

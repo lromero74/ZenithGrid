@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v3.63.31] - 2026-10-24
 
 ### Changed
 
