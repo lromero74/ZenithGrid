@@ -19,50 +19,40 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 20:25 UTC):** Lightsail runs Python
-`v3.63.36` and Rust web `rust-0.9.45`. Python web, Python trader, and Rust web
-are active; Python remains the sole trading executor and the Rust stream is
-paused. Fedora remains stopped. No database migration ran for v3.63.36.
+**Production status (2026-10-24 21:40 UTC):** Lightsail runs Python
+`v3.63.36` and Rust web `rust-0.9.45`. Python web/trader, Rust web,
+PostgreSQL, Redis, Nginx, and the backup timer are active; Rust stream is
+inactive. All three health endpoints returned HTTP 200 and v3.63.36 at 21:34.
+Fedora remains stopped. No deploy or restart occurred during this observation.
 
-At 20:25 UTC warmup reported 12.9% candle coverage (670/3,095 series ready),
-39 gaps, 21 parked-exempt series, 11 active live gaps, 335 evaluations
-complete, 144 stale observations, one blocked evaluation/minute, and no REST
-429s. Live gaps had briefly reached zero at 20:24 and then returned. A scoped
-query at 20:14 found zero trades across paper accounts in the prior 30
-minutes; no later fresh-trade check is recorded. At 20:19, the trader used
-86.1% CPU and about 1.15 GiB RSS; host samples showed 38–44% CPU steal and
-event-loop lag peaked at 16.8 seconds. Health endpoints are up, but warmup,
-trading recovery, and performance are not accepted yet.
+Warmup remains incomplete: at 21:39 it was 37.4% (998/2,382 series ready),
+with 129 gap series, 116 live gaps, and no REST rate-limit events. No trade row
+was found on any account since the 19:46 trader start. At 21:34 the trader used
+90.7% CPU and 1.27 GiB RSS while guest CPU steal measured 45–53%.
 
-Redis checkpoint telemetry queried around 20:22 reported 12,553 `prior_none`
-fallbacks since restart: 6,623 shape 3, 4,644 shape 5, 1,284 shape 4, and 2
-shape 1. Checkpoint EVAL arguments totaled about 582.6 MB across 3,018
-batches, with 568.3 seconds of cumulative client-side EVAL time. A recent
-slowlog sample contained 95 full-history EVALs among 100 slow commands (47.4
-ms mean, 87.6 ms max). The v3.63.36 Shape-4 sparse-amendment fix is deployed.
-The Python Shape-5 candidate anchors on the descriptor tail and counts actual
-retained closes after it. Its `capacity - K` append bound applies to those
-retained rows plus the incoming close; elapsed interval gaps establish the
-timeline only and do not consume capacity. The updated selected critical path
-passed 1,809 tests with 9 skipped, including a Redis regression for a
-nine-interval gap with one retained missed candle. This Python candidate
-remains local and unreleased. A separate Rust parity worktree has its own
-ordering guard and Redis regressions; those Rust changes are not included in
-this Python candidate. The durable
-history buffer was at its 20,000-row ceiling in the 20:14 snapshot, with 29
-flush-deadline hits, a 15.92-second latest flush call, and 188 seconds since a
-fully drained cycle, with no reported dropped rows or write failures. Logs at
-20:19 showed repeated checkpoint delivery delays retaining about 700–900
-candles for retry. These metrics identify multiple workload candidates; they
-do not prove one root cause for trader CPU.
+The main measured CPU candidates are full-history checkpoint fallback and
+saturated durable history writes. At 21:39 checkpoint telemetry showed 28,994
+`prior_none` fallbacks (14,520 shape 3; 12,949 shape 5; 1,523 shape 4; 2 shape
+1), 2.43 GB of EVAL arguments, and about 1,959 seconds of cumulative client
+EVAL time. The latest 128 Redis slowlog entries contained 121 EVALs (43.9 ms
+mean, 147 ms max). Durable candle history was at its 20,000-row cap, with
+425,777 evictions, 131 deadline hits, 3 write failures, a 15.6-second last
+flush call, and 880 seconds since a complete drain. Source inspection found
+that every flush scans the entire buffer to prune and group it, then sorts
+rows per series. This repeated O(N) / O(N log N) work is a plausible hot path,
+not an isolated root cause. A short GIL-only profile spread samples across
+WebSocket message expansion, JSON decode, candle history, ORM materialization,
+and contiguous suffix checks; no frame dominated.
 
-The route ledger currently reports 306 of 400 API routes Rust-served and
-parity-covered (76.5%); 94 API routes remain Python-only. There is no Rust
-trader binary, and Python still owns scheduled jobs and all live trading.
-Shared REST ownership, 24-hour OHLCV agreement, a 48-hour paper canary, and a
-rollback drill remain prerequisites for Rust stream cutover. See
-[`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
-for the current gates and incident history.
+Reviewed Python checkpoint commit `b152d8b9` and Rust parity commit
+`829a15cc` both have exact-commit reviews and gates, but neither is integrated.
+The Python selected path passed 1,809 tests with 9 skipped; the Rust workspace,
+formatting, and Clippy gates passed. Rust serves 306/400 API routes (76.5%);
+94 remain Python-only. Python still owns trading and scheduled jobs, and Rust
+stream remains paused pending shared REST ownership, 24-hour OHLCV agreement,
+a 48-hour paper canary, and rollback drill. Warmup, trading, and performance
+recovery are not established.
+
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
