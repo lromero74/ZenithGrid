@@ -29,10 +29,15 @@ If this file and reality disagree, fix the file.
   The latest read-only sample is below (05:22 UTC). No release, restart, or
   reboot was initiated. The kernel reboot remains pending; do not combine it
   with the web-only branding release until trader health is rechecked.
-- Lightsail deployment-prep WIP is now handed to Codex/Luna for integration
-  on the current release base. Its host-switch checklist is
-  [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md). The source
-  worktree remains preserved until the reviewed checkpoint is integrated.
+- Lightsail deployment preparation is integrated in commit `1b5896385` on
+  `fix/lightsail-deploy-prep-v3`, based on `release/v3.x` at `e449cc503`.
+  Freebuff reviewer GO #3189 covered the implementation; its least-privilege
+  advisory was applied and delta GO #3196 covers the final service-unit
+  change. Exact-SHA GATEPASS #3191 and `check-go` pass. The final checkpoint is
+  ready to merge to `release/v3.x` and forward-merge to `main`; it is not
+  tagged or deployed. The source WIP worktree is preserved until integration
+  and cleanup are complete. The canonical host-switch checklist is
+  [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md).
 
 ## Current state (2026-10-24 04:35 UTC)
 
@@ -142,8 +147,8 @@ gates, see [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md).
   still pending.
 - **Rust deployment gate:** full differential parity passed 2,326/2,326.
   Rust branding source remains uncommitted. The native-systemd Lightsail
-  activator and shipper are in the existing WIP at
-  `.claude/worktrees/lightsail-docs` (`docs/lightsail-migration-prep`). The
+  activator and shipper are reviewed in `fix/lightsail-deploy-prep-v3` at
+  `1b5896385` (exact-SHA GO/GATEPASS; not yet merged or deployed). The
   Lightsail Python shipper transfers a Git bundle because the host's `origin`
   is its own checkout; its `--web-only` mode leaves the trader alone. The Rust
   shipper verifies staged checksums and promotes a unique staging directory
@@ -154,7 +159,8 @@ gates, see [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md).
   passed, 2 skipped, 7 subtests); flake8, registry verification, JSON parsing,
   shell syntax, and diff checks pass. Version consistency is expected to fail
   on this stale base (`CHANGELOG.md` v3.63.28 vs. the v3.63.29 candidate); the
-  orchestrator will rerun it after integrating onto current `main`.
+  integration reran it on the current v3.63.29 base; version consistency is
+  green on the reviewed checkpoint.
 - The Lightsail web, trader, and Rust web units were active but disabled at
   boot. They have now been enabled and remain active; PostgreSQL, Redis, nginx,
   and the backup timer were already enabled. The intentionally paused Rust
