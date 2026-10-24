@@ -345,22 +345,17 @@ def window_digest(entries: Sequence[bytes | str]) -> str:
     return hasher.hexdigest()
 
 
-# Incremental token suffix (C-107 catch-up fix): the side-key token covers
-# only the last K entries of the window-minus-head. A full-window token is
-# unrecoverable from the mirror at capacity (the mirror holds cap items, so
-# the stored window-minus-head ending at the OLD tail needs cap - 1 + lag
-# items) — which is why every batched flush diverted in prod. The suffix is
-# always retained (K <= cap - 1 at steady state), so catch-up can prove.
-# Interior divergence older than K is probe-invisible (head/tail/LLEN probes
-# still hold) and converges through the jittered forced heal, the same
-# <=600 s bound as the C-103 TOCTOU. K = 16 also cuts caller hash CPU ~90x.
+# Incremental token suffix (C-107): the side-key token covers the last K entries
+# of window-minus-head. At capacity, a full-window token needs cap-1+lag entries,
+# so the mirror cannot prove it; K <= cap-1 remains retained and permits catch-up.
+# Older interior divergence is probe-invisible (head/tail/LLEN) and converges
+# through jittered forced heal within C-103's 600s bound. K=16 cuts caller hash
+# CPU by ~90x.
 _TOKEN_SUFFIX_LEN = 16
 
 
 def _suffix_token(entries: Sequence[bytes | str]) -> str:
-    """Window token: blake2b-8 over the last K window-minus-head entries (all
-    of them when the window is shorter). A pure function of the window, so
-    prime/adopt (descriptor_from_raws) and every shape agree by construction."""
+    """blake2b-8 token of the last K window-minus-head entries, or all on short windows."""
     if len(entries) > _TOKEN_SUFFIX_LEN:
         entries = entries[-_TOKEN_SUFFIX_LEN:]
     return window_digest(entries)
@@ -607,6 +602,7 @@ class CandleCheckpointStore:
             "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
             "no_desc": 0, "shape_none": 0, "prior_none": 0,
         }
+        self._prior_none_by_shape = {"1": 0, "3": 0, "4": 0, "5": 0}
 
     def checkpoint_key(self, product_id: str, timeframe: str) -> str:
         if not is_valid_product_id(product_id):
@@ -641,7 +637,11 @@ class CandleCheckpointStore:
         """Fast-path counters snapshot (health surfacing). Named to not
         collide with the pipeline mixin checkpoint_telemetry (retained
         candles, merged into builder health separately)."""
-        return {**dict(self._incr), "divert_reasons": dict(self._divert_reasons)}
+        return {
+            **dict(self._incr),
+            "divert_reasons": dict(self._divert_reasons),
+            "prior_none_by_shape": dict(self._prior_none_by_shape),
+        }
 
     def _forced_due(self, series: tuple[str, str], now: float) -> bool:
         """Jittered forced-heal cadence, twin of the Rust forced_due: first
@@ -1025,6 +1025,7 @@ class CandleCheckpointStore:
                     elif prior is None or new_hash is None:
                         op["kind"] = "diverted"
                         self._divert_reasons["prior_none"] += 1
+                        self._prior_none_by_shape[str(shape)] += 1
                     else:
                         op.update({
                             "kind": "incr", "shape": shape,
