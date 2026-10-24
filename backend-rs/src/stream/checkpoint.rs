@@ -823,11 +823,16 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let hlen = desc.hlen;
         if step {
             let take = hlen - 1;
-            if history.len() < take {
+            let token_len = TOKEN_SUFFIX_LEN.min(take);
+            let required = if hlen < cap {
+                token_len
+            } else {
+                token_len.max(hlen.saturating_sub(2))
+            };
+            if history.len() < required {
                 return None; // stateless path probes and declines
             }
             let (shape, prior, new_hash, next) = if hlen < cap {
-                let token_len = TOKEN_SUFFIX_LEN.min(take);
                 let old_full = history[history.len() - token_len..]
                     .iter()
                     .map(encode_candle)
@@ -851,7 +856,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 // At capacity: needs the attested second (head eviction).
                 desc.second?;
                 let take_new = hlen - 2;
-                let token_len = TOKEN_SUFFIX_LEN.min(take);
                 let prior_full = history[history.len() - token_len..]
                     .iter()
                     .map(encode_candle)
@@ -897,11 +901,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         if amend {
             let take = hlen.saturating_sub(2);
-            if !(hlen <= 2 || history.len() >= take) {
+            let section_len = (TOKEN_SUFFIX_LEN - 1).min(take);
+            if hlen > 2 && history.len() < section_len {
                 self.divert_reasons.prior_none += 1;
                 return Some(Plan::Divert);
             }
-            let section_len = (TOKEN_SUFFIX_LEN - 1).min(take);
             let section = history[history.len() - section_len..]
                 .iter()
                 .map(encode_candle)

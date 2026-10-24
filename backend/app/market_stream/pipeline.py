@@ -878,7 +878,7 @@ class StreamCandlePipeline(
         # Clock-derived rollup bounds are identical for every product (they
         # depend only on the close clock, the timeframe interval, and builder
         # delays), so compute them once per call instead of per product per
-        # target — the close sweep runs this scan every 100ms over every
+        # target — the close sweep runs this scan over every
         # product. Histories cannot change inside this synchronous block, so
         # each pending item's source bounds are also read once, not per
         # target.

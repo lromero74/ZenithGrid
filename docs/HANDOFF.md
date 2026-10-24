@@ -15,6 +15,158 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24 09:47 UTC)
+
+- **Release candidate:** Candidate `0f4569df4c63e1a8479d0f8d5007c907b68b3905`
+  on `feat/v36331-close-sweep-release-prep` has exact GATEPASS #3404 and
+  Freebuff reviewer GO #3413. It includes the separate 400ms close-sweep
+  cadence change and the Python/Rust checkpoint planner bounds with actual-
+  Redis regressions. It has not been merged, tagged, or deployed. Production
+  remains on `v3.63.30`; no service/configuration changes or resize occurred.
+- **Latest production read:** At 09:39 UTC, Python web/trader health returned
+  HTTP 200 on `v3.63.30`; at 09:47 trader PID 175649 had run 42m07s, averaging
+  94.6% CPU and
+  18.7% memory. Health reported 11/30 bot cycles stale, current event-loop lag
+  0.229s, maximum 11.496s, and `sustained=false`. At 09:39 Redis had 22
+  clients, 0 blocked clients, and 43 ops/s; its slowlog remained full at 128.
+  The CPU bottleneck is not resolved by HTTP health alone.
+- **Paper activity:** An account-scoped query joining trades to positions found
+  four trades after the 09:04:57 trader start: 3 for account 9 and 1 for
+  account 11. Both accounts have `is_paper_trading=true`; latest was 09:28:02.
+  Paper activity is present, so deployment need not wait for funded live
+  trading to be confirmed.
+- **Warmup:** At 09:44 UTC it was 29.7% (1,097/3,016 ready), 5 gaps, 0 REST
+  429s, 0 live gaps, 994 completed evaluations, 2,035 stale, and 70 pending.
+  This improved from 22.5% at 09:40; it is still incomplete. Keep the live
+  warmup monitor running through the next trader restart.
+- **Next:** Merge the reviewed candidate into `release/v3.x`, run exact-SHA
+  gates/review on the release merge, tag `v3.63.31`, forward-merge to `main`,
+  then ship to Lightsail using the documented host checklist and application
+  restart scope. Do not wait for full warmup before the mitigation deploy;
+  monitor recovery afterward.
+- **Rust status:** Production remains Python for stream processing, trading,
+  and exchange execution; Rust web is `rust-0.9.44`, and Rust stream is
+  disabled. The planner change is Python/Rust parity work, not a Rust trader.
+  The independent reviewer noted a pre-existing Rust shape-4 tail-contiguity
+  check difference; Lua token validation still fails safe, and it is a
+  follow-up parity cleanup rather than a blocker for this candidate.
+- **Room/watchers:** Codex retains the airplane for `T-trader-cpu`, epoch 3.
+  Exact reviewer GO is #3413; Freebuff reviewer and Codex 300s room watchers
+  are re-armed, and the warmup monitor is live. Muse-code remains excluded
+  after HUMAN #3367. `harness-cockpit` and unrelated `freebuff-jh` tmux
+  sessions were inspected and left untouched.
+
+## Previous update (2026-10-24 09:34 UTC)
+
+- **Performance work:** Production remains on `v3.63.30`; no production service
+  or configuration changed. The exact `v3.63.31` release-prep SHA
+  `4e2a660a5b419f317c6bc46050884ab461aa795e` had exact gates but its review was
+  withdrawn at room #3395 when the checkpoint fallback finding surfaced. The
+  current worktree adds a RED-first fix in both Python and Rust: shapes 1 and 4
+  need only their suffix token bytes, while shape 3 still retains `hlen-2`
+  candles to carry the old third candle into the next descriptor. All three
+  Python actual-Redis cases failed before the fix and pass now; the Rust actual-
+  Redis integration test likewise failed before the fix and passes now, with
+  persisted history and checkpoint assertions. Full gates and exact review for
+  the updated SHA are still pending. The close-sweep cadence change remains a
+  separate polling-CPU optimization; it is not expected to reduce checkpoint
+  EVAL count. No production CPU reduction is claimed.
+- **Last production sample and restart:** The last read-only sample was 09:13
+  UTC. Trader PID 157267 failed closed at 09:04:44 after Redis trading-leader
+  reads timed out for 56 seconds (lease TTL 30s); systemd restarted it at
+  09:04:54 as PID 175649. Redis remained active, answered PING, had 24 clients,
+  no blocked clients, and a short latency sample with 1ms maximum. The trader's
+  checkpoint telemetry then showed 446 incremental writes, 2,387 diverted,
+  697 healed, 57 forced, 367MB of EVAL arguments, and 182.4 seconds of client
+  EVAL time; planning `prior_none` was 2,659. Redis slowlog was full at 128,
+  with 125 EVALs around 10–239ms, mostly the full-history checkpoint script.
+  These counters identify a costly fallback path but do not isolate its share
+  of Python CPU. Do not attribute all production lag to this code path.
+- **Post-restart health:** At 09:30 UTC Python web/trader health both returned
+  HTTP 200 on `v3.63.30`; web, trader, and Redis units were active. Trader PID
+  175649 used 94.1% CPU and 18.4% memory after 25m36s. Trader health reported
+  7 of 22 bot cycles stale, event-loop last lag 0.434s, max 3.583s, and no
+  sustained lag. At 09:34 warmup was 23.4% (925/3,041 ready), with 13 gaps,
+  238,527/1,019,121 candles present, 0 REST 429s, 0 live gaps, 0 capture
+  pending, 598 evaluations complete, and 1 blocked evaluation/minute. It is
+  incomplete; the 21.3% reading at 09:33 rose to 23.4% and gaps fell from 22
+  to 13 by 09:34. No fresh trade query or post-restart checkpoint counter
+  sample has been collected since the 09:13 telemetry.
+- **Host limit:** The 08:30–09:00 Lightsail metrics showed about 30% CPU
+  utilization and effectively zero burst reserve; three `mpstat` samples at
+  08:59 averaged 42.72% steal. No instance resize or spend change was made.
+  This host constraint remains separate from the code optimizations.
+- **Rust:** Rust checkpoint planning mirrors this targeted fast-path change,
+  but production Rust stream remains disabled and there is no Rust trader.
+  Python still owns production stream processing, trading, and exchange
+  execution. This parity fix does not constitute Rust trader readiness or
+  complete backend Rustification.
+- **Room and watchers:** Codex retains the airplane for `T-trader-cpu`, epoch
+  3; its 300s watcher is live. The warmup monitor is live against Lightsail.
+  Luna's read-only source analysis is complete and
+  confirms the shape 3 geometry requirement. Freebuff reviewer was nudged to
+  discard the withdrawn #3390 request and re-arm its own watcher before the
+  next exact-SHA review. Muse-code remains excluded after HUMAN #3367. No
+  task handoff occurred.
+
+## Previous update (2026-10-24 09:04 UTC)
+
+- **Release candidate:** Production remains on `v3.63.30`; no production
+  service or configuration has changed. Candidate commit
+  `9e86c9e9fa58281029d78bfb255ce917540f1fb4` changes only the Python
+  all-product close sweep from 100ms to 400ms while retaining the canonical
+  REST finalizer poll at 100ms. The candidate's RED-first tests and exact
+  critical-path gate passed (1,610 passed, 8 skipped); full app/tests flake8,
+  symbol registry, version consistency, release lineage, and diff checks passed.
+  Freebuff returned exact-SHA GO #3363 on the code candidate. Release prep
+  bumps the app version to `v3.63.31` and updates the current operational and
+  architecture record. The release merge and forward merge still require their
+  own exact-SHA reviews and gates. No CPU benefit is claimed before a
+  production deployment and re-profile.
+- **Production health and host evidence:** At 08:59 UTC both Python web and
+  trader health returned HTTP 200 on `v3.63.30`; Rust web and Rust stream units
+  were inactive. Trader PID 157267 used 93.9% CPU and 18.4% memory. Three short
+  `mpstat` samples averaged 42.72% CPU steal. Read-only local AWS CLI metrics
+  for Lightsail from 08:30–09:00 showed five-minute CPUUtilization samples of
+  29.994–30.009%, BurstCapacityPercentage 0.000038–0.000078%, and
+  BurstCapacityTime 0.0099–0.0202 seconds. This is effectively no burst reserve
+  and is consistent with CPU-credit throttling contributing to the high steal;
+  the code candidate cannot address the host limit by itself. Health showed
+  several stale bot cycles, while event-loop last lag was 0.142s and maximum
+  remained 10.831s.
+- **Warmup:** At 08:54 UTC warmup was 23.6% (968/3,055 series ready), 10 gaps,
+  646 evaluations complete, stale counter 1,600, 1 blocked evaluation/minute,
+  capture pending 0, pending 253, and 0 REST 429s. Capture pending briefly
+  reached 2,818 at 08:51 and 1,899 at 08:56, clearing on the following samples.
+  At 09:01 it was 31.3% with 2 gaps and 953 evaluations complete; at 09:02 it
+  was 27.6% (1,099/3,037 series ready), 4 gaps, 1,033 evaluations complete,
+  stale 2,343, 1 blocked/minute, capture pending 0, pending 317, and 0 REST
+  429s. Warmup remains incomplete and its percentage varies with the
+  denominator; keep monitoring it through any restart.
+- **Rust path:** Rust web and stream are both inactive in production; Python
+  continues to own live stream processing, trading, and exchange execution.
+  Read-only Rust review identifies the most direct related port as a timed
+  all-product close sweep in Rust plus external-source handoff so Python can
+  stop its internal stream. Rust already has `StreamCandlePipeline` and rollup
+  code, but no independent timed all-product sweep. This would not reduce
+  Python work while Rust is shadowed or paused. Before activation, establish
+  aggregate Coinbase REST budgeting, fresh candle parity (the plan requires
+  >=99.5% across timeframes for 24h), close-feed sequence/reconnect parity,
+  paper canary, and rollback evidence. CPU steal will remain a host-level
+  factor regardless of Rust.
+- **Room/watchers:** Codex retains the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`. Freebuff reviewer returned exact GO #3378 and later
+  exact GO #3385 for the watcher-record correction; its
+  own one-shot 300s watcher was confirmed live after the review. Codex re-armed
+  its own watcher after its last heartbeat. Luna's read-only Rust legwork is complete;
+  its watcher is active. Muse-code was reported by HUMAN #3263 as out of
+  tokens; there is no matching local tmux session, despite its stale ACTIVE
+  room badge. Per HUMAN #3367, Muse-code is excluded from future room review
+  assignment until it posts BACK/JOIN. Freebuff-5 has not acknowledged its
+  restore-analysis request and
+  has no matching local session; no handoff occurred. Preserve all other dirty
+  worktrees; only the reviewer is a ZenithGrid tmux session.
+
 ## Current update (2026-10-24 08:35 UTC)
 
 - **Release/docs:** `v3.63.30` remains the production tag on `release/v3.x`;

@@ -930,7 +930,13 @@ class CandleCheckpointStore:
                     prior: str | None = None
                     new_hash: str | None = None
                     slice_starts: list[int] = []
-                    if shape == 1 and len(pre_items) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                    shape1_pre_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
+                    shape3_pre_len = max(shape1_pre_len, desc.hlen - 2)
+                    shape4_pre_len = min(_TOKEN_SUFFIX_LEN - 1, desc.hlen - 2)
+                    shape4_tail_ok = desc.hlen <= 2 or (
+                        len(pre_items) >= shape4_pre_len and pre_items[-1].start == desc.tail - interval
+                    )
+                    if shape == 1 and len(pre_items) >= shape1_pre_len and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] recomputed from the retained
                         # tail (hlen-1 entries); the new token appends the
                         # payload. Tokens are suffixes (C-115): a retained
@@ -941,7 +947,7 @@ class CandleCheckpointStore:
                         old_full = [_encode_candle(item) for item in pre_items[-token_len:]] if token_len else []
                         prior = _suffix_token(old_full)
                         new_hash = _suffix_token(old_full + [payload])
-                    elif shape == 3 and len(pre_items) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                    elif shape == 3 and len(pre_items) >= shape3_pre_len and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] (hlen-1 entries); the new
                         # token drops the head (TRUE[2..], empty at hlen 2).
                         take = desc.hlen - 1
@@ -955,19 +961,13 @@ class CandleCheckpointStore:
                         slice_starts = [pre_items[-take_new].start] if take_new > 0 else []
                         prior = _suffix_token(prior_full)
                         new_hash = _suffix_token(new_full)
-                    elif shape == 4 and (
-                        desc.hlen <= 2
-                        or (
-                            len(pre_items) >= desc.hlen - 2
-                            and pre_items[-1].start == desc.tail - interval
-                        )
-                    ):
+                    elif shape == 4 and shape4_tail_ok:
                         # Prior over TRUE[1..]: the retained interior guess
                         # plus the ATTESTED old tail bytes (the mirror holds
                         # the new ones). Interior corrections inside the
                         # suffix mismatch and heal; the amend itself matches
                         # and LSETs.
-                        take = desc.hlen - 2
+                        take = max(0, desc.hlen - 2)
                         section_len = min(_TOKEN_SUFFIX_LEN - 1, take)
                         section = [_encode_candle(item) for item in pre_items[-section_len:]] if section_len else []
                         guess = section + ([desc.tail_raw] if desc.hlen >= 2 else [])

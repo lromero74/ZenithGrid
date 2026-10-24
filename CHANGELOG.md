@@ -1,5 +1,16 @@
 # Changelog
 
+## [v3.63.31] - 2026-10-24
+
+### Changed
+
+- Reduce repeated all-product candle close sweeps from 10 per second to 2.5,
+  while keeping the configured close sweep under the existing two-second SLA.
+- Use only the retained suffix needed by incremental checkpoint shapes when a
+  restored candle window is partial, while preserving Redis validation and
+  full-history healing when the available suffix cannot prove the write. Python
+  and Rust use the same shape bounds.
+
 ## [v3.63.30] - 2026-10-24
 
 ### Changed
