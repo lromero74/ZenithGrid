@@ -262,7 +262,9 @@ export default function Login() {
       {/* Brand background image */}
       {brand.images.loginBackground && (
         <div
-          className="absolute inset-0 bg-cover bg-center opacity-[0.07] pointer-events-none"
+          data-testid="login-brand-background"
+          aria-hidden="true"
+          className="absolute inset-0 bg-cover bg-center opacity-20 pointer-events-none"
           style={{ backgroundImage: `url(${brandImageUrl(brand.images.loginBackground)})` }}
         />
       )}
