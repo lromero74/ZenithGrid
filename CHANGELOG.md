@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Paper Trading deposits and withdrawals now send currency and amount using
+  the query parameters expected by the API, with validation and failure tests.
+
 ## [v3.63.28] - 2026-10-23
 
 ### Added
