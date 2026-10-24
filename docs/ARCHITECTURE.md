@@ -43,11 +43,12 @@ series, these stages can explain the delay, but no per-stage timings yet prove
 which stage dominates. Redis history timeout logs omit the exception class,
 so the reported empty exception text does not prove the exact failure type.
 
-Post-reboot warmup is incomplete: at 16:05 it was 9.0% (493/3,097 ready), with
-2,125 history gaps, one completed evaluation, one blocked evaluation/minute,
-zero REST 429s, and zero live gaps. Five available bot-cycle records each show
-one completed cycle; no trade after deployment is verified. Do not call
-trading recovered yet. The Oct 24 full dump is in S3 at 370,639,225 bytes with
+Post-reboot warmup is incomplete: at 16:05 candle coverage progress was 9.0%;
+493 of 3,097 required series were ready, with 2,125 history gaps, one
+completed evaluation, one blocked evaluation/minute, zero REST 429s, and zero
+live gaps. Five available bot-cycle records each show one completed cycle; no
+trade after deployment is verified. Do not call trading recovered yet. The
+Oct 24 full dump is in S3 at 370,639,225 bytes with
 AES256. PostgreSQL archived a 16 MiB WAL segment to S3 at 16:02:14 UTC after
 the reboot, also with AES256. Fedora's app/data/Rust units, backup timer, and
 watchdogs remain stopped and disabled; Lightsail is the sole active

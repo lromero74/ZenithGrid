@@ -59,8 +59,9 @@ remaining warmup and fresh-trading gates.
 > The apt-upgrade reboot completed at 15:58 UTC. The host now runs kernel
 > `7.0.0-1014-aws`; Python web/trader, Rust web, PostgreSQL, Redis, and the
 > backup timer are active. The Rust shadow-stream is inactive. A new warmup
-> watch is running. At 16:05 warmup was 9.0% (493/3,097 ready), with 2,125
-> history gaps, one completed evaluation, one blocked evaluation/minute, zero
+> watch is running. At 16:05 candle coverage progress was 9.0%; 493 of 3,097
+> required series were ready, with 2,125 history gaps, one completed
+> evaluation, one blocked evaluation/minute, zero
 > REST 429s, and zero live gaps. Five available bot-cycle records each had one
 > completed cycle; no trade after deployment is verified. The Oct 24 full dump
 > is verified in S3 (370,639,225 bytes, AES256); the most recent WAL segment
