@@ -618,12 +618,15 @@ class CoinbaseStreamSupervisor(
         held = store.contiguous_count(product_id, timeframe, lookback)
         state = store.get_health(product_id, timeframe).value
         if held < lookback and state == ProductStreamState.WARMING.value:
-            held = min(lookback, confirmable_contiguous_count(
-                [candle.start for candle in store.get_history(product_id, timeframe)],
+            bounds = store.bounds(product_id, timeframe)
+            held = confirmable_contiguous_count(
+                store.start_times(product_id, timeframe, limit=lookback),
                 TIMEFRAME_MAP[timeframe], now_ts=now.timestamp(),
                 window_seconds=WARMUP_CONFIRMATION_WINDOW_SECONDS,
                 authoritative_empty_starts=authoritative_empty_starts,
-            ))
+                oldest_stored_start=bounds[0].start if bounds else None,
+                count_limit=lookback,
+            )
             if held >= lookback:
                 state = ProductStreamState.HEALTHY.value
         return product_id, timeframe, lookback, held, state

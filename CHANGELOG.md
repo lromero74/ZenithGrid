@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Bound each warming series' history scan to its required lookback when
+  calculating quote warmup progress, avoiding repeated scans of older retained
+  candles without changing readiness decisions.
+
 ## [v3.63.29] - 2026-10-24
 
 ### Added

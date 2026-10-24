@@ -47,6 +47,15 @@ def test_store_stays_warming_until_required_history_is_available():
     assert store.get_health("BTC-USD", "ONE_MINUTE") is ProductStreamState.WARMING
 
 
+def test_start_times_returns_only_the_requested_tail():
+    store = CandleStore()
+    for minute in range(10):
+        store.append(_candle(minute * 60))
+
+    assert store.start_times("BTC-USD", "ONE_MINUTE", limit=3) == (420, 480, 540)
+    assert store.start_times("BTC-USD", "ONE_MINUTE", limit=0) == ()
+
+
 def test_store_allows_sparse_trade_candles_without_inventing_transport_gap():
     store = CandleStore()
     store.append(_candle(0))

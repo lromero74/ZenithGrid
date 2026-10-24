@@ -78,6 +78,38 @@ def test_interior_hole_fully_verified_counts_as_covered():
     ) == 6
 
 
+def test_bounded_warmup_scan_does_not_extend_verified_empties_before_its_window():
+    starts = [minute * INTERVAL for minute in range(10)]
+    bounded_starts = starts[-5:]
+
+    assert confirmable_contiguous_count(
+        bounded_starts, INTERVAL, now_ts=20 * INTERVAL, window_seconds=600,
+        authoritative_empty_starts={-INTERVAL}, oldest_stored_start=starts[0], count_limit=5,
+    ) == 5
+    assert confirmable_contiguous_count(
+        bounded_starts, INTERVAL, now_ts=20 * INTERVAL, window_seconds=600, count_limit=0,
+    ) == 0
+    with pytest.raises(ValueError, match="warmup count limit"):
+        confirmable_contiguous_count(
+            bounded_starts, INTERVAL, now_ts=20 * INTERVAL, window_seconds=600, count_limit=-1,
+        )
+
+
+def test_bounded_scan_preserves_verified_prefix_after_an_old_hole():
+    starts = [4 * INTERVAL, 5 * INTERVAL, 7 * INTERVAL]
+    verified = {3 * INTERVAL}
+    full = confirmable_contiguous_count(
+        starts, INTERVAL, now_ts=12 * INTERVAL, window_seconds=0,
+        authoritative_empty_starts=verified,
+    )
+    bounded = confirmable_contiguous_count(
+        starts[-2:], INTERVAL, now_ts=12 * INTERVAL, window_seconds=0,
+        authoritative_empty_starts=verified, oldest_stored_start=starts[0], count_limit=2,
+    )
+
+    assert min(2, bounded) == min(2, full) == 2
+
+
 def test_warmup_row_marks_thin_verified_series_ready_without_touching_the_store():
     from unittest.mock import AsyncMock
 
@@ -132,3 +164,24 @@ def test_warmup_row_without_verified_empty_keeps_old_behavior(hole_minutes_ago, 
     now = datetime.now(timezone.utc)
     row = CoinbaseStreamSupervisor._warmup_row(pipeline.store, PRODUCT, TIMEFRAME, LOOKBACK, now)
     assert row == (PRODUCT, TIMEFRAME, LOOKBACK, held, state)
+
+
+def test_warmup_row_does_not_copy_the_full_history(monkeypatch):
+    from app.market_stream.candle_store import CandleStore
+
+    store = CandleStore()
+    store.set_requirement(PRODUCT, TIMEFRAME, LOOKBACK)
+    now_minute = int(datetime.now(timezone.utc).timestamp()) // INTERVAL * INTERVAL
+    old_start = now_minute - 40 * INTERVAL
+    for minute in range(20):
+        store.append(_candle(old_start + minute * INTERVAL))
+    for minute in range(5):
+        store.append(_candle(now_minute - 5 * INTERVAL + minute * INTERVAL))
+
+    def fail_full_history_read(*_args, **_kwargs):
+        raise AssertionError("warmup must use the bounded start-time accessor")
+
+    monkeypatch.setattr(store, "get_history", fail_full_history_read)
+    row = CoinbaseStreamSupervisor._warmup_row(store, PRODUCT, TIMEFRAME, LOOKBACK, datetime.now(timezone.utc))
+
+    assert row == (PRODUCT, TIMEFRAME, LOOKBACK, 5, "warming")
