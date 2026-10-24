@@ -15,46 +15,103 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 09:47 UTC)
+## Current update (2026-10-24 10:19:41 UTC)
 
-- **Release candidate:** Candidate `0f4569df4c63e1a8479d0f8d5007c907b68b3905`
-  on `feat/v36331-close-sweep-release-prep` has exact GATEPASS #3404 and
-  Freebuff reviewer GO #3413. It includes the separate 400ms close-sweep
-  cadence change and the Python/Rust checkpoint planner bounds with actual-
-  Redis regressions. It has not been merged, tagged, or deployed. Production
-  remains on `v3.63.30`; no service/configuration changes or resize occurred.
-- **Latest production read:** At 09:39 UTC, Python web/trader health returned
-  HTTP 200 on `v3.63.30`; at 09:47 trader PID 175649 had run 42m07s, averaging
-  94.6% CPU and
-  18.7% memory. Health reported 11/30 bot cycles stale, current event-loop lag
-  0.229s, maximum 11.496s, and `sustained=false`. At 09:39 Redis had 22
-  clients, 0 blocked clients, and 43 ops/s; its slowlog remained full at 128.
-  The CPU bottleneck is not resolved by HTTP health alone.
-- **Paper activity:** An account-scoped query joining trades to positions found
-  four trades after the 09:04:57 trader start: 3 for account 9 and 1 for
-  account 11. Both accounts have `is_paper_trading=true`; latest was 09:28:02.
-  Paper activity is present, so deployment need not wait for funded live
-  trading to be confirmed.
-- **Warmup:** At 09:44 UTC it was 29.7% (1,097/3,016 ready), 5 gaps, 0 REST
-  429s, 0 live gaps, 994 completed evaluations, 2,035 stale, and 70 pending.
-  This improved from 22.5% at 09:40; it is still incomplete. Keep the live
-  warmup monitor running through the next trader restart.
-- **Next:** Merge the reviewed candidate into `release/v3.x`, run exact-SHA
-  gates/review on the release merge, tag `v3.63.31`, forward-merge to `main`,
-  then ship to Lightsail using the documented host checklist and application
-  restart scope. Do not wait for full warmup before the mitigation deploy;
-  monitor recovery afterward.
-- **Rust status:** Production remains Python for stream processing, trading,
-  and exchange execution; Rust web is `rust-0.9.44`, and Rust stream is
-  disabled. The planner change is Python/Rust parity work, not a Rust trader.
-  The independent reviewer noted a pre-existing Rust shape-4 tail-contiguity
-  check difference; Lua token validation still fails safe, and it is a
-  follow-up parity cleanup rather than a blocker for this candidate.
-- **Room/watchers:** Codex retains the airplane for `T-trader-cpu`, epoch 3.
-  Exact reviewer GO is #3413; Freebuff reviewer and Codex 300s room watchers
-  are re-armed, and the warmup monitor is live. Muse-code remains excluded
-  after HUMAN #3367. `harness-cockpit` and unrelated `freebuff-jh` tmux
-  sessions were inspected and left untouched.
+- **Release and deploy:** Tag `v3.63.31` points to `a186e4289`; the forward
+  merge to `main` is `8e8ee1763`. The Lightsail app-only shipper used the exact
+  tag and the host checkout is now exactly `v3.63.31`. The shipper's 60-second
+  health gate exited 1 while the cold trader was still restoring; it did not
+  roll back. Trader restore completed at 10:08:11. By 10:09, manual
+  checks to `:8100` web, `:8101` trader, and `:8200` Rust web all returned HTTP
+  200 and `v3.63.31`. Treat this as a startup-gate timeout, not evidence of a
+  failed or rolled-back deploy.
+- **Latest trader read (10:19:41):** Health returned HTTP 200 on `v3.63.31`.
+  PID 190207 had run 15m01s at 88.6% CPU and 17.8% RAM. Event-loop health had
+  552 samples, last lag 0.224s, max 7.415s, and `sustained=false`. Post-deploy
+  cycles exist, but progress is uneven: bots 59/61/54/40 each completed exactly
+  one cycle, ages 506/498/490/460s, with bot 59 stale; none of those four has
+  repeated a cycle. Bot 50 completed one 557.7s cycle (age 120s), bot 67 one
+  22.6s cycle (age 71s), and bot 16 one 85.8s cycle (age 7s).
+- **Post-deploy trades:** An account-scoped SQL query joined trades to
+  positions and bots, separately filtered by `b.account_id` for accounts
+  1/3/9/11, and found zero trades since 10:04:57 in every account. Accounts
+  3/9/11 are paper; account 1 is not. Earlier paper fills before this deploy
+  remain evidence for the deploy threshold. There are no verified post-deploy
+  fills, so do not claim trading recovery.
+- **Warmup remains incomplete but is advancing:** At 10:19, warmup was 19.1%
+  (749/3,098 ready), 20 gaps, and 88 evaluations; REST 429s and live gaps were
+  zero, with 1 blocked evaluation/minute. The monitor is live. Previous
+  readings (18.7%/932 gaps at 10:09, 16.4%/948 at 10:10, 13.9%/832 at 10:11,
+  14.2%/689 at 10:12) remain as history; percentages and gap totals fluctuate
+  with the series denominator.
+- **Room progress #3430 / Python profile (10:16):** A 10-second GIL-only
+  `py-spy` capture contained 458 main-thread samples. Cumulative sample time:
+  `_run_shard` 1.08s, `process_trades` 1.04s, `_publish_health` 0.96s,
+  `_record_candle_health` 0.94s, and `warmup.observe` 0.90s. Leaf samples
+  included `expand_message` 0.44s, `_run_shard` 0.42/0.36s, and
+  `candle_store.contiguous_count` 0.24s. This points to active Python
+  market-stream and candle work, without identifying one dominant function or
+  proving a Rust CPU win. The earlier 15-second `perf record` sample (722
+  samples, 97.92% at `_PyEval_EvalFrameDefault`) could not resolve Python
+  frames. The profiler and capture binary were removed from production after
+  sampling.
+- **Checkpoint and profile evidence:** At 10:11:46, checkpoint telemetry read
+  incremental 311, diverted 817, healed 320, forced 8, EVAL 115 MB/57 seconds,
+  and `prior_none` 883. Compared with the pre-deploy sample after about 8.2
+  minutes (2,387 diverted, EVAL 367 MB/182.4 seconds, `prior_none` 2,659), the
+  rate-normalized EVAL/fallback volume is approximately 60% lower. The workload
+  differs, so this does not establish a CPU improvement. A first 15-second
+  `perf record -F99 -g` sample captured 722 samples; 97.92% were in the Python
+  interpreter `_PyEval_EvalFrameDefault`, with Python frames unresolved. It
+  cannot attribute CPU to specific Python functions.
+- **Remaining symptoms:** Logs still show delayed checkpoint delivery
+  (20–603 retained candles), candle-history chunks timing out near 10 seconds
+  (1,440/200 candles), snapshots warming or lacking sufficient history, and
+  repeated API 400s for invalid/delisted products. These remain investigation
+  items; no single cause for the CPU/cycle lag is established.
+- **Next:** Keep the warmup monitor active through completion. Verify that bots
+  59/61/54/40 repeat their cycles and obtain fresh account-scoped fills before
+  calling trading recovered. Follow trader CPU and cycle age; use another
+  symbol-resolving profile if needed and collect comparable checkpoint
+  telemetry before claiming a CPU benefit. Investigate slow history/checkpoint
+  restore and invalid/delisted product requests. Keep the kernel reboot held
+  under the host-switch checklist pending stable recovery. Rust stream remains
+  paused; its independent REST budget and stream parity/cutover gates are still
+  outstanding, and no Rust CPU win is established.
+- **Release facts:** The tag includes the 400ms Python close-sweep cadence and
+  bounded Python/Rust checkpoint planning. Production still uses Python for
+  stream processing, trading, and exchange execution; Rust web remains
+  `rust-0.9.44`.
+
+## Previous update (2026-10-24 10:13 UTC)
+
+- At 10:13, trader health was HTTP 200 with 235 event-loop samples, 0.05s
+  last lag, 7.415s max, and `sustained=false`. One cycle per bot 59/61/54/40
+  took 171.6/180.0/187.2/217.2s against 60/180/180/180s intervals; none was
+  stale then. PID 190207 used 88.2% CPU after 8m22s and 17.5% RAM. Warmup was
+  14.2% with 689 gaps at 10:12. These were early post-restart observations;
+  the later 10:17 and 10:19 samples supersede their cycle/health state.
+
+## Previous update (2026-10-24 10:17 UTC)
+
+- At 10:17:13, trader health was HTTP 200 with 432 event-loop samples, 0.054s
+  last lag, 7.415s max, and `sustained=false`. PID 190207 used 88.1% CPU after
+  12m33s and 17.6% RAM. Bot 59 was stale at 358s since its one cycle; bots
+  61/54/40 had one cycle each, 312–350s earlier. No post-deploy trades had
+  been verified. Warmup's latest log was 14.2%/689 gaps at 10:12. The 10:19
+  status above supersedes this sample; earlier profile details remain under
+  room progress #3430.
+
+## Previous update (2026-10-24 09:47 UTC)
+
+- Before the `v3.63.31` release, production was still on `v3.63.30`. At
+  09:47 trader PID 175649 had run 42m07s at 94.6% CPU and 18.7% memory;
+  11/30 cycles were stale, event-loop lag was 0.229s current / 11.496s max,
+  and `sustained=false`. Warmup was 29.7% (1,097/3,016 ready), with 5 gaps,
+  no REST 429s or live gaps, and 994 evaluations complete. Four account-scoped
+  post-restart trades had been recorded on paper accounts 9 and 11, latest at
+  09:28:02. The v3.63.31 release candidate had exact gate and review approval;
+  deployment was still pending.
 
 ## Previous update (2026-10-24 09:34 UTC)
 
