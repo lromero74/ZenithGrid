@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, desc, func, select, text
+from sqlalchemy import and_, case, delete, desc, func, select, text, tuple_
 
 from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.models.trading import StreamCandleHistory
@@ -58,6 +58,16 @@ RESUME_HOLE_SPAN_SLACK = 8
 #: Slack beyond twice a series' lookback before a stored start counts as
 #: absurdly old at read time (B1): such rows are rejected like any corrupt row.
 RESUME_ANCIENT_SLACK_INTERVALS = 8
+
+# Keep CASE depth and bind parameters bounded when resuming many series in a
+# single database round trip. Each pair uses five binds plus the exchange bind;
+# 190 pairs stay below SQLite's traditional 999-variable limit.
+HISTORY_RESUME_BATCH_SIZE = 190
+
+# Multi-row upserts amortize database round trips. SQLite stays below its
+# traditional 999-bind limit (13 inserted columns per candle); PostgreSQL statements
+# remain bounded at 500 rows.
+HISTORY_UPSERT_BATCH_SIZE = {"sqlite": 60, "postgresql": 500}
 
 
 def history_window_limit(lookback: int) -> int:
@@ -113,44 +123,44 @@ def _to_record(candle: ClosedCandle, exchange: str = DEFAULT_HISTORY_EXCHANGE) -
     )
 
 
-def _to_candle(row: StreamCandleHistory) -> ClosedCandle:
+def _to_candle(row: Mapping[str, Any]) -> ClosedCandle:
     return ClosedCandle(
-        product_id=row.product_id,
-        timeframe=row.timeframe,
-        start=row.start,
-        open=_decimal(row.open),
-        high=_decimal(row.high),
-        low=_decimal(row.low),
-        close=_decimal(row.close),
-        volume=_decimal(row.volume),
-        trade_count=row.trade_count,
-        _synthetic=bool(row.is_synthetic),
-        _synthetic_count=row.synthetic_count or 0,
-        _synthetic_total=row.synthetic_total or 0,
+        product_id=row["product_id"],
+        timeframe=row["timeframe"],
+        start=row["start"],
+        open=_decimal(row["open"]),
+        high=_decimal(row["high"]),
+        low=_decimal(row["low"]),
+        close=_decimal(row["close"]),
+        volume=_decimal(row["volume"]),
+        trade_count=row["trade_count"],
+        _synthetic=bool(row["is_synthetic"]),
+        _synthetic_count=row["synthetic_count"] or 0,
+        _synthetic_total=row["synthetic_total"] or 0,
     )
 
 
-def _validate_stored_row(row: StreamCandleHistory, exchange: str) -> ClosedCandle:
+def _validate_stored_row(row: Mapping[str, Any], exchange: str) -> ClosedCandle:
     """Source-guard for resume reads: a stored row must satisfy the same contract the live path enforces.
 
     Anything the live store would reject (unknown venue, bad product, unsupported
     timeframe, misaligned start, inconsistent OHLC, negative volume/counts) raises
     ValueError so the caller can reject the row instead of resuming from it.
     """
-    if row.exchange != exchange:
-        raise ValueError(f"stored candle leaks across exchanges: {row.exchange!r} != {exchange!r}")
-    if not is_valid_product_id(row.product_id):
-        raise ValueError(f"stored candle has an invalid product id: {row.product_id!r}")
-    if row.timeframe not in TIMEFRAME_MAP:
-        raise ValueError(f"stored candle has an unsupported timeframe: {row.timeframe!r}")
-    interval = TIMEFRAME_MAP[row.timeframe]
+    if row["exchange"] != exchange:
+        raise ValueError(f"stored candle leaks across exchanges: {row['exchange']!r} != {exchange!r}")
+    if not is_valid_product_id(row["product_id"]):
+        raise ValueError(f"stored candle has an invalid product id: {row['product_id']!r}")
+    if row["timeframe"] not in TIMEFRAME_MAP:
+        raise ValueError(f"stored candle has an unsupported timeframe: {row['timeframe']!r}")
+    interval = TIMEFRAME_MAP[row["timeframe"]]
     if (
-        not isinstance(row.start, int)
-        or isinstance(row.start, bool)
-        or row.start < 0
-        or row.start % interval != 0
+        not isinstance(row["start"], int)
+        or isinstance(row["start"], bool)
+        or row["start"] < 0
+        or row["start"] % interval != 0
     ):
-        raise ValueError(f"stored candle start is not aligned to {row.timeframe}: {row.start!r}")
+        raise ValueError(f"stored candle start is not aligned to {row['timeframe']}: {row['start']!r}")
     return _to_candle(row)
 
 
@@ -197,8 +207,8 @@ def is_resume_window_stale(
     return ordered[-1].start < newest_possible - lookback * interval
 
 
-def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
-    """Single-statement upsert for one candle row.
+def _upsert_statement(dialect_name: str, records: Iterable[StreamCandleHistory]) -> Any:
+    """Bounded multi-row upsert, atomic against concurrent close and repair writers.
 
     The live close writer and the repair backfill can persist the same
     (exchange, product, timeframe, start) concurrently; SELECT-then-INSERT (merge)
@@ -208,20 +218,29 @@ def _upsert_statement(dialect_name: str, record: StreamCandleHistory) -> Any:
     fails loudly here instead of silently duplicating rows.
     """
     table = StreamCandleHistory.__table__
-    values = {
-        column.name: getattr(record, column.name)
-        for column in table.columns
-        if column.name != "updated_at"
-    }
+    values = [
+        {
+            column.name: getattr(record, column.name)
+            for column in table.columns
+            if column.name != "updated_at"
+        }
+        for record in records
+    ]
+    if not values:
+        raise ValueError("candle upsert batch must not be empty")
     if dialect_name == "sqlite":
         from sqlalchemy.dialects.sqlite import insert as dialect_insert
     else:
         from sqlalchemy.dialects.postgresql import insert as dialect_insert
-    update = {key: value for key, value in values.items() if key not in _PK_COLUMNS}
+    insert = dialect_insert(StreamCandleHistory)
+    update = {
+        key: getattr(insert.excluded, key)
+        for key in values[0]
+        if key not in _PK_COLUMNS
+    }
     update["updated_at"] = func.now()
     return (
-        dialect_insert(StreamCandleHistory)
-        .values(**values)
+        insert.values(values[0] if len(values) == 1 else values)
         .on_conflict_do_update(index_elements=list(_PK_COLUMNS), set_=update)
     )
 
@@ -255,10 +274,20 @@ async def persist_one_series(
                 await session.execute(text("SET LOCAL synchronous_commit = off"))
             # Deterministic row order: two writers persisting the same
             # series must acquire row locks in the same order, or their
-            # upserts can deadlock (2026-10-01 incident).
-            for candle in sorted(candles, key=lambda c: c.start):
-                await session.execute(_upsert_statement(dialect_name, _to_record(candle, exchange)))
-                written += 1
+            # upserts can deadlock (2026-10-01 incident). Duplicate starts
+            # retain the previous sequential-upsert behavior: last input wins.
+            ordered = sorted(candles, key=lambda candle: candle.start)
+            written = len(ordered)
+            records_by_start = {
+                candle.start: _to_record(candle, exchange)
+                for candle in ordered
+            }
+            records = [records_by_start[start] for start in sorted(records_by_start)]
+            batch_size = HISTORY_UPSERT_BATCH_SIZE.get(dialect_name, 60)
+            for offset in range(0, len(records), batch_size):
+                await session.execute(
+                    _upsert_statement(dialect_name, records[offset:offset + batch_size])
+                )
             await _trim_series(session, product_id, timeframe, lookback, exchange)
     return written
 
@@ -322,44 +351,93 @@ async def load_history_windows(
         raise ValueError("history resume requires a timezone-aware now")
     now_ts = int(now.timestamp()) if now is not None else None
     windows: dict[tuple[str, str], tuple[ClosedCandle, ...]] = {}
+    requirements = list(lookbacks.items())
+    limits_by_key = {
+        key: history_window_limit(lookback)
+        for key, lookback in requirements
+    }
     async with session_factory() as session:
-        for (product_id, timeframe), lookback in lookbacks.items():
-            interval = TIMEFRAME_MAP.get(timeframe)
-            rows = (
-                (
-                    await session.execute(
-                        select(StreamCandleHistory)
-                        .where(
-                            StreamCandleHistory.exchange == exchange,
+        valid_by_key: dict[tuple[str, str], list[ClosedCandle]] = {
+            key: [] for key, _ in requirements
+        }
+        rejected_by_key = {key: 0 for key, _ in requirements}
+        for offset in range(0, len(requirements), HISTORY_RESUME_BATCH_SIZE):
+            batch = requirements[offset:offset + HISTORY_RESUME_BATCH_SIZE]
+            batch_keys = [key for key, _ in batch]
+            per_series_limit = case(
+                *(
+                    (
+                        and_(
                             StreamCandleHistory.product_id == product_id,
                             StreamCandleHistory.timeframe == timeframe,
-                        )
-                        .order_by(desc(StreamCandleHistory.start))
-                        .limit(history_window_limit(lookback))
+                        ),
+                        limits_by_key[(product_id, timeframe)],
                     )
-                )
-                .scalars()
-                .all()
+                    for product_id, timeframe in batch_keys
+                ),
+                else_=0,
             )
-            valid: list[ClosedCandle] = []
-            rejected = 0
-            for row in rows:
-                try:
-                    candle = _validate_stored_row(row, exchange)
-                    if now_ts is not None and interval is not None:
-                        newest_close = (now_ts // interval) * interval
-                        if candle.start > newest_close + interval:
-                            raise ValueError(
-                                f"stored candle starts in the future: {candle.start!r}"
+            row_number = func.row_number().over(
+                partition_by=(
+                    StreamCandleHistory.product_id,
+                    StreamCandleHistory.timeframe,
+                ),
+                order_by=desc(StreamCandleHistory.start),
+            ).label("resume_row_number")
+            ranked_rows = (
+                select(
+                    *StreamCandleHistory.__table__.c,
+                    row_number,
+                    per_series_limit.label("resume_window_limit"),
+                )
+                .where(
+                    StreamCandleHistory.exchange == exchange,
+                    tuple_(
+                        StreamCandleHistory.product_id,
+                        StreamCandleHistory.timeframe,
+                    ).in_(batch_keys),
+                )
+                .cte("ranked_history")
+            )
+            statement = (
+                select(ranked_rows)
+                .where(ranked_rows.c.resume_row_number <= ranked_rows.c.resume_window_limit)
+                .order_by(
+                    ranked_rows.c.product_id,
+                    ranked_rows.c.timeframe,
+                    desc(ranked_rows.c.start),
+                )
+            )
+            result = await session.stream(statement)
+            try:
+                async for row in result.mappings():
+                    key = (row["product_id"], row["timeframe"])
+                    lookback = limits_by_key[key]
+                    interval = TIMEFRAME_MAP.get(key[1])
+                    try:
+                        candle = _validate_stored_row(row, exchange)
+                        if now_ts is not None and interval is not None:
+                            newest_close = (now_ts // interval) * interval
+                            if candle.start > newest_close + interval:
+                                raise ValueError(
+                                    f"stored candle starts in the future: {candle.start!r}"
+                                )
+                            ancient_floor = (
+                                now_ts - (2 * lookback + RESUME_ANCIENT_SLACK_INTERVALS) * interval
                             )
-                        ancient_floor = now_ts - (2 * lookback + RESUME_ANCIENT_SLACK_INTERVALS) * interval
-                        if candle.start < ancient_floor:
-                            raise ValueError(
-                                f"stored candle is absurdly old: {candle.start!r}"
-                            )
-                    valid.append(candle)
-                except (TypeError, ValueError):
-                    rejected += 1
+                            if candle.start < ancient_floor:
+                                raise ValueError(
+                                    f"stored candle is absurdly old: {candle.start!r}"
+                                )
+                        valid_by_key[key].append(candle)
+                    except (TypeError, ValueError):
+                        rejected_by_key[key] += 1
+            finally:
+                await result.close()
+
+        for (product_id, timeframe), lookback in requirements:
+            valid = valid_by_key[(product_id, timeframe)]
+            rejected = rejected_by_key[(product_id, timeframe)]
             if rejected:
                 logger.warning(
                     "candle history resume rejected %d corrupt rows (non-fatal): product=%s timeframe=%s",
