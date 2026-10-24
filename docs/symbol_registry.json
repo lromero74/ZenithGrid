@@ -1906,6 +1906,7 @@
     "classes": {
       "CandleCheckpointStore": [
         "__init__",
+        "_encode_checkpoint_history",
         "_execute_batch",
         "_forced_due",
         "_heal_batch",
@@ -1913,6 +1914,7 @@
         "_op_bytes",
         "_prime_side_key",
         "_side_key",
+        "_validate_checkpoint_history",
         "checkpoint_key",
         "history_capacities",
         "history_key",
