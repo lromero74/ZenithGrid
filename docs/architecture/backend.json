@@ -2416,6 +2416,7 @@
     },
     {
       "file": "market_stream/external_source.py",
+      "cutover_implementation": "The Python ExternalSourceConsumer and supervisor external mode are implemented and covered by backend/tests/market_stream/test_external_source.py. The matching Rust CloseFeed producer is implemented in backend-rs/src/stream/close_feed.rs and covered by backend-rs/tests/close_feed.rs. External mode defaults off; implementation and tests do not establish production feed freshness, history parity, shared cross-process REST ownership, or cutover readiness. See docs/STREAM_CUTOVER_PLAN.md for the current gates.",
       "purpose": "v3.59.0 external stream source (ZENITH_MARKET_STREAM_SOURCE=external, default internal): the trader restores CandleStore from the Rust stream's histories and follows its close feed ({namespace}:closes, XREAD from the tail recorded before restore), applying close/amend entries and triggering the same evaluation hooks; seq gap or producer restart re-restores; fails closed (marks required series gap) when no entry applies past the threshold and the producer health updated_at is stale."
     },
     {

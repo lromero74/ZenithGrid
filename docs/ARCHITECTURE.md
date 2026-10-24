@@ -19,25 +19,22 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 10:19:41 UTC):** Lightsail runs Python
-`v3.63.31` from tag `a186e4289`; Rust web is `rust-0.9.44`, and Rust stream
-remains paused. The app-only shipper's 60-second health gate expired while the
-cold trader restored through 10:08:11; there was no rollback. Manual checks by
-10:09 returned HTTP 200 and `v3.63.31` on web `:8100`, trader `:8101`, and
-Rust web `:8200`. At 10:19:41, trader health remained 200 with 552 event-loop
-samples (last 0.224s, max 7.415s, `sustained=false`). Post-deploy cycles exist
-but progress is uneven: bots 59/61/54/40 each completed one cycle 460–506s
-earlier, with bot 59 stale; bots 50/67/16 each completed one cycle 7–120s
-earlier. Account-scoped queries for accounts 1/3/9/11 found zero trades after
-10:04:57, so post-deploy fills and trading recovery are unverified. Trader PID
-190207 used 88.6% CPU after 15m01s and 17.8% RAM. Warmup advanced to 19.1%
-(749/3,098 ready), 20 gaps, 88 evaluations at 10:19, but remains incomplete.
-A 10-second GIL-only `py-spy` capture at 10:16 (458 main-thread samples)
-showed active Python market-stream/candle work, including `_run_shard`,
-`process_trades`, `_publish_health`, `_record_candle_health`, and
-`warmup.observe`, without one dominant function. It does not prove a Rust CPU
-win. See [`HANDOFF.md`](HANDOFF.md) for full measurements, remaining restore
-symptoms, and next steps.
+**Production status (2026-10-24 10:48 UTC):** Python `v3.63.31` remains the
+trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
+the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
+the trader as PID 201921 at 10:35:47. At 10:48 trader health returned HTTP 200
+with 455 event-loop samples (last 0.288s, max 4.679s, `sustained=false`); CPU
+was 89.7% and RSS 1.38 GB. Nine bot cycle records had one completion each,
+with no repeat cycles yet; 3 bots on 60-second intervals were stale, and the
+slowest cycle was 291s. No post-restart trades were verified. Stream execution
+reported 1,650/1,650 routes, zero renewal losses, and leader TTL 26s. Warmup
+was 14.4% (687/3,085 ready), 480 gaps, zero REST 429s, and remained incomplete.
+This sample does not establish restored trading or resolve the unknown
+10:35 lease-loss cause. Preserve fail-closed semantics. Rust close-feed
+freshness, candle parity, shared physical REST ownership, 24h OHLCV agreement,
+48h paper canary, and rollback drill remain cutover blockers. See
+[`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
+for incident history and next checks.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
