@@ -43,7 +43,7 @@
     {
       "file": "pages/Login.tsx",
       "route": "(auth page)",
-      "purpose": "Email/password login and signup form. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product in the footer without an open-source claim or public repository link."
+      "purpose": "Email/password login and signup form. v3.39.48 presents Zenith Grid as a Romero Tech Solutions product in the footer without an open-source claim or public repository link. v3.63.32 displays the configured login background photo at 20% opacity for clear visibility beneath the form."
     },
     {
       "file": "pages/Reports.tsx",
