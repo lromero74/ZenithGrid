@@ -4,7 +4,7 @@ For either host direction, use the [canonical production host switch
 checklist](PRODUCTION_HOST_SWITCH.md) as the end-to-end sequence. This file
 records host topology and deployment-specific details.
 
-> **Production state (updated 2026-10-24 10:19:41 UTC).** Lightsail is active
+> **Earlier production snapshot (2026-10-24 10:19:41 UTC).** Lightsail is active
 > production; Fedora app, database, Redis, and backup units remain stopped for
 > failback. The app-only shipper deployed exact tag `v3.63.31` (release
 > `a186e4289`); Rust web remains `rust-0.9.44` and Rust stream is paused. The
@@ -46,19 +46,31 @@ remaining warmup and fresh-trading gates.
 
 ## Current host state
 
-> **Read-only check (2026-10-24 12:50 UTC).** Production is Python
-> `v3.63.32` / Rust `rust-0.9.44`; Python web, trader, and Rust health all
-> return HTTP 200 and report app tag `v3.63.32`. The public build reports
-> `sha=31b1f4865`, `dirty=false`. The v3.63.32 web-only deployment restarted
-> Python web at 12:49:10 UTC; trader PID 227546 was not restarted and used
-> 93.1% CPU / about 1.50 GB RSS at 12:49. Paper accounts 9 and 11 still had
-> latest trades at 09:12:43Z and 09:28:02Z, so fresh trading is not verified.
-> At 12:50:44Z the stream reported 397/490 products healthy, 93 stale, and no
-> sequence gaps or parse failures. Warmup was 28.0% (1,106/3,051 ready,
-> 82 gap series, 285,342/1,017,325 candles) and incomplete. Public Rust
-> `/api/brand` still returns an empty `loginBackground`; the private-S3 reader
-> is not live until Rust `rust-0.9.45` is deployed. No trader service/config
-> change was made.
+> **Production verification (2026-10-24 13:57 UTC).** Production is Python
+> `v3.63.32` / Rust `rust-0.9.45`. The Rust health, nginx route, and required
+> private-brand-image checks passed after activating the exact reviewed tag;
+> Rust MainPID is 249362 and activation began at 13:56:42Z. The local and
+> public `/api/brand` responses return `images.loginBackground=hero.jpg`, and
+> both public hostnames tested return HTTP 200 `image/jpeg` through the app
+> proxy. S3 Block Public Access has all four controls enabled and AWS reports
+> the bucket is not public. Python trader PID 227546 and its ActiveEnter time
+> (12:05:38Z) are unchanged by this Rust-web-only ship. At 13:01 the trader
+> used 93.7% CPU / 1.51 GB RSS; 6/30 bot cycles were stale, with the slowest
+> recent cycle at 218s. Account-scoped paper accounts 9 and 11 had no new
+> trades; latest fills were 09:12:43Z and 09:28:02Z. Warmup remains incomplete.
+> The 13:01 stream snapshot showed 534,409 messages and zero sequence gaps or
+> reconnects, but history writing had a full 20,000-row buffer, 426,084
+> evictions, 70 flush deadline hits, and 12 write failures; checkpoint fast
+> path telemetry showed 9,447 `prior_none` diversions and 2.20 GB of EVAL
+> payload bytes. Five CPU samples showed 20–42% steal; CloudWatch CPU was near
+> 30% with effectively exhausted burst capacity. These support severe resource
+> contention and checkpoint fallback but do not prove a sole cause. Fresh
+> trading is unverified. No trader restart, reboot, resize, or config change
+> was made.
+
+> **Earlier read-only check (2026-10-24 12:50 UTC).** The v3.63.32 web-only
+> deployment was complete; trader PID 227546 was unchanged. Warmup and the
+> empty Rust `/api/brand` response are captured in the current check above.
 
 > **Read-only check (2026-10-24 11:23 UTC).** Production remains Python
 > `v3.63.31` / Rust `rust-0.9.44`; all three local API health checks returned
@@ -84,7 +96,7 @@ remaining warmup and fresh-trading gates.
 | Fedora web frontend | nginx `:80` behind the Cloudflare Tunnel; source web app is stopped during the approved pause. |
 | TLS / DNS / ingress | Cloudflare edge TLS → proxied A records for the five inventoried names → Lightsail nginx `:443` using the origin certificate (Cloudflare SSL mode Full). The names are `bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, and `tradebot.romerotechsolutions.com`. Fedora retains its Cloudflare Tunnel for failback. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
 | Fedora failback app config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
-| Code version | Python `v3.63.32`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
+| Code version | Python `v3.63.32`; Rust `rust-0.9.45`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
 
 `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
 loops; a `trader` process must own the Redis `zenith:trading-leader` lease.
