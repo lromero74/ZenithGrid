@@ -92,8 +92,10 @@ If this file and reality disagree, fix the file.
   timeout changes. Luna reviewed the code diff and gave GO after the
   190-series bind-limit correction. The exact-commit review returned NO-GO
   solely because this handoff still described the candidate as uncommitted and
-  asked for a commit. The handoff correction and timestamp clarification then
-  received Luna GO. The changed
+  asked for a commit; that correction and the timestamp clarification received
+  Luna GO. The exact review of handoff commit `fb7b988c49eb212b3e070db72c5ecada539d3e59`
+  then found that its next-step text still described committing the handoff as
+  pending. That wording correction received Luna GO. The changed
   market-stream suites passed 85 tests with 5 skipped before the final
   batch-boundary test was added; the updated store suite then passed 14/14.
   The shipper's old 60-second backend health window was shorter than the
@@ -101,19 +103,17 @@ If this file and reality disagree, fix the file.
   probes; the shipper waits up to 420 seconds by default and accepts a
   positive-integer `HEALTH_TIMEOUT_SECONDS` override. The focused shipper test
   and `bash -n` passed.
-  The selected critical-path run on the corrected candidate tree reported
-  1,844 passed, 10 skipped, and 7 subtests passed in 137.31 seconds. The run
-  began before the final documentation wording adjustment and is not a gate on
-  a post-correction commit. A prior selected run reported six local Redis
-  fixture startup errors, while the affected Redis production path
-  independently passed 6/6. Run the exact
-  selected critical path and static gates after committing the reviewed
-  handoff update. No candidate changes are deployed.
-- **Next:** commit the reviewed handoff update, rerun the selected critical
-  path and static gates on that final SHA, then prepare and deploy the
-  production hotfix if gates pass. After restart, track warmup and account-
-  scoped paper trades. Continue instrumenting the checkpoint `prior_none`
-  branches; do not
+  The selected critical-path run on `fb7b988c49eb212b3e070db72c5ecada539d3e59`
+  reported 1,844 passed, 10 skipped, and 7 subtests passed in 140.31 seconds;
+  its static gates also passed. Release evidence must name the exact final SHA,
+  and later source or handoff edits require another run.
+  A prior selected run reported six local Redis fixture
+  startup errors, while the affected Redis production path independently
+  passed 6/6. No candidate changes are deployed.
+- **Release gate:** require exact-SHA review, a green selected critical path,
+  and the static gates on the release-bound SHA before preparing the production
+  hotfix. After restart, track warmup and account-scoped paper trades. Continue
+  instrumenting the checkpoint `prior_none` branches; do not
   attribute the 90% trader CPU to one cause until measured. Rust web
   `rust-0.9.45` is active, but Python still owns trader execution and Rust
   stream remains paused.
