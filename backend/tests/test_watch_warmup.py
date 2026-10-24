@@ -1,7 +1,9 @@
 """Tests for watch_warmup.py monitoring script."""
 import importlib.util
+import json
 import os
 import sys
+from unittest.mock import Mock, patch
 
 # Import the watch_warmup module from scripts
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -11,6 +13,56 @@ spec = importlib.util.spec_from_file_location(
 )
 watch_warmup = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(watch_warmup)
+
+
+class TestSampleHealth:
+    """Test remote sampling across the native Lightsail and Fedora layouts."""
+
+    def test_sample_supports_lightsail_system_services_and_native_redis(self):
+        payload = {"warmup": {"progress_pct": 10}}
+        results = [
+            Mock(returncode=0, stdout="2\n"),
+            Mock(returncode=0, stdout=json.dumps(payload)),
+        ]
+        with patch.object(watch_warmup.subprocess, "run", side_effect=results) as run:
+            sample = watch_warmup.sample_health("zenithgrid-prod")
+
+        assert sample == {"health": payload, "blocked": 2}
+        commands = [call.args[0][-1] for call in run.call_args_list]
+        assert "systemctl --user is-active" in commands[0]
+        assert "sudo journalctl -u zenithgrid-trader.service" in commands[0]
+        assert "command -v distrobox" in commands[1]
+        assert "redis-cli -h 127.0.0.1" in commands[1]
+
+    def test_sample_returns_failure_when_either_ssh_query_times_out(self):
+        timeout = watch_warmup.subprocess.TimeoutExpired("ssh", 15)
+        query_responses = ([timeout], [Mock(returncode=0, stdout="0\n"), timeout])
+
+        for responses in query_responses:
+            with patch.object(watch_warmup.subprocess, "run", side_effect=responses):
+                assert watch_warmup.sample_health("zenithgrid-prod") is None
+
+    def test_monitor_logs_timeout_as_failed_sample_and_retries(self, tmp_path):
+        timeout = watch_warmup.subprocess.TimeoutExpired("ssh", 15)
+        valid_line = (
+            "12:34 pct=100.0 ready=100/100 warming=0 gap=0 "
+            "have=1000/1000 rate=10 eta=0 limits=60 eff=50 429s=0 live_gaps=0 "
+            "complete=True eval_done=100 stale=0 blocked/min=0"
+        )
+        sample_health = Mock(side_effect=[timeout, {"health": {}, "blocked": 0}])
+        format_sample = Mock(side_effect=["sample failed", valid_line])
+
+        with (
+            patch.object(watch_warmup, "sample_health", sample_health),
+            patch.object(watch_warmup, "format_sample", format_sample),
+            patch.object(watch_warmup.time, "sleep") as sleep,
+        ):
+            exit_code = watch_warmup.run("zenithgrid-prod", 60, str(tmp_path / "warmup.log"))
+
+        assert exit_code == 0
+        assert sample_health.call_count == 2
+        sleep.assert_called_once_with(60)
+        assert (tmp_path / "warmup.log").read_text().splitlines() == ["---", "sample failed", valid_line]
 
 
 class TestParseSample:

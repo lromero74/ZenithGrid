@@ -13,6 +13,7 @@ import app.services.brand_service as brand_mod
 from app.services.brand_service import (
     _load_brand_json,
     get_brand,
+    get_brand_image_bytes,
     get_brand_images_dir,
     reload_brand,
     _DEFAULTS,
@@ -23,8 +24,10 @@ from app.services.brand_service import (
 def reset_brand_cache():
     """Reset the module-level cache before each test."""
     brand_mod._brand_config = None
+    brand_mod._s3 = None
     yield
     brand_mod._brand_config = None
+    brand_mod._s3 = None
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +167,15 @@ class TestGetBrand:
         # Default primaryHover is preserved
         assert result["colors"]["primaryHover"] == _DEFAULTS["colors"]["primaryHover"]
 
+    def test_prefers_private_s3_brand_config_when_bucket_is_configured(self, monkeypatch):
+        monkeypatch.setattr(brand_mod.settings, "zenith_branding_s3_bucket", "private-branding")
+        monkeypatch.setattr(brand_mod, "_load_brand_from_s3", lambda: {"name": "S3 Brand"})
+
+        result = get_brand()
+
+        assert result["name"] == "S3 Brand"
+        assert result["colors"] == _DEFAULTS["colors"]
+
     def test_caching_returns_same_object(self, tmp_path):
         """Second call returns cached result without reloading."""
         with patch.object(brand_mod, "_CUSTOM_DIR", tmp_path / "custom"), \
@@ -295,6 +307,33 @@ class TestGetBrandImagesDir:
             result = get_brand_images_dir()
 
         assert result == template_images
+
+
+class TestS3BrandImages:
+    def test_reads_image_bytes_from_private_s3_bucket(self, monkeypatch):
+        import io
+
+        calls = []
+
+        class FakeS3:
+            def get_object(self, **kwargs):
+                calls.append(kwargs)
+                return {"Body": io.BytesIO(b"brand image"), "ContentType": "image/jpeg"}
+
+        monkeypatch.setattr(brand_mod.settings, "zenith_branding_s3_bucket", "private-branding")
+        monkeypatch.setattr(brand_mod.settings, "zenith_branding_s3_prefix", "production/zenith-grid")
+        monkeypatch.setattr(brand_mod, "_s3_client", lambda: FakeS3())
+
+        result = get_brand_image_bytes("hero.jpg")
+
+        assert result == (b"brand image", "image/jpeg")
+        assert calls == [{"Bucket": "private-branding", "Key": "production/zenith-grid/images/hero.jpg"}]
+
+    def test_rejects_non_image_extensions_before_s3_access(self, monkeypatch):
+        monkeypatch.setattr(brand_mod.settings, "zenith_branding_s3_bucket", "private-branding")
+        monkeypatch.setattr(brand_mod, "_s3_client", lambda: self.fail("must not access S3"))
+
+        assert get_brand_image_bytes("payload.html") is None
 
 
 # ---------------------------------------------------------------------------

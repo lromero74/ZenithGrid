@@ -303,6 +303,11 @@ class Settings(BaseSettings):
     # (env vars / ~/.aws / instance role).
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
+    # Private S3 namespace for brand.json and images/. Empty keeps local
+    # filesystem branding available for development and offline tests.
+    zenith_branding_s3_bucket: str = ""
+    zenith_branding_s3_prefix: str = ""
+    zenith_branding_s3_region: str = "us-east-1"
     frontend_url: str = ""  # Must be set in .env (e.g. https://yourdomain.com)
     public_signup_enabled: bool = True
     mfa_email_code_lifetime_minutes: int = 5
