@@ -193,6 +193,7 @@ def _telemetry_sample():
         "incremental": 10, "diverted": 1, "forced": 0, "healed": 1,
         "full": 0, "set": 0, "eval_bytes": 2048, "eval_batches": 4,
         "eval_usec_total": 900,
+        "prior_none_by_shape": {"1": 0, "3": 0, "4": 0, "5": 0},
         "divert_reasons": {
             "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
             "no_desc": 1, "shape_none": 0, "prior_none": 0,
@@ -227,6 +228,10 @@ def test_record_checkpoint_telemetry_rejects_bad_shapes():
     bad["set"] = True
     with pytest.raises(ValueError):
         tracker.record_checkpoint_telemetry(bad)
+    bad = _telemetry_sample()
+    bad["prior_none_by_shape"]["3"] = -1
+    with pytest.raises(ValueError):
+        tracker.record_checkpoint_telemetry(bad)
 
 
 def test_store_telemetry_snapshot_shape():
@@ -235,9 +240,10 @@ def test_store_telemetry_snapshot_shape():
     store = CandleCheckpointStore(redis=object())
     snapshot = store.incremental_telemetry()
     assert set(snapshot) == set(_telemetry_sample())
-    assert all(value == 0 for key, value in snapshot.items() if key != "divert_reasons")
+    assert all(value == 0 for key, value in snapshot.items() if key not in {"divert_reasons", "prior_none_by_shape"})
     assert set(snapshot["divert_reasons"]) == set(_telemetry_sample()["divert_reasons"])
     assert all(value == 0 for value in snapshot["divert_reasons"].values())
+    assert snapshot["prior_none_by_shape"] == {"1": 0, "3": 0, "4": 0, "5": 0}
 
 
 def _divert_candle(product: str, start: int):
@@ -318,6 +324,45 @@ async def test_divert_reasons_partition_every_divert(monkeypatch):
         telemetry = await reasons_for(bucket)
         assert telemetry["divert_reasons"][bucket] == 1, (bucket, telemetry)
         assert sum(telemetry["divert_reasons"].values()) == 1, (bucket, telemetry)
+        if bucket == "prior_none":
+            assert telemetry["prior_none_by_shape"] == {"1": 1, "3": 0, "4": 0, "5": 0}
+
+
+@pytest.mark.parametrize(
+    "shape,capacity,hlen,head,second,tail,candle_start,history_starts",
+    [
+        (3, 10, 10, -480, -420, 60, 120, (0, 120)),
+        (4, 20, 20, -1080, -1020, 120, 120, (60, 120)),
+        (5, 100, 20, -1080, -1020, 60, 300, (60, 300)),
+    ],
+)
+async def test_prior_none_shape_counters_cover_all_incremental_shapes(
+    monkeypatch, shape, capacity, hlen, head, second, tail, candle_start, history_starts,
+):
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import FlushDescriptor, decide_incremental_shape
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    store, _ = _mock_store()
+    product = f"PRIOR-{shape}-USD"
+    series = (product, "ONE_MINUTE")
+    store.set_history_capacities({series: capacity})
+    descriptor = FlushDescriptor(
+        digest="d" * 16, hlen=hlen, head=head, second=second, tail=tail, tail_raw="t",
+    )
+    store._flush_desc[series] = descriptor
+    candle = _divert_candle(product, candle_start)
+    assert decide_incremental_shape(
+        candle_start=candle_start, desc=descriptor, capacity=capacity, interval=60,
+    ) == shape
+    histories = {series: tuple(_divert_candle(product, start) for start in history_starts)}
+
+    await store.save_checkpoints((candle,), histories=histories)
+
+    assert store.incremental_telemetry()["prior_none_by_shape"] == {
+        "1": 0, "3": int(shape == 3), "4": int(shape == 4), "5": int(shape == 5),
+    }
 
 
 def test_incremental_enabled_switch():
