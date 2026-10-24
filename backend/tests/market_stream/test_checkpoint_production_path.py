@@ -245,3 +245,61 @@ async def test_mixed_lag_at_capacity_engages_incremental(redis_server, monkeypat
         assert checkpoint_raw == _encode_candle(retained[-1])
     finally:
         await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("shape", "capacity", "retained_pre"),
+    ((1, 101, 16), (3, 100, 98), (4, 100, 15)),
+    ids=("append-suffix", "slide-retains-geometry", "amend-suffix"),
+)
+async def test_partial_restored_history_uses_minimum_safe_shape_window(
+    redis_server, monkeypatch, shape, capacity, retained_pre,
+):
+    """A restored mirror may retain only a suffix, while Redis still has the
+    attested full list. Each descriptor shape should use only the caller data
+    needed for its token and next geometry; Lua validates Redis before write.
+    Shape 3 retains hlen-2 entries so its old third candle remains available.
+    """
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = (f"PARTIAL-{shape}-USD", "ONE_MINUTE")
+        store.set_history_capacities({series: capacity})
+        prior = [
+            _candle(BASE + i * 60, f"{100 + i % 7}.0", series[0])
+            for i in range(100)
+        ]
+        await store.save_checkpoints((prior[-1],), histories={series: tuple(prior[:-1])})
+        assert len(await store.load_history(*series, capacity=capacity)) == len(prior)
+        before = store.incremental_telemetry()
+
+        if shape == 4:
+            latest = _candle(prior[-1].start, "107.5", series[0])
+            expected = [*prior[:-1], latest]
+            pre = prior[-16:-1]
+        else:
+            latest = _candle(prior[-1].start + 60, "108.0", series[0])
+            expected = [*prior, latest] if shape == 1 else [*prior[1:], latest]
+            pre = prior[-retained_pre:]
+        supplied_history = (*pre, latest)
+        assert len(supplied_history) - 1 == retained_pre
+
+        await store.save_checkpoints((latest,), histories={series: supplied_history})
+
+        after = store.incremental_telemetry()
+        assert after["incremental"] == before["incremental"] + 1, after
+        assert after["diverted"] == before["diverted"], after
+        assert after["divert_reasons"]["prior_none"] == before["divert_reasons"]["prior_none"], after
+        stored = await client.lrange(store.history_key(*series), 0, -1)
+        assert stored == [_encode_candle(candle) for candle in expected]
+        assert await client.get(store.checkpoint_key(*series)) == _encode_candle(latest)
+    finally:
+        await client.aclose()

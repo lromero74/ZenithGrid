@@ -22,16 +22,23 @@ The backend runs natively on Lightsail. Python web and trader use `zenithgrid-we
 **Production status (2026-10-24):** Python web/trader and Rust web are on
 `v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`. Rust
 stream is disabled. Warmup and evaluation recovery remain in progress. At
-09:02 UTC warmup was 27.6% with 4 gaps; capture backlog had returned to zero.
-Several bot cycles remain stale, and a three-sample guest CPU sample showed
-42.72% steal while trader PID 157267 used about 94% of one vCPU. Read-only
+09:34 UTC warmup was 23.4% (925/3,041 series ready) with 13 gaps, no REST
+429s, no live gaps, and no capture backlog. At 09:30 trader PID 175649 used
+94.1% of one vCPU; its health endpoint reported 7/22 bot cycles stale and a
+3.583s maximum event-loop lag. The latest guest CPU-steal sample was 42.72%
+at 08:59. Read-only
 Lightsail metrics from 08:30–09:00 UTC showed CPUUtilization around 30% and
 BurstCapacityPercentage only 0.000038–0.000078% (BurstCapacityTime
 0.0099–0.0202 seconds), indicating effectively depleted burst reserve and
 likely CPU-credit throttling. A 400ms Python close-sweep change passed the
 exact selected suite and received exact-SHA Freebuff review GO; v3.63.31
-release preparation is in progress. It has not been deployed, so no production
-CPU improvement is claimed. Rust stream remains disabled pending shared REST
+release preparation is in progress. A second Python/Rust change narrows
+incremental checkpoint planning to each shape's minimum safe retained suffix;
+actual-Redis regressions passed in both implementations after failing against
+the old bounds. The updated candidate still needs its full release gate and
+exact review, and it has not been deployed, so no production CPU improvement
+is claimed. The 09:04 trader restart and latest checkpoint telemetry are recorded
+in [`HANDOFF.md`](HANDOFF.md). Rust stream remains disabled pending shared REST
 budget ownership, fresh Python/Rust candle parity, and cutover gates. See
 [`HANDOFF.md`](HANDOFF.md) for current health, warmup, profile, and verification
 details.
