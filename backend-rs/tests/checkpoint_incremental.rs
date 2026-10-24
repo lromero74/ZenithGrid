@@ -1623,6 +1623,60 @@ fn total_diverts(r: DivertReasons) -> u64 {
     r.no_history_key + r.short_history + r.tail_mismatch + r.no_desc + r.shape_none + r.prior_none
 }
 
+/// A restored caller window can be a partial suffix even while the Redis
+/// list and side-key still attest the full window. The planner should need
+/// only the shape's token bytes, except shape 3 also needs the old third
+/// candle to advance descriptor geometry.
+#[tokio::test]
+async fn partial_restored_history_uses_minimum_safe_shape_window() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    for (shape, capacity, retained_pre) in [(1u8, 101usize, 16usize), (3, 100, 98), (4, 100, 15)] {
+        let mut raw = client.get_multiplexed_async_connection().await.unwrap();
+        redis::cmd("FLUSHALL")
+            .query_async::<()>(&mut raw)
+            .await
+            .unwrap();
+        let mut rig = Rig::seeded(raw, capacity, 100).await;
+        if shape == 4 {
+            let tail_start = rig.window.last().unwrap().start;
+            *rig.window.last_mut().unwrap() = candle_with(tail_start, "100.7");
+        } else {
+            rig.window.push(candle_with(rig.next_start, "100.8"));
+            rig.next_start += INTERVAL;
+            if rig.window.len() > capacity {
+                let trim = rig.window.len() - capacity;
+                rig.window.drain(..trim);
+            }
+        }
+        let latest = rig.window.last().unwrap().clone();
+        let mut pre = rig.window[..rig.window.len() - 1].to_vec();
+        assert!(pre.len() >= retained_pre);
+        pre.drain(..pre.len() - retained_pre);
+        let histories = HashMap::from([(rig.series.clone(), pre)]);
+        let summary = rig
+            .store
+            .save_checkpoints_isolated(
+                std::slice::from_ref(&latest),
+                &histories,
+                Some(SAVE_TIMEOUT),
+                FlushMode::Incremental,
+            )
+            .await;
+        assert_eq!(
+            (summary.incremental, summary.fallback),
+            (1, 0),
+            "shape {shape}: {summary:?} {:?}",
+            rig.store.divert_reasons()
+        );
+        rig.assert_stored_equals_window(&format!("partial shape {shape}"))
+            .await;
+    }
+}
+
 /// Series filled to capacity, then mixed lag 1-4 batches for 4*capacity
 /// flushes: every flush is one accepted incremental EVAL (shape 1/3/5), the
 /// stored list tracks the retained window exactly, the checkpoint is the last
