@@ -46,7 +46,7 @@ remaining warmup and fresh-trading gates.
 
 ## Current host state
 
-> **Production verification (2026-10-24 13:57 UTC).** Production is Python
+> **Production verification (2026-10-24 14:14 UTC).** Production is Python
 > `v3.63.32` / Rust `rust-0.9.45`. The Rust health, nginx route, and required
 > private-brand-image checks passed after activating the exact reviewed tag;
 > Rust MainPID is 249362 and activation began at 13:56:42Z. The local and
@@ -54,17 +54,19 @@ remaining warmup and fresh-trading gates.
 > both public hostnames tested return HTTP 200 `image/jpeg` through the app
 > proxy. S3 Block Public Access has all four controls enabled and AWS reports
 > the bucket is not public. Python trader PID 227546 and its ActiveEnter time
-> (12:05:38Z) are unchanged by this Rust-web-only ship. At 13:01 the trader
-> used 93.7% CPU / 1.51 GB RSS; 6/30 bot cycles were stale, with the slowest
-> recent cycle at 218s. Account-scoped paper accounts 9 and 11 had no new
-> trades; latest fills were 09:12:43Z and 09:28:02Z. Warmup remains incomplete.
-> The 13:01 stream snapshot showed 534,409 messages and zero sequence gaps or
-> reconnects, but history writing had a full 20,000-row buffer, 426,084
-> evictions, 70 flush deadline hits, and 12 write failures; checkpoint fast
-> path telemetry showed 9,447 `prior_none` diversions and 2.20 GB of EVAL
-> payload bytes. Five CPU samples showed 20–42% steal; CloudWatch CPU was near
-> 30% with effectively exhausted burst capacity. These support severe resource
-> contention and checkpoint fallback but do not prove a sole cause. Fresh
+> (12:05:38Z) are unchanged by the Rust-web-only ship. At 14:00 the trader
+> used 95.0% CPU / 1.58 GB RSS; health showed 3/30 stale cycles, maximum
+> recent cycle 402.97s, and event-loop lag 0.132s last / 11.016s max.
+> Account-scoped paper accounts 9 and 11 had zero trades in the prior 30
+> minutes; latest fills remain 09:12:43Z and 09:28:02Z. Warmup at 14:14 was
+> 43.4% (1,983/2,963 series ready, 2 gaps, 436,726/1,006,028 candles),
+> incomplete and non-monotonic across samples. History writing still had a
+> full 20,000-row buffer, 857,094 evictions, 160 flush deadline hits, 17 write
+> failures, and last completed cycle 7,557s earlier. Checkpoint telemetry
+> showed 17,982 `prior_none` diversions and 4.91 GB of EVAL payload bytes.
+> Five CPU samples at 13:04 showed 20–42% steal; CloudWatch CPU was near 30%
+> with effectively exhausted burst capacity. This supports resource contention
+> and checkpoint backlog but establishes neither as a sole cause. Fresh
 > trading is unverified. No trader restart, reboot, resize, or config change
 > was made.
 

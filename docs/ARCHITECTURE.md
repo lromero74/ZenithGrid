@@ -56,19 +56,22 @@ drill remain cutover blockers. See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
 for incident history and next checks.
 
-**Production follow-up (2026-10-24 13:57 UTC):** Python `v3.63.32` and Rust
-`rust-0.9.45` are active on Lightsail. Rust branding support passed exact-SHA
-review and full gates, was tagged, and deployed by restarting only
-`zenithgrid-rs.service`; the Python trader PID 227546 was unchanged. Local and
-public `/api/brand` return `images.loginBackground=hero.jpg`, and the public
-image route returns HTTP 200 `image/jpeg`. AWS confirms all four S3 Block
-Public Access controls enabled and bucket policy status `IsPublic=false`; the
-image is served through the application's public proxy route.
-Trader performance remains degraded and fresh trading unverified: the 13:01
-sample showed 93.7% CPU, 1.51 GB RSS, and 6/30 stale bot cycles; latest fills
-for paper accounts 9 and 11 were still 09:12:43Z and 09:28:02Z. Warmup remains
-incomplete. See `DEPLOYMENT.md` and `HANDOFF.md` for the measured checkpoint
-backlog and host-contention details.
+**Production follow-up (2026-10-24 14:14 UTC):** Python `v3.63.32` and Rust
+`rust-0.9.45` are active on Lightsail. Rust branding is live through the API
+proxy; local and public `/api/brand` return `hero.jpg`, and the public image
+route serves `image/jpeg`. AWS confirms all four S3 Block Public Access
+controls enabled and bucket policy status `IsPublic=false`. The Rust-web-only
+ship left Python trader PID 227546 unchanged. At 14:00 it used 95.0% CPU and
+1.58 GB RSS; 3/30 cycles were stale and the longest recent cycle was 402.97s.
+No account-scoped paper trades were found for accounts 9 and 11 in the prior
+30 minutes; warmup was 43.4% at 14:14 and remains incomplete. History backlog
+remains saturated (20,000-row buffer, 857,094 evictions, 160 flush deadlines,
+17 write failures, last complete history cycle 7,557s earlier). Checkpoint
+fallback counters continue to increase; their root cause is not isolated.
+The Python stream loader still needs trade sides and DCA levels for safety
+order phase eligibility; a reviewed but uncommitted SQLAlchemy column-projection
+candidate narrows the eager load to these required fields. No trader restart,
+reboot, resize, or configuration change was made.
 
 A 20-second `py-spy` sample of the trader recorded 1,860 samples and 164
 sampling errors. SQLAlchemy `InstanceState` initialization was the largest
