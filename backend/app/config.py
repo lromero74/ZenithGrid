@@ -129,6 +129,12 @@ class Settings(BaseSettings):
     stream_reconnect_max_seconds: int = Field(default=60, ge=5, le=600)
     stream_parity_sample_size: int = Field(default=20, ge=0, le=200)
     stream_canonical_close_requests_per_minute: int = Field(default=48, ge=4, le=360)
+    stream_shared_rest_budget_enabled: bool = Field(
+        default=False,
+        validation_alias=AliasChoices(
+            "stream_shared_rest_budget_enabled", "ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED"
+        ),
+    )
     # T-cutover2 native-canonical: exchange-native slow candles win over 1m
     # rollups and are fetched at close. Default OFF: flag-off is byte-identical.
     stream_native_canonical: bool = False

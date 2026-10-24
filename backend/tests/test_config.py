@@ -102,7 +102,7 @@ class TestStreamMarketDataSettings:
         loading (e.g. migrations.db_utils pulling in the production .env) writes
         them into os.environ, where they outrank defaults — _env_file=None only
         blocks the dotenv source, not real environ."""
-        for key in [k for k in os.environ if k.upper().startswith("STREAM_")]:
+        for key in [k for k in os.environ if k.upper().startswith(("STREAM_", "ZENITH_STREAM_"))]:
             monkeypatch.delenv(key, raising=False)
 
     def test_defaults_are_disabled_shadow_mode_with_no_canaries(self):
@@ -113,12 +113,20 @@ class TestStreamMarketDataSettings:
         assert settings.stream_shadow_mode is True
         assert settings.stream_shadow_evaluation_enabled is False
         assert settings.stream_execution_enabled is False
+        assert settings.stream_shared_rest_budget_enabled is False
         assert settings.stream_connection_shards == 12
         assert settings.stream_evaluation_workers == 8
         assert settings.stream_allowed_lateness_seconds == 1.5
         assert settings.get_stream_canary_routes() == []
         assert settings.get_stream_canary_bot_ids() == []
         assert settings.get_stream_acceptance_routes() == []
+
+    def test_shared_rest_budget_has_an_explicit_environment_opt_in(self, monkeypatch, _clean_stream_env):
+        monkeypatch.setenv("ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED", "true")
+
+        settings = Settings(_env_file=None)
+
+        assert settings.stream_shared_rest_budget_enabled is True
 
     def test_acceptance_routes_parse_exact_account_bot_and_category_user_scope(self):
         settings = Settings(

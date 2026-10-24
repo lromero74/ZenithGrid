@@ -13,6 +13,13 @@ Production host moves and failbacks follow the canonical
 The producer and consumer contracts have already been implemented; this work
 is at validation and cutover gating, not initial implementation:
 
+- **Shared REST coordinator candidate:** the feature worktree adds a
+  default-off Redis coordinator for Python and Rust candle REST calls and
+  product-catalog lookups. Both processes must explicitly enable
+  `ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED` against the same Redis database;
+  local owner budgets remain active. The candidate has not been enabled or
+  verified across both processes, so G0 remains blocked.
+
 - Rust `CloseFeed` publishes ordered close/amend records from
   `backend-rs/src/stream/close_feed.rs`, wired into the stream service. Rust
   producer tests are in `backend-rs/tests/close_feed.rs`.
