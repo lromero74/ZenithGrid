@@ -15,7 +15,151 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 10:19:41 UTC)
+## Security follow-up (2026-10-24)
+
+- **Contained:** At 10:35:46Z, one user's access token appeared in a WebSocket
+  query URL in an operations journal excerpt. Around 10:40Z, that token was
+  revoked through `auth.revoked_tokens` by JTI only. The user's refresh session
+  remains intact. A subsequent internal replay against `/api/auth/me` returned
+  HTTP 401, verifying that the revoked token is rejected. No token value or
+  identifier is recorded here.
+- **Open exposure:** Production Uvicorn access logging also records WebSocket
+  query tokens. Required follow-up: redact or suppress credential-bearing
+  query parameters in access logs and add a regression test proving tokens do
+  not appear in logged request URLs. The single-token revocation contains that
+  access token; it does not resolve the logging exposure.
+- **Scope observed:** Two Nginx access-log files contained 523 `/ws?token=`
+  request entries total, including 8 in the last 30 minutes. The Uvicorn journal
+  contained 9 such request entries in the last 30 minutes. These are request
+  counts, not unique tokens or users. No other token values were extracted or
+  revoked; only the token exposed in the tool output above was revoked and
+  verified rejected. Remaining unexpired credentials in log entries are an
+  open exposure; global containment has not been established.
+
+## Current update (2026-10-24 10:48 UTC)
+
+- **Post-restart sample:** At 10:48 the trader returned HTTP 200 about 13
+  minutes after PID 201921 started. CPU was 89.7% and RSS 1.38 GB. Event-loop
+  health had 455 samples (last lag 0.288s, max 4.679s, `sustained=false`).
+- **Bot progress remains uneven:** Nine bot cycle records were present, each
+  with one completed cycle and no repeat cycle yet. Three bots with 60-second
+  intervals were stale; the slowest cycle was 291s. No post-restart trades
+  have been verified. Do not claim trading restored.
+- **Warmup and ownership:** Warmup was 14.4% (687/3,085 ready), 480 gaps, and
+  zero REST 429s; it remains incomplete. Stream execution reported 1,650/1,650
+  routes, zero renewal losses, and leader lease TTL 26s.
+- **Next:** Continue sampling health and lease TTL, verify repeated bot cycles
+  and account-scoped post-restart trades, and track the reset warmup window.
+  Preserve the 10:35 lease-loss incident and unknown cause; this later healthy
+  lease/route snapshot does not establish why it was lost.
+
+## Previous update (2026-10-24 10:44 UTC)
+
+- **Post-restart recovery sample:** At 10:44 the `v3.63.31` trader endpoint
+  returned HTTP 200, about eight minutes after PID 201921 restarted. Event-loop
+  health had 217 samples (last lag 0.599s, max 3.587s, `sustained=false`).
+  Trader CPU was 88.7% and memory 1.35 GB. Seven bot cycle records were
+  present, but none had repeated a cycle since the restart; do not claim
+  trading restored, and no post-restart trade evidence is available.
+- **Lease and warmup:** Stream execution reported 1,650/1,650 active routes,
+  zero new route lease losses, and leader lease TTL 21s. The warmup monitor's
+  reset window was 11.7% (654/3,099 ready), 1,050 gaps, zero REST 429s, and
+  zero live gaps. Warmup remains incomplete.
+- **Next:** Continue checking trader health, leader lease, repeated bot cycles,
+  and account-scoped post-restart trades. Track the reset warmup window to
+  completion. Preserve the 10:35 fail-closed lease-loss incident and unknown
+  cause below; this sample shows recovery after restart, not resolution of the
+  underlying lease-loss cause.
+
+## Previous update (2026-10-24 10:39 UTC)
+
+- **Trader lease-loss incident:** At 10:35:36 PID 190207 logged
+  `Trading leader lease lost; terminating fail-closed` and exited with status
+  70. Systemd automatically restarted the trader at 10:35:47 as PID 201921;
+  `NRestarts=2`. At 10:39 the service was active and restoring at about 92%
+  CPU, but `:8101` was not yet listening. Web `:8100` remained HTTP 200. The
+  new process reported leader lease TTL 18 seconds.
+- **Cause and safety:** The lease-loss cause is unknown. Do not attribute it to
+  CPU load, weaken fail-closed behavior, or claim Rust will fix it. The prior
+  ownership/renewal discrepancy remains under investigation; no causal link is
+  established by this restart.
+- **Warmup and next actions:** The warmup monitor was restarted to reset its
+  sample window after the trader restart. Recheck trader `/api/health` and
+  `:8101` readiness as restore proceeds, verify the leader lease remains
+  healthy, then track the new warmup window and fresh bot cycles/trades.
+  Preserve the Rust pause and kernel-reboot hold until service recovery and
+  outstanding cutover gates are understood.
+
+## Previous update (2026-10-24 10:34 UTC)
+
+- **Trader and warmup:** The last trader `/api/health` sample before the
+  10:35:36 lease loss was at 10:32:07 UTC: HTTP 200, 1,109 event-loop samples,
+  last lag 0.023s, max 7.415s, `sustained=false`. No event-loop health sample
+  was captured from 10:32:07 until the lease-loss exit, so these values do not
+  exclude a later transient stall. Around 10:34 the active trader used about
+  90% of one CPU and about 1.5 GB RSS. Warmup was incomplete at 24.7%
+  (930/3,065 ready). Health reported a 300/minute REST budget and zero
+  rate-limit events. The lease-loss cause remains unknown.
+- **Production stream ownership is an unresolved issue:** `/api/health`
+  reported `target_routes=1650`, `active_routes=255`, `renewal_losses=1724`,
+  `handback_failures=0`, with alerts `stream_execution_routes_incomplete`
+  and `stream_execution_ownership_failures`. Lease-loss logs continued at
+  approximately 534 entries/minute. Durable Redis state for bot 42,
+  MEGA-USDC, THREE_MINUTE still said `engine=stream`, epoch 200, last updated
+  at 10:08:04Z, while the associated lease TTL was -2. This discrepancy is a
+  diagnostic finding; the root cause is not established. Do not attribute it
+  to any specific runtime or claim Rust will fix it.
+- **Trading and evaluation counters:** 5/30 bots had at least two completed
+  cycles, 11/30 were stale. Evaluation health reported 16 failures, 1,055
+  stale evaluations, and 917 captured closes pending. These counters show
+  ongoing operational degradation despite the HTTP 200 health response.
+- **Next investigation:** Trace the bot/route lease key and renewal lifecycle
+  against the durable `engine=stream` record, target-versus-active route
+  reconciliation, and the source of the continuing renewal-loss log volume.
+  Establish why bot 42's durable ownership state outlived its lease. Treat
+  this as diagnosis, not a fix hypothesis. Continue warmup and fresh-cycle /
+  trade checks; keep Rust paused and the kernel reboot held until recovery is
+  understood and the existing cutover gates pass.
+
+## Previous update (2026-10-24 10:30 UTC)
+
+- **Rust close-feed implementation exists:** Rust `CloseFeed` and its producer
+  tests are in `backend-rs/src/stream/close_feed.rs` and
+  `backend-rs/tests/close_feed.rs`. Python `ExternalSourceConsumer`,
+  supervisor wiring, and tests are in `backend/app/market_stream/` and
+  `backend/tests/market_stream/test_external_source.py`. External mode remains
+  default-off. The cutover plan's old “contract to build” / Step 3 wording was
+  stale; remaining work is operational validation and gating, not initial
+  producer/consumer implementation.
+- **Production Rust-feed check (~10:24 UTC):** The key
+  `zenith:market-stream-rs:health` was missing. The `:closes` stream had XLEN
+  23,533, but its last entry was `2026-10-24 00:42:07.292Z`, about 9.5 hours
+  old at the check. Python had 3,116 required series. Sample histories differ:
+  1INCH had 170 vs 151 candles on 15m, 1,460 vs 1,448 on 1m, and 0 vs 100 on
+  1d. Candle parity is not proven; Rust stream remains paused. A shared
+  cross-process physical REST budget also remains unestablished.
+- **Production load and warmup:** Trader was active at approximately 90.5%
+  process CPU around 10:24 UTC. At 10:30, warmup was 21.6% (888/3,068 ready),
+  with gaps oscillating; it remains incomplete and the monitor is advancing.
+  The most recent account-scoped trade query is the 10:19 check above (zero
+  post-deploy trades for accounts 1/3/9/11); no newer trade query is recorded
+  here. Do not claim recovered trading from a live process or rising warmup
+  alone.
+- **Cutover blockers:** G1 requires at least 99.5% OHLCV agreement on every
+  timeframe for 24h; G3 requires a 48h paper canary; G4 requires a rollback
+  drill. The shared cross-process physical REST budget, fresh producer health
+  and advancing feed, and history compatibility also remain unresolved. Keep
+  Rust stream paused. The 10:16 Python profile identifies active market-stream
+  and candle work but no single dominant function; there is no proven Rust CPU
+  win. Keep the kernel reboot held pending stable recovery.
+- **Next:** Establish shared physical REST request ownership across Rust and
+  Python, restore live Rust producer health and advancing close writes, and
+  investigate the aligned history discrepancies. Then review exact candidate
+  configuration and gates, establish G1, and only afterward begin the G3
+  paper canary and G4 rollback drill. Preserve Python internal stream as the
+  default until those gates are met.
+
+## Previous update (2026-10-24 10:19:41 UTC)
 
 - **Release and deploy:** Tag `v3.63.31` points to `a186e4289`; the forward
   merge to `main` is `8e8ee1763`. The Lightsail app-only shipper used the exact
