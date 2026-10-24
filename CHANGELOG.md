@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [v3.63.34] - 2026-10-24
+
 ### Changed
 
 - Restore stored candle history with bounded database queries and streamed raw
