@@ -1,5 +1,20 @@
 # Changelog
 
+## [v3.63.29] - 2026-10-24
+
+### Added
+
+- Load shared brand settings and login images from the configured private S3
+  bucket so the same brand is available on both production hosts.
+
+### Fixed
+
+- Make `service.sh status` discover the active Python and Rust units and
+  frontend routing across Fedora and Lightsail layouts.
+- Make the warmup monitor read both Lightsail systemd/Redis and Fedora
+  Distrobox telemetry so it can track either production host, and retry
+  transient SSH timeouts instead of exiting.
+
 ## [Unreleased]
 
 ### Fixed

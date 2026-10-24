@@ -13,16 +13,22 @@
 | Auth | JWT (python-jose) + bcrypt + TOTP MFA (pyotp) + Email MFA (AWS SES) |
 | Encryption | MultiFernet (AES-128-CBC + HMAC-SHA256) with key rotation |
 | Email | AWS SES (IAM role auth, us-east-1) |
-| Deployment | AWS Lightsail `zenithgrid` (Ubuntu 24.04) + Nginx + native systemd units; Cloudflare-proxied A records. |
+| Deployment | AWS Lightsail `zenithgrid-large` (Ubuntu 24.04) + nginx + native systemd units; Cloudflare-proxied A records. |
 | Exchange | Coinbase (HMAC/CDP), ByBit V5, MT5 Bridge |
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 
-The backend runs natively on the Lightsail host as the systemd system units `zenithgrid-web.service` and `zenithgrid-trader.service`, with web and trader processes serving FastAPI on `127.0.0.1:8100` and `127.0.0.1:8101`.
-Host nginx proxies public Cloudflare traffic to the web process; frontend releases are built into `frontend/releases` and atomically activated for nginx.
+The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
+Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
 In **DEV mode**, a separate Vite dev server provides HMR for frontend development.
 Services auto-start on boot.
+
+Brand settings and login images are stored in the private S3 bucket
+`zenithgrid-branding-337185442097` in `us-east-1`. Python and Rust read the
+same objects using the configured `ZENITH_BRANDING_S3_*` settings. S3 Block
+Public Access is enabled; the app proxies image bytes through `/api/brand`
+and `/api/brand/images/{filename}`, so browsers never access S3 directly.
 
 ---
 

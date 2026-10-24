@@ -217,7 +217,13 @@ def _gpos(**kw):
 def _ctx(book):
     ex = MagicMock()
     ex.get_product_book = AsyncMock(return_value={"pricebook": {"bids": book, "asks": []}})
-    return TradeContext(db=MagicMock(), exchange=ex, trading_client=MagicMock(), bot=MagicMock(),
+    db = MagicMock()
+    db.execute = AsyncMock(
+        return_value=MagicMock(
+            scalars=MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+        )
+    )
+    return TradeContext(db=db, exchange=ex, trading_client=MagicMock(), bot=MagicMock(),
                         product_id="AVT-USD", current_price=1.0, strategy=MagicMock())
 
 

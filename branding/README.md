@@ -32,7 +32,12 @@ branding/
    ./bot.sh restart --dev --back-end
    ```
 
-The app reads from `branding/custom/` first. If that doesn't exist, it falls back to `branding/template/` defaults.
+When `ZENITH_BRANDING_S3_BUCKET` is configured, the app reads the shared
+`brand.json` and image objects from that private S3 bucket. Keep S3 Block
+Public Access enabled; the browser loads images through the app's
+`/api/brand/images/{filename}` route and never receives a public S3 URL.
+Without S3 configuration, the app reads from `branding/custom/` first and
+then falls back to `branding/template/` defaults.
 
 ## brand.json Fields
 

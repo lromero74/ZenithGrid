@@ -18,6 +18,12 @@ globs = ["backend/tests/conftest.py", "backend/conftest.py", "backend/pytest.ini
          "backend/requirements*.txt", "backend/setup.py", "backend/pyproject.toml"]
 suites = { backend = "all" }
 
+# .env.example documents Pydantic settings but is not read at runtime; changes
+# to the corresponding application settings are covered through backend/app.
+[[rule]]
+globs = ["backend/.env.example"]
+suites = {}
+
 [[rule]]
 globs = ["backend/migrations/**", "backend/update.py"]
 suites = { backend = "referencing" }
