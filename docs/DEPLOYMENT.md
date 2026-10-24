@@ -4,7 +4,7 @@ For either host direction, use the [canonical production host switch
 checklist](PRODUCTION_HOST_SWITCH.md) as the end-to-end sequence. This file
 records host topology and deployment-specific details.
 
-> **Production state (updated 2026-10-24 10:19:41 UTC).** Lightsail is active
+> **Historical production state (2026-10-24 10:19:41 UTC).** Lightsail was active
 > production; Fedora app, database, Redis, and backup units remain stopped for
 > failback. The app-only shipper deployed exact tag `v3.63.31` (release
 > `a186e4289`); Rust web remains `rust-0.9.44` and Rust stream is paused. The
@@ -44,21 +44,47 @@ process-local REST budgets produced Coinbase 429s. Native Rust units and the Lig
 are installed. See the current host state above and the host switch checklist for the
 remaining warmup and fresh-trading gates.
 
+> **Historical host recheck (2026-10-24 14:50 UTC).** Public DNS resolved
+> through Cloudflare to Lightsail. Fedora `zenithgrid.target` and its Python
+> trader were unexpectedly active; PostgreSQL and Redis were also active.
+> Lightsail trader health timed out after 20 seconds. This was corrected by
+> the 15:00 UTC Fedora safe-state recorded below.
+
+> **Current host recheck (2026-10-24 15:01 UTC).** Lightsail remains production
+> on Python `v3.63.32` / Rust `rust-0.9.45`. Python web/trader, Rust web,
+> PostgreSQL, Redis, nginx, and the Lightsail backup timer are active. The
+> trader PID 260230 started at 14:51:17 UTC (`NRestarts=7`), used about 91%
+> CPU / 1.33 GB RSS, and returned HTTP 200. Nine bot-cycle records each had
+> one completed cycle; one was stale. An account-scoped query found no trades
+> in the previous hour. Logs show warmup-blocked evaluations, delayed candle
+> checkpoint delivery, and a timeout. Three CPU samples showed 27–42% steal.
+> The live stream had 110,184 messages with no parse failures or sequence
+> gaps; one sampled product was stale. Public `/api/brand` returns
+> `hero.jpg`, and its image route returns HTTP 200 `image/jpeg` (46,759 bytes).
+> The deployed login still uses `opacity-20`; the reviewed candidate changes
+> it to `opacity-40`. Fedora's target, Python/Rust app units, PostgreSQL,
+> Redis, backup timer, and trader/stack watchdog timers are now stopped and
+> disabled. Fedora PostgreSQL had been archiving to the shared S3 WAL prefix;
+> it is stopped, so Lightsail is the only active database/WAL/backup writer.
+> Fedora ports 5433/6379/8100/8101/8200 have no listeners. Fedora database
+> files are retained but stale. No DNS, snapshot, or Lightsail service change
+> was made during safe-stating.
+
 ## Current host state
 
 | Item | Value |
 |------|-------|
-| Host | Lightsail `zenithgrid-large`, Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB; $44/mo running) is production. PostgreSQL, Redis, nginx, secure backup timer, Python web/trader, and Rust web are active; Rust shadow stream is paused. Fedora app, database, Redis, and backup-timer units are stopped/disabled for failback. Static IP `REDACTED-IP`; both snapshots are retained. Snapshot storage is billed by stored data. A warming trader previously exhausted the 4 GB `medium_3_0` burst credits in about an hour; current steady-state still needs a sustained Lightsail soak. |
+| Host | Lightsail `zenithgrid-large`, Ubuntu 24.04, `large_3_0` (2 vCPU / 8 GB / 160 GB; $44/mo running) is production according to checked-in docs and DNS. Lightsail PostgreSQL, Redis, nginx, Python web/trader, Rust web, and backup timer are active; Rust shadow stream is paused. Fedora target, app/data/Rust units, backup timer, and watchdog timers are stopped/disabled; its data files are retained but stale. Static IP `REDACTED-IP`; both snapshots are retained. Snapshot storage is billed by stored data. A warming trader previously exhausted the 4 GB `medium_3_0` burst credits in about an hour; current steady-state still needs a sustained Lightsail soak. |
 | Network | The five production names now resolve through proxied Cloudflare A records to Lightsail; their public HTTPS health checks returned 200. Lightsail static IP `REDACTED-IP`, firewall 22/80/443; operator alias `ssh zenithgrid-prod` resolves to Lightsail. |
 | Lightsail SSH | `ssh zenithgrid-prod` (operator alias; host has no GitHub credentials, so deploy through the off-host Git-bundle shipper). |
 | Fedora SSH | `ssh fedora.local` (Tailscale-backed alias; failback host checkout `~/ZenithGrid` has GitHub credentials). |
-| Fedora Python services | Fedora user units `zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web`, and `zenithgrid-trader` are grouped under `zenithgrid.target`; currently disabled. PostgreSQL 16 listens on `127.0.0.1:5433`; Valkey on `:6379`; Python web on `:8100`; trader on `:8101`. After restart, check Distrobox orphans and stop only confirmed ZenithGrid processes. |
-| Fedora Rust services | User units `zenithgrid-rs` and `zenithgrid-stream-rs`; currently disabled. |
-| Fedora data services | PostgreSQL 16 in `zenith-box` (`127.0.0.1:5433`, db `zenithgrid`) + Valkey (`127.0.0.1:6379`); stopped and disabled for this cutover, files retained. |
+| Fedora Python services | Fedora user target `zenithgrid.target` and units `zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web`, and `zenithgrid-trader` are stopped and disabled. The target was disabled to prevent its direct `Wants=` from starting services. Fedora ports 5433/6379/8100/8101 have no listeners. |
+| Fedora Rust services | User units `zenithgrid-rs` and `zenithgrid-stream-rs` are stopped and disabled. |
+| Fedora data services | PostgreSQL 16 and Valkey are stopped and disabled; Fedora data files are retained but stale. Fedora `backup-fedora.timer`, `zenith-trader-watchdog.timer`, and `zenithgrid-stack-watchdog.timer` are stopped and disabled. Fedora PostgreSQL was configured to archive to the shared S3 WAL prefix; it is inactive, leaving Lightsail as the only active WAL writer. |
 | Fedora web frontend | nginx `:80` behind the Cloudflare Tunnel; source web app is stopped during the approved pause. |
 | TLS / DNS / ingress | Cloudflare edge TLS → proxied A records for the five inventoried names → Lightsail nginx `:443` using the origin certificate (Cloudflare SSL mode Full). The names are `bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, and `tradebot.romerotechsolutions.com`. Fedora retains its Cloudflare Tunnel for failback. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
 | Fedora failback app config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
-| Code version | Python `v3.63.31`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
+| Code version | Python `v3.63.32`; Rust `rust-0.9.45`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
 
 `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
 loops; a `trader` process must own the Redis `zenith:trading-leader` lease.

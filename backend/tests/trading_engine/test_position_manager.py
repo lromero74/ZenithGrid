@@ -445,6 +445,16 @@ class TestAllPositionsExhaustedSafetyOrders:
         assert all_positions_exhausted_safety_orders([pos], 3) is True   # 3 >= 3
         assert all_positions_exhausted_safety_orders([pos], 4) is False  # 3 < 4
 
+    def test_preaggregated_entry_trade_levels_keep_the_same_decision(self):
+        pos = MagicMock(id=42)
+        totals = {42: 4}  # base order + three deployed safety-order levels
+        assert all_positions_exhausted_safety_orders(
+            [pos], 3, entry_trade_level_totals=totals,
+        ) is True
+        assert all_positions_exhausted_safety_orders(
+            [pos], 4, entry_trade_level_totals=totals,
+        ) is False
+
     def test_short_position_entry_trades_are_sells(self):
         """For shorts, entry trades are sells — they must be counted as safety orders."""
         pos = _pos(_t("sell"), _t("sell"), _t("sell"), _t("sell"), direction="short")

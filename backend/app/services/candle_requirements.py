@@ -78,13 +78,16 @@ def build_phase_candle_requirements(
     positions: Iterable[Any],
     *,
     strategy_config: Mapping[str, Any] | None = None,
+    entry_trade_level_totals: Mapping[int, int] | None = None,
 ) -> dict[tuple[str, str], int]:
     """Return the candle inputs consumed for the pair's currently applicable phases."""
     config = dict(strategy_config) if strategy_config is not None else (bot.strategy_config or {})
     active_positions = tuple(positions)
     if active_positions:
         phases = ["safety_order_conditions", "take_profit_conditions"]
-        if base_order_phase_is_applicable(config, active_positions):
+        if base_order_phase_is_applicable(
+            config, active_positions, entry_trade_level_totals=entry_trade_level_totals,
+        ):
             phases.insert(0, "base_order_conditions")
     else:
         phases = ["base_order_conditions"]
@@ -121,6 +124,8 @@ def _add_atr_daily_requirement(timeframe_lookbacks: dict[str, int], config: Mapp
 def base_order_phase_is_applicable(
     strategy_config: Mapping[str, Any],
     positions: Iterable[Any],
+    *,
+    entry_trade_level_totals: Mapping[int, int] | None = None,
 ) -> bool:
     """Return whether current same-pair positions permit another base-order deal."""
     from app.strategies.safety_order_calculator import effective_max_safety_orders
@@ -135,6 +140,7 @@ def base_order_phase_is_applicable(
         and all_positions_exhausted_safety_orders(
             active_positions,
             effective_max_safety_orders(dict(strategy_config)),
+            entry_trade_level_totals=entry_trade_level_totals,
         )
     )
 

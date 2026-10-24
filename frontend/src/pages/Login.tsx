@@ -264,7 +264,7 @@ export default function Login() {
         <div
           data-testid="login-brand-background"
           aria-hidden="true"
-          className="absolute inset-0 bg-cover bg-center opacity-20 pointer-events-none"
+          className="absolute inset-0 bg-cover bg-center opacity-40 pointer-events-none"
           style={{ backgroundImage: `url(${brandImageUrl(brand.images.loginBackground)})` }}
         />
       )}
