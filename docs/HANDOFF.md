@@ -15,6 +15,45 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24 06:26 UTC)
+
+- **Production performance remains degraded:** Lightsail Python is still
+  `v3.63.28`, Rust is `rust-0.9.44`, and no release/restart/reboot was made.
+  The latest health sample around 06:05 UTC showed 13/30 bot cycles stale,
+  oldest 1,189.5 seconds, and longest reported cycle 581.4 seconds. The prior
+  process sample measured trader PID 76687 at 95.5% CPU.
+- **Checkpoint evidence:** Redis-published checkpoint telemetry since the
+  trader started at 02:53 UTC showed 6,195 incremental writes, 22,904
+  completed diversions, 14,058 forced writes, 9,823 completed heals, 7.16 GB
+  of checkpoint EVAL arguments, and 3,089.8 seconds in 8,650 checkpoint
+  batches. Planning-time `prior_none` diversions were 29,207; this may exceed
+  completed `diverted` because planning counters advance before Redis execution,
+  and timed-out batches do not advance completion counters. The Redis slowlog
+  and trader logs independently show full candle-history Lua calls and retained
+  close retries around 2,247 candles. This is strong evidence of a costly
+  checkpoint path, but the precise share of Python CPU has not been profiled.
+- **Performance fix in progress:** branch
+  `fix/checkpoint-incremental-encode-v3` off `release/v3.x` moves full-history
+  encoding after shape selection. Successful incremental Python writes now
+  encode only the 16-entry token suffix (plus changed catch-up candles); full
+  serialization remains for forced heals, validation fallbacks, and declined
+  EVAL recovery. The Rust checkpoint planner mirrors the change. The new Python
+  regression was RED before the change and is green. The first full selector
+  run caught a catch-up token-width error (extra prior candle), which caused
+  11 catch-up/heal assertions to fail. The corrected suffix now uses exactly
+  `tail_len - 1` retained candles before the new payload; catch-up fuzz and
+  production-path tests pass. The same run found the checkpoint method above
+  the 220-line cap; history validation and full-history encoding were factored
+  into helpers. Python critical path: 1,784 passed, 8 skipped. Rust selector
+  suite passes, including 217 unit tests, 13 checkpoint incremental tests with
+  seeded differential and width-1460 CPU gates, and integration targets.
+  Rust formatting and Clippy with warnings denied are clean; Python flake8 and
+  symbol registry are clean. Exact-SHA review is next; no production mutation.
+- Architecture notes now describe the incremental encoding contract in
+  `docs/architecture/backend.json`; the changelog records the candidate. Keep
+  production rollout held until exact-SHA review/gates pass and trader health
+  is freshly sampled.
+
 ## Current update (2026-10-24 05:27 UTC)
 
 - The private S3 branding bucket `zenithgrid-branding-337185442097` contains

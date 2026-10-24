@@ -832,6 +832,25 @@ class CandleCheckpointStore:
     async def save_checkpoint(self, candle: ClosedCandle) -> None:
         await self.save_checkpoints((candle,))
 
+    def _encode_checkpoint_history(
+        self, series: tuple[str, str], history: Sequence[ClosedCandle],
+    ) -> tuple[str, ...]:
+        """Encode a full history only for full-send and heal paths."""
+        return self._encoded_candles.encode(series, history)
+
+    @staticmethod
+    def _validate_checkpoint_history(
+        series: tuple[str, str], history: Sequence[ClosedCandle], capacity: int | None,
+        candle_start: int, interval: int,
+    ) -> None:
+        if history and (capacity is None or len(history) > capacity):
+            raise ValueError("checkpoint history exceeds registered capacity")
+        for item in history:
+            if (item.product_id, item.timeframe) != series or item.start > candle_start:
+                raise ValueError("checkpoint history does not match its latest candle")
+            if item.start < 0 or item.start % interval != 0:
+                raise ValueError("checkpoint candle start is not timeframe-aligned")
+
     async def save_checkpoints(
         self,
         candles: Iterable[ClosedCandle],
@@ -861,11 +880,7 @@ class CandleCheckpointStore:
             series = (candle.product_id, candle.timeframe)
             capacity = self._history_capacities.get(series)
             history = tuple(histories.get(series, ()))
-            if history and (capacity is None or len(history) > capacity):
-                raise ValueError("checkpoint history exceeds registered capacity")
-            if any((item.product_id, item.timeframe) != series or item.start > candle.start for item in history):
-                raise ValueError("checkpoint history does not match its latest candle")
-            encoded_history = self._encoded_candles.encode(series, history)
+            self._validate_checkpoint_history(series, history, capacity, candle.start, interval)
             key = self.checkpoint_key(candle.product_id, candle.timeframe)
             ttl = max(self.ttl_seconds, interval * 2)
             history_key = (
@@ -876,7 +891,7 @@ class CandleCheckpointStore:
             op: dict[str, Any] = {
                 "kind": "set" if history_key is None else "full", "series": series,
                 "key": key, "history_key": history_key, "capacity": capacity,
-                "ttl": ttl, "payload": payload, "history": encoded_history,
+                "ttl": ttl, "payload": payload, "history": (),
             }
             # Descriptor fast path: expectations (prior/probes/shape) come from
             # the last-write descriptor, never from the retained window. The
@@ -892,15 +907,14 @@ class CandleCheckpointStore:
                 pass
             elif history_key is None or capacity is None:
                 self._divert_reasons["no_history_key"] += 1
-            elif len(encoded_history) < 2:
+            elif len(history) < 2:
                 op["kind"] = "diverted"
                 self._divert_reasons["short_history"] += 1
-            elif encoded_history[-1] != payload:
+            elif history[-1] is not candle and _encode_candle(history[-1]) != payload:
                 op["kind"] = "diverted"
                 self._divert_reasons["tail_mismatch"] += 1
             else:
                 desc = self._flush_desc.get(series)
-                pre = encoded_history[:-1]
                 pre_items = history[:-1]
                 if self._forced_due(series, now) and self._forced_used_this_call < _FORCED_HEAL_CAP_PER_CALL:
                     self._forced_used_this_call += 1
@@ -916,30 +930,37 @@ class CandleCheckpointStore:
                     prior: str | None = None
                     new_hash: str | None = None
                     slice_starts: list[int] = []
-                    if shape == 1 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                    if shape == 1 and len(pre_items) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] recomputed from the retained
                         # tail (hlen-1 entries); the new token appends the
                         # payload. Tokens are suffixes (C-115): a retained
                         # interior inside the suffix that changed since the
                         # last write mismatches the side key and heals.
                         take = desc.hlen - 1
-                        old_full = list(pre[-take:]) if take > 0 else []
-                        slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
+                        token_len = min(_TOKEN_SUFFIX_LEN, take)
+                        old_full = [_encode_candle(item) for item in pre_items[-token_len:]] if token_len else []
                         prior = _suffix_token(old_full)
                         new_hash = _suffix_token(old_full + [payload])
-                    elif shape == 3 and len(pre) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
+                    elif shape == 3 and len(pre_items) >= desc.hlen - 1 and pre_items[-1].start == desc.tail:
                         # Prior over TRUE[1..] (hlen-1 entries); the new
                         # token drops the head (TRUE[2..], empty at hlen 2).
                         take = desc.hlen - 1
-                        prior_full = list(pre[-take:]) if take > 0 else []
+                        token_len = min(_TOKEN_SUFFIX_LEN, take)
+                        prior_full = [_encode_candle(item) for item in pre_items[-token_len:]] if token_len else []
                         take_new = desc.hlen - 2
-                        new_full = (list(pre[-take_new:]) if take_new > 0 else []) + [payload]
-                        slice_starts = [item.start for item in pre_items[-take_new:]] if take_new > 0 else []
+                        new_token_len = min(_TOKEN_SUFFIX_LEN - 1, take_new)
+                        new_full = (
+                            [_encode_candle(item) for item in pre_items[-new_token_len:]] if new_token_len else []
+                        ) + [payload]
+                        slice_starts = [pre_items[-take_new].start] if take_new > 0 else []
                         prior = _suffix_token(prior_full)
                         new_hash = _suffix_token(new_full)
                     elif shape == 4 and (
                         desc.hlen <= 2
-                        or (len(pre) >= desc.hlen - 2 and pre_items[-1].start == desc.tail - interval)
+                        or (
+                            len(pre_items) >= desc.hlen - 2
+                            and pre_items[-1].start == desc.tail - interval
+                        )
                     ):
                         # Prior over TRUE[1..]: the retained interior guess
                         # plus the ATTESTED old tail bytes (the mirror holds
@@ -947,8 +968,8 @@ class CandleCheckpointStore:
                         # suffix mismatch and heal; the amend itself matches
                         # and LSETs.
                         take = desc.hlen - 2
-                        section = list(pre[-take:]) if take > 0 else []
-                        slice_starts = [item.start for item in pre_items[-take:]] if take > 0 else []
+                        section_len = min(_TOKEN_SUFFIX_LEN - 1, take)
+                        section = [_encode_candle(item) for item in pre_items[-section_len:]] if section_len else []
                         guess = section + ([desc.tail_raw] if desc.hlen >= 2 else [])
                         prior = _suffix_token(guess)
                         # The new window replaces the tail: minus-head is
@@ -972,20 +993,24 @@ class CandleCheckpointStore:
                         lag = (candle.start - desc.tail) // interval
                         missed: list[str] = []
                         token_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
-                        j = len(pre) - lag
+                        j = len(pre_items) - lag
                         if (
-                            len(pre) >= lag + token_len - 1 and j >= 0
+                            len(pre_items) >= lag + token_len - 1 and j >= 0
                             and pre_items[j].start == desc.tail
                             and all(
                                 item.start == desc.tail + (k + 1) * interval
                                 for k, item in enumerate(pre_items[j + 1:])
                             )
                         ):
-                            prior = _suffix_token(list(pre[j - token_len + 1:j + 1]))
-                            missed = list(pre[j + 1:]) + [payload]
+                            prior = _suffix_token(
+                                [_encode_candle(item) for item in pre_items[j - token_len + 1:j + 1]]
+                            )
+                            missed = [_encode_candle(item) for item in pre_items[j + 1:]] + [payload]
                             width = min(desc.hlen + lag, capacity)
                             tail_len = min(_TOKEN_SUFFIX_LEN, width - 1)
-                            new_hash = _suffix_token((list(pre) + [payload])[-tail_len:])
+                            new_hash = _suffix_token(
+                                [_encode_candle(item) for item in pre_items[-max(0, tail_len - 1):]] + [payload]
+                            )
                             slice_starts = [
                                 candle.start - (width - 1 - i) * interval for i in range(width)
                             ]
@@ -1010,6 +1035,8 @@ class CandleCheckpointStore:
                             "slice_starts": slice_starts,
                             "candle_start": candle.start,
                         })
+            if op["kind"] in ("full", "forced", "diverted"):
+                op["history"] = self._encode_checkpoint_history(series, history)
             planned.append(op)
 
         for offset in range(0, len(planned), _CHECKPOINT_BATCH_SIZE):
@@ -1020,6 +1047,9 @@ class CandleCheckpointStore:
             for op, result in zip(batch, results):
                 if op["kind"] == "incr":
                     if result == -1:
+                        op["history"] = self._encode_checkpoint_history(
+                            tuple(op["series"]), tuple(histories.get(tuple(op["series"]), ()))
+                        )
                         declining.append(op)
                     else:
                         series_desc = self._flush_desc.get(op["series"])

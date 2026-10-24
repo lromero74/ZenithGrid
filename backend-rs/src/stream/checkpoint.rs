@@ -758,7 +758,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         &mut self,
         candle: &ClosedCandle,
         history: &[ClosedCandle],
-        enc: &[String],
         payload: &str,
         capacity: Option<usize>,
     ) -> Plan {
@@ -772,11 +771,14 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         };
         let series = (candle.product_id.clone(), candle.timeframe.clone());
         if let Some(desc) = self.descriptors.get(&series).cloned()
-            && let Some(plan) = self.descriptor_plan(&desc, candle, history, enc, payload, cap)
+            && let Some(plan) = self.descriptor_plan(&desc, candle, history, payload, cap)
         {
             return plan;
         }
-        let tail_same = enc.last().is_some_and(|e| e == payload);
+        let tail_same = history
+            .last()
+            .and_then(|tail| encode_candle(tail).ok())
+            .is_some_and(|encoded| encoded == payload);
         match decide_shape(candle, history, cap, tail_same) {
             Some(shape) => Plan::Legacy {
                 shape,
@@ -801,7 +803,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         desc: &FlushDescriptor,
         candle: &ClosedCandle,
         history: &[ClosedCandle],
-        enc: &[String],
         payload: &str,
         cap: usize,
     ) -> Option<Plan> {
@@ -822,12 +823,17 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let hlen = desc.hlen;
         if step {
             let take = hlen - 1;
-            if enc.len() < take {
+            if history.len() < take {
                 return None; // stateless path probes and declines
             }
             let (shape, prior, new_hash, next) = if hlen < cap {
-                let old_full = &enc[enc.len() - take..];
-                let mut grown = old_full.to_vec();
+                let token_len = TOKEN_SUFFIX_LEN.min(take);
+                let old_full = history[history.len() - token_len..]
+                    .iter()
+                    .map(encode_candle)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                let mut grown = old_full.clone();
                 grown.push(payload.to_string());
                 let next = FlushDescriptor {
                     hlen: hlen + 1,
@@ -840,13 +846,23 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     tail: candle.start,
                     tail_raw: payload.to_string(),
                 };
-                (1u8, suffix_token(old_full), suffix_token(&grown), next)
+                (1u8, suffix_token(&old_full), suffix_token(&grown), next)
             } else {
                 // At capacity: needs the attested second (head eviction).
                 desc.second?;
                 let take_new = hlen - 2;
-                let prior_full = &enc[enc.len() - take..];
-                let mut new_full = enc[enc.len() - take_new..].to_vec();
+                let token_len = TOKEN_SUFFIX_LEN.min(take);
+                let prior_full = history[history.len() - token_len..]
+                    .iter()
+                    .map(encode_candle)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                let new_token_len = (TOKEN_SUFFIX_LEN - 1).min(take_new);
+                let mut new_full = history[history.len() - new_token_len..]
+                    .iter()
+                    .map(encode_candle)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
                 new_full.push(payload.to_string());
                 let next = FlushDescriptor {
                     hlen,
@@ -859,7 +875,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     tail: candle.start,
                     tail_raw: payload.to_string(),
                 };
-                (3u8, suffix_token(prior_full), suffix_token(&new_full), next)
+                (
+                    3u8,
+                    suffix_token(&prior_full),
+                    suffix_token(&new_full),
+                    next,
+                )
             };
             return Some(Plan::Desc(Box::new(DescPlan {
                 shape,
@@ -876,18 +897,23 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         if amend {
             let take = hlen.saturating_sub(2);
-            if !(hlen <= 2 || enc.len() >= take) {
+            if !(hlen <= 2 || history.len() >= take) {
                 self.divert_reasons.prior_none += 1;
                 return Some(Plan::Divert);
             }
-            let section = &enc[enc.len() - take.min(enc.len())..];
-            let mut guess = section.to_vec();
+            let section_len = (TOKEN_SUFFIX_LEN - 1).min(take);
+            let section = history[history.len() - section_len..]
+                .iter()
+                .map(encode_candle)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            let mut guess = section.clone();
             if hlen >= 2 {
                 guess.push(desc.tail_raw.clone());
             }
             let prior = suffix_token(&guess);
             let new_hash = if hlen > 1 {
-                let mut v = section.to_vec();
+                let mut v = section;
                 v.push(payload.to_string());
                 suffix_token(&v[v.len().saturating_sub(hlen - 1)..])
             } else {
@@ -914,7 +940,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         // to sort after the stored tail, so absent candles (sparse series,
         // quiet products) are not a divert reason: the missed run is whatever
         // the mirror holds after the attested tail. 2 <= lag <= cap - K.
-        let n = enc.len();
+        let n = history.len();
         let Some(j) = history.iter().rposition(|h| h.start == desc.tail) else {
             self.divert_reasons.prior_none += 1;
             return Some(Plan::Divert);
@@ -944,10 +970,28 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             self.divert_reasons.prior_none += 1;
             return Some(Plan::Divert);
         }
-        let prior = suffix_token(&enc[j + 1 - token_len..=j]);
-        let mut payloads: Vec<String> = enc[j + 1..].to_vec();
+        let prior_entries = if token_len == 0 {
+            Vec::new()
+        } else {
+            history[j + 1 - token_len..=j]
+                .iter()
+                .map(encode_candle)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?
+        };
+        let prior = suffix_token(&prior_entries);
+        let mut payloads: Vec<String> = history[j + 1..]
+            .iter()
+            .map(encode_candle)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         payloads.push(payload.to_string());
-        let mut window: Vec<String> = enc.to_vec();
+        let new_token_len = tail_len - 1;
+        let mut window: Vec<String> = history[n - new_token_len..]
+            .iter()
+            .map(encode_candle)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
         window.push(payload.to_string());
         let new_hash = suffix_token(&window[window.len() - tail_len..]);
         let next = if hlen + lag <= cap {
@@ -1034,10 +1078,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 "checkpoint history does not match its latest candle",
             ));
         }
-        let encoded_history = history
+        if history
             .iter()
-            .map(encode_candle)
-            .collect::<Result<Vec<_>, _>>()?;
+            .any(|h| h.start < 0 || h.start % interval != 0)
+        {
+            return Err(invalid("checkpoint candle start is not timeframe-aligned"));
+        }
         let key = self.checkpoint_key(&candle.product_id, &candle.timeframe)?;
         let ttl = self.ttl_seconds.max(interval * 2);
         // The latest must fit the caller's window exactly (shape decision):
@@ -1057,7 +1103,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 tail_start: 0,
             }
         } else if mode == FlushMode::Incremental {
-            self.plan_incremental(candle, history, &encoded_history, &payload, capacity)
+            self.plan_incremental(candle, history, &payload, capacity)
         } else {
             Plan::Divert
         };
@@ -1069,6 +1115,10 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 self.forced_used_this_call += 1;
                 self.note_full_send(&series);
                 let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
+                let encoded_history = history
+                    .iter()
+                    .map(encode_candle)
+                    .collect::<Result<Vec<_>, _>>()?;
                 let cmd = eval_command(full_command_args(
                     key,
                     history_key,
@@ -1085,7 +1135,6 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 });
             }
             let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
-            let hlen = encoded_history.len();
             let (command, next_desc) = match plan {
                 Plan::Desc(p) => {
                     let p = *p;
@@ -1110,6 +1159,11 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 Plan::Legacy {
                     shape, tail_start, ..
                 } => {
+                    let encoded_history = history
+                        .iter()
+                        .map(encode_candle)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let hlen = encoded_history.len();
                     // Latest-excluded caller contract: the caller window IS
                     // the stored window (see service flush). Side-key
                     // convention: the key attests a SUFFIX token over the
@@ -1192,6 +1246,10 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             }
             Some(cap) => {
                 let history_key = self.history_key(&candle.product_id, &candle.timeframe)?;
+                let encoded_history = history
+                    .iter()
+                    .map(encode_candle)
+                    .collect::<Result<Vec<_>, _>>()?;
                 cmd = eval_command(full_command_args(
                     key,
                     history_key,
