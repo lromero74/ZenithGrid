@@ -23,102 +23,63 @@ If this file and reality disagree, fix the file.
   remains intact. A subsequent internal replay against `/api/auth/me` returned
   HTTP 401, verifying that the revoked token is rejected. No token value or
   identifier is recorded here.
-- **Open exposure:** Production Uvicorn access logging also records WebSocket
-  query tokens. Required follow-up: redact or suppress credential-bearing
-  query parameters in access logs and add a regression test proving tokens do
-  not appear in logged request URLs. The single-token revocation contains that
-  access token; it does not resolve the logging exposure.
-- **Scope observed:** Two Nginx access-log files contained 523 `/ws?token=`
-  request entries total, including 8 in the last 30 minutes. The Uvicorn journal
-  contained 9 such request entries in the last 30 minutes. These are request
-  counts, not unique tokens or users. No other token values were extracted or
-  revoked; only the token exposed in the tool output above was revoked and
-  verified rejected. Remaining unexpired credentials in log entries are an
-  open exposure; global containment has not been established.
+- **Logging fix is pending deployment:** the reviewed change redacts
+  credential-bearing query values in Uvicorn access records and turns off Nginx
+  access logging for `/ws`. Until the tagged app and Nginx reload are live,
+  production can still write new query tokens to logs.
+- **Retained-log scan (2026-10-24 19:18 UTC):** 670 token-bearing request
+  entries were found across the retained Nginx files and web-service journal.
+  The scan decoded only JWT expiry/JTI claims in memory and printed counts; all
+  entries were expired at scan time, with zero unrevoked unexpired JTIs. The
+  previously exposed token remains individually revoked and verified rejected.
+  Historical log contents remain stored; no token values or JTIs are recorded
+  here. Recheck after deployment for new entries and keep log retention/access
+  under review.
 
-## Current update (2026-10-24 18:08 UTC)
+## Current update (2026-10-24 19:26 UTC)
 
-- **Independent review found two safety issues; both are fixed in the current
-  diff:** Luna flagged that waiting for a flush while holding the candle
-  mutation lock could stall trade processing, and that an unexpected child
-  exception could leave sibling writes running. Requirement replacement now
-  takes the history lock first, then the mutation lock; flush exceptions cancel
-  and join all remaining child tasks. New regressions cover trade processing
-  during a waiting replacement and sibling cleanup after a child error. Focused
-  checks for these cases pass (3 passed, 1 PostgreSQL-only test skipped).
-  A PostgreSQL-backed cancellation/rollback test was added but is skipped
-  because no scratch PostgreSQL URL is configured. Luna re-reviewed the
-  corrected code and returned GO. The focused history/flusher tests passed 45
-  with 3 skipped; flake8 and `git diff --check` are clean. The feature branch's
-  isolated critical path passed 1,929 with 9 skipped in 144.03 seconds.
-  Version consistency, symbol registry, release lineage, and both architecture
-  JSON files verify. The candidate has now been merged into `release/v3.x`; it
-  is not tagged or deployed. The merged release SHA still needs its exact-SHA
-  critical-path run and remaining release checks.
-
-- **History writer backlog is now confirmed worse:** at 17:48 UTC Redis health
-  showed the 20,000-entry buffer full, 291,238 lifetime evictions, 54 deadline
-  hits, and the last fully-drained cycle 42 minutes earlier. It had committed
-  a chunk 24 seconds earlier, so commits continue but cannot catch up. The
-  trader remained near 93% CPU. A restart could lose its in-memory backlog;
-  no restart was made.
-- **Release candidate:** `fix/history-flusher-throughput-v3` started from
-  release-prep SHA `7f587444e15b69015f45f00f9f9a364336a59e6f` and is now merged
-  into `release/v3.x`. It fans out at most two independent per-series
-  transactions under one cycle lock, rotates after deadline-limited cycles,
-  serializes runtime requirement changes without holding the candle mutation
-  lock, and cancels/joins all sibling writes on task failure. Luna gave the
-  corrected diff GO. It remains untagged and undeployed pending exact merged-SHA
-  gates and production backup/deployment readiness.
-- **Checkpoint and warmup telemetry advanced:** Redis showed 9,537 `prior_none`
-  fallbacks, 1.58 GB EVAL arguments, 732 seconds of client EVAL wait across
-  2,442 batches, and 1,967 pending checkpoints. Per-shape telemetry is not
-  deployed yet, so the trigger is still unknown. Warmup, post-deploy trade
-  freshness, and the WebSocket token logging exposure remain unresolved.
-
-- **Lightsail CPU capacity is exhausted:** the active `large_3_0` instance has
-  2 vCPUs and 8 GiB RAM. Five `vmstat` samples at 17:24 UTC showed 33–47% CPU
-  steal. AWS Lightsail CPU metrics sampled through 17:20 UTC stayed near the
-  instance's 30% baseline, with burst capacity around 0.0006%. Memory pressure
-  is not indicated: 4.9 GiB was available and cgroup OOM counters were zero.
-  This is a separate likely contributor to slow trader cycles. The current
-  bundle costs $44/month; `xlarge_3_0` is $84/month with 4 vCPUs and 16 GiB RAM.
-  No resize was made. AWS documentation confirms the 30% baseline is the
-  average across the current plan's two vCPUs; sustained usage above baseline
-  exhausts burst capacity.
-- **Checkpoint full-history work remains substantial:** by 17:37 UTC Redis
-  telemetry showed 8,126 `prior_none` plans, 7,235 completed `diverted`
-  operations, 1.13 GB of EVAL arguments, and 554.7 seconds of client-side EVAL
-  wait time in 2,050 batches. The 891-count difference is consistent with
-  fallback plans not reaching successful completion accounting; repeated
-  delayed checkpoint delivery is also logged. At 17:24 the latest 100 Redis
-  slowlog entries contained 94 EVAL calls, all full-history scripts; this is a
-  latency-biased sample, not a total operation distribution.
-- **Fallback trigger is still not isolated:** `prior_none` can be caused by
-  missing/misaligned retained data on shapes 1, 3, or 4, or an incomplete
-  catch-up run on shape 5. The aggregate counter does not identify which shape
-  dominates. Candidate branch `fix/checkpoint-divert-shape-telemetry-v3` adds
-  bounded per-shape counters without changing checkpoint writes. Focused
-  checkpoint tests pass (21), flake8 passes, and Luna approved the telemetry
-  implementation before this final HANDOFF update.
-  The isolated critical path passed 1,924 tests with 8 skipped. An earlier
-  attempt overlapped another Redis integration run and produced fixture errors;
-  the isolated rerun was clean. Luna's read-only review identified a possible
-  shape-3 optimization if telemetry
-  confirms it is dominant: have Lua return the exact post-slide second start,
-  instead of requiring the local mirror to retain nearly the full window.
-  This is not implemented and needs Python/Rust parity tests before use.
-- **Trading remains degraded:** at 17:37 UTC trader PID 12956 used 91.9% CPU
-  and 1.39 GiB RSS. Warmup reached 22.2% with 3 gaps, zero 429s, zero live gaps,
-  and zero blocked evaluations per minute; it is still incomplete. The
-  account-scoped trade query still shows no fills after deployment (latest
-  remain 09:12:43Z and 09:28:02Z). Do not claim trading recovery.
-- **Next:** release the reviewed diagnostic when restart conditions are
-  acceptable, then use the live shape breakdown to choose a
-  correctness-preserving hot-path fix. Prepare a costed Lightsail capacity
-  decision separately; no bundle change has been authorized or made. Keep
-  checking warmup, fresh account-scoped fills, and checkpoint delivery. The
-  WebSocket token logging exposure remains open.
+- **Production remains v3.63.35 on Lightsail.** Python web and trader units
+  are active, both health endpoints report v3.63.35, and no DB migration ran.
+- **Production recovery is still poor:** the active warmup watcher at 19:25
+  reported 12.7% coverage, 1,363 gaps, 70 live gaps, 98 stale bot cycles, and
+  incomplete warmup. Blocked evaluations were zero/minute in that sample, but
+  preceding samples reported one/minute. There is still no verified fresh
+  account-scoped trade after the deploy. The current watcher is
+  `/tmp/zenithgrid-v3.63.35-post-deploy-20261024-1916.log`; the prior watcher
+  exited with attention when live gaps persisted. Do not claim recovery.
+- **Shape-4 hotspot fix is ready for release:** all 135 newly observed
+  `prior_none` fallbacks were shape 4. The Python planner required the history
+  item before an amended tail to be exactly one interval earlier, although
+  the suffix token is defined over retained stored entries (which may be
+  sparse) and Lua attests the bytes against Redis before applying LSET. The
+  new sparse-history Redis regression failed before the fix and passes after
+  removing only that adjacency condition. Fast-path work is bounded by the
+  16-entry suffix; the avoided fallback encoded O(H) retained history. Rust
+  already allows sparse amendments; an explicit Rust sparse same-start
+  amendment regression also passes.
+- **Security fix is ready but not deployed:** `fix/redact-access-query-secrets-v3`
+  adds a Uvicorn access-log filter for credential query values and disables
+  Nginx access logging under `/ws` in the Lightsail, Fedora, and generic site
+  templates. The regression tests prove redaction and configuration. A
+  read-only scan found 670 token-bearing requests across retained Nginx and
+  web-service journal logs; all JWTs were expired at scan time, with zero
+  unrevoked, unexpired JTIs. Historical log contents remain on the host. Stop
+  future logging by deploying and installing the config; do not print token
+  values or claim all historical copies were erased.
+- **Gates passed on the feature branch:** focused logging/Nginx/checkpoint tests
+  47 passed; the selected backend critical path passed 2,147 with 11 skipped
+  and 7 subtests; `cargo test --quiet` passed across the Rust workspace and the
+  targeted sparse amendment test passed; Flake8, cargo fmt, symbol registry,
+  version consistency, release lineage, architecture JSON, and diff checks
+  passed. Luna reviewed the implementation **GO**; clippy passed across all
+  targets/features with warnings denied.
+- **Next:** finish final diff review, merge to `release/v3.x`, tag
+  and deploy `v3.63.36`, then install the Lightsail Nginx config with `nginx -t`
+  and graceful reload. Verify query-token values are redacted by Uvicorn, no
+  new `/ws?token=` access entries appear, and keep warmup, checkpoint retries,
+  leader-lease stability, stale cycles, and account-scoped fresh trades under
+  active watch. The `/ws` config change is in the reviewed source but is not
+  live until Nginx is reloaded.
 
 ## Previous update (2026-10-24 17:12 UTC)
 

@@ -33,6 +33,11 @@ _MANAGED_ATTR = "_zenith_logging_managed"
 _trace_id: ContextVar[str] = ContextVar("zenith_trace_id", default=TRACE_DEFAULT)
 
 logger = logging.getLogger(__name__)
+_CREDENTIAL_QUERY_PARAM = re.compile(
+    r"([?&](?:access_token|refresh_token|token|api_key|apikey|password|secret|authorization|"
+    r"mfa_token|dismiss_token|reset_token|verification_token|code)=)[^&\s\"#]*",
+    re.IGNORECASE,
+)
 
 
 def is_valid_request_id(value: str) -> bool:
@@ -72,6 +77,19 @@ class TraceIdFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         record.trace_id = get_trace_id()  # noqa: SLF001 - documented record attribute
+        return True
+
+
+class UvicornAccessRedactionFilter(logging.Filter):
+    """Redact credential values from Uvicorn's request-target access field."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name != "uvicorn.access" or not isinstance(record.args, tuple) or len(record.args) < 3:
+            return True
+        args = list(record.args)
+        if isinstance(args[2], str):
+            args[2] = _CREDENTIAL_QUERY_PARAM.sub(r"\1[REDACTED]", args[2])
+            record.args = tuple(args)
         return True
 
 
@@ -124,6 +142,10 @@ def configure_logging(
     warning per bad knob — startup never crashes. Returns the effective
     (level, format) when applied so callers/tests can assert them.
     """
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, UvicornAccessRedactionFilter) for item in access_logger.filters):
+        access_logger.addFilter(UvicornAccessRedactionFilter())
+
     want_level = level if level is not None else os.environ.get("LOG_LEVEL")
     want_format = format if format is not None else os.environ.get("LOG_FORMAT")
     if want_level is None and want_format is None:
