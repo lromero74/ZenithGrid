@@ -19,7 +19,7 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 12:01 UTC):** Python `v3.63.31` remains the
+**Earlier production snapshot (2026-10-24 12:01 UTC):** Python `v3.63.31` remains the
 trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
 the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
 the trader as PID 201921 at 10:35:47. At 11:40:43 the trader used 93.0% CPU
@@ -56,16 +56,19 @@ drill remain cutover blockers. See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
 for incident history and next checks.
 
-**Production follow-up (2026-10-24 12:50 UTC):** Python `v3.63.32` is now
-serving the frontend; Rust remains `rust-0.9.44`. All three local health
-endpoints report `v3.63.32`. The 12:49 web-only release restarted Python web
-but left trader PID 227546 running; it used 93.1% CPU and about 1.50 GB RSS.
-Account-scoped checks still find no new trades for paper accounts 9 and 11
-(latest 09:12:43Z and 09:28:02Z). At 12:50:44Z, 397/490 products were
-healthy, 93 stale, and sequence gaps/parse failures remained zero. Warmup was
-28.0% (1,106/3,051 series ready, 82 gap series, 285,342/1,017,325 candles),
-incomplete with no ETA. Rust `/api/brand` still returns an empty login image;
-the private-S3 reader is reviewed and awaiting final rebased gates and release.
+**Production follow-up (2026-10-24 13:57 UTC):** Python `v3.63.32` and Rust
+`rust-0.9.45` are active on Lightsail. Rust branding support passed exact-SHA
+review and full gates, was tagged, and deployed by restarting only
+`zenithgrid-rs.service`; the Python trader PID 227546 was unchanged. Local and
+public `/api/brand` return `images.loginBackground=hero.jpg`, and the public
+image route returns HTTP 200 `image/jpeg`. AWS confirms all four S3 Block
+Public Access controls enabled and bucket policy status `IsPublic=false`; the
+image is served through the application's public proxy route.
+Trader performance remains degraded and fresh trading unverified: the 13:01
+sample showed 93.7% CPU, 1.51 GB RSS, and 6/30 stale bot cycles; latest fills
+for paper accounts 9 and 11 were still 09:12:43Z and 09:28:02Z. Warmup remains
+incomplete. See `DEPLOYMENT.md` and `HANDOFF.md` for the measured checkpoint
+backlog and host-contention details.
 
 A 20-second `py-spy` sample of the trader recorded 1,860 samples and 164
 sampling errors. SQLAlchemy `InstanceState` initialization was the largest
@@ -110,9 +113,9 @@ Brand settings and login images are stored in the private S3 bucket
 same objects using the configured `ZENITH_BRANDING_S3_*` settings. S3 Block
 Public Access is enabled; the app proxies image bytes through `/api/brand`
 and `/api/brand/images/{filename}`, so browsers never access S3 directly.
-Rust's bounded S3 reader is included in `rust-0.9.45`; production remains on
-`rust-0.9.44` until that release is deployed, so public brand routes currently
-return the default brand configuration without the login image.
+Rust's bounded S3 reader is deployed in `rust-0.9.45`. Production serves the
+brand JSON and image through its API proxy; the S3 bucket remains private with
+all four Block Public Access settings enabled.
 
 ---
 

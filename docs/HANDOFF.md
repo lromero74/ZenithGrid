@@ -1,24 +1,30 @@
 # HANDOFF — plan, state, next steps
 
-## Current update (2026-10-24 12:50 UTC)
+## Current update (2026-10-24 13:57 UTC)
 
 - **v3.63.32 frontend release deployed:** The reviewed login-background
   visibility change is tagged and live. The Lightsail shipper activated the
   frontend and restarted only Python web at 12:49 UTC; trader PID 227546 was
   unchanged. Python web, trader, and Rust health all report `v3.63.32`, and
   public `build-info.json` reports `sha=31b1f4865`, `dirty=false`.
-- **The background photo is still absent pending Rust branding support:**
-  Rust remains `rust-0.9.44`, and its `/api/brand` response has an empty
-  `images.loginBackground`. The bucket `zenithgrid-branding-337185442097`
-  remains private. The bounded Rust S3 brand reader is being rebased onto the
-  main branch after the v3.63.32 forward-merge; it still needs final exact-SHA
-  review/gates, a `rust-0.9.45` tag, and the native Lightsail Rust web ship.
-  That ship restarts only `zenithgrid-rs.service`, not the trader.
-- **Trader performance and trading remain degraded/unverified:** At 12:49 UTC
-  PID 227546 used 93.1% CPU and about 1.50 GB RSS. The API reported 1,881
-  event-loop samples, 0.032s last lag, 11.016s maximum, and
-  `sustained=false`. Account-scoped checks still found no new trades for paper
-  accounts 9 and 11; their latest fills are 09:12:43Z and 09:28:02Z.
+- **Login background branding is restored:** exact SHA
+  `e6c9caca767ba1097e62a442c883f3b17e5a00b2` passed Freebuff review #3614,
+  full verification #3621, and `check-go`; it was merged to `main` and tagged
+  `rust-0.9.45`. The guarded Lightsail ship completed at 13:56:42Z, restarting
+  only `zenithgrid-rs.service`; health, nginx routing, and required private-S3
+  brand-image checks passed. Local and public `/api/brand` return
+  `images.loginBackground=hero.jpg`; the public image route returns HTTP 200
+  with `image/jpeg`. The trader PID remained 227546. S3 Block Public Access
+  has all four controls enabled and AWS reports `IsPublic=false`; the browser
+  receives the image through the app proxy. The Lightsail credential file
+  remains mode 0600; values were not displayed.
+- **Trader performance and trading remain degraded/unverified:** At 13:01 UTC
+  PID 227546 used 93.7% CPU and about 1.51 GB RSS. The API reported 2,440
+  event-loop samples, 0.117s last lag, 11.016s maximum, and
+  `sustained=false`; 6 of 30 bot cycles were stale and the slowest recent
+  cycle was 218s. Read-only account-scoped checks still found no new trades
+  for paper accounts 9 and 11; their latest fills are 09:12:43Z and
+  09:28:02Z.
 - **Warmup is progressing but incomplete:** At 12:50:44Z, 397/490 products
   were healthy, 93 stale, and there were zero sequence gaps or parse failures.
   Quote warmup was 28.0% (1,106/3,051 series ready; 82 gap series;
@@ -31,6 +37,21 @@
   strategy snapshots only. This is a strong optimization candidate, not yet
   proven to be the sole CPU cause. Next: delegate a TDD regression and minimal
   removal of the unused eager load, then profile the resulting behavior.
+- **Checkpoint pressure is now directly visible:** At 13:01 the stream health
+  snapshot showed 534,409 messages, zero sequence gaps, and zero reconnects.
+  Its history writer had a full 20,000-row buffer, 426,084 evictions, 70 flush
+  deadline hits, 12 write failures, and a last completed history cycle 55
+  minutes earlier. Checkpoint telemetry showed 2,018 incremental writes,
+  8,037 diverted operations, 3,513 forced writes, 3,714 heals, 9,447
+  `prior_none` diversions, and 2.20 GB of EVAL payload bytes. Redis slowlog
+  entries were mostly candle-history EVALs (15–78 ms in the sample). This
+  confirms repeated full-history fallback and backlog pressure, but does not
+  yet identify why every diversion occurs.
+- **Host contention is also severe:** Five 1-second `vmstat` samples at 13:04
+  showed 20–42% CPU steal. CloudWatch samples from 12:30–13:00 UTC held CPU
+  near 30.0% while burst capacity was 0.000025–0.000077%. This supports
+  sustained host contention as a major contributor, not a sole proven cause.
+  No trader restart, reboot, resize, or configuration change was made.
 
 **Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
 Hermes, or anyone else). It says what we are trying to do, what is done, what
