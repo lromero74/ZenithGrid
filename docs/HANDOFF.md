@@ -17,6 +17,27 @@ If this file and reality disagree, fix the file.
 
 ## Current update (2026-10-24 07:35 UTC)
 
+- **Release candidate status (2026-10-24 07:46 UTC):** the bounded warmup
+  scan is committed as `429fed7f5df24cc51750f302d43006acfb75e56a` on
+  `fix/warmup-bounded-scan-v3`. Exact-SHA critical-path verification passed
+  1,825 tests with 8 skipped; symbol registry, version, lineage, JSON, lint,
+  and diff checks passed. Freebuff reviewer posted GO #3294 and the room
+  recorded GATEPASS #3293 for that SHA. No production deploy has occurred.
+  This release-preparation commit changes the release version/docs, so a fresh
+  exact-SHA review and gate are required before merge.
+- **Latest production observation:** at 07:43 UTC Lightsail trader PID 136260
+  remained active on `v3.63.29` at 93.1% CPU and 20.1% memory. At 07:45 the
+  warmup monitor reported 22.5% ready (1,097/3,050), 12 gaps, 0 REST 429s,
+  capture pending 0, evaluation pending 128, and stale count 9,514. Warmup
+  progress is uneven and its completion flag is false. This warmup scan change
+  targets only `_warmup_row` (~4.8% of the previous sample); it is not expected
+  to resolve all trader CPU pressure. Continue after deployment with a fresh
+  profile of the message expansion and candle-store paths.
+- **Room liveness:** Codex holds both `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its one-shot watcher is armed. Freebuff reviewer
+  completed the exact-SHA GO and reported its own one-shot watcher armed
+  (room #3294). Keep checking and re-arming watchers on each exit.
+
 - **Production remains degraded:** Lightsail runs Python `v3.63.29`; Rust web
   health also reports `v3.63.29`. At 07:35 UTC trader PID 136260 was at 92.6%
   CPU; 8/30 bot cycles were stale and the oldest was 1,052 seconds behind.
