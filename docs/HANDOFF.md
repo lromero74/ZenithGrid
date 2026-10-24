@@ -36,7 +36,89 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 15:01 UTC)
+## Current update (2026-10-24 16:38 UTC)
+
+- **Lightsail remains the only active production host:** Python web, Python
+  trader, Rust web, and the database-backup timer are active. All three health
+  endpoints returned HTTP 200 with `v3.63.33` at 16:28 UTC. Fedora services
+  remain stopped/disabled. No production deployment or service change was
+  made during this investigation.
+- **Pre-deploy backup check:** PostgreSQL's latest archived WAL at 16:27:47Z
+  was present in S3 at 16 MiB with AES256 encryption. The Oct 24 full dump was
+  present at 370,639,225 bytes, also AES256. This was a presence/integrity
+  check, not a restore drill.
+- **Trading is still not verified:** at 16:37 UTC the trader used 93.6% CPU
+  and about 1.41 GiB RSS. The warmup watcher remains alive as local PID 26105;
+  its 16:37 sample showed 23.5% candle coverage (241,337 of 1,026,952
+  candles), 1,021/3,066 series ready, zero reported gaps/429s/live gaps, 800
+  evaluations complete, 492 stale cycles, and one blocked evaluation/minute.
+  A correctly scoped query through `positions.account_id` and
+  `trades.position_id` found zero paper trades in the 30 minutes before
+  16:38 UTC for accounts 9 and 11; latest trades were 09:12:43Z and 09:28:02Z.
+  An initial query used the wrong timestamp column and failed; the production
+  schema confirms the correct field is `trading.trades.timestamp`.
+  The denominator changes as requirements refresh, so candle progress can
+  move in either direction. In the 16:27 UTC stream sample, the history buffer
+  was 19,999/20,000 with 145,696 evictions; 32 of 37 flush cycles hit the
+  deadline, the last fully drained cycle was 1,564 seconds earlier, and the
+  last flush wrote 59 rows. Recent logs still report delayed checkpoint
+  delivery and stale bot cycles. Health OK does not mean trading has recovered.
+- **Checkpoint fallback is a confirmed hot path, but its trigger is unresolved:**
+  the latest 50 Redis slow-log entries included 48 legacy full-history EVALs;
+  those had a 72.8 ms median and a 224.6 ms maximum. Current process telemetry
+  showed 6,296 `prior_none` planning attempts, 5,631 completed diverted
+  writes, 2,657 heals, and 1,044 incremental writes. Planning and completed
+  counters can differ when batches fail and retry; telemetry does not identify
+  which shape or retained-history condition triggers `prior_none`. A new CPU
+  sampling attempt was blocked by `perf_event_paranoid=4`; no fresh profile was
+  obtained.
+- **PostgreSQL history writes are another concrete algorithmic hotspot:** the
+  production history table contained 1,072,772 rows. Source tracing found one
+  `INSERT .. ON CONFLICT` round trip per candle inside each series transaction.
+  A candidate now issues bounded multi-row upserts (up to 500 rows on
+  PostgreSQL, 60 on SQLite), preserves sorted lock order and last-input-wins
+  duplicate handling, and trims once after all batches. A 121-row SQLite
+  regression proves three INSERT statements instead of 121; cross-row
+  conflict and later-batch rollback tests cover correctness.
+- **Restart history loading is also being optimized:** the old loader issued
+  one query and materialized one ORM object per stored candle. The candidate
+  batches exact exchange/series requests in groups of 190, streams Core row
+  mappings, and applies each series' own lookback limit. Tests verify one
+  query for 12 series, two queries for 191 series, at most 999 SQLite binds,
+  and zero ORM entity loads. PostgreSQL compilation of a 500-row upsert used
+  7,009 bind parameters, below PostgreSQL's limit.
+- **Candidate state:** commit `e882a298b10328b2a2bdeb62576c9920464a770d`
+  on `fix/history-resume-batch-v3` contains the history batching and shipper
+  timeout changes. Luna reviewed the code diff and gave GO after the
+  190-series bind-limit correction. The exact-commit review returned NO-GO
+  solely because this handoff still described the candidate as uncommitted and
+  asked for a commit; that correction and the timestamp clarification received
+  Luna GO. The exact review of handoff commit `fb7b988c49eb212b3e070db72c5ecada539d3e59`
+  then found that its next-step text still described committing the handoff as
+  pending. That wording correction received Luna GO. The changed
+  market-stream suites passed 85 tests with 5 skipped before the final
+  batch-boundary test was added; the updated store suite then passed 14/14.
+  The shipper's old 60-second backend health window was shorter than the
+  observed 3m startup. A red-first verifier test now covers more than 12 failed
+  probes; the shipper waits up to 420 seconds by default and accepts a
+  positive-integer `HEALTH_TIMEOUT_SECONDS` override. The focused shipper test
+  and `bash -n` passed.
+  The selected critical-path run on `fb7b988c49eb212b3e070db72c5ecada539d3e59`
+  reported 1,844 passed, 10 skipped, and 7 subtests passed in 140.31 seconds;
+  its static gates also passed. Release evidence must name the exact final SHA,
+  and later source or handoff edits require another run.
+  A prior selected run reported six local Redis fixture
+  startup errors, while the affected Redis production path independently
+  passed 6/6. No candidate changes are deployed.
+- **Release gate:** require exact-SHA review, a green selected critical path,
+  and the static gates on the release-bound SHA before preparing the production
+  hotfix. After restart, track warmup and account-scoped paper trades. Continue
+  instrumenting the checkpoint `prior_none` branches; do not
+  attribute the 90% trader CPU to one cause until measured. Rust web
+  `rust-0.9.45` is active, but Python still owns trader execution and Rust
+  stream remains paused.
+
+## Previous update (2026-10-24 15:01 UTC)
 
 - **Fedora is now safe-stated; Lightsail is the only active trader.** The
   approved Lightsail production move was already complete, but Fedora's user

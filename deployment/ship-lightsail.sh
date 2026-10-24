@@ -5,6 +5,7 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VERSION="${1:-}"
 MODE="${2:---backend}"
 SSH_TARGET="${SSH_TARGET:-}"
+HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-420}"
 
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9]+)*$ ]] || {
     echo "usage: $0 VERSION [--backend|--app-only|--web-only|--frontend-only]" >&2
@@ -17,6 +18,10 @@ SSH_TARGET="${SSH_TARGET:-}"
 }
 [ -n "$SSH_TARGET" ] || {
     echo "SSH_TARGET must name the Lightsail host explicitly (see docs/DEPLOYMENT.md)" >&2
+    exit 1
+}
+[[ "$HEALTH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
+    echo "HEALTH_TIMEOUT_SECONDS must be a positive integer" >&2
     exit 1
 }
 
@@ -105,10 +110,15 @@ elif [ "$MODE" = "--web-only" ]; then
 fi
 
 echo "Verifying production..."
-ssh "$SSH_TARGET" bash -s -- "$MODE" "$VERSION" <<'REMOTE'
+ssh "$SSH_TARGET" bash -s -- "$MODE" "$VERSION" "$HEALTH_TIMEOUT_SECONDS" <<'REMOTE'
 set -eu
 MODE=$1
 VERSION=$2
+HEALTH_TIMEOUT_SECONDS=$3
+[[ "$HEALTH_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] || {
+    echo "HEALTH_TIMEOUT_SECONDS must be a positive integer" >&2
+    exit 1
+}
 if [ "$MODE" = "--web-only" ]; then
     expected_services="zenithgrid-web.service"
     health_urls="http://127.0.0.1:8100/api/health|web"
@@ -120,7 +130,10 @@ else
     expected_services="zenithgrid.service"
     health_urls="http://127.0.0.1:8100/api/health|combined"
 fi
-for attempt in {1..12}; do
+deadline=$((SECONDS + HEALTH_TIMEOUT_SECONDS))
+attempt=0
+while (( SECONDS < deadline )); do
+    attempt=$((attempt + 1))
     healthy=true
     output=""
     for health_target in $health_urls; do
@@ -150,7 +163,7 @@ sys.exit(0 if value.get("process_role") == sys.argv[1]
     fi
     sleep 5
 done
-echo "ZenithGrid did not become healthy within 60 seconds" >&2
+echo "ZenithGrid did not become healthy within $HEALTH_TIMEOUT_SECONDS seconds" >&2
 for service in $expected_services; do
     journalctl -u "$service" --no-pager -n 40 >&2
 done
