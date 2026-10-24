@@ -19,18 +19,25 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 10:48 UTC):** Python `v3.63.31` remains the
+**Production status (2026-10-24 10:58 UTC):** Python `v3.63.31` remains the
 trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
 the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
-the trader as PID 201921 at 10:35:47. At 10:48 trader health returned HTTP 200
-with 455 event-loop samples (last 0.288s, max 4.679s, `sustained=false`); CPU
-was 89.7% and RSS 1.38 GB. Nine bot cycle records had one completion each,
-with no repeat cycles yet; 3 bots on 60-second intervals were stale, and the
-slowest cycle was 291s. No post-restart trades were verified. Stream execution
-reported 1,650/1,650 routes, zero renewal losses, and leader TTL 26s. Warmup
-was 14.4% (687/3,085 ready), 480 gaps, zero REST 429s, and remained incomplete.
-This sample does not establish restored trading or resolve the unknown
-10:35 lease-loss cause. Preserve fail-closed semantics. Rust close-feed
+the trader as PID 201921 at 10:35:47. At 10:58:47 trader health returned HTTP
+200 with 923 event-loop samples (last 0.438s, max 5.388s,
+`sustained=false`); CPU was 90.4% and RSS 1.47 GB. Nineteen bot cycle records
+were present, none had a second completed cycle, ten were stale, and the
+slowest completed cycle was 821s. Logs showed cycle phase budget exhaustion,
+repeated 25s market-data timeouts, delayed checkpoint delivery (up to 1,003
+candles retained), and blocked evaluations. No post-restart trades were
+verified. A 10:55 `vmstat` sample showed 41–61% CPU steal across three
+intervals. Thirty five-minute CloudWatch datapoints from 08:30–11:00Z showed
+CPU utilization of 29.676–30.326% and `BurstCapacityPercentage` of
+0.0000185–0.0001032%, effectively exhausted. This is consistent with the
+`t3.large` holding at baseline CPU and explains the contention signal, but it
+does not establish that host capacity is the only cause of slow cycles. Warmup
+was 20.3% (816/3,059 ready), with 21 gaps, zero REST 429s, and remained
+incomplete. This sample does not establish restored trading or resolve the
+unknown 10:35 lease-loss cause. Preserve fail-closed semantics. Rust close-feed
 freshness, candle parity, shared physical REST ownership, 24h OHLCV agreement,
 48h paper canary, and rollback drill remain cutover blockers. See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
