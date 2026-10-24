@@ -1,18 +1,24 @@
 # Modular services and targeted restarts
 
-Status: **design, stage A next** (updated 2026-09-26). Requested by Louis
-after a prod night where every release restarted the whole stack (Postgres,
-Valkey, web, trader, market stream) and live-data warmup had to start over
-each time. Louis's follow-up (2026-09-26): services with a dependency graph,
-minimal-set restarts orchestrated from it, and a small CLI that both depicts
-the graph and performs the restarts.
+Status: **stage A deployed; stage B in progress** (updated 2026-10-23).
+Fedora uses separate PostgreSQL, Valkey, Python web, and Python trader user
+units under `zenithgrid.target`. A checked-in service graph and `zgctl` drive
+minimal restarts. Rust web and shadow stream run as separate services. The
+remaining warmup limitation is that quote warmup still belongs to the Python
+trader, so a trader restart resets it. For host-specific unit layouts and the
+promotion/failback sequence, see the [production host switch
+checklist](PRODUCTION_HOST_SWITCH.md).
 
-## Where we are (2026-09-26)
+## Where we are (2026-10-23)
 
-**Not yet able to keep quotes warm across a trader restart.** Warmup runs
-inside the Python trader process, and on fedora one unit
-(`zenithgrid-local`) starts Postgres, Valkey, web and trader together, so
-every backend release restarts all of them. What exists already:
+**Quote warmup still resets on trader restart.** Fedora's Python services are
+separate units (`zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web`,
+and `zenithgrid-trader`) grouped under `zenithgrid.target`. A web-only or
+Rust-only release can leave the trader and its warmup running. The current
+Rust web release serves 306 of the 399 `/api/` routes through the parity-built
+nginx map; the Python web process serves the rest and remains the fallback.
+The Rust market stream is still in shadow mode; the Python trader remains the
+live trading engine.
 
 - Warmup is now **visible**: v3.56.0/v3.56.1 publish per-series warmup
   progress (ready/warming/awaiting-repair series, candles held vs needed,

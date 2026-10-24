@@ -1,0 +1,14 @@
+# Nightly full backup from the native Lightsail Ubuntu host.
+[Unit]
+Description=ZenithGrid production DB backup (nightly full to S3)
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60min
+Environment=PATH=/usr/bin:/bin:/usr/local/bin
+Environment=BACKEND_ENV=/home/ubuntu/.config/zenithgrid-backup/backup-db.env
+Environment=PGPASSFILE=/home/ubuntu/.config/zenithgrid-backup/pgpass
+Environment=AWS_SHARED_CREDENTIALS_FILE=/home/ubuntu/.config/zenithgrid-backup/aws-creds
+ExecStart=/bin/bash /home/ubuntu/ZenithGrid/scripts/prod-db-backup.sh
