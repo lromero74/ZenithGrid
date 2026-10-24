@@ -15,7 +15,111 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 07:53 UTC)
+## Current update (2026-10-24 08:35 UTC)
+
+- **Release/docs:** `v3.63.30` remains the production tag on `release/v3.x`;
+  docs commit `c631bd1a9647685c9e915cb4fde5c159d98b72a5` is now on the release
+  branch with Freebuff GO #3340 and exact GATEPASS. Its forward merge to `main`
+  is being prepared; `HANDOFF.md` has conflicting 07:53 and 08:22 snapshots,
+  both of which must be retained as dated history. No production code or service
+  was changed during this docs merge.
+- **Current production health:** At 08:35 UTC, `zenithgrid-web.service` and
+  `zenithgrid-trader.service` were active; Rust stream remained inactive. Web
+  health returned v3.63.30. The first trader health request timed out at 5s;
+  a second request returned HTTP 200 about 16 seconds later (57.6ms app time).
+  Trader PID 157267 was using about 98% of one vCPU; three-sample guest CPU
+  steal averaged 34.63%. Health reports max event-loop lag 10.831s and multiple
+  stale bot cycles; several completed cycles took 500-613s. Recent logs show
+  checkpoint delivery retrying 2,143-2,156 candles and an evaluation blocked
+  on warming ONE_DAY history. Production remains degraded.
+- **Warmup:** Latest monitor sample, 08:32 UTC, was 12.4% (619/3,111 series
+  ready), 57 gaps, 148 evaluations completed, stale counter 222, 0 blocked/min,
+  0 REST 429s, capture backlog 0, pending 29. The gap count is falling, but
+  warmup remains incomplete and its percentage fluctuates with the denominator.
+- **CPU evidence and candidate:** A 15-second nonblocking py-spy profile from
+  08:23 (1,383 weighted samples) placed `run_close_sweep` in 21.3% of stacks
+  and `process_trades` in 22.9%; these inclusive stack counts overlap. Python
+  currently runs the all-product close sweep every 100ms. A candidate on
+  `fix/close-sweep-cadence-v3` changes the interval to 400ms (2.5 scans/s) to
+  reduce repeated scans while preserving the existing two-second close SLA.
+  The regression test was RED before the change; the selected suite passed
+  1,609 tests with 8 skipped and modified-file flake8 passed. The candidate is
+  uncommitted, unreviewed, and not deployed; measure another production profile
+  after any future release before claiming a CPU improvement.
+- **Rust readiness:** Rust web remains `rust-0.9.44` with 306/399 HTTP routes
+  covered. There is no Rust trader binary. Rust stream remains disabled because
+  its process-local REST budget is not coordinated with Python and candle
+  parity/cutover gates are not complete. The Rust actor sweeps rollups on
+  heartbeat messages; the production Python 100ms sweep is a separately
+  measured cost and this candidate does not itself complete Rustification.
+- **Room and local work:** Codex keeps the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its 300s one-shot watcher and warmup monitor are
+  active. Freebuff reviewer completed the exact docs review #3340 and re-armed
+  its watcher (tmux PID 15285). Muse code is out of tokens per HUMAN #3263;
+  no Muse tmux session exists to wake. Freebuff-5 has not acknowledged the
+  read-only restore analysis request or #3341; no task handoff occurred. The
+  only ZenithGrid tmux session is the reviewer; the user-owned harness and an
+  unrelated `freebuff-jh` session were left untouched. Dirty brand, shadow,
+  public-market-data-pool, and service-status worktrees were preserved.
+
+## Previous update (2026-10-24 08:22 UTC)
+
+- **Release/deploy:** `v3.63.30` is tagged on `release/v3.x` at
+  `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`, and forward-merged to `main` at
+  `34226305e5cf42745ea2b71a25eba09e55a16867`. Freebuff reviewer GO and exact
+  critical-path GATEPASS are recorded for both merge SHAs. The canonical
+  Lightsail `--app-only` shipper returned 1 because its 60-second health gate
+  expired; it did not roll back. Frontend activation succeeded, and trader
+  health recovered about five minutes after its restart. At 08:09 UTC, `:8100`,
+  `:8101`, and `:8200` all returned HTTP 200 with `v3.63.30` and roles web,
+  trader, and web respectively. Python web/trader and Rust web units are active;
+  Rust stream remains disabled.
+- **Startup/warmup:** Trader PID 157267 took about five minutes to complete
+  startup while restoring Postgres candle windows, Redis checkpoints, and stream
+  route ownership. At 08:21 UTC, warmup was 13.0% (584/3,111 series ready;
+  496 gaps; 134,782/1,032,864 required candles), with 0 REST 429s, 51
+  evaluations completed, stale counter 88, 0 blocked evaluations/minute, and
+  no capture backlog. Gaps fell from 1,423 at 08:09 to 496 at 08:21, while the
+  percentage fluctuated with the changing denominator. Trader journal entries
+  since 08:08:40 include 8 evaluation snapshots blocked on warming/gaps.
+  The trader health endpoint reports a 10.831-second max event-loop lag; bots
+  67 and 53 are stale, and recorded cycle durations range from 33.9 to 613.4
+  seconds. Account-scoped queries show active paper bots checked through
+  08:21:49 UTC, but no trades were recorded in any active paper account since
+  the 08:03:40 restart. Warmup and trading recovery are incomplete, so the
+  deployment is not operationally complete. The pending OS reboot marker
+  remains; defer reboot until warmup and service health are rechecked.
+- **CPU evidence:** An 18-second nonblocking py-spy sample of the live trader
+  attributed 6.7% to `expand_message`, 4.1% to `_run_shard`, 3.8% to
+  `CandleStore.contiguous_count`, 3.8% to gap-repair plan selection, and 3.6%
+  to TLS handshakes. `pidstat` measured about 99% of one virtual CPU for the
+  trader. Lightsail metadata identifies a `t3.large` (2 vCPU); `mpstat`
+  samples averaged 50.18% CPU steal at 08:13 and 43.43% at 08:17. This shows
+  persistent guest CPU scheduling loss in addition to Python work. The
+  instance role cannot call CloudWatch `GetMetricStatistics` or Lightsail
+  `GetInstanceMetricData`, so CPU-credit balance and the source of the steal
+  remain unverified. Do not attribute the observed lag to application code
+  alone.
+- **Rust state:** Rust web remains healthy at `rust-0.9.44`; HTTP route coverage
+  is 306/399 (76.7%). Rust stream contains Rust versions of subscription
+  expansion and candle-store paths but remains disabled. Its REST budget is
+  process-local; starting it with requests enabled would add to Python public
+  REST demand, while setting its request limit to zero disables Rust repair and
+  canonical finalization. Rust shadow stays paused. There is no Rust trader
+  binary, so production market evaluation and exchange execution remain Python.
+- **Room/next steps:** Codex retains the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its one-shot watcher and warmup monitor are active.
+  Freebuff reviewer GO'd docs commit `6f7ff8840` (#3333) and re-armed its
+  watcher; its read-only Rust/performance recommendation remains outstanding.
+  Freebuff-5 has not acknowledged the read-only startup-restore analysis
+  request (#3320/#3334), so no handoff occurred. Continue monitoring warmup,
+  429s, evaluation freshness, CPU steal, and trader health; obtain CPU-credit
+  metrics through an authorized path. Then choose the next test-backed
+  optimization or Rust port from the live profile. Do not enable Rust shadow
+  without aggregate REST ownership and do not complete deployment until warmup
+  and account-scoped activity meet the release criteria.
+
+## Previous update (2026-10-24 07:53 UTC)
 
 - **Release state:** `v3.63.30` is tagged and pushed on `release/v3.x` at
   merge SHA `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`. The exact merge SHA
@@ -43,7 +147,7 @@ If this file and reality disagree, fix the file.
   reported its own watcher armed; Codex's one-shot watcher is armed. Recheck
   and re-arm both on every watcher exit.
 
-## Current update (2026-10-24 07:35 UTC)
+## Previous update (2026-10-24 07:35 UTC)
 
 - **Release candidate status (2026-10-24 07:46 UTC):** the bounded warmup
   scan is committed as `429fed7f5df24cc51750f302d43006acfb75e56a` on
@@ -123,35 +227,44 @@ If this file and reality disagree, fix the file.
   coordinated and current candle parity is re-established. See
   [`docs/RUST_MIGRATION_PLAN.md`](RUST_MIGRATION_PLAN.md).
 
-## Current update (2026-10-24 06:44 UTC)
+## Current update (2026-10-24 06:26 UTC)
 
-- **Production is still degraded and unchanged:** Lightsail runs Python
-  `v3.63.28` and Rust web `rust-0.9.44`. At 06:43 UTC, trader PID 76687 was at
-  95.7% CPU; health showed 8/30 bot cycles stale, oldest 1,176 seconds. No
-  restart or configuration/lease changes have been made.
-- **Root-cause evidence:** Redis checkpoint telemetry showed only 6,195
-  incrementals against 22,904 completed diverts, 14,058 forced writes, and
-  9,823 heals; 7.16 GB of checkpoint EVAL args. Planning-time `prior_none`
-  reached 29,207. Redis slowlog and trader logs show full candle-history Lua
-  calls and retained close retries around 2,247 candles. Exact CPU attribution
-  remains unproven; the checkpoint path is the strongest measured hotspot.
-- **Fix completed and reviewed:** `fix/checkpoint-incremental-encode-v3`
-  removes full-window encoding/memo allocation from successful incremental
-  checkpoint writes; Python and Rust encode bounded suffixes and changed
-  catch-up closes. Forced/heal/legacy/declined paths retain full serialization.
-  Regression was RED first; the selector caught and led to correction of a
-  catch-up suffix-width error before final approval. Exact final release
-  candidate `adc41c457` received Freebuff reviewer GO and passed its exact-SHA
-  GATEPASS: Python critical path 1,784 passed/8 skipped; Rust unit/integration
-  tests passed; fmt, Clippy with warnings denied, flake8, registry, version,
-  lineage, JSON, and diff checks passed.
-- **Release state:** release commit `adc41c457` is on `release/v3.x` and tagged
-  `v3.63.29`. The forward-merge candidate to `main` is built; pushing it to
-  `main` is next. Deployment to the current Lightsail production host remains
-  next. The architecture contract is recorded in `docs/architecture/backend.json` and
-  the release changelog. After deployment, track warmup, cycle health, CPU,
-  Redis checkpoint bytes/diverts, and verify both Python health roles report
-  `v3.63.29` before declaring performance recovery.
+- **Production performance remains degraded:** Lightsail Python is still
+  `v3.63.28`, Rust is `rust-0.9.44`, and no release/restart/reboot was made.
+  The latest health sample around 06:05 UTC showed 13/30 bot cycles stale,
+  oldest 1,189.5 seconds, and longest reported cycle 581.4 seconds. The prior
+  process sample measured trader PID 76687 at 95.5% CPU.
+- **Checkpoint evidence:** Redis-published checkpoint telemetry since the
+  trader started at 02:53 UTC showed 6,195 incremental writes, 22,904
+  completed diversions, 14,058 forced writes, 9,823 completed heals, 7.16 GB
+  of checkpoint EVAL arguments, and 3,089.8 seconds in 8,650 checkpoint
+  batches. Planning-time `prior_none` diversions were 29,207; this may exceed
+  completed `diverted` because planning counters advance before Redis execution,
+  and timed-out batches do not advance completion counters. The Redis slowlog
+  and trader logs independently show full candle-history Lua calls and retained
+  close retries around 2,247 candles. This is strong evidence of a costly
+  checkpoint path, but the precise share of Python CPU has not been profiled.
+- **Performance fix in progress:** branch
+  `fix/checkpoint-incremental-encode-v3` off `release/v3.x` moves full-history
+  encoding after shape selection. Successful incremental Python writes now
+  encode only the 16-entry token suffix (plus changed catch-up candles); full
+  serialization remains for forced heals, validation fallbacks, and declined
+  EVAL recovery. The Rust checkpoint planner mirrors the change. The new Python
+  regression was RED before the change and is green. The first full selector
+  run caught a catch-up token-width error (extra prior candle), which caused
+  11 catch-up/heal assertions to fail. The corrected suffix now uses exactly
+  `tail_len - 1` retained candles before the new payload; catch-up fuzz and
+  production-path tests pass. The same run found the checkpoint method above
+  the 220-line cap; history validation and full-history encoding were factored
+  into helpers. Python critical path: 1,784 passed, 8 skipped. Rust selector
+  suite passes, including 217 unit tests, 13 checkpoint incremental tests with
+  seeded differential and width-1460 CPU gates, and integration targets.
+  Rust formatting and Clippy with warnings denied are clean; Python flake8 and
+  symbol registry are clean. Exact-SHA review is next; no production mutation.
+- Architecture notes now describe the incremental encoding contract in
+  `docs/architecture/backend.json`; the changelog records the candidate. Keep
+  production rollout held until exact-SHA review/gates pass and trader health
+  is freshly sampled.
 
 ## Current update (2026-10-24 05:27 UTC)
 
