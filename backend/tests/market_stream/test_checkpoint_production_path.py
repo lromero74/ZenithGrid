@@ -303,3 +303,40 @@ async def test_partial_restored_history_uses_minimum_safe_shape_window(
         assert await client.get(store.checkpoint_key(*series)) == _encode_candle(latest)
     finally:
         await client.aclose()
+
+
+async def test_sparse_shape4_amendment_stays_incremental(redis_server, monkeypatch):
+    """A missing interval before the tail does not invalidate the suffix
+    token: shape 4 attests the stored bytes in Lua, not timestamp adjacency."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = ("SPARSE-AMEND-USD", "ONE_MINUTE")
+        capacity = 100
+        store.set_history_capacities({series: capacity})
+        starts = [BASE + i * 60 for i in range(capacity)]
+        starts[-2:] = [starts[-3] + 60, starts[-3] + 180]
+        prior = [_candle(start, f"{100 + i % 7}.0", series[0]) for i, start in enumerate(starts)]
+        await store.save_checkpoints((prior[-1],), histories={series: tuple(prior[:-1])})
+        before = store.incremental_telemetry()
+
+        amended = _candle(prior[-1].start, "107.5", series[0])
+        supplied = (*prior[-16:-1], amended)
+        await store.save_checkpoints((amended,), histories={series: supplied})
+
+        after = store.incremental_telemetry()
+        assert after["incremental"] == before["incremental"] + 1, after
+        assert after["divert_reasons"]["prior_none"] == before["divert_reasons"]["prior_none"], after
+        stored = await client.lrange(store.history_key(*series), 0, -1)
+        expected = [*prior[:-1], amended]
+        assert stored == [_encode_candle(candle) for candle in expected]
+    finally:
+        await client.aclose()

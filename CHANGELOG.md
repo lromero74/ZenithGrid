@@ -8,6 +8,19 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.36] - 2026-10-24
+
+### Security
+
+- Redact credential-bearing query values from Uvicorn access logs and disable
+  Nginx access logging for `/ws`, where WebSocket authentication uses a query
+  token.
+
+### Fixed
+
+- Keep valid sparse-history same-start checkpoint amendments on the bounded
+  incremental path instead of serializing and sending the full history.
+
 ## [v3.63.35] - 2026-10-24
 
 ### Changed

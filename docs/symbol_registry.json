@@ -1625,6 +1625,9 @@
       "TraceIdFilter": [
         "filter"
       ],
+      "UvicornAccessRedactionFilter": [
+        "filter"
+      ],
       "_TraceIdSafeMixin": [
         "_ensure_trace_id"
       ]

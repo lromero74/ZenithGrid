@@ -23,69 +23,67 @@ If this file and reality disagree, fix the file.
   remains intact. A subsequent internal replay against `/api/auth/me` returned
   HTTP 401, verifying that the revoked token is rejected. No token value or
   identifier is recorded here.
-- **Open exposure:** Production Uvicorn access logging also records WebSocket
-  query tokens. Required follow-up: redact or suppress credential-bearing
-  query parameters in access logs and add a regression test proving tokens do
-  not appear in logged request URLs. The single-token revocation contains that
-  access token; it does not resolve the logging exposure.
-- **Scope observed:** Two Nginx access-log files contained 523 `/ws?token=`
-  request entries total, including 8 in the last 30 minutes. The Uvicorn journal
-  contained 9 such request entries in the last 30 minutes. These are request
-  counts, not unique tokens or users. No other token values were extracted or
-  revoked; only the token exposed in the tool output above was revoked and
-  verified rejected. Remaining unexpired credentials in log entries are an
-  open exposure; global containment has not been established.
+- **Logging fix is pending deployment:** the reviewed change redacts
+  credential-bearing query values in Uvicorn access records and turns off Nginx
+  access logging for `/ws`. Until the tagged app and Nginx reload are live,
+  production can still write new query tokens to logs.
+- **Retained-log scan (2026-10-24 19:18 UTC):** 670 token-bearing request
+  entries were found across the retained Nginx files and web-service journal.
+  The scan decoded only JWT expiry/JTI claims in memory and printed counts; all
+  entries were expired at scan time, with zero unrevoked unexpired JTIs. The
+  previously exposed token remains individually revoked and verified rejected.
+  Historical log contents remain stored; no token values or JTIs are recorded
+  here. Recheck after deployment for new entries and keep log retention/access
+  under review.
 
-## Current update (2026-10-24 19:01 UTC)
+## Current update (2026-10-24 19:37 UTC)
 
-- **v3.63.35 is released and deployed:** tag commit
-  `906115ac76ac325527afe338c86b282c3e355dee` is on `release/v3.x`; release was
-  forward-merged to `main` as `0b80ff3e39fd35a81d76201d7823362bff1baca1`.
-  Both branches and the tag were pushed. The Lightsail shipper deployed the
-  exact tag with `--app-only`; Python web and trader health both report
-  v3.63.35. No database migration ran. The frontend build succeeded; it emitted
-  the existing stale Browserslist data notice.
-- **Release gates passed:** Luna reviewed the final history-writer change GO.
-  Focused history/flusher tests: 45 passed, 3 skipped. On the release SHA, the
-  critical path passed 1,929 with 9 skipped. On the main merge SHA, the
-  critical path passed 9,924, 87 skipped, and 3 xfailed; all Rust tests passed
-  (233 in the primary crate plus the other workspace crates), and parity passed
-  2,326. Flake8, cargo fmt, clippy with `-D warnings`, version consistency,
-  symbol registry, release lineage, and architecture JSON checks passed. The
-  PostgreSQL-only cancellation/rollback test was skipped because no scratch
-  PostgreSQL URL was configured.
-- **Backup verified before restart:** the manual Lightsail backup completed at
-  18:15 UTC. `s3://zenithgrid-db-backups/zenithgrid/daily/zenithgrid-2026-10-24.dump`
-  is 343,447,128 bytes with AES256 server-side encryption; the backup service
-  returned `BACKUP-OK`.
-- **History writer is draining after deployment:** at 19:00 UTC the new
-  process had buffered 483 candles, with zero evictions, failures, or deadline
-  hits; it had written 93 chunks. Last chunk time was 0.18 seconds (maximum
-  2.48s in this short sample), and last commit age was under one second. This
-  is early post-restart evidence, not a sustained-load result.
-- **Checkpoint hotspot is now isolated to shape 4:** since startup the new
-  telemetry counted 135 `prior_none` fallbacks, all for shape 4, across 33 EVAL
-  batches; full-history arguments total 3.44 MB and client EVAL wait totals
-  6.09 seconds. This points the next optimization investigation at shape 4.
-- **Production is not recovered:** the trader restarted at 18:56:22 UTC and
-  was still warming at 19:00: 12.2% coverage, 2,405 gaps, and incomplete.
-  The account-scoped trade query still shows no post-deploy trades for accounts
-  9 and 11 (latest 09:12:43Z and 09:28:02Z). The warmup watcher is active at
-  `/tmp/zenithgrid-v3.63.34-post-restart-20261024-1834.log` and tracking the
-  post-deploy restart; do not claim trading recovery yet.
-- **Leader-lease failures remain a serious reliability signal:** the prior
-  trader exited fail-closed after Redis connection timeouts prevented renewal
-  for 34 seconds; a second lease loss was logged during the deploy shutdown.
-  At the last host sample, CPU steal ranged from 38–52%, the trader used about
-  80% CPU, and Redis processed about 1,869 ops/sec. No Lightsail resize was
-  made; the larger bundle costs more and needs a separate cost decision.
-- **Security follow-up remains open:** Uvicorn logs still contain WebSocket
-  query tokens. Only the one exposed token described above was revoked; global
-  containment has not been established.
-- **Next:** keep watching warmup, new bounded-flusher throughput, Redis lease
-  stability, fresh account-scoped paper trades, and blocked evaluations. Use
-  the shape-4 telemetry to choose the next Python/Rust-parity checkpoint fix.
-  Address token-bearing access-log output before calling the backend secure.
+- **v3.63.36 is tagged and pushed:** release SHA
+  `b260fcc0341db739269679236541a1cce1e2c95e` is tagged `v3.63.36` on
+  `release/v3.x`. The forward-merge conflicts are resolved and staged in main;
+  its merge commit and exact-SHA gates are pending. Deployment has not started.
+  It changes no database schema.
+- **Production remains v3.63.35 on Lightsail.** Python web and trader units are
+  active. The warmup watcher at 19:37 reported 14.7% coverage, 796 gaps, 56
+  live gaps, 447 stale bot cycles, and one blocked evaluation per minute. The
+  watcher is still running at
+  `/tmp/zenithgrid-v3.63.35-pre-v36336-20261024-1931.log`; warmup is incomplete.
+  No fresh account-scoped trade after the prior deploy has been verified. Do
+  not claim recovery.
+- **Shape-4 checkpoint optimization:** all 135 newly observed `prior_none`
+  fallbacks were shape 4. Python required the history item before an amended
+  tail to be exactly one interval earlier, despite the suffix token being
+  defined over retained entries (which may be sparse) and Lua attesting the
+  bytes against Redis before LSET. The sparse-history Redis regression failed
+  before the fix and passes after removing only that adjacency condition. The
+  fast-path work is bounded by the 16-entry suffix; the avoided fallback
+  encoded O(H) retained history. Rust already allows sparse amendments, and an
+  explicit Rust same-start sparse amendment regression passes.
+- **WebSocket credential logging:** v3.63.36 adds a Uvicorn query-credential
+  redaction filter and disables Nginx access logging under `/ws` in the
+  Lightsail, Fedora, and generic site templates. Tests cover redaction and
+  config. A read-only scan found 670 token-bearing entries across retained
+  Nginx and web-service journal logs; all JWTs were expired at scan time, with
+  zero unrevoked, unexpired JTIs. Historical log contents remain stored. The
+  Nginx config must still be installed and gracefully reloaded on Lightsail.
+- **Release gates passed on the exact release merge SHA:** backend critical
+  path 2,147 passed, 11 skipped, 7 subtests; `cargo test --quiet` passed across
+  the Rust workspace. Focused logging/Nginx/checkpoint tests passed 47. Flake8,
+  cargo fmt, clippy with warnings denied, symbol registry, version consistency,
+  release lineage, JSON checks, and diff checks passed. Luna reviewed the code
+  **GO**. The PostgreSQL-only rollback test had no configured scratch DB on the
+  feature branch and therefore remains unverified.
+- **Backup verified before the prior restart:** the Oct 24 manual Lightsail
+  dump in `s3://zenithgrid-db-backups/zenithgrid/daily/zenithgrid-2026-10-24.dump`
+  is 343,447,128 bytes with AES256 server-side encryption; backup service
+  returned `BACKUP-OK` at 18:15 UTC.
+- **Next:** commit the resolved forward merge, run main's final gates, deploy exact tag
+  `v3.63.36` with no migration, install Nginx `/ws` access suppression using
+  `nginx -t` plus graceful reload, and verify no new query-token log entries.
+  Keep watching history-write latency, warmup, live gaps, leader lease, stale
+  cycles, and account-scoped fresh trades. Prior host samples showed 38–52%
+  CPU steal and roughly 80% trader CPU; no cost-increasing Lightsail resize has
+  been made.
 
 ## Previous update (2026-10-24 17:12 UTC)
 
