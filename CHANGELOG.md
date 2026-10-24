@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Restore stored candle history with bounded database queries and streamed raw
+  rows; persist buffered closes with bounded multi-row upserts to reduce
+  restart and history-writer overhead.
+- Let Lightsail deploy health checks wait up to seven minutes by default, with
+  a configurable timeout, to accommodate measured trader startup time.
+
 ## [v3.63.33] - 2026-10-24
 
 ### Changed
