@@ -23,7 +23,8 @@ READY_STATES = frozenset({"healthy", "stale"})
 
 def confirmable_contiguous_count(
     starts: Sequence[int], interval: int, *, now_ts: float, window_seconds: float,
-    authoritative_empty_starts: Iterable[int] | None = None,
+    authoritative_empty_starts: Iterable[int] | None = None, oldest_stored_start: int | None = None,
+    count_limit: int | None = None,
 ) -> int:
     """Candles held from the tail back, stepping over holes whose every missing
     bucket closed within `window_seconds` (quiet minutes Coinbase has not yet
@@ -37,6 +38,10 @@ def confirmable_contiguous_count(
     """
     if window_seconds < 0:
         raise ValueError("warmup confirmation window must be non-negative")
+    if count_limit is not None and count_limit < 0:
+        raise ValueError("warmup count limit must be non-negative")
+    if count_limit == 0:
+        return 0
     verified = frozenset(authoritative_empty_starts or ())
     held = 0
     for index in range(len(starts) - 1, -1, -1):
@@ -49,12 +54,17 @@ def confirmable_contiguous_count(
                 if now_ts - oldest_missing_close > window_seconds:
                     break
         held += 1
+        if count_limit is not None and held >= count_limit:
+            return count_limit
     if verified and starts:
-        cursor = starts[0] - interval
+        oldest_start = oldest_stored_start if oldest_stored_start is not None else starts[0]
+        cursor = oldest_start - interval
         while cursor in verified:
             held += 1
+            if count_limit is not None and held >= count_limit:
+                return count_limit
             cursor -= interval
-    return held
+    return min(held, count_limit) if count_limit is not None else held
 
 
 MIN_ESTIMATE_SPAN_SECONDS = 60.0

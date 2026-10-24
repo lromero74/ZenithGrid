@@ -15,6 +15,114 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
+## Current update (2026-10-24 07:53 UTC)
+
+- **Release state:** `v3.63.30` is tagged and pushed on `release/v3.x` at
+  merge SHA `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`. The exact merge SHA
+  has Freebuff reviewer GO #3305 and exact critical-path GATEPASS #3306
+  (1,825 passed, 8 skipped); static, lint, version, registry, lineage, and
+  JSON checks are clean. The v3.63.30 tree is forward-merged into `main` with both release and
+  main-side handoff history preserved. Production has not been deployed.
+- **Production remains degraded:** Lightsail still runs Python `v3.63.29`;
+  trader PID 136260 was at 93.4% CPU and 20.1% memory in the 07:52 SSH sample.
+  At 07:51 the stream monitor reported 27.2% ready (1,205/3,042), 10 gaps,
+  0 REST 429s, capture pending 0, evaluation pending 166, stale count 10,069,
+  and 0 blocked evaluations/minute. Warmup is incomplete and fluctuates. The
+  bounded scan change targets `_warmup_row` (~4.8% of the prior profile), so
+  it is a measured incremental fix, not a complete explanation for CPU usage.
+- **Next deploy and performance work:** after the `main` forward merge and its
+  exact-SHA gates, deploy `v3.63.30` to `ssh zenithgrid-prod` with the canonical
+  Lightsail shipper and `--app-only` (Python web + trader; Rust web remains
+  untouched). Keep `watch_warmup.py` active across the trader restart, verify
+  both Python health roles and fresh cycle/trade activity, then capture another
+  py-spy sample. Continue with the measured websocket expansion and candle-store
+  paths. Check whether the OS upgrade still requires a reboot after app health
+  is re-established; do not combine an unassessed reboot with the deploy.
+- **Room state:** Codex retains the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`. Freebuff reviewer GO'd the exact release merge and
+  reported its own watcher armed; Codex's one-shot watcher is armed. Recheck
+  and re-arm both on every watcher exit.
+
+## Current update (2026-10-24 07:35 UTC)
+
+- **Release candidate status (2026-10-24 07:46 UTC):** the bounded warmup
+  scan is committed as `429fed7f5df24cc51750f302d43006acfb75e56a` on
+  `fix/warmup-bounded-scan-v3`. Exact-SHA critical-path verification passed
+  1,825 tests with 8 skipped; symbol registry, version, lineage, JSON, lint,
+  and diff checks passed. Freebuff reviewer posted GO #3294 and the room
+  recorded GATEPASS #3293 for that SHA. No production deploy has occurred.
+  This release-preparation commit changes the release version/docs, so a fresh
+  exact-SHA review and gate are required before merge.
+- **Latest production observation:** at 07:43 UTC Lightsail trader PID 136260
+  remained active on `v3.63.29` at 93.1% CPU and 20.1% memory. At 07:45 the
+  warmup monitor reported 22.5% ready (1,097/3,050), 12 gaps, 0 REST 429s,
+  capture pending 0, evaluation pending 128, and stale count 9,514. Warmup
+  progress is uneven and its completion flag is false. This warmup scan change
+  targets only `_warmup_row` (~4.8% of the previous sample); it is not expected
+  to resolve all trader CPU pressure. Continue after deployment with a fresh
+  profile of the message expansion and candle-store paths.
+- **Room liveness:** Codex holds both `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its one-shot watcher is armed. Freebuff reviewer
+  completed the exact-SHA GO and reported its own one-shot watcher armed
+  (room #3294). Keep checking and re-arming watchers on each exit.
+
+- **Production remains degraded:** Lightsail runs Python `v3.63.29`; Rust web
+  health also reports `v3.63.29`. At 07:35 UTC trader PID 136260 was at 92.6%
+  CPU; 8/30 bot cycles were stale and the oldest was 1,052 seconds behind.
+  Event-loop max lag was 7.17 seconds (not sustained). The latest Redis stream
+  sample was 20.4%, 941/3,074 ready, 16 gaps, 0 REST 429s, 536 evaluation
+  pending, and 486 completed. Progress still fluctuates.
+  No further production restart or configuration change was made.
+- **Updated CPU attribution:** a second nonblocking 15-second py-spy sample of
+  trader PID 136260 (1,369 stacks, 121 sampling errors) still showed distributed
+  Python work: `_warmup_row` 4.8%, asyncpg JSON decode 2.2%, candle-store
+  `contiguous_count` 3.4%, `_run_shard` 3.4%, websocket `expand_message` 3.2%,
+  `contiguous_candle_suffix` 3.1%, `_start_of` 2.9%, and `bounds` 2.3%.
+  SSL handshake was 1.2%. TLS is not the primary CPU cause. Freebuff's
+  separate cold-start finding remains: Redis history/checkpoint restore calls
+  time out while reading and decoding unbounded full lists, then trigger REST
+  warmup; that explains startup delay, not sustained CPU by itself.
+- **Warmup optimization in review:** `fix/warmup-bounded-scan-v3` uses a new
+  bounded CandleStore start-time accessor so a warming row examines at most
+  its configured lookback. Reviewer #3278 found the first bounded draft could
+  undercount a verified-empty prefix after an old-gap break. The helper now
+  anchors that prefix at the true oldest retained start and caps its scan at the
+  lookback, preserving the full-history result. A regression was RED before
+  the change; focused CandleStore and warmup tests passed 61/61, and an
+  exhaustive bounded-vs-full comparison passed 157,464 generated cases.
+  Freebuff preliminary delta GO is room #3285; two count-limit boundary
+  assertions were added afterward, so exact-SHA review and final GATEPASS are
+  still required. The prior selector run passed 1,825 tests with 8 skipped
+  before those test-only assertions. Rerun on the exact commit. This uncommitted candidate has not been
+  deployed. Rust has no matching quote-warmup row
+  implementation today; the change is telemetry-only and does not alter Rust
+  trading decisions.
+- **Review/candidate work:** the public market-data HTTP pool candidate remains
+  uncommitted on `fix/public-market-data-client-pooling-v3`. It addresses a
+  smaller measured path (`_public_request` about 2.9% of sample stacks) and is
+  not the primary CPU fix. Freebuff review #3274 found the client sourcing and
+  bounds sound but flagged test cleanup that clears loop-local clients without
+  closing them; that candidate is held and has no formal GO.
+- **Gate environment note:** the initial broader selector run produced 7,393
+  passes and nine Gemini-provider failures because the shared local venv
+  lacked the pinned `google-genai==2.31.0`. The failures reproduced on clean
+  base `adc41c457`; installing the pinned dependency corrected the local test
+  environment. The first 1,824-pass selector rerun overlapped a later warmup
+  boundary correction and is not the final gate; re-run the selector on the
+  stable final candidate before review.
+- **Capture-queue alert:** `watch_warmup.py` exited 4 after five rising
+  `capture_pending` samples, peaking at 5,595 route-work items. It was re-armed;
+  by 07:35 Redis showed capture pending 0, 3 retries, and 0 capture failures.
+  This was transient backpressure, while Python candle checkpoint deliveries
+  continued retrying roughly 2,000 candles. The current warmup watcher remains
+  active.
+- **Rust cutover readiness:** Rust web is deployed at `rust-0.9.44` with 306/399
+  API routes mapped and parity-covered (76.7%). Python still owns all live
+  trading loops and exchange execution; the Rust trader binary does not yet
+  exist, and Rust stream shadow remains paused until aggregate REST demand is
+  coordinated and current candle parity is re-established. See
+  [`docs/RUST_MIGRATION_PLAN.md`](RUST_MIGRATION_PLAN.md).
+
 ## Current update (2026-10-24 06:44 UTC)
 
 - **Production is still degraded and unchanged:** Lightsail runs Python
