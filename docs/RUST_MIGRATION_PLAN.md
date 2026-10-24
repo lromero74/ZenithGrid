@@ -12,13 +12,15 @@ by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
 tracked in [`docs/HANDOFF.md`](HANDOFF.md). The 2026-10-24 profile includes
-about one fifth of weighted stacks in Python close-sweep paths; a 400ms cadence
-change has exact-SHA review GO and is in v3.63.31 release preparation, but has
-not been deployed. A second candidate reduces Python and Rust checkpoint
-planner history requirements to each shape's safe suffix while retaining
-shape-3 geometry; actual-Redis regressions pass in both implementations after
-failing on the previous bounds. Its full gate and exact review are pending.
-Separate read-only Lightsail metrics from 08:30–09:00 UTC
+about one fifth of weighted stacks in Python close-sweep paths. Candidate
+`0f4569df4c63e1a8479d0f8d5007c907b68b3905` combines a 400ms Python close-sweep
+cadence with Python/Rust checkpoint suffix bounds; it has exact GATEPASS #3404
+and Freebuff GO #3413, but has not been released or deployed. At 09:47, the
+Python trader still used 94.6% CPU and 11/30 bot cycles were stale; the 09:44
+warmup sample was 29.7% with five gaps. Paper trades were recorded after the
+trader restart, so release work need not wait for funded live trading.
+Actual-Redis regressions failed on the old planner bounds and pass in both
+implementations. Separate read-only Lightsail metrics from 08:30–09:00 UTC
 show CPU utilization near 30% and effectively zero burst reserve, likely
 contributing to the host's elevated CPU steal. Rust stream remains paused until
 shared REST budgeting and parity/cutover criteria are satisfied. The next

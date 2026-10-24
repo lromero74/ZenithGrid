@@ -15,7 +15,48 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 09:34 UTC)
+## Current update (2026-10-24 09:47 UTC)
+
+- **Release candidate:** Candidate `0f4569df4c63e1a8479d0f8d5007c907b68b3905`
+  on `feat/v36331-close-sweep-release-prep` has exact GATEPASS #3404 and
+  Freebuff reviewer GO #3413. It includes the separate 400ms close-sweep
+  cadence change and the Python/Rust checkpoint planner bounds with actual-
+  Redis regressions. It has not been merged, tagged, or deployed. Production
+  remains on `v3.63.30`; no service/configuration changes or resize occurred.
+- **Latest production read:** At 09:39 UTC, Python web/trader health returned
+  HTTP 200 on `v3.63.30`; at 09:47 trader PID 175649 had run 42m07s, averaging
+  94.6% CPU and
+  18.7% memory. Health reported 11/30 bot cycles stale, current event-loop lag
+  0.229s, maximum 11.496s, and `sustained=false`. At 09:39 Redis had 22
+  clients, 0 blocked clients, and 43 ops/s; its slowlog remained full at 128.
+  The CPU bottleneck is not resolved by HTTP health alone.
+- **Paper activity:** An account-scoped query joining trades to positions found
+  four trades after the 09:04:57 trader start: 3 for account 9 and 1 for
+  account 11. Both accounts have `is_paper_trading=true`; latest was 09:28:02.
+  Paper activity is present, so deployment need not wait for funded live
+  trading to be confirmed.
+- **Warmup:** At 09:44 UTC it was 29.7% (1,097/3,016 ready), 5 gaps, 0 REST
+  429s, 0 live gaps, 994 completed evaluations, 2,035 stale, and 70 pending.
+  This improved from 22.5% at 09:40; it is still incomplete. Keep the live
+  warmup monitor running through the next trader restart.
+- **Next:** Merge the reviewed candidate into `release/v3.x`, run exact-SHA
+  gates/review on the release merge, tag `v3.63.31`, forward-merge to `main`,
+  then ship to Lightsail using the documented host checklist and application
+  restart scope. Do not wait for full warmup before the mitigation deploy;
+  monitor recovery afterward.
+- **Rust status:** Production remains Python for stream processing, trading,
+  and exchange execution; Rust web is `rust-0.9.44`, and Rust stream is
+  disabled. The planner change is Python/Rust parity work, not a Rust trader.
+  The independent reviewer noted a pre-existing Rust shape-4 tail-contiguity
+  check difference; Lua token validation still fails safe, and it is a
+  follow-up parity cleanup rather than a blocker for this candidate.
+- **Room/watchers:** Codex retains the airplane for `T-trader-cpu`, epoch 3.
+  Exact reviewer GO is #3413; Freebuff reviewer and Codex 300s room watchers
+  are re-armed, and the warmup monitor is live. Muse-code remains excluded
+  after HUMAN #3367. `harness-cockpit` and unrelated `freebuff-jh` tmux
+  sessions were inspected and left untouched.
+
+## Previous update (2026-10-24 09:34 UTC)
 
 - **Performance work:** Production remains on `v3.63.30`; no production service
   or configuration changed. The exact `v3.63.31` release-prep SHA
