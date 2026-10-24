@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Add a default-off Redis coordinator for Python and Rust market-stream public
+  REST requests, preserving each stream's existing local request owners while
+  sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
 ## [v3.63.31] - 2026-10-24
 
 ### Changed

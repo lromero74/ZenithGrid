@@ -257,6 +257,24 @@ budget snapshot (should read ~200+ on `standard`, 1 on `conservative`), and
 `Public API rate-limited (429)` log lines — a 429 means Coinbase, not the
 profile, is now the meter, which is the intended ceiling.
 
+### Sharing the public REST cap with Rust
+
+The default keeps the Python and Rust market-stream budgets process-local.
+When preparing a Rust shadow run, enable the Redis coordinator in both
+processes with `ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED=true`. Python reads
+that setting from `Settings`; `zenith-stream` reads the same environment
+variable. Both processes must use the same Redis database and keep their
+existing REST-cap settings aligned. The coordinator uses the smaller recently
+observed cap and the longer spacing, so a config mismatch tightens the shared
+gate rather than raising it. It shares rolling-window reservations, minimum
+spacing, and a 60-second 429 cooldown. A Redis error blocks the coordinated
+REST request. Keep the setting unset until both processes are configured;
+enabling only one side cannot coordinate calls made by the other.
+
+This budget change does not approve stream activation. Candle agreement, feed
+canary, rollback drill, and cross-process verification remain separate
+cutover gates in [the stream plan](STREAM_CUTOVER_PLAN.md).
+
 ## Operational commands
 
 fedora.local (warm failback, disabled during Lightsail production):

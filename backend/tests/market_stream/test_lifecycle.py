@@ -162,6 +162,35 @@ async def test_public_market_stream_lifecycle_does_not_attach_authenticated_webs
         assert await start_market_stream(app, settings, AsyncMock()) is True
 
     assert "websocket_jwt_provider" not in supervisor_class.call_args.kwargs
+    assert supervisor_class.call_args.kwargs["rest_budget"].shared_coordinator is None
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_attaches_shared_rest_budget_only_when_explicitly_enabled():
+    app = SimpleNamespace(state=SimpleNamespace())
+    settings = MagicMock(stream_market_data_enabled=True)
+    config = MagicMock(
+        parity_sample_size=0,
+        allowed_lateness_seconds=1,
+        canonical_close_requests_per_minute=48,
+        shared_rest_budget_enabled=True,
+        rest_profile="conservative",
+        native_canonical_enabled=False,
+    )
+    supervisor = MagicMock(start=AsyncMock(return_value=True))
+    redis = AsyncMock()
+
+    with (
+        patch("app.market_stream.lifecycle.StreamMarketDataConfig.from_settings", return_value=config),
+        patch("app.market_stream.lifecycle.StreamAcceptanceTracker"),
+        patch("app.market_stream.lifecycle.CoinbaseStreamSupervisor", return_value=supervisor) as supervisor_class,
+    ):
+        assert await start_market_stream(app, settings, redis) is True
+
+    budget = supervisor_class.call_args.kwargs["rest_budget"]
+    assert budget.shared_coordinator is not None
+    assert budget.shared_coordinator.max_requests_per_minute == 48
+    assert budget.shared_coordinator.min_interval_ms == 1250
 
 
 @pytest.mark.asyncio

@@ -45,7 +45,7 @@ impl std::fmt::Display for FetchError {
 pub type Fetcher =
     Arc<dyn Fn(Window) -> BoxFuture<'static, Result<Vec<Value>, FetchError>> + Send + Sync>;
 /// Awaited before every physical request (the shared REST budget).
-pub type Permit = Arc<dyn Fn(Owner) -> BoxFuture<'static, ()> + Send + Sync>;
+pub type Permit = Arc<dyn Fn(Owner) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
@@ -512,7 +512,9 @@ impl BoundedCandleBackfill {
     async fn fetch_window(&self, window: Window) -> Result<Vec<Value>, FetchError> {
         let _slot = self.semaphore.acquire().await.expect("semaphore open");
         if let Some(permit) = &self.permit {
-            permit(self.owner).await;
+            permit(self.owner).await.map_err(|error| {
+                FetchError::Failed(format!("stream REST permit refused: {error}"))
+            })?;
         }
         let result = (self.fetcher)(window).await;
         if result == Err(FetchError::RateLimited)
@@ -802,4 +804,42 @@ pub fn convert_rest_candle(
     };
     candle.validate()?;
     Ok(candle)
+}
+
+#[cfg(test)]
+mod permit_tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit};
+
+    #[tokio::test]
+    async fn shared_permit_error_stops_before_the_physical_fetcher() {
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let fetch_count = Arc::clone(&fetches);
+        let fetcher: Fetcher = Arc::new(move |_| {
+            let fetch_count = Arc::clone(&fetch_count);
+            Box::pin(async move {
+                fetch_count.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            })
+        });
+        let permit: Permit =
+            Arc::new(|_| Box::pin(async { Err("Redis coordinator unavailable".to_string()) }));
+        let backfill = BoundedCandleBackfill::new(fetcher, 1, 1, None, Owner::Repair)
+            .unwrap()
+            .with_permit(permit);
+
+        let result = backfill
+            .fetch_window(("BTC-USD".into(), 0, 60, "ONE_MINUTE".into()))
+            .await;
+
+        assert_eq!(
+            result,
+            Err(FetchError::Failed(
+                "stream REST permit refused: Redis coordinator unavailable".into()
+            ))
+        );
+        assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    }
 }

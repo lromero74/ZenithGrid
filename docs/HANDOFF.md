@@ -1,5 +1,23 @@
 # HANDOFF — plan, state, next steps
 
+## Current update (2026-10-24 11:08 UTC)
+
+- **Cross-process REST budget implementation:** Work is in the uncommitted
+  `feat/rust-global-rest-budget` worktree at base
+  `91ba83c2d975a7e403c80bed02027964480ac0f3`, after the latest docs
+  forward-merge. A default-off opt-in Redis Lua
+  coordinator now gates Python and Rust stream candle requests and product
+  catalog lookups; Redis errors fail closed, and a 429 cooldown is shared.
+  Existing local owner limits and priority remain active. Python focused
+  stream/config suite passed 302 tests; Rust library passed 219 tests and the
+  disposable-Redis coordinator suite passed 2 tests. Python flake8, Rust fmt,
+  Clippy (`-D warnings`), symbol registry, and `git diff --check` pass on this
+  base. No production configuration, process, or service was changed.
+- **Next:** request Freebuff review of the uncommitted worktree diff. Keep this
+  change separate from G1 candle agreement, feed canary, rollback drill, and
+  full cross-process verification;
+  Rust stream remains off pending those gates.
+
 **Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.

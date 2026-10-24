@@ -776,6 +776,25 @@ async def test_disabled_supervisor_never_loads_products_or_connects():
 
 
 @pytest.mark.asyncio
+async def test_shared_rest_coordinator_gates_product_catalog_lookup():
+    product_loader = AsyncMock(return_value=[])
+    coordinator = MagicMock(reserve_request=AsyncMock())
+    budget = StreamRestRequestBudget(shared_coordinator=coordinator)
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True, shared_rest_budget_enabled=True),
+        redis=AsyncMock(),
+        product_loader=product_loader,
+        rest_budget=budget,
+    )
+
+    with pytest.raises(RuntimeError, match="no eligible public products"):
+        await supervisor.start()
+
+    coordinator.reserve_request.assert_awaited_once_with()
+    product_loader.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
 async def test_supervisor_rejects_non_shadow_mode_even_with_canary():
     product_loader = AsyncMock()
     supervisor = CoinbaseStreamSupervisor(

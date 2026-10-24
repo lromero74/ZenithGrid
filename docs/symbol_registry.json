@@ -2704,9 +2704,15 @@
   },
   "backend/app/market_stream/rest_budget.py": {
     "classes": {
+      "SharedRedisRestRequestCoordinator": [
+        "__init__",
+        "record_rate_limit",
+        "reserve_request"
+      ],
       "StreamRestRequestBudget": [
         "__init__",
         "_effective_limit",
+        "_record_shared_rate_limit",
         "record_rate_limit",
         "reserve_request",
         "set_owner_limits",

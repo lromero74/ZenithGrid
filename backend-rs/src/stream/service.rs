@@ -123,6 +123,8 @@ pub struct StreamConfig {
     /// Public REST capacity shared by the stream's owners (0 disables
     /// canonical finalization AND candle-history repair: rollback switch).
     pub rest_requests_per_minute: i64,
+    /// Opt-in aggregate REST gate shared with Python through Redis.
+    pub shared_rest_budget_enabled: bool,
     pub finalize_interval: Duration,
     /// market_stream.config.StreamMarketDataConfig.repair_interval_seconds.
     pub repair_interval: Duration,
@@ -163,7 +165,7 @@ impl StreamConfig {
         if !(1.0..=32.0).contains(&shards) {
             anyhow::bail!("ZENITH_STREAM_SHARDS must be 1..=32");
         }
-        Ok(Self {
+        let config = Self {
             clock: Clock::default(),
             redis_url,
             ws_url: env("ZENITH_STREAM_WS_URL").unwrap_or_else(|| COINBASE_WS_URL.into()),
@@ -206,6 +208,9 @@ impl StreamConfig {
                 }
                 rpm as i64
             },
+            shared_rest_budget_enabled: env("ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED")
+                .as_deref()
+                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true")),
             finalize_interval: Duration::from_secs_f64(num("ZENITH_STREAM_FINALIZE_SECONDS", 1.0)?),
             repair_interval: {
                 let secs = num("ZENITH_STREAM_REPAIR_INTERVAL_SECONDS", 60.0)?;
@@ -220,7 +225,13 @@ impl StreamConfig {
                     .as_deref()
                     .unwrap_or("conservative"),
             ),
-        })
+        };
+        if config.shared_rest_budget_enabled && config.rest_requests_per_minute == 0 {
+            anyhow::bail!(
+                "shared REST budgeting requires ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE > 0"
+            );
+        }
+        Ok(config)
     }
 }
 
@@ -402,11 +413,7 @@ fn build_rest_hooks(
     let permit_budget = budget.clone();
     let permit: Permit = Arc::new(move |owner: Owner| {
         let budget = permit_budget.clone();
-        Box::pin(async move {
-            if let Err(e) = budget.reserve(owner.as_str()).await {
-                tracing::warn!("stream REST permit refused: {e}");
-            }
-        })
+        Box::pin(async move { budget.reserve(owner.as_str()).await })
     });
     let observer_budget = budget;
     let observer: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
@@ -1514,12 +1521,22 @@ pub async fn run(
     let (canonical_tx, mut canonical_rx) = mpsc::channel::<Event>(64);
     let mut repair_task = None;
     let finalizer_task = if cfg.rest_requests_per_minute > 0 {
-        let budget = SharedBudget::new(
-            StreamRestRequestBudget::new(
-                &stream_budget_config(cfg.rest_requests_per_minute).map_err(anyhow::Error::msg)?,
+        let local_budget = StreamRestRequestBudget::new(
+            &stream_budget_config(cfg.rest_requests_per_minute).map_err(anyhow::Error::msg)?,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let budget = if cfg.shared_rest_budget_enabled {
+            SharedBudget::with_shared_redis(
+                local_budget,
+                redis.clone(),
+                cfg.rest_requests_per_minute,
+                60.0 / cfg.rest_requests_per_minute as f64,
+                "zenith:market-stream:shared-rest-budget",
             )
-            .map_err(anyhow::Error::msg)?,
-        );
+            .map_err(anyhow::Error::msg)?
+        } else {
+            SharedBudget::new(local_budget)
+        };
         let finalizer = build_finalizer(&cfg, http.clone(), budget.clone())?;
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (inputs_tx, inputs_rx) = tokio::sync::watch::channel(FinalizerInputs::default());
@@ -1569,6 +1586,15 @@ pub async fn run(
                 _ = tokio::time::sleep(cfg.requirements_poll.min(Duration::from_secs(10))) => {}
             }
         };
+        if cfg.shared_rest_budget_enabled {
+            actor
+                .repair_budget
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("shared stream REST budget is unavailable"))?
+                .reserve_shared_rest_request()
+                .await
+                .map_err(anyhow::Error::msg)?;
+        }
         let plan = Arc::new(build_product_subscription_plan(
             &fetch_products(&http, &cfg.api_url).await?,
         ));
@@ -1763,7 +1789,7 @@ fn parse_full_send_budget_bytes(v: f64) -> anyhow::Result<u64> {
 
 #[cfg(test)]
 mod full_send_budget_tests {
-    use super::parse_full_send_budget_bytes;
+    use super::{StreamConfig, parse_full_send_budget_bytes};
 
     #[test]
     fn accepts_positive_integers() {
@@ -1782,5 +1808,25 @@ mod full_send_budget_tests {
                 "{v} must be rejected"
             );
         }
+    }
+
+    #[test]
+    fn shared_rest_budget_is_default_off_and_requires_explicit_enablement() {
+        let disabled = StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |_| None).unwrap();
+        assert!(!disabled.shared_rest_budget_enabled);
+
+        let enabled = StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |key| {
+            (key == "ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED").then(|| "true".to_string())
+        })
+        .unwrap();
+        assert!(enabled.shared_rest_budget_enabled);
+
+        let disabled_capacity =
+            StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |key| match key {
+                "ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED" => Some("1".to_string()),
+                "ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE" => Some("0".to_string()),
+                _ => None,
+            });
+        assert!(disabled_capacity.is_err());
     }
 }
