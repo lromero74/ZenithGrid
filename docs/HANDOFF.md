@@ -1,6 +1,6 @@
 # HANDOFF — plan, state, next steps
 
-## Current update (2026-10-24 13:57 UTC)
+## Current update (2026-10-24 14:14 UTC)
 
 - **v3.63.32 frontend release deployed:** The reviewed login-background
   visibility change is tagged and live. The Lightsail shipper activated the
@@ -18,35 +18,40 @@
   has all four controls enabled and AWS reports `IsPublic=false`; the browser
   receives the image through the app proxy. The Lightsail credential file
   remains mode 0600; values were not displayed.
-- **Trader performance and trading remain degraded/unverified:** At 13:01 UTC
-  PID 227546 used 93.7% CPU and about 1.51 GB RSS. The API reported 2,440
-  event-loop samples, 0.117s last lag, 11.016s maximum, and
-  `sustained=false`; 6 of 30 bot cycles were stale and the slowest recent
-  cycle was 218s. Read-only account-scoped checks still found no new trades
-  for paper accounts 9 and 11; their latest fills are 09:12:43Z and
-  09:28:02Z.
-- **Warmup is progressing but incomplete:** At 12:50:44Z, 397/490 products
-  were healthy, 93 stale, and there were zero sequence gaps or parse failures.
-  Quote warmup was 28.0% (1,106/3,051 series ready; 82 gap series;
-  285,342/1,017,325 candles); ETA is unavailable. No trader restart occurred
-  during the v3.63.32 web-only deployment.
-- **CPU investigation narrowed to ORM loading:** A 20-second `py-spy` profile
-  recorded 1,860 samples; SQLAlchemy `InstanceState` construction was the
-  largest leaf (393 samples, 21.1%). The Python stream requirements loader
-  eagerly loads `Position.trades`, but this path uses position fields and
-  strategy snapshots only. This is a strong optimization candidate, not yet
-  proven to be the sole CPU cause. Next: delegate a TDD regression and minimal
-  removal of the unused eager load, then profile the resulting behavior.
-- **Checkpoint pressure is now directly visible:** At 13:01 the stream health
-  snapshot showed 534,409 messages, zero sequence gaps, and zero reconnects.
-  Its history writer had a full 20,000-row buffer, 426,084 evictions, 70 flush
-  deadline hits, 12 write failures, and a last completed history cycle 55
-  minutes earlier. Checkpoint telemetry showed 2,018 incremental writes,
-  8,037 diverted operations, 3,513 forced writes, 3,714 heals, 9,447
-  `prior_none` diversions, and 2.20 GB of EVAL payload bytes. Redis slowlog
-  entries were mostly candle-history EVALs (15–78 ms in the sample). This
-  confirms repeated full-history fallback and backlog pressure, but does not
-  yet identify why every diversion occurs.
+- **Trader performance and trading remain degraded/unverified:** At 14:00 UTC
+  PID 227546 used 95.0% CPU and about 1.58 GB RSS. Health showed 3/30 stale
+  cycles, a 402.97s maximum recent cycle, and event-loop lag 0.132s last /
+  11.016s max (`sustained=false`). Account-scoped checks at 14:12 found zero
+  paper trades in the previous 30 minutes for accounts 9 and 11; latest fills
+  remain 09:12:43Z and 09:28:02Z. Fresh trading is not verified.
+- **Warmup remains incomplete and its percentage regressed:** At 14:14:31Z,
+  1,983/2,963 series were ready, 978 warming, and 2 had gaps. Candle progress
+  was 436,726/1,006,028 (43.4%), down from the earlier 49.4% sample while
+  ready-series count increased. The denominator and retained-candle count
+  changed, so trend/ETA remain uncertain. Rust web deployment did not restart
+  the trader.
+- **ORM over-fetch candidate is in review:** A fresh 10-second `py-spy`
+  sample attributed 204/471 weighted samples to SQLAlchemy `InstanceState`
+  construction. The stream requirement loader does use `Position.trades`:
+  safety-order eligibility reads entry `Trade.side` and `Trade.dca_levels`.
+  Removing the relationship load caused `MissingGreenlet` and was discarded.
+  Current isolated TDD candidate narrows the eager load to the ORM identity,
+  relationship key, side, and DCA-level fields. The regression asserts phase
+  requirements remain correct and other trade fields stay unloaded. Luna
+  preliminary review and the multiuser-security audit found no scope issue;
+  the candidate is not committed or deployed. Critical path: 1,147 passed,
+  3 skipped; requirements tests: 29 passed; flake8, lineage, registry, and
+  version checks passed. Freebuff reviewer is offline; no Freebuff credits
+  were spent on this candidate.
+- **Checkpoint/history pressure worsened:** At 14:14:31Z stream health still
+  showed a full 20,000-row history buffer, 857,094 evictions, 160 flush
+  deadline hits, 17 write failures, and the last complete history cycle
+  7,557 seconds earlier. Checkpoint counters were 3,883 incremental,
+  14,737 diverted, 10,026 forced, 7,383 healed, 17,982 `prior_none`, and
+  4.91 GB of EVAL payload bytes. These counters and logs show sustained
+  backlog/fallback, but the cause of the `prior_none` decisions is not yet
+  isolated. No trader restart, reboot, resize, or configuration change was
+  made.
 - **Host contention is also severe:** Five 1-second `vmstat` samples at 13:04
   showed 20–42% CPU steal. CloudWatch samples from 12:30–13:00 UTC held CPU
   near 30.0% while burst capacity was 0.000025–0.000077%. This supports
