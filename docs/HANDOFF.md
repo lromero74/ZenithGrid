@@ -589,9 +589,9 @@ costs the ~2h quote warmup, so before deploying:
   `fix/paper-deposit-request-contract`)**: the v3.63.28 Settings manager sent
   paper deposit/withdraw values as JSON, but the FastAPI routes take scalar
   query parameters. Added UI regressions for both actions and changed the
-  authenticated UI requests to query parameters. Focused Vitest (2 tests),
+  authenticated UI requests to query parameters. Focused Vitest (4 tests),
   ESLint for the touched component/tests, and frontend `tsc --noEmit` pass.
-  Diagnosis and fix path are posted in the bridge; no review, merge, tag, or
+  Diagnosis and fix path are posted in the bridge; no merge, tag, or
   deployment has happened.
 
 - **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
