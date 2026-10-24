@@ -266,3 +266,51 @@ class TestUvicornInterop:
                 lg.level = level
                 lg.propagate = propagate
             root.setLevel(saved_level)
+
+
+class TestUvicornAccessSecretRedaction:
+    def test_secret_query_values_are_removed_before_access_logging(self):
+        from app.logging_config import UvicornAccessRedactionFilter
+
+        record = logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1,
+            '%s - "%s %s HTTP/%s" %s',
+            ("127.0.0.1", "GET", "/ws?token=secret-value&client=web", "1.1", 101),
+            None,
+        )
+
+        assert UvicornAccessRedactionFilter().filter(record) is True
+        assert "secret-value" not in record.getMessage()
+        assert "token=[REDACTED]" in record.getMessage()
+        assert "client=web" in record.getMessage()
+
+    def test_redacts_other_credential_query_names_case_insensitively(self):
+        from app.logging_config import UvicornAccessRedactionFilter
+
+        record = logging.LogRecord(
+            "uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %s',
+            ("127.0.0.1", "GET", "/api?access_token=one&refresh_token=two&api_key=three&ok=1", "1.1", 200), None,
+        )
+        UvicornAccessRedactionFilter().filter(record)
+
+        message = record.getMessage()
+        assert all(secret not in message for secret in ("one", "two", "three"))
+        assert message.count("[REDACTED]") == 3
+        assert "ok=1" in message
+
+    def test_default_config_installs_redaction_without_changing_root(self):
+        from app.logging_config import UvicornAccessRedactionFilter, configure_logging
+
+        access_logger = logging.getLogger("uvicorn.access")
+        original_filters = list(access_logger.filters)
+        root = logging.getLogger()
+        root_handlers = list(root.handlers)
+        root_level = root.level
+        try:
+            access_logger.filters = []
+            assert configure_logging() is None
+            assert any(isinstance(item, UvicornAccessRedactionFilter) for item in access_logger.filters)
+            assert root.handlers == root_handlers
+            assert root.level == root_level
+        finally:
+            access_logger.filters = original_filters
