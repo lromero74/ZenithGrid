@@ -19,30 +19,39 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Current production status (2026-10-24 15:28 UTC):** Lightsail remains on
-Python `v3.63.32` / Rust web `rust-0.9.45`; release tag `v3.63.33` is published
-but not deployed. Its Python trader is still CPU-bound and slow: at 15:01 PID
-260230 used about 91% CPU / 1.33 GB RSS, nine bot-cycle records had one
-completed cycle each, one was stale, and no account-scoped trades appeared in
-the previous hour. Logs showed warmup-blocked evaluations, delayed candle
-checkpoints, and timeouts; CPU steal was 27–42% in three samples. The reviewed
-v3.63.33 patch aggregates entry DCA levels by selected open
-`(bot_id, account_id)` positions instead of hydrating `Position.trades`; it
-does not complete the Rust trader port. Rust web is live, Rust stream is
-paused, and Python web/trader remain active. The private-S3 branding API and
-image route work, but the deployed login uses `opacity-20`; v3.63.33 raises it
-to `opacity-40`.
+**Current production status (2026-10-24 16:05 UTC):** Lightsail runs Python
+`v3.63.33` and Rust web `rust-0.9.45`. Rust stream is paused; Python web and
+trader remain production services, so the Rust trader conversion is
+incomplete. The release contains a grouped, account-scoped entry-DCA query
+instead of hydrating `Position.trades`, and changes the login photo opacity
+from 20% to 40%. Public `/api/brand` returns `hero.jpg`; the image proxy serves
+HTTP 200 `image/jpeg` (46,759 bytes), and the published JavaScript contains the
+new opacity class. The S3 bucket remains private.
 
-Fedora's target, app/data/Rust units, backup timer, and trader/stack watchdog
-timers were stopped and disabled after an unexpected second trader was found.
-Its PostgreSQL had been archiving to the shared S3 WAL prefix; Fedora is now
-the only stopped/stale copy and Lightsail is the sole active WAL/backup
-writer. The Oct 24 Lightsail full backup is verified in S3 at 370,639,225
-bytes with AES256, and WAL archiving was current at 15:14 UTC. Kernel
-`7.0.0-1014-aws` is installed but not running; the required reboot remains
-pending. The v3.63.33 feature commit passed post-commit gates and received
-Luna GO; the forward-merge to `main` is reconciled locally, with final
-main-tree gates pending.
+The tag deploy and post-upgrade reboot are complete. The shipper's 60-second
+health gate expired while the trader restored history; it did not roll back.
+Manual checks then confirmed Python web/trader and Rust web report `v3.63.33`.
+The reboot is complete on kernel `7.0.0-1014-aws`; required services and the
+Lightsail backup timer are active. Cold starts take over three minutes before
+the trader binds `:8101`; logs include many rejected stored rows and repeated
+candle-history restore timeouts, while the Python process uses 85–95% CPU.
+This is a new startup-performance finding. Source review traced startup through
+history restoration and repair: PostgreSQL history is read with one awaited
+query per required `(product, timeframe)`, followed by Redis checkpoint and
+history reads and bounded gap repair before the trader binds. With about 3,100
+series, these stages can explain the delay, but no per-stage timings yet prove
+which stage dominates. Redis history timeout logs omit the exception class,
+so the reported empty exception text does not prove the exact failure type.
+
+Post-reboot warmup is incomplete: at 16:05 it was 9.0% (493/3,097 ready), with
+2,125 history gaps, one completed evaluation, one blocked evaluation/minute,
+zero REST 429s, and zero live gaps. Five available bot-cycle records each show
+one completed cycle; no trade after deployment is verified. Do not call
+trading recovered yet. The Oct 24 full dump is in S3 at 370,639,225 bytes with
+AES256. PostgreSQL archived a 16 MiB WAL segment to S3 at 16:02:14 UTC after
+the reboot, also with AES256. Fedora's app/data/Rust units, backup timer, and
+watchdogs remain stopped and disabled; Lightsail is the sole active
+trader/WAL writer.
 
 **Earlier production snapshot (2026-10-24 12:01 UTC):** Python `v3.63.31` remains the
 trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following

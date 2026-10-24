@@ -94,51 +94,51 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 15:28 UTC)
+## Current update (2026-10-24 16:05 UTC)
 
-- **Release candidate passed review and feature-commit gates:** `v3.63.33`
-  is tagged and pushed on `release/v3.x`; feature commit
-  `0ae32ce84343966e2a957d2c2ab9d6383e90c867` has Luna GO and post-commit
-  GATEPASS #3730. The critical path passed 6,231 tests, 10 skipped, and 3
-  xfailed. Registry, version consistency, release lineage, changed-file
-  flake8, related login tests, TypeScript, and frontend build passed. The
-  release has not reached production yet; the forward-merge is present locally
-  on `main` as `dd376bac9d305314e959f8d312f581cf801cf056`. The merge has not
-  been pushed; its final-tree gates and review are in progress.
-- **Fedora is safe-stated; Lightsail is the only active trader and WAL writer.**
-  Fedora's target, app/Rust units, PostgreSQL, Redis, backup timer, and
-  trader/stack watchdog timers are stopped and disabled. Fedora PostgreSQL
-  had been archiving into the shared S3 WAL prefix. All checked Fedora units
-  are inactive and its 5433/6379/8100/8101/8200 ports have no listeners. Its
-  old database files are retained but stale; failback needs a fresh dump and
-  restore. No DNS, database contents, snapshots, or Lightsail services were
-  changed during safe-stating.
-- **Lightsail trading remains degraded:** At 15:01 UTC the `v3.63.32` trader
-  returned HTTP 200 but used about 91% CPU / 1.33 GB RSS. Nine bot records each
-  had one completed cycle; one was stale. An account-scoped query found no
-  trades in the preceding hour. Logs showed blocked warmup evaluations,
-  checkpoint delays, and timeouts. Three CPU samples showed 27–42% steal.
-  Stream health had 110,184 messages with no parse failures or sequence gaps;
-  one sampled product was stale. No single cause is proven.
-- **Performance and branding fixes are in v3.63.33:** The trader path groups
-  entry-level DCA totals by selected open `(bot_id, account_id)` positions to
-  avoid `Position.trades` ORM hydration while preserving direction, cascade,
-  and account-isolation rules. The login background opacity changes from 20%
-  to 40%. Public `/api/brand` returns `hero.jpg`; the image proxy returns HTTP
-  200 `image/jpeg` (46,759 bytes). Browser visual confirmation is unavailable;
-  the deployed login still uses 20% opacity until this release ships.
-- **Backup and reboot state:** Lightsail's Oct 24 full dump is verified in S3
-  at 370,639,225 bytes with AES256; WAL archiving was current at 15:14 UTC.
-  The installed kernel is `7.0.0-1014-aws`, while the host still runs
-  `7.0.0-1012-aws`. No apt transaction or systemd job is active, and reboot is
-  required. Plan the reboot with deployment follow-up and track warmup after
-  every trader restart.
-- **Next:** Complete final-tree review and gates, push `main`, then deploy tag
-  `v3.63.33` to Lightsail. Start the warmup watcher after the trader restart;
-  check repeated bot cycles and account-scoped paper trades. Apply the pending
-  kernel reboot and recheck all active units and health endpoints. Rust web is
-  live, Rust stream is paused, and Python web/trader remain in production; the
-  Rust trader port is still unfinished.
+- **Release and merge are live:** `v3.63.33` is tagged on `release/v3.x`,
+  pushed, merged to `main`, and deployed on Lightsail. Main SHA
+  `6a48d4122c08edfffb6fe0f13f1a8a31a0cdcd98` has independent Luna GO #3736 and
+  exact-SHA GATEPASS #3739. The critical path passed 6,233 tests, 10 skipped,
+  3 xfailed; the related login frontend tests passed (3 tests). Registry,
+  version consistency, release lineage, changed-file flake8, TypeScript, and
+  frontend build passed. The build printed the existing stale Browserslist
+  data notice.
+- **The deploy script timed out, then manual health checks passed:** the
+  off-host shipper activated the exact tag and frontend, then its 60-second
+  health window expired while Python trader startup restored history. It did
+  not roll back. After more than three minutes, `:8100`, `:8101`, and `:8200`
+  all returned HTTP 200 and `v3.63.33`. The `:8101` start took about 3m22s
+  after the app-only deploy and about 3m16s after reboot. Its logs showed many
+  rejected stored candle rows and repeated history-restore timeouts; Python
+  used about 85–95% CPU. Read-only source tracing found sequential PostgreSQL
+  history reads per `(product, timeframe)`, followed by Redis checkpoint/
+  history reads and startup gap repair before `:8101` binds. These are
+  candidate contributors; stage timings are not yet available. Redis timeout
+  logs omit the exception class. Extend the shipper's health window and
+  investigate the history restore path.
+- **Login branding is deployed:** `/api/brand` returns `hero.jpg`; the public
+  image proxy returns HTTP 200 `image/jpeg` (46,759 bytes), and production
+  JavaScript includes the 40% photo opacity. S3 remains private. The CSS and
+  image endpoint are verified; no browser screenshot was taken.
+- **Kernel reboot is complete:** Lightsail now runs `7.0.0-1014-aws`. Python
+  web/trader, Rust web, PostgreSQL, Redis, and the backup timer are active;
+  Rust shadow stream is inactive. Fedora services and backup/watchdog timers
+  remain stopped/disabled, leaving Lightsail as the sole trader and WAL
+  writer. The Oct 24 full dump is in S3 at 370,639,225 bytes (AES256); the
+  latest WAL object was verified at 16:02:14 UTC (16 MiB, AES256).
+- **Warmup and trading are still under observation:** post-reboot warmup at
+  16:05 was 9.0% (493/3,097 series ready), 2,125 history gaps, one evaluation
+  complete, one blocked evaluation/minute, zero 429s, and zero live gaps. Five
+  available bot records each show one completed cycle. Account-scoped trades
+  show one older fill at 15:16 on account 3 and no fill after deployment.
+  The warmup watcher is running at `/tmp/zenithgrid-v3.63.33-post-reboot-warmup.log`.
+- **Next:** Keep watching warmup, repeated bot cycles, and fresh account-scoped
+  paper trades. Add startup stage timings and exception-class logging, then
+  write a query-count regression test and batch the PostgreSQL history reads.
+  Continue the Rust trader port after measured parity work. Keep the Rust
+  shadow stream paused while Python owns warmup and trading. Do not declare
+  trading recovered until the warmup and fresh-trade evidence support it.
 
 ## Previous update (2026-10-24 12:16 UTC)
 
