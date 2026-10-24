@@ -74,4 +74,37 @@ describe('PaperTradingManager balance adjustments', () => {
       headers: { Authorization: 'Bearer test-token' },
     })
   })
+
+  it('rejects a zero deposit before sending a balance adjustment', async () => {
+    const user = userEvent.setup()
+    render(<PaperTradingManager />)
+
+    await screen.findByRole('button', { name: 'Deposit' })
+    await user.click(screen.getByRole('button', { name: 'Deposit' }))
+    await user.type(screen.getByPlaceholderText('0.00'), '0')
+    await user.click(screen.getAllByRole('button', { name: 'Deposit' })[1])
+
+    await screen.findByText('Please enter a valid positive amount')
+    expect(authFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the server error when a deposit request fails', async () => {
+    vi.mocked(authFetch)
+      .mockResolvedValueOnce(okResponse() as Response)
+      .mockResolvedValueOnce({ ok: false } as Response)
+    const user = userEvent.setup()
+    render(<PaperTradingManager />)
+
+    await screen.findByRole('button', { name: 'Deposit' })
+    await user.click(screen.getByRole('button', { name: 'Deposit' }))
+    await user.selectOptions(screen.getByRole('combobox'), 'USDC')
+    await user.type(screen.getByPlaceholderText('0.00'), '1000')
+    await user.click(screen.getAllByRole('button', { name: 'Deposit' })[1])
+
+    await screen.findByText('Deposit failed')
+    expect(authFetch).toHaveBeenLastCalledWith('/api/paper-trading/deposit?currency=USDC&amount=1000', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-token' },
+    })
+  })
 })
