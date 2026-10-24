@@ -8,6 +8,24 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.37] - 2026-10-24
+
+### Security
+
+- Redact WebSocket query credentials from Uvicorn protocol logs as well as
+  access logs.
+
+### Changed
+
+- Keep sparse, ordered candle catch-up updates on the bounded incremental
+  checkpoint path. Unverifiable or unordered windows still use the full-history
+  repair path.
+
+### Fixed
+
+- Select sparse Shape-5 checkpoint candidates from elapsed timestamps, then
+  enforce the append bound using retained candles after the attested tail.
+
 ## [v3.63.36] - 2026-10-24
 
 ### Security
