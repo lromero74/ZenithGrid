@@ -4294,8 +4294,11 @@
   "backend/app/services/brand_service.py": {
     "classes": {},
     "functions": [
+      "_load_brand_from_s3",
       "_load_brand_json",
+      "_s3_client",
       "get_brand",
+      "get_brand_image_bytes",
       "get_brand_images_dir",
       "reload_brand"
     ]
