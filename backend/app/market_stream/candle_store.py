@@ -401,6 +401,14 @@ class CandleStore:
             history = history[-limit:]
         return contiguous_candle_suffix(history) if contiguous else tuple(history)
 
+    def start_times(self, product_id: str, timeframe: str, *, limit: int | None = None) -> tuple[int, ...]:
+        """Return candle starts, optionally bounded to the newest ``limit`` rows."""
+        history = self._history.get((product_id, timeframe), ())
+        if limit is not None and limit <= 0:
+            return ()
+        first = max(0, len(history) - limit) if limit is not None else 0
+        return tuple(history[index].start for index in range(first, len(history)))
+
     def get_health(
         self,
         product_id: str,
