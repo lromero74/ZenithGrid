@@ -584,15 +584,15 @@ costs the ~2h quote warmup, so before deploying:
 
 ## In flight
 
-- **T-paper-deposit-fix (Codex, 2026-10-24; worktree
-  `.claude/worktrees/paper-deposit-contract`, branch
-  `fix/paper-deposit-request-contract`)**: the v3.63.28 Settings manager sent
+- **T-paper-deposit-fix (Codex, 2026-10-24; merged to `release/v3.x`
+  at `7ae383895` and forward-merged into main; not tagged/deployed)**: the
+  v3.63.28 Settings manager sent
   paper deposit/withdraw values as JSON, but the FastAPI routes take scalar
   query parameters. Added UI regressions for both actions and changed the
   authenticated UI requests to query parameters. Focused Vitest (4 tests),
   ESLint for the touched component/tests, and frontend `tsc --noEmit` pass.
-  Diagnosis and fix path are posted in the bridge; no merge, tag, or
-  deployment has happened.
+  Exact-SHA independent review GO (#3122) and GATEPASS (#3085) are recorded.
+  Tag/deployment are still pending the next coordinated release decision.
 
 - **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
   credits)**: release tip 29f4e0a39 (v3.61.3) merged to main with 2 conflict
