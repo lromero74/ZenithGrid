@@ -321,6 +321,244 @@ class TestTrimDeadlock:
 
 class TestChunkedWrites:
     @pytest.mark.asyncio
+    async def test_requirement_replacement_waits_for_captured_flush_lookback(
+        self, async_engine, monkeypatch
+    ):
+        from app.market_stream import pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({("AAA-USD", "FIVE_MINUTE"): 5})
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        used_lookbacks = []
+
+        async def _gate_write(factory, product_id, timeframe, candles, lookback):
+            used_lookbacks.append(lookback)
+            entered.set()
+            await release.wait()
+            return len(candles)
+
+        monkeypatch.setattr(history_module, "persist_one_series", _gate_write)
+        assert pipeline.persist_closed_history(
+            _series([BASE_START], product_id="AAA-USD")
+        ) == 1
+        flush = asyncio.create_task(pipeline.flush_history_buffer())
+        await entered.wait()
+        replacement = asyncio.create_task(
+            pipeline.replace_requirements({("AAA-USD", "FIVE_MINUTE"): 10})
+        )
+        await asyncio.sleep(0)
+        assert not replacement.done()
+        # A requirements refresh waiting for persistence must not hold up
+        # candle processing, which uses the pipeline mutation lock.
+        assert await asyncio.wait_for(
+            pipeline.process_trades((), received_at=NOW, product_ids=("AAA-USD",)),
+            timeout=0.1,
+        ) == ()
+
+        release.set()
+        assert await flush == 1
+        await replacement
+        assert used_lookbacks == [5]
+        assert pipeline._requirements[("AAA-USD", "FIVE_MINUTE")] == 10
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_overlapping_flush_cycle_is_shed_without_duplicate_writes(
+        self, async_engine, monkeypatch
+    ):
+        from app.market_stream import pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({("AAA-USD", "FIVE_MINUTE"): 5})
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        writes = 0
+
+        async def _gate_write(factory_arg, product_id, timeframe, series_candles, lookback):
+            nonlocal writes
+            writes += 1
+            entered.set()
+            await release.wait()
+            return len(series_candles)
+
+        monkeypatch.setattr(history_module, "persist_one_series", _gate_write)
+        assert pipeline.persist_closed_history(
+            _series([BASE_START], product_id="AAA-USD")
+        ) == 1
+        first = asyncio.create_task(pipeline.flush_history_buffer())
+        await entered.wait()
+        assert await pipeline.flush_history_buffer() == 0
+        assert writes == 1
+        assert len(pipeline._history_buffer) == 1
+        release.set()
+
+        assert await first == 1
+        assert writes == 1
+        assert pipeline.history_write_dropped == 1
+        assert pipeline._history_buffer == {}
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_cancelling_flush_cleans_up_bounded_child_writes(
+        self, async_engine, monkeypatch
+    ):
+        from app.market_stream import pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({
+            ("AAA-USD", "FIVE_MINUTE"): 5,
+            ("BBB-USD", "FIVE_MINUTE"): 5,
+            ("CCC-USD", "FIVE_MINUTE"): 5,
+        })
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        two_started = asyncio.Event()
+        active = 0
+
+        async def _wait_for_cancel(factory_arg, product_id, timeframe, series_candles, lookback):
+            nonlocal active
+            active += 1
+            if active == 2:
+                two_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                active -= 1
+
+        monkeypatch.setattr(history_module, "persist_one_series", _wait_for_cancel)
+        assert pipeline.persist_closed_history(
+            _series([BASE_START], product_id="AAA-USD")
+            + _series([BASE_START], product_id="BBB-USD")
+            + _series([BASE_START], product_id="CCC-USD")
+        ) == 3
+        flush = asyncio.create_task(pipeline.flush_history_buffer())
+        await two_started.wait()
+        flush.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await flush
+
+        assert active == 0
+        assert not pipeline._history_write_lock.locked()
+        assert len(pipeline._history_buffer) == 3
+        monkeypatch.undo()
+        pipeline.history_call_deadline_seconds = 15.0
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_unexpected_child_error_cancels_and_joins_siblings(
+        self, async_engine, monkeypatch
+    ):
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({
+            ("AAA-USD", "FIVE_MINUTE"): 5,
+            ("BBB-USD", "FIVE_MINUTE"): 5,
+        })
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        both_started = asyncio.Event()
+        active = 0
+
+        async def _fail_one_and_block_other(
+            factory, product_id, timeframe, candles, lookback, *, writer_lock_held=False
+        ):
+            nonlocal active
+            active += 1
+            if active == 2:
+                both_started.set()
+            try:
+                await both_started.wait()
+                if product_id == "AAA-USD":
+                    raise RuntimeError("unexpected persistence task error")
+                await asyncio.Event().wait()
+            finally:
+                active -= 1
+
+        monkeypatch.setattr(pipeline, "_persist_one_chunk", _fail_one_and_block_other)
+        assert pipeline.persist_closed_history(
+            _series([BASE_START], product_id="AAA-USD")
+            + _series([BASE_START], product_id="BBB-USD")
+        ) == 2
+
+        with pytest.raises(RuntimeError, match="unexpected persistence task error"):
+            await pipeline.flush_history_buffer()
+        assert active == 0
+        assert not pipeline._history_write_lock.locked()
+        assert len(pipeline._history_buffer) == 2
+        monkeypatch.undo()
+        await pipeline.stop_history_flusher()
+
+    @_NEEDS_PG
+    @pytest.mark.asyncio
+    async def test_cancelling_postgres_write_rolls_back_inflight_series(self, pg_engine):
+        """Cancelling a bounded child rolls back its open series transaction."""
+        from sqlalchemy import text
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        product_id = "CANCEL-ROLLBACK-USD"
+        factory = _session_factory(pg_engine)
+        async with pg_engine.begin() as connection:
+            await connection.execute(text(
+                "CREATE OR REPLACE FUNCTION test_candle_history_sleep() "
+                "RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                "PERFORM pg_sleep(10); RETURN NEW; END $$"
+            ))
+            await connection.execute(text(
+                "CREATE TRIGGER test_candle_history_sleep BEFORE INSERT "
+                "ON trading.stream_candle_history FOR EACH ROW "
+                "EXECUTE FUNCTION test_candle_history_sleep()"
+            ))
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({(product_id, "FIVE_MINUTE"): 5})
+        pipeline.configure_history_persistence(factory)
+        pipeline.persist_closed_history(_series([BASE_START], product_id=product_id))
+        flush = asyncio.create_task(pipeline.flush_history_buffer())
+        observer = create_async_engine(_TEST_PG_URL, pool_size=1, max_overflow=0)
+        try:
+            async with observer.connect() as connection:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    sleeping = await connection.scalar(text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event = 'PgSleep' "
+                        "AND pid <> pg_backend_pid()"
+                    ))
+                    if sleeping:
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    pytest.fail("PostgreSQL trigger did not enter pg_sleep")
+
+            flush.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await flush
+            async with factory() as session:
+                rows = await session.scalar(
+                    select(func.count())
+                    .select_from(StreamCandleHistory)
+                    .where(StreamCandleHistory.product_id == product_id)
+                )
+            assert rows == 0
+        finally:
+            await observer.dispose()
+            if not flush.done():
+                flush.cancel()
+                await asyncio.gather(flush, return_exceptions=True)
+            async with pg_engine.begin() as connection:
+                await connection.execute(text(
+                    "DROP TRIGGER IF EXISTS test_candle_history_sleep "
+                    "ON trading.stream_candle_history"
+                ))
+                await connection.execute(text("DROP FUNCTION IF EXISTS test_candle_history_sleep()"))
+            await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
     async def test_slow_chunk_aborts_batch_keeps_earlier_chunks(
         self, async_engine, monkeypatch
     ):
@@ -395,10 +633,18 @@ class TestChunkedWrites:
         }
         pipeline.configure_requirements(lookbacks)
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        active = 0
+        max_active = 0
 
         async def _five_ms(factory_arg, product_id, timeframe, series_candles, lookback):
-            await asyncio.sleep(0.005)
-            return len(series_candles)
+            nonlocal active, max_active
+            active += 1
+            max_active = max(max_active, active)
+            try:
+                await asyncio.sleep(0.005)
+                return len(series_candles)
+            finally:
+                active -= 1
 
         monkeypatch.setattr(history_module, "persist_one_series", _five_ms)
 
@@ -420,8 +666,44 @@ class TestChunkedWrites:
         assert pipeline.history_chunks_written == 1200
         assert pipeline.history_write_failures == 0
         assert pipeline.history_write_dropped == 0
+        assert 1 < max_active <= 2
         assert elapsed < pipeline.history_call_deadline_seconds
         assert pipeline.history_last_call_seconds > 0.0
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_history_flush_deadline_rotates_series(self, async_engine, monkeypatch):
+        import app.market_stream.pipeline_history as history_module
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        products = ("AAA-USD", "BBB-USD", "CCC-USD", "DDD-USD")
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        pipeline.configure_requirements({(product, "FIVE_MINUTE"): 5 for product in products})
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        pipeline.history_call_deadline_seconds = 0.02
+        pipeline.history_flush_chunk_timeout_seconds = 0.1
+        calls = []
+
+        async def _slow_early_series(factory_arg, product_id, timeframe, series_candles, lookback):
+            calls.append(product_id)
+            if product_id in products[:2]:
+                await asyncio.Event().wait()
+            return len(series_candles)
+
+        monkeypatch.setattr(history_module, "persist_one_series", _slow_early_series)
+        assert pipeline.persist_closed_history([
+            candle for product in products for candle in _series([BASE_START], product_id=product)
+        ]) == len(products)
+
+        assert await pipeline.flush_history_buffer() == 0
+        assert await pipeline.flush_history_buffer() == 2
+
+        assert calls == ["AAA-USD", "BBB-USD", "CCC-USD", "DDD-USD"]
+        assert set(key[0] for key in pipeline._history_buffer) == {"AAA-USD", "BBB-USD"}
+        assert pipeline.history_flush_deadline_hits == 1
+        assert pipeline.history_write_failures == 0
+        pipeline.history_call_deadline_seconds = 15.0
+        monkeypatch.undo()
         await pipeline.stop_history_flusher()
 
     @pytest.mark.asyncio
