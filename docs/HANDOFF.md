@@ -102,8 +102,9 @@ If this file and reality disagree, fix the file.
   GATEPASS #3730. The critical path passed 6,231 tests, 10 skipped, and 3
   xfailed. Registry, version consistency, release lineage, changed-file
   flake8, related login tests, TypeScript, and frontend build passed. The
-  release has not reached production yet; the forward-merge to `main` is
-  reconciled locally, with the final merge commit and post-merge gates pending.
+  release has not reached production yet; the forward-merge is present locally
+  on `main` as `dd376bac9d305314e959f8d312f581cf801cf056`. The merge has not
+  been pushed; its final-tree gates and review are in progress.
 - **Fedora is safe-stated; Lightsail is the only active trader and WAL writer.**
   Fedora's target, app/Rust units, PostgreSQL, Redis, backup timer, and
   trader/stack watchdog timers are stopped and disabled. Fedora PostgreSQL
@@ -132,7 +133,7 @@ If this file and reality disagree, fix the file.
   `7.0.0-1012-aws`. No apt transaction or systemd job is active, and reboot is
   required. Plan the reboot with deployment follow-up and track warmup after
   every trader restart.
-- **Next:** Finish the `main` merge, pass its final-tree gates, then deploy tag
+- **Next:** Complete final-tree review and gates, push `main`, then deploy tag
   `v3.63.33` to Lightsail. Start the warmup watcher after the trader restart;
   check repeated bot cycles and account-scoped paper trades. Apply the pending
   kernel reboot and recheck all active units and health endpoints. Rust web is
