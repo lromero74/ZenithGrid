@@ -36,7 +36,43 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 10:48 UTC)
+## Current update (2026-10-24 10:58 UTC)
+
+- **Trader remains responsive but operationally degraded:** At 10:58:47 the
+  `v3.63.31` trader returned HTTP 200, about 23 minutes after PID 201921
+  started. CPU was 90.4% and RSS 1.47 GB. Event-loop health had 923 samples
+  (last lag 0.438s, max 5.388s, `sustained=false`). A 10:55 `vmstat` sample
+  showed 41%, 61%, and 54% CPU steal in its three intervals. This demonstrates
+  severe host contention; it does not establish that steal is the only cause
+  of slow bot work.
+- **Lightsail capacity evidence:** Thirty five-minute CloudWatch datapoints
+  from 08:30–11:00Z show CPU utilization between 29.676% and 30.326%, while
+  `BurstCapacityPercentage` stayed between 0.0000185% and 0.0001032% (effectively
+  exhausted). The flat ~30% utilization alongside near-zero burst capacity is
+  consistent with the `t3.large` running at baseline CPU after burst capacity
+  ran out. It explains the contention signal but does not prove it is the only
+  cause of slow cycles. Metrics were read with the operator's local AWS CLI;
+  the Lightsail instance role is not authorized for
+  `lightsail:GetInstanceMetricData`. No IAM policy was changed.
+- **Cycle progress is worse:** Nineteen bot cycle records were present; none
+  had completed a second cycle after restart, ten were stale, and the slowest
+  completed cycle was 821s. Logs show cycle phase budget exhaustion, repeated
+  25s market-data fetch timeouts, delayed candle checkpoint delivery (up to
+  1,003 candles retained), and blocked evaluations while history warms or has
+  gaps. No post-restart trades have been verified. Do not claim trading
+  restored.
+- **Warmup is recovering:** At 10:58 warmup was 20.3% (816/3,059 ready), with
+  21 gaps and zero REST 429s or live gaps. It remains incomplete. The trader
+  endpoint continues to report HTTP 200; health status is not proof that
+  trading is progressing.
+- **Rust and next steps:** Rust stream remains paused. Keep the warmup watcher
+  active; continue read-only health, lease, CPU-steal, cycle, timeout, and
+  account-scoped trade checks. Diagnose the slow cycle/checkpoint and history
+  paths before attributing the CPU cost to a specific function or claiming a
+  Rust port will improve production. Preserve the 10:35 fail-closed lease-loss
+  incident and unknown cause; later route/lease snapshots do not explain it.
+
+## Previous update (2026-10-24 10:48 UTC)
 
 - **Post-restart sample:** At 10:48 the trader returned HTTP 200 about 13
   minutes after PID 201921 started. CPU was 89.7% and RSS 1.38 GB. Event-loop

@@ -15,24 +15,36 @@ tracked in [`docs/HANDOFF.md`](HANDOFF.md). Tag `v3.63.31` (`a186e4289`) is
 deployed to Lightsail; the Python close-sweep cadence is 400ms and bounded
 checkpoint planning is present in both Python and Rust. The Rust `CloseFeed`
 producer and Python `ExternalSourceConsumer`, including tests, already exist;
-the next stream work is validation and cutover gating, not initial component
-build-out. Around 10:24, the Rust producer health key was missing and the close
-stream's last entry was about 9.5 hours old. At 10:34 stream-execution health
-showed incomplete routes and lease-renewal losses. At 10:35:36 trader PID
-190207 logged `Trading leader lease lost; terminating fail-closed` and exited
-status 70; systemd restarted it at 10:35:47 as PID 201921. By 10:48 trader
-health returned HTTP 200 with 455 loop samples (last 0.288s, max 4.679s,
-`sustained=false`), 89.7% CPU, and 1.38 GB RSS. Nine bot cycle records had one
-completion each and no repeats; 3 bots with 60-second intervals were stale,
-and the slowest cycle was 291s. No post-restart trade was verified. Stream
-execution showed 1,650/1,650 routes, zero renewal losses, and leader TTL 26s.
-Reset warmup was 14.4% (687/3,085 ready), 480 gaps, zero REST 429s, incomplete.
+stream validation and cutover gates remain. Around 10:24, the Rust producer
+health key was missing and the close stream's last entry was about 9.5 hours
+old. At 10:34 stream-execution health showed incomplete routes and lease-renewal
+losses. At 10:35:36 trader PID 190207 logged
+`Trading leader lease lost; terminating fail-closed` and exited status 70;
+systemd restarted it at 10:35:47 as PID 201921. By 10:58:47 trader health
+returned HTTP 200 with 923 loop samples (last 0.438s, max 5.388s,
+`sustained=false`), 90.4% CPU, and 1.47 GB RSS. Nineteen bot cycle records were
+present, ten were stale, none had completed a second cycle, and the slowest
+completed cycle was 821s. No post-restart trade was verified. At 10:55, three
+`vmstat` intervals showed 41–61% CPU steal. Thirty five-minute CloudWatch
+datapoints from 08:30–11:00Z showed CPU utilization between 29.676% and
+30.326%, with `BurstCapacityPercentage` between 0.0000185% and 0.0001032%,
+effectively exhausted. This is consistent with the `t3.large` running at
+baseline CPU and explains the contention signal, but not necessarily all slow
+bot work. The Lightsail instance role lacks `lightsail:GetInstanceMetricData`;
+metrics were read using the operator's local AWS CLI and IAM was not changed.
+Reset warmup was 20.3% (816/3,059 ready), 21 gaps, zero REST 429s, incomplete.
 The lease-loss cause remains unknown: do not attribute it to CPU, weaken
-fail-closed behavior, or claim Rust fixes it. This sample is recovery evidence,
-not proof of restored trading or resolution of the incident. Shared cross-process physical REST
-ownership, G1's >=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and
-G4's rollback drill remain blockers. Keep Rust stream paused until those gates
-pass.
+fail-closed behavior, or claim Rust fixes it. This sample does not prove
+restored trading or resolve the incident.
+
+A 10:16 GIL-only `py-spy` capture had 458 main-thread samples distributed
+across `_run_shard`, `process_trades`, `_publish_health`,
+`_record_candle_health`, and `warmup.observe`. It did not isolate one dominant
+function or prove a Rust CPU win. The host is also heavily contended, so Rust
+alone cannot remove CPU steal or burst-credit limits. Shared cross-process
+physical REST ownership, G1's >=99.5% OHLCV agreement over 24h, G3's 48h paper
+canary, and G4's rollback drill remain blockers. Keep Rust stream paused until
+those gates pass.
 See [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for current
 cutover criteria and next steps.
 
