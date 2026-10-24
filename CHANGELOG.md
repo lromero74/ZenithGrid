@@ -1,5 +1,12 @@
 # Changelog
 
+## [v3.63.32] - 2026-10-24
+
+### Fixed
+
+- Make the configured login background photo visible while keeping the login
+  form readable.
+
 ## [v3.63.31] - 2026-10-24
 
 ### Changed
