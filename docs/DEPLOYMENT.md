@@ -4,7 +4,23 @@ For either host direction, use the [canonical production host switch
 checklist](PRODUCTION_HOST_SWITCH.md) as the end-to-end sequence. This file
 records host topology and deployment-specific details.
 
-> **Production state (updated 2026-10-24 04:35 UTC).** Lightsail is active production; Fedora's app, database, Redis, and backup units remain stopped for failback. Python web/trader and Rust web, PostgreSQL, Redis, nginx, and the secure backup timer are active; the Rust shadow stream remains paused. Production is on Python `v3.63.28` and Rust `rust-0.9.44`. The latest account-scoped trade was at 04:09:58 UTC; paper trades count when funded balances are insufficient. Warmup is 34.6%, with 1,309 series warming, zero history/live gaps, zero 429s, 4,669 completed evaluations, and zero blocked evaluations per minute; it remains incomplete and fluctuates. All three application health endpoints returned HTTP 200 at 04:35 UTC. No services were restarted. The host still runs kernel `7.0.0-1012-aws` with `7.0.0-1014-aws` installed and a reboot required. Branding is not live yet: `/api/brand` returns the default configuration with no login image. The bucket is private and the configured application credentials can read `brand.json` and `images/hero.jpg`; the Lightsail instance role is a different identity and correctly receives 403. Release work is preparing a Python web-only restart and native Rust web activation, followed by the required host reboot. Use the [canonical production host switch checklist](PRODUCTION_HOST_SWITCH.md) for the switch sequence.
+> **Production state (updated 2026-10-24 09:47 UTC).** Lightsail is active
+> production; Fedora app, database, Redis, and backup units remain stopped for
+> failback. Python web/trader are on `v3.63.30`; Rust web is `rust-0.9.44`, and
+> Rust stream is disabled. Both Python health endpoints returned HTTP 200 at
+> 09:39. At 09:47 trader PID 175649 averaged 94.6% CPU after 42m07s; 11/30
+> bot cycles were stale and maximum event-loop lag was 11.496s. Warmup at
+> 09:44 was 29.7% with five gaps and no 429s; it remains incomplete. Four
+> post-restart trades were
+> verified on paper accounts. Candidate `0f4569df4c63e1a8479d0f8d5007c907b68b3905`
+> has exact gate/review GO and is preparing for `v3.63.31`; no production
+> service/configuration change or resize has occurred. After release, use
+> `SSH_TARGET=zenithgrid-prod bash deployment/ship-lightsail.sh v3.63.31
+> --app-only`, then keep the warmup monitor running. Follow the [canonical
+> production host switch checklist](PRODUCTION_HOST_SWITCH.md) for any host
+> move or failback.
+
+> **Previous production snapshot (2026-10-24 04:35 UTC).** Lightsail was active production; Fedora's app, database, Redis, and backup units remained stopped for failback. Python web/trader and Rust web, PostgreSQL, Redis, nginx, and the secure backup timer were active; the Rust shadow stream remained paused. Production was on Python `v3.63.28` and Rust `rust-0.9.44`. The latest account-scoped trade was at 04:09:58 UTC; paper trades count when funded balances are insufficient. Warmup was 34.6%, with 1,309 series warming, zero history/live gaps, zero 429s, 4,669 completed evaluations, and zero blocked evaluations per minute; it remained incomplete and fluctuated. All three application health endpoints returned HTTP 200 at 04:35 UTC. No services were restarted. The host ran kernel `7.0.0-1012-aws` with `7.0.0-1014-aws` installed and a reboot required. Branding was not live yet: `/api/brand` returned the default configuration with no login image. The bucket was private and the configured application credentials could read `brand.json` and `images/hero.jpg`; the Lightsail instance role was a different identity and correctly received 403. Release work was preparing a Python web-only restart and native Rust web activation, followed by the required host reboot. Use the [canonical production host switch checklist](PRODUCTION_HOST_SWITCH.md) for the switch sequence.
 
 > **Read-only host recheck (2026-10-24 05:22 UTC; room update #3166).** Lightsail remains on Python `v3.63.28` and Rust `rust-0.9.44`; the 05:17 unit check found Python web/trader and Rust web active/enabled, PostgreSQL, Redis, nginx, and the backup timer active, and the Rust shadow stream inactive/disabled; kernel `7.0.0-1012-aws`. All three health endpoints returned HTTP 200. The account-scoped trade query found one trade in the preceding hour, latest at 04:28:51 UTC; no fresh trade was found on other accounts. Nine of 30 bot cycles were stale. Trader PID 76687 averaged 95% CPU over 2.5 hours; host load was 1.09, 4.7 GiB memory was available, and disk use was 6%. Redis reported 56 ops/s and 22 clients with zero blocked/evicted clients, but 9,966 error replies and a full 128-entry slowlog whose top entries were EVAL calls around 50 ms. Logs showed repeated telemetry publish timeouts, delayed candle checkpoint delivery, blocked snapshots, and missing ONE_MINUTE history. The cause is not established. Public `/api/brand` returned default branding in the 05:17 check. No restart, deploy, or reboot was initiated. HTTP 200 does not establish active trading; hold release/reboot until trading and warmup readiness are rechecked and understood.
 
@@ -34,7 +50,7 @@ remaining warmup and fresh-trading gates.
 | Fedora web frontend | nginx `:80` behind the Cloudflare Tunnel; source web app is stopped during the approved pause. |
 | TLS / DNS / ingress | Cloudflare edge TLS → proxied A records for the five inventoried names → Lightsail nginx `:443` using the origin certificate (Cloudflare SSL mode Full). The names are `bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, and `tradebot.romerotechsolutions.com`. Fedora retains its Cloudflare Tunnel for failback. CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; 600, never committed). |
 | Fedora failback app config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600) |
-| Code version | Python `v3.63.28`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
+| Code version | Python `v3.63.30`; Rust `rust-0.9.44`. Read live from Git tags on the host; each checkout must resolve to its deployed tag. |
 
 `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
 loops; a `trader` process must own the Redis `zenith:trading-leader` lease.

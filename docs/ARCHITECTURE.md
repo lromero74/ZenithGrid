@@ -19,29 +19,22 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24):** Python web/trader and Rust web are on
-`v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`. Rust
-stream is disabled. Warmup and evaluation recovery remain in progress. At
-09:34 UTC warmup was 23.4% (925/3,041 series ready) with 13 gaps, no REST
-429s, no live gaps, and no capture backlog. At 09:30 trader PID 175649 used
-94.1% of one vCPU; its health endpoint reported 7/22 bot cycles stale and a
-3.583s maximum event-loop lag. The latest guest CPU-steal sample was 42.72%
-at 08:59. Read-only
-Lightsail metrics from 08:30–09:00 UTC showed CPUUtilization around 30% and
-BurstCapacityPercentage only 0.000038–0.000078% (BurstCapacityTime
-0.0099–0.0202 seconds), indicating effectively depleted burst reserve and
-likely CPU-credit throttling. A 400ms Python close-sweep change passed the
-exact selected suite and received exact-SHA Freebuff review GO; v3.63.31
-release preparation is in progress. A second Python/Rust change narrows
-incremental checkpoint planning to each shape's minimum safe retained suffix;
-actual-Redis regressions passed in both implementations after failing against
-the old bounds. The updated candidate still needs its full release gate and
-exact review, and it has not been deployed, so no production CPU improvement
-is claimed. The 09:04 trader restart and latest checkpoint telemetry are recorded
-in [`HANDOFF.md`](HANDOFF.md). Rust stream remains disabled pending shared REST
-budget ownership, fresh Python/Rust candle parity, and cutover gates. See
-[`HANDOFF.md`](HANDOFF.md) for current health, warmup, profile, and verification
-details.
+**Production status (2026-10-24 09:47 UTC):** Python web/trader and Rust web
+are on `v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`.
+Rust stream is disabled. Trader PID 175649 used 94.6% CPU after 42m07s;
+health reported 11/30 bot cycles stale and maximum event-loop lag 11.496s
+(current lag 0.229s, not sustained). At 09:44 warmup was 29.7% (1,097/3,016
+ready), 5 gaps, no REST 429s or live gaps, and 994 completed evaluations;
+warmup remains incomplete. Four account-scoped post-restart trades were
+verified on paper accounts 9 and 11, latest 09:28:02. Prior Lightsail metrics
+showed effectively depleted burst reserve and elevated CPU steal. Candidate
+`0f4569df4c63e1a8479d0f8d5007c907b68b3905` has exact GATEPASS #3404 and
+Freebuff GO #3413; release merge/tag and deploy remain pending. It contains a
+400ms Python close-sweep cadence change plus Python/Rust checkpoint suffix
+bounds with actual-Redis regressions. Production still runs Python for stream,
+trading, and exchange execution. No production CPU improvement is claimed
+before deployment and re-profiling. See [`HANDOFF.md`](HANDOFF.md) for the
+restart, checkpoint telemetry, warmup, Rust readiness, and verification details.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
