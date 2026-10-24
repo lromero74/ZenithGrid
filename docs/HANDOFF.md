@@ -127,9 +127,10 @@ If this file and reality disagree, fix the file.
   remain stopped/disabled, leaving Lightsail as the sole trader and WAL
   writer. The Oct 24 full dump is in S3 at 370,639,225 bytes (AES256); the
   latest WAL object was verified at 16:02:14 UTC (16 MiB, AES256).
-- **Warmup and trading are still under observation:** post-reboot warmup at
-  16:05 was 9.0% (493/3,097 series ready), 2,125 history gaps, one evaluation
-  complete, one blocked evaluation/minute, zero 429s, and zero live gaps. Five
+- **Warmup and trading are still under observation:** post-reboot candle
+  coverage progress at 16:05 was 9.0%; 493 of 3,097 required series were
+  ready, with 2,125 history gaps, one evaluation complete, one blocked
+  evaluation/minute, zero 429s, and zero live gaps. Five
   available bot records each show one completed cycle. Account-scoped trades
   show one older fill at 15:16 on account 3 and no fill after deployment.
   The warmup watcher is running at `/tmp/zenithgrid-v3.63.33-post-reboot-warmup.log`.
