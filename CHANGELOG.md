@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Report `prior_none` checkpoint fallbacks by incremental shape so production
+  telemetry can identify which fast-path precondition drives those Redis
+  payloads.
+
 ## [v3.63.34] - 2026-10-24
 
 ### Changed
