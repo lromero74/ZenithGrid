@@ -7,6 +7,13 @@
 - Load shared brand settings and login images from the configured private S3
   bucket so the same brand is available on both production hosts.
 
+### Changed
+
+- Avoid encoding and allocating the full retained candle window on successful
+  incremental checkpoint writes; encode only the token suffix and changed
+  catch-up candles, while preserving full sends for forced heals and fallbacks.
+  The same behavior is mirrored in Rust.
+
 ### Fixed
 
 - Make `service.sh status` discover the active Python and Rust units and
@@ -18,8 +25,6 @@
   the query parameters expected by the API, with validation and failure tests.
 - Add a Lightsail web-only Python ship path, native Rust web activation with
   rollback and route-map verification, and a Fedora/Lightsail switch checklist.
-
-## [Unreleased]
 
 ## [v3.63.28] - 2026-10-23
 
