@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [v3.63.37] - 2026-10-24
+
+### Changed
+
+- Keep sparse, ordered candle catch-up updates on the bounded incremental
+  checkpoint path. Unverifiable or unordered windows still use the full-history
+  repair path.
+
 ## [v3.63.36] - 2026-10-24
 
 ### Security

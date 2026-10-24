@@ -1916,6 +1916,7 @@
         "_heal_batch",
         "_note_full_send",
         "_op_bytes",
+        "_prepare_shape5_candidate",
         "_prime_side_key",
         "_side_key",
         "_validate_checkpoint_history",

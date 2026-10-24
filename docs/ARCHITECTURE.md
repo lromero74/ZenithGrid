@@ -19,30 +19,44 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Production status (2026-10-24 15:01 UTC):** Lightsail is production on
-Python `v3.63.32` / Rust web `rust-0.9.45`. Fedora's target, Python/Rust
-app units, PostgreSQL, Redis, backup timer, and trader/stack watchdog timers
-were stopped and disabled after a Fedora trader was found active alongside
-Lightsail. Fedora PostgreSQL had `archive_mode=on` configured for the shared
-S3 WAL prefix; its database and backup services are now inactive, leaving
-Lightsail as the only active writer. Fedora database files remain stale and
-require fresh failback reconciliation. The Lightsail trader PID 260230
-started at 14:51:17 UTC (`NRestarts=7`), used about 91% CPU / 1.33 GB RSS,
-and returned HTTP 200. Nine bot records each showed one completed cycle; one
-was stale. An account-scoped query found no trades in the prior hour. Logs
-showed blocked warmup evaluations, delayed checkpoints, and a timeout; three
-CPU samples showed 27–42% steal. This supports serious contention and backlog
-without establishing a single cause. The live stream had 110,184 messages
-with no parse failures or sequence gaps; one sampled product was stale.
-The private-S3 brand API and image route return `hero.jpg` and HTTP 200
-`image/jpeg`, but the deployed login still uses `opacity-20`; the candidate
-raises it to `opacity-40`. The exact reviewed SQL aggregate plus login change
-is not deployed, and its final combined gates remain pending. Rust
-close-feed freshness, candle parity, shared physical REST ownership, 24h
-OHLCV agreement, 48h paper canary, and rollback drill remain cutover blockers.
-See
+**Production status (2026-10-24 20:25 UTC):** Lightsail runs Python
+`v3.63.36` and Rust web `rust-0.9.45`. Python web, Python trader, and Rust web
+are active; Python remains the sole trading executor and the Rust stream is
+paused. Fedora remains stopped. No database migration ran for v3.63.36.
+
+At 20:25 UTC warmup reported 12.9% candle coverage (670/3,095 series ready),
+39 gaps, 21 parked-exempt series, 11 active live gaps, 335 evaluations
+complete, 144 stale observations, one blocked evaluation/minute, and no REST
+429s. Live gaps had briefly reached zero at 20:24 and then returned. A scoped
+query at 20:14 found zero trades across paper accounts in the prior 30
+minutes; no later fresh-trade check is recorded. At 20:19, the trader used
+86.1% CPU and about 1.15 GiB RSS; host samples showed 38–44% CPU steal and
+event-loop lag peaked at 16.8 seconds. Health endpoints are up, but warmup,
+trading recovery, and performance are not accepted yet.
+
+Redis checkpoint telemetry queried around 20:22 reported 12,553 `prior_none`
+fallbacks since restart: 6,623 shape 3, 4,644 shape 5, 1,284 shape 4, and 2
+shape 1. Checkpoint EVAL arguments totaled about 582.6 MB across 3,018
+batches, with 568.3 seconds of cumulative client-side EVAL time. A recent
+slowlog sample contained 95 full-history EVALs among 100 slow commands (47.4
+ms mean, 87.6 ms max). The v3.63.36 Shape-4 sparse-amendment fix is deployed.
+The Shape-5 sparse catch-up candidate's selected critical path passed 1,809
+tests with 9 skipped, and its three isolated-Redis regressions pass. Claude's
+exact-SHA review is pending; the candidate is not released. The durable
+history buffer was at its 20,000-row ceiling in the 20:14 snapshot, with 29
+flush-deadline hits, a 15.92-second latest flush call, and 188 seconds since a
+fully drained cycle, with no reported dropped rows or write failures. Logs at
+20:19 showed repeated checkpoint delivery delays retaining about 700–900
+candles for retry. These metrics identify multiple workload candidates; they
+do not prove one root cause for trader CPU.
+
+The route ledger currently reports 306 of 400 API routes Rust-served and
+parity-covered (76.5%); 94 API routes remain Python-only. There is no Rust
+trader binary, and Python still owns scheduled jobs and all live trading.
+Shared REST ownership, 24-hour OHLCV agreement, a 48-hour paper canary, and a
+rollback drill remain prerequisites for Rust stream cutover. See
 [`STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) and [`HANDOFF.md`](HANDOFF.md)
-for incident history and next checks.
+for the current gates and incident history.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
