@@ -15,7 +15,64 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24 07:35 UTC)
+## Current update (2026-10-24 08:22 UTC)
+
+- **Release/deploy:** `v3.63.30` is tagged on `release/v3.x` at
+  `6b393c3d59d4425f8cd70ab66f166fc942bad1f2`, and forward-merged to `main` at
+  `34226305e5cf42745ea2b71a25eba09e55a16867`. Freebuff reviewer GO and exact
+  critical-path GATEPASS are recorded for both merge SHAs. The canonical
+  Lightsail `--app-only` shipper returned 1 because its 60-second health gate
+  expired; it did not roll back. Frontend activation succeeded, and trader
+  health recovered about five minutes after its restart. At 08:09 UTC, `:8100`,
+  `:8101`, and `:8200` all returned HTTP 200 with `v3.63.30` and roles web,
+  trader, and web respectively. Python web/trader and Rust web units are active;
+  Rust stream remains disabled.
+- **Startup/warmup:** Trader PID 157267 took about five minutes to complete
+  startup while restoring Postgres candle windows, Redis checkpoints, and stream
+  route ownership. At 08:21 UTC, warmup was 13.0% (584/3,111 series ready;
+  496 gaps; 134,782/1,032,864 required candles), with 0 REST 429s, 51
+  evaluations completed, stale counter 88, 0 blocked evaluations/minute, and
+  no capture backlog. Gaps fell from 1,423 at 08:09 to 496 at 08:21, while the
+  percentage fluctuated with the changing denominator. Trader journal entries
+  since 08:08:40 include 8 evaluation snapshots blocked on warming/gaps.
+  The trader health endpoint reports a 10.831-second max event-loop lag; bots
+  67 and 53 are stale, and recorded cycle durations range from 33.9 to 613.4
+  seconds. Account-scoped queries show active paper bots checked through
+  08:21:49 UTC, but no trades were recorded in any active paper account since
+  the 08:03:40 restart. Warmup and trading recovery are incomplete, so the
+  deployment is not operationally complete. The pending OS reboot marker
+  remains; defer reboot until warmup and service health are rechecked.
+- **CPU evidence:** An 18-second nonblocking py-spy sample of the live trader
+  attributed 6.7% to `expand_message`, 4.1% to `_run_shard`, 3.8% to
+  `CandleStore.contiguous_count`, 3.8% to gap-repair plan selection, and 3.6%
+  to TLS handshakes. `pidstat` measured about 99% of one virtual CPU for the
+  trader. Lightsail metadata identifies a `t3.large` (2 vCPU); `mpstat`
+  samples averaged 50.18% CPU steal at 08:13 and 43.43% at 08:17. This shows
+  persistent guest CPU scheduling loss in addition to Python work. The
+  instance role cannot call CloudWatch `GetMetricStatistics` or Lightsail
+  `GetInstanceMetricData`, so CPU-credit balance and the source of the steal
+  remain unverified. Do not attribute the observed lag to application code
+  alone.
+- **Rust state:** Rust web remains healthy at `rust-0.9.44`; HTTP route coverage
+  is 306/399 (76.7%). Rust stream contains Rust versions of subscription
+  expansion and candle-store paths but remains disabled. Its REST budget is
+  process-local; starting it with requests enabled would add to Python public
+  REST demand, while setting its request limit to zero disables Rust repair and
+  canonical finalization. Rust shadow stays paused. There is no Rust trader
+  binary, so production market evaluation and exchange execution remain Python.
+- **Room/next steps:** Codex retains the airplane for `T-trader-cpu` and
+  `T-warmup-bounded-scan`; its one-shot watcher and warmup monitor are active.
+  Freebuff reviewer GO'd docs commit `6f7ff8840` (#3333) and re-armed its
+  watcher; its read-only Rust/performance recommendation remains outstanding.
+  Freebuff-5 has not acknowledged the read-only startup-restore analysis
+  request (#3320/#3334), so no handoff occurred. Continue monitoring warmup,
+  429s, evaluation freshness, CPU steal, and trader health; obtain CPU-credit
+  metrics through an authorized path. Then choose the next test-backed
+  optimization or Rust port from the live profile. Do not enable Rust shadow
+  without aggregate REST ownership and do not complete deployment until warmup
+  and account-scoped activity meet the release criteria.
+
+## Previous update (2026-10-24 07:35 UTC)
 
 - **Release candidate status (2026-10-24 07:46 UTC):** the bounded warmup
   scan is committed as `429fed7f5df24cc51750f302d43006acfb75e56a` on

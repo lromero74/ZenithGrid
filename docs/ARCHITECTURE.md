@@ -18,6 +18,15 @@
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
+
+**Production status (2026-10-24):** Python web/trader and Rust web are on
+`v3.63.30` on the `t3.large` Lightsail host; Rust web is `rust-0.9.44`. Rust
+stream is disabled. The trader recovered after a five-minute history restore,
+but warmup and evaluation recovery remain in progress. At 08:21 UTC warmup was
+13.0% with 496 gaps; paper bots were checking, but no post-restart paper trades
+were recorded. Host samples showed 43-50% CPU steal; the instance role could
+not read CloudWatch CPU-credit metrics. See [`HANDOFF.md`](HANDOFF.md) for
+current health, warmup, profile, and verification details.
 Host nginx serves frontend releases from `/var/www/zenithgrid/current`; releases are built into `frontend/releases` and atomically activated.
 Public URL: `https://tradebot.romerotechsolutions.com`
 In **PROD mode**, nginx serves the atomically activated frontend release and proxies API traffic to the web process.
