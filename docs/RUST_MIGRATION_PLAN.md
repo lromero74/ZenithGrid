@@ -11,28 +11,30 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production performance evidence and the Rust stream readiness gate are
-tracked in [`docs/HANDOFF.md`](HANDOFF.md). The 2026-10-24 profile includes
-about one fifth of weighted stacks in Python close-sweep paths. Candidate
-`0f4569df4c63e1a8479d0f8d5007c907b68b3905` combines a 400ms Python close-sweep
-cadence with Python/Rust checkpoint suffix bounds; it has exact GATEPASS #3404
-and Freebuff GO #3413, but has not been released or deployed. At 09:47, the
-Python trader still used 94.6% CPU and 11/30 bot cycles were stale; the 09:44
-warmup sample was 29.7% with five gaps. Paper trades were recorded after the
-trader restart, so release work need not wait for funded live trading.
-Actual-Redis regressions failed on the old planner bounds and pass in both
-implementations. Separate read-only Lightsail metrics from 08:30–09:00 UTC
-show CPU utilization near 30% and effectively zero burst reserve, likely
-contributing to the host's elevated CPU steal. Rust stream remains paused until
-shared REST budgeting and parity/cutover criteria are satisfied. The next
-directly relevant Rust slice is timed all-product close-feed sweeping and
-external-source handoff: Rust already has the candle pipeline and rollup code,
-but lacks the independent timed sweep branch. This could remove Python stream
-work before a Rust trader exists only after Rust owns the close feed and Python
-uses its external-source mode. It cannot reduce Python CPU while shadowed or
-paused, and Rust alone does not remove a depleted host CPU burst limit. Required
-gates include aggregate Coinbase REST budgeting, fresh cross-backend candle
-agreement, close-feed sequence/reconnect parity, paper canary, and rollback
-evidence; see [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md).
+tracked in [`docs/HANDOFF.md`](HANDOFF.md). Tag `v3.63.31` (`a186e4289`) is
+deployed to Lightsail; the Python close-sweep cadence is 400ms and bounded
+checkpoint planning is present in both Python and Rust. The Rust `CloseFeed`
+producer and Python `ExternalSourceConsumer`, including tests, already exist;
+the next stream work is validation and cutover gating, not initial component
+build-out. Around 10:24, the Rust producer health key was missing and the close
+stream's last entry was about 9.5 hours old. At 10:34 stream-execution health
+showed incomplete routes and lease-renewal losses. At 10:35:36 trader PID
+190207 logged `Trading leader lease lost; terminating fail-closed` and exited
+status 70; systemd restarted it at 10:35:47 as PID 201921. By 10:48 trader
+health returned HTTP 200 with 455 loop samples (last 0.288s, max 4.679s,
+`sustained=false`), 89.7% CPU, and 1.38 GB RSS. Nine bot cycle records had one
+completion each and no repeats; 3 bots with 60-second intervals were stale,
+and the slowest cycle was 291s. No post-restart trade was verified. Stream
+execution showed 1,650/1,650 routes, zero renewal losses, and leader TTL 26s.
+Reset warmup was 14.4% (687/3,085 ready), 480 gaps, zero REST 429s, incomplete.
+The lease-loss cause remains unknown: do not attribute it to CPU, weaken
+fail-closed behavior, or claim Rust fixes it. This sample is recovery evidence,
+not proof of restored trading or resolution of the incident. Shared cross-process physical REST
+ownership, G1's >=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and
+G4's rollback drill remain blockers. Keep Rust stream paused until those gates
+pass.
+See [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for current
+cutover criteria and next steps.
 
 ## Goal and non-negotiables
 
@@ -387,7 +389,7 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 |---|---|---|
 | 0 Foundations | **core complete; release gate open** | Rust server, configuration, dotenv, error/security middleware, health endpoints, parity harness, route ledger, safety guards, static musl builds, and activation scripts are in place. Rust web is deployed as `rust-0.9.44`; v4.0.0 still waits for complete route/job/trading parity and decommission readiness. |
 | 0 Auth | **done** | `get_current_user` / `require_superuser` / `require_permission` ported; 26 differential scenarios cover every branch (mutation-checked); `GET /api/auth/me` |
-| 6 Stream (pulled forward, decision D) | **in progress; shadow temporarily paused** | Rust stream stays disabled after the 2026-10-24 Coinbase 429s: Python and Rust use separate process-local budgets. At 08:21 UTC the Python trader is healthy on `v3.63.30`, but warmup is 13.0% (584/3,111 series ready, 496 gaps), with 0 REST 429s and 51 evaluations since restart; active paper bot checks are fresh, but there have been no post-restart paper trades and some cycles are 613s. A live profile attributes CPU to Python websocket expansion, shard processing, candle-store continuity, and repair planning. The 2-vCPU `t3.large` showed 50.18% then 43.43% CPU steal in 8s/5s samples. CloudWatch CPU-credit/instance metrics are denied to the instance role. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work. Before shadow/cutover, establish aggregate public REST ownership and obtain a fresh cross-backend candle comparison (the latest documented comparison is `rust-0.9.0`, 2026-09-28). |
+| 6 Stream (pulled forward, decision D) | **in progress; shadow temporarily paused** | Rust CloseFeed producer and Python ExternalSourceConsumer plus tests already exist. The 10:35 fail-closed lease-loss cause is unknown and must not be attributed to CPU or presumed fixed by Rust. At 10:48 trader health returned 200 after restart, but nine bot cycle records had only one completion each, with no repeats, and no post-restart trade was verified. Stream execution showed 1,650/1,650 routes, zero renewal losses, and leader TTL 26s; reset warmup was 14.4% and incomplete. Shared cross-process physical REST budget, G1 24h OHLCV agreement, G3 48h paper canary, and G4 rollback drill remain blockers. Keep Rust stream paused. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work. Before cutover, establish shared REST ownership and fresh cross-backend candle agreement. |
 | Routes (phases 1–5) | **in progress** | The deployed `rust-0.9.44` nginx map sends 306/401 route-ledger entries to Rust; 306/399 `/api/` routes are mapped and parity-covered (76.7%). The other 93 API routes remain on Python. This measures HTTP route coverage only; it does not mean scheduled jobs or live trading have moved. See `parity/route_ledger.json` and `docs/RUST_PERF.md`. |
 | 5 Trading engine / exchange execution | **not cut over; priority for Rust completion** | `backend-rs` currently builds `zenith-server` and `zenith-stream`; there is no Rust trader binary. Golden-tested Rust indicator, strategy, sizing, and exit primitives are not yet the production decision/order path. The live trader and exchange execution remain Python. Add the missing stateful delisted-pair monitor and validate every exchange product before moving execution. |
 | 7–8 | not started | |
