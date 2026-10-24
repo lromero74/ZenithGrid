@@ -10,36 +10,42 @@ The original Python baseline was tag `v3.54.1`; current Python and Rust
 production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
-Latest production performance evidence and the Rust stream readiness gate are
-tracked in [`docs/HANDOFF.md`](HANDOFF.md). Python `v3.63.34` and the Rust web
-binary `rust-0.9.45` are deployed on Lightsail; the Rust unit was not restarted
-for this Python-only change. Python still owns trader execution; the Rust
-stream is paused. At 17:08 UTC all three health endpoints returned HTTP 200,
-but that does not establish trading recovery: the Python trader used 83.7% CPU
-and about 1.13 GiB RSS at 17:12. Warmup was 11.7% at 17:11, with 584/3,111
-required series ready, 1,167 gaps, two stale cycles, and no completed
-evaluations. The post-restart 30-minute account-scoped trade check found no
-fresh paper trades for accounts 9 and 11. Warmup is incomplete.
+Latest production state and the Rust stream readiness gate are tracked in
+[`docs/HANDOFF.md`](HANDOFF.md). Lightsail runs Python `v3.63.36` and Rust web
+`rust-0.9.45`; Python web/trader and Rust web are active, while Rust stream is
+inactive. The reviewed `v3.63.37` release tag points to
+`894458c2239660475cb77d04373a7d2e7fbac44e`; it includes the Python Shape-5
+checkpoint change and Uvicorn credential-log fix, but has not been deployed.
+The forward-merge to `main` is local and has not been pushed. Fedora remains
+stopped. The route ledger has 401 entries including one non-API route: 306/400
+API routes are Rust-served and parity-covered (76.5%), while 94 remain
+Python-only. This route percentage does not measure scheduled-job or
+trading-engine migration.
 
-The 16:27 performance trace found a full 19,999/20,000-row candle-history
-write buffer, 32 deadline hits in 37 flush cycles, a 1,564-second age since a
-fully drained flush, and a latest 59-row write. PostgreSQL contained
-1,072,772 history rows. Source inspection found a per-candle upsert round trip;
-a test-first candidate batches those upserts and uses streamed Core mappings
-for restart restore. Separately, 48 of the latest 50 Redis slow-log entries
-were full-history checkpoint EVALs (72.8 ms median, 224.6 ms maximum). The
-`prior_none` fallback's exact trigger is not yet identified. A fresh `perf`
-capture was denied by `perf_event_paranoid=4`; no new CPU profile was obtained.
-Release `v3.63.34` batches history reads and upserts in Python; early
-post-restart telemetry is not yet enough to prove a CPU improvement, and the
-previous trader shutdown timed out with 2,129 buffered candles unpersisted.
-This change does not alter Rust trader readiness. Do not attribute the trader
-CPU to one proven cause. Keep Rust
-stream paused until shared REST ownership, G1's
->=99.5% OHLCV agreement over 24h, G3's 48h paper canary, and G4's rollback
-drill pass.
-See [`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for current
-cutover criteria and next steps.
+At the latest production sample (22:19 UTC), warmup was 32.0% (1,043/2,372
+required series ready) with 107 gap series. An account-scoped query found no
+trade row on any account since the 19:46 trader start. The trader used 92% CPU
+and about 1.30 GiB RSS while guest CPU steal was 46%; health showed 11/30 stale
+bot cycles, a 526.8-second maximum cycle duration, and 7.51-second current
+event-loop lag (18.604 seconds maximum). Production performance and trading
+recovery are not established.
+
+Durable candle history remains a data-loss risk: its 20,000-row buffer was
+full, with 529,137 evictions, 179 deadline hits, 6 write failures, and 1,117
+seconds since a complete drain. Buffer evictions are not counted by the
+`write_dropped` metric. Do not restart the trader until the backlog has been
+safely persisted or recovered.
+
+The Python Shape-5 checkpoint change from `b152d8b9` is included in the
+reviewed and tagged `v3.63.37` release (`894458c2`), but that release is not
+deployed. The separately reviewed Rust parity commit `829a15cc` remains outside
+the release and is not merged to `main`. Rust workspace tests, formatting, and
+Clippy passed for that commit. Keep Rust stream paused until shared REST
+ownership is verified, G1's >=99.5% OHLCV agreement over 24h, G3's 48h paper
+canary, and G4's rollback drill pass. None of these gates is replaced by Rust
+web health or route parity alone. Do not claim the Rust migration or production
+performance objective complete. See
+[`docs/STREAM_CUTOVER_PLAN.md`](STREAM_CUTOVER_PLAN.md) for cutover criteria.
 
 ## Goal and non-negotiables
 
@@ -392,10 +398,10 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 
 | Phase | Status | Evidence |
 |---|---|---|
-| 0 Foundations | **core complete; release gate open** | Rust server, configuration, dotenv, error/security middleware, health endpoints, parity harness, route ledger, safety guards, static musl builds, and activation scripts are in place. Rust web is deployed as `rust-0.9.44`; v4.0.0 still waits for complete route/job/trading parity and decommission readiness. |
+| 0 Foundations | **core complete; release gate open** | Rust server, configuration, dotenv, error/security middleware, health endpoints, parity harness, route ledger, safety guards, static musl builds, and activation scripts are in place. Rust web is deployed as `rust-0.9.45`; `v4.0.0` still waits for complete route/job/trading parity and decommission readiness. |
 | 0 Auth | **done** | `get_current_user` / `require_superuser` / `require_permission` ported; 26 differential scenarios cover every branch (mutation-checked); `GET /api/auth/me` |
-| 6 Stream (pulled forward, decision D) | **in progress; shadow temporarily paused** | Rust CloseFeed producer and Python ExternalSourceConsumer plus tests already exist. A default-off Redis shared REST coordinator candidate is implemented in the current feature worktree, but it has not been enabled or verified across both processes. The 10:35 fail-closed lease-loss cause is unknown and must not be attributed to CPU or presumed fixed by Rust. At 10:48 trader health returned 200 after restart, but nine bot cycle records had only one completion each, with no repeats, and no post-restart trade was verified. Stream execution showed 1,650/1,650 routes, zero renewal losses, and leader TTL 26s; reset warmup was 14.4% and incomplete. Shared cross-process physical REST verification, G1 24h OHLCV agreement, G3 48h paper canary, and G4 rollback drill remain blockers. Keep Rust stream paused. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work. Before cutover, establish shared REST ownership and fresh cross-backend candle agreement. |
-| Routes (phases 1–5) | **in progress** | The deployed `rust-0.9.44` nginx map sends 306/401 route-ledger entries to Rust; 306/399 `/api/` routes are mapped and parity-covered (76.7%). The other 93 API routes remain on Python. This measures HTTP route coverage only; it does not mean scheduled jobs or live trading have moved. See `parity/route_ledger.json` and `docs/RUST_PERF.md`. |
+| 6 Stream (pulled forward, decision D) | **in progress; shadow paused** | Rust CloseFeed producer and Python ExternalSourceConsumer plus tests exist. A default-off Redis shared REST coordinator is implemented but has not been enabled or verified across both processes. Production Rust stream is inactive; Python remains the sole trading executor. At 22:19 the trader used 92% CPU with 46% guest steal, warmup was 32.0% with 107 gap series, and the durable history buffer had 529,137 evictions with no full drain for 1,117 seconds. Keep Rust stream paused. Shared cross-process REST ownership, G1 24h OHLCV agreement, G3 48h paper canary, and G4 rollback drill remain blockers. `ZENITH_STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=0` disables both Rust REST repair and canonical finalization; it does not remove Python trader CPU work.
+| Routes (phases 1–5) | **in progress** | The deployed `rust-0.9.45` nginx map sends 306 of 400 API route-ledger entries to Rust and all 306 are parity-covered (76.5%). The other 94 API routes remain on Python. This measures HTTP route coverage only; it does not mean scheduled jobs or live trading have moved. See `parity/route_ledger.json` and `docs/RUST_PERF.md`. |
 | 5 Trading engine / exchange execution | **not cut over; priority for Rust completion** | `backend-rs` currently builds `zenith-server` and `zenith-stream`; there is no Rust trader binary. Golden-tested Rust indicator, strategy, sizing, and exit primitives are not yet the production decision/order path. The live trader and exchange execution remain Python. Add the missing stateful delisted-pair monitor and validate every exchange product before moving execution. |
 | 7–8 | not started | |
 

@@ -340,3 +340,200 @@ async def test_sparse_shape4_amendment_stays_incremental(redis_server, monkeypat
         assert stored == [_encode_candle(candle) for candle in expected]
     finally:
         await client.aclose()
+
+
+async def test_sparse_shape5_catch_up_stays_incremental(redis_server, monkeypatch):
+    """Shape 5 counts retained closes after the attested tail, not elapsed
+    minute buckets. Sparse but ordered missed closes must preserve the Redis
+    list and advance the descriptor without a full-history heal."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = ("SPARSE-CATCHUP-USD", "ONE_MINUTE")
+        capacity = 24
+        store.set_history_capacities({series: capacity})
+
+        initial = tuple(_candle(BASE + i * 60, f"{100 + i % 7}.0", series[0]) for i in range(capacity))
+        await store.save_checkpoints((initial[-1],), histories={series: initial})
+        before = store.incremental_telemetry()
+
+        # Five time buckets elapse, but only two candles closed and were
+        # retained before this flush. Shape 5 must append those two plus the
+        # incoming close (three actual rows), preserving the sparse timeline.
+        missed = (
+            _candle(initial[-1].start + 120, "111.0", series[0]),
+            _candle(initial[-1].start + 240, "112.0", series[0]),
+        )
+        latest = _candle(initial[-1].start + 300, "113.0", series[0])
+        # The in-memory ring has already evicted the three oldest entries to
+        # stay at capacity while Redis still holds the previous full window.
+        supplied = (*initial[3:], *missed, latest)
+        await store.save_checkpoints((latest,), histories={series: supplied})
+
+        after = store.incremental_telemetry()
+        assert after["prior_none_by_shape"]["5"] == before["prior_none_by_shape"]["5"], after
+        assert after["incremental"] == before["incremental"] + 1, after
+        assert after["divert_reasons"]["prior_none"] == before["divert_reasons"]["prior_none"], after
+        expected = (*initial[3:], *missed, latest)
+        assert len(expected) == capacity
+        stored = await client.lrange(store.history_key(*series), 0, -1)
+        assert stored == [_encode_candle(candle) for candle in expected]
+        assert await client.get(store.checkpoint_key(*series)) == _encode_candle(latest)
+
+        desc = store._flush_desc[series]
+        assert (desc.hlen, desc.head, desc.second, desc.tail) == (
+            len(expected), expected[0].start, expected[1].start, latest.start,
+        )
+
+        elapsed_series = ("ELAPSED-SPARSE-CATCHUP-USD", "ONE_MINUTE")
+        store.set_history_capacities({elapsed_series: capacity})
+        elapsed_initial = tuple(
+            _candle(BASE + i * 60, f"{100 + i % 7}.0", elapsed_series[0])
+            for i in range(capacity)
+        )
+        await store.save_checkpoints(
+            (elapsed_initial[-1],), histories={elapsed_series: elapsed_initial},
+        )
+        elapsed_before = store.incremental_telemetry()
+        # Nine buckets elapsed, but only one candle was retained. The
+        # actual append size is two, within cap - token suffix (8).
+        elapsed_missed = _candle(elapsed_initial[-1].start + 8 * 60, "111.0", elapsed_series[0])
+        elapsed_latest = _candle(elapsed_initial[-1].start + 9 * 60, "112.0", elapsed_series[0])
+        elapsed_expected = (*elapsed_initial[2:], elapsed_missed, elapsed_latest)
+        await store.save_checkpoints(
+            (elapsed_latest,), histories={elapsed_series: elapsed_expected},
+        )
+        elapsed_after = store.incremental_telemetry()
+        assert elapsed_after["prior_none_by_shape"]["5"] == elapsed_before["prior_none_by_shape"]["5"], elapsed_after
+        assert elapsed_after["incremental"] == elapsed_before["incremental"] + 1, elapsed_after
+        assert await client.lrange(store.history_key(*elapsed_series), 0, -1) == [
+            _encode_candle(candle) for candle in elapsed_expected
+        ]
+        elapsed_desc = store._flush_desc[elapsed_series]
+        assert (elapsed_desc.hlen, elapsed_desc.head, elapsed_desc.second, elapsed_desc.tail) == (
+            capacity, elapsed_expected[0].start, elapsed_expected[1].start, elapsed_latest.start,
+        )
+
+        unordered_series = ("UNORDERED-CATCHUP-USD", "ONE_MINUTE")
+        store.set_history_capacities({series: capacity, unordered_series: 100})
+        unordered_initial = tuple(
+            _candle(BASE + i * 60, f"{100 + i % 5}.0", unordered_series[0]) for i in range(20)
+        )
+        await store.save_checkpoints(
+            (unordered_initial[-1],), histories={unordered_series: unordered_initial},
+        )
+        unordered_before = store.incremental_telemetry()
+        unordered_missed = (
+            _candle(unordered_initial[-1].start + 120, "111.0", unordered_series[0]),
+            _candle(unordered_initial[-1].start + 60, "112.0", unordered_series[0]),
+        )
+        unordered_latest = _candle(unordered_initial[-1].start + 180, "113.0", unordered_series[0])
+        unordered_history = (*unordered_initial, *unordered_missed, unordered_latest)
+        await store.save_checkpoints(
+            (unordered_latest,), histories={unordered_series: unordered_history},
+        )
+        unordered_after = store.incremental_telemetry()
+        assert unordered_after["prior_none_by_shape"]["5"] == (
+            unordered_before["prior_none_by_shape"]["5"] + 1
+        ), unordered_after
+        assert unordered_after["incremental"] == unordered_before["incremental"], unordered_after
+        assert await client.lrange(store.history_key(*unordered_series), 0, -1) == [
+            _encode_candle(candle) for candle in sorted(unordered_history, key=lambda item: item.start)
+        ]
+
+        with pytest.raises(ValueError, match="checkpoint history does not match its latest candle"):
+            future = _candle(unordered_latest.start + 60, "114.0", unordered_series[0])
+            await store.save_checkpoints(
+                (unordered_latest,), histories={unordered_series: (*unordered_history, future)},
+            )
+    finally:
+        await client.aclose()
+
+
+async def test_shape5_without_descriptor_tail_diverts(redis_server, monkeypatch):
+    """A singleton descriptor whose tail is absent from the supplied
+    preimage cannot attest a shape-5 append, even when the token is empty."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = ("MISSING-TAIL-CATCHUP-USD", "ONE_MINUTE")
+        store.set_history_capacities({series: 100})
+        previous = _candle(BASE, "100.0", series[0])
+        await store.save_checkpoints((previous,), histories={series: (previous,)})
+        before = store.incremental_telemetry()
+        assert store._flush_desc[series].hlen == 1
+
+        unanchored = _candle(previous.start + 60, "100.5", series[0])
+        latest = _candle(previous.start + 120, "101.0", series[0])
+        await store.save_checkpoints((latest,), histories={series: (unanchored, latest)})
+
+        after = store.incremental_telemetry()
+        assert after["prior_none_by_shape"]["5"] == before["prior_none_by_shape"]["5"] + 1, after
+        assert after["incremental"] == before["incremental"], after
+        assert await client.lrange(store.history_key(*series), 0, -1) == [
+            _encode_candle(previous), _encode_candle(unanchored), _encode_candle(latest),
+        ]
+        assert store._flush_desc[series].tail == latest.start
+    finally:
+        await client.aclose()
+
+
+async def test_shape5_unordered_pre_anchor_window_diverts(redis_server, monkeypatch):
+    """Shape 5 must not accept a matching tail suffix if an unordered row
+    before that tail would corrupt the advanced head/second descriptor."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = ("UNORDERED-PRE-ANCHOR-USD", "ONE_MINUTE")
+        capacity = 100
+        store.set_history_capacities({series: capacity})
+        initial = tuple(_candle(BASE + i * 60, f"{100 + i % 5}.0", series[0]) for i in range(20))
+        await store.save_checkpoints((initial[-1],), histories={series: initial})
+        before = store.incremental_telemetry()
+
+        # The 16 rows at and before the attested tail are unchanged, so the
+        # old suffix token still matches. The first two pre-anchor rows swap,
+        # however, and the resulting full retained window is not ordered.
+        reordered = (initial[1], initial[0], *initial[2:])
+        missed = _candle(initial[-1].start + 120, "111.0", series[0])
+        latest = _candle(initial[-1].start + 180, "112.0", series[0])
+        supplied = (*reordered, missed, latest)
+        await store.save_checkpoints((latest,), histories={series: supplied})
+
+        after = store.incremental_telemetry()
+        assert after["prior_none_by_shape"]["5"] == before["prior_none_by_shape"]["5"] + 1, after
+        assert after["incremental"] == before["incremental"], after
+        expected = sorted(supplied, key=lambda item: item.start)
+        assert await client.lrange(store.history_key(*series), 0, -1) == [
+            _encode_candle(candle) for candle in expected
+        ]
+        desc = store._flush_desc[series]
+        assert (desc.head, desc.second, desc.tail) == (
+            expected[0].start, expected[1].start, expected[-1].start,
+        )
+    finally:
+        await client.aclose()

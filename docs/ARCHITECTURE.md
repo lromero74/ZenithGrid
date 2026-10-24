@@ -19,7 +19,37 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
-**Current production status (2026-10-24 16:05 UTC):** Lightsail runs Python
+**Current production status (2026-10-24 22:24 UTC):** Lightsail runs Python
+`v3.63.36` and Rust web `rust-0.9.45`; Python web/trader, Rust web, PostgreSQL,
+Redis, Nginx, and the backup timer are active. Fedora is stopped. The reviewed
+`v3.63.37` security release is tagged and pushed but not deployed; Nginx `/ws`
+access logging remains off, and no new WebSocket handshake log lines were
+observed from 22:13 through 22:19 UTC. The application log filter fix has not
+yet reached production.
+
+Production remains under severe load. At 22:19 the trader used 92% CPU and
+about 1.30 GiB RSS while guest CPU steal was 46%. Health reported 11/30 stale
+bot cycles, a 526.8-second maximum cycle duration, 5,805.9-second maximum
+cycle age, and 7.51-second current event-loop lag (18.604 seconds maximum).
+Warmup had regressed to 32.0% (1,043/2,372 series ready) with 107 gap series.
+The durable history buffer was full at 20,000 rows, with 529,137 evictions,
+179 flush deadlines, 6 write failures, and 1,117 seconds since a complete
+drain. These evictions represent unpersisted-history loss; `write_dropped`
+under-counts that risk. No account-scoped trade rows were found after the
+19:46:16 UTC trader start. Do not claim trading or warmup recovery, and keep a
+full trader restart held until the history backlog is safely persisted or
+recovered.
+
+The v3.63.37 release candidate at `894458c2239660475cb77d04373a7d2e7fbac44e`
+contains the Uvicorn WebSocket credential-redaction fix and reviewed Shape-5
+checkpoint work. It received exact-SHA Luna GO #3850 and GATEPASS #3851. The
+`release/v3.x` branch and annotated release tag are pushed; no application
+change has been deployed yet. Rust serves 306/400 API routes (76.5%);
+Python still owns production trading and scheduled jobs, and there is no Rust
+trader binary. Rust stream remains inactive pending shared REST ownership,
+24-hour OHLCV agreement, a 48-hour paper canary, and rollback drill.
+
+**Previous production status (2026-10-24 16:05 UTC):** Lightsail runs Python
 `v3.63.33` and Rust web `rust-0.9.45`. Rust stream is paused; Python web and
 trader remain production services, so the Rust trader conversion is
 incomplete. The release contains a grouped, account-scoped entry-DCA query

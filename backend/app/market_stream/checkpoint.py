@@ -463,11 +463,11 @@ def decide_incremental_shape(
 
     Same-start always amends (shape 4): LSET is harmless over identical
     bytes and fixes changed ones, while a blind resend NO-OP could skip a
-    same-start correction the retained window already adopted. A multi-close
-    jump with an exact interval multiple is a catch-up append (shape 5),
-    bounded by capacity - K (the suffix token needs K entries ending at the
-    old tail, so the lag must leave them retained) so one flush never turns
-    the whole window over."""
+    same-start correction the retained window already adopted. An exact
+    multi-interval jump selects a catch-up candidate (shape 5); the retained
+    rows after the attested tail determine its actual append size and whether
+    the capacity - K bound is satisfied. Elapsed empty buckets do not count
+    toward that bound."""
     if desc is None or capacity < 1 or desc.hlen < 1 or desc.hlen > capacity:
         return None
     if candle_start == desc.tail:
@@ -483,7 +483,10 @@ def decide_incremental_shape(
         if desc.second is None:
             return None
         return 3
-    if lag <= capacity - _TOKEN_SUFFIX_LEN:
+    # The retained mirror may contain far fewer candles than elapsed time
+    # buckets. Keep shape 5 eligible here and let candidate preparation apply
+    # the capacity bound to actual rows after the descriptor-tail anchor.
+    if capacity - _TOKEN_SUFFIX_LEN >= 2:
         return 5
     return None
 
@@ -851,6 +854,45 @@ class CandleCheckpointStore:
             if item.start < 0 or item.start % interval != 0:
                 raise ValueError("checkpoint candle start is not timeframe-aligned")
 
+    @staticmethod
+    def _prepare_shape5_candidate(
+        pre_items: Sequence[ClosedCandle], desc: FlushDescriptor, candle: ClosedCandle,
+        payload: str, capacity: int,
+    ) -> tuple[str, str, list[int], list[str]] | None:
+        """Build an attested sparse catch-up candidate, or decline to full-send."""
+        tail_index = next(
+            (index for index in range(len(pre_items) - 1, -1, -1) if pre_items[index].start == desc.tail),
+            -1,
+        )
+        if tail_index < 0:
+            return None
+        missed_items = pre_items[tail_index + 1:]
+        if not missed_items:
+            return None
+        lag = len(missed_items) + 1
+        if lag > capacity - _TOKEN_SUFFIX_LEN:
+            return None
+        token_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
+        width = min(desc.hlen + lag, capacity)
+        if len(pre_items) + 1 < width:
+            return None
+        window_items = pre_items[-(width - 1):] if width > 1 else []
+        slice_starts = [item.start for item in window_items] + [candle.start]
+        window_start = max(0, len(pre_items) - (width - 1))
+        if tail_index < window_start or tail_index + 1 < token_len:
+            return None
+        if any(left >= right for left, right in zip(slice_starts, slice_starts[1:])):
+            return None
+        prior = _suffix_token(
+            [_encode_candle(item) for item in pre_items[tail_index - token_len + 1:tail_index + 1]]
+        )
+        missed = [_encode_candle(item) for item in missed_items] + [payload]
+        tail_len = min(_TOKEN_SUFFIX_LEN, width - 1)
+        new_token_len = tail_len - 1
+        tail_items = pre_items[-new_token_len:] if new_token_len else []
+        new_hash = _suffix_token([_encode_candle(item) for item in tail_items] + [payload])
+        return prior, new_hash, slice_starts, [str(lag), *missed]
+
     async def save_checkpoints(
         self,
         candles: Iterable[ClosedCandle],
@@ -893,16 +935,9 @@ class CandleCheckpointStore:
                 "key": key, "history_key": history_key, "capacity": capacity,
                 "ttl": ttl, "payload": payload, "history": (),
             }
-            # Descriptor fast path: expectations (prior/probes/shape) come from
-            # the last-write descriptor, never from the retained window. The
-            # retained window only supplies the token-slice bytes for the
-            # decided shape; each shape needs only its own suffix of the
-            # attested window (at steady state at cap the retained pre is
-            # one entry short of the window — demanding the whole window
-            # would divert every at-cap flush). A short-but-aligned slice
-            # that turns out wrong just declines once and heals; a missing
-            # slice diverts to the legacy full-send (which adopts). Every
-            # divert lands in exactly one divert_reasons bucket (C-107).
+            # Descriptor expectations stay authoritative; retained rows
+            # supply only each shape's needed suffix. Mismatches heal, missing
+            # slices full-send, and every divert has one reason (C-107).
             if not fast:
                 pass
             elif history_key is None or capacity is None:
@@ -979,45 +1014,9 @@ class CandleCheckpointStore:
                         else:
                             new_hash = _suffix_token([])
                     elif shape == 5:
-                        # Catch-up: the mirror holds the whole missed run
-                        # (the store is complete; a true gap diverts below).
-                        # lag is exact with 2 <= lag <= capacity - K
-                        # (decide). Suffix tokens (C-115): the prior needs
-                        # only the last K' entries ending at the old tail —
-                        # always retained — where the full-window token
-                        # needed hlen + lag - 2 and starved at capacity.
-                        # slice_starts is the full new-window starts computed
-                        # arithmetically (the run is verified contiguous, so
-                        # this matches the store on accept).
-                        lag = (candle.start - desc.tail) // interval
-                        missed: list[str] = []
-                        token_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
-                        j = len(pre_items) - lag
-                        if (
-                            len(pre_items) >= lag + token_len - 1 and j >= 0
-                            and pre_items[j].start == desc.tail
-                            and all(
-                                item.start == desc.tail + (k + 1) * interval
-                                for k, item in enumerate(pre_items[j + 1:])
-                            )
-                        ):
-                            prior = _suffix_token(
-                                [_encode_candle(item) for item in pre_items[j - token_len + 1:j + 1]]
-                            )
-                            missed = [_encode_candle(item) for item in pre_items[j + 1:]] + [payload]
-                            width = min(desc.hlen + lag, capacity)
-                            tail_len = min(_TOKEN_SUFFIX_LEN, width - 1)
-                            new_hash = _suffix_token(
-                                [_encode_candle(item) for item in pre_items[-max(0, tail_len - 1):]] + [payload]
-                            )
-                            slice_starts = [
-                                candle.start - (width - 1 - i) * interval for i in range(width)
-                            ]
-                        else:
-                            prior = None
-                            missed = []
-                        if prior is not None:
-                            op["argv_mid"] = [str(lag)] + missed
+                        candidate = self._prepare_shape5_candidate(pre_items, desc, candle, payload, capacity)
+                        if candidate is not None:
+                            prior, new_hash, slice_starts, op["argv_mid"] = candidate
                     if shape is None:
                         op["kind"] = "diverted"
                         self._divert_reasons["shape_none"] += 1
