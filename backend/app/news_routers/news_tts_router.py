@@ -40,7 +40,8 @@ from app.services.edge_tts_endpoint import apply_edge_tts_endpoint
 
 logger = logging.getLogger(__name__)
 
-# edge-tts (still true at 7.3.1) targets Microsoft's retired v1 host; see edge_tts_endpoint.py (remove when upstream ships).
+# edge-tts (still true at 7.3.1) targets Microsoft's retired v1 host; see
+# edge_tts_endpoint.py (remove when upstream ships).
 apply_edge_tts_endpoint()
 
 router = APIRouter(tags=["news-tts"])

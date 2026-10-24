@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Reduce repeated all-product candle close sweeps from 10 per second to 2.5,
+  while keeping the configured close sweep under the existing two-second SLA.
+
 ## [v3.63.30] - 2026-10-24
 
 ### Changed
