@@ -176,7 +176,7 @@ def calculate_safety_order_size(config: Dict, base_order_size: float, order_numb
     return base_safety_size * (volume_scale ** (order_number - 1))
 
 
-def count_deployed_safety_orders(entry_trades) -> int:
+def count_deployed_safety_orders(entry_trades, *, total_levels: int | None = None) -> int:
     """Count safety-order LEVELS deployed across a position's entry trades.
 
     A cascade fills several SO levels in a SINGLE trade (its ``dca_levels`` > 1),
@@ -187,7 +187,10 @@ def count_deployed_safety_orders(entry_trades) -> int:
 
     Legacy/unset ``dca_levels`` counts as one level.
     """
-    total_levels = sum(int(getattr(t, "dca_levels", 1) or 1) for t in entry_trades)
+    if total_levels is None:
+        total_levels = sum(int(getattr(t, "dca_levels", 1) or 1) for t in entry_trades)
+    elif isinstance(total_levels, bool) or not isinstance(total_levels, int):
+        raise ValueError("preaggregated safety-order levels must be an integer")
     return max(0, total_levels - 1)
 
 

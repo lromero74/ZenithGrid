@@ -8,6 +8,15 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.33] - 2026-10-24
+
+### Changed
+
+- Reduce market-stream work for open positions by summing entry-order levels
+  in the database while preserving account, direction, and cascade rules.
+- Make the configured login background photo more visible while keeping the
+  login form readable.
+
 ## [v3.63.32] - 2026-10-24
 
 ### Fixed

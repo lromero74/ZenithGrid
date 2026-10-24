@@ -3,11 +3,11 @@
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
-from sqlalchemy import exists, or_, select, tuple_
+from sqlalchemy import case, exists, func, or_, select, tuple_
 from sqlalchemy.orm import selectinload
 
 from app.database import async_session_maker
-from app.models import Account, Bot, Position
+from app.models import Account, Bot, Position, Trade
 from app.services.stream_account_service import stream_account_filter
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 from app.market_stream.ownership import stream_supports_new_entries
@@ -89,17 +89,40 @@ class StreamRequirementLoader:
             bot_accounts = [(bot.id, bot.account_id) for bot in bots]
             open_positions_by_bot: dict[int, list[Position]] = {bot.id: [] for bot in bots}
             bots_with_open_positions = set()
+            entry_trade_level_totals: dict[int, int] = {}
             if bot_accounts:
                 position_result = await db.execute(
-                    select(Position).options(selectinload(Position.trades)).where(
+                    select(Position).where(
                         tuple_(Position.bot_id, Position.account_id).in_(bot_accounts),
                         Position.status == "open",
                     )
                 )
-                for position in position_result.scalars().all():
+                positions = list(position_result.scalars().all())
+                for position in positions:
                     bots_with_open_positions.add(position.bot_id)
                     if position.product_id in eligible:
                         open_positions_by_bot[position.bot_id].append(position)
+                if positions:
+                    entry_side = case((Position.direction == "short", "sell"), else_="buy")
+                    entry_levels = case(
+                        (or_(Trade.dca_levels.is_(None), Trade.dca_levels == 0), 1),
+                        else_=Trade.dca_levels,
+                    )
+                    levels_result = await db.execute(
+                        select(Trade.position_id, func.sum(entry_levels))
+                        .join(Position, Trade.position_id == Position.id)
+                        .where(
+                            tuple_(Position.bot_id, Position.account_id).in_(bot_accounts),
+                            Position.status == "open",
+                            Position.id.in_([position.id for position in positions]),
+                            Trade.side == entry_side,
+                        )
+                        .group_by(Trade.position_id)
+                    )
+                    entry_trade_level_totals = {
+                        int(position_id): int(total_levels or 0)
+                        for position_id, total_levels in levels_result.all()
+                    }
             subscriptions = []
             for bot in bots:
                 open_positions = open_positions_by_bot[bot.id]
@@ -151,8 +174,12 @@ class StreamRequirementLoader:
                             product_id,
                             pair_positions,
                             strategy_config=frozen_config,
+                            entry_trade_level_totals=entry_trade_level_totals,
                         ))
-                        if bot.is_active and base_order_phase_is_applicable(bot.strategy_config or {}, pair_positions):
+                        if bot.is_active and base_order_phase_is_applicable(
+                            bot.strategy_config or {}, pair_positions,
+                            entry_trade_level_totals=entry_trade_level_totals,
+                        ):
                             evaluation_sets.append(self.phase_requirement_builder(bot, product_id, ()))
                 evaluation_requirements = merge_candle_requirements(evaluation_sets)
                 if not subscription_only and not evaluation_requirements:

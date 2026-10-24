@@ -19,6 +19,31 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
+**Current production status (2026-10-24 15:28 UTC):** Lightsail remains on
+Python `v3.63.32` / Rust web `rust-0.9.45`; release tag `v3.63.33` is published
+but not deployed. Its Python trader is still CPU-bound and slow: at 15:01 PID
+260230 used about 91% CPU / 1.33 GB RSS, nine bot-cycle records had one
+completed cycle each, one was stale, and no account-scoped trades appeared in
+the previous hour. Logs showed warmup-blocked evaluations, delayed candle
+checkpoints, and timeouts; CPU steal was 27–42% in three samples. The reviewed
+v3.63.33 patch aggregates entry DCA levels by selected open
+`(bot_id, account_id)` positions instead of hydrating `Position.trades`; it
+does not complete the Rust trader port. Rust web is live, Rust stream is
+paused, and Python web/trader remain active. The private-S3 branding API and
+image route work, but the deployed login uses `opacity-20`; v3.63.33 raises it
+to `opacity-40`.
+
+Fedora's target, app/data/Rust units, backup timer, and trader/stack watchdog
+timers were stopped and disabled after an unexpected second trader was found.
+Its PostgreSQL had been archiving to the shared S3 WAL prefix; Fedora is now
+the only stopped/stale copy and Lightsail is the sole active WAL/backup
+writer. The Oct 24 Lightsail full backup is verified in S3 at 370,639,225
+bytes with AES256, and WAL archiving was current at 15:14 UTC. Kernel
+`7.0.0-1014-aws` is installed but not running; the required reboot remains
+pending. The v3.63.33 feature commit passed post-commit gates and received
+Luna GO; the forward-merge to `main` is reconciled locally, with final
+main-tree gates pending.
+
 **Earlier production snapshot (2026-10-24 12:01 UTC):** Python `v3.63.31` remains the
 trader and Rust web remains `rust-0.9.44`; Rust stream is paused. Following
 the 10:35:36 fail-closed lease loss (PID 190207, exit 70), systemd restarted
