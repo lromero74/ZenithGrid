@@ -5,6 +5,10 @@ point-in-time differentials. Host-agnostic: the same script and timer run
 wherever prod lives (Lightsail `:5432`, fedora zenith-box `:5433`).
 Typical cost is under $0.50/mo (see [Cost](#cost)).
 
+Host promotion/failback ordering, including WAL-writer isolation and backup
+timer ownership, is maintained in the [production host switch
+checklist](PRODUCTION_HOST_SWITCH.md).
+
 ## How it works
 
 | Layer | What | Where | Retention |
@@ -20,18 +24,34 @@ Restoring yesterday's full plus WAL gives any-minute PITR inside the window.
   policy allowing only `PutObject`/`GetObject`/`ListBucket`/
   `AbortMultipartUpload` on `arn:aws:s3:::zenithgrid-db-backups/zenithgrid/*`
   — no console, no other services, key rotation = delete + recreate in IAM.
-- On the host, keys live in **two** 600 files, never in the repo:
-  - `/home/ubuntu/.config/zenithgrid-backup/aws-creds` (backup script; ubuntu-owned)
-  - `/var/lib/postgresql/.aws-creds` (WAL `archive_command`; postgres-owned)
-- The DB password is never duplicated: the script extracts `DATABASE_URL`
+- Each host has its own key pair, stored only in mode-600 files, never in the
+  repo. On Lightsail, the backup script uses
+  `/home/ubuntu/.config/zenithgrid-backup/aws-creds` and Postgres WAL archiving
+  uses `/var/lib/postgresql/.aws-creds`.
+- Fedora uses `/home/louis/.config/zenithgrid-backup/aws-creds` for both the
+  full-backup script and the WAL `archive_command`. The Fedora PostgreSQL
+  process runs as `louis` inside `zenith-box`, and the host home is mounted
+  there; a second credential copy under `/var/lib/pgsql` is not needed.
+- The database role password is host-specific and lives only in that host's
+  protected app config plus its protected `pgpass`. Preserve the target's
+  `DATABASE_URL` credentials during a host move, or update the target role
+  password in lockstep; never copy a source host's URL password and assume it
+  matches. Backup units point `BACKEND_ENV` at a password-free file containing
+  only `DATABASE_URL=postgresql://zenithgrid_app@127.0.0.1:<port>/zenithgrid`
+  and set `PGPASSFILE` to the host-only mode-600 `pgpass`. This keeps passwords
+  out of `pg_dump` argv and logs. Confirm ownership and mode without printing
+  file contents.
+- The backup script extracts `DATABASE_URL`
   from `backend/.env` with grep (the file is never sourced — it holds a
   multi-line PEM that breaks sourcing and systemd `EnvironmentFile`).
 
-## Setup on a host (done on Lightsail 2026-09-23, on fedora 2026-09-24)
+## Setup on Lightsail (done 2026-09-23)
 
 Each host gets its **own** access key on the `zenithgrid-db-backup` IAM user
-(create + install per host, never print or reuse keys across hosts). Fedora
-differences are noted inline below.
+(create + install per host, never print or reuse keys across hosts). The
+Lightsail unit template is `deployment/lightsail/zenithgrid-db-backup.service`;
+Fedora uses `deployment/fedora/zenithgrid-db-backup.service`. Both use the
+password-free backup environment file and host-specific `PGPASSFILE`.
 
 ```bash
 # 1. tools + creds dir
@@ -64,9 +84,23 @@ AWS_SHARED_CREDENTIALS_FILE=~/.config/zenithgrid-backup/aws-creds \
   aws s3 ls s3://zenithgrid-db-backups/zenithgrid/wal/ --recursive | tail -3
 ```
 
-Fedora differences: same files, but postgres runs in `zenith-box`
-(`distrobox enter zenith-box -- …`), port is `5433`, and the creds/archive
-paths live under `/home/louis/` instead of `/home/ubuntu/`.
+## Fedora production backup service
+
+Fedora runs PostgreSQL inside `zenith-box` on port `5433`. Both the backup
+script and the WAL archive command use the Fedora host credential file at
+`/home/louis/.config/zenithgrid-backup/aws-creds` (mode `600`, owned by
+`louis`). The PostgreSQL process runs as `louis`, and the host home is mounted
+inside the Distrobox. Its per-service user unit is tracked at
+`deployment/fedora/zenithgrid-db-backup.service`. Install it and
+`deployment/zenithgrid-db-backup.timer` to `~/.config/systemd/user/`, then
+reload the user manager and enable the timer. The service uses
+`distrobox enter --no-tty`, depends on `zenithgrid-postgres.service`, and has a
+finite start timeout so a Distrobox log-follow hang cannot leave a backup
+job activating indefinitely.
+
+On 2026-10-23, the Fedora service completed and verified
+`zenithgrid/daily/zenithgrid-2026-10-23.dump` at 360,159,021 bytes. The 16 MiB
+WAL segment `00000001000000A900000021` was also verified in S3.
 
 ## Restore
 

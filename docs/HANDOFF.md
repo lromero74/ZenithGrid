@@ -15,46 +15,225 @@ work it describes (docs-only changes can go straight to `release/v3.x` via a
 short branch, then forward-merge to `main` — see CLAUDE.md "Release Lines").
 If this file and reality disagree, fix the file.
 
-## Current update (2026-10-24)
+## Current update (2026-10-24 05:27 UTC)
 
 - The private S3 branding bucket `zenithgrid-branding-337185442097` contains
   `brand.json` and the custom login background. All four Block Public Access
-  controls are enabled; anonymous object GET returns 403. Both host `.env`
-  files have the bucket/region settings, but app code has not been deployed.
-- The v3.63.29 candidate on `release/v3.x` and `main` now includes Python S3
-  branding, Lightsail/Fedora-aware `service.sh status`, a host-agnostic
-  warmup watcher, and the Paper Trading deposit/withdraw contract fix. It has
-  not been tagged or deployed. The Rust S3 reader remains separate in
-  `feature/s3-brand-assets-rust`. The v3 selected critical path passed
-  10,255 tests (88 skipped, 3 xfailed); Rust fmt, Clippy with warnings denied,
-  and cargo tests passed. Initial full parity found `x..y` status mismatch and
-  independent review found Rust accepted arbitrary extensions. Rust now matches
-  Python filename behavior, enforces the `.gif`, `.ico`, `.jpeg`, `.jpg`, `.png`,
-  `.svg`, `.webp` allowlist before cache/S3 access, and matches hidden `.jpg`
-  handling. Independent review found no remaining S3 security blocker. Targeted
-  gates pass (14 unit, 4 HTTP, 9 parity; all cargo gates); final full
-  differential parity passed 2,326/2,326.
-- Production apt upgrade is complete. At 02:54 UTC the host had not rebooted;
-  it still runs kernel `7.0.0-1012-aws`, and the reboot flag remains. Trader
-  exited at 02:48 with status 70, then its 02:51 startup failed because route
-  reconciliation returned `busy`; systemd retried and `:8101` returned 200 by
-  02:53. No lease was modified. Warmup restarted with this process: by 03:07
-  it was 13.2%, 245 history gaps, 20 live gaps, zero 429s, and one blocked
-  evaluation/min; evaluations had advanced to 92. The timeout-resilient
-  watcher is running. Hold deploy/reboot until recovery is stable; after the
-  eventual kernel reboot, track from the new process start.
+  controls are enabled and anonymous object GET returns 403. The v3.63.29
+  candidate is merged to `release/v3.x` at `e449cc503` and forward-merged to
+  `main` at `3aa6c4123`; it includes Python S3 branding, host-agnostic service
+  status/warmup monitoring, and the Paper Trading deposit/withdraw contract
+  fix. Exact-SHA reviews and source gates are recorded in the room. It is not
+  tagged or deployed, so branding still will not appear on production yet.
+- Production remains on Lightsail Python `v3.63.28` and Rust `rust-0.9.44`.
+  The latest read-only sample is below (05:22 UTC). No release, restart, or
+  reboot was initiated. The kernel reboot remains pending; do not combine it
+  with the web-only branding release until trader health is rechecked.
+- Lightsail deployment-prep WIP is now handed to Codex/Luna for integration
+  on the current release base. Its host-switch checklist is
+  [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md). The source
+  worktree remains preserved until the reviewed checkpoint is integrated.
+
+## Current state (2026-10-24 04:35 UTC)
+
+For the bidirectional Fedora/Lightsail procedure and current orchestration
+gates, see [`docs/PRODUCTION_HOST_SWITCH.md`](PRODUCTION_HOST_SWITCH.md).
+
+- **Latest production check (04:35 UTC):** Lightsail remains on Python `v3.63.28`
+  and Rust `rust-0.9.44`; Python web/trader and Rust web all returned HTTP 200,
+  with Rust shadow stream paused. The latest account-scoped trade was at
+  04:09:58 UTC. Warmup is 34.6%, with 1,309 series warming, zero history/live
+  gaps, zero 429s, 4,669 completed evaluations, and zero blocked evaluations
+  per minute. Progress fluctuates and remains incomplete. No service was
+  restarted. Kernel `7.0.0-1012-aws` is running while `7.0.0-1014-aws` is
+  installed; the reboot flag remains. Branding still returns default
+  configuration without a login image.
+- **Read-only host recheck (05:22 UTC; room update #3166):** Lightsail remains
+  on Python `v3.63.28` and Rust `rust-0.9.44`; all three health endpoints
+  returned HTTP 200. The 05:17 unit check found Python web/trader and Rust web
+  active/enabled; PostgreSQL, Redis, nginx, and backup timer active; Rust
+  shadow stream inactive/disabled; kernel `7.0.0-1012-aws`. The account-scoped
+  trade query found one trade in the prior hour, latest at 04:28:51 UTC, and
+  none fresh on other accounts. Nine of 30 bot cycles were stale. Trader PID
+  76687 averaged 95% CPU over 2.5 hours; host load was 1.09, memory available
+  4.7 GiB, and disk use 6%. Redis reported 56 ops/s and 22 clients, zero
+  blocked/evicted clients, 9,966 error replies, and a full 128-entry slowlog
+  with top EVAL entries around 50 ms. Logs showed repeated telemetry publish
+  timeouts, delayed candle checkpoint delivery, blocked snapshots, and missing
+  ONE_MINUTE history. Cause is not established. Public `/api/brand` returned
+  default branding at 05:17. No restart, deploy, or reboot was initiated. Do
+  not treat HTTP 200 as proof of trading readiness; recheck bot-cycle
+  freshness, recent trades, and warmup before reboot or release.
+- **Rollout sequence:** finish review and release gates, deploy Python
+  `v3.63.29` with the Lightsail shipper's new `--web-only` mode, then activate
+  Rust branding with the native Lightsail systemd script. This restarts Python
+  web and Rust web only, preserving trader warmup. After verifying the public
+  brand JSON and image, do the pending OS reboot once, verify enabled units,
+  and restart warmup monitoring from the new trader start. Do not call the
+  overall host rollout complete until warmup completes.
+
+- **Post-upgrade gate:** Louis reports the Lightsail Ubuntu package upgrade is
+  complete. At 01:33 UTC there were no apt/dpkg transactions or systemd jobs,
+  but `needrestart -b` reported kernel `7.0.0-1012-aws` running while
+  `7.0.0-1014-aws` is installed; `/var/run/reboot-required` exists. No reboot
+  or release deployment has been initiated. The operator wants the required
+  restart included in the rollout; coordinate it after service/trading
+  readiness is understood, then track warmup from the new start.
+- **Follow-up at 02:30 UTC:** no apt/dpkg transaction, systemd job, failed unit,
+  OOM event, or disk pressure was found. Python web/trader and Rust web health
+  endpoints return HTTP 200. The reboot flag remains set. The trader is not
+  operationally healthy: logs show recurring blocked snapshots, bot cycles
+  stale by about 300 seconds, delayed candle checkpoint delivery, and public
+  empty-candle responses; the latest `trading.trades` timestamp is 23:31 UTC.
+  Rust shadow stream is intentionally paused because its separate REST budget
+  previously contributed to Coinbase 429s. Warmup briefly reached 14.9% with four
+  gaps and zero live gaps at 02:01, then regressed at 02:02 to 503 gaps and 20
+  live gaps; at 02:03 it was 13.8%, 426 gaps, 16 live gaps, zero 429s, and one
+  blocked evaluation/minute. By 02:29 warmup was 20.5%, 33 history gaps, and
+  zero live gaps, but blocked evaluations continue; no trade has been recorded
+  since 23:31 UTC. Keep the watcher running. Do not reboot or deploy
+  until this data-path/trader degradation is understood and readiness is
+  verified; after the required kernel reboot, restart tracking from the new
+  process start.
+- **Post-restart check (03:07 UTC):** the host did not reboot; it is still
+  running kernel `7.0.0-1012-aws`, and `/var/run/reboot-required` remains. The
+  trader exited at 02:48 with status 70, then its 02:51 startup failed because
+  stream route reconciliation returned `busy`; systemd retried and `:8101`
+  returned HTTP 200 by 02:53. No lease was modified. Warmup restarted with this
+  process: by 03:07 it was 13.2%, 245 history gaps, 20 live gaps, zero 429s,
+  and one blocked evaluation/minute; evaluations had advanced to 92. The
+  timeout-resilient watcher is running. Hold reboot/deploy until recovery is
+  stable.
+- **Latest production gate (03:29 UTC):** web `:8100`, trader `:8101`, Rust
+  `:8200`, nginx, PostgreSQL, and Redis answer/are active; production remains
+  on `v3.63.28`. The latest trade is still `2026-10-23 23:31:29 UTC`. Trader
+  health/logs show stale bot cycles, missing stream-route leases, and delayed
+  candle checkpoints. Warmup briefly reached 22.6% with 42 history gaps,
+  zero live gaps/429s, and evaluations advancing, then regressed at 03:28 to
+  19.1% with 454 gaps and no evaluation progress in that sample. Keep the
+  warmup watcher running. Do not reboot or deploy until trading health and the
+  gap trend recover; the kernel update still requires a later reboot.
+- **Operator clarification / deploy scope (03:50 UTC):** insufficient funded
+  balance is not a reason to wait for a live trade; paper trades count. The
+  account-scoped query found paper trading records, newest at
+  `2026-10-23 23:31:29 UTC` at that time. A later 04:10 check found fresh
+  funded-account trades; see the latest production check above. Warmup is a
+  separate gate. Keep the current trader running during the web/Rust-only
+  branding rollout and continue warmup monitoring.
+- **Release gates:** the v3 selected critical path passed 10,255 tests, with
+  88 skipped and 3 expected failures. Rust fmt, Clippy (`-D warnings`), and
+  cargo tests passed. Initial full parity found a filename status mismatch
+  (`x..y`: Python 400, Rust 404) and independent review found Rust accepted
+  arbitrary extensions, risking non-image S3 objects. Rust now matches
+  filename behavior, enforces Python's `.gif`, `.ico`, `.jpeg`, `.jpg`, `.png`,
+  `.svg`, `.webp` allowlist before cache/S3 access, and handles hidden `.jpg`
+  like Python. Independent review found no remaining S3 security blocker.
+  Targeted gates pass (14 unit, 4 HTTP, 9 parity; all cargo gates). Final full
+  differential parity passed 2,326/2,326. These local gates do not clear the
+  production health gate.
+- **Final v3 gate:** the critical path was rerun after the SSH-timeout watcher
+  fix and passed 10,257 tests, 88 skipped, 3 expected failures, and 7
+  subtests. Commit `83be27ad4` contains the Python private-S3 branding reader,
+  environment-aware status command, warmup watcher retry, tests, and v3.63.29
+  changelog entry. Independent GPT-6 Sol review returned GO (room message
+  #3057), while the originally assigned room reviewer remains pending. A
+  room-scoped final gate passed on exact SHA `83be27ad4` (GATEPASS #3062). It
+  is not released or deployed; formal room GO from the assigned reviewer is
+  still pending.
+- **Rust deployment gate:** full differential parity passed 2,326/2,326.
+  Rust branding source remains uncommitted. The native-systemd Lightsail
+  activator and shipper are in the existing WIP at
+  `.claude/worktrees/lightsail-docs` (`docs/lightsail-migration-prep`). The
+  Lightsail Python shipper transfers a Git bundle because the host's `origin`
+  is its own checkout; its `--web-only` mode leaves the trader alone. The Rust
+  shipper verifies staged checksums and promotes a unique staging directory
+  only when the final tag directory does not already exist. Integration and
+  review remain with the orchestrator; no deployment has happened. Current
+  coding WIP is uncommitted in `.claude/worktrees/lightsail-docs` on
+  `docs/lightsail-migration-prep`. Its selected critical path passes (241
+  passed, 2 skipped, 7 subtests); flake8, registry verification, JSON parsing,
+  shell syntax, and diff checks pass. Version consistency is expected to fail
+  on this stale base (`CHANGELOG.md` v3.63.28 vs. the v3.63.29 candidate); the
+  orchestrator will rerun it after integrating onto current `main`.
 - The Lightsail web, trader, and Rust web units were active but disabled at
   boot. They have now been enabled and remain active; PostgreSQL, Redis, nginx,
-  and the DB-backup timer were already enabled. The intentionally paused Rust
-  shadow stream remains disabled. Recheck this state immediately before reboot.
-- Branding diagnosis: Lightsail is still at `v3.63.28`. Python `:8100`, Rust
-  `:8200`, and public `/api/brand` return default JSON with an empty login
-  background. Private bucket `brand.json` references `hero.jpg`; the running
-  apps lack the S3 readers, so the frontend receives no image URL. The app's
-  configured IAM user credentials in mode-600 `.env` successfully read both
-  private objects; only the host shell AWS CLI instance role receives 403.
-  Python integration passed the v3 critical path; Rust final full parity is in
-  progress.
+  and the backup timer were already enabled. The intentionally paused Rust
+  shadow stream remains disabled. This boot configuration was corrected ahead
+  of the required reboot; repeat the state check immediately before reboot.
+- Live branding diagnosis: the Lightsail checkout is still `v3.63.28`; Python
+  `:8100`, Rust `:8200`, and public `/api/brand` all return the default brand
+  JSON with `images.loginBackground` empty. The private S3 `brand.json` points
+  `images.loginBackground` to `hero.jpg`. Neither running backend has the new
+  S3 reader yet, so the frontend has no private image URL to display. Read-only
+  access was verified using the app's configured IAM user credentials from
+  `.env`: both objects are readable. The shell AWS CLI uses the Lightsail
+  instance role and gets 403; that identity is not the app's credential path.
+  Python branding code passed the v3 critical path; Rust integration remains
+  behind its final full parity gate.
+
+- **Host switch:** Louis approved Fedora → Lightsail, including the trading
+  pause, retained old snapshot, new target snapshot, Fedora retained for
+  rollback, and DNS only after target verification. Fedora Python/Rust app
+  units, PostgreSQL, Valkey, and backup timer are stopped/disabled. The trader
+  was found unexpectedly active during final preflight, then stopped; no
+  Fedora ZenithGrid trader process remains. Target web, trader, and Rust web
+  services are active; Rust shadow stream is paused. Public DNS now points to Lightsail; all five
+  public HTTPS health checks return 200.
+- **Final source backup and restore:**
+  `s3://zenithgrid-db-backups/zenithgrid/cutover-20261023-1650/daily/zenithgrid-2026-10-23.dump`,
+  356,761,658 bytes, verified and restored. Counts match source: 12 users, 14
+  accounts, 31 bots, 5,140 positions (423 open), 12,585 trades, 15,849
+  order-history rows, 0 pending orders. Latest trade timestamp matches.
+- **Lightsail target:** Native Ubuntu `zenithgrid-large`, static IP
+  `98.82.198.202`, accessed with `ssh zenithgrid-prod`. Python checkout
+  `v3.63.28`; Rust `rust-0.9.44`, binaries and route map hash-match Fedora.
+  PostgreSQL, Redis, nginx, Python web, and Rust web are active; Rust shadow
+  stream is paused during Python warmup. The Python trader unit is active but
+  its upgrade-time restart was still warming at the latest health check.
+  Snapshot `zenithgrid-large-cutover-20261023-pre-apps` is available; old
+  snapshot `zenithgrid-large-fedora-failback-20260924` is retained. Python uses
+  conservative REST/warmup settings with a 300/min canonical budget. The
+  120/min value failed the startup capacity guard. Rust needs separate
+  `ZENITH_STREAM_*` variables; its unit is configured for 6 shards, 300/min,
+  conservative REST, and 60-second repair, but is temporarily paused. Live Rust parity passed 129/129 comparable
+  routes. Three 429s caused the watcher to raise ATTENTION; effective REST
+  budget fell to 153/minute and progress stalled near 13% with 493 gaps and no
+  live gaps. Rust shadow had 17 REST repair jobs in flight on an independent
+  budget, so it is paused until Python warmup stabilizes. Trader health reports
+  three bot cycles with one completion each, but no new trade rows since source
+  cutoff. Warmup completion and fresh trading remain unconfirmed.
+- **WAL and backups:** Fedora PostgreSQL and its backup timer are off, so only
+  Lightsail writes WAL to the shared S3 prefix. Target WAL archive is
+  configured with postgres-owned mode-600 `/var/lib/postgresql/.aws-creds`;
+  forced segment `000000010000000100000016` was verified in S3 at 16 MiB.
+  Lightsail manual full backup now succeeds at 369,785,716 bytes and the
+  target timer is enabled. A `pg_dump` process argument exposed the target DB
+  password during troubleshooting; that password was rotated. The secure
+  Lightsail backup unit now reads a password-free URL from
+  `/home/ubuntu/.config/zenithgrid-backup/backup-db.env` and obtains the
+  password through its mode-600 `pgpass`. Target `.env` files retain the new
+  target-specific password. Never print these files or process arguments.
+- **Rust conversion:** last live Rust web release was `rust-0.9.44`, with 306
+  of 399 `/api/` routes (76.7%) mapped. Rust stream stays shadow-only; Python
+  remains the trading engine.
+- **Runtime artifacts:** source Fedora had local 115 MB Kokoro TTS fallback
+  weights and voice file absent from the clean target checkout. Both are now
+  on Lightsail under `backend/tts_models`, owned by `ubuntu`, with SHA-256
+  verified: model `6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb`,
+  voices `bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d`.
+  No Python web restart is needed because availability is checked per request. The checklist now records
+  non-Git artifact inventory for future switches.
+- **DNS:** all five inventoried proxied Cloudflare records now point to
+  Lightsail and return public HTTPS 200. `bigtruckingcrypto.com` (extra `g`)
+  is NXDOMAIN and is not part of the move.
+- **Next:** keep the warmup watcher running, investigate the Coinbase product
+  400/404 responses against the source baseline, and monitor gaps, blocked
+  evaluations, bot-cycle freshness, and new trade rows. DNS is already on
+  Lightsail. Complete the move only after warmup completes and fresh trading is
+  confirmed.
+- **Other work in flight:** Freebuff-6's shadow close-capture queue deadlock
+  fix remains under review in `.claude/worktrees/fb-shadow`; Freebuff-9's
+  read-only Rust/Lightsail inventory remains pending.
 
 ## Goals (owner: Louis)
 
@@ -624,16 +803,6 @@ costs the ~2h quote warmup, so before deploying:
   (backfill, budget, finalizer, repair coordination, repair loop).
 
 ## In flight
-
-- **T-paper-deposit-fix (Codex, 2026-10-24; merged to `release/v3.x`
-  at `7ae383895` and forward-merged into main; included in the untagged
-  v3.63.29 candidate)**: the
-  v3.63.28 Settings manager sent
-  paper deposit/withdraw values as JSON, but the FastAPI routes take scalar
-  query parameters. Added UI regressions for both actions and changed the
-  authenticated UI requests to query parameters. Focused Vitest (4 tests),
-  ESLint for the touched component/tests, and frontend `tsc --noEmit` pass.
-  Exact-SHA independent review GO (#3122) and GATEPASS (#3085) are recorded.
 
 - **release/v3.x → main forward-merge LANDING 2026-10-07 (muse, hermes-1 out of
   credits)**: release tip 29f4e0a39 (v3.61.3) merged to main with 2 conflict
@@ -1640,3 +1809,182 @@ shared list so agents can see them. State:
   local+remote. Tree: 1 worktree, branches main/release/archive only.
 - archive/worktree-salvage-20261012 kept deliberately (docs record +
   MANIFEST of Oct-12 triage), despite earlier "delete pending" note.
+
+## 2026-10-17 v3.63.14 ship (muse-code, solo per Louis seq2285)
+
+- T-deposit-overallocation: TDD RED-first (5 contract tests 54e0f2f7 all
+  failing: funnel admitted while gated; idle deposit cash jumped ceiling
+  2->5; no per-account fence; no gate to time out), GREEN cd5fc7874 +
+  comment fix 55ac76ccc. Dual adversarial GO: orchestrator full-diff read +
+  gate re-runs (5 contract + 295 affected + registry/flake8) AND a fresh
+  subagent reviewer (own worktree, 9 attack lines failed; anchor fail-open
+  edge + comment overclaim noted, comment fixed). No BLOCKING findings.
+- Mechanism: calculate_soft_ceiling followed live aggregate so a deposit
+  inflated the ceiling before the rebalancer moved funds; the overweight
+  fence lived only in scanner pair-narrowing. Fix: funnel-chokepoint fence
+  in _run_new_position_preflight (exits/DCA bypass it), ceiling anchor
+  (recompute-then-commit; gated recomputes never exceed the last ungated
+  value), 6h stale-gate release with WARNING log, per-bot-id keying.
+- Train: version commit d3e27e074 + merge 6701310af (CHANGELOG keep-both).
+  Scoped critical-path gate (selector --files, 7 files): 3731 passed, 10
+  skipped, 3 xfailed — run TWICE green. An earlier partial run showed one
+  F near 92% before being SIGTERM'd alongside `npm ci` CPU contention;
+  never reproduced in two clean full runs; tracked under the known
+  test-isolation family (T-test-isolation-unraisable), not waved off.
+- Deploy: tag v3.63.14 pushed, FE built into releases/v3.63.14 (tag
+  stamped, dirty false), activated (pruned v3.63.5, kept 5). zgctl deploy
+  done; web :8100 + trader :8101 fresh uvicorns (19:08:11/19:08:32),
+  both /api/health v3.63.14; public build-info v3.63.14 clean. The
+  rust-stream/rust-web "did not restart" warning is the known spurious
+  one (both units inactive; web/trader are Python uvicorns).
+- v3.63.13-window warmup proof: before this restart it reached 53.5%
+  with series_gap=4 (from 1709 at deploy) — verified-empty counting
+  drains thin-pair gaps as designed. Post-v3.63.14-restart warmup
+  restarted at 16.2%, tracking to completion + entries proof again.
+- Forward-merged to main (116ac42bd, clean), pushed; worktrees/branch
+  fix/deposit-overallocation removed. Tree: 1 worktree, main/release/
+  archive only. T-deposit-overallocation released in room.
+
+## 2026-10-17 lineage violation + recovery (muse-code)
+
+- VIOLATION (claude post-hoc review seq2305): v3.63.14's merge 6701310af
+  pulled 359 main-only commits / 215 files into release/v3.x, because
+  fix/deposit-overallocation was cut from origin/main (I briefed origin/
+  main). My gate saw "215 changed files" and I scoped the selector with
+  --files instead of STOPPING — the actual miss. Fence itself reviewed
+  sound (covers acct 1). Two stream files (close_finalizer, supervisor)
+  went live unannounced; prod healthy (stream 0 reconnects/gaps).
+- Louis approved claude's no-rewrite recovery (seq2306): release-only
+  branching from now on; lineage guard added (claude, 7f5f0d070, GO'd by
+  me after running it: flags 359, passes clean branches, 6 tests green);
+  honest CHANGELOG on next release. Lesson: anomalous diff-size at the
+  release gate = STOP, not scope-down.
+- pos 2092 AVT-USD: still OPEN, zero partial sells ever — no chunked-exit
+  evidence yet (hasn't exited since v3.63.13). Phase 2 (position-card
+  Sale-in-progress badge/progress/chunk table) claimed by muse-code.
+
+## 2026-10-20 v3.63.22 ship (muse-code + freebuff workers)
+
+- T-pnl-landscape (freebuff-3, Louis-directed): Bots PnL-by-pair bars
+  could stay missing in mobile landscape. Root cause: one-shot double-rAF
+  chartMounted gate strands the region empty when frames stall. Fix:
+  500ms timeout fallback, later extracted to useChartMountGate after the
+  1200-line file-size ratchet failed the full suite (ratchet not weakened).
+  Committed regression test is non-masking: real Recharts/layout, only the
+  authFetch boundary stubbed; RED proven by me on the test-only commit
+  (stall test fails pre-fix), GREEN 2241 vitest + tsc on the train.
+- T-test-isolation-unraisable (freebuff-4): combined engine+monitor suite
+  ERROR was a bare-AsyncMock exchange whose product.get() leaked
+  un-awaited coroutines into a victim test. Real-dict stub + minimums
+  cache-clearing fixtures. Combined re-run by me: 1016 passed, -W error.
+- Frontend-only release (no backend restart): FE activated v3.63.22,
+  build-info clean; backend stays v3.63.21. Claude: your held ladder
+  branch now ships as v3.63.23 (number taken with Louis's go-ahead).
+- Prod spot-checks after deploy: stream 35.3M msgs 0 seq-gaps, warmup
+  85% series_gap 0, trader 0 ERROR/Traceback in 30m. Warmup-to-completion
+  closed per Louis at >50% verified; tail -> dedicated Claude session.
+
+## 2026-10-20 v3.63.23 ship (muse-code + freebuff-3)
+
+- T-fee-mp-consistency (Louis-approved from the seq2472 discussion):
+  position-card MP pip + DealChart TP line now draw the backend net
+  trigger price (tp_min_profit_price, already in the payload) with gross
+  fallback; amber fee band entry->fee-adjusted-breakeven, green above,
+  Buy anchor unchanged. feeAdjustedBreakevenPrice is the algebraic
+  inverse of backend calculate_profit (verified). RED proven on the
+  test-only commit (6 fail), GATEPASS seq2477, full vitest 2252 + tsc.
+- Frontend-only release: FE activated v3.63.23, build-info clean;
+  backend stays v3.63.21. Spot-check: stream 39.2M msgs 0 seq-gaps,
+  0 trader errors/20m. Claude: ladder-low-notes now ships as v3.63.24.
+
+## 2026-10-20 changelog visibility fix
+
+- Louis: user-facing changelog missing entries. Cause: /api/changelog
+  parses CHANGELOG.md from the HOST checkout, which frontend-only
+  releases (.22/.23) never moved past v3.63.21. Entries were written all
+  along; the serving tree was stale. Fix: zgctl deploy v3.63.23 — it
+  detected frontend-only changes, activated FE, moved the checkout,
+  restarted NOTHING (web/trader still the .21 processes, warmup intact
+  at 77.5%, stream continuous). Both health roles now report v3.63.23
+  (version reads live from the tag; runtime code identical .21==.23).
+  Lesson: frontend-only releases still need the checkout moved, or the
+  changelog + reported version lag silently.
+
+## 2026-10-20 v3.63.24 ship (muse-code + freebuff-3)
+
+- T-honest-green (Louis option 2): price-bar green now starts at the
+  fee-adjusted breakeven for longs and at cover-breakeven for shorts;
+  Buy->breakeven is neutral with the fee-coverage hover; sign colors
+  (label/tick/fx) re-based on net. Phase-0 proved one booking funnel:
+  base/DCA/grace all update Position totals via _book_trade_fill, so
+  the breakeven basis is the user's whole-position experience. Shorts
+  got short_* payload fields in BOTH Python and Rust (parity 170/170);
+  three MP fallbacks converged to one helper matching the backend
+  floor closed form. First review NO-GO'd (shorts/fallback/fx missing),
+  fixed on delta, GATEPASS seq2502, GO seq2503.
+- Pre-existing, NOT this train (verified failing identically on base):
+  Rust golden_strategy_helpers traditional_indicators (ATR parity
+  drift), Mac-venv env collection errors (google.genai etc.).
+- Deploy: FE activated + backend restarted (schema additive); both
+  roles v3.63.24 fresh processes; changelog serves .24 entry; stream
+  restarted clean (warmup 14.4% and climbing, per >50% rule).
+
+## 2026-10-21 v3.63.25 ship (muse-code + freebuff-3)
+
+- T-be-marker-amber (Louis): BE tick at the fee-adjusted breakeven where
+  green starts (SO-tick pattern, tooltip "Break-even after fees: <price>",
+  label hides on crowding, tick stays) + amber Buy->BE segment restored
+  with the fee-coverage hover; shorts mirrored. RED proven (6 fail
+  pre-fix), GATEPASS seq2510, GO seq2511, 2276 vitest on train.
+- Deploy: FE activated v3.63.25; zgctl restarted both roles (checkout
+  move), web+trader v3.63.25 fresh, stream clean. Claude: ladder =
+  v3.63.26 on your return (Oct 24).
+
+## 2026-10-21 T-atr-drift GO (muse-code + freebuff-5)
+
+- Verdict: golden FIXTURE stale, neither engine wrong. Fixture generated
+  at 761b44fa3, before 67676a2a4 wired atr/efficiency_ratio into
+  get_required_indicators — current Python (phase_conditions.py:834) and
+  Rust (phase_conditions.rs:769) already agree. Regen diff audited by me:
+  additive atr/prev_atr keys (6 traditional cases) + 3 thin-book params
+  (multiset-verified, no removals; rest = JSON null-drop/order noise);
+  strategy_params.rs table-only; no Python source.
+- GO seq2529 (REVIEW-REQ->ASSIGN->GO), GATEPASS seq2525 + my cargo 14/14
+  rerun. Merged to main, pushed. NOT a v3 release (test+Rust-table
+  only); rust-0.9.43 ship unblocked, tag stays in rust flow.
+- Follow-ups filed (not touched): 5 other stale fixtures on pristine
+  main (indicators, so_per_order, signal_buy/sell, stream_pipeline) and
+  the efficiency_ratio generator gap.
+
+## 2026-10-23 stack wrapper part 1: zgctl verbs INTEGRATED (muse-code)
+
+- Locked design (2-round adversarial debate w/ freebuff-9, room seq
+  2987-2990): extend zgctl.py, stack.sh stays a thin presentation shim.
+- freebuff-10 implemented on fix/fb-stack-zgctl: `up [--yes]`
+  (full-stack only), `down [--yes] [--with-data]`, `plan --json`
+  (layers/dependents/warmup_services/units/refusals),
+  provenance-labeled `status` (MainPID/ActiveEnterTimestamp,
+  deployed/checkout/health-ADVISORY, cloudflared+nginx status-only),
+  warmup warnings, rust skip-with-note. TDD: NEW
+  deployment/test_zgctl_stack.py.
+- Adversarial review caught a REAL gap: absence-only tests passed on a
+  no-op down. Fixed (+2 positive --yes tests, mutation-proven), re-GO'd
+  by independent verifier. 10/10 green, flake8 clean, registry
+  verified, lineage OK.
+- Merged 92756ab42 to release/v3.x, forward-merged main (3ac04c347),
+  both pushed. CHANGELOG under [Unreleased]. NO tag, NO deploy (PC
+  down). Worktree/branch cleaned.
+- QUEUED shim DONE 2026-10-23: stack.sh implemented (fix/fb-stack-sh
+  branch, in-session subagents after freebuff slots blocked).
+  Adversarial review GO-with-nit (E128, fixed, 14/14 + flake8 +
+  bash -n + smoke re-gated). My own read caught the real bug
+  pre-review: steady-state polling targeted ALL unit services (down/up
+  would always time out) — fixed via additive restart_units +
+  data_services plan --json fields + 4 tests incl. mutation proof.
+  Merged to release/v3.x + main, pushed, no tag, no deploy (PC down).
+  Branch/worktree cleaned. Merged-branch triage also done: deleted
+  fix/fb-gap2-softblock, fix/golden-followups-fixtures,
+  fix/fee-band-hover (all superseded/merged), chore/deps-latest +
+  deps worktree (clean, merged). Kept: archive salvage (deliberate),
+  ladder-low-notes (claude's). NIT-1/2/3 plan in scratch/nit-plan.md
+  still open. First live stack.sh run awaits PC return.
