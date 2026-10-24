@@ -339,7 +339,10 @@ class StreamHealthTracker:
             "no_history_key", "short_history", "tail_mismatch",
             "no_desc", "shape_none", "prior_none",
         }
-        if not isinstance(telemetry, dict) or set(telemetry) != counters | {"divert_reasons"}:
+        shapes = {"1", "3", "4", "5"}
+        if not isinstance(telemetry, dict) or set(telemetry) != counters | {
+            "divert_reasons", "prior_none_by_shape",
+        }:
             raise ValueError("stream checkpoint telemetry is invalid")
         if any(
             not isinstance(telemetry[field], int) or isinstance(telemetry[field], bool) or telemetry[field] < 0
@@ -356,7 +359,19 @@ class StreamHealthTracker:
             )
         ):
             raise ValueError("stream checkpoint divert reasons are invalid")
-        self._checkpoint_incr = {**dict(telemetry), "divert_reasons": dict(breakdown)}
+        by_shape = telemetry["prior_none_by_shape"]
+        if (
+            not isinstance(by_shape, dict) or set(by_shape) != shapes
+            or any(
+                not isinstance(by_shape[shape], int) or isinstance(by_shape[shape], bool)
+                or by_shape[shape] < 0
+                for shape in shapes
+            )
+        ):
+            raise ValueError("stream checkpoint prior-none shape counters are invalid")
+        self._checkpoint_incr = {
+            **dict(telemetry), "divert_reasons": dict(breakdown), "prior_none_by_shape": dict(by_shape),
+        }
 
     def record_execution(self, telemetry: dict[str, Any]) -> None:
         required = {

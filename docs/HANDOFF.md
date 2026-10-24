@@ -36,7 +36,91 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 17:12 UTC)
+## Current update (2026-10-24 18:08 UTC)
+
+- **Independent review found two safety issues; both are fixed in the current
+  diff:** Luna flagged that waiting for a flush while holding the candle
+  mutation lock could stall trade processing, and that an unexpected child
+  exception could leave sibling writes running. Requirement replacement now
+  takes the history lock first, then the mutation lock; flush exceptions cancel
+  and join all remaining child tasks. New regressions cover trade processing
+  during a waiting replacement and sibling cleanup after a child error. Focused
+  checks for these cases pass (3 passed, 1 PostgreSQL-only test skipped).
+  A PostgreSQL-backed cancellation/rollback test was added but is skipped
+  because no scratch PostgreSQL URL is configured. Luna re-reviewed the
+  corrected code and returned GO. The focused history/flusher tests passed 45
+  with 3 skipped; flake8 and `git diff --check` are clean. The feature branch's
+  isolated critical path passed 1,929 with 9 skipped in 144.03 seconds.
+  Version consistency, symbol registry, release lineage, and both architecture
+  JSON files verify. The candidate has now been merged into `release/v3.x`; it
+  is not tagged or deployed. The merged release SHA still needs its exact-SHA
+  critical-path run and remaining release checks.
+
+- **History writer backlog is now confirmed worse:** at 17:48 UTC Redis health
+  showed the 20,000-entry buffer full, 291,238 lifetime evictions, 54 deadline
+  hits, and the last fully-drained cycle 42 minutes earlier. It had committed
+  a chunk 24 seconds earlier, so commits continue but cannot catch up. The
+  trader remained near 93% CPU. A restart could lose its in-memory backlog;
+  no restart was made.
+- **Release candidate:** `fix/history-flusher-throughput-v3` started from
+  release-prep SHA `7f587444e15b69015f45f00f9f9a364336a59e6f` and is now merged
+  into `release/v3.x`. It fans out at most two independent per-series
+  transactions under one cycle lock, rotates after deadline-limited cycles,
+  serializes runtime requirement changes without holding the candle mutation
+  lock, and cancels/joins all sibling writes on task failure. Luna gave the
+  corrected diff GO. It remains untagged and undeployed pending exact merged-SHA
+  gates and production backup/deployment readiness.
+- **Checkpoint and warmup telemetry advanced:** Redis showed 9,537 `prior_none`
+  fallbacks, 1.58 GB EVAL arguments, 732 seconds of client EVAL wait across
+  2,442 batches, and 1,967 pending checkpoints. Per-shape telemetry is not
+  deployed yet, so the trigger is still unknown. Warmup, post-deploy trade
+  freshness, and the WebSocket token logging exposure remain unresolved.
+
+- **Lightsail CPU capacity is exhausted:** the active `large_3_0` instance has
+  2 vCPUs and 8 GiB RAM. Five `vmstat` samples at 17:24 UTC showed 33–47% CPU
+  steal. AWS Lightsail CPU metrics sampled through 17:20 UTC stayed near the
+  instance's 30% baseline, with burst capacity around 0.0006%. Memory pressure
+  is not indicated: 4.9 GiB was available and cgroup OOM counters were zero.
+  This is a separate likely contributor to slow trader cycles. The current
+  bundle costs $44/month; `xlarge_3_0` is $84/month with 4 vCPUs and 16 GiB RAM.
+  No resize was made. AWS documentation confirms the 30% baseline is the
+  average across the current plan's two vCPUs; sustained usage above baseline
+  exhausts burst capacity.
+- **Checkpoint full-history work remains substantial:** by 17:37 UTC Redis
+  telemetry showed 8,126 `prior_none` plans, 7,235 completed `diverted`
+  operations, 1.13 GB of EVAL arguments, and 554.7 seconds of client-side EVAL
+  wait time in 2,050 batches. The 891-count difference is consistent with
+  fallback plans not reaching successful completion accounting; repeated
+  delayed checkpoint delivery is also logged. At 17:24 the latest 100 Redis
+  slowlog entries contained 94 EVAL calls, all full-history scripts; this is a
+  latency-biased sample, not a total operation distribution.
+- **Fallback trigger is still not isolated:** `prior_none` can be caused by
+  missing/misaligned retained data on shapes 1, 3, or 4, or an incomplete
+  catch-up run on shape 5. The aggregate counter does not identify which shape
+  dominates. Candidate branch `fix/checkpoint-divert-shape-telemetry-v3` adds
+  bounded per-shape counters without changing checkpoint writes. Focused
+  checkpoint tests pass (21), flake8 passes, and Luna approved the telemetry
+  implementation before this final HANDOFF update.
+  The isolated critical path passed 1,924 tests with 8 skipped. An earlier
+  attempt overlapped another Redis integration run and produced fixture errors;
+  the isolated rerun was clean. Luna's read-only review identified a possible
+  shape-3 optimization if telemetry
+  confirms it is dominant: have Lua return the exact post-slide second start,
+  instead of requiring the local mirror to retain nearly the full window.
+  This is not implemented and needs Python/Rust parity tests before use.
+- **Trading remains degraded:** at 17:37 UTC trader PID 12956 used 91.9% CPU
+  and 1.39 GiB RSS. Warmup reached 22.2% with 3 gaps, zero 429s, zero live gaps,
+  and zero blocked evaluations per minute; it is still incomplete. The
+  account-scoped trade query still shows no fills after deployment (latest
+  remain 09:12:43Z and 09:28:02Z). Do not claim trading recovery.
+- **Next:** release the reviewed diagnostic when restart conditions are
+  acceptable, then use the live shape breakdown to choose a
+  correctness-preserving hot-path fix. Prepare a costed Lightsail capacity
+  decision separately; no bundle change has been authorized or made. Keep
+  checking warmup, fresh account-scoped fills, and checkpoint delivery. The
+  WebSocket token logging exposure remains open.
+
+## Previous update (2026-10-24 17:12 UTC)
 
 - **v3.63.34 is deployed on Lightsail:** tagged commit
   `f1010fdb563621851853c3b483624e0374a77994` was released and deployed with
