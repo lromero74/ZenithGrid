@@ -94,16 +94,15 @@ export function PaperTradingManager() {
 
     try {
       const token = getAccessToken()
-      const response = await authFetch('/api/paper-trading/deposit', {
+      const params = new URLSearchParams({
+        currency: selectedCurrency,
+        amount: String(depositAmount),
+      })
+      const response = await authFetch(`/api/paper-trading/deposit?${params}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          currency: selectedCurrency,
-          amount: depositAmount
-        })
+          'Authorization': `Bearer ${token}`
+        }
       })
 
       if (!response.ok) throw new Error('Deposit failed')
@@ -134,16 +133,15 @@ export function PaperTradingManager() {
 
     try {
       const token = getAccessToken()
-      const response = await authFetch('/api/paper-trading/withdraw', {
+      const params = new URLSearchParams({
+        currency: selectedCurrency,
+        amount: String(withdrawAmount),
+      })
+      const response = await authFetch(`/api/paper-trading/withdraw?${params}`, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          currency: selectedCurrency,
-          amount: withdrawAmount
-        })
+          'Authorization': `Bearer ${token}`
+        }
       })
 
       if (!response.ok) {
