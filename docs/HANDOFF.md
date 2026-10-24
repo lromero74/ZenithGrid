@@ -36,70 +36,56 @@ If this file and reality disagree, fix the file.
   verified rejected. Remaining unexpired credentials in log entries are an
   open exposure; global containment has not been established.
 
-## Current update (2026-10-24 16:53 UTC)
+## Current update (2026-10-24 17:12 UTC)
 
-- **Lightsail remains the only active production host:** Python web, Python
-  trader, Rust web, and the database-backup timer are active. All three health
-  endpoints returned HTTP 200 with `v3.63.33` at 16:53 UTC. Fedora services
-  remain stopped/disabled. No candidate changes are deployed.
-- **Pre-deploy backup check:** PostgreSQL's latest archived WAL at 16:46:33Z
-  was present in S3 at 16 MiB with AES256 encryption. The Oct 24 full dump was
-  present at 370,639,225 bytes, also AES256. This was a presence/integrity
-  check, not a restore drill.
-- **Trading remains severely degraded:** at 16:53 UTC the trader used 94.5%
-  CPU and about 1.48 GiB RSS. Warmup watcher PID 26105 is alive; its 16:52
-  sample showed 28.3% candle coverage (290,040 of 1,024,378 candles),
-  1,192/3,040 series ready, three gaps, zero 429s/live gaps, 1,613 evaluations
-  complete, 1,430 stale cycles, no blocked evaluation in that minute, and
-  capture pending at 3,543. Progress has fluctuated and can regress as
-  requirements refresh. A correctly account-scoped query found zero paper
-  trades in the 30 minutes before 16:53 UTC for accounts 9 and 11; latest
-  trades were 09:12:43Z and 09:28:02Z. Health OK does not mean trading has
-  recovered.
-- **Stream flush and checkpoint pressure remain separate unresolved work:**
-  the 16:27 sample had a 19,999/20,000 history buffer, 145,696 evictions,
-  32/37 deadline-hit flush cycles, 1,564 seconds since a fully drained cycle,
-  and 59 rows in the latest flush. At 16:27, 48 of the latest 50 Redis
-  slow-log entries were legacy full-history EVALs (72.8 ms median, 224.6 ms
-  maximum). `prior_none` trigger remains unidentified. A fresh CPU profile is
-  still blocked by `perf_event_paranoid=4`.
-- **PostgreSQL history writes are another concrete algorithmic hotspot:** the
-  production history table contained 1,072,772 rows. Source tracing found one
-  `INSERT .. ON CONFLICT` round trip per candle inside each series transaction.
-  A candidate now issues bounded multi-row upserts (up to 500 rows on
-  PostgreSQL, 60 on SQLite), preserves sorted lock order and last-input-wins
-  duplicate handling, and trims once after all batches. A 121-row SQLite
-  regression proves three INSERT statements instead of 121; cross-row
-  conflict and later-batch rollback tests cover correctness.
-- **Restart history loading is also being optimized:** the old loader issued
-  one query and materialized one ORM object per stored candle. The candidate
-  batches exact exchange/series requests in groups of 190, streams Core row
-  mappings, and applies each series' own lookback limit. Tests verify one
-  query for 12 series, two queries for 191 series, at most 999 SQLite binds,
-  and zero ORM entity loads. PostgreSQL compilation of a 500-row upsert used
-  7,009 bind parameters, below PostgreSQL's limit.
-- **Release candidate:** merge `d2fd831f59ea734139fe2880322a303b40cd43c1`
-  into the release train was reviewed GO by Luna. Its final selected
-  critical-path run passed 1,844 tests, 10 skipped, and 7 subtests in
-  139.36 seconds. Flake8, shell syntax, release lineage, version consistency,
-  symbol registry, and diff checks passed on that merge SHA. An earlier run
-  had six Redis fixture startup timeouts; the affected production-path tests
-  passed 6/6 in isolation, and the full selector then passed with zero errors.
-  The candidate includes bounded candle-history reads/upserts and the
-  configurable Lightsail health wait. It remains undeployed. The versioned
-  release SHA still requires its own exact-SHA review and gates before deploy.
-  The shipper's old 60-second backend health window was shorter than the
-  observed 3m startup. A red-first verifier test now covers more than 12 failed
-  probes; the shipper waits up to 420 seconds by default and accepts a
-  positive-integer `HEALTH_TIMEOUT_SECONDS` override. The focused shipper test
-  and `bash -n` passed.
-- **Release gate:** require exact-SHA review, a green selected critical path,
-  and static gates on the versioned release SHA before deployment. After the
-  app-only restart, track warmup and account-scoped paper trades; do not claim
-  recovery until both warmup and trading are verified. Continue instrumenting
-  the checkpoint `prior_none` branches; do not attribute the sustained CPU to
-  one cause until measured. Rust web `rust-0.9.45` is active, but Python still
-  owns trader execution and Rust stream remains paused.
+- **v3.63.34 is deployed on Lightsail:** tagged commit
+  `f1010fdb563621851853c3b483624e0374a77994` was released and deployed with
+  `--app-only`; no database migrations ran. Python web and trader health, plus
+  Rust web health, returned HTTP 200 and `v3.63.34` at 17:08 UTC. The Rust
+  binary remains `rust-0.9.45` and its service was not restarted; the health
+  version reflects the updated checkout tag. Fedora's user services were
+  inactive and its app/database/Redis ports had no listeners before deploy.
+- **Trader restart is healthy by endpoint but recovery is not established:**
+  Python trader PID 12956 started at 17:04:52 UTC; application startup completed
+  at 17:08:10. At 17:12 it used 83.7% CPU and about 1.13 GiB RSS, down from
+  94.5% CPU before deploy, but it remains high during warmup and the sample is
+  too early to attribute improvement to this release. On shutdown, the old
+  trader logged that 2,129 buffered candles could not be persisted before its
+  flush deadline. The new process is repairing history; verify recovery before
+  treating this as harmless or complete.
+- **Warmup watcher is active:** the post-deploy watcher runs as local PID 85480
+  and writes `/tmp/zenithgrid-v3.63.34-post-deploy-warmup.log`. Its 17:11 sample
+  showed 11.7% candle coverage (121,439/1,034,103), 584/3,111 series ready,
+  1,167 gaps, zero 429s/live gaps, zero evaluations complete, two stale cycles,
+  one blocked evaluation/minute, and zero capture/pending work. At 17:08 it had
+  1,440 gaps; gap count is falling while the readiness percentage fluctuates.
+  Warmup is incomplete.
+- **Trading is still unverified:** a correctly account-scoped query at 17:12
+  found zero paper trades in the preceding 30 minutes for accounts 9 and 11;
+  their latest trades remain 09:12:43Z and 09:28:02Z. Health 200 and three
+  reported bot-cycle entries do not establish fresh trading.
+- **Backups were present before deploy:** WAL segment
+  `00000001000000020000000C`, archived at 16:56:03Z, was present in S3 at
+  16 MiB with AES256; the Oct 24 full dump was present at 370,639,225 bytes
+  with AES256. This was an object check, not a restore drill.
+- **Release verification:** exact versioned SHA `f1010fdb563621851853c3b483624e0374a77994`
+  received Luna GO. The selected critical path passed 1,844 tests, 10 skipped,
+  and 7 subtests in 140.32 seconds; flake8, shell syntax, release lineage,
+  version consistency, symbol registry, JSON, and diff checks passed. The
+  frontend built successfully; Vite printed the existing 10-month Browserslist
+  data notice. The Lightsail shipper's seven-minute health window passed.
+- **Remaining hot spots and risks:** the 16:27 Redis slowlog still showed 48
+  full-history checkpoint EVALs among 50 entries (72.8 ms median, 224.6 ms
+  max); the `prior_none` trigger remains unknown. The current process could not
+  be profiled with `perf` because `perf_event_paranoid=4`; a five-second
+  `strace -c` showed Redis send/receive syscalls but did not explain Python CPU.
+  Token-bearing WebSocket query URLs remain an open logging exposure; see the
+  security follow-up above. Rust still does not own trading; its stream stays
+  paused pending its parity, shared REST, canary, and rollback gates.
+- **Next:** keep the warmup watcher running through completion, verify multiple
+  current bot cycles and fresh account-scoped paper trades, and investigate the
+  2,129 unpersisted shutdown candles plus the still-high trader CPU. Do not
+  claim performance or trading recovery from health endpoints alone.
 
 ## Previous update (2026-10-24 15:01 UTC)
 
