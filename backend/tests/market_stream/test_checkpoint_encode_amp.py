@@ -65,7 +65,7 @@ def _history(length: int, product_id: str = "BTC-USD") -> tuple[ClosedCandle, ..
 
 @contextmanager
 def _counting_encodes():
-    """Count _encode_candle CALLS, which is what the profile shows growing.
+    """Count candle encodings requested by the checkpoint planner.
 
     Counting json.dumps would be misleading: the _encode_fields lru_cache has a
     100% hit rate here precisely BECAUSE the same window is re-encoded over and
@@ -75,24 +75,22 @@ def _counting_encodes():
     which grows with the window whether or not it serialises. py-spy attributes
     the growing share of samples to _encode_candle, i.e. the call, not json.dumps.
 
-    It patches candle_encoding._encode_candle, NOT checkpoint._encode_candle.
-    The encoder moved to its own module; checkpoint re-imports the name, so
-    patching the re-exported alias does not affect the already-bound name the
-    memo actually calls. Getting that wrong makes these guards silently
-    decorative - they passed with the memo entirely removed.
+    Patch the checkpoint module's imported encoder, which the planner uses
+    for changed token slices. The full-window memo has a separate regression
+    below, since counting encoder calls cannot detect its per-candle lookups.
     """
     counter = {"n": 0}
-    original = ce._encode_candle
+    original = cp._encode_candle
 
     def counting_encode(candle):
         counter["n"] += 1
         return original(candle)
 
-    ce._encode_candle = counting_encode
+    cp._encode_candle = counting_encode
     try:
         yield counter
     finally:
-        ce._encode_candle = original
+        cp._encode_candle = original
 
 
 async def _measure_encodes(store, length: int) -> int:
@@ -165,11 +163,60 @@ async def test_growing_window_does_not_re_encode_unchanged_candles(real_market_s
     with _counting_encodes() as counter:
         await store.save_checkpoints((window[-1],), histories={series: window})
 
-    assert counter["n"] <= 2, (
+    assert counter["n"] <= 33, (
         f"appending ONE close to a {length}-candle window performed "
         f"{counter['n']} _encode_candle calls; only the appended candle is new, so "
-        "anything above ~2 means the whole window is re-encoded on every flush"
+        "anything above the bounded token-suffix budget means the full window was encoded"
     )
     # and the values written are still real encodings of the real candles
     encoded = {ce._encode_candle(c) for c in history}
     assert encoded and all(isinstance(e, str) and e.startswith('{"v":2') for e in encoded)
+
+
+@pytest.mark.asyncio
+async def test_incremental_flush_does_not_encode_the_full_retained_window(
+    real_market_stream_redis, monkeypatch,
+):
+    """The successful incremental path must only request a small token slice.
+
+    Counting calls to ``_encode_candle`` alone misses the old hot loop: the
+    window memo still visited every retained candle, did a dictionary lookup,
+    and rebuilt a full tuple on each close. Record the lengths passed to that
+    whole-window memo so the guard covers traversal and allocation too.
+    """
+    series = ("BTC-USD", "ONE_MINUTE")
+    length = 1440
+    store = cp.CandleCheckpointStore(real_market_stream_redis)
+    store.set_history_capacities({series: length})
+    window = _history(length)
+    await store.save_checkpoints((window[-1],), histories={series: window})
+
+    memo_encode = cp.EncodedWindowMemo.encode
+    requested_lengths = []
+
+    def observe_memo_request(memo, key, entries):
+        requested_lengths.append(len(entries))
+        return memo_encode(memo, key, entries)
+
+    monkeypatch.setattr(cp.EncodedWindowMemo, "encode", observe_memo_request)
+    encode_candle = cp._encode_candle
+    encoded_count = {"n": 0}
+
+    def count_candle_encodes(candle):
+        encoded_count["n"] += 1
+        return encode_candle(candle)
+
+    monkeypatch.setattr(cp, "_encode_candle", count_candle_encodes)
+    for step in range(5):
+        window = window[1:] + (_candle(BASE_START + (length + step) * ONE_MINUTE),)
+        await store.save_checkpoints((window[-1],), histories={series: window})
+
+    assert store.incremental_telemetry()["incremental"] == 5
+    assert max(requested_lengths, default=0) <= 16, (
+        "the incremental checkpoint hot path requested full retained histories: "
+        f"lengths={requested_lengths}"
+    )
+    assert encoded_count["n"] <= 5 * 33, (
+        "a five-close incremental flush encoded work proportional to window size: "
+        f"{encoded_count['n']} candle encodes for a {length}-candle window"
+    )
