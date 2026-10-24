@@ -40,9 +40,15 @@ shape 1. Checkpoint EVAL arguments totaled about 582.6 MB across 3,018
 batches, with 568.3 seconds of cumulative client-side EVAL time. A recent
 slowlog sample contained 95 full-history EVALs among 100 slow commands (47.4
 ms mean, 87.6 ms max). The v3.63.36 Shape-4 sparse-amendment fix is deployed.
-The Shape-5 sparse catch-up candidate's selected critical path passed 1,809
-tests with 9 skipped, and its three isolated-Redis regressions pass. Claude's
-exact-SHA review is pending; the candidate is not released. The durable
+The Python Shape-5 candidate anchors on the descriptor tail and counts actual
+retained closes after it. Its `capacity - K` append bound applies to those
+retained rows plus the incoming close; elapsed interval gaps establish the
+timeline only and do not consume capacity. The updated selected critical path
+passed 1,809 tests with 9 skipped, including a Redis regression for a
+nine-interval gap with one retained missed candle. This Python candidate
+remains local and unreleased. A separate Rust parity worktree has its own
+ordering guard and Redis regressions; those Rust changes are not included in
+this Python candidate. The durable
 history buffer was at its 20,000-row ceiling in the 20:14 snapshot, with 29
 flush-deadline hits, a 15.92-second latest flush call, and 188 seconds since a
 fully drained cycle, with no reported dropped rows or write failures. Logs at

@@ -75,16 +75,16 @@ def test_decide_shape_reads_the_descriptor():
     assert decide(candle_start=660, desc=over, capacity=10, interval=60) is None
     tiny = FlushDescriptor(digest="0" * 16, hlen=1, head=60, second=None, tail=60, tail_raw="t")
     assert decide(candle_start=120, desc=tiny, capacity=1, interval=60) is None
-    # Catch-up (C-107/C-115): a multi-close jump with exact interval
-    # multiple and lag <= capacity - K is shape 5; non-multiples, backward
-    # jumps, and jumps past the token-retention bound divert. (K = 16, so a
+    # Catch-up (C-107/C-115): an exact multi-interval jump selects a shape-5
+    # candidate; candidate preparation applies capacity - K to actual retained
+    # rows after the descriptor tail, not elapsed empty buckets. (K = 16, so a
     # cap-10 window can never catch up — the suffix needs retained room.)
     from app.market_stream.checkpoint import _TOKEN_SUFFIX_LEN as k
 
     assert decide(candle_start=420, desc=desc, capacity=32, interval=60) == 5
     assert decide(candle_start=421, desc=desc, capacity=32, interval=60) is None
     assert decide(candle_start=240 + (32 - k) * 60, desc=desc, capacity=32, interval=60) == 5
-    assert decide(candle_start=240 + (32 - k + 1) * 60, desc=desc, capacity=32, interval=60) is None
+    assert decide(candle_start=240 + (32 - k + 1) * 60, desc=desc, capacity=32, interval=60) == 5
     assert decide(candle_start=240 + 11 * 60, desc=desc, capacity=10, interval=60) is None
 
 

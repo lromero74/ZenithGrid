@@ -37,7 +37,31 @@ If this file and reality disagree, fix the file.
   here. The post-deploy placeholder probe confirmed suppression; keep checking
   new logs and review log retention/access.
 
-## Current update (2026-10-24 20:25 UTC)
+## Current update (2026-10-24 21:13 UTC)
+
+- **Lightsail observations (19:45–21:10 UTC):** the 2-vCPU
+  `large_3_0` instance averaged about 30% CPU while BurstCapacityPercentage
+  was effectively zero. Guest `vmstat` samples showed 33–53% steal; the
+  trader process used about 88.7% CPU and 1.25 GiB RSS. This is a pressured
+  host snapshot, not a recovery signal or a root-cause finding.
+- **Warmup and execution remain incomplete:** the target count shifted from
+  3,051 to 2,393 and then 2,394 while reported progress fell from 33.4% to
+  24.2%. At 21:13 UTC, warmup showed 858/2,394 ready, 14 gap series, 10 live
+  gaps, zero 429s, 2,282 evaluations complete, 3,902 stale observations, and
+  one blocked evaluation/minute. Execution telemetry showed 1,434/1,650 active
+  routes and 3,769 renewal losses; 9/11 paper accounts had no trade since
+  restart. These are observations; no trading recovery is claimed.
+- **Shape-5 candidate status:** baseline Python candidate `25fb2f0` is
+  committed locally on `fix/checkpoint-shape5-sparse-v3`, but not pushed or
+  released. The elapsed-gap follow-up and nine-interval Redis regression are
+  uncommitted in that Python worktree; its selected critical path passed
+  1,809 tests with 9 skipped. In a
+  separate Rust parity worktree, the eviction-window ordering guard and two
+  Redis regressions are uncommitted; Rust workspace tests, formatting, and
+  Clippy passed on required `origin/main` base `f5e134d38`. Review both sides
+  before integration.
+
+## Previous update (2026-10-24 20:25 UTC)
 
 - **v3.63.36 is deployed on Lightsail.** Python web and trader are active at
   `:8100`/`:8101`; the native Rust web service is active at `:8200`. All three

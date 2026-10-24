@@ -393,6 +393,35 @@ async def test_sparse_shape5_catch_up_stays_incremental(redis_server, monkeypatc
             len(expected), expected[0].start, expected[1].start, latest.start,
         )
 
+        elapsed_series = ("ELAPSED-SPARSE-CATCHUP-USD", "ONE_MINUTE")
+        store.set_history_capacities({elapsed_series: capacity})
+        elapsed_initial = tuple(
+            _candle(BASE + i * 60, f"{100 + i % 7}.0", elapsed_series[0])
+            for i in range(capacity)
+        )
+        await store.save_checkpoints(
+            (elapsed_initial[-1],), histories={elapsed_series: elapsed_initial},
+        )
+        elapsed_before = store.incremental_telemetry()
+        # Nine buckets elapsed, but only one candle was retained. The
+        # actual append size is two, within cap - token suffix (8).
+        elapsed_missed = _candle(elapsed_initial[-1].start + 8 * 60, "111.0", elapsed_series[0])
+        elapsed_latest = _candle(elapsed_initial[-1].start + 9 * 60, "112.0", elapsed_series[0])
+        elapsed_expected = (*elapsed_initial[2:], elapsed_missed, elapsed_latest)
+        await store.save_checkpoints(
+            (elapsed_latest,), histories={elapsed_series: elapsed_expected},
+        )
+        elapsed_after = store.incremental_telemetry()
+        assert elapsed_after["prior_none_by_shape"]["5"] == elapsed_before["prior_none_by_shape"]["5"], elapsed_after
+        assert elapsed_after["incremental"] == elapsed_before["incremental"] + 1, elapsed_after
+        assert await client.lrange(store.history_key(*elapsed_series), 0, -1) == [
+            _encode_candle(candle) for candle in elapsed_expected
+        ]
+        elapsed_desc = store._flush_desc[elapsed_series]
+        assert (elapsed_desc.hlen, elapsed_desc.head, elapsed_desc.second, elapsed_desc.tail) == (
+            capacity, elapsed_expected[0].start, elapsed_expected[1].start, elapsed_latest.start,
+        )
+
         unordered_series = ("UNORDERED-CATCHUP-USD", "ONE_MINUTE")
         store.set_history_capacities({series: capacity, unordered_series: 100})
         unordered_initial = tuple(

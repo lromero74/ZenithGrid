@@ -463,11 +463,11 @@ def decide_incremental_shape(
 
     Same-start always amends (shape 4): LSET is harmless over identical
     bytes and fixes changed ones, while a blind resend NO-OP could skip a
-    same-start correction the retained window already adopted. A multi-close
-    jump with an exact interval multiple is a catch-up append (shape 5),
-    bounded by capacity - K (the suffix token needs K entries ending at the
-    old tail, so the lag must leave them retained) so one flush never turns
-    the whole window over."""
+    same-start correction the retained window already adopted. An exact
+    multi-interval jump selects a catch-up candidate (shape 5); the retained
+    rows after the attested tail determine its actual append size and whether
+    the capacity - K bound is satisfied. Elapsed empty buckets do not count
+    toward that bound."""
     if desc is None or capacity < 1 or desc.hlen < 1 or desc.hlen > capacity:
         return None
     if candle_start == desc.tail:
@@ -483,7 +483,10 @@ def decide_incremental_shape(
         if desc.second is None:
             return None
         return 3
-    if lag <= capacity - _TOKEN_SUFFIX_LEN:
+    # The retained mirror may contain far fewer candles than elapsed time
+    # buckets. Keep shape 5 eligible here and let candidate preparation apply
+    # the capacity bound to actual rows after the descriptor-tail anchor.
+    if capacity - _TOKEN_SUFFIX_LEN >= 2:
         return 5
     return None
 
