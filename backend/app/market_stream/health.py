@@ -377,15 +377,20 @@ class StreamHealthTracker:
         required = {
             "enabled", "target_routes", "active_routes", "renewal_running",
             "activation_failures", "renewal_failures", "renewal_losses", "handback_failures",
+            "renewal_sweep_seconds", "renewal_sweep_max_seconds",
         }
         if not isinstance(telemetry, dict) or set(telemetry) != required:
             raise ValueError("stream execution telemetry is invalid")
         if telemetry["enabled"] is not True or not isinstance(telemetry["renewal_running"], bool):
             raise ValueError("stream execution telemetry state is invalid")
-        for field in required - {"enabled", "renewal_running"}:
+        for field in required - {"enabled", "renewal_running", "renewal_sweep_seconds", "renewal_sweep_max_seconds"}:
             value = telemetry[field]
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError("stream execution telemetry counters must be non-negative integers")
+        for field in ("renewal_sweep_seconds", "renewal_sweep_max_seconds"):
+            value = telemetry[field]
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value < 0:
+                raise ValueError("stream execution renewal sweep durations must be finite and non-negative")
         if telemetry["active_routes"] > telemetry["target_routes"]:
             raise ValueError("stream execution active routes exceed target routes")
         self._execution = {

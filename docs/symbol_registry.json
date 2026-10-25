@@ -2769,7 +2769,8 @@
         "activate_and_acquire",
         "lease_key",
         "release",
-        "renew"
+        "renew",
+        "renew_batch"
       ]
     },
     "functions": [

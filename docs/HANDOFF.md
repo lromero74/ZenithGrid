@@ -4,6 +4,90 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+## 2026-10-25 route lease renewal performance candidate
+
+- The candidate was committed as `9c53a7f024fab8cd86c245a77b3c62c0405d6195`
+  on `perf/v3-route-lease-renew-batch`, based on
+  `5bfcccfe318aa09292d4c87aac67f8e6b79fb0bb` from `origin/release/v3.x`.
+  It was merged into and pushed on `release/v3.x` at
+  `052c561495404cb51d6aa98f3596efda46bd6111`. The forward merge to `main` is
+  recorded in this integration branch. No tag, production restart, or
+  deployment has occurred.
+- Parent-provided Lightsail evidence at 05:28 UTC showed 1,007 target routes,
+  984 active routes, 916 renewal losses, and 3 renewal command failures, with
+  repeated `Stream route lease lost ... missing` logs. The source renewal loop
+  slept 10 seconds and then awaited one Redis EVAL per route serially; lease
+  TTL was 180 seconds. A sweep exceeding the TTL can plausibly expire leases
+  before the tail routes renew, but this has not been confirmed as the sole or
+  actual production cause. That read-only sample showed Python trader PID
+  107906 at 93.7% CPU / 1.42 GiB and 35–52% guest CPU steal.
+- Read-only production samples supplied by the orchestrator: at 05:31, route
+  losses were 952 with 1,007/1,007 active. The history buffer was full at
+  20,000 rows (531,725 evictions, 2 failures, 122 deadlines, 1,251 seconds
+  since a full drain); checkpoint EVAL arguments were 3.63 GB / 1.846e9 usec.
+  At 06:32, trader PID 107906 used 95.1% CPU / 1.47 GiB, host steal was
+  44–67%, history remained full (881,456 evictions, 6 failures, 195 deadlines,
+  2,908 seconds since full drain), and checkpoint EVAL arguments were 5.48 GB
+  / 2.753e9 usec. Route losses reached 1,274 with 1,004/1,007 active;
+  warmup was 66.7% and incomplete. Account-scoped SQL showed no account 1 or
+  paper account 3 trades since the trader started at 03:47:34 UTC. These
+  samples do not establish the route-renewal loop as the production cause and
+  do not establish restart/deploy safety; no restart or deploy was performed.
+- Latest read-only Lightsail sample supplied by the orchestrator at 06:47:32
+  UTC: stream sequence gaps were zero, while the durable history buffer was
+  still full at 20,000 rows (973,245 evictions, 8 write failures, 214 flush
+  deadlines, last flush 38.7 seconds ago with 4,333 rows, last complete drain
+  3,845 seconds ago). Checkpoint EVAL was 5.96 GB / 9,718 batches /
+  2.971e9 usec. Route renewals showed 1,006/1,007 active, 1,435 losses, and
+  11 failures. Warmup remained incomplete at 50.4% (476,242/945,502 candles;
+  1,784/2,382 series), and CPU steal was 33–45%. The trade query failed due
+  to an incorrect schema column name; a corrected account-scoped query of
+  `trading.trades.timestamp` later confirmed zero rows since trader start
+  03:47:34 UTC for account IDs 1 and 3. Production remains no-restart due to
+  the unsafe full history buffer. These
+  observations do not establish a cause for the route losses.
+- The candidate pipelines routes in groups of at most 64 using a Redis
+  `pipeline(transaction=False)` of independent fenced Lua EVALs, reducing
+  client round trips while Redis still executes each Lua command serially. It
+  requests per-command results with `raise_on_error=False`, so one Redis
+  command error does not hide successful renewals for other routes. The
+  controller rechecks fence object identity before applying every result,
+  isolates failures by
+  scope, and records latest/max sweep duration in execution health. A bounded
+  `gather` fallback remains for alternate lease implementations without batch
+  support. The concurrency regression first reproduced the old serial behavior
+  (one in-flight renewal where two were expected), then passed on the bounded
+  fallback. Separate tests cover pipeline response mapping, isolated errors,
+  cancellation safety, and replacement-fence safety. The 64-route cap test
+  exercises fallback concurrency; it does not directly assert pipeline chunk
+  count, which is bounded in the implementation. Focused
+  controller, lease, health, supervisor, and paper-canary tests passed (382
+  tests). The selected critical path passed 4,154 tests, with 10 skipped and
+  3 xfailed. Release lineage, version consistency, symbol registry,
+  architecture JSON parse, changed-file Flake8, and `git diff --check` passed.
+  This establishes the bounded pipeline structure, not reduced Redis server CPU or runtime latency;
+  production sweep telemetry is needed after any future deployment to measure
+  actual margin under the 180-second lease TTL.
+- Symbol-registry timing note: the required `--check renew_batch` was run
+  after adding the helper (missed preflight); it found this single definition.
+  The snapshot was then regenerated and `--verify` passed.
+- Independent Luna review returned GO for code diff SHA
+  `8ee7f2d6977933df1571e786f245f1e04be157c56f8242f2ff69bf0098f8fe32` on
+  base `5bfcccfe318aa09292d4c87aac67f8e6b79fb0bb`. Review confirmed fencing,
+  per-route result handling, error isolation, cancellation, and telemetry.
+  Coverage note: the batch-cap test exercises the bounded gather fallback;
+  it does not directly assert pipeline chunk count. Luna judged this
+  non-blocking. Post-commit selector passed on feature commit
+  `9c53a7f024fab8cd86c245a77b3c62c0405d6195`: 4,154 passed, 10 skipped,
+  3 xfailed. Lineage, version consistency, symbol registry, architecture JSON,
+  changed-file Flake8, and diff checks passed. The post-merge selector on
+  `release/v3.x` passed 4,154 tests, 10 skipped, and 3 xfailed; lineage,
+  version, registry, architecture JSON, changed-file Flake8, and diff checks
+  passed on that merge. Do not infer a
+  runtime speedup or confirmed production fix from operation-count/pipeline-
+  structure tests alone; production remains unsafe to restart while the
+  history buffer is full.
+
 ## Keep this file current (required)
 
 Whoever works on the project updates this file **as they go**, not only at the
