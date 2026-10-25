@@ -2247,3 +2247,43 @@ the live trader keeps running. Speedup = Python / Rust (higher is better).
 | `GET /api/users/display-name/check` | 14.203 / 16.963 | 1.169 / 6.506 | 12.1x | 560.6 | 4961.7 |
 | `GET /api/users/search` | 16.132 / 20.984 | 1.128 / 4.522 | 14.3x | 491.4 | 5239.9 |
 | `GET /api/version` | 3.089 / 12.96 | 1.081 / 4.598 | 2.9x | 1775.5 | 5634.5 |
+
+## Rust checkpoint planner operation counts (2026-10-25)
+
+The internal CandleStore flush now borrows the latest-excluded history slice;
+it no longer clones H retained candles into a pre-image vector. CandleStore's
+append path validates a strictly newer candle before push. Its replacement
+path sorts, validates one series, and rejects duplicate starts before storing;
+`history()` exposes only a read-only slice. The trusted checkpoint entrypoint
+is crate-private and documented for those slices only. Public caller-provided
+checkpoint histories still scan every row for identity, timestamp, and
+alignment.
+
+The unit operation-count regression exercises the actual checkpoint command at
+H=64, 1,024, and 16,384. For shapes 1/3/4/5, the public path records exactly
+2H validation row visits while the trusted path visits at most two boundary
+rows. Shape 5 uses at most `ceil(log2(H)) + 1` anchor probes. Both paths encode
+only bounded suffixes for the latest-only command, and tests compare their
+packed commands and next descriptors. At H=16,384 the strict validation count
+is 32,768; trusted validation remains two visits. The tests also verify that a
+malformed middle row is rejected by strict public validation. These counts
+measure planner work, not Redis Lua CPU.
+
+Separate no-descriptor shape-3 regressions verify capacities 2 and 3 against
+the exact command digest. Both reproduced Luna's NO-GO: after evicting the old
+head, the hash must exclude the new retained head as well. The planner now
+selects at most `min(K-1, H-2)` old rows for shape 3; shape 1 retains its
+distinct `min(K-1, H-1)` formula.
+
+Normal shapes 1/3/4 therefore use O(K) encoding and O(1) boundary validation,
+where K is the fixed suffix-token width. Shape 5 uses O(log H) anchor search
+plus O(lag + K) work to encode the missed candle run and suffix windows; its
+retained descriptor edges are read directly. Full sends, forced heals,
+diverts, and declined-script fallback retain O(H) full-history encoding for
+parity and repair.
+
+This is deterministic client-side operation-count evidence, not a wall-clock
+benchmark or a production performance result. Measure planner CPU and
+allocations separately from Redis EVAL latency on Lightsail with representative
+series counts, capacities, and catch-up lengths before claiming production
+latency improvement.

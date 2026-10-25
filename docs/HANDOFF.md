@@ -3357,6 +3357,32 @@ shared list so agents can see them. State:
   trades dated 2026-10-25. Health HTTP 200 is not evidence of trading recovery.
 - The 03:11 UTC full PostgreSQL backup uploaded and verified successfully in
   S3; `zenithgrid-db-backup.timer` is enabled and waiting for its next run.
-- Keep working on the Python trader’s measured CPU/history bottlenecks and the
-  Rust checkpoint planner’s O(H) trusted-path scan. Rust serves 306/400 API
-  routes (76.5%), while Python still owns the live trader and scheduled jobs.
+- At this sample, the Rust checkpoint planner still had an O(H) trusted-path
+  scan. The later 05:08 update below records the bounded-work candidate and
+  its gates. Keep working on the Python trader’s measured CPU/history
+  bottlenecks; Rust serves 306/400 API routes (76.5%), while Python still owns
+  the live trader and scheduled jobs.
+
+## 2026-10-25 05:08 UTC Rust checkpoint planner candidate
+
+- Lightsail remains the only active production host. The latest recorded host
+  state is Python `v3.63.37` web/trader plus Rust web `rust-0.9.45`; the Rust
+  stream is inactive. This candidate has not been merged, released, or deployed.
+- An uncommitted candidate is under test/in progress in the isolated worktree
+  `perf/rust-checkpoint-bounded-window-rebased`, based on
+  `1cab31107cdba5cd50e38598835189e62a6ec695`. It removes the per-close
+  pre-image clone, bounds shape 1/3/4 suffix encoding, and uses logarithmic
+  anchor lookup for shape 5. Public history saves retain strict full scans;
+  full-send and fallback/heal paths remain O(H).
+- Client-side operation-count tests at H=64, 1,024, and 16,384 show strict
+  validation at 2H row visits, trusted validation at no more than two boundary
+  visits, and shape-5 binary search within `ceil(log2(H)) + 1` probes. Trusted
+  and public paths produce the same packed commands and descriptors. Rust
+  unit tests and focused checkpoint, pipeline, and service parity tests pass.
+  This is not a production latency benchmark; planner CPU/allocations still
+  need measurement on Lightsail, separate from Redis EVAL latency.
+- Luna's NO-GO #4180 found a short-window stateless shape-3 suffix digest bug
+  at capacities 2 and 3. Separate failing regressions reproduced both cases;
+  shape 3 now excludes the evicted and new head rows, and both regressions plus
+  the full listed Rust gates pass. This candidate awaits a fresh exact-SHA
+  reviewer verdict; production remains unchanged.

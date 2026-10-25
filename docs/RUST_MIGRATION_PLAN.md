@@ -11,18 +11,14 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production state and the Rust stream readiness gate are tracked in
-[`docs/HANDOFF.md`](HANDOFF.md). Lightsail runs Python `v3.63.36` and Rust web
-`rust-0.9.45`; Python web/trader and Rust web are active, while Rust stream is
-inactive. The reviewed `v3.63.37` release tag points to
-`894458c2239660475cb77d04373a7d2e7fbac44e`; it includes the Python Shape-5
-checkpoint change and Uvicorn credential-log fix, but has not been deployed.
-The forward-merge to `main` is local and has not been pushed. Fedora remains
-stopped. The route ledger has 401 entries including one non-API route: 306/400
-API routes are Rust-served and parity-covered (76.5%), while 94 remain
-Python-only. This route percentage does not measure scheduled-job or
-trading-engine migration.
+[`docs/HANDOFF.md`](HANDOFF.md). Its latest recorded sample has Lightsail
+running the Python `v3.63.37` web/trader and Rust web `rust-0.9.45`; Rust stream
+is inactive, and Fedora is stopped. The route ledger has 401 entries including
+one non-API route: 306/400 API routes are Rust-served and parity-covered
+(76.5%), while 94 remain Python-only. This route percentage does not measure
+scheduled-job or trading-engine migration.
 
-At the latest production sample (22:19 UTC), warmup was 32.0% (1,043/2,372
+At the earlier 22:19 UTC production sample, warmup was 32.0% (1,043/2,372
 required series ready) with 107 gap series. An account-scoped query found no
 trade row on any account since the 19:46 trader start. The trader used 92% CPU
 and about 1.30 GiB RSS while guest CPU steal was 46%; health showed 11/30 stale
@@ -35,6 +31,16 @@ full, with 529,137 evictions, 179 deadline hits, 6 write failures, and 1,117
 seconds since a complete drain. Buffer evictions are not counted by the
 `write_dropped` metric. Do not restart the trader until the backlog has been
 safely persisted or recovered.
+
+The Rust trusted incremental checkpoint planner now has an uncommitted
+candidate on `perf/rust-checkpoint-bounded-window-rebased`. It borrows
+CandleStore history, validates only its trusted boundaries, uses bounded
+suffixes for shapes 1/3/4, and binary-searches the shape-5 anchor. Public saves
+retain strict full-history validation; full sends and fallback/heal paths keep
+O(H) encoding. Rust unit operation counts and checkpoint parity tests pass, but
+the candidate has not been merged, released, or deployed. Production still
+runs the Python `v3.63.37` trader. See [`docs/RUST_PERF.md`](RUST_PERF.md) for
+the reproducible operation counts and the remaining Lightsail benchmark gap.
 
 The Python Shape-5 checkpoint change from `b152d8b9` is included in the
 reviewed and tagged `v3.63.37` release (`894458c2`), but that release is not

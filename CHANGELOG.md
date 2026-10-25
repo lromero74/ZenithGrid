@@ -9,8 +9,10 @@
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 - Plan Python incremental candle checkpoints from bounded trusted history
   snapshots, while keeping full validation on public saves and full-history
-  healing for declined or forced writes. The Rust checkpoint path remains
-  O(H) and still needs parity work.
+  healing for declined or forced writes. Rust now uses borrowed CandleStore
+  history on its internal incremental path, with bounded suffix planning and
+  logarithmic shape-5 anchor lookup; capacity-2/3 shape-3 digests exclude the
+  evicted/new head correctly, while public saves retain strict validation.
 - Group bounded durable candle-history writes across series in atomic
   transactions with deterministic lock ordering and retry retention.
 - Verify the exact projected retained head and second candle before an

@@ -1182,7 +1182,7 @@ impl Actor {
             self.dirty.remove(key);
         }
         let mut latest = Vec::with_capacity(series.len());
-        let mut histories = HashMap::new();
+        let mut histories: HashMap<_, &[ClosedCandle]> = HashMap::new();
         for (p, t) in series {
             let history = self.pipeline.store.history(&p, &t);
             // No candles yet: nothing to save, stays clean.
@@ -1197,7 +1197,7 @@ impl Actor {
                 // unflushed latest is always split out here. Flushes with no
                 // new close (retries) decline into a full-send heal when the
                 // pre-image no longer matches; same end state, just slower.
-                let pre_image = history[..history.len() - 1].to_vec();
+                let pre_image = &history[..history.len() - 1];
                 histories.insert((p, t), pre_image);
             }
         }
@@ -1211,7 +1211,12 @@ impl Actor {
         };
         let summary = self
             .checkpoints
-            .save_checkpoints_isolated(&latest, &histories, Some(CHECKPOINT_FLUSH_TIMEOUT), mode)
+            .save_checkpoints_isolated_trusted(
+                &latest,
+                &histories,
+                Some(CHECKPOINT_FLUSH_TIMEOUT),
+                mode,
+            )
             .await;
         self.history_committed
             .extend(summary.written.iter().cloned());
