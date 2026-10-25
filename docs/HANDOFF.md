@@ -3386,3 +3386,19 @@ shared list so agents can see them. State:
   shape 3 now excludes the evicted and new head rows, and both regressions plus
   the full listed Rust gates pass. This candidate awaits a fresh exact-SHA
   reviewer verdict; production remains unchanged.
+
+## 2026-10-25 05:19 UTC follow-up status
+
+- Rust checkpoint candidate commit `15649f908` received Luna exact-diff GO
+  #4187 and orchestrator GATEPASS #4189 for patch SHA
+  `d6cf7528295e758246161ff35b7813cb2e155d73c074bda1bb36250eba932f81`.
+  Post-commit all-target Rust tests, formatting, strict Clippy, and diff
+  fingerprint gates passed. It is merged locally in integration commit
+  `c5dc583aaf6f44db26b734b98fac7bfd9d389736` and is not yet pushed to
+  `origin/main` or deployed.
+- The PnL by-pair screenshot's asymmetric ticks match the pre-fix v3.63.37
+  source. Read-only production verification found `index.html` and the Bots
+  chunk byte-for-byte identical to a clean build of v3.63.38, which contains
+  the symmetric domains and explicit zero ticks. This points to an already
+  open browser tab retaining its earlier bundle; ask for a hard reload before
+  changing chart code. No app service restart was done.
