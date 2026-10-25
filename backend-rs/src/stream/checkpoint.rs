@@ -43,6 +43,11 @@ pub const DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH: u64 = 1 << 20;
 pub const FORCED_HEAL_INTERVAL_SECS: u64 = 600;
 pub const FORCED_HEAL_CAP_PER_CALL: usize = 100;
 
+#[cfg(test)]
+thread_local! {
+    static CANDLE_ENCODE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Which wire shape a flush uses for a series that carries history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlushMode {
@@ -196,16 +201,6 @@ pub struct FlushDescriptor {
     pub tail_raw: String,
 }
 
-fn descriptor_from_starts(starts: &[i64], tail_raw: String) -> Option<FlushDescriptor> {
-    Some(FlushDescriptor {
-        hlen: starts.len(),
-        head: Some(*starts.first()?),
-        second: starts.get(1).copied(),
-        tail: *starts.last()?,
-        tail_raw,
-    })
-}
-
 fn raw_start(raw: &str) -> Option<i64> {
     let v: Value = serde_json::from_str(raw).ok()?;
     strict_int(v.get("s")?)
@@ -276,15 +271,6 @@ impl Plan {
             Plan::Divert => None,
         }
     }
-}
-
-/// Caller-window slice with the head and/or tail dropped, for suffix-hash
-/// construction. Never panics (empty in, empty out); dropping from a
-/// shorter window just yields less.
-fn window_slice(enc: &[String], drop_head: bool, drop_tail: bool) -> &[String] {
-    let start = usize::from(drop_head).min(enc.len());
-    let end = enc.len().saturating_sub(usize::from(drop_tail));
-    enc.get(start..end).unwrap_or_default()
 }
 
 /// Caller-side shape decision for one series. Shapes mirror
@@ -383,6 +369,8 @@ fn invalid(msg: &str) -> CheckpointError {
 
 /// checkpoint._encode_candle with its alignment checks.
 pub fn encode_candle(candle: &ClosedCandle) -> Result<String, CheckpointError> {
+    #[cfg(test)]
+    CANDLE_ENCODE_CALLS.with(|count| count.set(count.get() + 1));
     let interval =
         seconds(&candle.timeframe).ok_or_else(|| invalid("checkpoint timeframe is unsupported"))?;
     if candle.start < 0 || candle.start % interval != 0 {
@@ -571,6 +559,102 @@ struct PendingWrite {
     series: Series,
     candle: ClosedCandle,
     write: SeriesWrite,
+}
+
+#[cfg(test)]
+thread_local! {
+    static HISTORY_VALIDATION_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static HISTORY_ANCHOR_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline(always)]
+fn record_history_validation_visit() {
+    #[cfg(test)]
+    HISTORY_VALIDATION_VISITS.with(|count| count.set(count.get() + 1));
+}
+
+#[inline(always)]
+fn record_history_anchor_probe() {
+    #[cfg(test)]
+    HISTORY_ANCHOR_PROBES.with(|count| count.set(count.get() + 1));
+}
+
+/// Strict pre-image validation used by public saves. Test-only counters record
+/// visits in both passes so client-side scaling is testable without
+/// wall-clock thresholds.
+fn validate_history_for_checkpoint(
+    series: &Series,
+    history: &[ClosedCandle],
+    capacity: Option<usize>,
+    candle_start: i64,
+    interval: i64,
+) -> Result<(), CheckpointError> {
+    if !history.is_empty() && capacity.is_none_or(|c| history.len() > c) {
+        return Err(invalid("checkpoint history exceeds registered capacity"));
+    }
+    for h in history {
+        record_history_validation_visit();
+        if h.product_id != series.0 || h.timeframe != series.1 || h.start > candle_start {
+            return Err(invalid(
+                "checkpoint history does not match its latest candle",
+            ));
+        }
+    }
+    for h in history {
+        record_history_validation_visit();
+        if h.start < 0 || h.start % interval != 0 {
+            return Err(invalid("checkpoint candle start is not timeframe-aligned"));
+        }
+    }
+    Ok(())
+}
+
+/// CandleStore validates every inserted/replaced row and preserves strict
+/// ordering. The trusted internal flush therefore needs only boundary checks;
+/// public caller-supplied histories must use the strict full scan above.
+fn validate_history_for_checkpoint_trusted(
+    series: &Series,
+    history: &[ClosedCandle],
+    capacity: Option<usize>,
+    candle_start: i64,
+    interval: i64,
+) -> Result<(), CheckpointError> {
+    if !history.is_empty() && capacity.is_none_or(|c| history.len() > c) {
+        return Err(invalid("checkpoint history exceeds registered capacity"));
+    }
+    for h in [history.first(), history.last()].into_iter().flatten() {
+        record_history_validation_visit();
+        if h.product_id != series.0 || h.timeframe != series.1 || h.start > candle_start {
+            return Err(invalid(
+                "checkpoint history does not match its latest candle",
+            ));
+        }
+        if h.start < 0 || h.start % interval != 0 {
+            return Err(invalid("checkpoint candle start is not timeframe-aligned"));
+        }
+    }
+    Ok(())
+}
+
+fn find_history_anchor(history: &[ClosedCandle], start: i64, trusted: bool) -> Option<usize> {
+    if trusted {
+        history
+            .binary_search_by_key(&start, |h| {
+                record_history_anchor_probe();
+                h.start
+            })
+            .ok()
+    } else {
+        let mut result = None;
+        for (i, h) in history.iter().enumerate().rev() {
+            record_history_anchor_probe();
+            if h.start == start {
+                result = Some(i);
+                break;
+            }
+        }
+        result
+    }
 }
 
 pub struct CandleCheckpointStore<C> {
@@ -771,6 +855,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         history: &[ClosedCandle],
         payload: &str,
         capacity: Option<usize>,
+        trusted_history: bool,
     ) -> Plan {
         let Some(cap) = capacity else {
             self.divert_reasons.no_history_key += 1;
@@ -782,7 +867,8 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         };
         let series = (candle.product_id.clone(), candle.timeframe.clone());
         if let Some(desc) = self.descriptors.get(&series).cloned()
-            && let Some(plan) = self.descriptor_plan(&desc, candle, history, payload, cap)
+            && let Some(plan) =
+                self.descriptor_plan(&desc, candle, history, payload, cap, trusted_history)
         {
             return plan;
         }
@@ -816,6 +902,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         history: &[ClosedCandle],
         payload: &str,
         cap: usize,
+        trusted_history: bool,
     ) -> Option<Plan> {
         let pre_tail = history.last()?.start;
         let amend = desc.tail == candle.start && pre_tail < candle.start;
@@ -958,7 +1045,8 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         // quiet products) are not a divert reason: the missed run is whatever
         // the mirror holds after the attested tail. 2 <= lag <= cap - K.
         let n = history.len();
-        let Some(j) = history.iter().rposition(|h| h.start == desc.tail) else {
+        let anchor = find_history_anchor(history, desc.tail, trusted_history);
+        let Some(j) = anchor else {
             self.divert_reasons.prior_none += 1;
             return Some(Plan::Divert);
         };
@@ -968,7 +1056,8 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         // The pre-image must sort strictly below the incoming candle (the
         // latest-excluded contract); anything else is the stateless path's.
-        let sorted_after = history[j + 1..].windows(2).all(|w| w[0].start < w[1].start)
+        let sorted_after = (trusted_history
+            || history[j + 1..].windows(2).all(|w| w[0].start < w[1].start))
             && history[j + 1].start < candle.start
             && history[n - 1].start < candle.start;
         if !sorted_after {
@@ -1036,9 +1125,20 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 self.divert_reasons.prior_none += 1;
                 return Some(Plan::Divert);
             }
-            let mut starts: Vec<i64> = history.iter().map(|h| h.start).collect();
-            starts.push(candle.start);
-            descriptor_from_starts(&starts[starts.len() - width..], payload.to_string())?
+            let head_index = n.saturating_sub(width - 1);
+            FlushDescriptor {
+                hlen: width,
+                head: history
+                    .get(head_index)
+                    .map(|h| h.start)
+                    .or(Some(candle.start)),
+                second: history
+                    .get(head_index + 1)
+                    .map(|h| h.start)
+                    .or(Some(candle.start)),
+                tail: candle.start,
+                tail_raw: payload.to_string(),
+            }
         };
         Some(Plan::Desc(Box::new(DescPlan {
             shape: 5,
@@ -1082,32 +1182,28 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     fn checkpoint_command(
         &mut self,
         candle: &ClosedCandle,
-        history: Option<&Vec<ClosedCandle>>,
+        history: Option<&[ClosedCandle]>,
         mode: FlushMode,
+        trusted_history: bool,
     ) -> Result<SeriesWrite, CheckpointError> {
         let interval = seconds(&candle.timeframe)
             .ok_or_else(|| invalid("checkpoint timeframe is unsupported"))?;
         let payload = encode_candle(candle)?;
         let series = (candle.product_id.clone(), candle.timeframe.clone());
         let capacity = self.capacities.get(&series).copied();
-        let history = history.map(Vec::as_slice).unwrap_or(&[]);
-        if !history.is_empty() && capacity.is_none_or(|c| history.len() > c) {
-            return Err(invalid("checkpoint history exceeds registered capacity"));
-        }
-        if history
-            .iter()
-            .any(|h| h.product_id != series.0 || h.timeframe != series.1 || h.start > candle.start)
-        {
-            return Err(invalid(
-                "checkpoint history does not match its latest candle",
-            ));
-        }
-        if history
-            .iter()
-            .any(|h| h.start < 0 || h.start % interval != 0)
-        {
-            return Err(invalid("checkpoint candle start is not timeframe-aligned"));
-        }
+        let history = history.unwrap_or(&[]);
+        let validation = if trusted_history {
+            validate_history_for_checkpoint_trusted(
+                &series,
+                history,
+                capacity,
+                candle.start,
+                interval,
+            )
+        } else {
+            validate_history_for_checkpoint(&series, history, capacity, candle.start, interval)
+        };
+        validation?;
         let key = self.checkpoint_key(&candle.product_id, &candle.timeframe)?;
         let ttl = self.ttl_seconds.max(interval * 2);
         // The latest must fit the caller's window exactly (shape decision):
@@ -1127,7 +1223,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 tail_start: 0,
             }
         } else if mode == FlushMode::Incremental {
-            self.plan_incremental(candle, history, &payload, capacity)
+            self.plan_incremental(candle, history, &payload, capacity, trusted_history)
         } else {
             Plan::Divert
         };
@@ -1184,47 +1280,81 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 Plan::Legacy {
                     shape, tail_start, ..
                 } => {
-                    let encoded_history = history
+                    let hlen = history.len();
+                    // The incremental script hashes only the bounded suffix
+                    // after the retained head. Do not encode/copy the full
+                    // pre-image on this normal path.
+                    let prior_count = TOKEN_SUFFIX_LEN.min(hlen.saturating_sub(1));
+                    let prior_start = hlen - prior_count;
+                    let prior_entries = history[prior_start..]
                         .iter()
                         .map(encode_candle)
                         .collect::<Result<Vec<_>, _>>()?;
-                    let hlen = encoded_history.len();
-                    // Latest-excluded caller contract: the caller window IS
-                    // the stored window (see service flush). Side-key
-                    // convention: the key attests a SUFFIX token over the
-                    // last TOKEN_SUFFIX_LEN entries of the stored window
-                    // MINUS its head (the evicted head's bytes are
-                    // unknowable to the caller; its POSITION is proven
-                    // structurally by the LINDEX probes). N1: every token
-                    // runs over the exact encoded strings, never
-                    // re-serialized.
-                    let prior_hash = suffix_token(window_slice(&encoded_history, true, false));
-                    let mut grown: Vec<String> = Vec::with_capacity(hlen);
-                    if shape == 2 {
-                        grown.extend_from_slice(window_slice(&encoded_history, true, false));
-                    } else if shape == 4 {
-                        // Amend replaces the tail: minus-head is hlen - 1
-                        // entries (empty on singletons, where appending the
-                        // payload would over-count it).
-                        if hlen > 1 {
-                            grown.extend_from_slice(window_slice(&encoded_history, true, true));
-                            grown.push(payload.clone());
+                    let prior_hash = suffix_token(&prior_entries);
+                    let new_hash = match shape {
+                        2 => prior_hash.clone(),
+                        4 if hlen == 1 => suffix_token(&[]),
+                        4 => {
+                            let body_len = hlen - 2;
+                            let body_count = (TOKEN_SUFFIX_LEN - 1).min(body_len);
+                            let body_start = hlen - 1 - body_count;
+                            let mut body = history[body_start..hlen - 1]
+                                .iter()
+                                .map(encode_candle)
+                                .collect::<Result<Vec<_>, _>>()?;
+                            body.push(payload.clone());
+                            suffix_token(&body)
                         }
-                    } else {
-                        grown.extend_from_slice(window_slice(&encoded_history, true, false));
-                        grown.push(payload.clone());
-                    }
-                    let new_hash = suffix_token(&grown);
-                    let mut starts: Vec<i64> = history.iter().map(|h| h.start).collect();
-                    match shape {
-                        1 => starts.push(candle.start),
-                        3 => {
-                            starts.remove(0);
-                            starts.push(candle.start);
+                        _ => {
+                            // Shape 1 retains the old head; shape 3 also
+                            // evicts it, so its old-row suffix starts after
+                            // the new head (history[1]).
+                            let prior_rows = match shape {
+                                1 => hlen - 1,
+                                3 => hlen - 2,
+                                _ => unreachable!("only shapes 1 and 3 append here"),
+                            };
+                            let append_count = (TOKEN_SUFFIX_LEN - 1).min(prior_rows);
+                            let append_start = hlen - append_count;
+                            let mut appended = history[append_start..]
+                                .iter()
+                                .map(encode_candle)
+                                .collect::<Result<Vec<_>, _>>()?;
+                            appended.push(payload.clone());
+                            suffix_token(&appended)
                         }
-                        _ => {}
-                    }
-                    let next = descriptor_from_starts(&starts, payload.clone());
+                    };
+                    let next = match shape {
+                        1 => Some(FlushDescriptor {
+                            hlen: hlen + 1,
+                            head: Some(history[0].start),
+                            second: Some(history.get(1).map_or(candle.start, |c| c.start)),
+                            tail: candle.start,
+                            tail_raw: payload.clone(),
+                        }),
+                        3 => Some(FlushDescriptor {
+                            hlen,
+                            head: Some(history[1].start),
+                            second: Some(history.get(2).map_or(candle.start, |c| c.start)),
+                            tail: candle.start,
+                            tail_raw: payload.clone(),
+                        }),
+                        2 => Some(FlushDescriptor {
+                            hlen,
+                            head: Some(history[0].start),
+                            second: history.get(1).map(|c| c.start),
+                            tail: history.last().expect("shape requires history").start,
+                            tail_raw: payload.clone(),
+                        }),
+                        4 => Some(FlushDescriptor {
+                            hlen,
+                            head: Some(history[0].start),
+                            second: history.get(1).map(|c| c.start),
+                            tail: candle.start,
+                            tail_raw: payload.clone(),
+                        }),
+                        _ => None,
+                    };
                     (
                         IncrementalCommand {
                             key,
@@ -1235,8 +1365,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                             prior_hash,
                             history_len: hlen,
                             head_start: Some(history[0].start),
-                            second_start: if shape == 3 && hlen >= 2 {
-                                // Shape 3 implies len == cap >= 2 (decide_shape).
+                            second_start: if shape == 3 {
                                 Some(history[1].start)
                             } else {
                                 None
@@ -1349,10 +1478,16 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
     fn fallback_command(
         &mut self,
         candle: &ClosedCandle,
-        histories: &HashMap<Series, Vec<ClosedCandle>>,
+        histories: &HashMap<Series, &[ClosedCandle]>,
+        trusted_history: bool,
     ) -> Result<SeriesWrite, CheckpointError> {
         let series = (candle.product_id.clone(), candle.timeframe.clone());
-        self.checkpoint_command(candle, histories.get(&series), FlushMode::Full)
+        self.checkpoint_command(
+            candle,
+            histories.get(&series).copied(),
+            FlushMode::Full,
+            trusted_history,
+        )
     }
 
     /// (history_key, ttl) for a series that just took a legacy full-send
@@ -1462,6 +1597,10 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             return Err(invalid("checkpoint timeout_seconds must be positive"));
         }
         let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
+        let borrowed: HashMap<Series, &[ClosedCandle]> = histories
+            .iter()
+            .map(|(series, history)| (series.clone(), history.as_slice()))
+            .collect();
         self.forced_used_this_call = 0;
         // Every legacy full-send EVAL issued by this call, for the post-pass
         // side-key heal: (series, history_key, ttl). Plain SETs carry no
@@ -1470,7 +1609,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let mut pending: Vec<PendingWrite> = Vec::with_capacity(candles.len());
         for candle in candles {
             let series = (candle.product_id.clone(), candle.timeframe.clone());
-            let write = self.checkpoint_command(candle, histories.get(&series), mode)?;
+            let write = self.checkpoint_command(
+                candle,
+                histories.get(&series).map(Vec::as_slice),
+                mode,
+                false,
+            )?;
             pending.push(PendingWrite {
                 series,
                 candle: candle.clone(),
@@ -1543,7 +1687,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             let mut cmds = Vec::with_capacity(batch.len());
             for &i in batch {
                 // Same inputs passed validation above; surfaces if not.
-                let write = self.fallback_command(&pending[i].candle, histories)?;
+                let write = self.fallback_command(&pending[i].candle, &borrowed, false)?;
                 cmds.push(write.cmd);
                 if write.kind != SeriesWriteKind::Set {
                     self.note_full_send(&pending[i].series);
@@ -1608,6 +1752,38 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         timeout: Option<Duration>,
         mode: FlushMode,
     ) -> CheckpointFlushSummary {
+        let borrowed: HashMap<Series, &[ClosedCandle]> = histories
+            .iter()
+            .map(|(series, history)| (series.clone(), history.as_slice()))
+            .collect();
+        self.save_checkpoints_isolated_inner(candles, &borrowed, timeout, mode, false)
+            .await
+    }
+
+    /// Internal fast path. Call only with `CandleStore::history` slices:
+    /// append validates strictly newer candles, replacement sorts and
+    /// validates one series while rejecting duplicates, and history is
+    /// private/read-only to callers. Public supplied histories always use
+    /// the full strict validator.
+    pub(crate) async fn save_checkpoints_isolated_trusted(
+        &mut self,
+        candles: &[ClosedCandle],
+        histories: &HashMap<Series, &[ClosedCandle]>,
+        timeout: Option<Duration>,
+        mode: FlushMode,
+    ) -> CheckpointFlushSummary {
+        self.save_checkpoints_isolated_inner(candles, histories, timeout, mode, true)
+            .await
+    }
+
+    async fn save_checkpoints_isolated_inner(
+        &mut self,
+        candles: &[ClosedCandle],
+        histories: &HashMap<Series, &[ClosedCandle]>,
+        timeout: Option<Duration>,
+        mode: FlushMode,
+        trusted_history: bool,
+    ) -> CheckpointFlushSummary {
         let mut summary = CheckpointFlushSummary::default();
         if timeout.is_some_and(|t| t.is_zero()) {
             for candle in candles {
@@ -1633,7 +1809,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let mut pending: Vec<PendingWrite> = Vec::with_capacity(candles.len());
         for candle in candles {
             let series = (candle.product_id.clone(), candle.timeframe.clone());
-            match self.checkpoint_command(candle, histories.get(&series), mode) {
+            match self.checkpoint_command(
+                candle,
+                histories.get(&series).copied(),
+                mode,
+                trusted_history,
+            ) {
                 Ok(write) => pending.push(PendingWrite {
                     series,
                     candle: candle.clone(),
@@ -1826,7 +2007,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             let mut cmds = Vec::with_capacity(batch.len());
             let mut heals: Vec<(Series, SeriesWriteKind, u64)> = Vec::with_capacity(batch.len());
             for &j in batch {
-                match self.fallback_command(&pending[j].candle, histories) {
+                match self.fallback_command(&pending[j].candle, histories, trusted_history) {
                     Ok(write) => {
                         // Heal full-sends share the throttle: a declined
                         // series that cannot heal now retries next tick
@@ -2006,6 +2187,382 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct NullConnection;
+
+    impl ConnectionLike for NullConnection {
+        fn req_packed_command<'a>(
+            &'a mut self,
+            _cmd: &'a redis::Cmd,
+        ) -> futures_util::future::BoxFuture<'a, redis::RedisResult<redis::Value>> {
+            Box::pin(async { Ok(redis::Value::Okay) })
+        }
+
+        fn req_packed_commands<'a>(
+            &'a mut self,
+            _pipeline: &'a redis::Pipeline,
+            _offset: usize,
+            _count: usize,
+        ) -> futures_util::future::BoxFuture<'a, redis::RedisResult<Vec<redis::Value>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn get_db(&self) -> i64 {
+            0
+        }
+    }
+
+    fn planning_history(series: &Series, len: usize) -> Vec<ClosedCandle> {
+        use rust_decimal::Decimal;
+        (0..len)
+            .map(|i| ClosedCandle {
+                product_id: series.0.clone(),
+                timeframe: series.1.clone(),
+                start: i as i64 * 60,
+                open: Decimal::ONE,
+                high: Decimal::ONE,
+                low: Decimal::ONE,
+                close: Decimal::ONE,
+                volume: Decimal::ONE,
+                trade_count: 1,
+                synthetic: false,
+                synthetic_count: 0,
+                synthetic_total: 0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn current_incremental_validation_work_scales_with_retained_history() {
+        let series = ("BTC-USD".to_string(), "ONE_MINUTE".to_string());
+        let history = planning_history(&series, 16_384);
+        HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+        validate_history_for_checkpoint(&series, &history, Some(history.len()), i64::MAX, 60)
+            .unwrap();
+        let visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+        assert_eq!(visits, 2 * history.len());
+
+        let mut malformed = history.clone();
+        malformed[history.len() / 2].start += 1;
+        assert!(
+            validate_history_for_checkpoint(
+                &series,
+                &malformed,
+                Some(malformed.len()),
+                i64::MAX,
+                60,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn trusted_incremental_work_is_bounded_and_anchor_search_is_logarithmic() {
+        let series = ("BTC-USD".to_string(), "ONE_MINUTE".to_string());
+        for len in [64, 1_024, 16_384] {
+            let history = planning_history(&series, len);
+            HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+            validate_history_for_checkpoint(&series, &history, Some(history.len()), i64::MAX, 60)
+                .unwrap();
+            let strict_visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+            assert_eq!(strict_visits, 2 * len, "strict path at H={len}");
+
+            HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+            validate_history_for_checkpoint_trusted(
+                &series,
+                &history,
+                Some(history.len()),
+                i64::MAX,
+                60,
+            )
+            .unwrap();
+            let trusted_visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+            assert!(
+                trusted_visits <= 2,
+                "trusted validation at H={len}: {trusted_visits}"
+            );
+
+            HISTORY_ANCHOR_PROBES.with(|count| count.set(0));
+            let target = len * 3 / 4;
+            assert_eq!(
+                find_history_anchor(&history, history[target].start, true),
+                Some(target)
+            );
+            let probes = HISTORY_ANCHOR_PROBES.with(std::cell::Cell::get);
+            assert!(
+                probes <= usize::BITS as usize,
+                "binary search at H={len}: {probes}"
+            );
+        }
+    }
+
+    #[test]
+    fn trusted_and_public_checkpoint_commands_match_with_full_send_fallback() {
+        let series = ("BTC-USD".to_string(), "ONE_MINUTE".to_string());
+        let history = planning_history(&series, 32);
+        let incoming = planning_history(&series, 33).pop().unwrap();
+        let mut public_store =
+            CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python()).unwrap();
+        let mut trusted_store =
+            CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python()).unwrap();
+        let capacity = history.len() + 1;
+        public_store
+            .set_history_capacities(&[(series.clone(), capacity)])
+            .unwrap();
+        trusted_store
+            .set_history_capacities(&[(series.clone(), capacity)])
+            .unwrap();
+
+        let public = public_store
+            .checkpoint_command(
+                &incoming,
+                Some(history.as_slice()),
+                FlushMode::Incremental,
+                false,
+            )
+            .unwrap();
+        let trusted = trusted_store
+            .checkpoint_command(
+                &incoming,
+                Some(history.as_slice()),
+                FlushMode::Incremental,
+                true,
+            )
+            .unwrap();
+        assert_eq!(
+            public.cmd.get_packed_command(),
+            trusted.cmd.get_packed_command()
+        );
+        assert_eq!(public.kind, trusted.kind);
+        assert_eq!(public.next_desc, trusted.next_desc);
+
+        let public_full = public_store
+            .checkpoint_command(&incoming, Some(history.as_slice()), FlushMode::Full, false)
+            .unwrap();
+        let trusted_full = trusted_store
+            .checkpoint_command(&incoming, Some(history.as_slice()), FlushMode::Full, true)
+            .unwrap();
+        assert_eq!(
+            public_full.cmd.get_packed_command(),
+            trusted_full.cmd.get_packed_command()
+        );
+    }
+
+    #[test]
+    fn incremental_shape_planning_encodes_bounded_rows_as_history_grows() {
+        use rust_decimal::Decimal;
+
+        let series = ("BTC-USD".to_string(), "ONE_MINUTE".to_string());
+        for len in [64, 1_024, 16_384] {
+            let history = planning_history(&series, len);
+            for shape in [1u8, 3, 4] {
+                let mut incoming = if shape == 4 {
+                    history.last().unwrap().clone()
+                } else {
+                    planning_history(&series, len + 1).pop().unwrap()
+                };
+                if shape == 4 {
+                    incoming.volume = Decimal::TWO;
+                }
+                let capacity = if shape == 3 { len } else { len + 1 };
+                let mut trusted_store =
+                    CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python())
+                        .unwrap();
+                let mut public_store =
+                    CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python())
+                        .unwrap();
+                for store in [&mut trusted_store, &mut public_store] {
+                    store
+                        .set_history_capacities(&[(series.clone(), capacity)])
+                        .unwrap();
+                }
+
+                CANDLE_ENCODE_CALLS.with(|count| count.set(0));
+                HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+                let trusted = trusted_store
+                    .checkpoint_command(
+                        &incoming,
+                        Some(history.as_slice()),
+                        FlushMode::Incremental,
+                        true,
+                    )
+                    .unwrap();
+                let trusted_encodes = CANDLE_ENCODE_CALLS.with(std::cell::Cell::get);
+                let trusted_visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+                assert_eq!(
+                    trusted.kind,
+                    SeriesWriteKind::Incremental,
+                    "shape {shape} H={len}"
+                );
+                assert!(
+                    trusted_encodes <= 2 * TOKEN_SUFFIX_LEN + 1,
+                    "shape {shape} encoded {trusted_encodes} candles at H={len}"
+                );
+                assert!(
+                    trusted_visits <= 2,
+                    "trusted validation at H={len}: {trusted_visits}"
+                );
+
+                CANDLE_ENCODE_CALLS.with(|count| count.set(0));
+                HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+                let public = public_store
+                    .checkpoint_command(
+                        &incoming,
+                        Some(history.as_slice()),
+                        FlushMode::Incremental,
+                        false,
+                    )
+                    .unwrap();
+                let public_encodes = CANDLE_ENCODE_CALLS.with(std::cell::Cell::get);
+                let public_visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+                assert_eq!(public_visits, 2 * len, "public validation at H={len}");
+                assert!(
+                    public_encodes <= 2 * TOKEN_SUFFIX_LEN + 1,
+                    "public incremental shape {shape} encoded {public_encodes} candles at H={len}"
+                );
+                assert_eq!(
+                    trusted.cmd.get_packed_command(),
+                    public.cmd.get_packed_command()
+                );
+                assert_eq!(trusted.next_desc, public.next_desc);
+            }
+
+            // Shape 5 catches up three closes. Its anchor is deliberately
+            // near the tail, while projected edge metadata needs only the
+            // two starts at the retained head.
+            let incoming = planning_history(&series, len + 1).pop().unwrap();
+            let mut trusted_store =
+                CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python()).unwrap();
+            let mut public_store =
+                CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python()).unwrap();
+            for store in [&mut trusted_store, &mut public_store] {
+                store
+                    .set_history_capacities(&[(series.clone(), len)])
+                    .unwrap();
+                store.descriptors.insert(
+                    series.clone(),
+                    FlushDescriptor {
+                        hlen: len,
+                        head: Some(history[0].start),
+                        second: Some(history[1].start),
+                        tail: history[len - 3].start,
+                        tail_raw: encode_candle(&history[len - 3]).unwrap(),
+                    },
+                );
+            }
+            CANDLE_ENCODE_CALLS.with(|count| count.set(0));
+            HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+            HISTORY_ANCHOR_PROBES.with(|count| count.set(0));
+            let trusted = trusted_store
+                .checkpoint_command(
+                    &incoming,
+                    Some(history.as_slice()),
+                    FlushMode::Incremental,
+                    true,
+                )
+                .unwrap();
+            let trusted_encodes = CANDLE_ENCODE_CALLS.with(std::cell::Cell::get);
+            let trusted_visits = HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get);
+            let trusted_probes = HISTORY_ANCHOR_PROBES.with(std::cell::Cell::get);
+            assert_eq!(trusted.kind, SeriesWriteKind::Incremental);
+            assert!(trusted_encodes <= 2 * TOKEN_SUFFIX_LEN + 4);
+            assert!(trusted_visits <= 2);
+            assert!(
+                trusted_probes <= len.ilog2() as usize + 1,
+                "shape-5 probes at H={len}: {trusted_probes}"
+            );
+
+            CANDLE_ENCODE_CALLS.with(|count| count.set(0));
+            HISTORY_VALIDATION_VISITS.with(|count| count.set(0));
+            let public = public_store
+                .checkpoint_command(
+                    &incoming,
+                    Some(history.as_slice()),
+                    FlushMode::Incremental,
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                HISTORY_VALIDATION_VISITS.with(std::cell::Cell::get),
+                2 * len
+            );
+            assert_eq!(
+                trusted.cmd.get_packed_command(),
+                public.cmd.get_packed_command()
+            );
+            assert_eq!(trusted.next_desc, public.next_desc);
+        }
+    }
+
+    fn assert_stateless_shape_three_hashes_only_rows_retained_after_eviction(capacity: usize) {
+        let series = ("BTC-USD".to_string(), "ONE_MINUTE".to_string());
+        let history = planning_history(&series, capacity);
+        let incoming = planning_history(&series, capacity + 1).pop().unwrap();
+        let mut store =
+            CandleCheckpointStore::new(NullConnection, 86_400, Namespace::python()).unwrap();
+        store
+            .set_history_capacities(&[(series.clone(), capacity)])
+            .unwrap();
+
+        // No descriptor: exercise the stateless shape-3 planner that
+        // computes hashes directly from a full but small retained window.
+        let actual = store
+            .checkpoint_command(
+                &incoming,
+                Some(history.as_slice()),
+                FlushMode::Incremental,
+                true,
+            )
+            .unwrap();
+        assert_eq!(actual.kind, SeriesWriteKind::Incremental);
+
+        let prior_entries = history[1..]
+            .iter()
+            .map(encode_candle)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        // Shape 3 evicts history[0], then the new stored window has
+        // history[1..] plus the incoming candle. Its side hash excludes
+        // that new head (history[1]), including at capacities 2 and 3.
+        let mut retained_suffix = history[2..]
+            .iter()
+            .map(encode_candle)
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let payload = encode_candle(&incoming).unwrap();
+        retained_suffix.push(payload.clone());
+        let expected = IncrementalCommand {
+            key: store.checkpoint_key(&series.0, &series.1).unwrap(),
+            history_key: store.history_key(&series.0, &series.1).unwrap(),
+            capacity,
+            ttl: 86_400,
+            shape: 3,
+            prior_hash: suffix_token(&prior_entries),
+            history_len: capacity,
+            head_start: Some(history[0].start),
+            second_start: Some(history[1].start),
+            tail_start: history.last().unwrap().start,
+            payloads: vec![payload],
+            new_hash: suffix_token(&retained_suffix),
+            shape5_edges: None,
+        };
+        let expected = eval_command(expected.argv());
+        assert_eq!(
+            actual.cmd.get_packed_command(),
+            expected.get_packed_command(),
+            "wrong shape-3 suffix digest for capacity {capacity}"
+        );
+    }
+
+    #[test]
+    fn stateless_shape_three_capacity_two_hashes_only_retained_suffix() {
+        assert_stateless_shape_three_hashes_only_rows_retained_after_eviction(2);
+    }
+
+    #[test]
+    fn stateless_shape_three_capacity_three_hashes_only_retained_suffix() {
+        assert_stateless_shape_three_hashes_only_rows_retained_after_eviction(3);
+    }
 
     #[test]
     fn fnv_second_basis_is_documented() {
