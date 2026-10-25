@@ -3044,8 +3044,21 @@ shared list so agents can see them. State:
   16.57 seconds. Warmup is 29.3% (273,399/933,343 candles), with no gap series;
   checkpoint queue is 1,285 pending / 416 retries / zero terminal failures.
   This is not safe buffer recovery: do not restart or deploy the trader.
-- Exact review/gate status before the release merge: Luna GO #4129 and
-  commit-SHA GATEPASS #4130. The release-merge commit needs its final critical
-  path and static gates before forward-merge to `main`; the Python trader
-  performance issue and Rust trusted-history O(H) planner optimization remain
-  open.
+- Exact review/gate status: Luna GO #4129 / GATEPASS #4130 covered the
+  feature commit. Release integration commit
+  `5309383f8c30345d59300ce178c6689b8ee1f524` passed final post-merge gates
+  (GATEPASS #4137) and `check-go` reported GO. The release branch was pushed;
+  forward-merge to `main` is the next integration step. No tag or production
+  deploy was made.
+- Read-only Lightsail sample at 04:39 UTC: Python web/trader and Rust web are
+  active; all three health endpoints return HTTP 200 with backend v3.63.37.
+  Trader PID 107906 remains active (NRestarts=3). History buffer is
+  19,008/20,000, with 272,800 evictions, 1 write failure, 58 flush deadlines,
+  a 20.57-second last flush call, and 1,916 seconds since a completed drain.
+  Warmup is 36.4% (339,786/933,298 candles), with no gap series; 43 of 485
+  subscribed products are stale. These are not recovery signals: do not restart
+  or deploy the trader while the volatile buffer is near capacity and evictions
+  are growing. Live trading recovery has not been rechecked for this sample.
+- The Python trader performance issue and Rust trusted-history O(H) planner
+  optimization remain open. Current production remains Python for web/trading;
+  Rust web is active, Rust trader is not.
