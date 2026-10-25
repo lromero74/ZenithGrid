@@ -483,6 +483,7 @@ class TestFlushProgressGauges:
     async def test_partial_cycle_advances_commit_age_not_complete_age(
         self, pipeline_factory, monkeypatch
     ):
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
         pipeline = pipeline_factory(
             {("BTC-USD", "FIVE_MINUTE"): 10, ("ETH-USD", "FIVE_MINUTE"): 10},
             history_call_deadline_seconds=0.1,

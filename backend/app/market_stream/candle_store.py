@@ -1,6 +1,6 @@
 """Bounded immutable history for closed streaming candles."""
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -355,6 +355,47 @@ class CandleStore:
         history = self._history.get((product_id, timeframe)) or ()
         index = bisect_left(history, start, key=_start_of)
         return history[index - 1] if index > 0 else None
+
+    def checkpoint_history_edges(
+        self, product_id: str, timeframe: str, *, indexes: tuple[int, ...]
+    ) -> tuple[int, tuple[ClosedCandle | None, ...]]:
+        """Return immutable requested entries and length for trusted checkpoint planning.
+
+        Positive indexes are from the head; negative indexes are from the
+        tail. This avoids copying a full retained window just to inspect its
+        second candle or the first two rows of a trimmed catch-up window.
+        """
+        history = self._history.get((product_id, timeframe)) or ()
+        size = len(history)
+        entries = tuple(
+            history[index if index >= 0 else size + index]
+            if 0 <= (index if index >= 0 else size + index) < size else None
+            for index in indexes
+        )
+        return size, entries
+
+    def checkpoint_window_after(
+        self,
+        product_id: str,
+        timeframe: str,
+        *,
+        after: int,
+        before: int,
+        limit: int,
+    ) -> tuple[ClosedCandle, ...] | None:
+        """Return a bounded trusted range ``after < start < before``.
+
+        Binary search finds the range in O(log H); None means the range is
+        larger than ``limit`` and should take the ordinary full-heal path.
+        """
+        if limit < 0:
+            raise ValueError("checkpoint window limit cannot be negative")
+        history = self._history.get((product_id, timeframe)) or ()
+        lo = bisect_right(history, after, key=_start_of)
+        hi = bisect_left(history, before, lo=lo, key=_start_of)
+        if hi - lo > limit:
+            return None
+        return tuple(history[lo:hi])
 
     def window_ending_before(
         self, product_id: str, timeframe: str, *, before: int, limit: int,

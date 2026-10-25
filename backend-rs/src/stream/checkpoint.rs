@@ -111,8 +111,9 @@ fn full_command_args(
 
 /// Latest-only EVAL argv: `EVAL script 2 key history_key shape prior_hash
 /// len head_start second_start tail_start candle new_window_hash capacity
-/// ttl` — always 15 args (10 ARGV) no matter how long the stored window is.
-/// Every value is an EXPECTATION the script verifies O(1) server-side; the
+/// ttl` — 15 args (10 ARGV) for shapes 1-4; shape 5 appends two exact
+/// projected-edge expectations (17 args / 12 ARGV). Every value is an
+/// EXPECTATION the script verifies O(1) server-side; the
 /// hashes are computed over the exact encoded strings sent on the wire (N1),
 /// never re-serialized. Unused starts travel as "" (Lua tonumber -> nil ->
 /// the shape gate declines).
@@ -131,6 +132,10 @@ struct IncrementalCommand {
     /// closes plus the incoming, oldest first, behind a count.
     payloads: Vec<String>,
     new_hash: String,
+    /// Exact retained head and second after a shape-5 append+trim. The old
+    /// suffix token excludes an unbounded prefix, so these bytes attest rows
+    /// that may be promoted into the retained window.
+    shape5_edges: Option<(String, String)>,
 }
 
 impl IncrementalCommand {
@@ -158,6 +163,11 @@ impl IncrementalCommand {
         argv.push(self.new_hash);
         argv.push(self.capacity.to_string());
         argv.push(self.ttl.to_string());
+        if self.shape == 5 {
+            let (head, second) = self.shape5_edges.unwrap_or_default();
+            argv.push(head);
+            argv.push(second);
+        }
         argv
     }
 }
@@ -243,6 +253,7 @@ struct DescPlan {
     tail: i64,
     cap: usize,
     next: FlushDescriptor,
+    shape5_edges: Option<(String, String)>,
 }
 
 enum Plan {
@@ -897,6 +908,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                 tail: desc.tail,
                 cap,
                 next,
+                shape5_edges: None,
             })));
         }
         if amend {
@@ -938,6 +950,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                     tail_raw: payload.to_string(),
                     ..desc.clone()
                 },
+                shape5_edges: None,
             })));
         }
         // Catch-up across several closes. The Lua only needs the new payloads
@@ -998,6 +1011,12 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             .ok()?;
         window.push(payload.to_string());
         let new_hash = suffix_token(&window[window.len() - tail_len..]);
+        let retained_pre_len = width.saturating_sub(1);
+        let retained_start = n.checked_sub(retained_pre_len)?;
+        let shape5_edges = (
+            encode_candle(&history[retained_start]).ok()?,
+            encode_candle(&history[retained_start + 1]).ok()?,
+        );
         let next = if hlen + lag <= cap {
             // No eviction: head/second carry over from the attested window.
             FlushDescriptor {
@@ -1032,6 +1051,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
             tail: desc.tail,
             cap,
             next,
+            shape5_edges: Some(shape5_edges),
         })))
     }
 
@@ -1156,6 +1176,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                             tail_start: p.tail,
                             payloads: p.payloads,
                             new_hash: p.new_hash,
+                            shape5_edges: p.shape5_edges,
                         },
                         Some(p.next),
                     )
@@ -1223,6 +1244,7 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
                             tail_start,
                             payloads: vec![payload],
                             new_hash,
+                            shape5_edges: None,
                         },
                         next,
                     )
@@ -2079,11 +2101,13 @@ mod tests {
             tail_start: 1790093760,
             payloads: vec!["payload".to_string()],
             new_hash: "new".to_string(),
+            shape5_edges: None,
         }
         .argv();
-        // 15 elements, 10 ARGV after the two KEYS: shape, prior_hash, len,
-        // head, second, tail, candle, new hash, capacity, ttl. Unused
-        // starts travel as "" so the Lua gate declines instead of matching.
+        // Shapes 1-4 use 15 elements, 10 ARGV after the two KEYS: shape,
+        // prior_hash, len, head, second, tail, candle, new hash, capacity,
+        // ttl. Unused starts travel as "" so the Lua gate declines instead
+        // of matching.
         assert_eq!(
             args,
             vec![
@@ -2117,6 +2141,7 @@ mod tests {
             tail_start: 1790060400,
             payloads: vec!["payload".to_string()],
             new_hash: "prior".to_string(),
+            shape5_edges: None,
         }
         .argv();
         assert_eq!(resend[8], "1790006400");
@@ -2139,14 +2164,29 @@ mod tests {
             tail_start: 20,
             payloads: vec!["a".into(), "b".into(), "c".into()],
             new_hash: "new".to_string(),
+            shape5_edges: Some(("expected-head".into(), "expected-second".into())),
         }
         .argv();
         // EVAL script 2 ck hk | shape prior len head second tail | count
-        // payloads... | new cap ttl  (Python argv_mid = [count, *payloads]).
+        // payloads... | new cap ttl | expected projected head, second.
         assert_eq!(
             argv[5..],
             [
-                "5", "prior", "900", "10", "", "20", "3", "a", "b", "c", "new", "1460", "86400"
+                "5",
+                "prior",
+                "900",
+                "10",
+                "",
+                "20",
+                "3",
+                "a",
+                "b",
+                "c",
+                "new",
+                "1460",
+                "86400",
+                "expected-head",
+                "expected-second"
             ]
         );
     }
