@@ -3158,3 +3158,25 @@ shared list so agents can see them. State:
 - The Python trader performance issue and Rust trusted-history O(H) planner
   optimization remain open. Current production remains Python for web/trading;
   Rust web is active, Rust trader is not.
+
+
+## 2026-10-25 17:29 UTC incremental performance release preparation
+
+- Preparing v3.63.39 from the v3 release line, independently of Rust trader
+  completion. Includes the already integrated bounded history/checkpoint and
+  route-renewal work, the reviewed O(N) rollup queue, and the scheduler UTC
+  fix (paired GO #4492, concurrence #4491, GATEPASS #4493). The scheduler
+  selected critical path passed 1,639 tests with 11 skips. No production
+  deployment or restart has occurred in this preparation.
+- Current production is still v3.63.37 on Lightsail. At 17:23 UTC, warmup
+  was 21.8%, buffer depth 20,000, evictions 89,775 and last full drain
+  859 seconds old. Current process PID 175614 started at 16:56 UTC;
+  NRestarts=8. Journal confirms the preceding exit was leader-lease loss
+  followed by systemd restart. Account-scoped SQL found zero account-1
+  trades since this start; account 3 had no joined trade rows.
+- Restart gate is still open: establish retained-history coverage and a
+  recovery method before deliberately discarding the old volatile buffer.
+  Redis checkpoints contain the candle fields needed to reconstruct retained
+  rows, but overlap with the PostgreSQL backlog has not been measured and
+  no importer has been verified. Missing tooling alone does not prove the
+  data is unrecoverable. Do not describe HTTP health as recovered trading.
