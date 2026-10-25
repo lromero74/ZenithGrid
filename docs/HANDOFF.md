@@ -3187,3 +3187,149 @@ shared list so agents can see them. State:
   earlier on the behavior-identical candidate before its final blank-line
   correction. The production restart/deploy hold remains until
   history-buffer loss/recovery is proven.
+
+## 2026-10-25 Lightsail trader recovery and current history pressure
+
+- Lightsail `zenithgrid-trader.service` exited after Redis timeouts and
+  stream-route lease renewal losses. The first automatic retry failed startup
+  with `stream route reconciliation is unavailable: busy` while an old fenced
+  lease still existed. No lease was deleted or bypassed. The stale lease
+  expired naturally; PID 107906 then completed startup at 03:50:26 UTC.
+- At 03:53 UTC, trader health returned 200, systemd was active with three
+  automatic restarts, event-loop lag max was 1.003 seconds across 36 samples,
+  and no account-1 trade was recorded after the 03:47:35 process start. Rust
+  web and trader remain v3.63.37; there is no Rust trader service. The static
+  frontend build is v3.63.38.
+- Warmup has not recovered: at 03:53:15 UTC it reported 172,665 of 953,587
+  candles (18.1%), 1,187 gap series, and no ETA. The log recorded evaluations
+  blocked by insufficient history.
+- History pressure is rising again: buffer depth increased from 1,220 at
+  03:50:26 to 4,169 at 03:53:15. There have been two flush deadline hits, a
+  15.0-second last flush call, and 106 seconds since a fully drained cycle;
+  evictions and write failures are still zero. Do not restart the trader while
+  this volatile buffer is growing.
+- A read-only Postgres sample showed `trading.stream_candle_history` at about
+  1.07M rows, 8.3K dead tuples, 1.79M index scans vs. 161 sequential scans,
+  zero lock waiters, and no active vacuum. Twelve idle-in-transaction sessions
+  were visible (one web transaction held `backend_xmin` for about 69 seconds);
+  investigate further before attributing this to the history-writer latency.
+- An 8-second native `perf` sample collected 202 samples with zero lost
+  samples; 30.2% were in `_PyEval_EvalFrameDefault`. Native perf could not
+  resolve Python application frames, so it does not identify the hot function.
+- The history/checkpoint candidate was reviewed and gated on v3.63.37. Its
+  changes have been replayed onto the current v3.63.38 release base in
+  `perf/history-writer-v36338`. Luna GO #4118 and exact GATEPASS #4120 cover
+  candidate diff SHA `cc02197b302b11d21a224f8ffe7cfa13a227b543ac879807e2eaa112589f0d13`.
+  The fix remains undeployed while production buffer recovery is unsafe. A
+  later status-only edit to this handoff means the final worktree diff is being
+  re-fingerprinted and gated before integration.
+
+## 2026-10-25 04:10 UTC Shape-5 corruption fix and production pressure
+
+- Read-only Lightsail check at 04:09 UTC: trader PID 107906 is active,
+  `:8101/api/health` returns 200, and NRestarts remains 3. Health reports
+  event-loop lag 0.268 seconds (5.945 seconds max). Several bot cycles are
+  stale, and account-scoped trading activity has not yet been rechecked for
+  this sample.
+- The history buffer is again near capacity: 19,983/20,000 rows, 81,756
+  evictions, 21 flush deadlines, zero reported write failures, and 131 seconds
+  since a fully drained cycle. The latest flush call took 18.05 seconds.
+  Warmup is 24.0% (227,717/947,535 candles), with 9 gap series. Checkpoint
+  queue counters are 428 pending, 110 retries, zero terminal failures. These
+  counters do not prove evicted closes are recoverable; keep the trader
+  running and do not deploy/restart its services.
+- Luna's review NO-GO #4112 identified a Shape-5 integrity hole: an unchecked
+  Redis prefix row could be promoted to the retained head after append/trim
+  while the descriptor advanced from the trusted store. Added an adversarial
+  test first; it failed before implementation in both the Python production
+  path and Rust Redis integration path. Python and Rust Lua now compare exact
+  projected head/second bytes before any mutation, declining into the existing
+  full-history heal on mismatch. Focused Python checkpoint/parity suites pass
+  42 tests; Rust `checkpoint_incremental` passes 15 tests. One first Rust suite
+  run timed out in an unrelated Redis resend test during concurrent runs; the
+  isolated rerun and serial full suite passed.
+- The exact-SHA independent review, final critical-path selector, full static
+  gates, and final fingerprints now pass on candidate SHA above. Python's
+  critical selector passed 2,027 tests with 11 skipped; Rust tests and Clippy
+  with warnings denied passed; five PostgreSQL 16 writer/cancellation tests
+  passed on a private scratch cluster. No commit, merge, tag, production
+  restart, or deployment has occurred.
+
+## 2026-10-25 04:23 UTC production buffer and candidate gate status
+
+- Read-only Lightsail sample: trader PID 107906 remains active on the
+  v3.63.37 in-memory code; systemd NRestarts=3 and `:8101/api/health` returns
+  200. The database query found no trade rows on any account since the process
+  started at 03:47:34 UTC. Several bot cycles are stale, with the longest
+  shown at 815.8 seconds.
+- The history buffer is full at 20,000 rows, with 156,176 evictions, 38 flush
+  deadlines, zero write failures, a 23.03-second latest flush call, and 960
+  seconds since a completed drain. Warmup is 29.1% (272,050/935,624 candles)
+  with 2 gap series. Checkpoint telemetry reports 682 pending, 295 retries,
+  and zero terminal failures. Do not restart or deploy the trader while its
+  volatile buffer remains full and evictions are growing.
+- Candidate review and gate evidence: Luna GO #4118, test addendum #4119,
+  GATEPASS #4120; Python selected critical path 2,027 passed/11 skipped,
+  Rust suite passed, strict Clippy and formatting passed, and all five
+  PostgreSQL 16 transaction/deadlock/cancellation checks passed. Documentation
+  now records this final status. Since that snapshot, the candidate has been
+  committed on `perf/history-writer-v36338`; it is not yet merged, tagged, or
+  deployed at that sample time. See the current integration status below.
+
+## 2026-10-25 04:33 UTC history writer integration and production status
+
+- Merged reviewed commit `f3b891b574c732cfceae7e2c6521e21ce2649dd8` into
+  `release/v3.x` at merge commit `462e56b248a802280645846571d5d24740f1136f`.
+  The work includes bounded multi-series PostgreSQL history transactions,
+  trusted-window Python checkpoint planning, and exact projected-edge
+  attestation in both Python and Rust. The changelog remains under
+  Unreleased; no release tag or production deployment was made.
+- Read-only Lightsail check at 04:32 UTC: trader PID 107906 remains active on
+  v3.63.37 (`:8101` health 200), NRestarts=3, and 9/27 bot cycles were stale.
+  Account-scoped SQL found one paper trade on account 5 at 04:31:29 UTC and no
+  live account-1 trade since this process started at 03:47:34 UTC.
+- The durable-history buffer decreased to 17,555/20,000, but cumulative
+  evictions rose to 220,663, write failures to 1, flush deadlines to 50, and
+  time since a completed drain to 1,489 seconds. The last flush call took
+  16.57 seconds. Warmup is 29.3% (273,399/933,343 candles), with no gap series;
+  checkpoint queue is 1,285 pending / 416 retries / zero terminal failures.
+  This is not safe buffer recovery: do not restart or deploy the trader.
+- Exact review/gate status: Luna GO #4129 / GATEPASS #4130 covered the
+  feature commit. Release integration commit
+  `5309383f8c30345d59300ce178c6689b8ee1f524` passed final post-merge gates
+  (GATEPASS #4137) and `check-go` reported GO. The release branch was pushed;
+  this release and its 04:39 status update are now forward-merged into `main`.
+  The exact main integration is in its review/final-gate stage. No tag or
+  production deploy was made.
+- Read-only Lightsail sample at 04:39 UTC: Python web/trader and Rust web are
+  active; all three health endpoints return HTTP 200 with backend v3.63.37.
+  Trader PID 107906 remains active (NRestarts=3). History buffer is
+  19,008/20,000, with 272,800 evictions, 1 write failure, 58 flush deadlines,
+  a 20.57-second last flush call, and 1,916 seconds since a completed drain.
+  Warmup is 36.4% (339,786/933,298 candles), with no gap series; 43 of 485
+  subscribed products are stale. These are not recovery signals: do not restart
+  or deploy the trader while the volatile buffer is near capacity and evictions
+  are growing. Live trading recovery has not been rechecked for this sample.
+- The Python trader performance issue and Rust trusted-history O(H) planner
+  optimization remain open. Current production remains Python for web/trading;
+  Rust web is active, Rust trader is not.
+
+## 2026-10-25 04:48 UTC latest Lightsail readiness sample
+
+- At 04:47 UTC, trader PID 107906 remained active on backend v3.63.37 with
+  NRestarts=3. Health reported 0.136-second current event-loop lag and a
+  7.47-second maximum; a sample showed 12 of 27 bot cycles stale. The trader
+  used about 92% CPU and 1.45 GB RSS while guest CPU steal ranged from 30% to
+  66%. An account-scoped query found no live account-1 trades dated 2026-10-25.
+- The durable-history buffer was 19,083/20,000, with 321,316 cumulative
+  evictions, 1 write failure, 69 flush deadlines, and 2,402 seconds since a
+  complete drain. Last flush call took 15.02 seconds. Warmup was 42.1%
+  (392,139/931,615 candles), with zero gap series, but 205 of 485 subscribed
+  products were stale. Do not restart or deploy the trader; buffer recovery
+  and trading recovery remain unproven.
+- The nightly full PostgreSQL backup completed at 03:11 UTC and verified the
+  uploaded object at `s3://zenithgrid-db-backups/zenithgrid/weekly/zenithgrid-2026-W43.dump`.
+  The nightly backup timer is enabled and waiting for its next run.
+- Rust serves 306/400 API routes (76.5%); Python still owns web fallback,
+  trading, and scheduled jobs. No Rust trader binary is deployed. This Rust
+  conversion and the Python trader's Big-O/performance work remain active.
