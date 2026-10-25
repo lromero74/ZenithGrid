@@ -3239,3 +3239,33 @@ Do not resume agents or deploy until Louis resumes.
   docs files prevent ff pull. Preserve root edits; use current isolated
   worktrees for integration. Docs TODO/policy changes are also uncommitted
   in rust-trader-todos-20261025 and root CLAUDE.md.
+
+
+## 2026-10-25 23:16 UTC deployment checkpoint after resume
+
+- Human resumed work. v3.63.39 source has no identified review blocker.
+  Paired review found two SQLite assumptions in supported PG tests; Freebuff
+  corrected only test_candle_history_hotfix.py (patch43766823). Both reviewers
+  passed the two regressions on PG16 and SQLite; Sonnet also passed all60
+  history/exchange PG tests and2033 default market-stream/scheduler tests.
+- Archive tool patch128a6a92 received paired GO4631/GATEPASS4634. Root verified
+  script SHA256 b3f747cdec5cbfa08e4939a1abd9896508a1ca04c06be556a43cd68f49d6c26f
+  on production. Private calibration archive validates; it intentionally
+  captures only10series and is incomplete. Full read-only archive is running
+  as zenithgrid-history-archive-full-20261025.service, now CPUQuota30%,
+  MemoryMax384M, Nice15. Artifacts: ubuntu's .local/state/zenithgrid/history-recovery.
+- Restore tool is insert-missing-only, per-batch atomic, validates original
+  archive checksums/decoder before any write. Root requested explicit
+  --allow-incomplete for partial capture apply and a post-execute rollback
+  regression (#5361); that delta must pass paired review before use.
+- No application deploy/restart has occurred. Trader remains PID175614 on
+  v3.63.37. At23:15 warmup41.6%, history buffer20000, evictions2131634,
+  writefailures16. Account-scoped query at23:04 found zero fresh trades on
+  account1, paper3 or paper5 since16:56; don't infer recovery from health200.
+- Public BTC-USDC candle probe returned11 one-minute bars covering16:55-17:05
+  (HTTP200, no credentials), verifying one historical recovery window only.
+  Coinbase public candle API accepts start/end windows with max350 bars;
+  repository paging uses a conservative300. This is not proof for every pair.
+- Next: final exact-commit gates/review, complete/validate/off-host-copy archive,
+  verified restore plan, tagged app-only deployment, then warmup/trading checks.
+  Keep this release independent of remaining Rust runtime work.
