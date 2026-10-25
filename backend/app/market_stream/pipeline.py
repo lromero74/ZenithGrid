@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -892,7 +893,7 @@ class StreamCandlePipeline(
             for timeframe, interval in TIMEFRAME_MAP.items()
         }
         published = []
-        pending = list(one_minute_candles)
+        pending = deque(one_minute_candles)
         pending_keys = {
             (candle.product_id, candle.timeframe, candle.start) for candle in pending
         }
@@ -908,7 +909,7 @@ class StreamCandlePipeline(
                     pending_keys.add(key)
         refreshed_canonical_windows: set[tuple[str, str, int]] = set()
         while pending:
-            source_candle = pending.pop(0)
+            source_candle = pending.popleft()
             product_id = source_candle.product_id
             source_timeframe = source_candle.timeframe
             source_health = self.store.get_health(product_id, source_timeframe)
