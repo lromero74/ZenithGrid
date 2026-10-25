@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+## [v3.63.39] - 2026-10-25
+
+### Fixed
+
+- Keep every scheduled interval job on UTC so host timezone and daylight saving
+  transitions cannot delay weekly startup jobs.
+
 ### Changed
+
+- Drain streaming candle rollup work in linear time as the queue grows.
 
 - Pipeline stream route renewals in bounded batches while preserving an
   independent fencing check and failure result for each route.
