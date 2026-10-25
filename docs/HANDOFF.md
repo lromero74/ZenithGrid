@@ -3499,3 +3499,17 @@ shared list so agents can see them. State:
   the symmetric domains and explicit zero ticks. This points to an already
   open browser tab retaining its earlier bundle; ask for a hard reload before
   changing chart code. No app service restart was done.
+
+
+## 2026-10-25 Rust intent primitive integration
+
+- Copied the three exact reviewed intent files from the Luna worktree into
+  `integrate/rust-trader-primitives-20261025`, based on origin/main
+  `923db005017a3a262351868d7e1ee439d45e20f1`. All individual SHA-256 hashes
+  matched the paired-GO packet `d7b14c3c` (Codex GO #4424, Claude concurrence
+  #4422). Orchestrator independently ran dispatcher 5/5 and strategy golden
+  16/16 successfully. Final static/integration gates follow on the commit.
+- This primitive routes flat pairs to canonical entry evaluation and existing
+  positions to exit evaluation only. DCA, short/perp support, caller filters,
+  state persistence and the Rust trader runtime remain required work. No
+  production execution ownership or service changed.

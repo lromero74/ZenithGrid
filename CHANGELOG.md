@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Add a Rust base-entry and exit intent router that reuses the existing strategy
+  evaluators. This is an integration primitive; production trading remains Python.
+
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.

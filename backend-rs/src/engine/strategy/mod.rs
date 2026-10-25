@@ -37,5 +37,6 @@
 pub mod dca;
 pub mod entry;
 pub mod exits;
+pub mod intent;
 pub mod signal;
 pub mod types;
