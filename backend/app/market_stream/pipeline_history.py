@@ -9,12 +9,15 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from typing import Any
 
+from sqlalchemy.exc import DataError, IntegrityError
+
 from app.market_stream.candle_history_store import (
     RESUME_HOLE_SPAN_SLACK,
     find_resume_holes,
     is_resume_window_stale,
     load_history_windows,
     persist_one_series,
+    persist_series_batch,
     sweep_dropped_series,
     trim_lookback_for,
 )
@@ -23,12 +26,8 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 
-#: Per-series chunk bound for the background flusher, lock wait INCLUDED.
-#: 10s: the flusher runs off the hot path, so a slow-but-healthy database
-#: should finish a big series chunk plus its trim instead of timing out and
-#: retrying forever. The 15s whole-flush deadline still caps each cycle, and
-#: failed chunks stay buffered for the next flush. Used by the flusher only:
-#: the close path never waits on the database anymore.
+#: One bounded cross-series transaction's write/trim timeout, INCLUDED.
+#: The flusher runs off the hot path; failed batches remain buffered for retry.
 HISTORY_FLUSH_CHUNK_TIMEOUT_SECONDS = 10.0
 
 #: Upper bound for one flush cycle across all its chunks. A huge buffered
@@ -49,9 +48,11 @@ HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS = 60.0
 #: evicted first (counted in history_buffer_evicted).
 HISTORY_BUFFER_CAPACITY = 20000
 
-# Run a small, bounded number of independent series transactions at once. The
-# database write pool is shared with trading, so keep headroom for trade writes.
+# Keep concurrency and transaction size bounded because the DB pool is shared
+# with trading. A single oversized series is allowed through so it cannot starve.
 HISTORY_FLUSH_MAX_CONCURRENCY = 2
+HISTORY_FLUSH_MAX_SERIES_PER_CHUNK = 32
+HISTORY_FLUSH_MAX_CANDLES_PER_CHUNK = 1000
 
 #: Minimum gap between repeated loop/busy warning lines; the counters carry
 #: the per-cycle truth so the log stays a short line.
@@ -267,12 +268,13 @@ class StreamHistoryPersistenceMixin:
         return accepted
 
     async def flush_history_buffer(self) -> int:
-        """Flush buffered series fairly with bounded independent transactions.
+        """Flush buffered series fairly in bounded cross-series transactions.
 
-        Each series commits independently. Failed or unattempted series stay
-        buffered, and a rotating cursor prevents early-sorted series from
-        monopolizing successive deadline-limited cycles. The small fan-out
-        keeps the shared database write pool available for trading.
+        Series in one transaction commit or roll back together; failed batches
+        and unattempted series stay buffered. A rotating cursor prevents
+        early-sorted series from monopolizing successive deadline-limited
+        cycles. The bounded fan-out keeps the shared database pool available
+        for trading.
         """
         factory = self._history_session_factory
         if factory is None:
@@ -307,8 +309,8 @@ class StreamHistoryPersistenceMixin:
         drained = True
         deadline_hit = False
         pending: dict[
-            asyncio.Task[int | None],
-            tuple[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]],
+            asyncio.Task[dict[tuple[str, str], int] | None],
+            tuple[tuple[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]], ...],
         ] = {}
         all_series = sorted(grouped)
         split = (
@@ -337,21 +339,39 @@ class StreamHistoryPersistenceMixin:
                             and len(pending) < HISTORY_FLUSH_MAX_CONCURRENCY
                             and time.monotonic() < deadline
                         ):
-                            series = series_order[next_series]
-                            next_series += 1
-                            self._history_flush_cursor = series
-                            entries = sorted(grouped[series], key=lambda entry: entry[1].start)
+                            batch_entries = []
+                            batch_rows = 0
+                            while (
+                                next_series < len(series_order)
+                                and len(batch_entries) < HISTORY_FLUSH_MAX_SERIES_PER_CHUNK
+                                and batch_rows < HISTORY_FLUSH_MAX_CANDLES_PER_CHUNK
+                                and time.monotonic() < deadline
+                            ):
+                                series = series_order[next_series]
+                                entries = grouped[series]
+                                if (
+                                    batch_entries
+                                    and batch_rows + len(entries) > HISTORY_FLUSH_MAX_CANDLES_PER_CHUNK
+                                ):
+                                    break
+                                next_series += 1
+                                batch_entries.append((series, entries))
+                                batch_rows += len(entries)
+                            if not batch_entries:
+                                deadline_hit = next_series < len(series_order)
+                                break
+                            # Cursor advances by series, not transaction, so a
+                            # deadline-limited cycle resumes fairly after the
+                            # last series assigned to this bounded batch.
+                            self._history_flush_cursor = batch_entries[-1][0]
                             task = asyncio.create_task(
-                                self._persist_one_chunk(
+                                self._persist_series_batch_chunk(
                                     factory,
-                                    series[0],
-                                    series[1],
-                                    tuple(candle for _, candle in entries),
-                                    self._requirements[series],
+                                    tuple(batch_entries),
                                     writer_lock_held=True,
                                 )
                             )
-                            pending[task] = (series, entries)
+                            pending[task] = tuple(batch_entries)
                         if not pending:
                             deadline_hit = next_series < len(series_order)
                             break
@@ -366,20 +386,25 @@ class StreamHistoryPersistenceMixin:
                             deadline_hit = True
                             break
                         for task in done:
-                            _, entries = pending.pop(task)
-                            rows = task.result()
-                            if rows is None or rows == 0:
+                            batch_entries = pending.pop(task)
+                            rows_by_series = task.result()
+                            if rows_by_series is None:
                                 drained = False
                                 continue
-                            written += rows
-                            self.history_chunks_written += 1
-                            self._history_last_commit_at = time.monotonic()
-                            for buffer_key, candle in entries:
-                                current = self._history_buffer.get(buffer_key)
-                                # Identity-gated: a concurrent re-enqueue swaps in
-                                # a newer object, so only remove what this wrote.
-                                if current is not None and current is candle:
-                                    del self._history_buffer[buffer_key]
+                            for series, entries in batch_entries:
+                                rows = rows_by_series.get(series)
+                                if rows is None or rows == 0:
+                                    drained = False
+                                    continue
+                                written += rows
+                                self.history_chunks_written += 1
+                                self._history_last_commit_at = time.monotonic()
+                                for buffer_key, candle in entries:
+                                    current = self._history_buffer.get(buffer_key)
+                                    # Identity-gated: a concurrent re-enqueue swaps in
+                                    # a newer object, so only remove what this wrote.
+                                    if current is not None and current is candle:
+                                        del self._history_buffer[buffer_key]
                     if (
                         continuing_rotation and not deadline_hit
                         and next_series >= len(series_order) and not pending
@@ -514,6 +539,112 @@ class StreamHistoryPersistenceMixin:
             self.history_max_chunk_seconds = max(
                 self.history_max_chunk_seconds, elapsed
             )
+
+    async def _persist_series_batch_chunk(
+        self,
+        factory: Any,
+        batch_entries: tuple[
+            tuple[tuple[str, str], list[tuple[tuple[str, str, int], ClosedCandle]]], ...
+        ],
+        *,
+        writer_lock_held: bool = False,
+    ) -> dict[tuple[str, str], int] | None:
+        """Write bounded series together; None means lock-shed or failed.
+
+        The batch is one SQL transaction, so any failure leaves every included
+        series buffered for idempotent retry. All entries are identity-checked
+        by the caller only after this method reports a committed result.
+        """
+        if not batch_entries:
+            return {}
+        if len(batch_entries) == 1:
+            series, entries = batch_entries[0]
+            rows = await self._persist_one_chunk(
+                factory,
+                series[0],
+                series[1],
+                tuple(candle for _, candle in entries),
+                self._requirements[series],
+                writer_lock_held=writer_lock_held,
+            )
+            if rows is None:
+                return None
+            return {series: rows} if rows else {}
+        lookbacks: dict[tuple[str, str], int] = {}
+        candles_by_series: dict[tuple[str, str], tuple[ClosedCandle, ...]] = {}
+        for series, entries in batch_entries:
+            lookback = trim_lookback_for(self._requirements, *series)
+            if lookback is None:
+                logger.warning(
+                    "candle history batch skipped: no validated requirement (non-fatal): series=%s",
+                    series,
+                )
+                continue
+            lookbacks[series] = lookback
+            candles_by_series[series] = tuple(candle for _, candle in entries)
+        if not candles_by_series:
+            return {}
+
+        if not writer_lock_held and self._history_write_lock.locked():
+            self.history_write_dropped += len(candles_by_series)
+            logger.debug("candle history batch skipped: writer busy (non-fatal)")
+            return None
+
+        async def _run() -> dict[tuple[str, str], int]:
+            if writer_lock_held:
+                return await persist_series_batch(factory, candles_by_series, lookbacks)
+            async with self._history_write_lock:
+                return await persist_series_batch(factory, candles_by_series, lookbacks)
+
+        chunk_started = time.monotonic()
+        try:
+            return await asyncio.wait_for(
+                _run(), timeout=self.history_flush_chunk_timeout_seconds
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            self.history_write_failures += len(candles_by_series)
+            logger.warning(
+                "candle history batch timed out (non-fatal): series=%d candles=%d elapsed=%.2fs",
+                len(candles_by_series), sum(map(len, candles_by_series.values())),
+                time.monotonic() - chunk_started,
+            )
+            return None
+        except (DataError, IntegrityError) as exc:
+            # A malformed row can poison the single-transaction batch forever.
+            # Isolate those database-level data errors so healthy series can
+            # commit independently; only the failing series remains buffered.
+            self.history_write_failures += 1
+            logger.warning(
+                "candle history batch rejected data (non-fatal); retrying series independently: "
+                "series=%d elapsed=%.2fs: %s",
+                len(candles_by_series), time.monotonic() - chunk_started, exc,
+            )
+            isolated: dict[tuple[str, str], int] = {}
+            for product_id, timeframe in sorted(candles_by_series):
+                series = (product_id, timeframe)
+                rows = await self._persist_one_chunk(
+                    factory,
+                    product_id,
+                    timeframe,
+                    candles_by_series[series],
+                    lookbacks[series],
+                    writer_lock_held=writer_lock_held,
+                )
+                if rows:
+                    isolated[series] = rows
+            return isolated
+        except Exception as exc:
+            self.history_write_failures += len(candles_by_series)
+            logger.warning(
+                "candle history batch failed (non-fatal): series=%d candles=%d elapsed=%.2fs: %s",
+                len(candles_by_series), sum(map(len, candles_by_series.values())),
+                time.monotonic() - chunk_started, exc,
+            )
+            return None
+        finally:
+            elapsed = time.monotonic() - chunk_started
+            self.history_last_chunk_seconds = elapsed
+            self.history_max_chunk_seconds = max(self.history_max_chunk_seconds, elapsed)
 
     async def stop_history_flusher(self) -> None:
         """Cancel the writer task, then drain the buffer inside the named cap.

@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections.abc import Iterable
 
-from app.market_stream.checkpoint import CheckpointBatchError
+from app.market_stream.checkpoint import CandleCheckpointStore, CheckpointBatchError
 from app.market_stream.models import ClosedCandle
 
 
@@ -133,20 +133,33 @@ class StreamCheckpointWriterMixin:
             try:
                 # The single writer snapshots trusted, fenced store contents at delivery time.
                 # Same-start canonical corrections therefore follow publication order.
-                histories = {
-                    (candle.product_id, candle.timeframe): self.store.get_history(candle.product_id, candle.timeframe)
-                    for candle in batch
-                }
-                latest = tuple(
-                    histories[(candle.product_id, candle.timeframe)][-1]
-                    if histories[(candle.product_id, candle.timeframe)] else candle
-                    for candle in batch
-                )
-                await self.checkpoints.save_checkpoints(
-                    latest,
-                    timeout_seconds=remaining,
-                    histories=histories,
-                )
+                if isinstance(self.checkpoints, CandleCheckpointStore):
+                    latest = tuple(
+                        bounds[1] if (bounds := self.store.bounds(candle.product_id, candle.timeframe)) else candle
+                        for candle in batch
+                    )
+                    await self.checkpoints._save_checkpoints_from_store(
+                        latest, self.store, timeout_seconds=remaining
+                    )
+                else:
+                    # Test doubles and alternate checkpoint backends keep the
+                    # public validated-history contract.
+                    histories = {
+                        (candle.product_id, candle.timeframe): self.store.get_history(
+                            candle.product_id, candle.timeframe
+                        )
+                        for candle in batch
+                    }
+                    latest = tuple(
+                        histories[(candle.product_id, candle.timeframe)][-1]
+                        if histories[(candle.product_id, candle.timeframe)] else candle
+                        for candle in batch
+                    )
+                    await self.checkpoints.save_checkpoints(
+                        latest,
+                        timeout_seconds=remaining,
+                        histories=histories,
+                    )
             except CheckpointBatchError as exc:
                 failed_count = exc.failed_count
                 if (

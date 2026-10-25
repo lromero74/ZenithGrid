@@ -245,6 +245,72 @@ def _upsert_statement(dialect_name: str, records: Iterable[StreamCandleHistory])
     )
 
 
+async def persist_series_batch(
+    session_factory: Callable[[], Any],
+    series_candles: Mapping[tuple[str, str], Iterable[ClosedCandle]],
+    lookbacks: Mapping[tuple[str, str], int],
+    exchange: str = DEFAULT_HISTORY_EXCHANGE,
+) -> dict[tuple[str, str], int]:
+    """Upsert a bounded group of series and trim them in one transaction.
+
+    Input series and their trims are processed in key order. Upsert rows use
+    the full primary-key order so concurrent close and repair transactions
+    acquire conflicting row locks consistently, even when callers supply
+    series in different orders. A failure rolls back the entire batch; the
+    caller can retry the idempotent upserts. Empty series still receive their
+    validated trim, matching ``persist_one_series`` behavior.
+    """
+    if not exchange or not isinstance(exchange, str):
+        raise ValueError("candle history exchange must be a non-empty string")
+    ordered_series = tuple(sorted(series_candles))
+    if not ordered_series:
+        return {}
+
+    for series in ordered_series:
+        if series not in lookbacks:
+            raise ValueError(f"candle history lookback is missing for {series!r}")
+        history_window_limit(lookbacks[series])
+
+    records: list[StreamCandleHistory] = []
+    written_by_series: dict[tuple[str, str], int] = {}
+    for series in ordered_series:
+        records_by_start: dict[int, StreamCandleHistory] = {}
+        written = 0
+        for candle in series_candles[series]:
+            # Preserve last-input-wins for duplicate starts without an
+            # intermediate sort. The global PK sort below handles lock order.
+            records_by_start[candle.start] = _to_record(candle, exchange)
+            written += 1
+        records.extend(records_by_start.values())
+        written_by_series[series] = written
+    records.sort(key=lambda record: (
+        record.exchange, record.product_id, record.timeframe, record.start
+    ))
+
+    async with session_factory() as session:
+        async with session.begin():
+            dialect_name = session.get_bind().dialect.name
+            if dialect_name == "postgresql":
+                # C-063 lever 1: this data is reconstructible market history
+                # (holes become repair work), so per-commit WAL fsync buys
+                # nothing. SET LOCAL scopes it to this transaction: no other
+                # writer is affected, and it never leaks past the commit.
+                await session.execute(text("SET LOCAL synchronous_commit = off"))
+            batch_size = HISTORY_UPSERT_BATCH_SIZE.get(dialect_name, 60)
+            for offset in range(0, len(records), batch_size):
+                await session.execute(
+                    _upsert_statement(dialect_name, records[offset:offset + batch_size])
+                )
+            # Keep trims after all globally ordered upserts and serialize them
+            # by (product_id, timeframe). The range trim itself retains its
+            # index-ordered lock behavior.
+            for product_id, timeframe in ordered_series:
+                await _trim_series(
+                    session, product_id, timeframe, lookbacks[(product_id, timeframe)], exchange
+                )
+    return written_by_series
+
+
 async def persist_one_series(
     session_factory: Callable[[], Any],
     product_id: str,
@@ -255,41 +321,15 @@ async def persist_one_series(
 ) -> int:
     """Upsert one series' closes plus its trim in a single transaction.
 
-    One transaction per chunk (v3.57.29): a big-batch timeout loses the
-    in-flight chunk, not the batch — earlier chunks stay committed and the
-    repair path re-fills the rest. Strict: failures raise (the caller
-    decides whether to swallow or abort). The lookback is validated BEFORE
-    any write, so an unvalidated requirement never trims (D2).
+    Kept as the compatible single-series entry point; shared transaction
+    semantics live in ``persist_series_batch`` for callers that can bound and
+    group independent series. Failures remain strict for direct callers.
     """
-    history_window_limit(lookback)
-    written = 0
-    async with session_factory() as session:
-        async with session.begin():
-            dialect_name = session.get_bind().dialect.name
-            if dialect_name == "postgresql":
-                # C-063 lever 1: this data is reconstructible market history
-                # (holes become repair work), so per-commit WAL fsync buys
-                # nothing. SET LOCAL scopes it to this transaction: no other
-                # writer is affected, and it never leaks past the commit.
-                await session.execute(text("SET LOCAL synchronous_commit = off"))
-            # Deterministic row order: two writers persisting the same
-            # series must acquire row locks in the same order, or their
-            # upserts can deadlock (2026-10-01 incident). Duplicate starts
-            # retain the previous sequential-upsert behavior: last input wins.
-            ordered = sorted(candles, key=lambda candle: candle.start)
-            written = len(ordered)
-            records_by_start = {
-                candle.start: _to_record(candle, exchange)
-                for candle in ordered
-            }
-            records = [records_by_start[start] for start in sorted(records_by_start)]
-            batch_size = HISTORY_UPSERT_BATCH_SIZE.get(dialect_name, 60)
-            for offset in range(0, len(records), batch_size):
-                await session.execute(
-                    _upsert_statement(dialect_name, records[offset:offset + batch_size])
-                )
-            await _trim_series(session, product_id, timeframe, lookback, exchange)
-    return written
+    series = (product_id, timeframe)
+    result = await persist_series_batch(
+        session_factory, {series: candles}, {series: lookback}, exchange
+    )
+    return result[series]
 
 
 def _trim_statement(

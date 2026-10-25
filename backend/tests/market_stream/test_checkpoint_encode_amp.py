@@ -31,6 +31,7 @@ not merely that the output is correct.
 """
 
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -220,3 +221,253 @@ async def test_incremental_flush_does_not_encode_the_full_retained_window(
         "a five-close incremental flush encoded work proportional to window size: "
         f"{encoded_count['n']} candle encodes for a {length}-candle window"
     )
+
+
+@pytest.mark.asyncio
+async def test_store_backed_incremental_checkpoint_work_is_bounded_and_matches_full_send(
+    real_market_stream_redis, monkeypatch,
+):
+    """The pipeline's trusted store path reads O(1)/suffix data as H grows.
+
+    Both implementations receive the same appends, sparse catch-up, and tail
+    correction. Redis list and checkpoint bytes must match the public
+    full-send reference after every write.
+    """
+    from app.market_stream.checkpoint import CandleCheckpointStore
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(cp, "forced_heal_offset", lambda *args: 10**9)
+    observed_reads: list[int] = []
+    observed_shapes: list[int] = []
+    decide_shape = cp.decide_incremental_shape
+
+    def _record_shape(**kwargs):
+        shape = decide_shape(**kwargs)
+        if shape is not None:
+            observed_shapes.append(shape)
+        return shape
+
+    monkeypatch.setattr(cp, "decide_incremental_shape", _record_shape)
+    from app.market_stream import candle_store as candle_store_module
+
+    start_of = candle_store_module._start_of
+    bisect_key_calls = 0
+
+    def _count_bisect_key(candle):
+        nonlocal bisect_key_calls
+        bisect_key_calls += 1
+        return start_of(candle)
+
+    monkeypatch.setattr(candle_store_module, "_start_of", _count_bisect_key)
+
+    for length in (64, 400):
+        product = f"BOUNDED-{length}-USD"
+        series = (product, "ONE_MINUTE")
+        reference_series = (product, "ONE_MINUTE")
+        reference = CandleCheckpointStore(real_market_stream_redis, namespace=f"reference{length}")
+        trusted = CandleCheckpointStore(real_market_stream_redis, namespace=f"trusted{length}")
+        reference.set_history_capacities({reference_series: length})
+        trusted.set_history_capacities({series: length})
+        reference_pipeline = StreamCandlePipeline(redis=real_market_stream_redis, checkpoint_store=reference)
+        trusted_pipeline = StreamCandlePipeline(redis=real_market_stream_redis, checkpoint_store=trusted)
+        requirement = length - trusted_pipeline.store.safety_margin
+        requirements = {series: requirement}
+        reference_pipeline.configure_requirements(requirements)
+        trusted_pipeline.configure_requirements(requirements)
+        initial = _history(length - 1, product)
+        reference_pipeline.store.replace_history(initial)
+        trusted_pipeline.store.replace_history(initial)
+
+        async def _assert_same_state() -> None:
+            from app.market_stream.checkpoint import descriptor_from_raws
+
+            reference_history_key = reference.history_key(*reference_series)
+            trusted_history_key = trusted.history_key(*series)
+            assert await real_market_stream_redis.lrange(reference_history_key, 0, -1) == (
+                await real_market_stream_redis.lrange(trusted_history_key, 0, -1)
+            )
+            assert await real_market_stream_redis.get(reference.checkpoint_key(*reference_series)) == (
+                await real_market_stream_redis.get(trusted.checkpoint_key(*series))
+            )
+            trusted_raws = await real_market_stream_redis.lrange(trusted.history_key(*series), 0, -1)
+            assert trusted._flush_desc[series] == descriptor_from_raws(trusted_raws)
+
+        latest = initial[-1]
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "0")
+        await reference.save_checkpoints(
+            (latest,), histories={reference_series: reference_pipeline.store.get_history(*reference_series)}
+        )
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ()
+        await _assert_same_state()
+
+        bisect_key_calls = 0
+        original_get_history = trusted_pipeline.store.get_history
+
+        def _count_history_read(*args, **kwargs):
+            result = original_get_history(*args, **kwargs)
+            observed_reads.append(len(result))
+            return result
+
+        monkeypatch.setattr(trusted_pipeline.store, "get_history", _count_history_read)
+
+        async def _publish(candle: ClosedCandle) -> None:
+            reference_pipeline.store.append(candle)
+            trusted_pipeline.store.append(candle)
+            monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "0")
+            await reference.save_checkpoints(
+                (candle,),
+                histories={reference_series: reference_pipeline.store.get_history(*reference_series)},
+            )
+            monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+            assert await trusted_pipeline._save_checkpoint_chunk((candle,)) == ()
+            await _assert_same_state()
+
+        await _publish(_candle(BASE_START + (length - 1) * ONE_MINUTE, product))
+        await _publish(_candle(BASE_START + length * ONE_MINUTE, product))
+        # Retained sparse closes after the attested tail must flow through Shape 5.
+        missed_a = _candle(BASE_START + (length + 3) * ONE_MINUTE, product)
+        missed_b = _candle(BASE_START + (length + 4) * ONE_MINUTE, product)
+        latest = _candle(BASE_START + (length + 5) * ONE_MINUTE, product)
+        for candle in (missed_a, missed_b, latest):
+            reference_pipeline.store.append(candle)
+            trusted_pipeline.store.append(candle)
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "0")
+        await reference.save_checkpoints(
+            (latest,), histories={reference_series: reference_pipeline.store.get_history(*reference_series)}
+        )
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ()
+        await _assert_same_state()
+
+        corrected = replace(latest, close=Decimal("100.25"))
+        corrected_history = reference_pipeline.store.get_history(*series)[:-1] + (corrected,)
+        for target in (reference_pipeline.store, trusted_pipeline.store):
+            target.replace_history(corrected_history)
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "0")
+        await reference.save_checkpoints(
+            (corrected,), histories={reference_series: reference_pipeline.store.get_history(*series)}
+        )
+        monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+        assert await trusted_pipeline._save_checkpoint_chunk((corrected,)) == ()
+        await _assert_same_state()
+
+    assert observed_shapes == [1, 3, 5, 4] * 2, observed_shapes
+    assert max(observed_reads, default=0) <= 33, (
+        "the trusted checkpoint path copied history proportional to H: "
+        f"largest store history read was {max(observed_reads, default=0)} candles"
+    )
+    assert bisect_key_calls < 80, f"store search scaled with H: {bisect_key_calls} start-key probes"
+
+
+@pytest.mark.asyncio
+async def test_store_backed_checkpoint_cpu_and_peak_allocation_scale_with_suffix(
+    gc_paused, monkeypatch
+):
+    """Paired local benchmark for the trusted incremental planner, excluding Redis I/O."""
+    import time
+    import os
+    import tracemalloc
+
+    from app.market_stream.candle_store import CandleStore
+    from app.market_stream.checkpoint import CandleCheckpointStore, FlushDescriptor
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+
+    async def _measure(length: int) -> tuple[float, int]:
+        product = f"BENCH-{length}-USD"
+        series = (product, "ONE_MINUTE")
+        candle_store = CandleStore(safety_margin=0, max_history_candles=length + 1)
+        candle_store.set_requirement(*series, length)
+        history = _history(length, product)
+        candle_store.replace_history(history)
+        checkpoint_store = CandleCheckpointStore(redis=object())
+        checkpoint_store.set_history_capacities({series: length})
+        encoded = [cp._encode_candle(item) for item in history]
+        checkpoint_store._flush_desc[series] = FlushDescriptor(
+            digest=cp._suffix_token(encoded[1:]),
+            hlen=length,
+            head=history[0].start,
+            second=history[1].start,
+            tail=history[-1].start,
+            tail_raw=encoded[-1],
+        )
+        checkpoint_store._forced_due = lambda *_: False
+
+        async def _accepted(batch, deadline, remaining_count):
+            return [length for _ in batch]
+
+        checkpoint_store._execute_batch = _accepted
+        tracemalloc.start()
+        baseline, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        cpu_started = time.process_time()
+        for _ in range(100):
+            await checkpoint_store._save_checkpoints_from_store((history[-1],), candle_store)
+        cpu_seconds = time.process_time() - cpu_started
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        return cpu_seconds, peak - baseline
+
+    small_cpu, small_peak = await _measure(100)
+    large_cpu, large_peak = await _measure(4000)
+    if os.environ.get("ZENITH_CHECKPOINT_BENCHMARK") == "1":
+        print(
+            "trusted checkpoint planner (100 saves; Redis mocked): "
+            f"H=100 cpu={small_cpu:.6f}s peak={small_peak}B; "
+            f"H=4000 cpu={large_cpu:.6f}s peak={large_peak}B"
+        )
+    assert large_cpu <= small_cpu * 3 + 0.005, (
+        f"trusted planner CPU scaled with H: {small_cpu:.4f}s at H=100, "
+        f"{large_cpu:.4f}s at H=4000"
+    )
+    assert large_peak <= small_peak * 2 + 4096, (
+        f"trusted planner peak allocation scaled with H: {small_peak}B at H=100, "
+        f"{large_peak}B at H=4000"
+    )
+
+
+@pytest.mark.asyncio
+async def test_trusted_store_rejects_history_larger_than_registered_capacity(monkeypatch):
+    """The fast internal path still enforces the cheap capacity invariant."""
+    from app.market_stream.candle_store import CandleStore
+    from app.market_stream.checkpoint import CandleCheckpointStore
+
+    series = ("CAPACITY-USD", "ONE_MINUTE")
+    candle_store = CandleStore(safety_margin=0, max_history_candles=10)
+    candle_store.set_requirement(*series, 5)
+    history = _history(3, series[0])
+    candle_store.replace_history(history)
+
+    class _Pipeline:
+        def eval(self, *args):
+            return self
+
+        def get(self, *args):
+            return self
+
+        def lrange(self, *args):
+            return self
+
+        def set(self, *args, **kwargs):
+            return self
+
+        async def execute(self):
+            return [1, None, []]
+
+    class _Redis:
+        def pipeline(self, **kwargs):
+            return _Pipeline()
+
+    checkpoint_store = CandleCheckpointStore(redis=_Redis())
+    checkpoint_store.set_history_capacities({series: 2})
+
+    async def _accepted(batch, deadline, remaining_count):
+        return [len(batch) for _ in batch]
+
+    checkpoint_store._execute_batch = _accepted
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+
+    with pytest.raises(ValueError, match="registered capacity"):
+        await checkpoint_store._save_checkpoints_from_store((history[-1],), candle_store)

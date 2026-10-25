@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Plan Python incremental candle checkpoints from bounded trusted history
+  snapshots, while keeping full validation on public saves and full-history
+  healing for declined or forced writes. The Rust checkpoint path remains
+  O(H) and still needs parity work.
+- Group bounded durable candle-history writes across series in atomic
+  transactions with deterministic lock ordering and retry retention.
+- Verify the exact projected retained head and second candle before an
+  incremental sparse checkpoint catch-up. Both Python and Rust now decline
+  corrupted Redis prefixes into the existing full-history healing path.
+
 ## [v3.63.38] - 2026-10-25
 
 ### Fixed

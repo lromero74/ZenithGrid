@@ -1864,6 +1864,7 @@
       "is_resume_window_stale",
       "load_history_windows",
       "persist_one_series",
+      "persist_series_batch",
       "sweep_dropped_series",
       "trim_lookback_for"
     ]
@@ -1883,6 +1884,8 @@
         "bounds",
         "candle_at",
         "capacity",
+        "checkpoint_history_edges",
+        "checkpoint_window_after",
         "contiguous_count",
         "get_gap_bucket_start",
         "get_gap_bucket_starts",
@@ -1918,6 +1921,8 @@
         "_op_bytes",
         "_prepare_shape5_candidate",
         "_prime_side_key",
+        "_save_checkpoint_history_batch",
+        "_save_checkpoints_from_store",
         "_side_key",
         "_validate_checkpoint_history",
         "checkpoint_key",
@@ -1944,6 +1949,13 @@
       "forced_heal_offset",
       "incremental_enabled",
       "window_digest"
+    ]
+  },
+  "backend/app/market_stream/checkpoint_planner.py": {
+    "classes": {},
+    "functions": [
+      "plan_checkpoint_op",
+      "prepare_shape5_from_store"
     ]
   },
   "backend/app/market_stream/close_capture.py": {
@@ -2510,6 +2522,7 @@
         "_init_history_state",
         "_maybe_sweep_dropped_history",
         "_persist_one_chunk",
+        "_persist_series_batch_chunk",
         "configure_history_persistence",
         "flush_history_buffer",
         "history_buffer_depth",
