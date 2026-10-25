@@ -6,18 +6,28 @@
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
   evaluators. This is an integration primitive; production trading remains Python.
-
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+
+## [v3.63.39] - 2026-10-25
+
+### Fixed
+
+- Keep every scheduled interval job on UTC so host timezone and daylight saving
+  transitions cannot delay weekly startup jobs.
+
+### Changed
+
+- Drain streaming candle rollup work in linear time as the queue grows.
+
 - Pipeline stream route renewals in bounded batches while preserving an
   independent fencing check and failure result for each route.
 - Plan Python incremental candle checkpoints from bounded trusted history
   snapshots, while keeping full validation on public saves and full-history
-  healing for declined or forced writes. Rust now uses borrowed CandleStore
-  history on its internal incremental path, with bounded suffix planning and
-  logarithmic shape-5 anchor lookup; capacity-2/3 shape-3 digests exclude the
-  evicted/new head correctly, while public saves retain strict validation.
+  healing for declined or forced writes. The Rust checkpoint path remains
+  O(H) and still needs parity work.
 - Group bounded durable candle-history writes across series in atomic
   transactions with deterministic lock ordering and retry retention.
 - Verify the exact projected retained head and second candle before an
@@ -100,14 +110,6 @@
 
 - Make the configured login background photo visible while keeping the login
   form readable.
-
-## [rust-0.9.45] - 2026-10-24
-
-### Fixed
-
-- The Rust web backend now reads brand settings and login background images
-  from the configured private S3 bucket, matching the Python backend while
-  keeping the bucket private and serving images through the application.
 
 ## [v3.63.31] - 2026-10-24
 
