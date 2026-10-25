@@ -116,6 +116,48 @@ async def test_stream_ownership_lease_maps_explicit_script_outcomes():
 
 
 @pytest.mark.asyncio
+async def test_stream_ownership_lease_batch_maps_partial_command_error_independently():
+    class Pipeline:
+        def __init__(self):
+            self.commands = []
+            self.transaction = None
+            self.execute_count = 0
+
+        def eval(self, *args):
+            self.commands.append(args)
+
+        async def execute(self, *, raise_on_error):
+            self.execute_count += 1
+            assert raise_on_error is False
+            return [1, RuntimeError("one Redis EVAL failed"), -3]
+
+    class Redis:
+        def __init__(self):
+            self.pipe = Pipeline()
+
+        def eval(self, *_args):
+            raise AssertionError("batch renew must use one pipeline")
+
+        def pipeline(self, *, transaction):
+            self.pipe.transaction = transaction
+            return self.pipe
+
+    redis = Redis()
+    lease = StreamOwnershipLease(redis)
+    results = await lease.renew_batch(tuple(
+        (_scope(bot_id=41 + index), _fences(lease_token=f"lease-{index}"))
+        for index in range(3)
+    ))
+
+    assert redis.pipe.transaction is False
+    assert len(redis.pipe.commands) == 3
+    assert redis.pipe.execute_count == 1
+    assert results[0] is OwnershipLeaseRenewOutcome.RENEWED
+    assert isinstance(results[1], RuntimeError)
+    assert results[2] is OwnershipLeaseRenewOutcome.MISSING
+
+
+@pytest.mark.asyncio
 async def test_real_redis_activation_and_lease_acquisition_are_atomic(real_market_stream_redis):
     scope = _scope()
     store = RouteOwnershipStore(real_market_stream_redis)
