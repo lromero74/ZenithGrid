@@ -2005,6 +2005,8 @@ async def test_health_loop_publishes_aggregate_execution_ownership_without_route
         "renewal_failures": 1,
         "renewal_losses": 0,
         "handback_failures": 0,
+        "renewal_sweep_seconds": 0.0,
+        "renewal_sweep_max_seconds": 0.0,
     }
     supervisor = CoinbaseStreamSupervisor(
         StreamMarketDataConfig(

@@ -841,6 +841,43 @@ class StreamOwnershipLease:
             raise RuntimeError("stream ownership lease renewal failed")
         return outcomes[result]
 
+    async def renew_batch(
+        self,
+        renewals: tuple[tuple[RouteOwnershipScope, dict[str, int | str]], ...],
+    ) -> list[OwnershipLeaseRenewOutcome | Exception]:
+        """Renew a bounded group with independent, non-transactional Lua fences."""
+        if not renewals:
+            return []
+        pipeline = self.redis.pipeline(transaction=False)
+        for scope, fence in renewals:
+            args = self._validated_lease_args(
+                scope,
+                fence.get("epoch"),
+                fence.get("subscription_fingerprint"),
+                fence.get("leader_generation"),
+                fence.get("transition_token"),
+                fence.get("lease_token"),
+            )
+            pipeline.eval(_RENEW_LEASE_SCRIPT, 2, scope.redis_key, self.lease_key(scope), *args)
+        results = await pipeline.execute(raise_on_error=False)
+        outcomes = {
+            -3: OwnershipLeaseRenewOutcome.MISSING,
+            -2: OwnershipLeaseRenewOutcome.NOT_OWNER,
+            0: OwnershipLeaseRenewOutcome.BUSY,
+            1: OwnershipLeaseRenewOutcome.RENEWED,
+        }
+        mapped: list[OwnershipLeaseRenewOutcome | Exception] = []
+        for result in results:
+            if isinstance(result, Exception):
+                mapped.append(result)
+            elif result == -1:
+                mapped.append(RuntimeError("stream ownership lease state is malformed"))
+            elif result not in outcomes:
+                mapped.append(RuntimeError("stream ownership lease renewal failed"))
+            else:
+                mapped.append(outcomes[result])
+        return mapped
+
     async def release(
         self,
         scope: RouteOwnershipScope,

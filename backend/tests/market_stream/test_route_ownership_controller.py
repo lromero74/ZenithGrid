@@ -17,6 +17,8 @@ from app.market_stream.route_ownership import (
     StreamOwnershipLease,
 )
 from app.market_stream.route_ownership_controller import StreamRouteOwnershipController
+from app.market_stream.route_ownership_controller import ROUTE_LEASE_RENEW_BATCH_SIZE, StreamRouteFence
+from app.market_stream.route_ownership import RouteOwnershipScope
 from app.market_stream.subscriptions import (
     BotStreamSubscription,
     StreamSubscriptionIndex,
@@ -261,6 +263,100 @@ async def test_renewal_loss_revokes_only_failed_exact_route_without_handing_back
     assert telemetry["target_routes"] == 2
     assert telemetry["active_routes"] == 1
     assert telemetry["renewal_losses"] == 1
+
+
+@pytest.mark.asyncio
+async def test_renewals_are_bounded_concurrent_and_isolate_command_errors():
+    controller, store, lease = _controller()
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+
+    in_flight = 0
+    max_in_flight = 0
+    both_started = asyncio.Event()
+    scopes = controller.active_scopes
+
+    async def delayed_renew(scope, **_kwargs):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        if in_flight == len(scopes):
+            both_started.set()
+        try:
+            await asyncio.wait_for(both_started.wait(), timeout=0.2)
+            if scope == scopes[0]:
+                raise RuntimeError("isolated Redis command error")
+            return OwnershipLeaseRenewOutcome.RENEWED
+        finally:
+            in_flight -= 1
+
+    lease.renew.side_effect = delayed_renew
+    await controller.renew_once()
+
+    assert max_in_flight == len(scopes)
+    assert controller.fence_for(scopes[0]) is None
+    assert controller.fence_for(scopes[1]) is not None
+    assert controller.execution_telemetry()["renewal_failures"] == 1
+
+
+@pytest.mark.asyncio
+async def test_renewal_work_is_capped_per_batch_as_route_count_grows():
+    controller, _store, lease = _controller()
+    for index in range(ROUTE_LEASE_RENEW_BATCH_SIZE * 2 + 1):
+        scope = RouteOwnershipScope(
+            account_id=10, bot_id=41, category_user_id=7,
+            product_id=f"TEST-{index}-USD", timeframe="ONE_MINUTE", phase="base_order",
+        )
+        controller._fences[scope] = StreamRouteFence(
+            scope=scope, epoch=1, subscription_fingerprint="a" * 64,
+            leader_generation="leader-1", transition_token="transition-1", lease_token=f"lease-{index}",
+        )
+
+    in_flight = 0
+    max_in_flight = 0
+
+    async def counted_renew(_scope, **_kwargs):
+        nonlocal in_flight, max_in_flight
+        in_flight += 1
+        max_in_flight = max(max_in_flight, in_flight)
+        try:
+            await asyncio.sleep(0)
+            return OwnershipLeaseRenewOutcome.RENEWED
+        finally:
+            in_flight -= 1
+
+    lease.renew.side_effect = counted_renew
+    await controller.renew_once()
+
+    assert lease.renew.await_count == ROUTE_LEASE_RENEW_BATCH_SIZE * 2 + 1
+    assert max_in_flight == ROUTE_LEASE_RENEW_BATCH_SIZE
+
+
+@pytest.mark.asyncio
+async def test_cancelled_renewal_sweep_keeps_fences_and_records_duration():
+    controller, store, lease = _controller()
+    subscription = _subscription()
+    store.load.side_effect = lambda scope: _record(scope, fingerprint=subscription_fingerprint(subscription))
+    await controller.activate_index(StreamSubscriptionIndex((subscription,)))
+    scopes = controller.active_scopes
+    started = asyncio.Event()
+
+    async def blocked_renew(_scope, **_kwargs):
+        started.set()
+        await asyncio.Event().wait()
+
+    lease.renew.side_effect = blocked_renew
+    task = asyncio.create_task(controller.renew_once())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert controller.active_scopes == scopes
+    telemetry = controller.execution_telemetry()
+    assert telemetry["renewal_sweep_seconds"] > 0
+    assert telemetry["renewal_sweep_max_seconds"] >= telemetry["renewal_sweep_seconds"]
 
 
 @pytest.mark.asyncio
@@ -548,16 +644,16 @@ async def test_real_redis_same_leader_recovers_lost_route_without_cross_account_
     lost_scope = controller.active_scopes[0]
     old_fences = {scope: controller.fence_for(scope) for scope in controller.active_scopes}
     old_records = {scope: await store.load(scope) for scope in controller.active_scopes}
-    original_renew = lease.renew
+    original_renew_batch = lease.renew_batch
     if blocker == "live_lease":
-        lease.renew = AsyncMock(side_effect=[
+        lease.renew_batch = AsyncMock(return_value=[
             ConnectionError("temporary Redis outage"),
             *([OwnershipLeaseRenewOutcome.RENEWED] * (len(old_fences) - 1)),
         ])
     else:
         await real_market_stream_redis.delete(lease.lease_key(lost_scope))
     await controller.renew_once()
-    lease.renew = original_renew
+    lease.renew_batch = original_renew_batch
     assert controller.fence_for(lost_scope) is None
     if blocker == "entry_attempt":
         await real_market_stream_redis.set(lost_scope.entry_attempt_key, "occupied")
@@ -604,11 +700,11 @@ async def test_renewal_failure_cannot_revoke_a_replacement_fence(real_market_str
     controller.start = AsyncMock(return_value=True)
     renewal_started = asyncio.Event()
 
-    async def delayed_renew(*_args, **_kwargs):
+    async def delayed_renew_batch(_renewals):
         renewal_started.set()
-        return await pending_renewal
+        return [await pending_renewal]
 
-    lease.renew = AsyncMock(side_effect=delayed_renew)
+    lease.renew_batch = AsyncMock(side_effect=delayed_renew_batch)
     renewal = asyncio.create_task(controller.renew_once())
     try:
         await renewal_started.wait()

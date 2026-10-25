@@ -7,6 +7,8 @@
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+- Pipeline stream route renewals in bounded batches while preserving an
+  independent fencing check and failure result for each route.
 - Plan Python incremental candle checkpoints from bounded trusted history
   snapshots, while keeping full validation on public saves and full-history
   healing for declined or forced writes. Rust now uses borrowed CandleStore
