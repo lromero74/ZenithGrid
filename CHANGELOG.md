@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Pipeline stream route renewals in bounded batches while preserving an
+  independent fencing check and failure result for each route.
 - Plan Python incremental candle checkpoints from bounded trusted history
   snapshots, while keeping full validation on public saves and full-history
   healing for declined or forced writes. The Rust checkpoint path remains

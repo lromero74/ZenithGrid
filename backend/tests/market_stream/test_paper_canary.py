@@ -187,6 +187,8 @@ def test_paper_canary_activation_requires_exact_routes_leases_and_clean_health()
         "renewal_failures": 0,
         "renewal_losses": 0,
         "handback_failures": 0,
+        "renewal_sweep_seconds": 0.0,
+        "renewal_sweep_max_seconds": 0.0,
     }
 
     validate_paper_canary_activation(
