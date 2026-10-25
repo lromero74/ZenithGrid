@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import math
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
@@ -31,6 +32,7 @@ from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)
 DEFAULT_ROUTE_LEASE_RENEW_INTERVAL_SECONDS = 10.0
+ROUTE_LEASE_RENEW_BATCH_SIZE = 64
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,8 @@ class StreamRouteOwnershipController:
         self._renewal_failures = 0
         self._renewal_losses = 0
         self._handback_failures = 0
+        self._renewal_sweep_seconds = 0.0
+        self._renewal_sweep_max_seconds = 0.0
 
     @property
     def active_scopes(self) -> tuple[RouteOwnershipScope, ...]:
@@ -133,7 +137,7 @@ class StreamRouteOwnershipController:
             raise ValueError("stream route fence lookup requires an ownership scope")
         return self._fences.get(scope)
 
-    def execution_telemetry(self) -> dict[str, int | bool]:
+    def execution_telemetry(self) -> dict[str, int | float | bool]:
         return {
             "enabled": True,
             "target_routes": self._target_routes,
@@ -143,6 +147,8 @@ class StreamRouteOwnershipController:
             "renewal_failures": self._renewal_failures,
             "renewal_losses": self._renewal_losses,
             "handback_failures": self._handback_failures,
+            "renewal_sweep_seconds": self._renewal_sweep_seconds,
+            "renewal_sweep_max_seconds": self._renewal_sweep_max_seconds,
         }
 
     async def activate_index(self, subscription_index: StreamSubscriptionIndex) -> int:
@@ -223,22 +229,43 @@ class StreamRouteOwnershipController:
         return True
 
     async def renew_once(self) -> None:
-        for scope, fence in tuple(self._fences.items()):
-            try:
-                outcome = await self.lease.renew(scope, **fence.lease_arguments)
-            except Exception as exc:
-                if self._fences.get(scope) is not fence:
-                    continue
-                logger.error("Stream route lease renewal failed for %s: %s", scope, exc)
-                self._renewal_failures += 1
-                self._fences.pop(scope, None)
-                continue
-            if self._fences.get(scope) is not fence:
-                continue
-            if outcome is not OwnershipLeaseRenewOutcome.RENEWED:
-                logger.error("Stream route lease lost for %s: %s", scope, outcome.value)
-                self._renewal_losses += 1
-                self._fences.pop(scope, None)
+        started = time.monotonic()
+        fences = tuple(self._fences.items())
+        try:
+            for offset in range(0, len(fences), ROUTE_LEASE_RENEW_BATCH_SIZE):
+                batch = fences[offset:offset + ROUTE_LEASE_RENEW_BATCH_SIZE]
+                renew_batch = getattr(type(self.lease), "renew_batch", None)
+                if callable(renew_batch):
+                    try:
+                        results = await self.lease.renew_batch(tuple(
+                            (scope, fence.lease_arguments) for scope, fence in batch
+                        ))
+                    except Exception as exc:
+                        results = [exc] * len(batch)
+                else:
+                    results = await asyncio.gather(
+                        *(self.lease.renew(scope, **fence.lease_arguments) for scope, fence in batch),
+                        return_exceptions=True,
+                    )
+                if len(results) != len(batch):
+                    results = [RuntimeError("stream ownership lease batch returned invalid result count")] * len(batch)
+                for (scope, fence), result in zip(batch, results):
+                    if self._fences.get(scope) is not fence:
+                        continue
+                    if isinstance(result, BaseException):
+                        logger.error("Stream route lease renewal failed for %s: %s", scope, result)
+                        self._renewal_failures += 1
+                        self._fences.pop(scope, None)
+                        continue
+                    if result is not OwnershipLeaseRenewOutcome.RENEWED:
+                        logger.error("Stream route lease lost for %s: %s", scope, result.value)
+                        self._renewal_losses += 1
+                        self._fences.pop(scope, None)
+        finally:
+            self._renewal_sweep_seconds = time.monotonic() - started
+            self._renewal_sweep_max_seconds = max(
+                self._renewal_sweep_max_seconds, self._renewal_sweep_seconds,
+            )
 
     async def stop(self) -> None:
         if self._renew_task is not None:
