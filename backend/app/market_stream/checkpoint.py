@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import time
+import weakref
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -124,12 +125,14 @@ _SAVE_INCREMENTAL_LUA = """\
 --   (incoming == tail, list untouched), "3" append at capacity (len == cap),
 --   "4" tail amendment (same start, newer version), "5" catch-up append
 --   of N closes (ARGV[7] is the count, then the N payloads oldest-first;
---   new hash, capacity, ttl follow the payloads).
+--   new hash, capacity, ttl, expected projected head and second raw payloads
+--   follow the close payloads).
 --
--- Server work per call is O(1): GET (side key) + LLEN + at most three
--- single-candle LINDEX probes (head, tail, plus index 1 for shape 3) with
--- one cjson.decode each to read `start`, the incoming decode below (needed
--- for the stale guard), the O(changed) writes, SETs and EXPIREs. No LRANGE
+-- Server work per call is O(1): GET (side key) + LLEN + at most four
+-- single-candle LINDEX probes (head, tail, plus the two projected edges for
+-- shape 5; shape 3 probes index 1 instead) with one cjson.decode each to
+-- read `start`, the incoming decode below (needed for the stale guard), the
+-- O(changed) writes, SETs and EXPIREs. No LRANGE
 -- of the stored list, no decode of more than one stored candle per probe,
 -- no byte loops, no hash recomputation. Anything unverifiable answers -1
 -- with zero writes. Accepted shapes return the legacy contract (shapes 1
@@ -147,7 +150,8 @@ local second_start = tonumber(ARGV[5])
 local tail_start = tonumber(ARGV[6])
 -- Shape 5 (catch-up) carries N payloads: positions 1-6 match the common
 -- layout (second is unused), ARGV[7] is the count, then the missed closes
--- plus the incoming (oldest first), then new hash, capacity, ttl.
+-- plus the incoming (oldest first), then new hash, capacity, ttl, and the
+-- canonical raw payloads expected at the projected retained head and second.
 local new_count = 1
 local first_payload_at, new_hash_at, capacity_at, ttl_at = 7, 8, 9, 10
 if shape == '5' then
@@ -159,12 +163,18 @@ if shape == '5' then
     new_hash_at = 7 + new_count + 1
     capacity_at = 7 + new_count + 2
     ttl_at = 7 + new_count + 3
-    if #ARGV ~= 7 + new_count + 3 then
+    if #ARGV ~= 7 + new_count + 5 then
         return -1
     end
 end
 local capacity = tonumber(ARGV[capacity_at])
 local ttl = tonumber(ARGV[ttl_at])
+local expected_shape5_head, expected_shape5_second
+if shape == '5' then
+    expected_shape5_head = ARGV[ttl_at + 1]
+    expected_shape5_second = ARGV[ttl_at + 2]
+    if not expected_shape5_head or not expected_shape5_second then return -1 end
+end
 if not prior_hash or not ARGV[first_payload_at] or not ARGV[new_hash_at] then
     return -1
 end
@@ -236,6 +246,24 @@ if shape == '2' or shape == '4' then
     end
 elseif incoming.s <= tail_start then
     return -1
+end
+if shape == '5' then
+    -- The retained head can move from an unhashed prefix row during catch-up.
+    -- Compare its complete canonical bytes (and the next row) against the
+    -- trusted planner snapshot before any Redis mutation, not only the starts.
+    local trimmed = math.max(0, len + new_count - capacity)
+    local function projected_raw(index)
+        if index < len then
+            return redis.call('LINDEX', KEYS[2], index)
+        end
+        local payload_index = index - len
+        if payload_index < 0 or payload_index >= new_count then return nil end
+        return ARGV[first_payload_at + payload_index]
+    end
+    if projected_raw(trimmed) ~= expected_shape5_head
+        or projected_raw(trimmed + 1) ~= expected_shape5_second then
+        return -1
+    end
 end
 -- 4. Stale guard: a newer stored checkpoint wins.
 local prior_raw = redis.call('GET', KEYS[1])
@@ -388,7 +416,7 @@ def descriptor_from_raws(raws: list[Any]) -> FlushDescriptor | None:
 
 def advance_descriptor(
     desc: FlushDescriptor, *, shape: int, slice_starts: list[int], candle_start: int,
-    new_digest: str, tail_raw: str,
+    new_digest: str, tail_raw: str, window_length: int | None = None,
 ) -> FlushDescriptor:
     """Post-write descriptor after an accepted incremental: shape 1 grows,
     shape 3 slides (new head is the old second; the new second is the first
@@ -422,10 +450,11 @@ def advance_descriptor(
         )
     if shape == 5:
         if not slice_starts or slice_starts[-1] != candle_start:
-            raise ValueError("advance_descriptor shape 5 needs the full new-window starts")
+            raise ValueError("advance_descriptor shape 5 needs new-window edges")
+        new_length = len(slice_starts) if window_length is None else window_length
         return FlushDescriptor(
-            digest=new_digest, hlen=len(slice_starts), head=slice_starts[0],
-            second=slice_starts[1] if len(slice_starts) > 1 else None,
+            digest=new_digest, hlen=new_length, head=slice_starts[0],
+            second=slice_starts[1] if new_length > 1 else None,
             tail=candle_start, tail_raw=tail_raw,
         )
     raise ValueError("advance_descriptor shape must be 1, 3, 4, or 5")
@@ -684,6 +713,8 @@ class CandleCheckpointStore:
                 op["hlen"], op["head"], op["second"], op["tail"], *mid,
                 op["new_hash"], op["capacity"], op["ttl"],
             ]
+            if op["shape"] == 5:
+                parts.extend((op["expected_shape5_head"], op["expected_shape5_second"]))
         else:
             parts = [
                 _SAVE_HISTORY_LUA, op["key"], op["history_key"], op["capacity"],
@@ -710,10 +741,14 @@ class CandleCheckpointStore:
                 # Shape 5 replaces the single payload slot with
                 # [count, *missed_run_plus_incoming] (op["argv_mid"]).
                 mid = op.get("argv_mid") or [op["payload"]]
+                projected_edges = (
+                    (op["expected_shape5_head"], op["expected_shape5_second"])
+                    if op["shape"] == 5 else ()
+                )
                 pipeline.eval(
                     _SAVE_INCREMENTAL_LUA, 2, op["key"], op["history_key"], op["shape"],
                     op["prior"], op["hlen"], op["head"], op["second"], op["tail"],
-                    *mid, op["new_hash"], op["capacity"], op["ttl"],
+                    *mid, op["new_hash"], op["capacity"], op["ttl"], *projected_edges,
                 )
             else:
                 pipeline.eval(
@@ -858,7 +893,7 @@ class CandleCheckpointStore:
     def _prepare_shape5_candidate(
         pre_items: Sequence[ClosedCandle], desc: FlushDescriptor, candle: ClosedCandle,
         payload: str, capacity: int,
-    ) -> tuple[str, str, list[int], list[str]] | None:
+    ) -> tuple[str, str, list[int], list[str], str, str] | None:
         """Build an attested sparse catch-up candidate, or decline to full-send."""
         tail_index = next(
             (index for index in range(len(pre_items) - 1, -1, -1) if pre_items[index].start == desc.tail),
@@ -877,6 +912,8 @@ class CandleCheckpointStore:
         if len(pre_items) + 1 < width:
             return None
         window_items = pre_items[-(width - 1):] if width > 1 else []
+        if len(window_items) < 2:
+            return None
         slice_starts = [item.start for item in window_items] + [candle.start]
         window_start = max(0, len(pre_items) - (width - 1))
         if tail_index < window_start or tail_index + 1 < token_len:
@@ -891,7 +928,10 @@ class CandleCheckpointStore:
         new_token_len = tail_len - 1
         tail_items = pre_items[-new_token_len:] if new_token_len else []
         new_hash = _suffix_token([_encode_candle(item) for item in tail_items] + [payload])
-        return prior, new_hash, slice_starts, [str(lag), *missed]
+        return (
+            prior, new_hash, slice_starts, [str(lag), *missed],
+            _encode_candle(window_items[0]), _encode_candle(window_items[1]),
+        )
 
     async def save_checkpoints(
         self,
@@ -899,6 +939,33 @@ class CandleCheckpointStore:
         *,
         timeout_seconds: float | None = None,
         histories: Mapping[tuple[str, str], tuple[ClosedCandle, ...]] | None = None,
+    ) -> None:
+        """Save caller-supplied history after validating the complete windows."""
+        await self._save_checkpoint_history_batch(
+            candles, timeout_seconds=timeout_seconds, histories=histories
+        )
+
+    async def _save_checkpoints_from_store(
+        self,
+        candles: Iterable[ClosedCandle],
+        store: Any,
+        *,
+        timeout_seconds: float | None = None,
+    ) -> None:
+        """Trusted pipeline path; snapshot only data needed for incremental planning."""
+        trusted_store_ref = weakref.ref(store)
+        store = None
+        await self._save_checkpoint_history_batch(
+            candles, timeout_seconds=timeout_seconds, trusted_store_ref=trusted_store_ref
+        )
+
+    async def _save_checkpoint_history_batch(
+        self,
+        candles: Iterable[ClosedCandle],
+        *,
+        timeout_seconds: float | None = None,
+        histories: Mapping[tuple[str, str], tuple[ClosedCandle, ...]] | None = None,
+        trusted_store_ref: Any = None,
     ) -> None:
         if self.read_only:
             raise RuntimeError("checkpoint store is read-only")
@@ -914,129 +981,22 @@ class CandleCheckpointStore:
         self._forced_used_this_call = 0
         planned = []
         histories = histories or {}
-        for candle in candles:
-            interval = TIMEFRAME_MAP.get(candle.timeframe)
-            if interval is None:
-                raise ValueError("checkpoint timeframe is unsupported")
-            payload = _encode_candle(candle)
-            series = (candle.product_id, candle.timeframe)
-            capacity = self._history_capacities.get(series)
-            history = tuple(histories.get(series, ()))
-            self._validate_checkpoint_history(series, history, capacity, candle.start, interval)
-            key = self.checkpoint_key(candle.product_id, candle.timeframe)
-            ttl = max(self.ttl_seconds, interval * 2)
-            history_key = (
-                self.history_key(candle.product_id, candle.timeframe)
-                if series in self._history_capacities
-                else None
+        trusted_store = trusted_store_ref() if trusted_store_ref is not None else None
+        from app.market_stream.checkpoint_planner import plan_checkpoint_op
+
+        planned = [
+            plan_checkpoint_op(
+                self, candle, histories, fast=fast, now=now, trusted_store=trusted_store,
+                encode_candle=_encode_candle,
+                decide_shape=decide_incremental_shape,
+                suffix_token=_suffix_token,
+                token_suffix_len=_TOKEN_SUFFIX_LEN,
+                forced_heal_cap=_FORCED_HEAL_CAP_PER_CALL,
             )
-            op: dict[str, Any] = {
-                "kind": "set" if history_key is None else "full", "series": series,
-                "key": key, "history_key": history_key, "capacity": capacity,
-                "ttl": ttl, "payload": payload, "history": (),
-            }
-            # Descriptor expectations stay authoritative; retained rows
-            # supply only each shape's needed suffix. Mismatches heal, missing
-            # slices full-send, and every divert has one reason (C-107).
-            if not fast:
-                pass
-            elif history_key is None or capacity is None:
-                self._divert_reasons["no_history_key"] += 1
-            elif len(history) < 2:
-                op["kind"] = "diverted"
-                self._divert_reasons["short_history"] += 1
-            elif history[-1] is not candle and _encode_candle(history[-1]) != payload:
-                op["kind"] = "diverted"
-                self._divert_reasons["tail_mismatch"] += 1
-            else:
-                desc = self._flush_desc.get(series)
-                pre_items = history[:-1]
-                if self._forced_due(series, now) and self._forced_used_this_call < _FORCED_HEAL_CAP_PER_CALL:
-                    self._forced_used_this_call += 1
-                    op["kind"] = "forced"
-                elif desc is None:
-                    op["kind"] = "diverted"
-                    self._divert_reasons["no_desc"] += 1
-                else:
-                    shape = decide_incremental_shape(
-                        candle_start=candle.start, desc=desc,
-                        capacity=capacity, interval=interval,
-                    )
-                    prior: str | None = None
-                    new_hash: str | None = None
-                    slice_starts: list[int] = []
-                    shape1_pre_len = min(_TOKEN_SUFFIX_LEN, desc.hlen - 1)
-                    shape3_pre_len = max(shape1_pre_len, desc.hlen - 2)
-                    shape4_pre_len = min(_TOKEN_SUFFIX_LEN - 1, desc.hlen - 2)
-                    # Sparse timestamps are valid; Lua checks the suffix against Redis.
-                    shape4_tail_ok = desc.hlen <= 2 or len(pre_items) >= shape4_pre_len
-                    if shape == 1 and len(pre_items) >= shape1_pre_len and pre_items[-1].start == desc.tail:
-                        # Prior over TRUE[1..] recomputed from the retained
-                        # tail (hlen-1 entries); the new token appends the
-                        # payload. Tokens are suffixes (C-115): a retained
-                        # interior inside the suffix that changed since the
-                        # last write mismatches the side key and heals.
-                        take = desc.hlen - 1
-                        token_len = min(_TOKEN_SUFFIX_LEN, take)
-                        old_full = [_encode_candle(item) for item in pre_items[-token_len:]] if token_len else []
-                        prior = _suffix_token(old_full)
-                        new_hash = _suffix_token(old_full + [payload])
-                    elif shape == 3 and len(pre_items) >= shape3_pre_len and pre_items[-1].start == desc.tail:
-                        # Prior over TRUE[1..] (hlen-1 entries); the new
-                        # token drops the head (TRUE[2..], empty at hlen 2).
-                        take = desc.hlen - 1
-                        token_len = min(_TOKEN_SUFFIX_LEN, take)
-                        prior_full = [_encode_candle(item) for item in pre_items[-token_len:]] if token_len else []
-                        take_new = desc.hlen - 2
-                        new_token_len = min(_TOKEN_SUFFIX_LEN - 1, take_new)
-                        new_full = (
-                            [_encode_candle(item) for item in pre_items[-new_token_len:]] if new_token_len else []
-                        ) + [payload]
-                        slice_starts = [pre_items[-take_new].start] if take_new > 0 else []
-                        prior = _suffix_token(prior_full)
-                        new_hash = _suffix_token(new_full)
-                    elif shape == 4 and shape4_tail_ok:
-                        # Prior over TRUE[1..]: the retained interior guess
-                        # plus the ATTESTED old tail bytes (the mirror holds
-                        # the new ones). Interior corrections inside the
-                        # suffix mismatch and heal; the amend itself matches
-                        # and LSETs.
-                        take = max(0, desc.hlen - 2)
-                        section_len = min(_TOKEN_SUFFIX_LEN - 1, take)
-                        section = [_encode_candle(item) for item in pre_items[-section_len:]] if section_len else []
-                        guess = section + ([desc.tail_raw] if desc.hlen >= 2 else [])
-                        prior = _suffix_token(guess)
-                        # The new window replaces the tail: minus-head is
-                        # hlen - 1 entries (empty on singletons — the shared
-                        # append would over-count the payload there).
-                        if desc.hlen > 1:
-                            new_hash = _suffix_token((section + [payload])[-(desc.hlen - 1):])
-                        else:
-                            new_hash = _suffix_token([])
-                    elif shape == 5:
-                        candidate = self._prepare_shape5_candidate(pre_items, desc, candle, payload, capacity)
-                        if candidate is not None:
-                            prior, new_hash, slice_starts, op["argv_mid"] = candidate
-                    if shape is None:
-                        op["kind"] = "diverted"
-                        self._divert_reasons["shape_none"] += 1
-                    elif prior is None or new_hash is None:
-                        op["kind"] = "diverted"
-                        self._divert_reasons["prior_none"] += 1
-                        self._prior_none_by_shape[str(shape)] += 1
-                    else:
-                        op.update({
-                            "kind": "incr", "shape": shape,
-                            "prior": prior,
-                            "hlen": desc.hlen, "head": desc.head,
-                            "second": desc.second if shape == 3 else "",
-                            "tail": desc.tail, "new_hash": new_hash,
-                            "slice_starts": slice_starts,
-                            "candle_start": candle.start,
-                        })
-            if op["kind"] in ("full", "forced", "diverted"):
-                op["history"] = self._encode_checkpoint_history(series, history)
-            planned.append(op)
+            for candle in candles
+        ]
+        # No mutable CandleStore reference survives the first Redis await.
+        trusted_store = None
 
         for offset in range(0, len(planned), _CHECKPOINT_BATCH_SIZE):
             batch = planned[offset:offset + _CHECKPOINT_BATCH_SIZE]
@@ -1046,8 +1006,22 @@ class CandleCheckpointStore:
             for op, result in zip(batch, results):
                 if op["kind"] == "incr":
                     if result == -1:
+                        if trusted_store_ref is None:
+                            fallback_history = tuple(histories.get(tuple(op["series"]), ()))
+                        else:
+                            live_store = trusted_store_ref()
+                            if live_store is None:
+                                raise CheckpointBatchError(
+                                    "trusted candle store disappeared during checkpoint write",
+                                    failed_count=len(planned) - offset,
+                                )
+                            fallback_history = tuple(live_store.get_history(*op["series"]))
+                            if fallback_history:
+                                # A concurrent append may have made this snapshot
+                                # newer; the store tail is the current authority.
+                                op["payload"] = _encode_candle(fallback_history[-1])
                         op["history"] = self._encode_checkpoint_history(
-                            tuple(op["series"]), tuple(histories.get(tuple(op["series"]), ()))
+                            tuple(op["series"]), fallback_history
                         )
                         declining.append(op)
                     else:
@@ -1056,7 +1030,7 @@ class CandleCheckpointStore:
                             self._flush_desc[op["series"]] = advance_descriptor(
                                 series_desc, shape=op["shape"], slice_starts=op["slice_starts"],
                                 candle_start=op["candle_start"], new_digest=op["new_hash"],
-                                tail_raw=op["payload"],
+                                tail_raw=op["payload"], window_length=op.get("window_length"),
                             )
                         self._incr["incremental"] += 1
                 elif op["kind"] in ("forced", "diverted"):

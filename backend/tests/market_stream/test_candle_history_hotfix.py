@@ -25,7 +25,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession, create_async_engine
 
 from app.market_stream import pipeline_history as history_mixin
@@ -417,6 +417,7 @@ class TestChunkedWrites:
             ("CCC-USD", "FIVE_MINUTE"): 5,
         })
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
         two_started = asyncio.Event()
         active = 0
 
@@ -461,6 +462,7 @@ class TestChunkedWrites:
             ("BBB-USD", "FIVE_MINUTE"): 5,
         })
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        monkeypatch.setattr(history_mixin, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
         both_started = asyncio.Event()
         active = 0
 
@@ -579,6 +581,7 @@ class TestChunkedWrites:
         pipeline.configure_requirements(lookbacks)
         pipeline.configure_history_persistence(_session_factory(async_engine))
         pipeline.history_flush_chunk_timeout_seconds = 0.2
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
 
         real_one = history_module.persist_one_series
         calls = 0
@@ -635,18 +638,20 @@ class TestChunkedWrites:
         pipeline.configure_history_persistence(_session_factory(async_engine))
         active = 0
         max_active = 0
+        batch_calls = 0
 
-        async def _five_ms(factory_arg, product_id, timeframe, series_candles, lookback):
-            nonlocal active, max_active
+        async def _five_ms(factory_arg, candles_by_series, lookbacks):
+            nonlocal active, max_active, batch_calls
+            batch_calls += 1
             active += 1
             max_active = max(max_active, active)
             try:
                 await asyncio.sleep(0.005)
-                return len(series_candles)
+                return {series: len(candles) for series, candles in candles_by_series.items()}
             finally:
                 active -= 1
 
-        monkeypatch.setattr(history_module, "persist_one_series", _five_ms)
+        monkeypatch.setattr(history_module, "persist_series_batch", _five_ms)
 
         batch = [
             candle
@@ -667,6 +672,7 @@ class TestChunkedWrites:
         assert pipeline.history_write_failures == 0
         assert pipeline.history_write_dropped == 0
         assert 1 < max_active <= 2
+        assert batch_calls == 38
         assert elapsed < pipeline.history_call_deadline_seconds
         assert pipeline.history_last_call_seconds > 0.0
         await pipeline.stop_history_flusher()
@@ -680,6 +686,7 @@ class TestChunkedWrites:
         pipeline = StreamCandlePipeline(redis=_mock_redis())
         pipeline.configure_requirements({(product, "FIVE_MINUTE"): 5 for product in products})
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
         pipeline.history_call_deadline_seconds = 0.02
         pipeline.history_flush_chunk_timeout_seconds = 0.1
         calls = []
@@ -717,6 +724,7 @@ class TestChunkedWrites:
         }
         pipeline.configure_requirements(lookbacks)
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
         pipeline.history_call_deadline_seconds = 0.5
 
         async def _five_ms(factory_arg, product_id, timeframe, series_candles, lookback):
@@ -764,6 +772,7 @@ class TestChunkedWrites:
         }
         pipeline.configure_requirements(lookbacks)
         pipeline.configure_history_persistence(_session_factory(async_engine))
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 1)
 
         entered = asyncio.Event()
         release = asyncio.Event()
@@ -868,12 +877,19 @@ class TestDeterministicSeriesOrder:
         pipeline.configure_history_persistence(_session_factory(async_engine))
         real_upsert = store._upsert_statement
         seen: list[str] = []
+        real_trim = store._trim_series
+        trimmed: list[tuple[str, str]] = []
 
         def _recording(dialect_name, records):
             seen.extend(record.product_id for record in records)
             return real_upsert(dialect_name, records)
 
+        async def _recording_trim(session, product_id, timeframe, lookback, exchange):
+            trimmed.append((product_id, timeframe))
+            await real_trim(session, product_id, timeframe, lookback, exchange)
+
         monkeypatch.setattr(store, "_upsert_statement", _recording)
+        monkeypatch.setattr(store, "_trim_series", _recording_trim)
 
         assert pipeline.persist_closed_history(
             _series([BASE_START + 300, BASE_START], product_id="ZZZ-USD")
@@ -882,7 +898,283 @@ class TestDeterministicSeriesOrder:
         assert await pipeline.flush_history_buffer() == 3
 
         assert seen == ["AAA-USD", "ZZZ-USD", "ZZZ-USD"]
+        assert trimmed == [
+            ("AAA-USD", "FIVE_MINUTE"),
+            ("ZZZ-USD", "FIVE_MINUTE"),
+        ]
         await pipeline.stop_history_flusher()
+
+
+class TestCrossSeriesWriteBatching:
+    @pytest.mark.asyncio
+    async def test_invalid_series_lookback_does_not_block_healthy_batch_mates(self, async_engine):
+        """An unvalidated requirement keeps only its own rows buffered."""
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        requirements = {
+            ("AAA-USD", "FIVE_MINUTE"): 5,
+            ("BBB-USD", "FIVE_MINUTE"): 5,
+        }
+        pipeline.configure_requirements(requirements)
+        factory = _session_factory(async_engine)
+        pipeline.configure_history_persistence(factory)
+        rows = (
+            _series([BASE_START], product_id="AAA-USD")
+            + _series([BASE_START], product_id="BBB-USD")
+        )
+        assert pipeline.persist_closed_history(rows) == 2
+
+        # Simulate a corrupt/unvalidated requirement surviving in the config
+        # snapshot. Its series must not abort healthy siblings in the batch.
+        pipeline._requirements[("AAA-USD", "FIVE_MINUTE")] = True
+
+        assert await pipeline.flush_history_buffer() == 1
+        assert set(pipeline._history_buffer) == {
+            ("AAA-USD", "FIVE_MINUTE", BASE_START),
+        }
+        loaded = await load_history_windows(factory, {("BBB-USD", "FIVE_MINUTE"): 5})
+        assert [c.start for c in loaded[("BBB-USD", "FIVE_MINUTE")]] == [BASE_START]
+        pipeline._history_session_factory = None
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_bad_series_batch_failure_falls_back_per_series(self, async_engine, monkeypatch):
+        """A persistent row error must not roll back healthy series forever."""
+        from sqlalchemy.exc import IntegrityError
+
+        import app.market_stream.candle_history_store as history_store
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        lookbacks = {
+            ("AAA-BAD", "FIVE_MINUTE"): 5,
+            ("BBB-GOOD", "FIVE_MINUTE"): 5,
+        }
+        pipeline.configure_requirements(lookbacks)
+        factory = _session_factory(async_engine)
+        pipeline.configure_history_persistence(factory)
+        rows = (
+            _series([BASE_START], product_id="AAA-BAD")
+            + _series([BASE_START], product_id="BBB-GOOD")
+        )
+        assert pipeline.persist_closed_history(rows) == 2
+
+        original_batch = history_store.persist_series_batch
+        attempts: list[tuple[str, ...]] = []
+
+        async def fail_bad_series(factory_arg, series_candles, series_lookbacks, exchange="coinbase"):
+            products = tuple(product for product, _ in sorted(series_candles))
+            attempts.append(products)
+            if "AAA-BAD" in products:
+                raise IntegrityError("bad candle", {}, ValueError("invalid fixture row"))
+            return await original_batch(factory_arg, series_candles, series_lookbacks, exchange)
+
+        monkeypatch.setattr(history_store, "persist_series_batch", fail_bad_series)
+        monkeypatch.setattr(history_mixin, "persist_series_batch", fail_bad_series)
+
+        assert await pipeline.flush_history_buffer() == 1
+        assert ("AAA-BAD", "FIVE_MINUTE", BASE_START) in pipeline._history_buffer
+        assert ("BBB-GOOD", "FIVE_MINUTE", BASE_START) not in pipeline._history_buffer
+        assert attempts == [("AAA-BAD", "BBB-GOOD"), ("AAA-BAD",), ("BBB-GOOD",)]
+        loaded = await load_history_windows(factory, {("BBB-GOOD", "FIVE_MINUTE"): 5})
+        assert [c.start for c in loaded[("BBB-GOOD", "FIVE_MINUTE")]] == [BASE_START]
+        pipeline._history_session_factory = None
+        await pipeline.stop_history_flusher()
+
+    @pytest.mark.asyncio
+    async def test_batch_data_error_isolates_failed_series_and_retries_it(
+        self, async_engine, monkeypatch
+    ):
+        """A failed batch rolls back, then only the bad series remains buffered."""
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        requirements = {
+            ("AAA-USD", "FIVE_MINUTE"): 2,
+            ("ZZZ-USD", "FIVE_MINUTE"): 2,
+        }
+        pipeline.configure_requirements(requirements)
+        real_factory = _session_factory(async_engine)
+        opened_sessions = 0
+
+        def counting_factory():
+            nonlocal opened_sessions
+            opened_sessions += 1
+            return real_factory()
+
+        pipeline.configure_history_persistence(counting_factory)
+        monkeypatch.setattr(history_mixin, "HISTORY_FLUSH_MAX_CONCURRENCY", 1)
+        pipeline._history_last_sweep_at = time.monotonic()
+
+        async with async_engine.begin() as connection:
+            await connection.execute(text(
+                "CREATE TRIGGER fail_zzz_history BEFORE INSERT ON stream_candle_history "
+                "WHEN NEW.product_id = 'ZZZ-USD' BEGIN "
+                "SELECT RAISE(ABORT, 'simulated series failure'); END"
+            ))
+
+        candles = [
+            candle
+            for product in ("AAA-USD", "ZZZ-USD")
+            for candle in _series(
+                [BASE_START + 300 * index for index in range(5)], product_id=product
+            )
+        ]
+        assert pipeline.persist_closed_history(candles) == 10
+
+        assert await pipeline.flush_history_buffer() == 5
+        assert pipeline.history_buffer_depth() == 5
+        assert opened_sessions == 3
+        async with real_factory() as session:
+            assert (await session.execute(
+                select(func.count()).select_from(StreamCandleHistory)
+            )).scalar_one() == 3
+        first_pass = await load_history_windows(real_factory, requirements)
+        expected_starts = [BASE_START + 300 * index for index in range(2, 5)]
+        assert [c.start for c in first_pass[("AAA-USD", "FIVE_MINUTE")]] == expected_starts
+        assert first_pass[("ZZZ-USD", "FIVE_MINUTE")] == ()
+
+        async with async_engine.begin() as connection:
+            await connection.execute(text("DROP TRIGGER fail_zzz_history"))
+        before_retry = opened_sessions
+
+        assert await pipeline.flush_history_buffer() == 5
+        assert opened_sessions - before_retry == 1
+        assert pipeline.history_buffer_depth() == 0
+        loaded = await load_history_windows(real_factory, requirements)
+        assert [c.start for c in loaded[("AAA-USD", "FIVE_MINUTE")]] == expected_starts
+        assert [c.start for c in loaded[("ZZZ-USD", "FIVE_MINUTE")]] == expected_starts
+        await pipeline.stop_history_flusher()
+
+    @_NEEDS_PG
+    @pytest.mark.asyncio
+    async def test_overlapping_reverse_order_batches_are_deadlock_safe_and_trimmed(self, pg_engine):
+        """Repair and close batches with opposite series order share one PK order."""
+        import app.market_stream.candle_history_store as store
+        from sqlalchemy.exc import DBAPIError
+
+        persist_batch = getattr(store, "persist_series_batch", None)
+        assert callable(persist_batch), "cross-series persistence batch helper is missing"
+        factory = _session_factory(pg_engine)
+        starts = [BASE_START + 300 * index for index in range(6)]
+        lookbacks = {
+            ("AAA-USD", "FIVE_MINUTE"): 3,
+            ("BBB-USD", "FIVE_MINUTE"): 3,
+        }
+        forward = {
+            key: _series(starts, product_id=key[0], close="101")
+            for key in lookbacks
+        }
+        reverse = dict(reversed(list(forward.items())))
+        corrected = {
+            key: _series(starts, product_id=key[0], close="100.2")
+            for key in reversed(tuple(lookbacks))
+        }
+
+        try:
+            for _ in range(10):
+                await asyncio.gather(
+                    persist_batch(factory, forward, lookbacks),
+                    persist_batch(factory, corrected if _ % 2 else reverse, lookbacks),
+                )
+        except DBAPIError as exc:
+            pytest.fail(f"overlapping repair/close batch deadlocked: {exc}")
+
+        loaded = await load_history_windows(factory, lookbacks)
+        expected_starts = starts[-4:]
+        for key in lookbacks:
+            assert [c.start for c in loaded[key]] == expected_starts
+            assert all(c.close in {Decimal("100.2"), Decimal("101")} for c in loaded[key])
+
+    @_NEEDS_PG
+    @pytest.mark.asyncio
+    async def test_cancelled_multiseries_transaction_rolls_back_and_retains_all(self, pg_engine):
+        """Cancellation during a later series' insert rolls back the whole batch."""
+        from sqlalchemy import text
+        from app.market_stream.pipeline import StreamCandlePipeline
+
+        pipeline = StreamCandlePipeline(redis=_mock_redis())
+        requirements = {
+            ("AAA-USD", "FIVE_MINUTE"): 2,
+            ("ZZZ-USD", "FIVE_MINUTE"): 2,
+        }
+        pipeline.configure_requirements(requirements)
+        factory = _session_factory(pg_engine)
+        pipeline.configure_history_persistence(factory)
+        trigger_name = "test_candle_history_batch_sleep_trigger"
+        function_name = "test_candle_history_batch_sleep"
+
+        async def _drop_trigger_and_function():
+            async with pg_engine.begin() as connection:
+                await connection.execute(text(
+                    f"DROP TRIGGER IF EXISTS {trigger_name} ON trading.stream_candle_history"
+                ))
+                await connection.execute(text(f"DROP FUNCTION IF EXISTS {function_name}()"))
+
+        await _drop_trigger_and_function()
+        async with pg_engine.begin() as connection:
+            await connection.execute(text(
+                f"CREATE FUNCTION {function_name}() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                "BEGIN IF NEW.product_id = 'ZZZ-USD' THEN PERFORM pg_sleep(10); END IF; "
+                "RETURN NEW; END $$"
+            ))
+            await connection.execute(text(
+                f"CREATE TRIGGER {trigger_name} BEFORE INSERT ON trading.stream_candle_history "
+                f"FOR EACH ROW EXECUTE FUNCTION {function_name}()"
+            ))
+
+        pipeline.persist_closed_history([
+            candle
+            for product in ("AAA-USD", "ZZZ-USD")
+            for candle in _series(
+                [BASE_START + 300 * index for index in range(5)], product_id=product
+            )
+        ])
+        flush = asyncio.create_task(pipeline.flush_history_buffer())
+        observer = create_async_engine(_TEST_PG_URL, pool_size=1, max_overflow=0)
+        try:
+            async with observer.connect() as connection:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    sleeping = await connection.scalar(text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event = 'PgSleep' "
+                        "AND pid <> pg_backend_pid()"
+                    ))
+                    if sleeping:
+                        break
+                    await asyncio.sleep(0.05)
+                else:
+                    pytest.fail("multi-series insert did not reach the delayed trigger")
+
+            flush.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await flush
+            async with factory() as session:
+                remaining = (await session.execute(
+                    select(func.count()).select_from(StreamCandleHistory).where(
+                        StreamCandleHistory.product_id.in_(("AAA-USD", "ZZZ-USD"))
+                    )
+                )).scalar_one()
+            assert remaining == 0
+            assert pipeline.history_buffer_depth() == 10
+            assert pipeline.history_write_failures == 0
+
+            await _drop_trigger_and_function()
+            assert await pipeline.flush_history_buffer() == 10
+            assert pipeline.history_buffer_depth() == 0
+            loaded = await load_history_windows(factory, requirements)
+            expected_starts = [BASE_START + 300 * index for index in range(2, 5)]
+            for series in requirements:
+                assert [c.start for c in loaded[series]] == expected_starts
+        finally:
+            if not flush.done():
+                flush.cancel()
+                await asyncio.gather(flush, return_exceptions=True)
+            await observer.dispose()
+            await _drop_trigger_and_function()
+            await pipeline.stop_history_flusher()
 
 
 class TestBatchAtomicity:
@@ -892,7 +1184,7 @@ class TestBatchAtomicity:
     ):
         """A later upsert-batch failure rolls back earlier writes in its transaction.
 
-        One transaction per chunk: the store stays strict (the failed series
+        One transaction per series batch: the store stays strict (the failed series
         raises) while the flusher keeps the failed chunk buffered for the
         next flush (covered in the flusher suite).
         """

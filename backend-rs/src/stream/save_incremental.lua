@@ -14,12 +14,14 @@
 --   (incoming == tail, list untouched), "3" append at capacity (len == cap),
 --   "4" tail amendment (same start, newer version), "5" catch-up append
 --   of N closes (ARGV[7] is the count, then the N payloads oldest-first;
---   new hash, capacity, ttl follow the payloads).
+--   new hash, capacity, ttl, expected projected head and second raw payloads
+--   follow the close payloads).
 --
--- Server work per call is O(1): GET (side key) + LLEN + at most three
--- single-candle LINDEX probes (head, tail, plus index 1 for shape 3) with
--- one cjson.decode each to read `start`, the incoming decode below (needed
--- for the stale guard), the O(changed) writes, SETs and EXPIREs. No LRANGE
+-- Server work per call is O(1): GET (side key) + LLEN + at most four
+-- single-candle LINDEX probes (head, tail, plus the two projected edges for
+-- shape 5; shape 3 probes index 1 instead) with one cjson.decode each to
+-- read `start`, the incoming decode below (needed for the stale guard), the
+-- O(changed) writes, SETs and EXPIREs. No LRANGE
 -- of the stored list, no decode of more than one stored candle per probe,
 -- no byte loops, no hash recomputation. Anything unverifiable answers -1
 -- with zero writes. Accepted shapes return the legacy contract (shapes 1
@@ -37,7 +39,8 @@ local second_start = tonumber(ARGV[5])
 local tail_start = tonumber(ARGV[6])
 -- Shape 5 (catch-up) carries N payloads: positions 1-6 match the common
 -- layout (second is unused), ARGV[7] is the count, then the missed closes
--- plus the incoming (oldest first), then new hash, capacity, ttl.
+-- plus the incoming (oldest first), then new hash, capacity, ttl, and the
+-- canonical raw payloads expected at the projected retained head and second.
 local new_count = 1
 local first_payload_at, new_hash_at, capacity_at, ttl_at = 7, 8, 9, 10
 if shape == '5' then
@@ -49,12 +52,18 @@ if shape == '5' then
     new_hash_at = 7 + new_count + 1
     capacity_at = 7 + new_count + 2
     ttl_at = 7 + new_count + 3
-    if #ARGV ~= 7 + new_count + 3 then
+    if #ARGV ~= 7 + new_count + 5 then
         return -1
     end
 end
 local capacity = tonumber(ARGV[capacity_at])
 local ttl = tonumber(ARGV[ttl_at])
+local expected_shape5_head, expected_shape5_second
+if shape == '5' then
+    expected_shape5_head = ARGV[ttl_at + 1]
+    expected_shape5_second = ARGV[ttl_at + 2]
+    if not expected_shape5_head or not expected_shape5_second then return -1 end
+end
 if not prior_hash or not ARGV[first_payload_at] or not ARGV[new_hash_at] then
     return -1
 end
@@ -126,6 +135,24 @@ if shape == '2' or shape == '4' then
     end
 elseif incoming.s <= tail_start then
     return -1
+end
+if shape == '5' then
+    -- The retained head can move from an unhashed prefix row during catch-up.
+    -- Compare its complete canonical bytes (and the next row) against the
+    -- trusted planner snapshot before any Redis mutation, not only the starts.
+    local trimmed = math.max(0, len + new_count - capacity)
+    local function projected_raw(index)
+        if index < len then
+            return redis.call('LINDEX', KEYS[2], index)
+        end
+        local payload_index = index - len
+        if payload_index < 0 or payload_index >= new_count then return nil end
+        return ARGV[first_payload_at + payload_index]
+    end
+    if projected_raw(trimmed) ~= expected_shape5_head
+        or projected_raw(trimmed + 1) ~= expected_shape5_second then
+        return -1
+    end
 end
 -- 4. Stale guard: a newer stored checkpoint wins.
 local prior_raw = redis.call('GET', KEYS[1])
