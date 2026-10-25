@@ -686,6 +686,16 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
         : undefined,
     }
   })
+  // Give each currency its own symmetric range so zero occupies the same
+  // vertical position on both axes, even when their PnL distributions differ.
+  const pairDomain = (values: number[]): [number, number] => {
+    const extent = values.reduce((max, value) => Number.isFinite(value) ? Math.max(max, Math.abs(value)) : max, 0)
+    const limit = extent || 1
+    return [-limit, limit]
+  }
+  const pairBtcDomain = pairDomain(pairChartData.map((point) => point.plot_btc))
+  const pairUsdDomain = pairDomain(pairChartData.map((point) => point.plot_usd))
+  const pairTicks = ([min, max]: [number, number]) => [min, min / 2, 0, max / 2, max]
   const fmtUsdTick = (v: number) => {
     const real = logScale ? symlogInverse(v, USD_LOG_C) : v
     return `$${logScale ? Number(real.toPrecision(2)) : real}`
@@ -1108,6 +1118,8 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                   <YAxis
                     yAxisId="left"
                     orientation="left"
+                    domain={pairBtcDomain}
+                    ticks={pairTicks(pairBtcDomain)}
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
                     tickFormatter={(value) => fmtBtcTick(value)}
                     label={{ value: 'BTC', angle: -90, position: 'insideLeft', fill: '#ff8800' }}
@@ -1115,6 +1127,8 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                   <YAxis
                     yAxisId="right"
                     orientation="right"
+                    domain={pairUsdDomain}
+                    ticks={pairTicks(pairUsdDomain)}
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
                     tickFormatter={(value) => fmtUsdTick(value)}
                     label={{ value: 'USD', angle: 90, position: 'insideRight', fill: '#4ade80' }}
