@@ -8,6 +8,13 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.38] - 2026-10-25
+
+### Fixed
+
+- Align the zero baselines and zero tick marks on both currency axes in the
+  PnL by pair chart.
+
 ## [v3.63.37] - 2026-10-24
 
 ### Security

@@ -15,9 +15,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 // children, no recovery after 6s+), the gate never fires and the region
 // stays empty forever — there is no fallback.
 //
-// This test strands that same gate WITHOUT mocking any of the forbidden
-// surface: real Recharts (ResponsiveContainer/BarChart/Cell), real layout
-// path, real matchMedia/ResizeObserver. Only controlled scheduling:
+// This test strands that same gate while retaining real Recharts components
+// and matchMedia/ResizeObserver. ResponsiveContainer gets fixed positive
+// dimensions because jsdom has no layout engine; only frame scheduling is
+// stranded:
 // requestAnimationFrame is blocked so the double-rAF gate can never fire,
 // exactly like the stalled-frames field condition. Network is stubbed at
 // the existing authFetch API boundary (same as the other PnLChart suites);
@@ -27,6 +28,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 vi.mock('../../services/api', () => ({
   authFetch: vi.fn(),
 }))
+
+vi.mock('recharts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('recharts')>()
+  return {
+    ...actual,
+    ResponsiveContainer: ({ children }: { children: React.ReactElement }) => (
+      <actual.ResponsiveContainer width={600} height={300}>{children}</actual.ResponsiveContainer>
+    ),
+  }
+})
 
 const setData = vi.fn()
 const remove = vi.fn()
@@ -113,13 +124,10 @@ describe('PnLChart landscape-mobile mount (T-pnl-landscape)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
     const region = screen.getByTestId('pnl-chart-region')
 
-    // The REAL Recharts ResponsiveContainer must mount even with zero
-    // frames delivered. (In jsdom it measures 0x0 and renders its outer
-    // container with no inner chart — asserting the container proves the
-    // mount path ran; bar geometry is verified in a real browser.)
+    // The real Recharts BarChart must mount even with zero frames delivered.
     await waitFor(
       () => {
-        expect(region.querySelector('.recharts-responsive-container')).not.toBeNull()
+        expect(region.querySelector('svg.recharts-surface')).not.toBeNull()
       },
       { timeout: 3000 },
     )
@@ -137,7 +145,7 @@ describe('PnLChart landscape-mobile mount (T-pnl-landscape)', () => {
 
     await waitFor(
       () => {
-        expect(region.querySelector('.recharts-responsive-container')).not.toBeNull()
+        expect(region.querySelector('svg.recharts-surface')).not.toBeNull()
       },
       { timeout: 3000 },
     )

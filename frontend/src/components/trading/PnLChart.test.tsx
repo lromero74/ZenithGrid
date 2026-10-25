@@ -102,4 +102,57 @@ describe('PnLChart layout', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
     expect(localStorage.getItem('zenith-bots-pnl-log-scale')).toBe('1')
   })
+
+  test('BTC and USD PnL axes place zero on the same horizontal line', async () => {
+    localStorage.clear()
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        summary: [
+          {
+            timestamp: '2026-06-18T05:35:55',
+            date: '2026-06-18',
+            cumulative_pnl_usd: 0.74,
+            cumulative_pnl_btc: 0.0000002,
+            profit_usd: 0.74,
+            profit_btc: 0.0000002,
+            product_id: 'AKT-USD',
+            bot_id: 41,
+            bot_name: 'USD bot',
+          },
+          {
+            timestamp: '2026-06-18T05:35:55',
+            date: '2026-06-18',
+            cumulative_pnl_usd: -0.2,
+            cumulative_pnl_btc: -0.000009,
+            profit_usd: -0.2,
+            profit_btc: -0.000009,
+            product_id: 'DRIFT-USD',
+            bot_id: 42,
+            bot_name: 'BTC bot',
+          },
+        ],
+        by_day: [],
+        by_pair: [],
+        active_trades: 0,
+        most_profitable_bot: null,
+      }),
+    } as Response)
+
+    const { container } = renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Log scale' }))
+
+    await waitFor(() => {
+      const ticks = Array.from(container.querySelectorAll('.recharts-cartesian-axis-tick-value'))
+      const btcZero = ticks
+        .find((tick) => tick.textContent === '0.000000')
+      const usdZero = ticks
+        .find((tick) => tick.textContent === '$0')
+
+      expect(btcZero).toBeDefined()
+      expect(usdZero).toBeDefined()
+      expect(btcZero?.getAttribute('y')).toBe(usdZero?.getAttribute('y'))
+    })
+  })
 })
