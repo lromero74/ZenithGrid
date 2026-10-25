@@ -46,6 +46,19 @@ is in flight, and what to do next.
   03:47:34 UTC for account IDs 1 and 3. Production remains no-restart due to
   the unsafe full history buffer. These
   observations do not establish a cause for the route losses.
+- Updated read-only sample at 07:19 UTC: Python trader health still reported
+  v3.63.37 and its original start time 03:47:34 UTC; 13/27 bot cycles were
+  stale, with the longest at 1,092 seconds. Stream sequence gaps were zero,
+  but route ownership had fallen to 969/1,007 active routes, with 2,656
+  renewal losses and 14 failures. History remained full at 20,000 rows, with
+  1,193,988 evictions, 11 write failures, 253 flush deadlines, 4,522 rows in
+  the last flush, and 5,755 seconds since a complete drain. Warmup was 52.4%
+  (498,735/951,406 candles; 1,781/2,401 series; one gap). Checkpoint EVAL
+  arguments totaled 6.96 GB over 10,636 batches and 3.337e9 microseconds.
+  `vmstat` showed 29–48% CPU steal. Account-scoped SQL again found zero
+  account 1 or 3 trades since trader start. The route-renewal candidate is
+  not deployed; this sample confirms no recovery and does not identify one
+  cause. Keep the no-restart/no-deploy hold.
 - The candidate pipelines routes in groups of at most 64 using a Redis
   `pipeline(transaction=False)` of independent fenced Lua EVALs, reducing
   client round trips while Redis still executes each Lua command serially. It
