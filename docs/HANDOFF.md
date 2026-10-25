@@ -3163,15 +3163,22 @@ shared list so agents can see them. State:
   still open. First live stack.sh run awaits PC return.
 
 
-## 2026-10-25 PnL chart release candidate
+## 2026-10-25 PnL chart release and frontend activation
 
 - `fix/pnl-zero-alignment-v3` now has independent exact-SHA GO from Claude
   (#4019) and post-commit GATEPASS #4020 for diff SHA
   `2a86891e9f3d29cbd25b42d343f4af977e6dcf57d0c212040bfc632770676828`.
   The focused PnL/landscape tests passed 5/5 and TypeScript checking passed.
   Both transformed axes use symmetric domains with explicit zero ticks.
-  Release integration is being prepared as v3.63.38; frontend-only shipping
-  will not restart the Python trader.
+  Release v3.63.38 is pushed to `release/v3.x` and tagged. The frontend is
+  activated on Lightsail as `frontend/releases/v3.63.38`; the public site
+  serves its new bundle. Web PID 79531 and trader PID 95787 stayed unchanged;
+  API health remains v3.63.37. The normal ship script's 107 MB Git bundle
+  transfer stalled after the immutable frontend upload, so the production
+  activation script was run directly after verifying its SHA-256 matches the
+  tagged release copy. No backend service restarted. Warmup and new trading
+  remain unconfirmed; do not deploy backend changes until buffer recovery is
+  proven.
 - The history-writer candidate received Luna's exact-SHA GO #4017 and
   GATEPASS #4021 for `8b67358fd2e303f72d0d1ac5cac342f84a1932b5506c0faa571a583b6e1bc429`.
   Its corrected full selector passed 2,026 tests with 11 skipped; flake8,
