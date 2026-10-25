@@ -1,4 +1,7 @@
 import asyncio
+import ast
+import inspect
+import textwrap
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
@@ -3697,6 +3700,53 @@ def test_rollup_catchup_cascades_to_ten_minute():
     assert ten_minute[0].volume == Decimal("10")
     assert ten_minute[0].trade_count == 10
     assert len({(candle.timeframe, candle.start) for candle in published}) == len(published)
+
+
+def test_rollup_ready_queue_cascades_in_fifo_order_with_constant_time_removal():
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=AsyncMock())
+    pipeline.configure_requirements({
+        ("BTC-USD", "ONE_MINUTE"): 30,
+        ("BTC-USD", "FIVE_MINUTE"): 6,
+        ("BTC-USD", "TEN_MINUTE"): 3,
+    })
+    base = int(BASE_TIME.timestamp())
+    for minute in range(30):
+        pipeline.store.append(_minute_candle(base + minute * 60), recorded_at=BASE_TIME)
+
+    published = pipeline._rollup_ready_candles(
+        (), recorded_at=BASE_TIME + timedelta(minutes=30, seconds=2), product_ids=("BTC-USD",),
+    )
+
+    assert [(candle.timeframe, candle.start) for candle in published] == [
+        *(('FIVE_MINUTE', base + minute * 300) for minute in range(6)),
+        *(('TEN_MINUTE', base + minute * 600) for minute in range(3)),
+    ]
+
+    method_tree = ast.parse(textwrap.dedent(inspect.getsource(StreamCandlePipeline._rollup_ready_candles)))
+    pending_assignments = [
+        node for node in ast.walk(method_tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "pending" for target in node.targets)
+    ]
+    assert len(pending_assignments) == 1
+    pending_value = pending_assignments[0].value
+    assert isinstance(pending_value, ast.Call)
+    assert isinstance(pending_value.func, ast.Name) and pending_value.func.id == "deque"
+
+    queue_calls = [node for node in ast.walk(method_tree) if isinstance(node, ast.Call)]
+    assert any(
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name) and call.func.value.id == "pending"
+        and call.func.attr == "popleft" and not call.args
+        for call in queue_calls
+    )
+    assert not any(
+        isinstance(call.func, ast.Attribute)
+        and isinstance(call.func.value, ast.Name) and call.func.value.id == "pending"
+        and call.func.attr == "pop" and len(call.args) == 1
+        and isinstance(call.args[0], ast.Constant) and call.args[0].value == 0
+        for call in queue_calls
+    )
 
 
 async def _wait_forever():

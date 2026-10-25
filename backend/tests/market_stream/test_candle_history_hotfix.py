@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession, create_asyn
 
 from app.market_stream import pipeline_history as history_mixin
 from app.market_stream.candle_history_store import (
+    HISTORY_UPSERT_BATCH_SIZE,
     load_history_windows,
     persist_one_series,
 )
@@ -1008,11 +1009,37 @@ class TestCrossSeriesWriteBatching:
         pipeline._history_last_sweep_at = time.monotonic()
 
         async with async_engine.begin() as connection:
-            await connection.execute(text(
-                "CREATE TRIGGER fail_zzz_history BEFORE INSERT ON stream_candle_history "
-                "WHEN NEW.product_id = 'ZZZ-USD' BEGIN "
-                "SELECT RAISE(ABORT, 'simulated series failure'); END"
-            ))
+            if async_engine.dialect.name == "postgresql":
+                # PostgreSQL has no SQLite trigger grammar: the plpgsql function
+                # raises the same simulated series failure. ERRCODE 23514
+                # (check_violation) is the SQLSTATE class SQLAlchemy translates
+                # to IntegrityError — the branch pipeline_history uses to
+                # isolate a poisoned series and retry the healthy ones. A plain
+                # RAISE would surface SQLSTATE P0001 (DBAPIError) and take the
+                # generic batch-failure branch instead.
+                await connection.execute(text(
+                    "DROP TRIGGER IF EXISTS fail_zzz_history "
+                    "ON trading.stream_candle_history"
+                ))
+                await connection.execute(text("DROP FUNCTION IF EXISTS fail_zzz_history_fn()"))
+                await connection.execute(text(
+                    "CREATE FUNCTION fail_zzz_history_fn() RETURNS trigger "
+                    "LANGUAGE plpgsql AS $$ BEGIN "
+                    "IF NEW.product_id = 'ZZZ-USD' THEN "
+                    "RAISE EXCEPTION 'simulated series failure' USING ERRCODE = '23514'; "
+                    "END IF; RETURN NEW; END $$"
+                ))
+                await connection.execute(text(
+                    "CREATE TRIGGER fail_zzz_history BEFORE INSERT "
+                    "ON trading.stream_candle_history "
+                    "FOR EACH ROW EXECUTE FUNCTION fail_zzz_history_fn()"
+                ))
+            else:
+                await connection.execute(text(
+                    "CREATE TRIGGER fail_zzz_history BEFORE INSERT ON stream_candle_history "
+                    "WHEN NEW.product_id = 'ZZZ-USD' BEGIN "
+                    "SELECT RAISE(ABORT, 'simulated series failure'); END"
+                ))
 
         candles = [
             candle
@@ -1036,7 +1063,14 @@ class TestCrossSeriesWriteBatching:
         assert first_pass[("ZZZ-USD", "FIVE_MINUTE")] == ()
 
         async with async_engine.begin() as connection:
-            await connection.execute(text("DROP TRIGGER fail_zzz_history"))
+            if async_engine.dialect.name == "postgresql":
+                await connection.execute(text(
+                    "DROP TRIGGER IF EXISTS fail_zzz_history "
+                    "ON trading.stream_candle_history"
+                ))
+                await connection.execute(text("DROP FUNCTION IF EXISTS fail_zzz_history_fn()"))
+            else:
+                await connection.execute(text("DROP TRIGGER fail_zzz_history"))
         before_retry = opened_sessions
 
         assert await pipeline.flush_history_buffer() == 5
@@ -1191,6 +1225,9 @@ class TestBatchAtomicity:
         import app.market_stream.candle_history_store as store
 
         factory = _session_factory(async_engine)
+        # Mirror the store's own batching so a "later batch" really exists on
+        # this dialect: 60+1 rows split on SQLite, 500+1 on PostgreSQL.
+        rows_to_write = HISTORY_UPSERT_BATCH_SIZE.get(async_engine.dialect.name, 60) + 1
         real_upsert = store._upsert_statement
         calls = 0
 
@@ -1208,8 +1245,8 @@ class TestBatchAtomicity:
                 factory,
                 "BTC-USD",
                 "FIVE_MINUTE",
-                _series([BASE_START + 300 * index for index in range(61)]),
-                61,
+                _series([BASE_START + 300 * index for index in range(rows_to_write)]),
+                rows_to_write,
             )
 
         async with factory() as session:

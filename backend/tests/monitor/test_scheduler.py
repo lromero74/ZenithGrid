@@ -275,6 +275,31 @@ class TestSchedulerTimezone:
     """Startup offsets are naive UTC (utcnow()); the scheduler must read them as UTC."""
 
     @pytest.mark.asyncio
+    async def test_all_interval_triggers_are_utc_on_a_non_utc_host(self, monkeypatch):
+        from datetime import timezone
+        from zoneinfo import ZoneInfo
+
+        import apscheduler.triggers.interval as interval_module
+        from app.monitor import scheduler as scheduler_mod
+
+        monkeypatch.setattr(
+            interval_module, "get_localzone", lambda: ZoneInfo("America/Los_Angeles")
+        )
+        sched = scheduler_mod.build_scheduler()
+        sched.start(paused=True)
+        try:
+            scheduler_mod.register_jobs(utcnow(), scheduler=sched, process_role="combined")
+            triggers = [job.trigger for job in sched.get_jobs()]
+            assert len(triggers) == 25, f"expected all 25 interval jobs, got {len(triggers)}"
+            non_utc = [trigger for trigger in triggers if trigger.timezone != timezone.utc]
+            assert not non_utc, (
+                "interval triggers must pin their timezone instead of inheriting the host local zone: "
+                f"{[(trigger, trigger.timezone) for trigger in non_utc]}"
+            )
+        finally:
+            sched.shutdown(wait=False)
+
+    @pytest.mark.asyncio
     async def test_startup_offsets_fire_on_time_on_a_non_utc_host(self):
         """On a PDT host a naive-UTC next_run_time read as local time fired every
         startup-offset job ~7h late (prod: delist classifier starved 3 weeks)."""
