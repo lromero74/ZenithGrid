@@ -458,3 +458,19 @@ stuck. Never restart around the problem to "see if it helps".
 `/api/health` versions stay truthful without restarting untouched services:
 the plan only skips a service when none of the files it owns changed, so its
 running code is identical to the new tag's.
+
+
+### Candle-history recovery before the v3.63.39 trader restart
+
+Follow the [host-switch checklist](PRODUCTION_HOST_SWITCH.md) for any host move;
+this release stays on Lightsail. Keep financial database backups/WAL healthy.
+Archive retained Redis histories read-only with the reviewed reconciliation tool
+into a private directory, validate checksums offline and copy the archive
+off-host. A bounded/partial archive does not prove the volatile queue is covered.
+The restore tool must validate first and insert missing market candles only
+under the full exchange/product/timeframe/start key, never replace existing rows.
+Stop the trading writer before the planned restore/restart; keep Rust stream
+paused and never bypass leases. Record old/new process identities and any
+remaining checkpoint/history counts, then start warmup tracking immediately.
+Verify repair of uncovered tails and fresh account-scoped progress after boot.
+Do not call an archive, healthy endpoint or source GO production recovery.

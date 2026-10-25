@@ -1854,6 +1854,7 @@
   ],
   "trading_engine": {
     "rust_intent_dispatch_note": "backend-rs/src/engine/strategy/intent.rs exports a pure base-entry/exits-only router over canonical should_buy(None) and should_sell helpers. Caller must filter supported open long spot positions and persist signal/position mutations. DCA, shorts/perps and runtime orchestration remain incomplete; this is not the deployed trader.",
+    "performance_release_note": "v3.63.39 uses an O(N) deque rollup queue, bounded trusted checkpoint planning and bounded cross-series PostgreSQL history writes, and pipelines token-fenced route renewals. All 25 Python interval jobs pin UTC explicitly, independent of host timezone/DST. These source changes require a trader restart to take effect; production recovery must be verified separately.",
     "coordinators_note": "Top-level coordinators: trading_engine/trading_engine_v2.py and exchange_clients/trading_client.py are listed under trading_engine.modules / exchange_clients respectively; monitor/multi_bot_monitor.py and monitor/scheduler.py are listed under trading_engine.monitor_modules; services/order_validation.py is listed under services. precision.py and product_precision.py remain in core_modules. (Package-reorganization refactor, 2026-07: these were previously flat files in app/ root.)",
     "modules": [
       {

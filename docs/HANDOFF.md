@@ -3513,3 +3513,113 @@ shared list so agents can see them. State:
   positions to exit evaluation only. DCA, short/perp support, caller filters,
   state persistence and the Rust trader runtime remain required work. No
   production execution ownership or service changed.
+
+## 2026-10-25 17:29 UTC incremental performance release preparation
+
+- Preparing v3.63.39 from the v3 release line, independently of Rust trader
+  completion. Includes the already integrated bounded history/checkpoint and
+  route-renewal work, the reviewed O(N) rollup queue, and the scheduler UTC
+  fix (paired GO #4492, concurrence #4491, GATEPASS #4493). The scheduler
+  selected critical path passed 1,639 tests with 11 skips. No production
+  deployment or restart has occurred in this preparation.
+- Current production is still v3.63.37 on Lightsail. At 17:23 UTC, warmup
+  was 21.8%, buffer depth 20,000, evictions 89,775 and last full drain
+  859 seconds old. Current process PID 175614 started at 16:56 UTC;
+  NRestarts=8. Journal confirms the preceding exit was leader-lease loss
+  followed by systemd restart. Account-scoped SQL found zero account-1
+  trades since this start; account 3 had no joined trade rows.
+- Restart gate is still open: establish retained-history coverage and a
+  recovery method before deliberately discarding the old volatile buffer.
+  Redis checkpoints contain the candle fields needed to reconstruct retained
+  rows, but overlap with the PostgreSQL backlog has not been measured and
+  no importer has been verified. Missing tooling alone does not prove the
+  data is unrecoverable. Do not describe HTTP health as recovered trading.
+
+
+## 2026-10-25 17:31 UTC HUMAN PAUSE — resume checkpoint
+
+Louis paused work for usage limits and intends to resume in a few hours.
+The room was notified (#4502-4503); direct pause prompts were delivered to
+the six existing Claude/Freebuff tmux sessions and the Codex review thread.
+Do not resume agents or deploy until Louis resumes.
+
+- **Next useful release:** small v3.63.39 performance release, independent of
+  full Rust migration. Branch `perf/rollup-ready-queue-release-20261025` has
+  prepared commit `d0a3d077f` (this checkpoint follows it). It includes reviewed
+  O(N) rollup and UTC scheduler changes atop origin/release/v3.x. Scheduler
+  paired GO #4492, concurrence #4491, GATEPASS #4493; 1,639 selected tests
+  passed / 11 skipped. Final release-commit gates, final paired release
+  verdict, merge, tag, release and deployment remain undone. No tag exists
+  for v3.63.39; use version checker --expected during preparation.
+- **Deployment blocker:** safe handling/recovery of the old trader's volatile
+  candle history before a deliberate restart. At 17:23, buffer full at
+  20,000 with 89,775 evictions; warmup 21.8%. Existing Redis v2 checkpoints
+  contain the candle fields needed to reconstruct retained rows, but coverage
+  versus PG backlog is unknown and no recovery importer is verified. Read
+  corrected audit room #4477; #4463's blanket unrecoverable claim was
+  retracted. Measure retained Redis windows/TTL against PG first. Do not
+  wait for the entire Rust conversion before shipping the v3 fixes.
+- **Production:** Lightsail Python v3.63.37 trader PID 175614 (16:56 UTC),
+  NRestarts=8. Preceding exit was leader-lease loss; process failed closed.
+  No live account-1 trades since that start. Rust web remains deployed;
+  Rust trader does not yet exist. No deploy/restart initiated in this session.
+- **Rust intent integration:** commit
+  `eeb8c5a7ffe1bfc0c79c664a41c26d64d36769a5` on
+  `integrate/rust-trader-primitives-20261025`, based on origin/main 923db005.
+  Same exact reviewed source as paired GO d7b14c3c; orchestrator final
+  selected Rust suite, strict targeted Clippy/format, registry/version pass
+  GATEPASS #4462 (room key eeb8c5a7f). Final paired integration review is
+  pending (#4494/#4496). Codex reviewer corrected a premature rerun-PASS
+  claim in #4501; do not count that incomplete rerun as evidence. No merge.
+- **Other Rust packets:** paper library integration paired GO #4482 plus
+  unmasked direct-command GATEPASS #4483, exact patch04557948, still
+  uncommitted/unwired to a runtime. Lease patch288e3ad0 received paired
+  NO-GO #4475: local expiry can resurrect after a delayed successful
+  renewal reply; author must add failing regression, latch loss, fix and
+  re-review. Product catalog and Freebuff order validator are uncommitted
+  and await paired review. No Rust packet changes production behavior yet.
+- **Roster to reuse:** codex-4 (GPT-6.1-Sol reviewer),
+  claude-sonnet-reviewer (Sonnet5.5 reviewer), luna-4 coder, freebuff coder,
+  four existing Haiku coder seats. Freebuff validator is ready (#4476);
+  request formal reproducible SHA review packet. Keep reviewer pair on the
+  same exact code and consensus; keep coder work serial. Several idle seats
+  needed direct attach prompts; roster ACTIVE alone was insufficient.
+- **Cleanup completed:** removed brand-s3-rust and login-background-v3
+  worktrees/local branches after proving all 11 dirty files byte-identical to
+  current remote lines and committed tips already merged. Evidence is in
+  scratch/merged-cleanup-20261025/verified-removals.json. Other dirty trees
+  are preserved; do not discard them based on tip ancestry alone.
+- **Root checkout:** stale main f87d29da1, four pre-existing/standing dirty
+  docs files prevent ff pull. Preserve root edits; use current isolated
+  worktrees for integration. Docs TODO/policy changes are also uncommitted
+  in rust-trader-todos-20261025 and root CLAUDE.md.
+
+
+## 2026-10-25 23:16 UTC deployment checkpoint after resume
+
+- Human resumed work. v3.63.39 source has no identified review blocker.
+  Paired review found two SQLite assumptions in supported PG tests; Freebuff
+  corrected only test_candle_history_hotfix.py (patch43766823). Both reviewers
+  passed the two regressions on PG16 and SQLite; Sonnet also passed all60
+  history/exchange PG tests and2033 default market-stream/scheduler tests.
+- Archive tool patch128a6a92 received paired GO4631/GATEPASS4634. Root verified
+  script SHA256 b3f747cdec5cbfa08e4939a1abd9896508a1ca04c06be556a43cd68f49d6c26f
+  on production. Private calibration archive validates; it intentionally
+  captures only10series and is incomplete. Full read-only archive is running
+  as zenithgrid-history-archive-full-20261025.service, now CPUQuota30%,
+  MemoryMax384M, Nice15. Artifacts: ubuntu's .local/state/zenithgrid/history-recovery.
+- Restore tool is insert-missing-only, per-batch atomic, validates original
+  archive checksums/decoder before any write. Root requested explicit
+  --allow-incomplete for partial capture apply and a post-execute rollback
+  regression (#5361); that delta must pass paired review before use.
+- No application deploy/restart has occurred. Trader remains PID175614 on
+  v3.63.37. At23:15 warmup41.6%, history buffer20000, evictions2131634,
+  writefailures16. Account-scoped query at23:04 found zero fresh trades on
+  account1, paper3 or paper5 since16:56; don't infer recovery from health200.
+- Public BTC-USDC candle probe returned11 one-minute bars covering16:55-17:05
+  (HTTP200, no credentials), verifying one historical recovery window only.
+  Coinbase public candle API accepts start/end windows with max350 bars;
+  repository paging uses a conservative300. This is not proof for every pair.
+- Next: final exact-commit gates/review, complete/validate/off-host-copy archive,
+  verified restore plan, tagged app-only deployment, then warmup/trading checks.
+  Keep this release independent of remaining Rust runtime work.
