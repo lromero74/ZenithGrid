@@ -2918,3 +2918,22 @@ shared list so agents can see them. State:
   deps worktree (clean, merged). Kept: archive salvage (deliberate),
   ladder-low-notes (claude's). NIT-1/2/3 plan in scratch/nit-plan.md
   still open. First live stack.sh run awaits PC return.
+
+
+## 2026-10-25 PnL chart release candidate
+
+- `fix/pnl-zero-alignment-v3` now has independent exact-SHA GO from Claude
+  (#4019) and post-commit GATEPASS #4020 for diff SHA
+  `2a86891e9f3d29cbd25b42d343f4af977e6dcf57d0c212040bfc632770676828`.
+  The focused PnL/landscape tests passed 5/5 and TypeScript checking passed.
+  Both transformed axes use symmetric domains with explicit zero ticks.
+  Release integration is being prepared as v3.63.38; frontend-only shipping
+  will not restart the Python trader.
+- The history-writer candidate received Luna's exact-SHA GO #4017 and
+  GATEPASS #4021 for `8b67358fd2e303f72d0d1ac5cac342f84a1932b5506c0faa571a583b6e1bc429`.
+  Its corrected full selector passed 2,026 tests with 11 skipped; flake8,
+  release-lineage, version, symbol-registry, architecture JSON, diff, and
+  fingerprint checks passed. The three isolated PG16 writer tests had passed
+  earlier on the behavior-identical candidate before its final blank-line
+  correction. The production restart/deploy hold remains until
+  history-buffer loss/recovery is proven.
