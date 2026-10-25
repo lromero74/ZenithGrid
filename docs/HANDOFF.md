@@ -3024,5 +3024,28 @@ shared list so agents can see them. State:
   PostgreSQL 16 transaction/deadlock/cancellation checks passed. Documentation
   now records this final status. Since that snapshot, the candidate has been
   committed on `perf/history-writer-v36338`; it is not yet merged, tagged, or
-  deployed. Final post-commit gates and commit-SHA review are underway. The
-  production no-restart/no-deploy hold remains.
+  deployed at that sample time. See the current integration status below.
+
+## 2026-10-25 04:33 UTC history writer integration and production status
+
+- Merged reviewed commit `f3b891b574c732cfceae7e2c6521e21ce2649dd8` into
+  `release/v3.x` at merge commit `462e56b248a802280645846571d5d24740f1136f`.
+  The work includes bounded multi-series PostgreSQL history transactions,
+  trusted-window Python checkpoint planning, and exact projected-edge
+  attestation in both Python and Rust. The changelog remains under
+  Unreleased; no release tag or production deployment was made.
+- Read-only Lightsail check at 04:32 UTC: trader PID 107906 remains active on
+  v3.63.37 (`:8101` health 200), NRestarts=3, and 9/27 bot cycles were stale.
+  Account-scoped SQL found one paper trade on account 5 at 04:31:29 UTC and no
+  live account-1 trade since this process started at 03:47:34 UTC.
+- The durable-history buffer decreased to 17,555/20,000, but cumulative
+  evictions rose to 220,663, write failures to 1, flush deadlines to 50, and
+  time since a completed drain to 1,489 seconds. The last flush call took
+  16.57 seconds. Warmup is 29.3% (273,399/933,343 candles), with no gap series;
+  checkpoint queue is 1,285 pending / 416 retries / zero terminal failures.
+  This is not safe buffer recovery: do not restart or deploy the trader.
+- Exact review/gate status before the release merge: Luna GO #4129 and
+  commit-SHA GATEPASS #4130. The release-merge commit needs its final critical
+  path and static gates before forward-merge to `main`; the Python trader
+  performance issue and Rust trusted-history O(H) planner optimization remain
+  open.
