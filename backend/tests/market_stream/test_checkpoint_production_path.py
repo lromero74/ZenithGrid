@@ -458,6 +458,67 @@ async def test_sparse_shape5_catch_up_stays_incremental(redis_server, monkeypatc
         await client.aclose()
 
 
+async def test_shape5_heals_corrupt_row_that_becomes_new_head(redis_server, monkeypatch):
+    """Shape 5 must decline before mutation when a row outside the old
+    suffix hash becomes the new retained head and its bytes differ from the
+    trusted CandleStore snapshot."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.candle_store import CandleStore
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        series = ("SHAPE5-CORRUPT-EDGE-USD", "ONE_MINUTE")
+        capacity = 24
+        candle_store = CandleStore(safety_margin=0, max_history_candles=capacity)
+        candle_store.set_requirement(*series, lookback=capacity)
+        checkpoint_store = CandleCheckpointStore(redis=client)
+        checkpoint_store.set_history_capacities({series: capacity})
+        initial = tuple(
+            _candle(BASE + index * 60, f"{100 + index % 7}.0", series[0])
+            for index in range(capacity)
+        )
+        candle_store.replace_history(initial)
+        await checkpoint_store.save_checkpoints(
+            (initial[-1],), histories={series: initial},
+        )
+
+        history_key = checkpoint_store.history_key(*series)
+        # Index 2 is outside the previous 16-candle suffix hash. A two-close
+        # catch-up trims indices 0 and 1, making this corrupted row the new
+        # retained head. Keep its aligned start so a start-only probe misses it.
+        corrupt = _candle(initial[2].start, "999.0", series[0])
+        await client.lset(history_key, 2, _encode_candle(corrupt))
+        assert await client.get(checkpoint_store._side_key(history_key)) is not None
+
+        missed = _candle(initial[-1].start + 120, "111.0", series[0])
+        latest = _candle(initial[-1].start + 180, "112.0", series[0])
+        assert candle_store.append(missed)
+        assert candle_store.append(latest)
+        before = checkpoint_store.incremental_telemetry()
+
+        await checkpoint_store._save_checkpoints_from_store((latest,), candle_store)
+
+        after = checkpoint_store.incremental_telemetry()
+        assert after["incremental"] == before["incremental"], after
+        assert after["healed"] == before["healed"] + 1, after
+        expected = candle_store.get_history(*series)
+        assert await client.lrange(history_key, 0, -1) == [
+            _encode_candle(candle) for candle in expected
+        ]
+        descriptor = checkpoint_store._flush_desc[series]
+        assert (descriptor.head, descriptor.second, descriptor.tail) == (
+            expected[0].start, expected[1].start, expected[-1].start,
+        )
+    finally:
+        await client.aclose()
+
+
 async def test_shape5_without_descriptor_tail_diverts(redis_server, monkeypatch):
     """A singleton descriptor whose tail is absent from the supplied
     preimage cannot attest a shape-5 append, even when the token is empty."""

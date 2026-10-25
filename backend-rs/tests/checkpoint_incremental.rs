@@ -1753,6 +1753,42 @@ async fn catch_up_growth_below_capacity() {
     assert_eq!(total_diverts(rig.store.divert_reasons()), 0);
 }
 
+/// A shape-5 trim can promote a prefix row outside the suffix token into the
+/// retained head. The Lua script must compare the full projected edge bytes
+/// with the planner's trusted window and heal on mismatch.
+#[tokio::test]
+async fn corrupt_prefix_promoted_by_shape5_is_healed() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    let mut rig = Rig::seeded(raw, 24, 24).await;
+
+    // Index 2 is outside the 16-entry suffix hash. Preserve its start so the
+    // structural head/tail probes and token still pass; only exact bytes show
+    // the corruption after a two-close trim promotes it to the new head.
+    let corrupt = encode_candle(&candle_with(rig.window[2].start, "101.0")).unwrap();
+    redis::cmd("LSET")
+        .arg(&rig.hk)
+        .arg(2)
+        .arg(corrupt)
+        .query_async::<()>(&mut rig.raw)
+        .await
+        .unwrap();
+
+    let summary = rig.close_and_flush(2).await;
+    assert!(summary.failed.is_empty(), "{summary:?}");
+    assert_eq!(
+        (summary.incremental, summary.fallback),
+        (0, 1),
+        "corrupt projected edge must decline and full-heal: {summary:?}"
+    );
+    rig.assert_stored_equals_window("shape-5 projected edge corruption")
+        .await;
+}
+
 /// A flush with no new close (retry) is a same-start shape 4 off the
 /// descriptor, then the chain continues.
 #[tokio::test]
