@@ -3298,9 +3298,10 @@ shared list so agents can see them. State:
   feature commit. Release integration commit
   `5309383f8c30345d59300ce178c6689b8ee1f524` passed final post-merge gates
   (GATEPASS #4137) and `check-go` reported GO. The release branch was pushed;
-  this release and its 04:39 status update are now forward-merged into `main`.
-  The exact main integration is in its review/final-gate stage. No tag or
-  production deploy was made.
+  this release and its 04:39 status update were forward-merged to `main` in
+  `ba4562312f17782f2fb9856fcf4d8141ed67744f`. Luna GO #4154 and exact
+  GATEPASS #4158 cover that main integration, which was pushed at 04:54 UTC.
+  No tag or production deploy was made.
 - Read-only Lightsail sample at 04:39 UTC: Python web/trader and Rust web are
   active; all three health endpoints return HTTP 200 with backend v3.63.37.
   Trader PID 107906 remains active (NRestarts=3). History buffer is
@@ -3333,3 +3334,29 @@ shared list so agents can see them. State:
 - Rust serves 306/400 API routes (76.5%); Python still owns web fallback,
   trading, and scheduled jobs. No Rust trader binary is deployed. This Rust
   conversion and the Python trader's Big-O/performance work remain active.
+
+## 2026-10-25 04:55 UTC history-buffer regression and release integration
+
+- The final v3 release integration is pushed to both `release/v3.x` at
+  `5bfcccfe318aa09292d4c87aac67f8e6b79fb0bb` and `main` at
+  `ba4562312f17782f2fb9856fcf4d8141ed67744f`. The main forward merge received
+  Luna GO #4154 and GATEPASS #4158. It preserves the main-only shared REST
+  coordinator, records the v3 checkpoint/history changes in Unreleased, and
+  updates the backend architecture manifest. There is no release tag or
+  backend deployment yet.
+- A 04:51 UTC read-only production sample shows why the deploy hold remains:
+  the history buffer fell from 19,083 to 16,430 rows since 04:47, but cumulative
+  evictions rose from 321,316 to 344,686. There is still 1 write failure, 74
+  deadline hits, and 2,664 seconds since a completed drain. Warmup regressed
+  from 42.1% to 40.5% (377,548/931,417 candles), 62 gap series appeared, and
+  146/485 subscribed products were stale. A lower buffer count did not mean
+  history was recovered; do not restart or deploy the trader.
+- The trader remains PID 107906 with NRestarts=3. The latest CPU sample was
+  91.9% CPU / 1,453 MiB RSS at 04:43 UTC, with guest steal ranging 30–66% in
+  the short host sample. An account-scoped query at 04:43 found no account-1
+  trades dated 2026-10-25. Health HTTP 200 is not evidence of trading recovery.
+- The 03:11 UTC full PostgreSQL backup uploaded and verified successfully in
+  S3; `zenithgrid-db-backup.timer` is enabled and waiting for its next run.
+- Keep working on the Python trader’s measured CPU/history bottlenecks and the
+  Rust checkpoint planner’s O(H) trusted-path scan. Rust serves 306/400 API
+  routes (76.5%), while Python still owns the live trader and scheduled jobs.
