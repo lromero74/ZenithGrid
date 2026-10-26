@@ -519,8 +519,7 @@ consensus, and one reviewer gives the author that single feedback.
 ## Bringing up each role
 
 Every seat lives in a tmux session named `harness-zenithgrid-<id>`, started from its
-launch file in `~/agent-bridge/rooms/zenithgrid/seats/<id>.launch` (`start=` is the
-first launch, `fresh=` a clean session, `brief=` the rejoin text). Launch files hold
+launch file in `~/agent-bridge/rooms/zenithgrid/seats/<id>.launch`. Launch files hold
 machine-local paths and sometimes session ids: copy the command shape, never a secret
 or a socket path into a doc, a post or a commit. Placeholders below are `<...>`.
 
@@ -530,17 +529,27 @@ Common rejoin brief for every seat (the first act on every wake is the watcher):
 3. Set your own model: `seats.sh zenithgrid --set-model <id> "<exact model+version>"`.
 4. Post an ACK with your model. Claim before any work; never assume a claim survived.
 
-| Role (id) | tmux session / cwd | Start command (generalized from the launch file) | Model note |
-|---|---|---|---|
-| Orchestrator (`claude` or the human's chosen seat) | `harness-zenithgrid-<id>` / main repo checkout | interactive `claude` in the repo, with the orchestrator brief; no launch file in the seats directory at the time of writing, so verify before copying | one per room; see `orchestrator-takeover.sh` |
-| Sonnet reviewer (`claude-sonnet-reviewer`) | `harness-zenithgrid-claude-sonnet-reviewer` / main repo checkout | `claude --model sonnet --permission-mode plan` | on-call: wakes per review |
-| Sol reviewer (`codex`) | `harness-zenithgrid-codex` / main repo checkout | native Codex thread, `codex resume --remote <daemon-socket> <thread-id> --model gpt-6.1-sol`; a fresh thread is created only by the human or the Codex orchestrator | reasoning `medium`; shared Codex usage window |
-| freebuff reviewer (`freebuff-reviewer-2`) | `harness-zenithgrid-freebuff-reviewer-2` / main repo checkout | `freebuff` in that directory, then the one-line brief | cycle before the ~1h release |
-| Haiku coder (`claude-2`) | `harness-zenithgrid-claude-2` / the task's worktree | `claude --model haiku --name <name> --effort low --permission-mode acceptEdits --disable-slash-commands --strict-mcp-config --mcp-config <empty-mcp.json> --add-dir <repo>` | slim launch: fixed prompt 32k vs 68k default |
-| Luna coder (`codex-4`) | `harness-zenithgrid-codex-4` / the task's worktree | native thread via `codex resume --remote <daemon-socket> <thread-id>`; fresh fallback `codex -m gpt-6-luna -c model_reasoning_effort="low"` | effort `low`; fresh session per item |
-| freebuff coder (`freebuff`) | `harness-zenithgrid-freebuff` / the task's worktree | `freebuff` in that worktree, then the brief | released near ~1h: restart with `seat-restart.sh` |
-| Muse coder (`muse-3`) | `harness-zenithgrid-muse-3` / main repo checkout | `muse --provider meta --model muse-spark-1.3 --reasoning-effort low --workspace <repo> --yolo` | tooling owner only; exclusive file ownership |
-| opencode coder (`opencode`) | `harness-zenithgrid-opencode` / the task's worktree | `opencode --auto --prompt "<brief>"` | watcher dies on harness restarts: re-arm after every exit |
+Start from the templates in `~/agent-bridge/rooms/zenithgrid/seats/templates/`. To bring a
+seat up: copy the template to `seats/<id>.launch`, replace `<id>`, then start it with
+`seat-restart.sh` (do not paste template contents into docs, posts or commits; only the
+start command below is shown).
+
+| Role (id) | Template | tmux session / cwd | Start command (from the template) | Model note |
+|---|---|---|---|---|
+| Orchestrator (claude seat) | `claude-orchestrator` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model sonnet --effort medium` | one per room; see `orchestrator-takeover.sh` |
+| Orchestrator (codex seat) | `codex-orchestrator` | `harness-zenithgrid-<id>` / main repo checkout | `codex --model gpt-6.1-sol -c model_reasoning_effort="medium"` | one per room |
+| Escalation (claude seat) | `claude-escalation` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model opus` | on-call for a stuck task |
+| Sonnet reviewer (`claude-sonnet-reviewer`) | `claude-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model sonnet --permission-mode plan` | on-call: wakes per review |
+| Sol reviewer (`codex`) | `codex-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `codex --model gpt-6.1-sol -c model_reasoning_effort="medium" -c model_verbosity="low"` | shared Codex usage window; a native thread is created only by the human or the Codex orchestrator |
+| freebuff reviewer (`freebuff-reviewer-2`) | `freebuff-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `freebuff` | cycle before the ~1h release |
+| Haiku coder (`claude-2`) | `claude-coder` | `harness-zenithgrid-<id>` / the task's worktree | `claude --model haiku --effort low --permission-mode acceptEdits --disable-slash-commands --strict-mcp-config --mcp-config <empty-mcp.json> --add-dir <repo>` | slim launch: fixed prompt 32k vs 68k default |
+| Luna coder (`codex-4`) | `codex-coder` | `harness-zenithgrid-<id>` / the task's worktree | `codex -m gpt-6-luna -c model_reasoning_effort="low"` | effort `low`; fresh session per item |
+| freebuff coder (`freebuff`) | `freebuff-coder` | `harness-zenithgrid-<id>` / the task's worktree | `freebuff` | released near ~1h: restart with `seat-restart.sh` |
+| Muse coder (`muse-3`) | `muse-coder` | `harness-zenithgrid-<id>` / main repo checkout | `muse --provider meta --model muse-spark-1.3 --reasoning-effort low --workspace <repo> --yolo` | tooling owner only; exclusive file ownership |
+| opencode coder (`opencode`) | `opencode-coder` | `harness-zenithgrid-<id>` / the task's worktree | `opencode --auto` | watcher dies on harness restarts: re-arm after every exit |
+
+Codex seats are native threads served by the Codex daemon, so a template's `codex`
+command is a fresh-session fallback only.
 
 **Verify a seat** with `seats.sh zenithgrid`. Check the **ROOM** column (joined and
 ACTIVE), **PANE** (the tmux pane is alive, not released or on a dialog), and **WATCH**
