@@ -564,8 +564,12 @@ async def test_enabled_lifecycle_allows_current_fedora_production_host():
 
 
 @pytest.mark.asyncio
-async def test_enabled_lifecycle_wires_history_persistence_to_write_pool():
-    from app.database import async_session_maker
+async def test_enabled_lifecycle_wires_history_persistence_to_noncritical_pool():
+    """Durable candle history must not occupy trading write-pool connections:
+    it uses the noncritical maker (backend/tests/test_pool_isolation.py).
+    Honest limit: a separate pool isolates connection capacity only - it cannot
+    promise the elimination of all DB or CPU starvation."""
+    from app.database import async_session_maker, noncritical_async_session_maker
 
     app = SimpleNamespace(state=SimpleNamespace())
     settings = MagicMock(stream_market_data_enabled=True)
@@ -580,7 +584,9 @@ async def test_enabled_lifecycle_wires_history_persistence_to_write_pool():
     ):
         assert await start_market_stream(app, settings, AsyncMock()) is True
 
-    assert supervisor_class.call_args.kwargs["history_session_factory"] is async_session_maker
+    factory = supervisor_class.call_args.kwargs["history_session_factory"]
+    assert factory is noncritical_async_session_maker
+    assert factory is not async_session_maker
 
 
 @pytest.mark.asyncio
