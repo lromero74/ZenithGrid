@@ -659,12 +659,33 @@ class TestDelistedProductQuarantine:
         quarantine = self._quarantine()
         for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
             tracker.note_failure("COMP-BTC", "400 INVALID_ARGUMENT valid product_id is required")
-        assert quarantine.sync(tracker, now=1000.0) == ["COMP-BTC"]
-        assert quarantine.sync(tracker, now=1060.0) == []
+        assert quarantine.sync(tracker, now=1000.0, fresh_products={"COMP-BTC"}) == ["COMP-BTC"]
+        assert quarantine.sync(tracker, now=1060.0, fresh_products={"COMP-BTC"}) == []
         assert quarantine.is_quarantined("COMP-BTC", now=1060.0)
 
     def test_sync_does_not_quarantine_unconfirmed_products(self):
         from app.market_stream.repair_coordination import DeadProductTracker
         tracker = DeadProductTracker()
         tracker.note_failure("IOTX-USD", "404 NOT_FOUND")
-        assert self._quarantine().sync(tracker, now=1000.0) == []
+        assert self._quarantine().sync(tracker, now=1000.0, fresh_products={"IOTX-USD"}) == []
+
+    def test_expired_quarantine_is_not_renewed_without_fresh_failure(self):
+        """Regression (codex P2 on bd5a4858): a deferred, expired product must not be
+        re-quarantined by a stale tracker verdict when an unrelated product completes."""
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, DeadProductTracker
+        tracker = DeadProductTracker()
+        quarantine = self._quarantine()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("OLD-USD", "404 NOT_FOUND")
+        t0 = 1000.0
+        ttl = 6 * 3600
+        assert quarantine.sync(tracker, now=t0, fresh_products={"OLD-USD"}) == ["OLD-USD"]
+        # TTL lapses: OLD is admitted again, but the batch defers it while BTC completes.
+        after = t0 + ttl
+        pending = quarantine.filter_pending({("OLD-USD", "ONE_MINUTE"): 5, ("BTC-USD", "ONE_MINUTE"): 5}, now=after)
+        assert ("OLD-USD", "ONE_MINUTE") in pending
+        # Cycle outcome: BTC completed, OLD deferred (no error, no probe). Nothing fresh for OLD.
+        assert quarantine.sync(tracker, now=after + 60, fresh_products=set()) == []
+        assert not quarantine.is_quarantined("OLD-USD", now=after + 60)
+        # The retry is not starved: when OLD is actually probed and fails again, it re-quarantines.
+        assert quarantine.sync(tracker, now=after + 120, fresh_products={"OLD-USD"}) == ["OLD-USD"]
