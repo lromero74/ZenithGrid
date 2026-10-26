@@ -2663,6 +2663,7 @@
     "functions": [
       "fillability_verdict",
       "is_unfillable_error",
+      "live_gap_repair_workconserving_extra",
       "log_repair_result",
       "prior_close_unfillable_keys",
       "publish_parity_forever",
