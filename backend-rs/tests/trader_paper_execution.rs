@@ -1131,3 +1131,61 @@ async fn btc_quoted_close_leaves_profit_usd_unset_like_pythons_failed_conversion
     assert!(approx(profit, 0.06));
     assert_eq!(profit_usd_of(&pool, f.position_id).await, None);
 }
+
+/// Regression for the stored-value rule: Python's failed BTC conversion skips
+/// the `position.profit_usd = ...` assignment, so a stored value survives the
+/// close untouched. Writing NULL here would erase it (codex finding on 2b).
+#[tokio::test]
+async fn btc_quoted_close_preserves_a_stored_profit_usd() {
+    let Some(pool) = test_pool("profit_usd_btc_quote_preserve").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    sqlx::query("UPDATE trading.positions SET profit_usd = 12.5 WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .expect("seed stored profit_usd");
+    execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-btc-tp-keep", 0.08))
+        .await
+        .expect("close");
+    let (status, _, _, _, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "closed");
+    assert!(approx(profit, 0.06));
+    assert_eq!(
+        profit_usd_of(&pool, f.position_id).await,
+        Some(12.5),
+        "failed BTC/USD conversion must not erase a stored profit_usd"
+    );
+}
+
+/// Python accumulates `profit_usd` (`position.profit_usd = (stored or 0) + step`),
+/// so a non-BTC close adds to the stored value instead of overwriting it.
+#[tokio::test]
+async fn non_btc_close_accumulates_onto_a_stored_profit_usd() {
+    let Some(pool) = test_pool("profit_usd_usd_quote_sum").await else {
+        return;
+    };
+    let f = seed_with_product(&pool, true, 0.0, 2.0, false, "ETH-USD", "USD").await;
+    sqlx::query("UPDATE trading.positions SET profit_usd = 12.5 WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .expect("seed stored profit_usd");
+    execute_paper_take_profit_sell(
+        &pool,
+        &tp_sell_product(&f, "cid-usd-tp-sum", 0.08, "ETH-USD"),
+    )
+    .await
+    .expect("close");
+    let (status, _, _, _, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "closed");
+    assert!(approx(profit, 0.06));
+    let stored = profit_usd_of(&pool, f.position_id)
+        .await
+        .expect("profit_usd written");
+    assert!(
+        approx(stored, 12.56),
+        "profit_usd must be stored + step, got {stored}"
+    );
+}
