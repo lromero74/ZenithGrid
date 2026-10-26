@@ -24,6 +24,7 @@ pub mod performance;
 pub mod portfolio_cache;
 pub mod precision;
 mod precision_table;
+pub mod pretrade_gate;
 pub mod pyfmt;
 pub mod pytime;
 pub mod ratelimit;
