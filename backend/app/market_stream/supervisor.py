@@ -46,7 +46,8 @@ from app.market_stream.repair_coordination import (
     LiveRepairTelemetry, StreamCandleRepairMixin, log_repair_result, publish_parity_forever,
 )
 from app.market_stream.repair_coordination import (
-    PARKED_EXEMPT, dead_product_tracker, fillability_verdict, rebalance_rest_budget, stuck_live_gaps,
+    PARKED_EXEMPT, DelistedProductQuarantine, dead_product_tracker, fillability_verdict,
+    rebalance_rest_budget, stuck_live_gaps,
     update_repair_backoff,
 )
 from app.market_stream.recovery_exercise import (
@@ -183,6 +184,7 @@ class CoinbaseStreamSupervisor(
         # the high-rate price path (round 3 shares this instance); read when
         # computing parked_exempt for warmup.
         self._dead_tracker = dead_product_tracker
+        self._delisted_quarantine = DelistedProductQuarantine()
         self.repair_telemetry = LiveRepairTelemetry(logger=logger)
         rest_profile = resolve_stream_rest_profile(getattr(self.config, "rest_profile", "conservative"))
         self._rebalance_rest_budget = lambda *, at=None: rebalance_rest_budget(
