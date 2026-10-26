@@ -418,19 +418,23 @@ remain open; keep their order and acceptance evidence current as work lands.
 
 ### Rust trader ownership
 
-- [ ] **Complete the Rust decision path.** Add a first-canary base-entry/exit
-  dispatcher that calls the existing buy evaluator with no position and the
-  existing sell evaluator for an already-filtered open long spot position; pin
-  the dispatch and hold/error behavior with Python-oracle cases. This narrow
-  slice does not handle DCA/safety orders (`should_buy(Some(position))`),
-  shorts, perps, runtime position filtering, or runtime state propagation; all
-  remain open. Then connect the golden-tested indicators, strategy
-  evaluation, sizing, exits, rebalancer, adaptive
-  budgets, soft ceiling, order validation/precision, and stateful delisted-pair
-  monitor into a single Rust trading path. Differential golden tests must
-  cover each production strategy and edge case; the stateful product monitor
-  must validate the complete enabled exchange product catalog before it can
-  authorize execution.
+- [ ] **Wire the pure Rust intent dispatcher into the runtime.** The pure
+  dispatcher routes a matching open position through the existing DCA evaluator
+  first, then falls through to the existing exit evaluator when no safety order
+  executes. Its scoped selector requires account, bot, product, and open status;
+  scoped dispatch returns no action for incomplete identity or an ambiguous
+  potentially open row, so it cannot fall through to a base entry. It still has no database
+  or runtime caller. At runtime wiring, compose base-entry admission and
+  position budget with the existing `decide_new_position` and `allocate_budget`
+  helpers, and load/filter positions with the account-scoped database query.
+  This dispatcher remains limited to the indicator-based long spot strategy;
+  shorts, perps, and runtime state propagation stay open. Then connect the
+  golden-tested indicators, strategy evaluation, sizing, exits, rebalancer,
+  adaptive budgets, soft ceiling, order validation/precision, and stateful
+  delisted-pair monitor into a single Rust trading path. Differential golden
+  tests must cover each production strategy and edge case; the stateful product
+  monitor must validate the complete enabled exchange product catalog before it
+  can authorize execution.
 - [ ] **Build a database-backed Rust trader runtime.** Add a `zenith-trader`
   binary/service that loads account-scoped bots, positions, orders, and
   persisted candle history; runs the required schedules and monitoring loops;
