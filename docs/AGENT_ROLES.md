@@ -260,6 +260,16 @@ watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
   watchers missing for any seat; unmerged `wip/*`, merged branches or
   worktrees left behind; production warmup watcher not running after a
   restart.
+- **When a watcher is required.** The orchestrator ALWAYS runs one: it is the
+  one who wakes every other seat, merges, and receives their requests. A coder
+  or reviewer MUST run one while it holds a claim, owes a review, or has a
+  review request of its own pending or answered on an open task (the result
+  arrives as a room event). A coder or reviewer with none of those, and no
+  announced work, may run without one: release its claims, post AWAY or idle
+  honestly, and the orchestrator wakes it via tmux when work exists (see the
+  orchestrator's budget/context staffing duty). The seats table WATCH column
+  shows `yes`, red `NO` (required but missing: fix first) or `ok-off` (not
+  required now).
 - **It prompts, it does not decide.** Guard text is a reminder to read the
   contract and fix the item, never permission to do anything the contract
   forbids. `seats.sh <room>` shows a GUARD column; a seat without a live guard
