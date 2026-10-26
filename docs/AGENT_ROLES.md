@@ -191,7 +191,14 @@ The reviewer must:
 Contracts are only worth something if they are checked while the work happens.
 At check-in every seat (including the orchestrator) starts its guard, an
 on-disk script that runs for the whole session and actively prompts the agent
-when it is not meeting its contract:
+when it is not meeting its contract. **There is exactly one such script for
+all roles** (`seat-guard.sh`; the role selects the checklist from a single
+contract table inside it). Seats never write their own watcher, poll loop or
+reminder script, and never run a different one; if the guard is missing a
+check, tell the orchestrator and it gets added for everyone. The guard also
+owns the room watch (wake on addressed events), so a seat runs the guard and
+nothing else. Until it ships, the only permitted watcher is the stock
+`room.sh watch <room> <id> 300`, re-armed on every exit:
 
 ```bash
 ~/.claude/skills/agent-bridge/seat-guard.sh <room> <my-id> <role>   # idempotent: one per seat
