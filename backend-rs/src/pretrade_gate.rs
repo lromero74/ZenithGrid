@@ -52,6 +52,13 @@
 //! unwired: no caller, no I/O, no state), so merging changes no runtime
 //! behavior.
 //!
+//! **Direction of the bound (Sonnet n1, #6125):** the gate constrains the
+//! submitted amount from ABOVE only (`<= intent`, `<= cap`). A candidate far
+//! BELOW the intent is approved at its own floored value — funds-safe, and
+//! the minimums still apply — so the wiring must pass a candidate consistent
+//! with the exact intent it claims; nothing here can detect a caller that
+//! under-supplies relative to its own stated intent.
+//!
 //! **Bound text** is parsed by [`crate::stream::pydecimal::parse_py_decimal`],
 //! which expands exponent text to plain decimal text with string arithmetic
 //! and then parses it EXACTLY. This matters for authority: a 30-digit cap
