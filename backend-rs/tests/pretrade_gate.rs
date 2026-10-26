@@ -809,6 +809,116 @@ fn case_f_scope_mismatch_refuses_account_product_currency_and_side() {
 }
 
 #[test]
+fn case_f_exponent_form_bounds_never_round_the_authority() {
+    // NO-GO #6128 (codex P1) / #6135 (official): exponent-form bound text
+    // used to take the LOSSY parser branch, so appending "e0" to a 30-digit
+    // exact cap silently rounded it to 2.00 and the gate APPROVED what the
+    // identical plain text refuses. Python ground truth recorded 2026-10-26:
+    // Decimal("1.99999999999999999999999999999e0") keeps all 30 digits and
+    // Decimal("2.00") <= it is False — so Python refuses, and so must we.
+    let two_mins = mins("2.00", "0.001", "USD", "ETH");
+
+    for cap in [
+        "1.99999999999999999999999999999",
+        "1.99999999999999999999999999999e0",
+        "1.99999999999999999999999999999E0",
+        "1.99999999999999999999999999999e+0",
+        "1.99999999999999999999999999999e-0",
+    ] {
+        let err = check_pretrade(
+            &catalog(&["ETH-USD"]),
+            &two_mins,
+            ACCOUNT,
+            "ETH-USD",
+            Some(quote_side(2.0, "2", cap)),
+            None,
+        )
+        .expect_err("an unrepresentable exact cap must never approve 2.00");
+        assert!(
+            matches!(
+                err,
+                PretradeRejection::InvalidBound {
+                    side: "quote",
+                    what: "cap",
+                    ..
+                }
+            ),
+            "cap {cap}: {err:?}"
+        );
+    }
+
+    // The same asymmetry existed on the INTENT: it must refuse there too.
+    for intent in [
+        "1.99999999999999999999999999999",
+        "1.99999999999999999999999999999e0",
+    ] {
+        let err = check_pretrade(
+            &catalog(&["ETH-USD"]),
+            &two_mins,
+            ACCOUNT,
+            "ETH-USD",
+            Some(quote_side(2.0, intent, "2")),
+            None,
+        )
+        .expect_err("an unrepresentable exact intent must never approve 2.00");
+        assert!(
+            matches!(
+                err,
+                PretradeRejection::InvalidBound {
+                    side: "quote",
+                    what: "intent",
+                    ..
+                }
+            ),
+            "intent {intent}: {err:?}"
+        );
+    }
+
+    // ...and on the EXCHANGE MINIMUMS (a rounded-up minimum would also
+    // silently weaken the backstop): fail closed with the validator error.
+    let overprecise_mins = mins("1.99999999999999999999999999999e0", "0.001", "USD", "ETH");
+    let err = check_pretrade(
+        &catalog(&["ETH-USD"]),
+        &overprecise_mins,
+        ACCOUNT,
+        "ETH-USD",
+        Some(quote_side(2.0, "2", "2")),
+        None,
+    )
+    .expect_err("an unrepresentable exponent minimum must refuse, never round");
+    assert!(
+        matches!(err, PretradeRejection::ValidatorError { .. }),
+        "{err:?}"
+    );
+
+    // Representable exponent text keeps parsing exactly — nothing about
+    // legitimate scientific notation may regress (py_repr_float emits
+    // "1e-05"-style text, and callers pass "5E+0").
+    let approval = check_pretrade(
+        &catalog(&["ETH-USD"]),
+        &eth_usd_mins(),
+        ACCOUNT,
+        "ETH-USD",
+        Some(quote_side(5.0, "5E+0", "5e0")),
+        None,
+    )
+    .expect("representable exponent bounds must still parse exactly");
+    assert_eq!(approval.quote_amount, Some(dec("5.00")));
+    assert_eq!(approval.quote_amount.unwrap().to_string(), "5.00");
+
+    let approval = check_pretrade(
+        &catalog(&["ETH-USD"]),
+        &mins("1e-05", "0.001", "USD", "ETH"),
+        ACCOUNT,
+        "ETH-USD",
+        Some(quote_side(5.0, "5", "5")),
+        None,
+    )
+    .expect("exponent-form minimum that IS representable must parse exactly");
+    assert_eq!(approval.quote_amount, Some(dec("5.00")));
+}
+
+#[test]
 fn case_f_invalid_or_negative_bound_refuses() {
     let malformed = quote_side(12.349, "not-a-number", "50");
     let err = check_pretrade(

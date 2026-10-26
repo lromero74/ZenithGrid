@@ -52,6 +52,16 @@
 //! unwired: no caller, no I/O, no state), so merging changes no runtime
 //! behavior.
 //!
+//! **Bound text** is parsed by [`crate::stream::pydecimal::parse_py_decimal`],
+//! which expands exponent text to plain decimal text with string arithmetic
+//! and then parses it EXACTLY. This matters for authority: a 30-digit cap
+//! written `...999999e0` used to take a lossy path and round up to `2.00`,
+//! approving what the identical plain spelling refused (NO-GO #6128/#6135).
+//! Exponent and plain spellings of one value now always agree — in value and
+//! in failure — so an over-precision intent, cap or minimum refuses on both
+//! spellings (Python's `Decimal` keeps all 30 digits and
+//! `Decimal("2.00") <= that` is False, so refusing is the parity answer).
+//!
 //! **Order of checks (fail closed):** catalog, then per side — finite
 //! candidate, flooring overflow, bound presence, provenance scope, exact
 //! bound parse (finite, non-negative), `submitted <= intent`, `submitted <=
