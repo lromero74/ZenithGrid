@@ -103,7 +103,7 @@ The orchestrator must:
    panel tier satisfied; a trader restart only if the change needs it and the
    trader is healthy (never mid-warmup for convenience), or it is the incident
    fix; warmup tracking starts at once; success only after warmup completes
-   and fresh account-scoped trades are seen; rollback = the previous tag. Stop
+   and the warmup plateau criteria below hold (a fresh trade is a nice-to-have, never required); rollback = the previous tag. Stop
    and ask the human ONLY for: enabling a Rust cutover or any real-money
    execution path, migrations without a `pg_dump`, `auto_liquidate_blacklisted`,
    the Redis leader key, plain `update.py --yes`, or a standing hold. Report
@@ -204,7 +204,7 @@ orchestrator while another is still active):
    project CLAUDE.md and `docs/DEPLOYMENT.md`, `seats.sh <room>`, the room log
    since the last orchestrator post, and every seat's tmux pane (the room
    is not the whole truth; panes are). Check production read-only: health
-   endpoints, trader start time, warmup progress, fresh trades, open watchers.
+   endpoints, trader start time, warmup progress, open watchers.
    Do not trust the handoff over what you observe; note discrepancies.
 3. **Hold the holds.** Any hold the human or the outgoing orchestrator placed
    (no restart, no deploy, flags that must stay off, forbidden commands) stays
@@ -220,7 +220,7 @@ orchestrator while another is still active):
    not re-do or re-review what already merged; do re-fetch before every merge.
 6. **Run the first cycle visibly.** Post what you found, what you changed, and
    the next three actions. Resume the queue; do not redo deployed steps. Any
-   deploy success claim waits for warmup complete and fresh trades, observed
+   deploy success claim waits for warmup to complete or reach its steady plateau (series ready >=98%, gap 0, live gaps 0, no 429s, evaluations progressing, no new errors); a fresh trade is never required, observed
    by you.
 7. **Own the mistakes you inherit.** If you find a missed message, a wrong gate
    or a stale claim, say so in the room and fix it; a retraction costs
@@ -246,7 +246,7 @@ orchestrator's head:
   observe over any written note; log discrepancies in the room.
 - **Never assume a quiet room means a safe state.** A trader restart, deploy,
   or flag change may have been in flight: check production read-only (start
-  time, restart count, warmup, fresh trades), the warmup watcher, and recent
+  time, restart count, warmup), the warmup watcher, and recent
   commits/tags before touching anything. Production actions wait for the
   human's explicit decision until you have rebuilt that state.
 - **Write the handoff you wish you had** (`ORCHESTRATOR_HANDOFF.md`) once the
