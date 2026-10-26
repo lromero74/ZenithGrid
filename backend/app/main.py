@@ -472,7 +472,8 @@ async def startup_event():
         return
 
     trading_redis = await _get_redis()
-    trading_leader_lease = TradingLeaderLease(trading_redis)
+    sync_trading_redis = TradingLeaderLease.create_sync_client(settings.redis_url)
+    trading_leader_lease = TradingLeaderLease(trading_redis, sync_redis=sync_trading_redis)
     await trading_leader_lease.acquire()
     app.state.trading_leader_lease = trading_leader_lease
     app.state.trading_started = True
