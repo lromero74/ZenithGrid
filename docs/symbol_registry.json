@@ -2186,7 +2186,10 @@
         "_notify_committed",
         "_notify_terminal",
         "_process_work",
+        "_restart_worker",
         "_run_with_retries",
+        "_spawn_worker",
+        "_worker_done",
         "_worker_for",
         "account_in_flight",
         "enqueue_snapshot",
@@ -2200,7 +2203,8 @@
         "run_worker",
         "start",
         "stop",
-        "subscription_index"
+        "subscription_index",
+        "worker_telemetry"
       ],
       "ShadowEvaluationWork": [
         "__post_init__",
