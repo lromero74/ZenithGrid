@@ -55,7 +55,7 @@ sessions share one account limit: keep parallel sessions few (cost-audit.py flag
 | Use | Model | Price | Launch |
 |---|---|---|---|
 | Lead reviewer, high-risk tier | gpt-6.1-sol, reasoning `medium` | $2 / $10 (aggregator) | native thread, see below |
-| Strong coder, safety-critical | GPT-6 Luna (version unconfirmed) | not found | native thread |
+| Strong coder, safety-critical | GPT-6 Luna (version unconfirmed) | $0.10 / $0.50 per M (cached input $0.01) | native thread; effort `low`; fresh session per item |
 
 Codex seats are native threads served by the Codex daemon (`codex resume --remote
 unix://... <thread-id> --model gpt-6.1-sol`), not fresh CLI sessions: only the human
@@ -113,3 +113,14 @@ files.
 - Fresh worktrees have no `backend/venv`: symlink the real one for gates (never stage it),
   remove it after.
 - A diff fingerprint is not a commit: merge gates need the real commit sha.
+
+## Coder context policy (2026-10-26)
+
+- Codex coder seats (Luna): the fixed prompt is about 3.8k tokens, so context is not the
+  cost driver. Set `model_reasoning_effort = "low"`. Codex reviewer and orchestrator seats
+  keep `medium` as their templates say.
+- Haiku seats: use the slim launch (32k fixed prompt vs 68k default) from
+  [AGENT_ROLES.md](AGENT_ROLES.md) "Bringing up each role".
+- Coder seats (Haiku, Luna, freebuff, Muse, opencode) run at low effort and start a fresh
+  session per item. Carry state through the
+  claim, the branch and the room, not through a long-lived session.
