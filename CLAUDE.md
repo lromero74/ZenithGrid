@@ -270,7 +270,7 @@ which also one-time-cleans the pre-enforcement orphan rows.)*
 
 Because of RESTRICT, you can't just `DELETE FROM accounts`/`positions` to wipe an
 account — children must go first, in FK-safe order. That order lives in ONE place:
-`app.services.account_purge.purge_account_history(db, account_id)` (single source
+`app.services.account.account_purge.purge_account_history(db, account_id)` (single source
 of truth; deletes trades → signals → pending_orders → order_history →
 ai_opinion_log → snapshots → positions, in one transaction; preserves the account
 + bots). Run it via `scripts/purge_account.py <id>` (dry-run) / `--yes` (delete).
