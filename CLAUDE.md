@@ -106,8 +106,9 @@ tests that reach them through the live import graph plus
 `scripts/test_paths.toml`, and fails on untested or unmapped changes. The full
 suite (`--full --run`) is for on-demand assurance. See
 [docs/CRITICAL_PATH_TESTING.md](docs/CRITICAL_PATH_TESTING.md). A deploy
-succeeds only when prod is trading, stream warmup completes, and the change is
-verified working; green tests alone are not success.
+succeeds only when stream warmup completes or reaches its steady plateau, and the
+change is verified working; green tests alone are not success. A fresh trade is a
+nice-to-have, never required (the account has little free money).
 
 ```bash
 # All tests
@@ -368,23 +369,33 @@ this is what it means in this repo.)
   venv by absolute path and never `git add -A` (the symlink would be
   committed). Each agent running the parity suite gets its own Postgres
   cluster: `PARITY_PG_PORT=554xx PARITY_PG_DIR=~/.zenith-parity-pg-<name>`.
+- **Paired cross-model review:** every change receives independent review from
+  one Codex reviewer running GPT-6.1-Sol and one Claude reviewer running
+  Claude Sonnet 5.5. Both inspect the same exact diff SHA and base, with
+  review-only permissions. They share findings, discuss discrepancies, and
+  record whether they agree on one GO/NO-GO. The room-assigned reviewer posts
+  the official verdict to the author only after this discussion; the other
+  reviewer explicitly confirms concurrence. Any unresolved disagreement is a
+  NO-GO and goes to the orchestrator for resolution. Neither reviewer edits,
+  commits, pushes, merges, or deploys.
 - **Clean up after integrating:** remove the agent's worktree, delete its
   branch locally and on origin, stop its parity cluster. Only `main`,
   `release/v3.x` and active feature branches should exist on origin.
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
-- **Deploy success is observed on the active production host (currently Lightsail):** trading is happening (fresh rows in
-  `trading.trades`, no flood of "evaluation snapshot blocked" in the trader
-  log), stream warmup actually completes (`zenith:market-stream:health`
-  `warmup`), and the change itself is seen working. Both `/api/health` roles
+- **Deploy success is observed on the active production host (currently Lightsail):** no flood of "evaluation snapshot blocked" in the
+  trader log, stream warmup actually completes or reaches its steady plateau
+  (series ready >=98%, gap 0, live gaps 0, no 429s, evaluations progressing, no new errors) (`zenith:market-stream:health` `warmup`),
+  and the change itself is seen working. A fresh trade is a nice-to-have, never required
+  (the account has little free money). Both `/api/health` roles
   reporting the tag is necessary but not sufficient.
 - **Track warmup after every restart that needs it** (any deploy where zgctl
   prints "Quote warmup restarts", full-stack restarts, rollbacks, host moves):
   start warmup tracking immediately and keep it running until warmup completes,
   reporting plateaus or regressions (progress dropping, gaps rising, 429s, stuck
   live gaps, evaluations blocked) as they happen. A deploy is not successful
-  until warmup has completed and trading is happening.
+  until warmup has completed or reached its steady plateau (no trade is required).
 - **The orchestrator does not code:** it plans, briefs cheaper agents, reviews,
   verifies, integrates and documents; it codes itself only for deep
   investigation or when the agents aren't getting it.
