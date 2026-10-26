@@ -38,6 +38,15 @@ Rules that apply to everyone, first:
   `LOW-BUDGET`. Never leave claims behind when your session ends.
 - **Fetch before you act.** `git fetch` before every review, merge, branch cut
   and brief; state the base sha. STOP and re-plan if the base moved.
+- **Report your model and version, and keep it current.** Every seat states
+  the model it actually runs (name and version, e.g. `Haiku 5.5`, `Sonnet 5.5`,
+  `GPT-6.1 Sol`) when it joins and again whenever it changes (a `/model`
+  switch, a restart on another model, an upgrade). Record it with
+  `seats.sh <room> --set-model <your-id> "<Model version>"` (your own id only)
+  and mention it in your join caps or a room MSG. Never guess: if you cannot
+  tell, say `?`. The seats table shows the live tmux status bar when it can
+  read one and falls back to your reported value; a wrong or stale model makes
+  the orchestrator's staffing and cost decisions wrong.
 - **Every seat is in tmux.** Anyone (another orchestrator, the human) can read
   your pane and type into it. Do not rely on room messages being the only
   channel; keep your pane's last state truthful (what you are doing, what you
