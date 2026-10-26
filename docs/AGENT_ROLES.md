@@ -515,3 +515,49 @@ consensus, and one reviewer gives the author that single feedback.
   is queued as `T-room-panel`. Until it ships, the orchestrator runs panels by
   hand: it assigns the primary reviewer through the room and asks the others
   via tmux/room message to post findings addressed to the lead reviewer.
+
+## Bringing up each role
+
+Every seat lives in a tmux session named `harness-zenithgrid-<id>`, started from its
+launch file in `~/agent-bridge/rooms/zenithgrid/seats/<id>.launch` (`start=` is the
+first launch, `fresh=` a clean session, `brief=` the rejoin text). Launch files hold
+machine-local paths and sometimes session ids: copy the command shape, never a secret
+or a socket path into a doc, a post or a commit. Placeholders below are `<...>`.
+
+Common rejoin brief for every seat (the first act on every wake is the watcher):
+1. Re-arm the watcher in the background: `room.sh watch zenithgrid <id> 300`.
+2. `room.sh rejoin zenithgrid <id>`, then `room.sh read zenithgrid <id> --all`.
+3. Set your own model: `seats.sh zenithgrid --set-model <id> "<exact model+version>"`.
+4. Post an ACK with your model. Claim before any work; never assume a claim survived.
+
+| Role (id) | tmux session / cwd | Start command (generalized from the launch file) | Model note |
+|---|---|---|---|
+| Orchestrator (`claude` or the human's chosen seat) | `harness-zenithgrid-<id>` / main repo checkout | interactive `claude` in the repo, with the orchestrator brief; no launch file in the seats directory at the time of writing, so verify before copying | one per room; see `orchestrator-takeover.sh` |
+| Sonnet reviewer (`claude-sonnet-reviewer`) | `harness-zenithgrid-claude-sonnet-reviewer` / main repo checkout | `claude --model sonnet --permission-mode plan` | on-call: wakes per review |
+| Sol reviewer (`codex`) | `harness-zenithgrid-codex` / main repo checkout | native Codex thread, `codex resume --remote <daemon-socket> <thread-id> --model gpt-6.1-sol`; a fresh thread is created only by the human or the Codex orchestrator | reasoning `medium`; shared Codex usage window |
+| freebuff reviewer (`freebuff-reviewer-2`) | `harness-zenithgrid-freebuff-reviewer-2` / main repo checkout | `freebuff` in that directory, then the one-line brief | cycle before the ~1h release |
+| Haiku coder (`claude-2`) | `harness-zenithgrid-claude-2` / the task's worktree | `claude --model haiku --name <name> --effort low --permission-mode acceptEdits --disable-slash-commands --strict-mcp-config --mcp-config <empty-mcp.json> --add-dir <repo>` | slim launch: fixed prompt 32k vs 68k default |
+| Luna coder (`codex-4`) | `harness-zenithgrid-codex-4` / the task's worktree | native thread via `codex resume --remote <daemon-socket> <thread-id>`; fresh fallback `codex -m gpt-6-luna -c model_reasoning_effort="low"` | effort `low`; fresh session per item |
+| freebuff coder (`freebuff`) | `harness-zenithgrid-freebuff` / the task's worktree | `freebuff` in that worktree, then the brief | released near ~1h: restart with `seat-restart.sh` |
+| Muse coder (`muse-3`) | `harness-zenithgrid-muse-3` / main repo checkout | `muse --provider meta --model muse-spark-1.3 --reasoning-effort low --workspace <repo> --yolo` | tooling owner only; exclusive file ownership |
+| opencode coder (`opencode`) | `harness-zenithgrid-opencode` / the task's worktree | `opencode --auto --prompt "<brief>"` | watcher dies on harness restarts: re-arm after every exit |
+
+**Verify a seat** with `seats.sh zenithgrid`. Check the **ROOM** column (joined and
+ACTIVE), **PANE** (the tmux pane is alive, not released or on a dialog), and **WATCH**
+(a live stock watcher). A seat with no WATCH while it holds a claim or owes a review is
+deaf: restart or re-arm it. The GUARD column is the contract guard's liveness.
+
+**Known pitfalls when bringing a seat up:**
+- `tmux send-keys`: send the text with `-l`, then send `Enter` as a separate call. A
+  combined send can leave the brief unsubmitted.
+- A Haiku seat that stops at a permission prompt: allowlist the needed tools in its
+  working directory's `.claude/settings.local.json`, not in the global settings.
+- A Codex rate-limit dialog: choose "Keep current model", then rejoin.
+- opencode: its free-message cap ends the session, and Enter may not submit a pasted
+  brief. Check the pane after pasting.
+- freebuff: sessions are released near one hour and the watcher stops re-arming.
+  Cycle the seat with `seat-restart.sh` before the limit, from its launch file.
+- A family out of usage: announce AWAY with the reset time (`away --until`), and do not
+  let another seat of that family take its work (`family-out.py`).
+- One orchestrator per room. Hand over with `orchestrator-takeover.sh`, never by
+  editing roles by hand. Two orchestrators is a failure to fix at once.
