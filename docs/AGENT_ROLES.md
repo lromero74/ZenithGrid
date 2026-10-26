@@ -273,6 +273,34 @@ actions, deploys, or clearing a hold.
    takeover rules above apply: the human designates a successor from another
    family, who runs `orchestrator-takeover.sh` and then this procedure.
 
+13. **Keep every seat's session alive, and restart released ones at once.**
+    Harness sessions can end without the agent doing anything (freebuff shows
+    "This session was released. Choose a model to start a new session."; others
+    hit usage limits or crash to a prompt). A released seat looks ACTIVE in the
+    room while doing nothing, so the orchestrator must not rely on the room:
+    - Every tmux seat has a **seat launch file**
+      (`~/agent-bridge/rooms/<room>/seats/<id>.launch`): working directory,
+      the exact start command, and the standing brief (join/rejoin command,
+      watcher, role, current task pointer). A restart is mechanical, not
+      improvised.
+    - The guard (and the orchestrator's audit) reads each pane every cycle for
+      dead-session markers ("session was released", "Choose a model", "usage
+      limit", a bare shell prompt, a crashed process) and **restarts the seat
+      from its launch file** (kill the dead session, recreate it with the
+      harness name, send the standing brief, then confirm an ACK in the room).
+      A restart is not a release of work: claims stay, the seat resumes its
+      branch and rebases, nothing is re-done.
+    - Seats **cycle gracefully before they are cut off**: where a harness is
+      known to release sessions after a runtime or idle limit (freebuff: seen
+      near the one-hour mark), the seat pushes WIP, posts a one-line
+      checkpoint, and the orchestrator restarts it on purpose at a quiet
+      moment instead of losing it mid-task. The limit is recorded in the
+      seat's launch file once measured; until measured, treat an hour as the
+      working limit.
+    - Never leave a claim on a dead session: if a restart fails twice, release
+      the seat's claims with a note and reassign (family-out rules if its whole
+      family is gone).
+
 
 ## Coder
 
