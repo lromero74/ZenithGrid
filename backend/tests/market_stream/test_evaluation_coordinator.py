@@ -236,6 +236,35 @@ def _result(work):
 
 
 @pytest.mark.asyncio
+async def test_coordinator_telemetry_exposes_worker_supervision_state():
+    index = StreamSubscriptionIndex((_subscription(),))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    coordinator = ShadowEvaluationCoordinator(
+        index,
+        pipeline,
+        FakeJournal(),
+        FakeStateStore(),
+        AsyncMock(side_effect=_result),
+        worker_count=2,
+    )
+    await coordinator.start()
+    await asyncio.sleep(0)
+
+    telemetry = await coordinator.telemetry()
+    await coordinator.stop()
+
+    assert telemetry["workers_alive"] == 2
+    assert telemetry["workers_cancelling"] == 0
+    assert telemetry["workers_restarting"] == 0
+    assert telemetry["workers_unhealthy"] == 0
+    assert telemetry["worker_restart_limit_reached"] is False
+    assert telemetry["worker_restarts"] == 0
+    assert telemetry["oldest_active_age"] == 0.0
+    assert telemetry["cancelled"] == 0
+
+
+@pytest.mark.asyncio
 async def test_blocked_snapshot_logs_bounded_history_diagnostics_and_remains_uncaptured(caplog, monkeypatch):
     diagnostic_clock = MagicMock(return_value=1.0)
     monkeypatch.setattr("app.market_stream.evaluation_coordinator.monotonic", diagnostic_clock)

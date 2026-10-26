@@ -31,6 +31,10 @@ DEFAULT_WORK_TIMEOUT_SECONDS = 20.0
 DEFAULT_REDIS_TIMEOUT_SECONDS = 2.0
 DEFAULT_MAX_ATTEMPTS = 2
 DEFAULT_RETRY_DELAY_SECONDS = 0.25
+WORKER_RESTART_BASE_DELAY_SECONDS = 0.25
+WORKER_RESTART_MAX_DELAY_SECONDS = 30.0
+WORKER_RESTART_WINDOW_SECONDS = 60.0
+MAX_WORKER_RESTARTS_PER_WINDOW = 5
 
 
 class SchedulerCapacityError(RuntimeError):
@@ -184,11 +188,18 @@ class ShadowEvaluationScheduler:
         self._queues = tuple(asyncio.Queue(maxsize=max_pending) for _ in range(worker_count))
         self._lifecycle_lock = asyncio.Lock()
         self._tasks: tuple[asyncio.Task, ...] = ()
+        self._stopping = False
+        self._restart_handles: dict[int, asyncio.TimerHandle] = {}
+        self._restart_times: dict[int, list[float]] = {}
+        self._unhealthy_workers: set[int] = set()
+        self.worker_restarts = 0
+        self.cancelled_work = 0
         self._known_work: set[tuple[int, int, int, str, str, int]] = set()
         self._claim_tokens: dict[tuple[int, int, int, str, str, int], str] = {}
         self._deferred_route_starts: dict[tuple[int, int, int, str, str], int] = {}
         self._latest_start_by_route: dict[tuple[int, int, int, str, str], int] = {}
         self._active_work: dict[int, ShadowEvaluationWork] = {}
+        self._active_started_at: dict[int, float] = {}
         self._pending_by_account: dict[int, int] = {}
         self._terminal_pending_by_account: dict[int, int] = {}
         self.pending_work = 0
@@ -239,23 +250,86 @@ class ShadowEvaluationScheduler:
 
     async def start(self) -> bool:
         async with self._lifecycle_lock:
-            if self._tasks and any(not task.done() for task in self._tasks):
+            if self._restart_handles or (self._tasks and any(not task.done() for task in self._tasks)):
                 return False
-            self._tasks = tuple(
-                asyncio.create_task(self.run_worker(worker_id), name=f"shadow-evaluator-{worker_id}")
-                for worker_id in range(self.worker_count)
-            )
+            if self._unhealthy_workers and not self._stopping:
+                return False
+            if self._stopping:
+                self._restart_times.clear()
+                self._unhealthy_workers.clear()
+            self._stopping = False
+            self._tasks = tuple(self._spawn_worker(worker_id) for worker_id in range(self.worker_count))
             return True
+
+    def _spawn_worker(self, worker_id: int) -> asyncio.Task:
+        task = asyncio.create_task(self.run_worker(worker_id), name=f"shadow-evaluator-{worker_id}")
+        task.add_done_callback(lambda completed: self._worker_done(worker_id, completed))
+        return task
+
+    def _worker_done(self, worker_id: int, task: asyncio.Task) -> None:
+        if self._stopping or self._tasks[worker_id] is not task:
+            return
+        now = asyncio.get_running_loop().time()
+        restart_times = [
+            restarted_at
+            for restarted_at in self._restart_times.get(worker_id, ())
+            if now - restarted_at < WORKER_RESTART_WINDOW_SECONDS
+        ]
+        self._restart_times[worker_id] = restart_times
+        exception = None
+        if not task.cancelled():
+            exception = task.exception()
+        if len(restart_times) >= MAX_WORKER_RESTARTS_PER_WINDOW:
+            self._unhealthy_workers.add(worker_id)
+            logger.critical(
+                "Shadow evaluation worker %s exceeded %s restarts in %.0f seconds; respawning disabled",
+                worker_id,
+                MAX_WORKER_RESTARTS_PER_WINDOW,
+                WORKER_RESTART_WINDOW_SECONDS,
+                exc_info=(type(exception), exception, exception.__traceback__) if exception is not None else None,
+            )
+            return
+        retry_delay = min(
+            WORKER_RESTART_BASE_DELAY_SECONDS * (2 ** len(restart_times)),
+            WORKER_RESTART_MAX_DELAY_SECONDS,
+        )
+        logger.error(
+            "Shadow evaluation worker %s exited unexpectedly%s; restart scheduled in %.2f seconds",
+            worker_id,
+            f": {exception!r}" if exception is not None else "",
+            retry_delay,
+            exc_info=(type(exception), exception, exception.__traceback__) if exception is not None else None,
+        )
+        self._restart_handles[worker_id] = asyncio.get_running_loop().call_later(
+            retry_delay,
+            self._restart_worker,
+            worker_id,
+            task,
+        )
+
+    def _restart_worker(self, worker_id: int, previous_task: asyncio.Task) -> None:
+        self._restart_handles.pop(worker_id, None)
+        if self._stopping or self._tasks[worker_id] is not previous_task:
+            return
+        self._restart_times.setdefault(worker_id, []).append(asyncio.get_running_loop().time())
+        workers = list(self._tasks)
+        workers[worker_id] = self._spawn_worker(worker_id)
+        self._tasks = tuple(workers)
+        self.worker_restarts += 1
 
     async def stop(self) -> tuple[ShadowEvaluationWork, ...]:
         async with self._lifecycle_lock:
+            self._stopping = True
+            for handle in self._restart_handles.values():
+                handle.cancel()
+            self._restart_handles.clear()
             tasks = self._tasks
-            self._tasks = ()
             replay = list(self._active_work.values())
             for task in tasks:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            self._tasks = ()
             for queue in self._queues:
                 while True:
                     try:
@@ -277,6 +351,20 @@ class ShadowEvaluationScheduler:
 
     async def join(self) -> None:
         await asyncio.gather(*(queue.join() for queue in self._queues))
+
+    def worker_telemetry(self) -> dict[str, int | float]:
+        now = asyncio.get_running_loop().time()
+        active_since = min(self._active_started_at.values(), default=None)
+        return {
+            "workers_alive": sum(not task.done() for task in self._tasks),
+            "workers_cancelling": sum(not task.done() and task.cancelling() > 0 for task in self._tasks),
+            "workers_restarting": len(self._restart_handles),
+            "workers_unhealthy": len(self._unhealthy_workers),
+            "worker_restart_limit_reached": bool(self._unhealthy_workers),
+            "worker_restarts": self.worker_restarts,
+            "oldest_active_age": max(0.0, now - active_since) if active_since is not None else 0.0,
+            "cancelled": self.cancelled_work,
+        }
 
     def enqueue_snapshot(
         self,
@@ -375,14 +463,19 @@ class ShadowEvaluationScheduler:
         while True:
             work = await queue.get()
             self._active_work[worker_id] = work
+            self._active_started_at[worker_id] = asyncio.get_running_loop().time()
             outcome = None
             try:
                 try:
-                    current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
-                    if current != work.subscription:
-                        outcome = "stale"
-                    else:
-                        outcome = await self._run_with_retries(work)
+                    try:
+                        current = self.subscription_index.subscription_for_bot(work.subscription.bot_id)
+                        if current != work.subscription:
+                            outcome = "stale"
+                        else:
+                            outcome = await self._run_with_retries(work)
+                    except asyncio.CancelledError:
+                        self.cancelled_work += 1
+                        raise
                     if outcome == "completed":
                         self.completed_work += 1
                     elif outcome == "deduplicated":
@@ -392,15 +485,18 @@ class ShadowEvaluationScheduler:
                     else:
                         self.failed_work += 1
                 finally:
-                    self._active_work.pop(worker_id, None)
-                    self._known_work.discard(work.work_key)
-                    self._claim_tokens.pop(work.work_key, None)
-                    self.pending_work -= 1
-                    self._decrement_account(work.subscription.account_id)
-                    if outcome is not None:
-                        self.terminal_pending_work += 1
-                        terminal_pending = self._terminal_pending_by_account.get(work.subscription.account_id, 0)
-                        self._terminal_pending_by_account[work.subscription.account_id] = terminal_pending + 1
+                    if outcome is None and not self._stopping:
+                        queue.put_nowait(work)
+                    else:
+                        self._active_work.pop(worker_id, None)
+                        self._known_work.discard(work.work_key)
+                        self._claim_tokens.pop(work.work_key, None)
+                        self.pending_work -= 1
+                        self._decrement_account(work.subscription.account_id)
+                        if outcome is not None:
+                            self.terminal_pending_work += 1
+                            terminal_pending = self._terminal_pending_by_account.get(work.subscription.account_id, 0)
+                            self._terminal_pending_by_account[work.subscription.account_id] = terminal_pending + 1
                 if outcome is not None:
                     terminal_acknowledged = False
                     try:
@@ -410,6 +506,8 @@ class ShadowEvaluationScheduler:
                         if terminal_acknowledged:
                             self._decrement_terminal(work.subscription.account_id)
             finally:
+                self._active_work.pop(worker_id, None)
+                self._active_started_at.pop(worker_id, None)
                 queue.task_done()
 
     async def _run_with_retries(self, work: ShadowEvaluationWork) -> str:
