@@ -62,7 +62,7 @@ The orchestrator must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> orchestrator` at check-in
    (the only permitted watcher once it ships) and re-arm it on every exit.
-1. **Know the staffing.** Keep `seats.sh <room>` clean: every non-orchestrator
+1. **Know the staffing.** To add a seat, follow [SEAT_PROFILES.md](SEAT_PROFILES.md) (launch command, caps, model, pitfalls per family). Keep `seats.sh <room>` clean: every non-orchestrator
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
    the agent `join`. Retire seats explicitly (push WIP, release claims, stop).
@@ -329,7 +329,15 @@ is enforced:
    with the reason posted in the room. Enforced by: the MODEL column plus
    `cost-audit.py` (flags any Opus/Fable use) in every orchestrator cycle; the
    orchestrator corrects the seat or asks the human to switch its model.
-2. **Haiku sessions stay under 100k tokens of context** (the price steps up 5x
+2. **Haiku sessions stay under 100k tokens of context, and are launched slim.**
+   Measured (2026-10-26): a Haiku seat's fixed prompt is about 68k tokens with the
+   default setup (skills, MCP tool names, both CLAUDE.md files, memory) and about
+   32k when launched with `--disable-slash-commands --strict-mcp-config
+   --mcp-config <empty> --add-dir <repo>` from a working directory outside the
+   repo (so no project CLAUDE.md or project memory loads; the seat reads the
+   coder section of this file on demand). Do NOT use `--bare`: it ignores the
+   subscription login and needs an API key. The slim command is recorded as the
+   seat's `start=` in its launch file. Haiku sessions stay under 100k tokens of context (the price steps up 5x
    above that). A fresh Haiku session per item. Enforced by: `cost-audit.py`
    flags a Haiku session over 100k; the orchestrator restarts it at the item
    boundary from its launch file (graceful cycle, claims untouched).
