@@ -240,6 +240,16 @@ and says when the family is back (e.g. "Codex is out until 8pm Pacific"). The
 orchestrator then, on that HUMAN event (post it first if the words were typed
 in chat, quoting them):
 
+**Standing authority (Louis):** when the human tells an orchestrator to assume
+orchestration because another family ran out of usage, that same instruction
+authorizes it to run `family-out.py` (and `orchestrator-takeover.sh`) with the
+arguments the situation needs, without asking again. The orchestrator posts
+the HUMAN event quoting the human's words (it must name the new orchestrator
+and the exhausted family, plus the return time if the human gave one; if no
+time was given, ask once for it), then runs the tools with `--human-seq` of
+that event. The authority is exactly this: it does not cover production
+actions, deploys, or clearing a hold.
+
 1. Runs `family-out.py <room> <family> --until <time> --human-seq N` (dry run
    first, then `--yes`). It refuses unless HUMAN event N names the family. For
    every ACTIVE/AWAY seat of that family it:
