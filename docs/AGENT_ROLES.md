@@ -186,6 +186,44 @@ The reviewer must:
 | Audit everyone's contract compliance and cleanup | yes | no | no |
 | Release another seat's claims | only with the human's word | no | no |
 
+## Check-in and the contract guard (required)
+
+Contracts are only worth something if they are checked while the work happens.
+At check-in every seat (including the orchestrator) starts its guard, an
+on-disk script that runs for the whole session and actively prompts the agent
+when it is not meeting its contract:
+
+```bash
+~/.claude/skills/agent-bridge/seat-guard.sh <room> <my-id> <role>   # idempotent: one per seat
+```
+
+- **Where it runs.** In the background next to the agent. Tmux seats get the
+  prompt typed into their own pane (only when the pane is idle, never mid-turn,
+  at most once per issue per 15 minutes, prefixed `[contract-guard]`). The
+  orchestrator, who is not in tmux, is woken by the guard exiting with the
+  list of issues (re-arm on every exit, like the room watcher).
+- **What it checks, for every role:** unread events addressed to or relevant to
+  the seat (missed messages: the exact failure this exists to stop), the seat's
+  model and role are recorded, its tmux session has the harness name, its
+  AWAY has not lapsed, and its room watcher is alive.
+- **Coder:** each claimed task shows progress (a `progress --sha` or push)
+  within 30 minutes; a REVIEW-REQ sits unanswered or a NO-GO is unaddressed;
+  a merged task is still claimed (release it and clean up your worktree,
+  branches and scratch resources).
+- **Reviewer:** an owed review is pending more than 10 minutes with the pane
+  idle; throwaway worktrees or scratch clusters are left behind after a
+  verdict.
+- **Orchestrator:** a GO has waited more than 10 minutes for merge; a seat is
+  STALLED (claim held, pane idle, nothing waiting on anyone); claims held by a
+  dead or AWAY-lapsed seat; more or fewer than one orchestrator; guards or
+  watchers missing for any seat; unmerged `wip/*`, merged branches or
+  worktrees left behind; production warmup watcher not running after a
+  restart.
+- **It prompts, it does not decide.** Guard text is a reminder to read the
+  contract and fix the item, never permission to do anything the contract
+  forbids. `seats.sh <room>` shows a GUARD column; a seat without a live guard
+  is a contract violation the orchestrator fixes first.
+
 ## Review panels (policy, 2026-10-26)
 
 Goal (Louis): code is reviewed by every available reviewer, who reach a
