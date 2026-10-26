@@ -1833,7 +1833,7 @@
     },
     {
       "file": "services/trading_leader.py",
-      "purpose": "Token-checked Redis leadership lease that permits exactly one combined/trader process and terminates fail-closed if renewal is lost. v3.14.11: adds _fire_lease_lost() helper (centralises the lease-lost shutdown sequence called by _renew_loop); _renew_loop now also fails closed on Redis errors (connection errors and timeouts are treated as lease loss rather than silently retried) so a Redis outage can no longer leave a rogue trader running.",
+      "purpose": "Token-checked Redis leadership lease that permits exactly one combined/trader process and terminates fail-closed if leadership is lost. v3.63.40: renewal runs on ONE dedicated daemon thread with its own synchronous Redis client (2s connect/socket timeouts, Retry(NoBackoff, 0), no retries), every 5s against a 30s TTL, so a stalled event loop no longer delays renewal. Timing is anchored at request start for both acquire and renewal: a delayed acquire response or a renewal not confirmed within 25s of the last confirmed request is treated as lost leadership. An event-loop heartbeat task stamps every 1s; if the heartbeat is stale for more than 120s the renewer thread exits the process (no zombie leader). Fail-closed exit is synchronous (_fire_lease_lost -> os._exit(70)), never scheduled on the event loop. release() stops the heartbeat, joins the renewer thread (bounded) and only then runs the token-checked DEL, and exits fail-closed if the thread will not stop. Known limit: a long C call holding the GIL can still delay the renewer.",
       "type": "infrastructure"
     },
     {
