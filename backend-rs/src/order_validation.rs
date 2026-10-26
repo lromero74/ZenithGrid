@@ -91,14 +91,14 @@ fn below_minimum(value: f64, min: Decimal) -> Result<bool, String> {
 }
 
 /// `f"Order size {amount} {currency} is below minimum {minimum} {currency} for {product_id}"`
-fn below_message(value: f64, currency: &str, min: &Decimal, product_id: &str) -> String {
+///
+/// The ONE message builder: `amount` is already rendered (`str(float)` for
+/// the float entry point below, `str(Decimal)` for the exact entry point),
+/// so both paths share this exact format string and can never drift.
+fn below_message(amount: &str, currency: &str, min: &Decimal, product_id: &str) -> String {
     format!(
-        "Order size {} {} is below minimum {} {} for {}",
-        py_repr_float(value),
-        currency,
-        py_str(min),
-        currency,
-        product_id
+        "Order size {amount} {currency} is below minimum {} {currency} for {product_id}",
+        py_str(min)
     )
 }
 
@@ -121,7 +121,7 @@ pub fn validate_order_size(
         return Ok((
             false,
             Some(below_message(
-                quote,
+                &py_repr_float(quote),
                 &minimums.quote_currency,
                 &quote_min,
                 product_id,
@@ -135,7 +135,67 @@ pub fn validate_order_size(
         return Ok((
             false,
             Some(below_message(
-                base,
+                &py_repr_float(base),
+                &minimums.base_currency,
+                &base_min,
+                product_id,
+            )),
+        ));
+    }
+
+    Ok((true, None))
+}
+
+/// Exact-decimal twin of [`validate_order_size`], for the pre-trade gate's
+/// AUTHORITATIVE amounts (Codex HOLD #5686 / brief #5883):
+/// `validate_order_size` takes the noisy `f64` the caller computed, while
+/// this one takes the exact intent and the exact as-submitted `Decimal`s,
+/// so a value that sits exactly on the minimum is judged as the decimal it
+/// really is instead of through `str(float)` rounding.
+///
+/// Parity contract (all pinned by `tests/order_validation.rs` and
+/// `tests/pretrade_gate.rs`):
+/// * both minimum strings are parsed BEFORE any amount check, exactly like
+///   the float path (a malformed `base_min_size` raises even when only a
+///   quote amount is supplied);
+/// * quote wins when both sides are below; no amounts is valid;
+/// * the message text comes from the same [`below_message`] builder — the
+///   amount renders as `str(Decimal)` (`py_str`, keeping trailing zeros,
+///   e.g. `0.00` for a sub-minimum cent), the minimum as `str(Decimal)`.
+///
+/// The float entry point above is unchanged (same inputs, same bytes out);
+/// nothing here converts an exact bound back to `f64`.
+pub fn validate_order_size_decimal(
+    minimums: &OrderMinimums,
+    product_id: &str,
+    quote_amount: Option<Decimal>,
+    base_amount: Option<Decimal>,
+) -> Result<ValidationResult, String> {
+    // Python parses both minimums up front, before touching any amount.
+    let quote_min = dec_min(&minimums.quote_min_size)?;
+    let base_min = dec_min(&minimums.base_min_size)?;
+
+    if let Some(quote) = quote_amount
+        && quote < quote_min
+    {
+        return Ok((
+            false,
+            Some(below_message(
+                &py_str(&quote),
+                &minimums.quote_currency,
+                &quote_min,
+                product_id,
+            )),
+        ));
+    }
+
+    if let Some(base) = base_amount
+        && base < base_min
+    {
+        return Ok((
+            false,
+            Some(below_message(
+                &py_str(&base),
                 &minimums.base_currency,
                 &base_min,
                 product_id,
