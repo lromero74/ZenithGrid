@@ -1,10 +1,11 @@
 //! Tests for the Rust paper execution slice (T-rust-paper-exec).
 //!
-//! The module is included by path because it is not yet wired into `lib.rs`
-//! (that wiring is the integrator's job). Pure tests always run. DB tests run
-//! only when `ZENITH_PAPER_EXEC_TEST_DATABASE_URL` points at a throwaway
-//! PostgreSQL database that already has `parity/schema.sql` loaded; otherwise
-//! each DB test prints SKIPPED and returns, and that is reported as such.
+//! The module is declared in `lib.rs` (`pub mod trader_paper_execution;`) and
+//! imported as `zenith::trader_paper_execution::*`; nothing calls it yet, so
+//! this slice adds no execution path. Pure tests always run. DB tests run only
+//! when `ZENITH_PAPER_EXEC_TEST_DATABASE_URL` points at a throwaway PostgreSQL
+//! database that already has `parity/schema.sql` loaded; otherwise each DB test
+//! prints SKIPPED and returns, and that is reported as such.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -37,6 +38,31 @@ async fn test_pool(test_name: &str) -> Option<PgPool> {
 /// Each DB test owns a distinct id block so parallel tests never share rows.
 static NEXT_BLOCK: AtomicI32 = AtomicI32::new(0);
 
+/// First id block for this process, distinct from any other concurrently
+/// running test process.
+///
+/// Within one process `NEXT_BLOCK` alone keeps tests apart, but two runs
+/// (for example a forgotten orphan plus a fresh one) would otherwise reuse the
+/// exact same ids and race each other into duplicate keys. The window is
+/// derived from pid + sub-second time and leaves ~100k ids for this run.
+/// Reruns therefore do not clean each other's rows; that is fine for the
+/// throwaway database this suite requires, and it is the price of never
+/// colliding with another run.
+static BLOCK_BASE: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+
+fn block_base() -> i32 {
+    *BLOCK_BASE.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|delta| delta.subsec_nanos())
+            .unwrap_or(0);
+        let seed = u64::from(std::process::id())
+            .wrapping_mul(1_000_003)
+            .wrapping_add(u64::from(nanos));
+        100_000_000 + ((seed % 900) as i32) * 100_000
+    })
+}
+
 struct Fixture {
     account_id: i32,
     other_account_id: i32,
@@ -54,7 +80,7 @@ async fn seed_with(
     base_bal: f64,
     same_user: bool,
 ) -> Fixture {
-    let block = 9_100_000 + NEXT_BLOCK.fetch_add(10, Ordering::SeqCst);
+    let block = block_base() + NEXT_BLOCK.fetch_add(10, Ordering::SeqCst);
     let fixture = Fixture {
         account_id: block,
         other_account_id: block + 1,
