@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [v3.63.41] - 2026-10-26
+
+### Fixed
+
+- Evaluation scheduler workers that exit unexpectedly are now restarted only
+  after the previous task has finished cleanup, with exponential backoff and at
+  most five restarts per minute; a worker that keeps failing is logged as
+  critical and reported unhealthy instead of restarting in a tight loop. This
+  detects real worker exits; it does not unstick a worker blocked in cleanup.
+- Skip sorting the whole close-capture backlog when every account with pending
+  closes has no remaining request headroom. Order and fairness are unchanged.
+- Repair requests can use global request budget that would otherwise go unused
+  while live-gap repairs are waiting, within the existing rolling cap, spacing
+  and 429 cooldown; the Rust repair coordination mirrors the same rule with
+  parity tests.
+
 ## [v3.63.40] - 2026-10-26
 
 ### Fixed
