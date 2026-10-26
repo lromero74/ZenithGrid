@@ -13,9 +13,10 @@
   detects real worker exits; it does not unstick a worker blocked in cleanup.
 - Skip sorting the whole close-capture backlog when every account with pending
   closes has no remaining request headroom. Order and fairness are unchanged.
-- Repair requests can use spare request budget when live-gap repair is idle,
-  within the existing rolling cap, spacing and 429 cooldown; the Rust repair
-  coordination mirrors the same rule with parity tests.
+- Repair requests can use global request budget that would otherwise go unused
+  while live-gap repairs are waiting, within the existing rolling cap, spacing
+  and 429 cooldown; the Rust repair coordination mirrors the same rule with
+  parity tests.
 
 ## [v3.63.40] - 2026-10-26
 

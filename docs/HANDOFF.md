@@ -4,9 +4,10 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
-## 2026-10-26 v3.63.41 bundle (merged, pending deploy)
+## 2026-10-26 v3.63.41 bundle (prep branch, pending merge and deploy)
 
-- Merged into `release/v3.x` after official GO + exact-commit GATEPASS each:
+- Merged into the `release/v3.63.41-prep` branch (not yet `release/v3.x`) after
+  official GO + exact-commit GATEPASS each:
   `T-scheduler-worker-supervision` (`be1f75be`), `T-closecapture-batch-fix`
   (`aca6f9bc`), `T-rest-budget-workconserving` (`808c7d46`).
 - Scheduler supervision: workers restart only after the prior task finished
