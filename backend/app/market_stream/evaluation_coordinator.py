@@ -240,6 +240,7 @@ class ShadowEvaluationCoordinator:
                 + bot_telemetry_publish_failures
             ),
         }
+        telemetry.update(self.scheduler.worker_telemetry())
         if self.comparison_store is not None:
             evidence_generation_changed = (
                 decision_evidence_started_at is not None

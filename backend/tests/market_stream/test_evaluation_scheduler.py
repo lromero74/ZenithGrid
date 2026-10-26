@@ -753,6 +753,155 @@ async def test_scheduler_stop_returns_exact_queued_and_inflight_work_for_replay(
 
     assert set(drained) == set(works)
     assert scheduler.pending_work == 0
+    assert scheduler.account_in_flight(10) == 0
+    assert scheduler.account_in_flight(20) == 0
+    assert scheduler.cancelled_work == 1
+    assert scheduler.worker_restarts == 0
+    assert scheduler.worker_telemetry()["workers_alive"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_kind", ("cancelled", "exception"))
+async def test_scheduler_restarts_unexpectedly_exited_worker_and_keeps_draining(exit_kind, caplog):
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=1, max_attempts=1)
+    original_worker = scheduler.run_worker
+    starts = 0
+
+    async def fail_once(worker_id):
+        nonlocal starts
+        starts += 1
+        if starts == 1:
+            if exit_kind == "cancelled":
+                raise asyncio.CancelledError
+            raise RuntimeError("worker crashed")
+        await original_worker(worker_id)
+
+    scheduler.run_worker = fail_once
+    await scheduler.start()
+    try:
+        scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot))
+        await asyncio.wait_for(scheduler.join(), timeout=0.5)
+
+        assert starts == 2
+        assert scheduler.worker_restarts == 1
+        assert scheduler.completed_work == 1
+        assert scheduler.pending_work == 0
+        assert "exited unexpectedly" in caplog.text
+    finally:
+        await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_stop_does_not_respawn_workers():
+    index = StreamSubscriptionIndex((_subscription(requirements=(("ONE_MINUTE", 1),)),))
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=2)
+
+    await scheduler.start()
+    try:
+        assert scheduler.worker_telemetry()["workers_alive"] == 2
+        await scheduler.stop()
+        await asyncio.sleep(0)
+
+        assert scheduler.worker_restarts == 0
+        assert scheduler.worker_telemetry()["workers_alive"] == 0
+    finally:
+        await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_bounds_repeated_worker_restarts_and_marks_worker_unhealthy(monkeypatch, caplog):
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.WORKER_RESTART_BASE_DELAY_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.MAX_WORKER_RESTARTS_PER_WINDOW", 3, raising=False)
+    index = StreamSubscriptionIndex((_subscription(requirements=(("ONE_MINUTE", 1),)),))
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=1)
+    starts = 0
+    start_times = []
+
+    async def failing_worker(_worker_id):
+        nonlocal starts
+        starts += 1
+        start_times.append(asyncio.get_running_loop().time())
+        raise RuntimeError("persistent worker failure")
+
+    scheduler.run_worker = failing_worker
+    heartbeat = asyncio.Event()
+    caplog.set_level(40, "app.market_stream.evaluation_scheduler")
+
+    async def pulse_event_loop():
+        await asyncio.sleep(0)
+        heartbeat.set()
+
+    await scheduler.start()
+    try:
+        pulse = asyncio.create_task(pulse_event_loop())
+        await asyncio.wait_for(heartbeat.wait(), timeout=0.1)
+        deadline = asyncio.get_running_loop().time() + 1.0
+        while not scheduler.worker_telemetry().get("worker_restart_limit_reached", False):
+            if asyncio.get_running_loop().time() >= deadline:
+                pytest.fail("worker restart limit was not surfaced")
+            await asyncio.sleep(0.005)
+
+        assert starts == 4
+        telemetry = scheduler.worker_telemetry()
+        assert telemetry["worker_restarts"] == 3
+        assert telemetry["workers_unhealthy"] == 1
+        assert telemetry["workers_restarting"] == 0
+        assert telemetry["workers_alive"] == 0
+        assert "respawning disabled" in caplog.text.lower()
+        restart_intervals = [later - earlier for earlier, later in zip(start_times, start_times[1:])]
+        assert restart_intervals[1] >= restart_intervals[0] * 1.5
+        assert restart_intervals[2] >= restart_intervals[1] * 1.5
+        assert await scheduler.start() is False
+
+        await scheduler.stop()
+        stopped_starts = starts
+        await asyncio.sleep(0.05)
+
+        assert starts == stopped_starts
+        assert scheduler.worker_telemetry()["workers_alive"] == 0
+        await pulse
+    finally:
+        await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_stop_cancels_pending_worker_restart(monkeypatch):
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.WORKER_RESTART_BASE_DELAY_SECONDS", 0.2, raising=False)
+    index = StreamSubscriptionIndex((_subscription(requirements=(("ONE_MINUTE", 1),)),))
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=1)
+    failure_reported = asyncio.Event()
+    starts = 0
+
+    async def failing_worker(_worker_id):
+        nonlocal starts
+        starts += 1
+        failure_reported.set()
+        raise RuntimeError("worker failed once")
+
+    scheduler.run_worker = failing_worker
+    await scheduler.start()
+    try:
+        await asyncio.wait_for(failure_reported.wait(), timeout=0.1)
+        for _ in range(10):
+            if scheduler.worker_telemetry().get("workers_restarting") == 1:
+                break
+            await asyncio.sleep(0)
+
+        assert scheduler.worker_telemetry().get("workers_restarting") == 1
+        await scheduler.stop()
+        await asyncio.sleep(0.25)
+
+        assert starts == 1
+        assert scheduler.worker_restarts == 0
+        assert scheduler.worker_telemetry()["workers_alive"] == 0
+    finally:
+        await scheduler.stop()
 
 
 @pytest.mark.asyncio
@@ -792,6 +941,75 @@ async def test_scheduler_serializes_restart_until_stopping_workers_finish():
     assert await stopping
     assert await restarting is True
     await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_waits_for_cancel_cleanup_before_restarting_work():
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    handler_started = asyncio.Event()
+    cleanup_started = asyncio.Event()
+    allow_cleanup = asyncio.Event()
+    child_finished = asyncio.Event()
+    calls = 0
+    active = 0
+    peak_active = 0
+
+    async def handler(work):
+        nonlocal calls, active, peak_active
+        calls += 1
+        active += 1
+        peak_active = max(peak_active, active)
+        try:
+            if calls == 1:
+                handler_started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    cleanup_started.set()
+                    await allow_cleanup.wait()
+                    child_finished.set()
+                    raise
+            assert child_finished.is_set()
+            return _result(work)
+        finally:
+            active -= 1
+
+    scheduler = _scheduler(index, handler, worker_count=1, max_attempts=1)
+    await scheduler.start()
+    work = ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot)
+    scheduler.enqueue_work(work)
+    try:
+        await handler_started.wait()
+        scheduler._tasks[0].cancel()
+        await cleanup_started.wait()
+
+        during_cleanup = scheduler.worker_telemetry()
+        assert during_cleanup["workers_alive"] == 1
+        assert during_cleanup["workers_cancelling"] == 1
+        assert during_cleanup["worker_restarts"] == 0
+        assert during_cleanup["oldest_active_age"] > 0
+        assert await scheduler.start() is False
+        assert calls == 1
+
+        allow_cleanup.set()
+        await asyncio.wait_for(scheduler.join(), timeout=1.0)
+
+        assert child_finished.is_set()
+        assert calls == 2
+        assert peak_active == 1
+        assert scheduler.worker_restarts == 1
+        assert scheduler.cancelled_work == 1
+        assert scheduler.completed_work == 1
+        assert scheduler.pending_work == 0
+        assert scheduler.account_in_flight(10) == 0
+    finally:
+        allow_cleanup.set()
+        await scheduler.stop()
 
 
 @pytest.mark.asyncio
