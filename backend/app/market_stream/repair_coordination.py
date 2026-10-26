@@ -492,8 +492,8 @@ class DelistedProductQuarantine:
 
     Confirmation stays with DeadProductTracker; this class only remembers the
     verdict. A quarantined product is dropped from repair pending, and it is
-    re-eligible when the TTL lapses. A success on that re-poll clears it via
-    release(), so a relisted product recovers.
+    re-eligible when the TTL lapses; a success on that re-poll leaves it listed,
+    so a relisted product recovers without a release path.
     """
 
     def __init__(self, ttl_seconds: float = DELISTED_PRODUCT_QUARANTINE_SECONDS) -> None:
@@ -515,9 +515,6 @@ class DelistedProductQuarantine:
             self._until.pop(product_id, None)
             return False
         return True
-
-    def release(self, product_id: str) -> None:
-        self._until.pop(product_id, None)
 
     def filter_pending(
         self, pending: dict[tuple[str, str], int], *, now: float
@@ -743,9 +740,6 @@ class StreamCandleRepairMixin:
                             quiet_keys=set(result.quiet_windows),
                         )
                         if quarantine is not None:
-                            # Any data for a product proves it listed: lift its quarantine.
-                            for product in {key[0] for key in result.completed}:
-                                quarantine.release(product)
                             fresh_dead = {
                                 key[0] for key, message in (result.errors or {}).items()
                                 if is_unfillable_error(message)
