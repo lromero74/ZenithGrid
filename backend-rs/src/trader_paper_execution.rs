@@ -12,14 +12,32 @@
 //! transaction that holds the account row lock, so concurrent duplicates
 //! serialise and the second one replays the first.
 //!
+//! Financial authorities (one source of truth, no local re-derivation):
+//! the step's fee-net profit comes from
+//! `backend/app/services/pnl_service.py::calculate_realized_spot_profit`, and
+//! the lifetime totals stored on the position come from
+//! `engine::position_state::accumulate_close_totals`, the golden-pinned port of
+//! `backend/app/trading_engine/sell_bookkeeping.py::_accumulate_close_totals`.
+//! Python stores the lifetime-helper percentage, not the step percentage, so
+//! this module stores exactly what the helper returns.
+//!
 //! Preconditions the caller must uphold (documented, not enforced here):
 //! the pool was built with `db::connect_options`, and the account is on the
 //! paper allowlist for the trader that calls this module.
+//!
+//! Known pre-canary requirement: `trading.trades.order_id` has no index (it is
+//! not unique in the Python schema), so the replay lookup is a bounded
+//! (`LIMIT 1`) but unindexed scan. Before this module carries a canary, the
+//! schema needs an index on that column in whichever backend owns migrations;
+//! this file must not invent one.
 
 use std::collections::BTreeMap;
 
 use chrono::NaiveDateTime;
 use sqlx::PgPool;
+
+use crate::engine::position_state::accumulate_close_totals;
+use crate::engine::strategy::types::Position;
 
 /// Row shapes read by the locked queries (kept as aliases for readability).
 type AccountRow = (Option<bool>, Option<String>);
@@ -442,10 +460,10 @@ fn require_open_long(
     Ok(())
 }
 
-/// Full-close precondition. With no prior receipts or fees, Python's lifetime
-/// close totals reduce to `profit = proceeds - spent` and
-/// `pct = profit / spent * 100`, so only that case is ported. Partial closes
-/// and fee-bearing positions need the lifetime helper and are refused.
+/// Full-close precondition. The lifetime helper is used for the stored totals,
+/// but only its no-prior-state case is ported: partial closes still need
+/// Python's proportional cost-basis allocation and fee splitting, so a
+/// position with prior receipts or fees is refused rather than guessed at.
 fn require_plain_full_close(
     position_id: i32,
     position: &LockedPosition,
@@ -520,6 +538,69 @@ async fn save_balances(
     Ok(())
 }
 
+/// Persist the buy totals on the position.
+///
+/// The `account_id` predicate is deliberately redundant with the preceding
+/// `SELECT ... FOR UPDATE` lock: every positions write must be account-scoped
+/// on its own (AGENTS.md cross-account hard rule), and the caller refuses the
+/// fill when this affects anything but exactly one row. Public so the
+/// predicate can be tested directly.
+pub async fn apply_buy_totals(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account_id: i32,
+    position_id: i32,
+    total_quote_spent: f64,
+    total_base_acquired: f64,
+    average_buy_price: f64,
+) -> Result<u64, PaperExecError> {
+    let affected = sqlx::query(
+        "UPDATE trading.positions SET total_quote_spent = $3, total_base_acquired = $4, \
+         average_buy_price = $5 WHERE id = $1 AND account_id = $2",
+    )
+    .bind(position_id)
+    .bind(account_id)
+    .bind(total_quote_spent)
+    .bind(total_base_acquired)
+    .bind(average_buy_price)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(affected)
+}
+
+/// Persist the close totals on the position, account-scoped like
+/// [`apply_buy_totals`]. Public so the predicate can be tested directly.
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_close_totals(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    account_id: i32,
+    position_id: i32,
+    executed_at: NaiveDateTime,
+    fill_price: f64,
+    total_quote_received: f64,
+    profit_quote: f64,
+    profit_percentage: f64,
+    profit_usd: Option<f64>,
+) -> Result<u64, PaperExecError> {
+    let affected = sqlx::query(
+        "UPDATE trading.positions SET status = 'closed', closed_at = $3, sell_price = $4, \
+         total_quote_received = $5, profit_quote = $6, profit_percentage = $7, profit_usd = $8 \
+         WHERE id = $1 AND account_id = $2",
+    )
+    .bind(position_id)
+    .bind(account_id)
+    .bind(executed_at)
+    .bind(fill_price)
+    .bind(total_quote_received)
+    .bind(profit_quote)
+    .bind(profit_percentage)
+    .bind(profit_usd)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected();
+    Ok(affected)
+}
+
 /// Book a base buy onto an open position inside one locked transaction.
 pub async fn execute_paper_buy(
     pool: &PgPool,
@@ -557,16 +638,21 @@ pub async fn execute_paper_buy(
     let total_base_acquired = position.total_base_acquired + request.base_size;
     let average_buy_price = total_quote_spent / total_base_acquired;
     validate_positive("average_buy_price", average_buy_price)?;
-    sqlx::query(
-        "UPDATE trading.positions SET total_quote_spent = $2, total_base_acquired = $3, average_buy_price = $4 \
-         WHERE id = $1",
+    let affected = apply_buy_totals(
+        &mut tx,
+        request.account_id,
+        request.position_id,
+        total_quote_spent,
+        total_base_acquired,
+        average_buy_price,
     )
-    .bind(request.position_id)
-    .bind(total_quote_spent)
-    .bind(total_base_acquired)
-    .bind(average_buy_price)
-    .execute(&mut *tx)
     .await?;
+    if affected != 1 {
+        return Err(PaperExecError::PositionNotFound {
+            account_id: request.account_id,
+            position_id: request.position_id,
+        });
+    }
 
     let trade_id = insert_trade(
         &mut tx,
@@ -635,25 +721,58 @@ pub async fn execute_paper_take_profit_sell(
 
     let cost_basis = position.total_quote_spent;
     let profit_quote = proceeds - cost_basis;
-    let profit_percentage = if cost_basis > 0.0 {
+    // Step profit + its percentage are Python's (`calculate_realized_spot_profit`).
+    // The percentage is not stored (the lifetime helper is, below), but a
+    // non-finite one means the inputs are absurd, so refuse rather than write
+    // a meaningless lifetime percentage for them.
+    let step_percentage = if cost_basis > 0.0 {
         profit_quote / cost_basis * 100.0
     } else {
         0.0
     };
     validate_finite("profit_quote", profit_quote)?;
-    validate_finite("profit_percentage", profit_percentage)?;
-    sqlx::query(
-        "UPDATE trading.positions SET status = 'closed', closed_at = $2, sell_price = $3, \
-         total_quote_received = $4, profit_quote = $5, profit_percentage = $6 WHERE id = $1",
+    validate_finite("step profit percentage", step_percentage)?;
+    // What is stored is the lifetime helper's result, exactly as Python stores it
+    // (sell_bookkeeping full-close branch -> _accumulate_close_totals). Its
+    // basis is reconstructed by cancellation, so at extreme magnitudes its
+    // percentage differs from the step percentage; that divergence is Python's
+    // and is pinned by the recorded-fixture tests rather than "fixed" here.
+    let totals = accumulate_close_totals(
+        &Position {
+            total_quote_received: Some(position.total_quote_received),
+            profit_quote: Some(position.profit_quote),
+            exit_fees_quote: Some(position.exit_fees_quote),
+            ..Position::default()
+        },
+        proceeds,
+        profit_quote,
+    );
+    validate_finite("total_quote_received", totals.total_quote_received)?;
+    validate_finite("stored profit_quote", totals.profit_quote)?;
+    validate_finite("profit_percentage", totals.profit_percentage)?;
+    // Python: for a BTC-quoted product profit_usd is profit_quote * BTC/USD; for
+    // every other quote it is profit_quote itself. This primitive fetches no
+    // BTC/USD price, so a BTC-quoted close mirrors Python's failed-conversion
+    // branch and leaves profit_usd unset instead of inventing a rate.
+    let profit_usd = (quote != "BTC").then_some(totals.profit_quote);
+    let affected = apply_close_totals(
+        &mut tx,
+        request.account_id,
+        request.position_id,
+        request.executed_at,
+        request.fill_price,
+        totals.total_quote_received,
+        totals.profit_quote,
+        totals.profit_percentage,
+        profit_usd,
     )
-    .bind(request.position_id)
-    .bind(request.executed_at)
-    .bind(request.fill_price)
-    .bind(proceeds)
-    .bind(profit_quote)
-    .bind(profit_percentage)
-    .execute(&mut *tx)
     .await?;
+    if affected != 1 {
+        return Err(PaperExecError::PositionNotFound {
+            account_id: request.account_id,
+            position_id: request.position_id,
+        });
+    }
 
     let trade_id = insert_trade(
         &mut tx,
