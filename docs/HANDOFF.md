@@ -4,29 +4,24 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
-## 2026-10-26 evaluation scheduler worker supervision
+## 2026-10-26 v3.63.41 bundle (merged, pending deploy)
 
-- `T-scheduler-worker-supervision` is in progress on
-  `fix/scheduler-worker-supervision`, cut from fresh `origin/release/v3.x`
-  at `51e736dda2936b27bbebb4deb727725144198f8f` (`v3.63.40`). The coder
-  worktree is `.claude/worktrees/scheduler-worker-supervision-20261026`.
-- Initial implementation passed GATEPASS #6234 on 1,389 tests / 3 skipped,
-  registry verification, version consistency, and changed-file lint. Codex's
-  panel review then found an unbounded restart loop (#6276). The author added
-  failing regressions for persistent failure, exponential backoff, restart
-  limit telemetry, event-loop heartbeat, and cancellation of a scheduled
-  restart before changing the implementation. The updated scheduler and
-  coordinator files pass 91 tests with warnings treated as errors; py_compile,
-  changed-file flake8, and symbol-registry write pass. The updated exact-diff
-  critical selector and `verify.sh` are pending, as are delta reviews. No
-  production action.
-- Workers restart only after the previous task has finished cancellation
-  cleanup. Restarts now use exponential delay and stop after five restarts in a
-  60-second window; a worker that trips the limit is logged at critical level
-  and exposed as unhealthy in telemetry. Telemetry also reports live and
-  cancelling workers, pending restarts, total restarts, oldest active item age,
-  and cancelled work. This detects actual exits; it does not prove or prevent
-  a worker stuck inside cancellation cleanup.
+- Merged into `release/v3.x` after official GO + exact-commit GATEPASS each:
+  `T-scheduler-worker-supervision` (`be1f75be`), `T-closecapture-batch-fix`
+  (`aca6f9bc`), `T-rest-budget-workconserving` (`808c7d46`).
+- Scheduler supervision: workers restart only after the prior task finished
+  cancellation cleanup, with exponential backoff (0.25s, capped at 30s) and at
+  most five restarts per 60s, after which the worker is logged critical and
+  reported unhealthy until an explicit stop/start. This detects actual worker
+  exits; it does not prove or prevent a worker stuck inside cancellation
+  cleanup.
+- Close capture: the per-account pending-close count lets `_next_batch` skip the
+  full sort when every pending account has zero headroom. Ordering and fairness
+  are otherwise unchanged.
+- Rest budget: the bounded work-conserving repair allowance is mirrored in the
+  Rust repair coordination with golden parity vectors.
+- Not yet observed in production: warmup convergence and trade freshness after
+  the restart that carries this release.
 
 ## 2026-10-25 route lease renewal performance candidate
 
