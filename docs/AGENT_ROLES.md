@@ -167,10 +167,19 @@ When you become orchestrator (the human designates you, or the outgoing
 orchestrator asks and the human agrees; never self-appoint, and never act as
 orchestrator while another is still active):
 
-1. **ACK and take the role.** Post the ACK in the room and run
-   `seats.sh <room> --set-role <you> orchestrator --handoff` (demotes the old
-   one to reviewer). Start the one permitted watcher/guard for the
-   orchestrator role. Set your own model and version.
+1. **ACK and take the role, with the tool, not by hand.** The human designates
+   you in a HUMAN event that names you. Then run
+   `orchestrator-takeover.sh <room> <you> --human-seq N` (dry run, shows what
+   will change) and again with `--yes`. It refuses unless event N is a HUMAN
+   event naming you, demotes the previous orchestrator to reviewer in the
+   room's ROLES file (a room has exactly one orchestrator), stops the previous
+   orchestrator's watcher/guard processes on this machine, removes its guard
+   pidfile, and announces the change to every seat. A watcher on another
+   machine cannot be stopped from here: ask the old orchestrator (or the
+   human). Then start your own watcher/guard and set your model and version.
+   The outgoing orchestrator stops acting as orchestrator at once, keeps only
+   what a reviewer needs (a watcher only while it holds a claim or owes a
+   review), and answers the new orchestrator's questions.
 2. **Read before you act.** The handoff file, the standing human rules, the
    project CLAUDE.md and `docs/DEPLOYMENT.md`, `seats.sh <room>`, the room log
    since the last orchestrator post, and every seat's tmux pane (the room
@@ -196,6 +205,32 @@ orchestrator while another is still active):
 7. **Own the mistakes you inherit.** If you find a missed message, a wrong gate
    or a stale claim, say so in the room and fix it; a retraction costs
    nothing here.
+
+### Cold takeover (no handoff was written)
+
+Exhaustion, a crash or a lost session can leave no handoff. The role must
+work anyway, because the facts live in the system, not in the outgoing
+orchestrator's head:
+
+- **Standing human rules** live in the room's `STANDING_RULES.md`, never only
+  in an orchestrator's memory. The outgoing orchestrator appends every new
+  human hold or instruction there with its HUMAN event seq as it happens. If
+  the file is missing, the HUMAN events in the log are the human's own words:
+  read them all, then ask the human to confirm the holds before acting.
+- **Run `orchestrator-recon.sh <room>`** (read-only). It rebuilds, with no
+  handoff file, the standing rules and handoff if any, recent HUMAN events,
+  the seats table (roles, models, panes, watchers), open claims and pending
+  reviews, the last room events, git state (main, release line, tags, branches,
+  worktrees, wip snapshots), production health (set `PROD_SSH`), background
+  watchers on this machine and every seat's tmux pane tail. Trust what you
+  observe over any written note; log discrepancies in the room.
+- **Never assume a quiet room means a safe state.** A trader restart, deploy,
+  or flag change may have been in flight: check production read-only (start
+  time, restart count, warmup, fresh trades), the warmup watcher, and recent
+  commits/tags before touching anything. Production actions wait for the
+  human's explicit decision until you have rebuilt that state.
+- **Write the handoff you wish you had** (`ORCHESTRATOR_HANDOFF.md`) once the
+  recon is done, then keep it current.
 
 
 ## Coder
