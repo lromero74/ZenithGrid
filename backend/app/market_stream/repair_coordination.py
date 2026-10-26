@@ -528,12 +528,25 @@ class DelistedProductQuarantine:
             if not self.is_quarantined(key[0], now=now)
         }
 
-    def sync(self, tracker: DeadProductTracker, *, now: float) -> list[str]:
-        """Quarantine every confirmed-dead product; return the newly quarantined ones."""
+    def sync(
+        self,
+        tracker: DeadProductTracker,
+        *,
+        now: float,
+        fresh_products: Iterable[str],
+    ) -> list[str]:
+        """Quarantine confirmed-dead products that failed in THIS cycle; return the new ones.
+
+        The tracker's confirmation is stored state, so it alone must not renew a
+        quarantine: an expired product that was deferred (not probed) stays
+        eligible until a real attempt fails again. fresh_products is the set of
+        products with a 404-class error in the current repair cycle.
+        """
+        fresh = set(fresh_products)
         return sorted(
             product
             for product in tracker.confirmed_products()
-            if self.add(product, now=now)
+            if product in fresh and self.add(product, now=now)
         )
 
 
@@ -733,7 +746,13 @@ class StreamCandleRepairMixin:
                             # Any data for a product proves it listed: lift its quarantine.
                             for product in {key[0] for key in result.completed}:
                                 quarantine.release(product)
-                            for product in quarantine.sync(dead, now=checked_at.timestamp()):
+                            fresh_dead = {
+                                key[0] for key, message in (result.errors or {}).items()
+                                if is_unfillable_error(message)
+                            }
+                            for product in quarantine.sync(
+                                dead, now=checked_at.timestamp(), fresh_products=fresh_dead,
+                            ):
                                 logger.warning(
                                     "Streaming candle repair quarantined delisted product: product=%s ttl_seconds=%s",
                                     product,
