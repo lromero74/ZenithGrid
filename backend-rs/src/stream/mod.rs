@@ -5,6 +5,7 @@
 
 pub mod backfill;
 pub mod candle_builder;
+pub mod candle_history_reader;
 pub mod candle_store;
 pub mod checkpoint;
 pub mod close_feed;
