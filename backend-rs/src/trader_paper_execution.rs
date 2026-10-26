@@ -784,8 +784,16 @@ pub async fn execute_paper_take_profit_sell(
     // product it is profit_quote * BTC/USD; this primitive fetches no BTC/USD
     // price, so it mirrors Python's failed-conversion branch, which skips the
     // assignment and leaves the stored value alone (None -> preserved in SQL).
-    let profit_usd =
-        (quote != "BTC").then(|| position.profit_usd.unwrap_or(0.0) + totals.profit_quote);
+    // The sum itself needs the same finiteness guard as every other derived
+    // amount: two finite values can still add to infinity, and Postgres float8
+    // would store that happily.
+    let profit_usd = if quote == "BTC" {
+        None
+    } else {
+        let value = position.profit_usd.unwrap_or(0.0) + totals.profit_quote;
+        validate_finite("profit_usd", value)?;
+        Some(value)
+    };
     let affected = apply_close_totals(
         &mut tx,
         request.account_id,
