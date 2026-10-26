@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::candle_store::Series;
 use super::rest_budget::{
-    STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE,
+    STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM,
+    STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE, STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX,
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
     STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE, STREAM_REPLAY_REQUESTS_PER_MINUTE,
     STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE,
@@ -67,6 +68,68 @@ pub struct RebalanceInputs<'a> {
     pub warmup_canonical_reserve_per_minute: i64,
 }
 
+/// Extra live-gap repair requests fundable from unused global capacity.
+///
+/// Work-conserving mirror of Python's `live_gap_repair_workconserving_extra`:
+/// one extra request per waiting live gap beyond the unconditional base,
+/// bounded by the extra max, the trailing-60s global headroom, and whatever
+/// remains after the explicit canonical reserve — always under the existing
+/// global cap (repair + canonical + replay still sums to at most the
+/// effective maximum). Any 429/pacer feedback (a throttled effective limit or
+/// a nonzero cooldown) or a saturated window fails closed to zero, leaving
+/// the base split byte-identical. (Python additionally fails closed on
+/// unreadable snapshot values; here those inputs are typed, so that case is
+/// unrepresentable.)
+#[allow(clippy::too_many_arguments)]
+pub fn live_gap_repair_workconserving_extra(
+    base_repair: i64,
+    live_gap_count: i64,
+    effective: i64,
+    max_requests_per_minute: i64,
+    window_requests: i64,
+    cooldown_remaining_seconds: f64,
+    canonical_reserve: i64,
+    available: i64,
+) -> i64 {
+    if base_repair < 0 || live_gap_count <= base_repair {
+        return 0;
+    }
+    if max_requests_per_minute <= 0 {
+        return 0;
+    }
+    let effective = if effective <= 0 {
+        max_requests_per_minute
+    } else {
+        effective
+    };
+    if effective < max_requests_per_minute {
+        return 0;
+    }
+    if window_requests < 0 {
+        return 0;
+    }
+    if cooldown_remaining_seconds > 0.0 {
+        return 0;
+    }
+    let headroom = effective - window_requests;
+    if headroom <= 0 {
+        return 0;
+    }
+    let reserve = canonical_reserve
+        .max(0)
+        .max(STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM);
+    let room = available - base_repair - reserve;
+    if room <= 0 {
+        return 0;
+    }
+    let demand = live_gap_count - base_repair;
+    STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX
+        .min(demand)
+        .min(headroom)
+        .min(room)
+        .max(0)
+}
+
 /// Reallocate the budget's owner limits for the current repair situation.
 /// `budget_now` is the budget's own clock (429 recovery is measured on it).
 pub fn rebalance_rest_budget(
@@ -94,11 +157,29 @@ pub fn rebalance_rest_budget(
     };
     let replay = STREAM_REPLAY_REQUESTS_PER_MINUTE.min(maximum - 1);
     let available = maximum - replay;
+    let live_gap_count = i.pending.keys().filter(|k| live_gaps.contains(k)).count() as i64;
+    // Bounded work-conserving allowance: spare global capacity serves waiting
+    // live gaps above the unconditional base, under the cap/pacer/429
+    // feedback with an explicit canonical reserve.
+    let workconserving_extra = |base: i64| {
+        live_gap_repair_workconserving_extra(
+            base,
+            live_gap_count,
+            budget.effective_limit(budget_now),
+            budget.max_requests_per_minute,
+            budget.window_request_count(),
+            budget.cooldown_remaining_seconds(budget_now),
+            i.warmup_canonical_reserve_per_minute,
+            available,
+        )
+    };
     if i.recovery_exercise_pending && live_repair_pending {
-        let repair = STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE.min(available - 1);
+        let base = STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE.min(available - 1);
+        let repair = base + workconserving_extra(base);
         budget.set_owner_limits(repair, available - repair, 0, replay)
     } else if live_repair_pending {
-        let repair = STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE.min(available - 1);
+        let base = STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE.min(available - 1);
+        let repair = base + workconserving_extra(base);
         budget.set_owner_limits(repair, available - repair, 0, replay)
     } else if i.restart_recovery_pending && restart_repair_pending {
         let canonical = STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE
