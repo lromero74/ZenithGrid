@@ -18,6 +18,7 @@ pub mod exchange;
 pub mod friend_limiter;
 pub mod jbody;
 pub mod news_metrics;
+pub mod order_validation;
 pub mod params;
 pub mod performance;
 pub mod portfolio_cache;
