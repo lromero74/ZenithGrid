@@ -78,17 +78,18 @@ this is what it means in this repo.)
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
-- **Deploy success is observed on the active production host (currently Lightsail):** trading is happening (fresh rows in
-  `trading.trades`, no flood of "evaluation snapshot blocked" in the trader
-  log), stream warmup actually completes (`zenith:market-stream:health`
-  `warmup`), and the change itself is seen working. Both `/api/health` roles
+- **Deploy success is observed on the active production host (currently Lightsail):** no flood of "evaluation snapshot blocked" in the
+  trader log, stream warmup actually completes or reaches its steady plateau
+  (series ready >=98%, gap 0, live gaps 0, no 429s, evaluations progressing, no new errors) (`zenith:market-stream:health` `warmup`),
+  and the change itself is seen working. A fresh trade is a nice-to-have, never required
+  (the account has little free money). Both `/api/health` roles
   reporting the tag is necessary but not sufficient.
 - **Track warmup after every restart that needs it** (any deploy where zgctl
   prints "Quote warmup restarts", full-stack restarts, rollbacks, host moves):
   start warmup tracking immediately and keep it running until warmup completes,
   reporting plateaus or regressions (progress dropping, gaps rising, 429s, stuck
   live gaps, evaluations blocked) as they happen. A deploy is not successful
-  until warmup has completed and trading is happening.
+  until warmup has completed or reached its steady plateau (no trade is required).
 - **Watch tasked agents for quiet/lost state** (HUMAN-backed family rule,
   2026-10-14): a tasked agent that goes silent or loses its model gets
   evaluated via session attach (`capture-pane`), steered back or reconnected,
