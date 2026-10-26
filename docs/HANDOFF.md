@@ -4,6 +4,30 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+## 2026-10-26 evaluation scheduler worker supervision
+
+- `T-scheduler-worker-supervision` is in progress on
+  `fix/scheduler-worker-supervision`, cut from fresh `origin/release/v3.x`
+  at `51e736dda2936b27bbebb4deb727725144198f8f` (`v3.63.40`). The coder
+  worktree is `.claude/worktrees/scheduler-worker-supervision-20261026`.
+- Initial implementation passed GATEPASS #6234 on 1,389 tests / 3 skipped,
+  registry verification, version consistency, and changed-file lint. Codex's
+  panel review then found an unbounded restart loop (#6276). The author added
+  failing regressions for persistent failure, exponential backoff, restart
+  limit telemetry, event-loop heartbeat, and cancellation of a scheduled
+  restart before changing the implementation. The updated scheduler and
+  coordinator files pass 91 tests with warnings treated as errors; py_compile,
+  changed-file flake8, and symbol-registry write pass. The updated exact-diff
+  critical selector and `verify.sh` are pending, as are delta reviews. No
+  production action.
+- Workers restart only after the previous task has finished cancellation
+  cleanup. Restarts now use exponential delay and stop after five restarts in a
+  60-second window; a worker that trips the limit is logged at critical level
+  and exposed as unhealthy in telemetry. Telemetry also reports live and
+  cancelling workers, pending restarts, total restarts, oldest active item age,
+  and cancelled work. This detects actual exits; it does not prove or prevent
+  a worker stuck inside cancellation cleanup.
+
 ## 2026-10-25 route lease renewal performance candidate
 
 - The candidate was committed as `9c53a7f024fab8cd86c245a77b3c62c0405d6195`
