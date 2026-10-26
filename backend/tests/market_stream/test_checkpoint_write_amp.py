@@ -13,7 +13,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.market_stream.checkpoint import _SAVE_HISTORY_LUA, CandleCheckpointStore
+from app.market_stream.checkpoint import CandleCheckpointStore
+from app.market_stream.checkpoint_lua import _SAVE_HISTORY_LUA
 from app.market_stream.models import ClosedCandle
 
 ONE_MINUTE = 60
@@ -161,7 +162,13 @@ async def _state(client, ckpt, hist):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scenario", ["append", "same-start", "stale", "backfill", "trim", "corrupt"])
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "append", "same-start", "stale", "backfill", "trim", "corrupt", "unordered", "duplicate",
+        "latest-overrides-history",
+    ],
+)
 async def test_new_lua_matches_old_lua(real_market_stream_redis, scenario):
     """Result-equivalence with the pre-fix script on every merge shape."""
     from app.market_stream.checkpoint import _encode_candle
@@ -186,6 +193,16 @@ async def test_new_lua_matches_old_lua(real_market_stream_redis, scenario):
         history = [_candle(BASE_START + i * ONE_MINUTE) for i in range(1, 7)]
     elif scenario == "corrupt":
         setup_list = [*[_encode_candle(c) for c in base], "not json"]
+    elif scenario == "unordered":
+        latest = base[-1]
+        history = [base[2], base[1], base[-1]]
+    elif scenario == "duplicate":
+        latest = base[-1]
+        history = [base[1], _candle(base[1].start, close="101.0"), base[-1]]
+    elif scenario == "latest-overrides-history":
+        setup_list = []
+        latest = _candle(base[-1].start, close="101.0")
+        history = list(base)
 
     results = []
     for tag, script in (("old", OLD_LUA), ("new", _SAVE_HISTORY_LUA)):

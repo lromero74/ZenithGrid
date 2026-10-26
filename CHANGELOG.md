@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Pin interval jobs to UTC so startup offsets remain correct on non-UTC hosts.
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
@@ -20,6 +21,10 @@
 - Verify the exact projected retained head and second candle before an
   incremental sparse checkpoint catch-up. Both Python and Rust now decline
   corrupted Redis prefixes into the existing full-history healing path.
+- Merge cleanly ordered Redis candle histories with a linear two-pointer pass
+  instead of sorting all retained start times on the Python and Rust shared
+  full-send path; malformed, stale, duplicate, and unordered inputs keep the
+  existing sorted repair behavior.
 
 ## [v3.63.38] - 2026-10-25
 

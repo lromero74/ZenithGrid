@@ -343,7 +343,7 @@ async def test_incremental_shape3_accepts_at_width_1460(redis_server):
 
     client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
     try:
-        from app.market_stream.checkpoint import _SAVE_HISTORY_LUA
+        from app.market_stream.checkpoint_lua import _SAVE_HISTORY_LUA
 
         await client.flushall()
         capacity, ttl = 1460, 86_400
@@ -428,7 +428,8 @@ async def test_incremental_decline_heals_to_legacy_state(redis_server):
     client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
     try:
         await client.flushall()
-        from app.market_stream.checkpoint import _SAVE_HISTORY_LUA, _SAVE_INCREMENTAL_LUA
+        from app.market_stream.checkpoint import _SAVE_INCREMENTAL_LUA
+        from app.market_stream.checkpoint_lua import _SAVE_HISTORY_LUA
 
         candle = _candle(BASE + 60)
         payload = _encode_candle(candle)
@@ -452,7 +453,8 @@ async def test_incremental_stale_checkpoint_declines(redis_server):
     close, same stale guard as the legacy merge."""
     import redis.asyncio as redis_async
 
-    from app.market_stream.checkpoint import _SAVE_HISTORY_LUA, _SAVE_INCREMENTAL_LUA, _encode_candle, window_digest
+    from app.market_stream.checkpoint import _SAVE_INCREMENTAL_LUA, _encode_candle, window_digest
+    from app.market_stream.checkpoint_lua import _SAVE_HISTORY_LUA
 
     client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
     try:
