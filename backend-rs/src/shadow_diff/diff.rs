@@ -96,11 +96,7 @@ pub fn diff_day(
         rs_groups.entry(key_of(r)).or_default().push(r);
     }
 
-    let keys: BTreeSet<GroupKey> = py_groups
-        .keys()
-        .chain(rs_groups.keys())
-        .cloned()
-        .collect();
+    let keys: BTreeSet<GroupKey> = py_groups.keys().chain(rs_groups.keys()).cloned().collect();
 
     for key in keys {
         let mut left = py_groups.remove(&key).unwrap_or_default();
@@ -109,7 +105,9 @@ pub fn diff_day(
         right.sort_by_key(|r| r.timestamp);
 
         let (category, bot_id, product_id) = key;
-        let slot = categories.get_mut(&category).expect("all categories present");
+        let slot = categories
+            .get_mut(&category)
+            .expect("all categories present");
 
         for (index, (p, s)) in left.iter().zip(right.iter()).enumerate() {
             if p.payload == s.payload {
