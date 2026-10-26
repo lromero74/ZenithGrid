@@ -6,11 +6,11 @@
 
 ### Fixed
 
-- Keep the trading process from restarting itself during busy warmup. The trading
-  leader lease is now renewed from its own dedicated thread, so a stalled event
-  loop can no longer let the lease expire and force a fail-closed exit that
-  reset warmup. A process whose event loop is truly dead still exits, and a
-  delayed or failing renewal is still treated as lost leadership.
+- Reduce trading-process restarts during busy warmup by renewing the trading
+  leader lease independently of the event loop (from its own thread). Long calls
+  that hold the Python interpreter lock can still delay renewal, and the process
+  still fails closed, exiting if its leadership or loop-heartbeat safety window
+  is lost. Whether this removes the restarts in production is not yet observed.
 
 ## [v3.63.39] - 2026-10-25
 
