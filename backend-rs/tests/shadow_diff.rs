@@ -39,7 +39,14 @@ fn day() -> NaiveDate {
     NaiveDate::parse_from_str("2026-10-26", "%Y-%m-%d").unwrap()
 }
 
-fn signal(day: &str, account: i32, bot: i32, product: &str, ts: &str, action: &str) -> DecisionRecord {
+fn signal(
+    day: &str,
+    account: i32,
+    bot: i32,
+    product: &str,
+    ts: &str,
+    action: &str,
+) -> DecisionRecord {
     rec(
         day,
         account,
@@ -52,15 +59,31 @@ fn signal(day: &str, account: i32, bot: i32, product: &str, ts: &str, action: &s
 }
 
 fn cat(report: &zenith::shadow_diff::DiffReport, c: DecisionCategory) -> &CategoryDiff {
-    report.category(c).expect("every category is always reported")
+    report
+        .category(c)
+        .expect("every category is always reported")
 }
 
 // ── classification ──────────────────────────────────────────────────────────
 
 #[test]
 fn identical_records_classify_as_matched() {
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
 
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
@@ -73,8 +96,22 @@ fn identical_records_classify_as_matched() {
 
 #[test]
 fn payload_difference_classifies_as_mismatch_carrying_both_records() {
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "hold")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "hold",
+    )];
 
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
@@ -113,9 +150,19 @@ fn exact_payload_equality_is_strict_even_for_numeric_text_forms() {
         "2026-10-26 12:00:00",
         json!({"quote_amount": "2500.50"}),
     );
-    let report = diff_day(10, day(), &[a.clone()], &[b.clone()]).expect("in-scope diff");
+    let report = diff_day(
+        10,
+        day(),
+        std::slice::from_ref(&a),
+        std::slice::from_ref(&b),
+    )
+    .expect("in-scope diff");
     let sizing = cat(&report, DecisionCategory::Sizing);
-    assert_eq!(sizing.mismatches.len(), 1, "different JSON text must not silently match");
+    assert_eq!(
+        sizing.mismatches.len(),
+        1,
+        "different JSON text must not silently match"
+    );
 }
 
 #[test]
@@ -125,7 +172,10 @@ fn length_mismatch_yields_only_sides_for_the_unpaired_tail() {
     let report = diff_day(
         10,
         day(),
-        &[base("2026-10-26 12:00:00", "buy"), base("2026-10-26 13:00:00", "sell")],
+        &[
+            base("2026-10-26 12:00:00", "buy"),
+            base("2026-10-26 13:00:00", "sell"),
+        ],
         &[base("2026-10-26 12:00:00", "buy")],
     )
     .expect("in-scope diff");
@@ -139,19 +189,32 @@ fn length_mismatch_yields_only_sides_for_the_unpaired_tail() {
         10,
         day(),
         &[base("2026-10-26 12:00:00", "buy")],
-        &[base("2026-10-26 12:00:00", "buy"), base("2026-10-26 13:00:00", "buy")],
+        &[
+            base("2026-10-26 12:00:00", "buy"),
+            base("2026-10-26 13:00:00", "buy"),
+        ],
     )
     .expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
     assert_eq!(signals.matched, 1);
     assert_eq!(signals.rust_only.len(), 1);
-    assert_eq!(signals.rust_only[0].timestamp.to_string(), "2026-10-26 13:00:00");
+    assert_eq!(
+        signals.rust_only[0].timestamp.to_string(),
+        "2026-10-26 13:00:00"
+    );
 }
 
 #[test]
 fn categories_are_summarized_independently() {
     let py = vec![
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy"),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 12:00:00",
+            "buy",
+        ),
         rec(
             "2026-10-26",
             10,
@@ -163,7 +226,14 @@ fn categories_are_summarized_independently() {
         ),
     ];
     let rs = vec![
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy"),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 12:00:00",
+            "buy",
+        ),
         rec(
             "2026-10-26",
             10,
@@ -186,16 +256,32 @@ fn categories_are_summarized_independently() {
         DecisionCategory::OrderIntent,
     ] {
         let d = cat(&report, c);
-        assert_eq!(d.matched + d.mismatches.len() + d.python_only.len() + d.rust_only.len()
-            > 0, py.iter().any(|r| r.category == c) || rs.iter().any(|r| r.category == c));
+        assert_eq!(
+            d.matched + d.mismatches.len() + d.python_only.len() + d.rust_only.len() > 0,
+            py.iter().any(|r| r.category == c) || rs.iter().any(|r| r.category == c)
+        );
     }
 }
 
 #[test]
 fn groups_are_keyed_by_bot_and_product() {
     // Same product, different bots: must NOT pair across bots.
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-26", 10, 101, "ETH-USD", "2026-10-26 12:00:00", "buy")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-26",
+        10,
+        101,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
     assert_eq!(signals.matched, 0);
@@ -203,7 +289,14 @@ fn groups_are_keyed_by_bot_and_product() {
     assert_eq!(signals.rust_only.len(), 1);
 
     // Same bot, different product: also never pairs.
-    let rs = vec![signal("2026-10-26", 10, 100, "BTC-USD", "2026-10-26 12:00:00", "buy")];
+    let rs = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "BTC-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
     assert_eq!(signals.matched, 0);
@@ -216,16 +309,47 @@ fn records_pair_in_timestamp_order_regardless_of_input_order() {
     // Rust side arrives out of order (journal append order); pairing must
     // still be chronological, not positional-by-input.
     let py = vec![
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy"),
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 13:00:00", "sell"),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 12:00:00",
+            "buy",
+        ),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 13:00:00",
+            "sell",
+        ),
     ];
     let rs = vec![
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 13:00:00", "sell"),
-        signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy"),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 13:00:00",
+            "sell",
+        ),
+        signal(
+            "2026-10-26",
+            10,
+            100,
+            "ETH-USD",
+            "2026-10-26 12:00:00",
+            "buy",
+        ),
     ];
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let signals = cat(&report, DecisionCategory::Signal);
-    assert_eq!(signals.matched, 2, "reversed input order must still pair chronologically");
+    assert_eq!(
+        signals.matched, 2,
+        "reversed input order must still pair chronologically"
+    );
     assert!(signals.mismatches.is_empty());
 }
 
@@ -233,12 +357,29 @@ fn records_pair_in_timestamp_order_regardless_of_input_order() {
 
 #[test]
 fn diff_day_rejects_a_record_from_another_account() {
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-26", 20, 200, "ETH-USD", "2026-10-26 12:00:00", "buy")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-26",
+        20,
+        200,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
 
     let err = diff_day(10, day(), &py, &rs).expect_err("cross-account input must be refused");
     match err {
-        DiffError::OutOfScopeRecord { expected_account, got_account } => {
+        DiffError::OutOfScopeRecord {
+            expected_account,
+            got_account,
+        } => {
             assert_eq!(expected_account, 10);
             assert_eq!(got_account, 20);
         }
@@ -248,12 +389,29 @@ fn diff_day_rejects_a_record_from_another_account() {
 
 #[test]
 fn diff_day_rejects_a_record_from_another_day() {
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-27", 10, 100, "ETH-USD", "2026-10-27 12:00:00", "buy")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-27",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-27 12:00:00",
+        "buy",
+    )];
 
     let err = diff_day(10, day(), &py, &rs).expect_err("cross-day input must be refused");
     match err {
-        DiffError::WrongDay { expected_day, got_day } => {
+        DiffError::WrongDay {
+            expected_day,
+            got_day,
+        } => {
             assert_eq!(expected_day, day());
             assert_eq!(got_day.to_string(), "2026-10-27");
         }
@@ -277,20 +435,47 @@ fn empty_sides_report_zero_counts_not_an_error() {
     }
 
     // One-sided empty: everything lands in python_only.
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
     let report = diff_day(10, day(), &py, &[]).expect("empty rust side is fine");
     assert_eq!(cat(&report, DecisionCategory::Signal).python_only.len(), 1);
 }
 
 #[test]
 fn report_serializes_to_json() {
-    let py = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy")];
-    let rs = vec![signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "hold")];
+    let py = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    )];
+    let rs = vec![signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "hold",
+    )];
     let report = diff_day(10, day(), &py, &rs).expect("in-scope diff");
     let value = serde_json::to_value(&report).expect("report serializes");
     assert_eq!(value["account_id"], json!(10));
     assert_eq!(value["day"], json!("2026-10-26"));
-    assert_eq!(value["categories"]["signal"]["mismatches"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["categories"]["signal"]["mismatches"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 // ── Rust decision journal (JSONL, schema v1) ────────────────────────────────
@@ -308,30 +493,64 @@ fn write_journal(lines: &[&str]) -> tempfile::TempDir {
 
 #[test]
 fn journal_roundtrip_preserves_records_exactly() {
-    let original = signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy");
+    let original = signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    );
     let line = serde_json::to_string(&original).expect("serialize");
     let dir = write_journal(&[&line]);
 
-    let loaded = load_journal(&dir.path().join("journal.jsonl"), 10, day())
-        .expect("journal loads");
-    assert_eq!(loaded, vec![original], "schema v1 roundtrip must be lossless");
+    let loaded = load_journal(&dir.path().join("journal.jsonl"), 10, day()).expect("journal loads");
+    assert_eq!(
+        loaded,
+        vec![original],
+        "schema v1 roundtrip must be lossless"
+    );
 }
 
 #[test]
 fn journal_loader_selects_only_the_requested_account_and_day() {
-    let own = signal("2026-10-26", 10, 100, "ETH-USD", "2026-10-26 12:00:00", "buy");
-    let other_account = signal("2026-10-26", 20, 200, "ETH-USD", "2026-10-26 12:00:00", "buy");
-    let other_day = signal("2026-10-27", 10, 100, "ETH-USD", "2026-10-27 12:00:00", "buy");
-    let lines: Vec<String> = vec![own, other_account, other_day]
+    let own = signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    );
+    let other_account = signal(
+        "2026-10-26",
+        20,
+        200,
+        "ETH-USD",
+        "2026-10-26 12:00:00",
+        "buy",
+    );
+    let other_day = signal(
+        "2026-10-27",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-27 12:00:00",
+        "buy",
+    );
+    let lines: Vec<String> = [own, other_account, other_day]
         .iter()
         .map(|r| serde_json::to_string(r).unwrap())
         .collect();
     let refs: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
     let dir = write_journal(&refs);
 
-    let loaded = load_journal(&dir.path().join("journal.jsonl"), 10, day())
-        .expect("journal loads");
-    assert_eq!(loaded.len(), 1, "only the requested scope may load: {loaded:?}");
+    let loaded = load_journal(&dir.path().join("journal.jsonl"), 10, day()).expect("journal loads");
+    assert_eq!(
+        loaded.len(),
+        1,
+        "only the requested scope may load: {loaded:?}"
+    );
     assert_eq!(loaded[0].account_id, 10);
     assert_eq!(loaded[0].day, day());
 }

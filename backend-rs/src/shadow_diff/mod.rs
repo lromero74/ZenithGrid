@@ -28,9 +28,11 @@
 
 pub mod diff;
 pub mod journal;
+pub mod python;
 
 pub use diff::{CategoryDiff, DiffReport, RecordMismatch, diff_day};
 pub use journal::load_journal;
+pub use python::load_python_day;
 
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
@@ -81,9 +83,15 @@ pub struct DecisionRecord {
 pub enum DiffError {
     /// `diff_day` was handed a record for an account other than the one
     /// being diffed (the cross-account hard rule applied to inputs).
-    OutOfScopeRecord { expected_account: i32, got_account: i32 },
+    OutOfScopeRecord {
+        expected_account: i32,
+        got_account: i32,
+    },
     /// `diff_day` was handed a record from a different UTC day.
-    WrongDay { expected_day: NaiveDate, got_day: NaiveDate },
+    WrongDay {
+        expected_day: NaiveDate,
+        got_day: NaiveDate,
+    },
     /// Journal line `line` (1-based) failed to parse.
     JournalLine { line: usize, message: String },
     /// Journal file could not be read.
@@ -105,7 +113,10 @@ impl std::fmt::Display for DiffError {
             DiffError::WrongDay {
                 expected_day,
                 got_day,
-            } => write!(f, "wrong-day record: expected {expected_day}, got {got_day}"),
+            } => write!(
+                f,
+                "wrong-day record: expected {expected_day}, got {got_day}"
+            ),
             DiffError::JournalLine { line, message } => {
                 write!(f, "journal line {line}: {message}")
             }

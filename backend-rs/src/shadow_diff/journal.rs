@@ -29,12 +29,11 @@ pub fn load_journal(
         }
         // Parse (and therefore validate) BEFORE scope-filtering: corruption
         // in someone else's lines is still corruption.
-        let record: DecisionRecord = serde_json::from_str(line).map_err(|e| {
-            DiffError::JournalLine {
+        let record: DecisionRecord =
+            serde_json::from_str(line).map_err(|e| DiffError::JournalLine {
                 line: line_no,
                 message: e.to_string(),
-            }
-        })?;
+            })?;
         if record.account_id == account_id && record.day == day {
             records.push(record);
         }
