@@ -481,6 +481,61 @@ class DeadProductTracker:
 # except through monkeypatching.
 dead_product_tracker = DeadProductTracker()
 
+# Poll-noise fix: a product confirmed dead (DeadProductTracker) is quarantined
+# for this long. Market data is account-agnostic, so the quarantine is
+# stream-global and in-memory; a restart simply re-confirms within a few cycles.
+DELISTED_PRODUCT_QUARANTINE_SECONDS = 6 * 3600
+
+
+class DelistedProductQuarantine:
+    """Stops repair from polling (and logging) confirmed-dead products for a TTL.
+
+    Confirmation stays with DeadProductTracker; this class only remembers the
+    verdict. A quarantined product is dropped from repair pending, and it is
+    re-eligible when the TTL lapses. A success on that re-poll clears it via
+    release(), so a relisted product recovers.
+    """
+
+    def __init__(self, ttl_seconds: float = DELISTED_PRODUCT_QUARANTINE_SECONDS) -> None:
+        self._ttl_seconds = ttl_seconds
+        self._until: dict[str, float] = {}
+
+    def add(self, product_id: str, *, now: float) -> bool:
+        """Quarantine a product. True only when it was not already quarantined (log once)."""
+        if self.is_quarantined(product_id, now=now):
+            return False
+        self._until[product_id] = now + self._ttl_seconds
+        return True
+
+    def is_quarantined(self, product_id: str, *, now: float) -> bool:
+        until = self._until.get(product_id)
+        if until is None:
+            return False
+        if now >= until:
+            self._until.pop(product_id, None)
+            return False
+        return True
+
+    def release(self, product_id: str) -> None:
+        self._until.pop(product_id, None)
+
+    def filter_pending(
+        self, pending: dict[tuple[str, str], int], *, now: float
+    ) -> dict[tuple[str, str], int]:
+        return {
+            key: lookback
+            for key, lookback in pending.items()
+            if not self.is_quarantined(key[0], now=now)
+        }
+
+    def sync(self, tracker: DeadProductTracker, *, now: float) -> list[str]:
+        """Quarantine every confirmed-dead product; return the newly quarantined ones."""
+        return sorted(
+            product
+            for product in tracker.confirmed_products()
+            if self.add(product, now=now)
+        )
+
 
 def prior_close_unfillable_keys(errors: Mapping[tuple[str, str], str]) -> set[tuple[str, str]]:
     """Series whose backfill failed only because the requested window starts
@@ -602,6 +657,10 @@ class StreamCandleRepairMixin:
                     live_gap_keys | restart_gap_keys if restart_recovery_pending else live_gap_keys
                 )
                 self.repair_telemetry.retain(live_gap_keys)
+                # Poll-noise fix: confirmed-dead products are not polled during quarantine.
+                quarantine = getattr(self, "_delisted_quarantine", None)
+                if quarantine is not None:
+                    pending = quarantine.filter_pending(pending, now=checked_at.timestamp())
                 requested = set(pending)
                 stuck = stuck_live_gaps(self._live_gap_unhealed)
                 pending = select_due_repairs(
@@ -670,6 +729,16 @@ class StreamCandleRepairMixin:
                             completed_keys=set(result.completed),
                             quiet_keys=set(result.quiet_windows),
                         )
+                        if quarantine is not None:
+                            # Any data for a product proves it listed: lift its quarantine.
+                            for product in {key[0] for key in result.completed}:
+                                quarantine.release(product)
+                            for product in quarantine.sync(dead, now=checked_at.timestamp()):
+                                logger.warning(
+                                    "Streaming candle repair quarantined delisted product: product=%s ttl_seconds=%s",
+                                    product,
+                                    DELISTED_PRODUCT_QUARANTINE_SECONDS,
+                                )
                     update_repair_backoff(
                         set(result.completed) | set(result.errors), degraded_after_apply,
                         failures=self._repair_failures, not_before=self._repair_not_before,

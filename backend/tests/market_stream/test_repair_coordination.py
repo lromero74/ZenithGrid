@@ -615,3 +615,56 @@ class TestWorkconservingAccountFairness:
         budget = self._budget()
         rebalance_rest_budget(budget, self._account_pipeline("acct-A-user-1", 20), {}, at=NOW)
         assert set(budget.snapshot()["owner_limits"]) == {"repair", "canonical", "parity", "replay"}
+
+
+class TestDelistedProductQuarantine:
+    """Delisted products stop being polled for a TTL (poll-noise fix).
+
+    Confirmation reuses DeadProductTracker (no second 404 classifier). A
+    quarantined product is dropped from repair pending, logged once when it
+    enters quarantine, and re-eligible after the TTL. Market data is
+    account-agnostic, so nothing here is keyed by account."""
+
+    def _quarantine(self):
+        from app.market_stream.repair_coordination import DelistedProductQuarantine
+        return DelistedProductQuarantine(ttl_seconds=6 * 3600)
+
+    def test_add_reports_new_quarantine_once(self):
+        quarantine = self._quarantine()
+        assert quarantine.add("FIL-BTC", now=1000.0) is True
+        assert quarantine.add("FIL-BTC", now=1001.0) is False
+
+    def test_quarantine_holds_for_ttl_then_expires(self):
+        quarantine = self._quarantine()
+        quarantine.add("GRT-BTC", now=1000.0)
+        assert quarantine.is_quarantined("GRT-BTC", now=1000.0 + 6 * 3600 - 1)
+        assert not quarantine.is_quarantined("GRT-BTC", now=1000.0 + 6 * 3600)
+
+    def test_release_clears_immediately(self):
+        quarantine = self._quarantine()
+        quarantine.add("STORJ-USD", now=1000.0)
+        quarantine.release("STORJ-USD")
+        assert not quarantine.is_quarantined("STORJ-USD", now=1001.0)
+
+    def test_filter_pending_drops_only_quarantined_products(self):
+        quarantine = self._quarantine()
+        quarantine.add("OMNI-USD", now=1000.0)
+        pending = {("OMNI-USD", "ONE_MINUTE"): 5, ("OMNI-USD", "ONE_HOUR"): 3, ("BTC-USD", "ONE_MINUTE"): 5}
+        assert quarantine.filter_pending(pending, now=1001.0) == {("BTC-USD", "ONE_MINUTE"): 5}
+        assert quarantine.filter_pending(pending, now=1000.0 + 6 * 3600) == pending
+
+    def test_sync_quarantines_confirmed_dead_products_once(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, DeadProductTracker
+        tracker = DeadProductTracker()
+        quarantine = self._quarantine()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("COMP-BTC", "400 INVALID_ARGUMENT valid product_id is required")
+        assert quarantine.sync(tracker, now=1000.0) == ["COMP-BTC"]
+        assert quarantine.sync(tracker, now=1060.0) == []
+        assert quarantine.is_quarantined("COMP-BTC", now=1060.0)
+
+    def test_sync_does_not_quarantine_unconfirmed_products(self):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker()
+        tracker.note_failure("IOTX-USD", "404 NOT_FOUND")
+        assert self._quarantine().sync(tracker, now=1000.0) == []
