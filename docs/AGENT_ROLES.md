@@ -60,6 +60,8 @@ and reviews personally when it cross-reviews.
 
 The orchestrator must:
 
+0. **Run the guard.** Start `seat-guard.sh <room> <my-id> orchestrator` at check-in
+   (the only permitted watcher once it ships) and re-arm it on every exit.
 1. **Know the staffing.** Keep `seats.sh <room>` clean: every non-orchestrator
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
@@ -125,6 +127,8 @@ Owns: one claimed item at a time, from claim to review request.
 
 The coder must:
 
+0. **Run the guard.** Start `seat-guard.sh <room> <my-id> coder` at check-in (the
+   only permitted watcher once it ships); never run any other watcher.
 1. **Claim before code**, with a clear title, and work only in its own
    worktree and branch named in the brief. Touch only the files the brief
    names.
@@ -155,6 +159,8 @@ Owns: an honest, independent verdict on the exact sha assigned.
 
 The reviewer must:
 
+0. **Run the guard.** Start `seat-guard.sh <room> <my-id> reviewer` at check-in
+   (the only permitted watcher once it ships); never run any other watcher.
 1. **Be read-only.** Never edit, commit, push, merge, tag or deploy.
 2. **Review the exact sha** from the REVIEW-ASSIGN: `git fetch`, check the
    file list for strays, read the diff, re-run the stated gates yourself (do
@@ -197,8 +203,10 @@ contract table inside it). Seats never write their own watcher, poll loop or
 reminder script, and never run a different one; if the guard is missing a
 check, tell the orchestrator and it gets added for everyone. The guard also
 owns the room watch (wake on addressed events), so a seat runs the guard and
-nothing else. Until it ships, the only permitted watcher is the stock
-`room.sh watch <room> <id> 300`, re-armed on every exit:
+nothing else. **Once it ships, `~/.claude/skills/agent-bridge/seat-guard.sh` is the ONLY permitted
+watcher**: the interim allowance below ends the day it merges, and a seat
+running any other watcher is in violation. Until then, the only permitted
+watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
 
 ```bash
 ~/.claude/skills/agent-bridge/seat-guard.sh <room> <my-id> <role>   # idempotent: one per seat
