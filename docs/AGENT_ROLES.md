@@ -317,6 +317,36 @@ actions, deploys, or clearing a hold.
       the seat's claims with a note and reassign (family-out rules if its whole
       family is gone).
 
+### Cost discipline (policy, Louis 2026-10-26; prices from Anthropic's pricing page and third-party aggregators, re-check them when they change)
+
+All Claude seats draw on one usage limit; cost is driven by context size, session
+length and parallel sessions far more than by seat count. Rules, with how each
+is enforced:
+
+1. **Models by role.** Orchestrator and Claude reviewer: Sonnet 5.5. Claude coder:
+   Haiku 5.5 (about 1/20 of Sonnet's price), for mechanical and tightly specified
+   work. Opus/Fable only to break a panel deadlock or for a rare prod root cause,
+   with the reason posted in the room. Enforced by: the MODEL column plus
+   `cost-audit.py` (flags any Opus/Fable use) in every orchestrator cycle; the
+   orchestrator corrects the seat or asks the human to switch its model.
+2. **Haiku sessions stay under 100k tokens of context** (the price steps up 5x
+   above that). A fresh Haiku session per item. Enforced by: `cost-audit.py`
+   flags a Haiku session over 100k; the orchestrator restarts it at the item
+   boundary from its launch file (graceful cycle, claims untouched).
+3. **Any Claude session over 300k context is compacted or replaced.** This
+   includes the orchestrator: it hands over to a fresh session (takeover tools)
+   instead of running for days. Enforced by: `cost-audit.py` flags it every cycle.
+4. **Few parallel Claude sessions** (they share one limit): more than 3 active in
+   a day is flagged; queue or retire the extras (family-out/retire procedures).
+5. **Route coding to the cheapest competent seat**: free/near-free families
+   (freebuff/MiMo, OpenCode big-pickle, Muse Spark) for specified work; Luna for
+   safety-critical coding; Claude coder only for mechanical tooling and docs. This
+   one is judgment, not mechanical: the orchestrator records the reason when it
+   assigns a costlier seat.
+6. **Reviewer diversity is free at these prices** (Sol 6.1 and Sonnet 5.5 cost the
+   same per token): keep at least two families on every panel above the docs tier;
+   panel mode enforces the family count at check-in of the verdicts.
+
 
 ## Coder
 
