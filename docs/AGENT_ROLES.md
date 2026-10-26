@@ -232,6 +232,37 @@ orchestrator's head:
 - **Write the handoff you wish you had** (`ORCHESTRATOR_HANDOFF.md`) once the
   recon is done, then keep it current.
 
+### When a model family runs out of usage
+
+Usage limits take out a whole family at once (all Claude seats, all Codex
+seats...), including sometimes the previous orchestrator. The human states it
+and says when the family is back (e.g. "Codex is out until 8pm Pacific"). The
+orchestrator then, on that HUMAN event (post it first if the words were typed
+in chat, quoting them):
+
+1. Runs `family-out.py <room> <family> --until <time> --human-seq N` (dry run
+   first, then `--yes`). It refuses unless HUMAN event N names the family. For
+   every ACTIVE/AWAY seat of that family it:
+   - marks the seat AWAY until exactly the time the human gave (not a guess),
+     with a note, so no one waits on it, pings it or takes over its work;
+   - releases its claims (tasks return to OPEN with the last pushed sha kept);
+   - reassigns the reviews it owes to live reviewers (`review-reassign`
+     with the HUMAN seq);
+   - prints the **transfer list** of the released tasks and reassigned reviews.
+2. Assigns every item on the transfer list to the remaining seats by role and
+   capability (one item at a time per coder, base sha stated, panel tier set
+   for reviews), and records it in the room. Unstarted or tiny items go to the
+   cheapest competent seat; risky ones wait for a strong reviewer or the
+   family's return rather than being rushed.
+3. Treats the AWAY as binding until the stated time: work the absent seats
+   already pushed stays with its branch/sha for whoever claims it next.
+4. When the family returns (the human says so, or the time passes), the seats
+   clear AWAY themselves (BACK), re-arm their guard, and the orchestrator
+   re-staffs: it may return tasks, or keep them where they are if already
+   moving. If the **orchestrator's own family** is the one that ran out, the
+   takeover rules above apply: the human designates a successor from another
+   family, who runs `orchestrator-takeover.sh` and then this procedure.
+
 
 ## Coder
 
