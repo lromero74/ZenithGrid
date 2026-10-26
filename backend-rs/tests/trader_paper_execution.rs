@@ -23,9 +23,24 @@ fn ts() -> chrono::NaiveDateTime {
         .unwrap()
 }
 
+/// Fail-closed gate mode: when `ZENITH_REQUIRE_PG_TESTS` is set, a missing
+/// test database is a hard failure instead of a skip. Verify gates for this
+/// crate must set it so a misconfigured gate cannot go green on skips.
+fn pg_tests_required() -> bool {
+    std::env::var("ZENITH_REQUIRE_PG_TESTS").is_ok()
+}
+
 /// Returns a pool, or None (and prints SKIPPED) when no test DB is configured.
+/// With `ZENITH_REQUIRE_PG_TESTS` set, a missing URL panics instead of
+/// skipping so the gate fails loudly.
 async fn test_pool(test_name: &str) -> Option<PgPool> {
     let Ok(url) = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL") else {
+        if pg_tests_required() {
+            panic!(
+                "{test_name}: ZENITH_PAPER_EXEC_TEST_DATABASE_URL not set \
+                 (ZENITH_REQUIRE_PG_TESTS=1 fail-closed)"
+            );
+        }
         eprintln!("SKIPPED {test_name}: ZENITH_PAPER_EXEC_TEST_DATABASE_URL not set");
         return None;
     };
@@ -311,6 +326,23 @@ fn balances_round_trip_through_json_object() {
     assert!(approx(parsed["ETH"], 0.25));
     let rendered = render_paper_balances(&parsed).unwrap();
     assert_eq!(parse_paper_balances(&rendered).unwrap(), parsed);
+}
+
+#[test]
+fn pg_tests_required_respects_env() {
+    let saved = std::env::var("ZENITH_REQUIRE_PG_TESTS").ok();
+    // Only this test touches ZENITH_REQUIRE_PG_TESTS, so save/set/restore
+    // here cannot race any other test.
+    unsafe { std::env::remove_var("ZENITH_REQUIRE_PG_TESTS") };
+    assert!(!pg_tests_required());
+    unsafe { std::env::set_var("ZENITH_REQUIRE_PG_TESTS", "1") };
+    assert!(pg_tests_required());
+    unsafe {
+        match saved {
+            Some(v) => std::env::set_var("ZENITH_REQUIRE_PG_TESTS", v),
+            None => std::env::remove_var("ZENITH_REQUIRE_PG_TESTS"),
+        }
+    }
 }
 
 #[test]
@@ -1230,4 +1262,212 @@ async fn non_btc_close_refuses_a_profit_usd_sum_that_overflows() {
     assert_eq!(profit_usd_of(&pool, f.position_id).await, Some(1.7e308));
     assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
     assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_replay_is_scoped_to_the_requesting_account() {
+    let Some(pool) = test_pool("buy_replay_account_scope").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    execute_paper_buy(&pool, &buy(&f, "cid-replay-acct", 0.5, 0.05))
+        .await
+        .unwrap();
+    // Same client order id on the OTHER account (unfunded): it must be judged
+    // on its own balance, never replayed from the first account's trade.
+    // (Without the account scope in find_replay this resolves to the other
+    // account's fill and returns ReplayConflict instead of the funds error.)
+    let mut cross = buy(&f, "cid-replay-acct", 0.5, 0.05);
+    cross.account_id = f.other_account_id;
+    cross.position_id = f.other_position_id;
+    let result = execute_paper_buy(&pool, &cross).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InsufficientBalance { .. })),
+        "got {result:?}"
+    );
+    assert_eq!(trade_count(&pool, f.other_position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_replay_with_same_id_on_other_position_is_a_conflict() {
+    let Some(pool) = test_pool("buy_replay_position").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    // A second open position on the same account, same product.
+    let p2 = f.other_position_id + 4;
+    let user_a: i32 = sqlx::query_scalar("SELECT user_id FROM trading.accounts WHERE id = $1")
+        .bind(f.account_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read owner");
+    for stmt in [
+        "DELETE FROM trading.trades WHERE position_id = $1",
+        "DELETE FROM trading.positions WHERE id = $1",
+    ] {
+        sqlx::query(stmt)
+            .bind(p2)
+            .execute(&pool)
+            .await
+            .expect("clear second position slot");
+    }
+    sqlx::query(
+        "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
+         total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
+         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.0, 0.0, 0.0, 0.0, 0.0)",
+    )
+    .bind(p2)
+    .bind(f.account_id)
+    .bind(user_a)
+    .execute(&pool)
+    .await
+    .expect("insert second position");
+    execute_paper_buy(&pool, &buy(&f, "cid-replay-pos", 0.5, 0.05))
+        .await
+        .unwrap();
+    // Same id, same account, same product and size, but a different position:
+    // only the position_id check in replayed_fill refuses this.
+    let mut other = buy(&f, "cid-replay-pos", 0.5, 0.05);
+    other.position_id = p2;
+    let result = execute_paper_buy(&pool, &other).await;
+    assert!(
+        matches!(result, Err(PaperExecError::ReplayConflict { .. })),
+        "got {result:?}"
+    );
+    assert_eq!(trade_count(&pool, p2).await, 0);
+}
+
+#[tokio::test]
+async fn sell_reusing_a_buy_client_order_id_is_a_conflict() {
+    let Some(pool) = test_pool("sell_replay_side").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    execute_paper_buy(&pool, &buy(&f, "cid-xside", 0.5, 0.05))
+        .await
+        .unwrap();
+    // Same position and product, but a take-profit sell reusing the buy's id.
+    // A sell replay carries base_amount None, so the side equality in
+    // replayed_fill is the only guard that refuses this.
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-xside", 0.08)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::ReplayConflict { .. })),
+        "got {result:?}"
+    );
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn account_row_lock_serializes_concurrent_writers() {
+    let Some(pool) = test_pool("buy_row_lock").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    // A dedicated pool with room for holder + two buyers: the shared
+    // test_pool uses sqlx defaults and must not be assumed to allow three
+    // concurrent transactions.
+    let url = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL").expect("test DB url");
+    let pool5 = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(5)
+        .connect_with(zenith::db::connect_options(&url).expect("options"))
+        .await
+        .expect("dedicated pool");
+    // A second open position on the same account so the second buyer takes a
+    // different position lock: the only thing that can still serialize the
+    // two writers is the account row lock.
+    let p2 = f.other_position_id + 4;
+    let user_a: i32 = sqlx::query_scalar("SELECT user_id FROM trading.accounts WHERE id = $1")
+        .bind(f.account_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read owner");
+    for stmt in [
+        "DELETE FROM trading.trades WHERE position_id = $1",
+        "DELETE FROM trading.positions WHERE id = $1",
+    ] {
+        sqlx::query(stmt)
+            .bind(p2)
+            .execute(&pool)
+            .await
+            .expect("clear second position slot");
+    }
+    sqlx::query(
+        "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
+         total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
+         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.0, 0.0, 0.0, 0.0, 0.0)",
+    )
+    .bind(p2)
+    .bind(f.account_id)
+    .bind(user_a)
+    .execute(&pool)
+    .await
+    .expect("insert second position");
+    // Park the first buyer inside its transaction on the position lock: it
+    // already holds the account row lock (correct code) or nothing (mutated).
+    let mut holder = pool5.begin().await.expect("begin holder tx");
+    sqlx::query("SELECT status FROM trading.positions WHERE id = $1 FOR UPDATE")
+        .bind(f.position_id)
+        .fetch_one(&mut *holder)
+        .await
+        .expect("hold position row lock");
+    let p1 = pool5.clone();
+    let first = buy(&f, "cid-lock-1", 0.5, 0.05);
+    let h1 = tokio::spawn(async move { execute_paper_buy(&p1, &first).await });
+    // Wait until the first buyer holds the account row lock: poll with
+    // NOWAIT, which fails with 55P03 exactly while the lock is held. No
+    // sleeps, no guessing. (Without FOR UPDATE this never fires.)
+    let start = std::time::Instant::now();
+    let probe_pool = pool5.clone();
+    let locked = loop {
+        // Probe in its own short transaction: a successful NOWAIT probe takes
+        // the row lock, so it must roll back at once or the probe itself
+        // would block the buyer forever.
+        let mut probe = probe_pool.begin().await.expect("probe tx");
+        let attempt = sqlx::query(
+            "SELECT paper_balances FROM trading.accounts WHERE id = $1 FOR UPDATE NOWAIT",
+        )
+        .bind(f.account_id)
+        .fetch_optional(&mut *probe)
+        .await;
+        drop(probe);
+        if let Err(e) = attempt {
+            let is_lock = matches!(&e, sqlx::Error::Database(d)
+                if d.code().as_deref() == Some("55P03"));
+            if is_lock {
+                break true;
+            }
+            panic!("unexpected NOWAIT error: {e}");
+        }
+        if start.elapsed() > std::time::Duration::from_secs(5) {
+            break false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+    assert!(
+        locked,
+        "first buyer never took the account row lock (FOR UPDATE missing?)"
+    );
+    // A second buyer on the other position must now block on the account
+    // row: without FOR UPDATE it sails through and finishes in milliseconds.
+    // The handle is only borrowed so the task survives the timeout.
+    let mut second = buy(&f, "cid-lock-2", 0.5, 0.05);
+    second.position_id = p2;
+    let p3 = pool5.clone();
+    let mut h2 = tokio::spawn(async move { execute_paper_buy(&p3, &second).await });
+    let blocked = tokio::time::timeout(std::time::Duration::from_secs(3), &mut h2).await;
+    assert!(
+        blocked.is_err(),
+        "second buyer proceeded while the first held the account row"
+    );
+    drop(holder);
+    let r1 = h1.await.expect("join first").expect("first buy succeeds");
+    let r2 = h2.await.expect("join second").expect("second buy succeeds");
+    assert!(!r1.replayed && !r2.replayed);
+    assert_ne!(r1.trade_id, r2.trade_id);
+    assert!(approx(
+        balances_of(&pool, f.account_id).await["BTC"],
+        1.0 - 0.025 - 0.025
+    ));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+    assert_eq!(trade_count(&pool, p2).await, 1);
 }
