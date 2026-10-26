@@ -122,7 +122,7 @@ pub async fn load_history_windows(
         if seconds(timeframe).is_none() {
             return Err(CandleHistoryReadError::UnknownTimeframe(timeframe.clone()));
         }
-        plan.push((product_id, timeframe, *lookback, limit));
+        plan.push((product_id, timeframe, limit));
     }
 
     let mut tx = db.begin().await?;
@@ -131,7 +131,7 @@ pub async fn load_history_windows(
         .await?;
 
     let mut windows = BTreeMap::new();
-    for (product_id, timeframe, lookback, limit) in plan {
+    for (product_id, timeframe, limit) in plan {
         // Newest first so LIMIT bounds the scan; served by the primary key.
         let rows = sqlx::query(
             "SELECT exchange, product_id, timeframe, start, \
@@ -171,7 +171,8 @@ pub async fn load_history_windows(
                     .try_get::<Option<i32>, _>("synthetic_total")?
                     .unwrap_or(0) as i64,
             };
-            match validate_stored(&candle, exchange, &stored_exchange, lookback, now_ts) {
+            // Python passes the window limit (lookback + 1) to the ancient floor.
+            match validate_stored(&candle, exchange, &stored_exchange, limit, now_ts) {
                 Ok(()) => candles.push(candle),
                 Err(_) => rejected += 1,
             }
