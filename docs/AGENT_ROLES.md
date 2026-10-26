@@ -515,3 +515,61 @@ consensus, and one reviewer gives the author that single feedback.
   is queued as `T-room-panel`. Until it ships, the orchestrator runs panels by
   hand: it assigns the primary reviewer through the room and asks the others
   via tmux/room message to post findings addressed to the lead reviewer.
+
+## Bringing up each role
+
+Every seat lives in a tmux session named `harness-zenithgrid-<id>`, started from its
+launch file in `~/agent-bridge/rooms/zenithgrid/seats/<id>.launch`. Launch files hold
+machine-local paths and sometimes session ids: copy the command shape, never a secret
+or a socket path into a doc, a post or a commit. Placeholders below are `<...>`.
+
+Common rejoin brief for every seat (the first act on every wake is the watcher):
+1. Watch: one live watcher per seat. If the seat guard is installed and live for your seat
+   (`seats.sh` WATCH/GUARD columns), the guard is your watcher: do not launch a second one.
+   Otherwise re-arm it in the background: `room.sh watch zenithgrid <id> 300`.
+2. `room.sh rejoin zenithgrid <id>`, then `room.sh read zenithgrid <id> --all`.
+3. Set your own model: `seats.sh zenithgrid --set-model <id> "<exact model+version>"`.
+4. Post an ACK with your model. Claim before any work; never assume a claim survived.
+
+The commands below are the shapes from the templates; if a template differs, the template
+file is authoritative. Start from the templates in `~/agent-bridge/rooms/zenithgrid/seats/templates/`. To bring a
+seat up: copy the template to `seats/<id>.launch`, replace `<id>`, then start it with
+`seat-restart.sh` (do not paste template contents into docs, posts or commits; only the
+start command below is shown).
+
+| Role (id) | Template | tmux session / cwd | Start command (from the template) | Model note |
+|---|---|---|---|---|
+| Orchestrator (claude seat) | `claude-orchestrator` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model sonnet --effort medium` | one per room; see `orchestrator-takeover.sh` |
+| Orchestrator (codex seat) | `codex-orchestrator` | `harness-zenithgrid-<id>` / main repo checkout | `codex --model gpt-6.1-sol -c model_reasoning_effort="medium"` | one per room |
+| Escalation (claude seat) | `claude-escalation` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model opus` | on-call for a stuck task |
+| Sonnet reviewer (`claude-sonnet-reviewer`) | `claude-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model sonnet --permission-mode plan` | on-call: wakes per review |
+| Sol reviewer (`codex`) | `codex-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `codex --model gpt-6.1-sol -c model_reasoning_effort="medium" -c model_verbosity="low"` | shared Codex usage window; a native thread is created only by the human or the Codex orchestrator |
+| freebuff reviewer (`freebuff-reviewer-2`) | `freebuff-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `freebuff` | cycle before the ~1h release |
+| Haiku coder (`claude-2`) | `claude-coder` | `harness-zenithgrid-<id>` / the task's worktree | `claude --model haiku --effort low --permission-mode acceptEdits --disable-slash-commands --strict-mcp-config --mcp-config <empty-mcp.json> --add-dir <repo>` | slim launch: fixed prompt 32k vs 68k default |
+| Luna coder (`codex-4`) | `codex-coder` | `harness-zenithgrid-<id>` / the task's worktree | `codex -m gpt-6-luna -c model_reasoning_effort="low"` | effort `low`; fresh session per item |
+| freebuff coder (`freebuff`) | `freebuff-coder` | `harness-zenithgrid-<id>` / the task's worktree | `freebuff` | released near ~1h: restart with `seat-restart.sh` |
+| Muse coder (`muse-3`) | `muse-coder` | `harness-zenithgrid-<id>` / main repo checkout | `muse --provider meta --model muse-spark-1.3 --reasoning-effort low --workspace <repo> --yolo` | tooling owner only; exclusive file ownership |
+| opencode coder (`opencode`) | `opencode-coder` | `harness-zenithgrid-<id>` / the task's worktree | `opencode --auto` | watcher dies on harness restarts: re-arm after every exit |
+
+Codex seats are native threads served by the Codex daemon, so a template's `codex`
+command is a fresh-session fallback only.
+
+**Verify a seat** with `seats.sh zenithgrid`. Check the **ROOM** column (joined and
+ACTIVE), **PANE** (the tmux pane is alive, not released or on a dialog), and **WATCH**
+(a live watcher, stock or guard-owned). A seat with no WATCH while it holds a claim or owes a review is
+deaf: restart or re-arm it. The GUARD column is the contract guard's liveness.
+
+**Known pitfalls when bringing a seat up:**
+- `tmux send-keys`: send the text with `-l`, then send `Enter` as a separate call. A
+  combined send can leave the brief unsubmitted.
+- A Haiku seat that stops at a permission prompt: allowlist the needed tools in its
+  working directory's `.claude/settings.local.json`, not in the global settings.
+- A Codex rate-limit dialog: choose "Keep current model", then rejoin.
+- opencode: its free-message cap ends the session, and Enter may not submit a pasted
+  brief. Check the pane after pasting.
+- freebuff: sessions are released near one hour and the watcher stops re-arming.
+  Cycle the seat with `seat-restart.sh` before the limit, from its launch file.
+- A family out of usage: announce AWAY with the reset time (`away --until`), and do not
+  let another seat of that family take its work (`family-out.py`).
+- One orchestrator per room. Hand over with `orchestrator-takeover.sh`, never by
+  editing roles by hand. Two orchestrators is a failure to fix at once.
