@@ -4,6 +4,29 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+## 2026-10-26 close-capture backlog headroom fix (in flight)
+
+- Assigned to codex-4 by room message #6141 on fresh `origin/release/v3.x`
+  `51e736dda2936b27bbebb4deb727725144198f8f`; branch/worktree:
+  `fix/closecapture-batch-headroom` / `.claude/worktrees/closecapture-batch-headroom-20261026`.
+- TDD RED reproduced the wasted-work case: with 10,000 pending closes and
+  positive global headroom but zero per-account headroom for both accounts,
+  `_next_batch` sorts the whole backlog before returning empty. Ordering after
+  headroom recovers and fairness for an unblocked account passed on baseline.
+- Implemented a pending-close count per account, maintained on enqueue, batch
+  removal, and clear. `_next_batch` checks synchronous per-account headroom
+  before sorting and returns early only when every pending account is blocked;
+  otherwise the original timestamp/product order and publication-generation
+  fences still select the batch. Capture and execution remain enabled.
+- TDD RED reproduced the 10,000-close sort on an all-blocked retry; GREEN now
+  proves no sort occurs in that case, draining capacity admits the same earliest
+  admissible closes, and one blocked account does not starve another. Focused
+  close-capture/headroom/poison-batch tests pass 30/30. Critical-path selector
+  passes 1,201 tests with 3 skipped; Flake8, symbol registry, v3.63.40 version
+  consistency, release lineage, and diff checks pass. Final exact-diff
+  GATEPASS and review request are pending after this handoff update.
+- No commit, merge, release, production access, or deploy has occurred.
+
 ## 2026-10-25 route lease renewal performance candidate
 
 - The candidate was committed as `9c53a7f024fab8cd86c245a77b3c62c0405d6195`

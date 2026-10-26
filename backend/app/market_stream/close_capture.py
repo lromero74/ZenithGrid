@@ -79,6 +79,8 @@ class ShadowCloseCaptureWriter:
             max(1, self.batch_work_limit // 20) if min_capture_headroom is None else min_capture_headroom
         )
         self._pending: dict[tuple[str, str, int], _QueuedClose] = {}
+        # Number of retained closes touching each account, for O(accounts) blocked checks.
+        self._pending_closes_by_account: dict[int, int] = {}
         # Running sum of work_count over _pending. Every mutation goes through
         # _drop_pending/_clear_pending/queue_closes so this stays exact; the
         # hot path must never re-scan the backlog (O(n) per close pinned the
@@ -102,10 +104,17 @@ class ShadowCloseCaptureWriter:
         if self._pending.get(key) is item:
             del self._pending[key]
             self._pending_work -= item.work_count
+            for account_id, _ in item.accounts:
+                remaining = self._pending_closes_by_account[account_id] - 1
+                if remaining:
+                    self._pending_closes_by_account[account_id] = remaining
+                else:
+                    del self._pending_closes_by_account[account_id]
 
     def _clear_pending(self) -> None:
         self._pending.clear()
         self._pending_work = 0
+        self._pending_closes_by_account.clear()
 
     async def start(self) -> bool:
         if self._task is not None and not self._task.done():
@@ -172,6 +181,9 @@ class ShadowCloseCaptureWriter:
             raise ShadowCloseCaptureCapacityError("shadow close capture reached its bounded pending capacity")
         self._pending.update(staged)
         self._pending_work += added
+        for item in staged.values():
+            for account_id, _ in item.accounts:
+                self._pending_closes_by_account[account_id] = self._pending_closes_by_account.get(account_id, 0) + 1
         if self._pending:
             self.peak_pending_count = max(self.peak_pending_count, self.pending_count)
             self._idle_event.clear()
@@ -301,6 +313,22 @@ class ShadowCloseCaptureWriter:
     ) -> tuple[tuple[tuple[str, str, int], ...], tuple[_QueuedClose, ...]]:
         """Pick the next batch; with a known ``headroom`` never exceed it (global or per account)."""
         work_limit = self.batch_work_limit if work_limit is None else work_limit
+        account_room: dict[int, int | None] = {}
+        account_headroom = getattr(self.coordinator, "account_capture_headroom", None)
+        if (
+            headroom is not None
+            and self._pending_closes_by_account
+            and callable(account_headroom)
+            and not inspect.iscoroutinefunction(account_headroom)
+        ):
+            all_accounts_blocked = True
+            for account_id in self._pending_closes_by_account:
+                room = self._coordinator_int("account_capture_headroom", account_id)
+                account_room[account_id] = room
+                if room is None or room > 0:
+                    all_accounts_blocked = False
+            if all_accounts_blocked:
+                return (), ()
         ordered_keys = sorted(
             self._pending,
             key=lambda item: (item[2], TIMEFRAME_MAP[item[1]], item[0]),
@@ -310,7 +338,6 @@ class ShadowCloseCaptureWriter:
         work_count = 0
         generation = None
         used_by_account: dict[int, int] = {}
-        account_room: dict[int, int | None] = {}
         for key in ordered_keys:
             item = self._pending[key]
             if generation is None:
