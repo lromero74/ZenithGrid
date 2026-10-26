@@ -173,9 +173,10 @@ this is what it means in this repo.)
 ## Git, versions and repo hygiene
 
 - Branches: `feature/…`, `fix/…`; commits on a tag read `vX.Y.Z: concise summary`. Patch = fixes and code
-  quality, minor = new features/endpoints/UI. The minor caps at 99 (then the major rolls); a major bump is
-  the odometer rolling, not a breaking change. Always three-part tags `vMAJOR.MINOR.PATCH` and never any
-  `v4.*` tag before the v4.0.0 release.
+  quality, minor = new features/endpoints/UI, major = breaking change or the minor would pass 99 (then
+  the major rolls and the minor resets to 0). v3 prod tags are always three-part `vMAJOR.MINOR.PATCH`
+  cut on `release/v3.x`; Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create any `v4.*`
+  tag before the v4.0.0 release.
 - Chain destructive git steps with `&&`, guard empty variables, never pop a stash you did not create, and
   only delete absolute paths you have just looked at (the working directory resets between shell calls).
 - Keep the repo tidy, local and remote: delete merged branches, no loose files, no `.bak`/`.fixed` copies.
@@ -198,7 +199,7 @@ this is what it means in this repo.)
   `positions.account_id`/`bot_id`, `pending_orders.position_id`/`bot_id`) are RESTRICT; analysis/audit links
   (`signals.position_id`, both `order_history` links, `ai_opinion_log.*`) are SET NULL; derived data
   (`account_value_snapshots.account_id`) is CASCADE. `backend/tests/test_fk_delete_policies.py` enforces it.
-- To wipe an account's history use `app.services.account_purge.purge_account_history(db, account_id)`
+- To wipe an account's history use `app.services.account.account_purge.purge_account_history(db, account_id)`
   (`scripts/purge_account.py <id>` dry-run, `--yes` to delete); it does not sell holdings. Always dump first.
 
 ## Process roles, leader lease and restarts
@@ -225,8 +226,10 @@ this is what it means in this repo.)
 2. Documentation BEFORE the tag, in the same commit as the version bump: `docs/architecture/backend.json` /
    `frontend.json` (architecture-sync), `README.md` if user-facing, `CHANGELOG.md` (plain language, no
    branch names), and the `docs/architecture/index.json` version.
-3. `python3 scripts/check_release_lineage.py <branch>` must print `lineage OK`; merge into `release/v3.x`
-   with `--no-ff`, forward-merge `release/v3.x` into `main`, tag BEFORE deploy, push branches and tag.
+3. v3 (Python, what prod runs): `python3 scripts/check_release_lineage.py <branch>` must print
+   `lineage OK`; merge into `release/v3.x` with `--no-ff`, forward-merge `release/v3.x` into `main`, tag
+   `vX.Y.Z` BEFORE deploy, push branches and tag. v4/Rust work branches from and merges into `main` (tagged
+   `rust-X.Y.Z`, shipped with `deployment/rust/ship-rust-lightsail.sh`); it never goes into `release/v3.x`.
 4. Deploy the exact tag per docs/DEPLOYMENT.md (verified off-host artifacts, frontend built off-host and
    activated as an immutable versioned release). Start warmup tracking at once for any restart that needs it.
    Success is observed: warmup complete, fresh account-scoped trades, the change seen working.
