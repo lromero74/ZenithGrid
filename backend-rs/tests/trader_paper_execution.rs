@@ -1,0 +1,897 @@
+//! Tests for the Rust paper execution slice (T-rust-paper-exec).
+//!
+//! The module is included by path because it is not yet wired into `lib.rs`
+//! (that wiring is the integrator's job). Pure tests always run. DB tests run
+//! only when `ZENITH_PAPER_EXEC_TEST_DATABASE_URL` points at a throwaway
+//! PostgreSQL database that already has `parity/schema.sql` loaded; otherwise
+//! each DB test prints SKIPPED and returns, and that is reported as such.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use chrono::NaiveDate;
+use sqlx::PgPool;
+use zenith::trader_paper_execution::*;
+
+fn ts() -> chrono::NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 10, 25)
+        .unwrap()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+}
+
+/// Returns a pool, or None (and prints SKIPPED) when no test DB is configured.
+async fn test_pool(test_name: &str) -> Option<PgPool> {
+    let Ok(url) = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL") else {
+        eprintln!("SKIPPED {test_name}: ZENITH_PAPER_EXEC_TEST_DATABASE_URL not set");
+        return None;
+    };
+    let options = zenith::db::connect_options(&url).expect("valid test database url");
+    Some(
+        PgPool::connect_with(options)
+            .await
+            .expect("connect to test database"),
+    )
+}
+
+/// Each DB test owns a distinct id block so parallel tests never share rows.
+static NEXT_BLOCK: AtomicI32 = AtomicI32::new(0);
+
+struct Fixture {
+    account_id: i32,
+    other_account_id: i32,
+    position_id: i32,
+    other_position_id: i32,
+}
+
+/// Seed a target paper account (user A) and a second account with an open
+/// ETH-BTC position. `same_user` puts the second account under user A too;
+/// otherwise it belongs to user B.
+async fn seed_with(
+    pool: &PgPool,
+    paper: bool,
+    quote_bal: f64,
+    base_bal: f64,
+    same_user: bool,
+) -> Fixture {
+    let block = 9_100_000 + NEXT_BLOCK.fetch_add(10, Ordering::SeqCst);
+    let fixture = Fixture {
+        account_id: block,
+        other_account_id: block + 1,
+        position_id: block + 2,
+        other_position_id: block + 3,
+    };
+    let user_a = block + 5;
+    let user_b = if same_user { user_a } else { block + 6 };
+    // Ids are deterministic per process, so clear any rows a previous run left behind.
+    let accounts = [fixture.account_id, fixture.other_account_id];
+    let positions = [fixture.position_id, fixture.other_position_id];
+    sqlx::query("DELETE FROM trading.trades WHERE position_id = ANY($1)")
+        .bind(positions.to_vec())
+        .execute(pool)
+        .await
+        .expect("clear trades");
+    sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+        .bind(positions.to_vec())
+        .execute(pool)
+        .await
+        .expect("clear positions");
+    sqlx::query("DELETE FROM trading.accounts WHERE id = ANY($1)")
+        .bind(accounts.to_vec())
+        .execute(pool)
+        .await
+        .expect("clear accounts");
+    let users = if user_a == user_b {
+        vec![user_a]
+    } else {
+        vec![user_a, user_b]
+    };
+    sqlx::query("DELETE FROM auth.users WHERE id = ANY($1)")
+        .bind(users.clone())
+        .execute(pool)
+        .await
+        .expect("clear users");
+    for user_id in &users {
+        sqlx::query(
+            "INSERT INTO auth.users (id, email, hashed_password) VALUES ($1, $2, 'test-only')",
+        )
+        .bind(user_id)
+        .bind(format!("paper-test-{user_id}@example.invalid"))
+        .execute(pool)
+        .await
+        .expect("insert user");
+    }
+    let balances = format!(r#"{{"BTC": {quote_bal}, "ETH": {base_bal}}}"#);
+    let rows = [
+        (fixture.account_id, user_a, paper, balances.clone()),
+        (fixture.other_account_id, user_b, true, "{}".to_string()),
+    ];
+    for (id, user_id, is_paper, bal) in rows {
+        sqlx::query(
+            "INSERT INTO trading.accounts (id, user_id, name, type, is_active, is_paper_trading, paper_balances) \
+             VALUES ($1, $2, $3, 'paper', true, $4, $5)",
+        )
+        .bind(id)
+        .bind(user_id)
+        .bind(format!("paper-test-{id}"))
+        .bind(is_paper)
+        .bind(bal)
+        .execute(pool)
+        .await
+        .expect("insert account");
+    }
+    // Open long position on the target account: 2 ETH held, 0.1 BTC spent.
+    sqlx::query(
+        "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
+         total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
+         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.1, 2.0, 0.05, 0.0, 0.0)",
+    )
+    .bind(fixture.position_id)
+    .bind(fixture.account_id)
+    .bind(user_a)
+    .execute(pool)
+    .await
+    .expect("insert position");
+    // Open position on the other account, same product: must never be reached via the target account.
+    sqlx::query(
+        "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
+         total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
+         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.0, 0.0, 0.0, 0.0, 0.0)",
+    )
+    .bind(fixture.other_position_id)
+    .bind(fixture.other_account_id)
+    .bind(user_b)
+    .execute(pool)
+    .await
+    .expect("insert other position");
+    fixture
+}
+
+async fn seed(pool: &PgPool, paper: bool, quote_bal: f64, base_bal: f64) -> Fixture {
+    seed_with(pool, paper, quote_bal, base_bal, false).await
+}
+
+async fn balances_of(pool: &PgPool, account_id: i32) -> BTreeMap<String, f64> {
+    let raw: String =
+        sqlx::query_scalar("SELECT paper_balances FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_one(pool)
+            .await
+            .expect("read balances");
+    parse_paper_balances(&raw).expect("balances parse")
+}
+
+async fn trade_count(pool: &PgPool, position_id: i32) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM trading.trades WHERE position_id = $1")
+        .bind(position_id)
+        .fetch_one(pool)
+        .await
+        .expect("count trades")
+}
+
+async fn position_row(pool: &PgPool, position_id: i32) -> (String, f64, f64, f64, f64) {
+    sqlx::query_as(
+        "SELECT status, total_quote_spent, total_base_acquired, total_quote_received, profit_quote \
+         FROM trading.positions WHERE id = $1",
+    )
+    .bind(position_id)
+    .fetch_one(pool)
+    .await
+    .expect("read position")
+}
+
+fn buy(f: &Fixture, client_order_id: &str, base: f64, price: f64) -> PaperBuyRequest {
+    PaperBuyRequest {
+        account_id: f.account_id,
+        position_id: f.position_id,
+        product_id: "ETH-BTC".into(),
+        client_order_id: client_order_id.into(),
+        base_size: base,
+        fill_price: price,
+        executed_at: ts(),
+        trade_type: "base_order".into(),
+    }
+}
+
+fn tp_sell(f: &Fixture, client_order_id: &str, price: f64) -> PaperTakeProfitSellRequest {
+    PaperTakeProfitSellRequest {
+        account_id: f.account_id,
+        position_id: f.position_id,
+        product_id: "ETH-BTC".into(),
+        client_order_id: client_order_id.into(),
+        fill_price: price,
+        executed_at: ts(),
+        trade_type: "take_profit".into(),
+    }
+}
+
+fn approx(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-9
+}
+
+// ---------- pure helpers (always run) ----------
+
+#[test]
+fn split_product_accepts_base_quote_pair() {
+    let (base, quote) = split_product("ETH-BTC").unwrap();
+    assert_eq!((base.as_str(), quote.as_str()), ("ETH", "BTC"));
+}
+
+#[test]
+fn split_product_rejects_malformed_pairs() {
+    for bad in ["ETHBTC", "ETH-BTC-USD", "-BTC", "ETH-", ""] {
+        assert!(split_product(bad).is_err(), "{bad} should be rejected");
+    }
+}
+
+#[test]
+fn client_order_id_accepts_bounded_ascii() {
+    assert!(validate_client_order_id("paper-abc_123").is_ok());
+    assert!(validate_client_order_id(&"a".repeat(CLIENT_ORDER_ID_MAX_LEN)).is_ok());
+}
+
+#[test]
+fn client_order_id_rejects_empty_long_or_unsafe() {
+    assert!(validate_client_order_id("").is_err());
+    assert!(validate_client_order_id(&"a".repeat(CLIENT_ORDER_ID_MAX_LEN + 1)).is_err());
+    assert!(validate_client_order_id("bad id").is_err());
+    assert!(validate_client_order_id("bad'; --").is_err());
+}
+
+#[test]
+fn balances_round_trip_through_json_object() {
+    let parsed = parse_paper_balances(r#"{"BTC": 1.5, "ETH": 0.25}"#).unwrap();
+    assert!(approx(parsed["BTC"], 1.5));
+    assert!(approx(parsed["ETH"], 0.25));
+    let rendered = render_paper_balances(&parsed).unwrap();
+    assert_eq!(parse_paper_balances(&rendered).unwrap(), parsed);
+}
+
+#[test]
+fn balances_reject_non_object_json() {
+    assert!(matches!(
+        parse_paper_balances("[1,2]"),
+        Err(PaperExecError::CorruptBalances(_))
+    ));
+    assert!(matches!(
+        parse_paper_balances("not json"),
+        Err(PaperExecError::CorruptBalances(_))
+    ));
+}
+
+#[test]
+fn render_refuses_non_finite_balance_instead_of_writing_null() {
+    let mut balances = BTreeMap::new();
+    balances.insert("BTC".to_string(), f64::INFINITY);
+    assert!(matches!(
+        render_paper_balances(&balances),
+        Err(PaperExecError::NonFiniteBalance { currency }) if currency == "BTC"
+    ));
+    balances.insert("BTC".to_string(), f64::NAN);
+    assert!(render_paper_balances(&balances).is_err());
+}
+
+#[tokio::test]
+async fn buy_rejects_non_positive_size_or_price_before_any_db_work() {
+    // A lazily-connected pool to an unreachable address proves no DB call happens.
+    let pool = PgPool::connect_lazy("postgres://nobody@127.0.0.1:1/none").unwrap();
+    let mut request = buy(
+        &Fixture {
+            account_id: 1,
+            other_account_id: 2,
+            position_id: 3,
+            other_position_id: 4,
+        },
+        "cid-1",
+        0.0,
+        0.05,
+    );
+    assert!(matches!(
+        execute_paper_buy(&pool, &request).await,
+        Err(PaperExecError::InvalidRequest(_))
+    ));
+    request.base_size = 1.0;
+    request.fill_price = -1.0;
+    assert!(matches!(
+        execute_paper_buy(&pool, &request).await,
+        Err(PaperExecError::InvalidRequest(_))
+    ));
+}
+
+// ---------- DB behaviour (needs ZENITH_PAPER_EXEC_TEST_DATABASE_URL) ----------
+
+#[tokio::test]
+async fn buy_debits_quote_credits_base_and_writes_trade_and_position_atomically() {
+    let Some(pool) = test_pool("buy_debits_quote").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    let fill = execute_paper_buy(&pool, &buy(&f, "cid-buy-happy", 0.5, 0.05))
+        .await
+        .unwrap();
+
+    assert!(!fill.replayed);
+    assert_eq!(fill.side, "buy");
+    assert!(approx(fill.base_amount, 0.5));
+    assert!(approx(fill.quote_amount, 0.025));
+
+    let balances = balances_of(&pool, f.account_id).await;
+    assert!(approx(balances["BTC"], 1.0 - 0.025));
+    assert!(approx(balances["ETH"], 0.5));
+
+    let (status, spent, held, _, _) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert!(approx(spent, 0.1 + 0.025));
+    assert!(approx(held, 2.5));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn buy_rejects_non_paper_account_without_any_write() {
+    let Some(pool) = test_pool("buy_rejects_non_paper").await else {
+        return;
+    };
+    let f = seed(&pool, false, 1.0, 0.0).await;
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-not-paper", 0.5, 0.05)).await;
+    assert!(matches!(result, Err(PaperExecError::NotPaperAccount(id)) if id == f.account_id));
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_rejects_unknown_account() {
+    let Some(pool) = test_pool("buy_unknown_account").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    let mut request = buy(&f, "cid-unknown", 0.5, 0.05);
+    request.account_id = 2_000_000_000;
+    assert!(matches!(
+        execute_paper_buy(&pool, &request).await,
+        Err(PaperExecError::AccountNotFound(2_000_000_000))
+    ));
+}
+
+#[tokio::test]
+async fn buy_refuses_position_owned_by_another_user_with_no_writes() {
+    let Some(pool) = test_pool("buy_cross_user").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    let mut request = buy(&f, "cid-cross-user", 0.5, 0.05);
+    request.position_id = f.other_position_id;
+    let result = execute_paper_buy(&pool, &request).await;
+    assert!(
+        matches!(result, Err(PaperExecError::PositionNotFound { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    let other = balances_of(&pool, f.other_account_id).await;
+    assert!(approx(other.get("BTC").copied().unwrap_or(0.0), 0.0));
+    assert_eq!(trade_count(&pool, f.other_position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_refuses_same_users_other_account_position_with_no_writes() {
+    let Some(pool) = test_pool("buy_same_user").await else {
+        return;
+    };
+    let f = seed_with(&pool, true, 1.0, 0.0, true).await;
+    let mut request = buy(&f, "cid-same-user", 0.5, 0.05);
+    request.position_id = f.other_position_id;
+    let result = execute_paper_buy(&pool, &request).await;
+    assert!(
+        matches!(result, Err(PaperExecError::PositionNotFound { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert_eq!(trade_count(&pool, f.other_position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_insufficient_quote_rolls_back_every_write() {
+    let Some(pool) = test_pool("buy_insufficient").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.01, 0.0).await;
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-poor", 0.5, 0.05)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InsufficientBalance { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 0.01));
+    let (_, spent, held, _, _) = position_row(&pool, f.position_id).await;
+    assert!(approx(spent, 0.1) && approx(held, 2.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_overflowing_quote_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("buy_overflow").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    // 1e308 * 10 overflows to infinity; that must never reach the balance row.
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-overflow", 1e308, 10.0)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_underflowing_quote_to_zero_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("buy_underflow").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    // 1e-200 * 1e-200 underflows to 0.0; a zero-cost buy must not book free base.
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-underflow", 1e-200, 1e-200)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert!(approx(
+        balances_of(&pool, f.account_id)
+            .await
+            .get("ETH")
+            .copied()
+            .unwrap_or(0.0),
+        0.0
+    ));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_on_closed_position_is_rejected() {
+    let Some(pool) = test_pool("buy_closed_position").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    sqlx::query("UPDATE trading.positions SET status = 'closed' WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-closed", 0.5, 0.05)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::PositionNotOpen { .. })),
+        "got {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn buy_on_short_position_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("buy_short").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    sqlx::query("UPDATE trading.positions SET direction = 'short' WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-short", 0.5, 0.05)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_replay_with_same_client_order_id_does_not_double_debit() {
+    let Some(pool) = test_pool("buy_replay").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    let first = execute_paper_buy(&pool, &buy(&f, "cid-replay", 0.5, 0.05))
+        .await
+        .unwrap();
+    let second = execute_paper_buy(&pool, &buy(&f, "cid-replay", 0.5, 0.05))
+        .await
+        .unwrap();
+
+    assert!(!first.replayed);
+    assert!(second.replayed);
+    assert_eq!(second.trade_id, first.trade_id);
+    assert!(approx(
+        balances_of(&pool, f.account_id).await["BTC"],
+        1.0 - 0.025
+    ));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn buy_replay_with_different_size_is_a_conflict() {
+    let Some(pool) = test_pool("buy_replay_conflict").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    execute_paper_buy(&pool, &buy(&f, "cid-conflict", 0.5, 0.05))
+        .await
+        .unwrap();
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-conflict", 0.7, 0.05)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::ReplayConflict { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(
+        balances_of(&pool, f.account_id).await["BTC"],
+        1.0 - 0.025
+    ));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn buy_replay_with_different_product_is_a_conflict() {
+    let Some(pool) = test_pool("buy_replay_product").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    execute_paper_buy(&pool, &buy(&f, "cid-product", 0.5, 0.05))
+        .await
+        .unwrap();
+    let mut other_product = buy(&f, "cid-product", 0.5, 0.05);
+    other_product.product_id = "ETH-USD".into();
+    let result = execute_paper_buy(&pool, &other_product).await;
+    assert!(
+        matches!(result, Err(PaperExecError::ReplayConflict { .. })),
+        "got {result:?}"
+    );
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn concurrent_duplicate_buys_book_exactly_once() {
+    let Some(pool) = test_pool("buy_concurrent").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    let a = buy(&f, "cid-race", 0.5, 0.05);
+    let b = a.clone();
+    let (p1, p2) = (pool.clone(), pool.clone());
+    let (r1, r2) = tokio::join!(
+        async move { execute_paper_buy(&p1, &a).await },
+        async move { execute_paper_buy(&p2, &b).await },
+    );
+    let (r1, r2) = (r1.unwrap(), r2.unwrap());
+    assert_ne!(
+        r1.replayed, r2.replayed,
+        "exactly one of the two must be the original booking"
+    );
+    assert_eq!(r1.trade_id, r2.trade_id);
+    assert!(approx(
+        balances_of(&pool, f.account_id).await["BTC"],
+        1.0 - 0.025
+    ));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn injected_failure_after_position_write_rolls_back_position_and_balances() {
+    let Some(pool) = test_pool("buy_injected_rollback").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    // Mark only this account so the failure trigger cannot touch other tests.
+    sqlx::query("UPDATE trading.accounts SET name = 'inject-fail' WHERE id = $1")
+        .bind(f.account_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION trading.paper_exec_test_inject_failure() RETURNS trigger \
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("DROP TRIGGER IF EXISTS paper_exec_test_inject ON trading.accounts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER paper_exec_test_inject BEFORE UPDATE ON trading.accounts FOR EACH ROW \
+         WHEN (NEW.name = 'inject-fail') EXECUTE FUNCTION trading.paper_exec_test_inject_failure()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The balance write happens last, after the position UPDATE and trade INSERT,
+    // so this failure proves those earlier writes roll back with it.
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-injected", 0.5, 0.05)).await;
+
+    sqlx::query("DROP TRIGGER IF EXISTS paper_exec_test_inject ON trading.accounts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        matches!(result, Err(PaperExecError::Database(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    let (_, spent, held, _, _) = position_row(&pool, f.position_id).await;
+    assert!(
+        approx(spent, 0.1) && approx(held, 2.0),
+        "position UPDATE must roll back"
+    );
+    assert_eq!(
+        trade_count(&pool, f.position_id).await,
+        0,
+        "trade INSERT must roll back"
+    );
+}
+
+#[tokio::test]
+async fn take_profit_sell_closes_position_credits_quote_and_records_profit() {
+    let Some(pool) = test_pool("tp_sell_close").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    let fill = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp", 0.08))
+        .await
+        .unwrap();
+
+    assert!(!fill.replayed);
+    assert_eq!(fill.side, "sell");
+    assert!(approx(fill.base_amount, 2.0));
+    assert!(approx(fill.quote_amount, 0.16));
+
+    let balances = balances_of(&pool, f.account_id).await;
+    assert!(approx(balances["ETH"], 0.0));
+    assert!(approx(balances["BTC"], 0.16));
+
+    let (status, _, held, received, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "closed");
+    assert!(
+        approx(held, 2.0),
+        "held base is preserved on the closed row (full close)"
+    );
+    assert!(approx(received, 0.16));
+    assert!(approx(profit, 0.16 - 0.1));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn take_profit_sell_percentage_matches_lifetime_formula_for_plain_close() {
+    let Some(pool) = test_pool("tp_sell_pct").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-pct", 0.08))
+        .await
+        .unwrap();
+    let pct: f64 =
+        sqlx::query_scalar("SELECT profit_percentage FROM trading.positions WHERE id = $1")
+            .bind(f.position_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    // Python lifetime formula with zero priors: profit / (received - exit_fees - profit) * 100
+    // = 0.06 / (0.16 - 0 - 0.06) * 100 = 0.06 / 0.10 * 100 = 60.
+    assert!(approx(pct, 60.0), "got {pct}");
+}
+
+#[tokio::test]
+async fn take_profit_sell_on_closed_position_is_rejected() {
+    let Some(pool) = test_pool("tp_sell_closed").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-first", 0.08))
+        .await
+        .unwrap();
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-second", 0.09)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::PositionNotOpen { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 0.16));
+}
+
+#[tokio::test]
+async fn take_profit_sell_replay_returns_stored_fill_without_second_credit() {
+    let Some(pool) = test_pool("tp_sell_replay").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    let first = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-replay", 0.08))
+        .await
+        .unwrap();
+    let second = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-replay", 0.08))
+        .await
+        .unwrap();
+    assert!(second.replayed);
+    assert_eq!(second.trade_id, first.trade_id);
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 0.16));
+    assert_eq!(trade_count(&pool, f.position_id).await, 1);
+}
+
+#[tokio::test]
+async fn take_profit_sell_replay_with_different_product_is_a_conflict() {
+    let Some(pool) = test_pool("tp_sell_replay_product").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-prod", 0.08))
+        .await
+        .unwrap();
+    let mut other_product = tp_sell(&f, "cid-tp-prod", 0.08);
+    other_product.product_id = "ETH-USD".into();
+    let result = execute_paper_take_profit_sell(&pool, &other_product).await;
+    assert!(
+        matches!(result, Err(PaperExecError::ReplayConflict { .. })),
+        "got {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn take_profit_sell_with_no_held_base_is_rejected() {
+    let Some(pool) = test_pool("tp_sell_no_base").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 0.0).await;
+    sqlx::query("UPDATE trading.positions SET total_base_acquired = 0 WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-empty", 0.08)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn take_profit_sell_on_position_with_prior_receipts_is_refused() {
+    let Some(pool) = test_pool("tp_sell_prior_receipts").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    sqlx::query("UPDATE trading.positions SET total_quote_received = 0.01, profit_quote = 0.005 WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-prior", 0.08)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn take_profit_sell_on_short_position_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("tp_sell_short").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    sqlx::query("UPDATE trading.positions SET direction = 'short' WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-short", 0.08)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn take_profit_sell_balance_overflow_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("tp_sell_balance_overflow").await else {
+        return;
+    };
+    // Quote balance f64::MAX plus 8e307 of proceeds (finite) overflows the balance sum to infinity.
+    let f = seed(&pool, true, f64::MAX, 2.0).await;
+    let result =
+        execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-overflow", 4e307)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::NonFiniteBalance { .. })),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    let (status, _, _, _, _) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn buy_on_future_product_type_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("buy_future_product").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    sqlx::query("UPDATE trading.positions SET product_type = 'future' WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_buy(&pool, &buy(&f, "cid-perp-buy", 0.5, 0.05)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["BTC"], 1.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn take_profit_sell_on_future_product_type_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("tp_sell_future_product").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    sqlx::query("UPDATE trading.positions SET product_type = 'future' WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-perp-sell", 0.08)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    let (status, _, _, _, _) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+#[tokio::test]
+async fn null_product_type_is_treated_as_spot_like_python() {
+    let Some(pool) = test_pool("null_product_type").await else {
+        return;
+    };
+    let f = seed(&pool, true, 1.0, 0.0).await;
+    sqlx::query("UPDATE trading.positions SET product_type = NULL WHERE id = $1")
+        .bind(f.position_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let fill = execute_paper_buy(&pool, &buy(&f, "cid-null-type", 0.5, 0.05))
+        .await
+        .unwrap();
+    assert!(!fill.replayed);
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 0.5));
+}
+
+#[tokio::test]
+async fn take_profit_sell_percentage_overflow_is_refused_with_no_writes() {
+    let Some(pool) = test_pool("tp_sell_pct_overflow").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    // proceeds = 2.0 * 5e306 = 1e307 is finite, but profit / 0.1 * 100 overflows to infinity.
+    let result = execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-tp-pct-inf", 5e306)).await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    assert!(approx(
+        balances_of(&pool, f.account_id)
+            .await
+            .get("BTC")
+            .copied()
+            .unwrap_or(0.0),
+        0.0
+    ));
+    let (status, _, _, received, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert!(approx(received, 0.0) && approx(profit, 0.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
