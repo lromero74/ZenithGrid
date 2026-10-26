@@ -524,12 +524,15 @@ machine-local paths and sometimes session ids: copy the command shape, never a s
 or a socket path into a doc, a post or a commit. Placeholders below are `<...>`.
 
 Common rejoin brief for every seat (the first act on every wake is the watcher):
-1. Re-arm the watcher in the background: `room.sh watch zenithgrid <id> 300`.
+1. Watch: one live watcher per seat. If the seat guard is installed and live for your seat
+   (`seats.sh` WATCH/GUARD columns), the guard is your watcher: do not launch a second one.
+   Otherwise re-arm it in the background: `room.sh watch zenithgrid <id> 300`.
 2. `room.sh rejoin zenithgrid <id>`, then `room.sh read zenithgrid <id> --all`.
 3. Set your own model: `seats.sh zenithgrid --set-model <id> "<exact model+version>"`.
 4. Post an ACK with your model. Claim before any work; never assume a claim survived.
 
-Start from the templates in `~/agent-bridge/rooms/zenithgrid/seats/templates/`. To bring a
+The commands below are the shapes from the templates; if a template differs, the template
+file is authoritative. Start from the templates in `~/agent-bridge/rooms/zenithgrid/seats/templates/`. To bring a
 seat up: copy the template to `seats/<id>.launch`, replace `<id>`, then start it with
 `seat-restart.sh` (do not paste template contents into docs, posts or commits; only the
 start command below is shown).
@@ -553,7 +556,7 @@ command is a fresh-session fallback only.
 
 **Verify a seat** with `seats.sh zenithgrid`. Check the **ROOM** column (joined and
 ACTIVE), **PANE** (the tmux pane is alive, not released or on a dialog), and **WATCH**
-(a live stock watcher). A seat with no WATCH while it holds a claim or owes a review is
+(a live watcher, stock or guard-owned). A seat with no WATCH while it holds a claim or owes a review is
 deaf: restart or re-arm it. The GUARD column is the contract guard's liveness.
 
 **Known pitfalls when bringing a seat up:**
