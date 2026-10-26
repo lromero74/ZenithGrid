@@ -66,6 +66,16 @@ The orchestrator must:
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
    the agent `join`. Retire seats explicitly (push WIP, release claims, stop).
+2a. **Re-read this contract at EVERY watch cycle, then audit.** Every time the
+   orchestrator's watcher wakes (event or heartbeat), the first act after
+   re-arming the watcher is `orchestrator-cycle.sh <room>`: it prints the live
+   orchestrator duties (from `origin/docs/agent-seats`, not from memory) and
+   audits the room against them: one orchestrator, required watchers missing,
+   stalled seats, GO'd work waiting on a merge, unreported models, dead or
+   usage-limited panes (released sessions), missing launch files, unmerged
+   branches, production health, the newest HUMAN instruction. Act on every
+   line it prints before doing anything else. A cycle that skips this is a
+   contract violation, however quiet the room looks.
 2. **Watch the real thing, not just messages.** Room wakes can be missed (the
    Haiku seats missed assignment #5403 until nudged). Periodically read each
    pane (`tmux capture-pane`), nudge idle or stuck seats with a one-line
