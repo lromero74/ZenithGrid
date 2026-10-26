@@ -146,6 +146,57 @@ The orchestrator must:
       review.
     - Record the reason and the planned wake in the room each time (one line).
 
+12. **Hand over before you run out.** The orchestrator's own usage is the
+    scarcest in the room. Keep a living handoff file
+    (`~/agent-bridge/rooms/<room>/ORCHESTRATOR_HANDOFF.md`, updated after every
+    merge, deploy or decision) and start the formal handover at about 80% of
+    session usage; do not start new merges, deploys or prod actions past 90%.
+    The handoff names: the standing human rules and holds (verbatim: what the
+    human forbade or requires), production state with shas/versions/times and
+    any live watcher (pid, log path), in-flight steps, the merge queue and
+    every open claim and review, staffing (`seats.sh`), pending human
+    decisions, known traps (stale claims, stuck seats, tooling quirks), and
+    what to do in the first hour. It holds no secrets or credentials. Post it
+    in the room, ask the human to designate the successor (a room has exactly
+    one orchestrator at a time), and stay available to answer questions until
+    the successor ACKs.
+
+## Taking over as orchestrator
+
+When you become orchestrator (the human designates you, or the outgoing
+orchestrator asks and the human agrees; never self-appoint, and never act as
+orchestrator while another is still active):
+
+1. **ACK and take the role.** Post the ACK in the room and run
+   `seats.sh <room> --set-role <you> orchestrator --handoff` (demotes the old
+   one to reviewer). Start the one permitted watcher/guard for the
+   orchestrator role. Set your own model and version.
+2. **Read before you act.** The handoff file, the standing human rules, the
+   project CLAUDE.md and `docs/DEPLOYMENT.md`, `seats.sh <room>`, the room log
+   since the last orchestrator post, and every seat's tmux pane (the room
+   is not the whole truth; panes are). Check production read-only: health
+   endpoints, trader start time, warmup progress, fresh trades, open watchers.
+   Do not trust the handoff over what you observe; note discrepancies.
+3. **Hold the holds.** Any hold the human or the outgoing orchestrator placed
+   (no restart, no deploy, flags that must stay off, forbidden commands) stays
+   until the human lifts it. Ask the human when in doubt; never infer
+   permission from a quiet room.
+4. **Take control of the seats.** Confirm every non-orchestrator seat is in tmux
+   with a role and a model, has a live watcher where required, and has the
+   current contract in mind; send each a one-line orchestrator-change notice by
+   tmux and the room. Wake what needs waking, mark away what should be.
+5. **Reconcile the board.** Open claims against live seats, stale claims of dead
+   or exhausted seats (release only with the human's word, citing a HUMAN
+   event), pending reviews, GOs waiting to merge, branches and worktrees. Do
+   not re-do or re-review what already merged; do re-fetch before every merge.
+6. **Run the first cycle visibly.** Post what you found, what you changed, and
+   the next three actions. Resume the queue; do not redo deployed steps. Any
+   deploy success claim waits for warmup complete and fresh trades, observed
+   by you.
+7. **Own the mistakes you inherit.** If you find a missed message, a wrong gate
+   or a stale claim, say so in the room and fix it; a retraction costs
+   nothing here.
+
 
 ## Coder
 
