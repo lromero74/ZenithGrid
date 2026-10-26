@@ -404,3 +404,82 @@ fn scoped_dispatch_fails_closed_for_incomplete_scope_and_ambiguous_rows() {
         );
     }
 }
+
+#[test]
+fn scoped_dispatch_fails_closed_when_matching_open_row_has_no_product_identity() {
+    let g = oracle();
+    let c = case(&g, "should_buy", 39);
+    let cfg = config(&g, &c);
+    let inputs = c["inputs"].as_object().cloned().unwrap_or_default();
+    for product_id in [None, Some(String::new())] {
+        let mut signal = map(&c["signal_data"]);
+        let mut rows = vec![ScopedPosition {
+            account_id: Some(10),
+            bot_id: Some(7),
+            product_id,
+            status: Some("open".into()),
+            position: position(&g, &c).unwrap(),
+        }];
+        assert_eq!(
+            evaluate_scoped_intent(
+                &cfg,
+                &mut signal,
+                &mut rows,
+                PositionScope {
+                    account_id: Some(10),
+                    bot_id: Some(7),
+                    product_id: "BTC-USD",
+                },
+                c["balance"].as_f64().unwrap(),
+                &inputs,
+                100.0,
+                1_700_000_000.0,
+            )
+            .unwrap(),
+            TraderIntent::NoAction {
+                reason: "Position scope has an ambiguous open row".into()
+            },
+        );
+    }
+}
+
+#[test]
+fn closed_or_provably_foreign_row_without_product_identity_allows_base_entry() {
+    let g = oracle();
+    let c = case(&g, "should_buy", 0);
+    let cfg = config(&g, &c);
+    let inputs = c["inputs"].as_object().cloned().unwrap_or_default();
+    for (account_id, bot_id, status) in [
+        (Some(10), Some(7), "closed"),
+        (Some(11), Some(7), "open"),
+        (Some(10), Some(8), "open"),
+    ] {
+        let mut signal = map(&c["signal_data"]);
+        let mut rows = vec![ScopedPosition {
+            account_id,
+            bot_id,
+            product_id: None,
+            status: Some(status.into()),
+            position: Position::default(),
+        }];
+
+        assert!(matches!(
+            evaluate_scoped_intent(
+                &cfg,
+                &mut signal,
+                &mut rows,
+                PositionScope {
+                    account_id: Some(10),
+                    bot_id: Some(7),
+                    product_id: "BTC-USD",
+                },
+                c["balance"].as_f64().unwrap(),
+                &inputs,
+                100.0,
+                1_700_000_000.0,
+            )
+            .unwrap(),
+            TraderIntent::Buy { .. }
+        ));
+    }
+}

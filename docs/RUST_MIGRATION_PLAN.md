@@ -422,10 +422,12 @@ remain open; keep their order and acceptance evidence current as work lands.
   dispatcher routes a matching open position through the existing DCA evaluator
   first, then falls through to the existing exit evaluator when no safety order
   executes. Its scoped selector requires account, bot, product, and open status;
-  scoped dispatch returns no action for incomplete identity or an ambiguous
-  potentially open row, so it cannot fall through to a base entry. It still has no database
-  or runtime caller. At runtime wiring, compose base-entry admission and
-  position budget with the existing `decide_new_position` and `allocate_budget`
+  scoped dispatch returns no action for incomplete request scope or a
+  potentially open row with ambiguous identity (including a missing or empty
+  product on the matching account and bot), so it cannot fall through to a base
+  entry. It still has no database or runtime caller. At runtime wiring, compose
+  base-entry admission and position budget with the existing
+  `decide_new_position` and `allocate_budget`
   helpers, and load/filter positions with the account-scoped database query.
   This dispatcher remains limited to the indicator-based long spot strategy;
   shorts, perps, and runtime state propagation stay open. Then connect the
