@@ -615,3 +615,230 @@ class TestWorkconservingAccountFairness:
         budget = self._budget()
         rebalance_rest_budget(budget, self._account_pipeline("acct-A-user-1", 20), {}, at=NOW)
         assert set(budget.snapshot()["owner_limits"]) == {"repair", "canonical", "parity", "replay"}
+
+
+class TestDelistedProductQuarantine:
+    """Delisted products stop being polled for a TTL (poll-noise fix).
+
+    Confirmation reuses DeadProductTracker (no second 404 classifier). A
+    quarantined product is dropped from repair pending, logged once when it
+    enters quarantine, and re-eligible after the TTL. Market data is
+    account-agnostic, so nothing here is keyed by account."""
+
+    def _quarantine(self):
+        from app.market_stream.repair_coordination import DelistedProductQuarantine
+        return DelistedProductQuarantine(ttl_seconds=6 * 3600)
+
+    def test_add_reports_new_quarantine_once(self):
+        quarantine = self._quarantine()
+        assert quarantine.add("FIL-BTC", now=1000.0) is True
+        assert quarantine.add("FIL-BTC", now=1001.0) is False
+
+    def test_quarantine_holds_for_ttl_then_expires(self):
+        quarantine = self._quarantine()
+        quarantine.add("GRT-BTC", now=1000.0)
+        assert quarantine.is_quarantined("GRT-BTC", now=1000.0 + 6 * 3600 - 1)
+        assert not quarantine.is_quarantined("GRT-BTC", now=1000.0 + 6 * 3600)
+
+    def test_filter_pending_drops_only_quarantined_products(self):
+        quarantine = self._quarantine()
+        quarantine.add("OMNI-USD", now=1000.0)
+        pending = {("OMNI-USD", "ONE_MINUTE"): 5, ("OMNI-USD", "ONE_HOUR"): 3, ("BTC-USD", "ONE_MINUTE"): 5}
+        assert quarantine.filter_pending(pending, now=1001.0) == {("BTC-USD", "ONE_MINUTE"): 5}
+        assert quarantine.filter_pending(pending, now=1000.0 + 6 * 3600) == pending
+
+    def test_sync_quarantines_confirmed_dead_products_once(self):
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, DeadProductTracker
+        tracker = DeadProductTracker()
+        quarantine = self._quarantine()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("COMP-BTC", "400 INVALID_ARGUMENT valid product_id is required")
+        assert quarantine.sync(tracker, now=1000.0, fresh_products={"COMP-BTC"}) == ["COMP-BTC"]
+        assert quarantine.sync(tracker, now=1060.0, fresh_products={"COMP-BTC"}) == []
+        assert quarantine.is_quarantined("COMP-BTC", now=1060.0)
+
+    def test_sync_does_not_quarantine_unconfirmed_products(self):
+        from app.market_stream.repair_coordination import DeadProductTracker
+        tracker = DeadProductTracker()
+        tracker.note_failure("IOTX-USD", "404 NOT_FOUND")
+        assert self._quarantine().sync(tracker, now=1000.0, fresh_products={"IOTX-USD"}) == []
+
+    def test_expired_quarantine_is_not_renewed_without_fresh_failure(self):
+        """Regression (codex P2 on bd5a4858): a deferred, expired product must not be
+        re-quarantined by a stale tracker verdict when an unrelated product completes."""
+        from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, DeadProductTracker
+        tracker = DeadProductTracker()
+        quarantine = self._quarantine()
+        for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+            tracker.note_failure("OLD-USD", "404 NOT_FOUND")
+        t0 = 1000.0
+        ttl = 6 * 3600
+        assert quarantine.sync(tracker, now=t0, fresh_products={"OLD-USD"}) == ["OLD-USD"]
+        # TTL lapses: OLD is admitted again, but the batch defers it while BTC completes.
+        after = t0 + ttl
+        pending = quarantine.filter_pending({("OLD-USD", "ONE_MINUTE"): 5, ("BTC-USD", "ONE_MINUTE"): 5}, now=after)
+        assert ("OLD-USD", "ONE_MINUTE") in pending
+        # Cycle outcome: BTC completed, OLD deferred (no error, no probe). Nothing fresh for OLD.
+        assert quarantine.sync(tracker, now=after + 60, fresh_products=set()) == []
+        assert not quarantine.is_quarantined("OLD-USD", now=after + 60)
+        # The retry is not starved: when OLD is actually probed and fails again, it re-quarantines.
+        assert quarantine.sync(tracker, now=after + 120, fresh_products={"OLD-USD"}) == ["OLD-USD"]
+
+
+T0 = datetime(2026, 10, 26, 12, 0, tzinfo=timezone.utc)
+CYCLE_SECONDS = 300
+BTC_KEY = ("BTC-USD", "ONE_MINUTE")
+
+
+class _LoopClock:
+    """Drives the repair loop's clock (repair_coordination reads datetime.now once per cycle)."""
+
+    def __init__(self, monkeypatch, start):
+        from app.market_stream import repair_coordination
+
+        self.now = start
+        clock = self
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock.now
+
+        monkeypatch.setattr(repair_coordination, "datetime", _Frozen)
+
+    def advance(self, seconds):
+        from datetime import timedelta
+
+        self.now = self.now + timedelta(seconds=seconds)
+
+
+def _loop_supervisor(monkeypatch, *, pending, backfill_results, cycles, start=T0):
+    """Run _repair_candles for `cycles` iterations; return (supervisor, backfill, clock)."""
+    from app.market_stream.repair_coordination import DeadProductTracker, DelistedProductQuarantine
+
+    clock = _LoopClock(monkeypatch, start)
+    pipeline = MagicMock()
+    pipeline.get_repair_requirements.side_effect = lambda *, now=None: dict(pending)
+    pipeline.get_gap_requirements.side_effect = lambda *, restart_only=False: {}
+    pipeline.get_repair_fences.side_effect = lambda keys: {key: None for key in keys}
+    pipeline.get_repair_gap_windows.side_effect = lambda keys, *, now=None: {}
+    pipeline.get_restart_repair_prior_candles.return_value = {}
+    pipeline.apply_backfill = AsyncMock(return_value={})
+    backfill = AsyncMock()
+    backfill.backfill_requirements.side_effect = backfill_results
+    iterations = 0
+
+    async def sleep(seconds):
+        nonlocal iterations
+        iterations += 1
+        clock.advance(CYCLE_SECONDS)
+        if iterations == cycles:
+            raise asyncio.CancelledError
+
+    supervisor = CoinbaseStreamSupervisor(
+        StreamMarketDataConfig(enabled=True), redis=AsyncMock(), candle_pipeline=pipeline,
+        requirement_loader=MagicMock(), backfill=backfill, sleep=sleep,
+    )
+    # Fresh per-run state: the supervisor otherwise shares the module-global dead tracker.
+    supervisor._dead_tracker = DeadProductTracker()
+    supervisor._delisted_quarantine = DelistedProductQuarantine()
+    return supervisor, backfill, clock
+
+
+def _result(*, completed=(), deferred=(), errors=None):
+    return RequirementBackfillResult(
+        completed={key: () for key in completed}, deferred=tuple(deferred), errors=errors or {},
+        request_count=1, coverage_windows={}, authoritative_empty_starts={},
+    )
+
+
+def _polled_keys(backfill, call_index):
+    return set(backfill.backfill_requirements.call_args_list[call_index].args[0])
+
+
+@pytest.mark.asyncio
+async def test_loop_suppresses_confirmed_dead_product_during_quarantine(monkeypatch, caplog):
+    """Wiring: confirmed-dead is quarantined by the loop, dropped from pending, and logged once."""
+    from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+
+    dead_error = {DEAD: "404 NOT_FOUND"}
+    failing = _result(completed=[BTC_KEY], errors=dead_error)
+    supervisor, backfill, _clock = _loop_supervisor(
+        monkeypatch,
+        pending={DEAD: 5, BTC_KEY: 5},
+        backfill_results=[failing] * (DEAD_PRODUCT_CONFIRM_CYCLES + 3),
+        cycles=DEAD_PRODUCT_CONFIRM_CYCLES + 3,
+    )
+    with caplog.at_level("WARNING"), pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    # Polled every cycle until confirmed, then never again while quarantined.
+    assert all(DEAD in _polled_keys(backfill, i) for i in range(DEAD_PRODUCT_CONFIRM_CYCLES))
+    for i in range(DEAD_PRODUCT_CONFIRM_CYCLES, backfill.backfill_requirements.await_count):
+        assert DEAD not in _polled_keys(backfill, i)
+        assert BTC_KEY in _polled_keys(backfill, i)
+    quarantined_logs = [r for r in caplog.records if "quarantined delisted product" in r.getMessage()]
+    assert len(quarantined_logs) == 1
+    assert quarantined_logs[0].levelname == "WARNING"
+
+
+@pytest.mark.asyncio
+async def test_loop_expired_deferred_product_stays_eligible_until_a_real_failure(monkeypatch):
+    """Regression for codex P2 #7475 at loop level: an expired, deferred product is not
+    re-quarantined by a stored verdict; only its own fresh 404 renews the quarantine."""
+    from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES
+
+    results = [
+        _result(completed=[BTC_KEY], deferred=[DEAD]),  # DEAD expired: polled, budget defers it
+        _result(completed=[BTC_KEY], errors={DEAD: "404 NOT_FOUND"}),  # now really probed and 404s
+    ]
+    supervisor, backfill, clock = _loop_supervisor(
+        monkeypatch, pending={DEAD: 5, BTC_KEY: 5}, backfill_results=results, cycles=2,
+    )
+    for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+        supervisor._dead_tracker.note_failure(DEAD[0], "404 NOT_FOUND")
+    supervisor._delisted_quarantine.add(DEAD[0], now=T0.timestamp() - 7 * 3600)
+    seen_before_second_cycle = {}
+
+    async def observed_backfill(pending, **kwargs):
+        index = backfill.backfill_requirements.await_count - 1
+        if index == 1:
+            # State after cycle 1 (deferred, no fresh failure), before cycle 2 decides anything.
+            seen_before_second_cycle["quarantined"] = supervisor._delisted_quarantine.is_quarantined(
+                DEAD[0], now=clock.now.timestamp(),
+            )
+        return results[index]
+
+    backfill.backfill_requirements.side_effect = observed_backfill
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert DEAD in _polled_keys(backfill, 0)  # expired -> eligible again
+    assert seen_before_second_cycle == {"quarantined": False}  # not renewed by stored verdict
+    # Cycle 2's own fresh 404 renews the quarantine.
+    assert supervisor._delisted_quarantine.is_quarantined(DEAD[0], now=clock.now.timestamp())
+
+
+@pytest.mark.asyncio
+async def test_loop_success_after_ttl_leaves_a_product_listed(monkeypatch):
+    """A product polled after its TTL and answering OK is not quarantined and stays unconfirmed."""
+    from app.market_stream.repair_coordination import DEAD_PRODUCT_CONFIRM_CYCLES, DelistedProductQuarantine
+
+    supervisor, backfill, _clock = _loop_supervisor(
+        monkeypatch,
+        pending={DEAD: 5, BTC_KEY: 5},
+        backfill_results=[_result(completed=[DEAD, BTC_KEY])],
+        cycles=1,
+    )
+    for _ in range(DEAD_PRODUCT_CONFIRM_CYCLES):
+        supervisor._dead_tracker.note_failure(DEAD[0], "404 NOT_FOUND")
+    supervisor._delisted_quarantine = DelistedProductQuarantine()
+    supervisor._delisted_quarantine.add(DEAD[0], now=T0.timestamp() - 7 * 3600)
+
+    with pytest.raises(asyncio.CancelledError):
+        await supervisor._repair_candles()
+
+    assert DEAD in _polled_keys(backfill, 0)
+    assert not supervisor._delisted_quarantine.is_quarantined(DEAD[0], now=T0.timestamp())
+    assert not supervisor._dead_tracker.confirmed(DEAD[0])
