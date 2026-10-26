@@ -343,6 +343,84 @@ fn unhealed_live_gaps_matches_python_golden() {
     }
 }
 
+/// Targeted work-conserving allowance vectors (T-rest-budget-workconserving):
+/// same vectors as Python's TestWorkconservingRepairAllowance, replayed
+/// against the Rust port. Fails on the unported code (live-gap repairs
+/// hard-capped at 12) and passes once the allowance is ported.
+#[test]
+fn workconserving_allowance_matches_python_vectors() {
+    let cases = golden();
+    let cases: Vec<&Value> = cases
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "rebalance_workconserving")
+        .collect();
+    assert_eq!(cases.len(), 6, "workconserving fixture shrank");
+
+    // Hardcoded Python-test expectations per tag: repair/canonical splits the
+    // fixture must also carry (guard against fixture and port drifting together).
+    let expected = |tag: &str| match tag {
+        "twenty" => (20, 277),
+        "hundred" => (24, 273),
+        "tight" => (15, 12),
+        "throttled" => (12, 225),
+        "single" | "single_boost" => (12, 285),
+        other => panic!("unknown workconserving tag {other}"),
+    };
+
+    for case in cases {
+        let tag = case["tag"].as_str().unwrap();
+        let ctx = format!("workconserving case {tag}");
+        let (mut budget, budget_now) = rebuild_budget(case);
+
+        let before = budget.snapshot(budget_now);
+        assert_eq!(before, case["budget_before"], "{ctx}: budget_before");
+
+        let gaps = series_set(&case["gaps"]);
+        let restart_gaps = series_set(&case["restart_gaps"]);
+        let stuck_live_gap_keys = series_set(&case["stuck_live_gap_keys"]);
+        let pending = series_map_i64(&case["pending"]);
+        let not_before = series_map_f64(&case["not_before"]);
+        let checked_at = parse_epoch(case["at"].as_str().unwrap());
+
+        let inputs = RebalanceInputs {
+            gaps: &gaps,
+            restart_gaps: &restart_gaps,
+            stuck_live_gap_keys: &stuck_live_gap_keys,
+            pending: &pending,
+            not_before: &not_before,
+            checked_at,
+            restart_recovery_pending: case["restart_recovery_pending"].as_bool().unwrap(),
+            recovery_exercise_pending: case["recovery_exercise_pending"].as_bool().unwrap(),
+            canonical_product_count: case["canonical_product_count"].as_i64().unwrap(),
+            warmup_boost_enabled: case["warmup_boost_enabled"].as_bool().unwrap(),
+            warmup_canonical_reserve_per_minute: case["warmup_canonical_reserve_per_minute"]
+                .as_i64()
+                .unwrap(),
+        };
+
+        let result = rebalance_rest_budget(&mut budget, budget_now, &inputs);
+        assert!(result.is_ok(), "{ctx}: {:?}", result.err());
+        let after = budget.snapshot(budget_now);
+        assert_eq!(
+            after["owner_limits"], case["owner_limits"],
+            "{ctx}: owner_limits"
+        );
+        let (repair, canonical) = expected(tag);
+        assert_eq!(
+            (
+                after["owner_limits"]["repair"].as_i64().unwrap(),
+                after["owner_limits"]["canonical"].as_i64().unwrap()
+            ),
+            (repair, canonical),
+            "{ctx}: hardcoded Python-test split"
+        );
+        assert_eq!(after["owner_limits"]["parity"], json!(0), "{ctx}: parity");
+        assert_eq!(after["owner_limits"]["replay"], json!(3), "{ctx}: replay");
+    }
+}
+
 #[test]
 fn telemetry_matches_python_golden() {
     let cases = golden();

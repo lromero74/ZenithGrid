@@ -184,9 +184,68 @@ def telemetry_case(rng):
     return {"kind": "telemetry", "ops": ops}
 
 
+def workconserving_case(*, tag, cap, n_gaps, reserve, rate_limit_advances=(), boost=False,
+                        product_count=0):
+    """Targeted work-conserving allowance vector (T-rest-budget-workconserving).
+
+    Same vectors as TestWorkconservingRepairAllowance in
+    backend/tests/market_stream/test_repair_coordination.py. Schema matches
+    rebalance_case plus a tag; kind is distinct so the pre-existing golden
+    test ignores these and the targeted Rust test owns them.
+    """
+    t = [1000.0]
+    budget = StreamRestRequestBudget(max_requests_per_minute=cap, min_interval_seconds=60 / cap,
+                                     clock=lambda: t[0], recovery_interval_seconds=30.0)
+    clock_ops = []
+    for advance in rate_limit_advances:
+        budget.record_rate_limit()
+        clock_ops.append([t[0], advance])
+        t[0] += advance
+    gaps = [(f"GAP{i}-USD", "ONE_MINUTE") for i in range(n_gaps)]
+    pending = {k: 20 for k in gaps}
+    flags = {
+        "stuck_live_gap_keys": [],
+        "restart_recovery_pending": False,
+        "recovery_exercise_pending": False,
+        "canonical_product_count": product_count,
+        "warmup_boost_enabled": boost,
+        "warmup_canonical_reserve_per_minute": reserve,
+    }
+    record = {"kind": "rebalance_workconserving", "tag": tag, "cap": cap, "clock_start": 1000.0,
+              "rate_limits": clock_ops, "budget_now": t[0], "budget_before": budget.snapshot(),
+              "gaps": key_list(gaps), "restart_gaps": [], "pending": pairs(pending),
+              "not_before": [], "at": NOW.isoformat(),
+              **{k: (key_list(v) if k == "stuck_live_gap_keys" else v) for k, v in flags.items()}}
+    try:
+        rebalance_rest_budget(budget, FakePipeline(gaps, [], pending), {}, at=NOW, **flags)
+        record["owner_limits"] = budget.snapshot()["owner_limits"]
+    except ValueError as exc:
+        record["error"] = str(exc)
+    return record
+
+
+def workconserving_cases():
+    return [
+        # Base 12 + 8 (one per waiting gap beyond base, headroom allows it).
+        workconserving_case(tag="twenty", cap=300, n_gaps=20, reserve=0),
+        # Demand 88 capped by EXTRA_MAX: 12 + 12.
+        workconserving_case(tag="hundred", cap=300, n_gaps=100, reserve=0),
+        # Tight cap: available 27, base 12, reserve 12 -> extra capped at 3.
+        workconserving_case(tag="tight", cap=30, n_gaps=30, reserve=12, boost=True),
+        # 429 feedback (cooldown still active) fails closed to the base 12.
+        workconserving_case(tag="throttled", cap=300, n_gaps=20, reserve=0,
+                            rate_limit_advances=(0.0,)),
+        # One waiting gap never exceeds the base, on either profile.
+        workconserving_case(tag="single", cap=300, n_gaps=1, reserve=0, product_count=150),
+        workconserving_case(tag="single_boost", cap=300, n_gaps=1, reserve=12, boost=True,
+                            product_count=150),
+    ]
+
+
 def main():
     rng = random.Random(20260927)
     cases = [rebalance_case(rng) for _ in range(1500)]
+    cases += workconserving_cases()
     cases += [select_case(rng) for _ in range(400)]
     cases += [backoff_case(rng) for _ in range(400)]
     cases += [telemetry_case(rng) for _ in range(150)]

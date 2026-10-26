@@ -462,3 +462,156 @@ class TestDeadProductTrackerCycle:
         tracker.note_cycle({}, completed_keys=set(), quiet_keys={("OMNI-USD", "ONE_MINUTE")})
         assert not tracker.confirmed("OMNI-USD")
         assert tracker._strikes == {}
+
+
+def _live_gaps(n):
+    return {(f"GAP{i}-USD", "ONE_MINUTE"): 20 for i in range(n)}
+
+
+class TestWorkconservingRepairAllowance:
+    """Bounded work-conserving live-gap repair allowance (T-rest-budget-workconserving).
+
+    Spare global REST capacity serves live-gap repairs beyond the unconditional
+    12/min, under the global cap/pacer/429 feedback, with an explicit canonical
+    reserve. No profile flip: works with conservative (reserve floor 1) and
+    standard (profile reserve) parameters alike.
+    """
+
+    def _budget(self, maximum=300):
+        return StreamRestRequestBudget(max_requests_per_minute=maximum, min_interval_seconds=0.2)
+
+    def test_unused_capacity_lets_repairs_exceed_base_up_to_bounded_allowance(self):
+        budget = self._budget()
+        gaps = _live_gaps(20)
+        rebalance_rest_budget(
+            budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        # Base 12 + 8 (one per waiting gap beyond base, headroom allows it).
+        assert budget.snapshot()["owner_limits"] == {"repair": 20, "canonical": 277, "parity": 0, "replay": 3}
+
+    def test_allowance_is_bounded_by_extra_max(self):
+        budget = self._budget()
+        gaps = _live_gaps(100)
+        rebalance_rest_budget(
+            budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        from app.market_stream.repair_coordination import (
+            STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX,
+        )
+        assert budget.snapshot()["owner_limits"]["repair"] == (
+            12 + STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX
+        )
+
+    def test_canonical_reserve_is_never_starved(self):
+        budget = self._budget(maximum=30)
+        gaps = _live_gaps(30)
+        rebalance_rest_budget(
+            budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=True,
+            warmup_canonical_reserve_per_minute=12,
+        )
+        limits = budget.snapshot()["owner_limits"]
+        # available 27, base 12, reserve 12 -> extra capped at 3.
+        assert limits == {"repair": 15, "canonical": 12, "parity": 0, "replay": 3}
+
+    def test_rate_limit_feedback_shrinks_allowance_immediately(self):
+        gaps = _live_gaps(20)
+        healthy = self._budget()
+        rebalance_rest_budget(
+            healthy, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        assert healthy.snapshot()["owner_limits"]["repair"] == 20
+        throttled = self._budget()
+        throttled.record_rate_limit()
+        rebalance_rest_budget(
+            throttled, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        assert throttled.snapshot()["owner_limits"]["repair"] == 12
+
+    def test_saturated_window_leaves_no_allowance(self):
+        budget = self._budget(maximum=30)
+        gaps = _live_gaps(30)
+        for _ in range(35):
+            budget._request_times.append(1_000_000.0)
+        rebalance_rest_budget(
+            budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        assert budget.snapshot()["owner_limits"]["repair"] == 12
+
+    def test_single_live_gap_stays_byte_identical_on_both_profiles(self):
+        for boost, reserve in ((False, 0), (True, 12)):
+            budget = self._budget()
+            gaps = _live_gaps(1)
+            rebalance_rest_budget(
+                budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+                canonical_product_count=150, warmup_boost_enabled=boost,
+                warmup_canonical_reserve_per_minute=reserve,
+            )
+            assert budget.snapshot()["owner_limits"] == {
+                "repair": 12, "canonical": 285, "parity": 0, "replay": 3,
+            }
+
+    def test_unknown_budget_usage_fails_closed(self):
+        from unittest.mock import MagicMock
+        budget = MagicMock(spec=StreamRestRequestBudget)
+        budget.max_requests_per_minute = 300
+        gaps = _live_gaps(20)
+        rebalance_rest_budget(
+            budget, _Pipeline(set(gaps), dict(gaps)), {}, at=NOW,
+            canonical_product_count=0, warmup_boost_enabled=False,
+            warmup_canonical_reserve_per_minute=0,
+        )
+        budget.set_owner_limits.assert_called_once_with(repair=12, canonical=285, parity=0, replay=3)
+
+
+class TestWorkconservingAccountFairness:
+    """rebalance_rest_budget is stream-global: it takes no account/user input,
+    keeps no per-account state, and fully recomputes the split every call, so
+    one account's backlog can never bleed into another's (HARD RULE)."""
+
+    def _budget(self):
+        return StreamRestRequestBudget(max_requests_per_minute=300, min_interval_seconds=0.2)
+
+    def _account_pipeline(self, account_id, n):
+        gaps = {(f"{account_id}-GAP{i}", "ONE_MINUTE"): 20 for i in range(n)}
+        pipeline = _Pipeline(set(gaps), dict(gaps))
+        pipeline.account_id = account_id
+        return pipeline
+
+    def test_identical_global_state_gives_identical_split_for_any_account(self):
+        heavy_a = self._account_pipeline("acct-A-user-1", 20)
+        heavy_b = self._account_pipeline("acct-B-user-1", 20)
+        budget_a, budget_b = self._budget(), self._budget()
+        rebalance_rest_budget(budget_a, heavy_a, {}, at=NOW)
+        rebalance_rest_budget(budget_b, heavy_b, {}, at=NOW)
+        assert budget_a.snapshot()["owner_limits"] == budget_b.snapshot()["owner_limits"]
+        assert budget_a.snapshot()["owner_limits"]["repair"] == 20
+
+    def test_heavy_account_leaves_no_residue_for_next_account(self):
+        shared = self._budget()
+        rebalance_rest_budget(shared, self._account_pipeline("acct-A-user-1", 20), {}, at=NOW)
+        assert shared.snapshot()["owner_limits"]["repair"] == 20
+        rebalance_rest_budget(shared, self._account_pipeline("acct-B-user-2", 1), {}, at=NOW)
+        fresh = self._budget()
+        rebalance_rest_budget(fresh, self._account_pipeline("acct-B-user-2", 1), {}, at=NOW)
+        assert shared.snapshot()["owner_limits"] == fresh.snapshot()["owner_limits"]
+        assert shared.snapshot()["owner_limits"]["repair"] == 12
+
+    def test_split_carries_no_account_keyed_state(self):
+        import inspect
+        from app.market_stream import repair_coordination
+        params = inspect.signature(repair_coordination.rebalance_rest_budget).parameters
+        assert not [name for name in params if "account" in name or "user" in name]
+        budget = self._budget()
+        rebalance_rest_budget(budget, self._account_pipeline("acct-A-user-1", 20), {}, at=NOW)
+        assert set(budget.snapshot()["owner_limits"]) == {"repair", "canonical", "parity", "replay"}
