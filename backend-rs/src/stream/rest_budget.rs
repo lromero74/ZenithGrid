@@ -23,6 +23,14 @@ pub const STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE: i64 = 1;
 pub const STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE: i64 = 1;
 pub const STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE: i64 = 12;
 pub const STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE: i64 = 12;
+/// Bounded work-conserving allowance for live-gap repairs: one extra request
+/// per waiting live gap beyond the unconditional base, at most this many.
+/// (Mirrors repair_coordination.STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX.)
+pub const STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX: i64 = 12;
+/// Floor canonical never drops below while the allowance borrows: even the
+/// conservative profile (whose warmup reserve is 0) keeps finalization alive.
+/// (Mirrors repair_coordination.STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM.)
+pub const STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM: i64 = 1;
 pub const STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE: i64 = 1;
 pub const STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE: i64 = 120;
 const SHARED_REST_RESERVE_SCRIPT: &str = r#"
@@ -285,10 +293,21 @@ impl StreamRestRequestBudget {
         Ok(Ok(()))
     }
 
-    pub fn snapshot(&self, now: f64) -> Value {
-        let cooldown = self.last_rate_limit_at.map_or(0.0, |last| {
+    /// Raw trailing-window request count, unpruned like Python's snapshot field
+    /// (pruning happens on reserve, not on read).
+    pub fn window_request_count(&self) -> i64 {
+        self.request_times.len() as i64
+    }
+
+    /// Seconds until the 429 cooldown lifts (same rounding as `snapshot`).
+    pub fn cooldown_remaining_seconds(&self, now: f64) -> f64 {
+        self.last_rate_limit_at.map_or(0.0, |last| {
             py_round((last + self.rate_limit_cooldown_seconds - now).max(0.0), 3)
-        });
+        })
+    }
+
+    pub fn snapshot(&self, now: f64) -> Value {
+        let cooldown = self.cooldown_remaining_seconds(now);
         let by = |values: &[i64; 4]| -> serde_json::Map<String, Value> {
             OWNERS
                 .iter()

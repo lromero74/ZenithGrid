@@ -178,6 +178,68 @@ def stuck_live_gaps(unhealed: dict[tuple[str, str], int]) -> set[tuple[str, str]
     return {key for key, count in unhealed.items() if count >= LIVE_GAP_STUCK_ATTEMPTS}
 
 
+# Bounded work-conserving allowance for live-gap repairs: when many live gaps
+# wait while global REST capacity sits unused, repair may borrow above the
+# unconditional base (one extra request per waiting gap beyond base) up to
+# this max. The base stays unconditional and canonical keeps its reserve, so
+# a zero/unused allowance leaves the split byte-identical on every profile.
+STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX = 12
+# Floor canonical never drops below while the allowance borrows: even the
+# conservative profile (whose warmup reserve is 0) keeps finalization alive.
+STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM = 1
+
+
+def live_gap_repair_workconserving_extra(
+    *,
+    base_repair: int,
+    live_gap_count: int,
+    budget_snapshot: Mapping[str, Any],
+    max_requests_per_minute: int,
+    canonical_reserve: int,
+    available: int,
+) -> int:
+    """Extra live-gap repair requests fundable from unused global capacity.
+
+    Work-conserving: one extra request per waiting live gap beyond the
+    unconditional base, bounded by the extra max, the trailing-60s global
+    headroom, and whatever remains after the explicit canonical reserve —
+    always under the existing global cap (repair + canonical + replay still
+    sums to at most the effective maximum). Any 429/pacer feedback (a
+    throttled effective limit or a nonzero cooldown) or unreadable usage
+    fails closed to zero, leaving the base split byte-identical.
+    """
+    if base_repair < 0 or live_gap_count <= base_repair:
+        return 0
+    if not isinstance(budget_snapshot, Mapping):
+        return 0
+    effective = budget_snapshot.get("effective_max_requests_per_minute")
+    if not isinstance(effective, int) or isinstance(effective, bool) or effective <= 0:
+        effective = max_requests_per_minute
+    if not isinstance(max_requests_per_minute, int) or isinstance(max_requests_per_minute, bool):
+        return 0
+    if effective < max_requests_per_minute:
+        return 0
+    window_requests = budget_snapshot.get("window_requests")
+    if not isinstance(window_requests, int) or isinstance(window_requests, bool) or window_requests < 0:
+        return 0
+    cooldown = budget_snapshot.get("cooldown_remaining_seconds")
+    if isinstance(cooldown, bool):
+        return 0
+    if isinstance(cooldown, (int, float)) and cooldown > 0:
+        return 0
+    headroom = effective - window_requests
+    if headroom <= 0:
+        return 0
+    if not isinstance(canonical_reserve, int) or isinstance(canonical_reserve, bool) or canonical_reserve < 0:
+        canonical_reserve = 0
+    reserve = max(canonical_reserve, STREAM_LIVE_GAP_REPAIR_CANONICAL_RESERVE_MINIMUM)
+    room = available - base_repair - reserve
+    if room <= 0:
+        return 0
+    demand = live_gap_count - base_repair
+    return max(0, min(STREAM_LIVE_GAP_REPAIR_WORKCONSERVING_EXTRA_MAX, demand, headroom, room))
+
+
 def rebalance_rest_budget(
     rest_budget: Any,
     candle_pipeline: Any,
@@ -220,9 +282,25 @@ def rebalance_rest_budget(
     available = maximum - replay
     if recovery_exercise_pending and live_repair_pending:
         repair = min(STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE, available - 1)
+        repair += live_gap_repair_workconserving_extra(
+            base_repair=repair,
+            live_gap_count=sum(1 for key in pending if key in live_gaps),
+            budget_snapshot=budget_snapshot,
+            max_requests_per_minute=rest_budget.max_requests_per_minute,
+            canonical_reserve=warmup_canonical_reserve_per_minute,
+            available=available,
+        )
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif live_repair_pending:
         repair = min(STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE, available - 1)
+        repair += live_gap_repair_workconserving_extra(
+            base_repair=repair,
+            live_gap_count=sum(1 for key in pending if key in live_gaps),
+            budget_snapshot=budget_snapshot,
+            max_requests_per_minute=rest_budget.max_requests_per_minute,
+            canonical_reserve=warmup_canonical_reserve_per_minute,
+            available=available,
+        )
         rest_budget.set_owner_limits(repair=repair, canonical=available - repair, parity=0, replay=replay)
     elif restart_recovery_pending and restart_repair_pending:
         canonical = min(
