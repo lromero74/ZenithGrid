@@ -4,6 +4,24 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+## 2026-10-25 UTC interval-trigger fix in save-history candidate
+
+- On `perf/save-history-linear-merge`, the existing non-UTC scheduler
+  regression failed before the fix: under mocked `America/Los_Angeles`,
+  `domain_blacklist` and `debt_ceiling_monitor` were scheduled about seven
+  days and one hour out instead of within one interval. The reviewed fix from
+  `fix/python-full-send-budget-20261025` pins every explicit `IntervalTrigger`
+  to UTC via `_utc_interval_trigger`; the candidate's existing regression then
+  passed. Scheduler tests passed 21/21.
+- Updated the symbol registry for `_utc_interval_trigger` and added an
+  Unreleased changelog entry. The selected critical-path gate passed Python
+  (9,885 passed, 89 skipped, 3 xfailed), all Rust test binaries, and parity
+  (2,326 passed). Flake8, version consistency, registry verification, and
+  staged/working diff checks passed.
+- Release-lineage check reports that this existing branch would introduce 70
+  main-only commits into `release/v3.x`; no branch history was changed. No
+  commit, push, or production action was performed.
+
 ## 2026-10-25 route lease renewal performance candidate
 
 - The candidate was committed as `9c53a7f024fab8cd86c245a77b3c62c0405d6195`
@@ -3499,3 +3517,41 @@ shared list so agents can see them. State:
   the symmetric domains and explicit zero ticks. This points to an already
   open browser tab retaining its earlier bundle; ask for a hard reload before
   changing chart code. No app service restart was done.
+
+## 2026-10-25 09:33 UTC shared history-merge candidate
+
+- Resumed backend performance work in isolated worktree
+  `.claude/worktrees/save-history-linear-merge` on
+  `perf/save-history-linear-merge`, based on current `origin/main`
+  `923db0050`. The Python and Rust full-send Lua scripts are kept byte-identical.
+- Clean sorted, non-stale windows use a linear two-pointer merge instead of
+  allocating a start map and sorting all keys. Stale, corrupt, duplicate, and
+  unordered cases keep the prior sorted fallback. The latest checkpoint
+  payload continues to override a same-start history snapshot row; a new
+  regression reproduced and then fixed the empty-stored-window case.
+- Python differential/write-amplification checks passed (19 tests), Rust
+  `checkpoint_incremental` passed (15 tests), and the golden fixture freshness
+  plus Lua-identical checks passed (2 tests). A local Redis 8.10.2 timing
+  comparison at H=1,460 / 8,192 / 20,000 showed p50 reductions of about 1% / 7%
+  / 6%. This is local evidence only, not a Lightsail measurement or proof that
+  the Lua merge explains production trader lag.
+- To stay within the backend file-size gate, the shared Python Lua constant is
+  now in `checkpoint_lua.py`; `checkpoint.py` imports it, and direct test
+  consumers now import from that module. Final focused checks passed 22 tests
+  (checkpoint differential, write amplification, and file sizes), plus the two
+  Lua/golden parity checks. The broader selector had 9,883 backend passes, 89
+  skips, and 3 xfails, but reported two failures: the file-size overrun (fixed
+  by the extraction and separately rechecked) and a pre-existing scheduler
+  timezone failure where two weekly jobs were scheduled 7 days + 1 hour out.
+  The Rust suite completed green and full parity completed 2,326 tests green.
+- Cleanup audit removed the clean merged worktree/branch
+  `fix/pnl-zero-alignment-resume`. Other worktrees with uncommitted edits were
+  preserved for reconciliation; there are no merged remote feature branches.
+  At 10:18 UTC, 23 worktrees under `.claude/worktrees` remained: 18 with
+  tracked or untracked changes and 5 clean (some unmerged). Git lists 25 total
+  worktrees because it also counts the main checkout and
+  `/private/tmp/zenith-rollup-red-20261025`. The active subagent roster has no
+  coders; Luna's exact-diff review returned GO after the Lua module extraction.
+- Candidate is uncommitted, unmerged, and undeployed. No production services
+  were touched. Before any future merge, the merger owns cleanup of this
+  worktree and local/remote feature branch after confirming the merge landed.

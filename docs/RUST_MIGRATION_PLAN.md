@@ -32,15 +32,21 @@ seconds since a complete drain. Buffer evictions are not counted by the
 `write_dropped` metric. Do not restart the trader until the backlog has been
 safely persisted or recovered.
 
-The Rust trusted incremental checkpoint planner now has an uncommitted
-candidate on `perf/rust-checkpoint-bounded-window-rebased`. It borrows
-CandleStore history, validates only its trusted boundaries, uses bounded
-suffixes for shapes 1/3/4, and binary-searches the shape-5 anchor. Public saves
-retain strict full-history validation; full sends and fallback/heal paths keep
-O(H) encoding. Rust unit operation counts and checkpoint parity tests pass, but
-the candidate has not been merged, released, or deployed. Production still
-runs the Python `v3.63.37` trader. See [`docs/RUST_PERF.md`](RUST_PERF.md) for
-the reproducible operation counts and the remaining Lightsail benchmark gap.
+The Rust trusted incremental checkpoint planner change is merged to `main` in
+`15649f908`. It borrows CandleStore history, validates only trusted boundaries,
+uses bounded suffixes for shapes 1/3/4, and binary-searches the shape-5 anchor.
+Public saves retain strict full-history validation; full sends and fallback/heal
+paths keep O(H) encoding. This has deterministic operation-count evidence, but
+is not a production latency benchmark.
+
+The shared Python/Rust full-send Lua history merge is being optimized on
+`perf/save-history-linear-merge`: clean sorted windows use a two-pointer merge
+instead of sorting all starts, while stale, malformed, duplicate, or unordered
+inputs retain the sorted fallback. Local Redis measurements show a modest gain
+at large windows; this does not yet establish Lightsail impact. The candidate
+is unmerged and undeployed. Production still runs the Python `v3.63.37` trader.
+See [`docs/RUST_PERF.md`](RUST_PERF.md) for operation counts and benchmark
+limits.
 
 The Python Shape-5 checkpoint change from `b152d8b9` is included in the
 reviewed and tagged `v3.63.37` release (`894458c2`), but that release is not

@@ -47,6 +47,11 @@ def build_scheduler() -> AsyncIOScheduler:
 scheduler = build_scheduler()
 
 
+def _utc_interval_trigger(**interval: int) -> IntervalTrigger:
+    """Build every interval trigger in the scheduler's UTC time zone."""
+    return IntervalTrigger(timezone=timezone.utc, **interval)
+
+
 def _job_error_handler(event):
     if event.exception:
         if isinstance(event.exception, asyncio.CancelledError):
@@ -84,7 +89,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.monitors.auto_buy_monitor import auto_buy_monitor
     scheduler.add_job(
         auto_buy_monitor.run_once,
-        IntervalTrigger(seconds=10),
+        _utc_interval_trigger(seconds=10),
         id="auto_buy_monitor",
         max_instances=1,
         coalesce=True,
@@ -94,7 +99,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.rebalance.rebalance_monitor import rebalance_monitor
     scheduler.add_job(
         rebalance_monitor.run_once,
-        IntervalTrigger(seconds=30),
+        _utc_interval_trigger(seconds=30),
         id="rebalance_monitor",
         max_instances=1,
         coalesce=True,
@@ -104,7 +109,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.alert_rules_service import evaluate_alert_rules
     scheduler.add_job(
         evaluate_alert_rules,
-        IntervalTrigger(minutes=10),
+        _utc_interval_trigger(minutes=10),
         id="alert_rules_evaluator",
         max_instances=1,
         coalesce=True,
@@ -114,7 +119,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.transfer_sync_service import run_transfer_sync_once
     scheduler.add_job(
         run_transfer_sync_once,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="transfer_sync",
         max_instances=1,
         coalesce=True,
@@ -125,7 +130,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.account.account_snapshot_service import run_account_snapshot_once
     scheduler.add_job(
         run_account_snapshot_once,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="account_snapshot",
         max_instances=1,
         coalesce=True,
@@ -141,7 +146,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.delist_risk.classifier import run_delist_risk_classifier_once
     scheduler.add_job(
         run_delist_risk_classifier_once,
-        IntervalTrigger(hours=1),
+        _utc_interval_trigger(hours=1),
         id="delist_risk_classifier",
         max_instances=1,
         coalesce=True,
@@ -153,7 +158,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.monitors.ban_monitor import run_ban_monitor_once
     scheduler.add_job(
         run_ban_monitor_once,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="ban_monitor",
         max_instances=1,
         coalesce=True,
@@ -164,7 +169,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.monitors.blacklist_liquidation_monitor import run_blacklist_liquidation_once
     scheduler.add_job(
         run_blacklist_liquidation_once,
-        IntervalTrigger(minutes=5),
+        _utc_interval_trigger(minutes=5),
         id="blacklist_liquidation",
         max_instances=1,
         coalesce=True,
@@ -175,7 +180,7 @@ def _register_tier2_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) ->
     from app.services.reports.report_scheduler import run_report_scheduler_once
     scheduler.add_job(
         run_report_scheduler_once,
-        IntervalTrigger(minutes=15),
+        _utc_interval_trigger(minutes=15),
         id="report_scheduler",
         max_instances=1,
         coalesce=True,
@@ -188,7 +193,7 @@ def _register_content_jobs(scheduler: AsyncIOScheduler) -> None:
     from app.services.content_refresh_service import content_refresh_service
     scheduler.add_job(
         content_refresh_service.refresh_news,
-        IntervalTrigger(minutes=30),
+        _utc_interval_trigger(minutes=30),
         id="content_refresh_news",
         max_instances=1,
         coalesce=True,
@@ -196,7 +201,7 @@ def _register_content_jobs(scheduler: AsyncIOScheduler) -> None:
     )
     scheduler.add_job(
         content_refresh_service.refresh_videos,
-        IntervalTrigger(hours=1),
+        _utc_interval_trigger(hours=1),
         id="content_refresh_videos",
         max_instances=1,
         coalesce=True,
@@ -217,7 +222,7 @@ def _register_tier3_jobs(
     from app.services.domain_blacklist_service import domain_blacklist_service
     scheduler.add_job(
         domain_blacklist_service.run_once,
-        IntervalTrigger(weeks=1),
+        _utc_interval_trigger(weeks=1),
         id="domain_blacklist",
         max_instances=1,
         coalesce=True,
@@ -227,7 +232,7 @@ def _register_tier3_jobs(
     from app.services.monitors.debt_ceiling_monitor import debt_ceiling_monitor
     scheduler.add_job(
         debt_ceiling_monitor.run_once,
-        IntervalTrigger(weeks=1),
+        _utc_interval_trigger(weeks=1),
         id="debt_ceiling_monitor",
         max_instances=1,
         coalesce=True,
@@ -237,7 +242,7 @@ def _register_tier3_jobs(
     from app.services.coin_review_service import run_coin_review_once
     scheduler.add_job(
         run_coin_review_once,
-        IntervalTrigger(days=7),
+        _utc_interval_trigger(days=7),
         id="coin_review",
         max_instances=1,
         coalesce=True,
@@ -248,7 +253,7 @@ def _register_tier3_jobs(
     from app.services.monitors.delisted_pair_monitor import trading_pair_monitor
     scheduler.add_job(
         trading_pair_monitor.run_once,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="trading_pair_monitor",
         max_instances=1,
         coalesce=True,
@@ -260,7 +265,7 @@ def _register_tier3_jobs(
     from app.services.seasonality_service import run_seasonality_mode_check_job
     scheduler.add_job(
         run_seasonality_mode_check_job,
-        IntervalTrigger(hours=1),
+        _utc_interval_trigger(hours=1),
         id="seasonality_mode_check",
         max_instances=1,
         coalesce=True,
@@ -276,7 +281,7 @@ def _register_memory_cleanup_job(startup_time: datetime, scheduler: AsyncIOSched
 
     scheduler.add_job(
         cleanup_in_memory_caches,
-        IntervalTrigger(minutes=5),
+        _utc_interval_trigger(minutes=5),
         id="cleanup_memory_caches",
         max_instances=1,
         coalesce=True,
@@ -300,7 +305,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
 
     scheduler.add_job(
         cleanup_old_decision_logs,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="cleanup_decision_logs",
         max_instances=1,
         coalesce=True,
@@ -309,7 +314,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_failed_condition_logs,
-        IntervalTrigger(hours=6),
+        _utc_interval_trigger(hours=6),
         id="cleanup_failed_condition_logs",
         max_instances=1,
         coalesce=True,
@@ -318,7 +323,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_old_failed_orders,
-        IntervalTrigger(hours=6),
+        _utc_interval_trigger(hours=6),
         id="cleanup_failed_orders",
         max_instances=1,
         coalesce=True,
@@ -327,7 +332,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_expired_revoked_tokens,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="cleanup_revoked_tokens",
         max_instances=1,
         coalesce=True,
@@ -336,7 +341,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_old_reports,
-        IntervalTrigger(weeks=1),
+        _utc_interval_trigger(weeks=1),
         id="cleanup_old_reports",
         max_instances=1,
         coalesce=True,
@@ -345,7 +350,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_expired_sessions,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="cleanup_sessions",
         max_instances=1,
         coalesce=True,
@@ -354,7 +359,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     )
     scheduler.add_job(
         cleanup_old_rate_limit_attempts,
-        IntervalTrigger(hours=1),
+        _utc_interval_trigger(hours=1),
         id="cleanup_rate_limit_attempts",
         max_instances=1,
         coalesce=True,
@@ -363,7 +368,7 @@ def _register_cleanup_jobs(startup_time: datetime, scheduler: AsyncIOScheduler) 
     _register_memory_cleanup_job(startup_time, scheduler)
     scheduler.add_job(
         cleanup_old_ai_opinion_logs,
-        IntervalTrigger(hours=24),
+        _utc_interval_trigger(hours=24),
         id="cleanup_ai_opinion_logs",
         max_instances=1,
         coalesce=True,

@@ -2287,3 +2287,23 @@ benchmark or a production performance result. Measure planner CPU and
 allocations separately from Redis EVAL latency on Lightsail with representative
 series counts, capacities, and catch-up lengths before claiming production
 latency improvement.
+
+## Shared Lua full-send merge CPU (2026-10-25)
+
+The full-send history merge now has a guarded linear path when both the stored
+window and incoming history have strictly increasing numeric starts, the
+checkpoint is not stale, and the incoming tail matches the latest candle. It
+uses a two-pointer merge and preserves the latest-payload override. Stale,
+corrupt, duplicate, unordered, or otherwise unverified inputs keep the prior
+map-and-sort behavior. Python stores the script in
+`backend/app/market_stream/checkpoint_lua.py`; Rust uses
+`backend-rs/src/stream/save_history.lua`. The two sources remain byte-identical.
+
+A local Redis 8.10.2 comparison against the current `origin/main` script used
+the same preloaded sorted window and same-start payload for repeated EVALs.
+Median/p95 wall times were 6.48/6.63 ms vs 6.57/7.07 ms at H=1,460;
+35.92/36.48 ms vs 38.50/39.66 ms at H=8,192; and 88.46/90.68 ms vs
+94.08/96.47 ms at H=20,000 (candidate vs baseline). This is a single local
+machine measurement, including client and Redis protocol overhead. It is not a
+Lightsail benchmark, does not establish that this Lua path caused production
+trader lag, and does not justify a production rollout by itself.

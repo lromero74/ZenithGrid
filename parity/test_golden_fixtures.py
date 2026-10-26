@@ -302,7 +302,7 @@ def test_stream_checkpoint_fixture_is_current():
 def test_rust_checkpoint_lua_is_pythons():
     """Both writers must run the identical history-merge script."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-    from app.market_stream.checkpoint import _SAVE_HISTORY_LUA
+    from app.market_stream.checkpoint_lua import _SAVE_HISTORY_LUA
 
     rust = Path(__file__).resolve().parents[1] / "backend-rs" / "src" / "stream" / "save_history.lua"
     assert rust.read_text() == _SAVE_HISTORY_LUA, "backend-rs/src/stream/save_history.lua drifted from Python"
