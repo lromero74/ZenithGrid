@@ -1,6 +1,6 @@
 # Rust Backend Migration Plan
 
-Status: **execution in progress** (updated 2026-10-24). v4 work happens on
+Status: **execution in progress** (updated 2026-10-26). v4 work happens on
 `main` (the v4 trunk); prod keeps shipping v3 tags from `release/v3.x` (see
 CLAUDE.md "Release Lines").
 Production host moves for the Rust web and stream services follow the
@@ -450,6 +450,30 @@ remain open; keep their order and acceptance evidence current as work lands.
   fixtures and tests for insufficient balance, duplicate/replayed execution,
   partial/failed writes, and cross-account isolation. Do not add signed live
   order transport to this first slice.
+- [ ] **Pre-canary: index `trading.trades (order_id)`.** The paper replay lookup
+  is an O(T) sequential scan without it: measured on a 101k-row copy of
+  `parity/schema.sql`, the replay query full-scans `trades` (cost 2918), and an
+  index on `(order_id)` — `(order_id, position_id)` covers the join too —
+  brings it to 8.44. Python's `buy_executor._find_existing_stable_buy_trade`
+  uses the same unindexed join, so one index serves both backends. Owner: next
+  free coder, assigned by the orchestrator before any canary. The migration
+  runs under the pg_dump plus stop-writers protocol; Alembic lives in
+  `backend/alembic/versions/` while Python still owns the schema.
+- [ ] **T-canonical-pnl-both-backends: canonical lifetime close percentage.**
+  `sell_bookkeeping._accumulate_close_totals` and its Rust port
+  `engine::position_state::accumulate_close_totals` reconstruct the lifetime
+  cost basis as `received - exit_fees - profit`, which cancels catastrophically
+  for a plain full close at large magnitudes (spent 1, received 1e22 stores 0.0
+  where the step formula returns 1e24). For the no-prior plain close only, store
+  the step percentage the sell path already computes
+  (`pnl_service.calculate_realized_spot_profit`, basis `spent + entry_fees`);
+  partial and dust closes keep the reconstruction untouched. Regenerate
+  `parity/golden/exec_helpers.json` from Python (`gen_exec_helpers.py`, never
+  hand-edited), pin the `(1, 1e22)` and `(3, 1e16)` vectors in both backends,
+  and add a matching non-finite guard to both backends (Rust
+  `accumulate_close_totals` currently has none; it mirrors Python). The Python half is a
+  `release/v3.x` change with its own tag and a forward-merge to `main`; the Rust
+  half follows on `main` against the regenerated goldens.
 - [ ] **Prove engine shadow parity.** Run Rust decisions alongside Python on
   all eligible accounts and produce daily, account-scoped diffs for signals,
   sizing, exits, and order intent. Resolve every unexplained mismatch before
