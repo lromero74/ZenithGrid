@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use chrono::NaiveDate;
 use sqlx::PgPool;
+use zenith::engine::position_state::accumulate_close_totals;
+use zenith::engine::strategy::types::Position;
 use zenith::trader_paper_execution::*;
 
 fn ts() -> chrono::NaiveDateTime {
@@ -71,14 +73,31 @@ struct Fixture {
 }
 
 /// Seed a target paper account (user A) and a second account with an open
-/// ETH-BTC position. `same_user` puts the second account under user A too;
-/// otherwise it belongs to user B.
+/// position. `same_user` puts the second account under user A too; otherwise
+/// it belongs to user B. `product`/`quote` name the traded pair and the
+/// balance currency that pays for it (BTC-quoted by default).
 async fn seed_with(
     pool: &PgPool,
     paper: bool,
     quote_bal: f64,
     base_bal: f64,
     same_user: bool,
+) -> Fixture {
+    seed_with_product(
+        pool, paper, quote_bal, base_bal, same_user, "ETH-BTC", "BTC",
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn seed_with_product(
+    pool: &PgPool,
+    paper: bool,
+    quote_bal: f64,
+    base_bal: f64,
+    same_user: bool,
+    product: &str,
+    quote: &str,
 ) -> Fixture {
     let block = block_base() + NEXT_BLOCK.fetch_add(10, Ordering::SeqCst);
     let fixture = Fixture {
@@ -127,7 +146,7 @@ async fn seed_with(
         .await
         .expect("insert user");
     }
-    let balances = format!(r#"{{"BTC": {quote_bal}, "ETH": {base_bal}}}"#);
+    let balances = format!(r#"{{"{quote}": {quote_bal}, "ETH": {base_bal}}}"#);
     let rows = [
         (fixture.account_id, user_a, paper, balances.clone()),
         (fixture.other_account_id, user_b, true, "{}".to_string()),
@@ -146,15 +165,16 @@ async fn seed_with(
         .await
         .expect("insert account");
     }
-    // Open long position on the target account: 2 ETH held, 0.1 BTC spent.
+    // Open long position on the target account: 2 ETH held, 0.1 quote spent.
     sqlx::query(
         "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
          total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
-         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.1, 2.0, 0.05, 0.0, 0.0)",
+         VALUES ($1, $2, $3, 'coinbase', $4, 'open', 'long', 0.1, 2.0, 0.05, 0.0, 0.0)",
     )
     .bind(fixture.position_id)
     .bind(fixture.account_id)
     .bind(user_a)
+    .bind(product)
     .execute(pool)
     .await
     .expect("insert position");
@@ -162,11 +182,12 @@ async fn seed_with(
     sqlx::query(
         "INSERT INTO trading.positions (id, account_id, user_id, exchange_type, product_id, status, direction, \
          total_quote_spent, total_base_acquired, average_buy_price, total_quote_received, profit_quote) \
-         VALUES ($1, $2, $3, 'coinbase', 'ETH-BTC', 'open', 'long', 0.0, 0.0, 0.0, 0.0, 0.0)",
+         VALUES ($1, $2, $3, 'coinbase', $4, 'open', 'long', 0.0, 0.0, 0.0, 0.0, 0.0)",
     )
     .bind(fixture.other_position_id)
     .bind(fixture.other_account_id)
     .bind(user_b)
+    .bind(product)
     .execute(pool)
     .await
     .expect("insert other position");
@@ -220,15 +241,34 @@ fn buy(f: &Fixture, client_order_id: &str, base: f64, price: f64) -> PaperBuyReq
 }
 
 fn tp_sell(f: &Fixture, client_order_id: &str, price: f64) -> PaperTakeProfitSellRequest {
+    tp_sell_product(f, client_order_id, price, "ETH-BTC")
+}
+
+fn tp_sell_product(
+    f: &Fixture,
+    client_order_id: &str,
+    price: f64,
+    product: &str,
+) -> PaperTakeProfitSellRequest {
     PaperTakeProfitSellRequest {
         account_id: f.account_id,
         position_id: f.position_id,
-        product_id: "ETH-BTC".into(),
+        product_id: product.into(),
         client_order_id: client_order_id.into(),
         fill_price: price,
         executed_at: ts(),
         trade_type: "take_profit".into(),
     }
+}
+
+/// `profit_usd` as stored (NULL reads as None), matching Python's
+/// `position.profit_usd` which is left unset when the BTC/USD conversion fails.
+async fn profit_usd_of(pool: &PgPool, position_id: i32) -> Option<f64> {
+    sqlx::query_scalar("SELECT profit_usd FROM trading.positions WHERE id = $1")
+        .bind(position_id)
+        .fetch_one(pool)
+        .await
+        .expect("read profit_usd")
 }
 
 fn approx(a: f64, b: f64) -> bool {
@@ -920,4 +960,174 @@ async fn take_profit_sell_percentage_overflow_is_refused_with_no_writes() {
     assert_eq!(status, "open");
     assert!(approx(received, 0.0) && approx(profit, 0.0));
     assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
+
+// ---------- recorded Python fixtures for the close totals (always run) ----------
+
+/// Values recorded by RUNNING Python, not hand-derived. Recorded 2026-10-26
+/// from `origin/main` with
+/// `backend/venv/bin/python`:
+///
+/// ```text
+/// from app.services.pnl_service import calculate_realized_spot_profit
+/// from app.trading_engine.sell_bookkeeping import _accumulate_close_totals
+/// profit, pct = calculate_realized_spot_profit(spent, received, 0.0, 0.0)
+/// _accumulate_close_totals(position, received, profit)
+/// ```
+///
+/// i.e. the full-close branch of `sell_bookkeeping`. Tuples are
+/// `(total_quote_spent, quote_received, stored total_quote_received,
+/// stored profit_quote, stored profit_percentage)`.
+const PYTHON_FULL_CLOSE_FIXTURES: [(f64, f64, f64, f64, f64); 4] = [
+    // plain profit
+    (100.0, 160.0, 160.0, 60.0, 60.0),
+    // fractional cost basis
+    (0.1, 0.16, 0.16, 0.06, 60.0),
+    // cancellation: lifetime basis reconstructs to 0, Python stores 0.0
+    (1.0, 1e22, 1e22, 1e22, 0.0),
+    // near-cancellation: stored percentage is not the step percentage
+    (
+        3.0,
+        1e16,
+        1e16,
+        9_999_999_999_999_996.0,
+        2.499_999_999_999_999e17,
+    ),
+];
+
+#[test]
+fn python_recorded_full_close_fixtures_match_stored_totals() {
+    for (spent, received, want_received, want_profit, want_pct) in PYTHON_FULL_CLOSE_FIXTURES {
+        let step_profit = received - spent; // calculate_realized_spot_profit(spent, received, 0, 0)
+        let totals = accumulate_close_totals(
+            &Position {
+                total_quote_spent: Some(spent),
+                total_quote_received: Some(0.0),
+                profit_quote: Some(0.0),
+                entry_fees_quote: Some(0.0),
+                exit_fees_quote: Some(0.0),
+                ..Position::default()
+            },
+            received,
+            step_profit,
+        );
+        assert_eq!(
+            totals.total_quote_received, want_received,
+            "total_quote_received for spent={spent} received={received}"
+        );
+        assert_eq!(
+            totals.profit_quote, want_profit,
+            "profit_quote for spent={spent} received={received}"
+        );
+        assert_eq!(
+            totals.profit_percentage, want_pct,
+            "stored profit_percentage for spent={spent} received={received}"
+        );
+    }
+}
+
+/// The cancellation vector is real: Python's step percentage and its stored
+/// percentage disagree by 1e24 for this input because the stored basis is
+/// reconstructed by cancellation. Rust stores the same 0.0 Python stores; the
+/// step percentage is only used as a finiteness guard, never written.
+#[test]
+fn python_recorded_cancellation_vector_differs_from_step_percentage() {
+    let (spent, received) = (1.0, 1e22);
+    let step_profit = received - spent;
+    let step_percentage = step_profit / spent * 100.0;
+    let totals = accumulate_close_totals(
+        &Position {
+            total_quote_spent: Some(spent),
+            total_quote_received: Some(0.0),
+            profit_quote: Some(0.0),
+            entry_fees_quote: Some(0.0),
+            exit_fees_quote: Some(0.0),
+            ..Position::default()
+        },
+        received,
+        step_profit,
+    );
+    assert_eq!(
+        step_percentage, 1e24,
+        "Python step percentage for this vector"
+    );
+    assert_eq!(totals.profit_percentage, 0.0, "Python stored percentage");
+    assert_ne!(totals.profit_percentage, step_percentage);
+}
+
+// ---------- account scoping of the position writes ----------
+
+/// Hard rule: the position writes carry an `account_id` predicate of their own,
+/// so a mismatched account touches nothing even if a caller skipped the lock.
+#[tokio::test]
+async fn position_writes_are_account_scoped_and_refuse_foreign_rows() {
+    let Some(pool) = test_pool("scoped_writes").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    let mut tx = pool.begin().await.unwrap();
+    let wrong = f.other_account_id;
+    let buy_rows = apply_buy_totals(&mut tx, wrong, f.position_id, 9.0, 9.0, 1.0)
+        .await
+        .expect("update runs");
+    let close_rows = apply_close_totals(
+        &mut tx,
+        wrong,
+        f.position_id,
+        ts(),
+        1.0,
+        9.0,
+        9.0,
+        9.0,
+        Some(9.0),
+    )
+    .await
+    .expect("update runs");
+    tx.rollback().await.unwrap();
+    assert_eq!(buy_rows, 0, "foreign account must not update the position");
+    assert_eq!(close_rows, 0, "foreign account must not close the position");
+    let (status, spent, base, received, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert!(approx(spent, 0.1));
+    assert!(approx(base, 2.0));
+    assert!(approx(received, 0.0) && approx(profit, 0.0));
+}
+
+// ---------- profit_usd parity ----------
+
+/// Python writes `profit_usd = profit_quote` for a non-BTC quote.
+#[tokio::test]
+async fn close_writes_profit_usd_for_non_btc_quote() {
+    let Some(pool) = test_pool("profit_usd_usd_quote").await else {
+        return;
+    };
+    let f = seed_with_product(&pool, true, 0.0, 2.0, false, "ETH-USD", "USD").await;
+    let fill =
+        execute_paper_take_profit_sell(&pool, &tp_sell_product(&f, "cid-usd-tp", 0.08, "ETH-USD"))
+            .await
+            .expect("close");
+    assert!(!fill.replayed);
+    let (status, _, _, received, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "closed");
+    assert!(approx(received, 0.16));
+    assert!(approx(profit, 0.06));
+    let profit_usd = profit_usd_of(&pool, f.position_id).await;
+    assert_eq!(profit_usd, Some(profit), "profit_usd mirrors profit_quote");
+}
+
+/// A BTC-quoted close has no BTC/USD price here, so it mirrors Python's
+/// failed-conversion branch: the close still books, `profit_usd` stays unset.
+#[tokio::test]
+async fn btc_quoted_close_leaves_profit_usd_unset_like_pythons_failed_conversion() {
+    let Some(pool) = test_pool("profit_usd_btc_quote").await else {
+        return;
+    };
+    let f = seed(&pool, true, 0.0, 2.0).await;
+    execute_paper_take_profit_sell(&pool, &tp_sell(&f, "cid-btc-tp", 0.08))
+        .await
+        .expect("close");
+    let (status, _, _, _, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "closed");
+    assert!(approx(profit, 0.06));
+    assert_eq!(profit_usd_of(&pool, f.position_id).await, None);
 }
