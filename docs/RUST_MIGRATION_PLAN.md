@@ -464,7 +464,8 @@ remain open; keep their order and acceptance evidence current as work lands.
   partial and dust closes keep the reconstruction untouched. Regenerate
   `parity/golden/exec_helpers.json` from Python (`gen_exec_helpers.py`, never
   hand-edited), pin the `(1, 1e22)` and `(3, 1e16)` vectors in both backends,
-  and add the Python non-finite guard Rust already carries. The Python half is a
+  and add a matching non-finite guard to both backends (Rust
+  `accumulate_close_totals` currently has none; it mirrors Python). The Python half is a
   `release/v3.x` change with its own tag and a forward-merge to `main`; the Rust
   half follows on `main` against the regenerated goldens.
 - [ ] **Prove engine shadow parity.** Run Rust decisions alongside Python on
