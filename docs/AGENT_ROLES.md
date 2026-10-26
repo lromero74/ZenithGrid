@@ -120,6 +120,32 @@ The orchestrator must:
     what the owner cannot (absent or retired seats) only after snapshotting any
     unpushed work to a `wip/<name>` branch; never delete unmerged or
     unpushed work.
+11. **Staff for budget and context: when to mark away, how to wake.** Metered
+    seats (Claude, Codex) cost usage while they poll and while their context
+    grows; free seats (freebuff) mostly cost nothing. So:
+    - **Mark a seat AWAY** only when it holds no claim, owes no review and
+      nothing is queued for it, and its watcher would just poll an empty
+      queue; or when its context is high (status bar shows roughly 60-70%+)
+      and it needs a `/compact` or restart; or when the human says its usage
+      is out (post a HUMAN event quoting the words first). Give a bounded
+      `--until` (an hour or two, never an open-ended day) and a handoff note.
+      The seat posts its own AWAY (ask it by tmux); the orchestrator never
+      impersonates a seat except on the human's explicit word.
+    - **Never** mark away a seat that holds a claim, owes a review, or sits in
+      the middle of a coder item; finish or release it first.
+    - **Wake a seat via tmux** when work exists for it: type a one-line brief
+      into `harness-<room>-<id>` naming the task and the room message to read
+      (tmux wake when its watcher is off; the room cannot wake an AWAY seat by
+      design), with the base sha for coders and the tier for reviewers. The
+      seat clears its AWAY (`tick --clear-away` / BACK), arms the guard, and
+      ACKs in the room. Panel reviewers are woken per review (policy:
+      on-call, not always-on) and go back AWAY after their verdict.
+    - **Watch the budget.** Track weekly usage; stop and hand off near the
+      human's limit (about 98%), and keep work small when tight. Prefer free
+      or cheaper seats for coding and mechanical work, strong seats for
+      review.
+    - Record the reason and the planned wake in the room each time (one line).
+
 
 ## Coder
 
