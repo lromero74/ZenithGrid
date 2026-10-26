@@ -114,9 +114,16 @@ pub fn evaluate_scoped_intent(
         });
     }
     if positions.iter().any(|row| {
-        row.product_id.as_deref() == Some(scope.product_id)
-            && row.status.as_deref() != Some("closed")
-            && (row.account_id.is_none() || row.bot_id.is_none() || row.status.is_none())
+        let potentially_open = row.status.as_deref() != Some("closed");
+        potentially_open
+            && ((row.product_id.as_deref() == Some(scope.product_id)
+                && (row.account_id.is_none() || row.bot_id.is_none() || row.status.is_none()))
+                || (row.account_id == scope.account_id
+                    && row.bot_id == scope.bot_id
+                    && row
+                        .product_id
+                        .as_deref()
+                        .is_none_or(|product_id| product_id.is_empty())))
     }) {
         return Ok(TraderIntent::NoAction {
             reason: "Position scope has an ambiguous open row".into(),
