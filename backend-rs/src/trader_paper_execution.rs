@@ -25,11 +25,15 @@
 //! the pool was built with `db::connect_options`, and the account is on the
 //! paper allowlist for the trader that calls this module.
 //!
-//! Known pre-canary requirement: `trading.trades.order_id` has no index (it is
-//! not unique in the Python schema), so the replay lookup is a bounded
-//! (`LIMIT 1`) but unindexed scan. Before this module carries a canary, the
-//! schema needs an index on that column in whichever backend owns migrations;
-//! this file must not invent one.
+//! Known pre-canary requirement, blocking: `trading.trades.order_id` has no
+//! index (it is not unique in the Python schema), so the replay lookup's `LIMIT
+//! 1` bounds only the number of rows returned, not the work done — it is an
+//! O(T) scan of `trading.trades`. Measured on a 101k-row scratch schema copy,
+//! the planner full-scans `trades` (cost 2918); an index on `(order_id)` turns
+//! it into an index scan (cost 8.44). Before this module carries a canary the
+//! schema needs that index, owned by whichever backend owns migrations (the
+//! Python replay lookup in `buy_executor._find_existing_stable_buy_trade` is
+//! the same unindexed join). This file must not invent one.
 
 use std::collections::BTreeMap;
 
@@ -42,7 +46,19 @@ use crate::engine::strategy::types::Position;
 /// Row shapes read by the locked queries (kept as aliases for readability).
 type AccountRow = (Option<bool>, Option<String>);
 type TradeRow = (i32, i32, String, String, f64, f64, f64);
-type PositionRow = (String, String, String, String, f64, f64, f64, f64, f64, f64);
+type PositionRow = (
+    String,
+    String,
+    String,
+    String,
+    f64,
+    f64,
+    f64,
+    f64,
+    f64,
+    f64,
+    Option<f64>,
+);
 
 /// Maximum length of a client order id (matches `validate_client_order_id`).
 pub const CLIENT_ORDER_ID_MAX_LEN: usize = 128;
@@ -377,6 +393,10 @@ struct LockedPosition {
     profit_quote: f64,
     entry_fees_quote: f64,
     exit_fees_quote: f64,
+    /// Raw stored value: `None` (SQL NULL) and `Some(0.0)` are distinct because
+    /// Python accumulates onto `profit_usd or 0` but skips the write entirely
+    /// when the BTC/USD conversion is unavailable.
+    profit_usd: Option<f64>,
 }
 
 /// Lock a position row scoped to the account; a foreign position is "not found".
@@ -388,7 +408,7 @@ async fn lock_position(
     let row: Option<PositionRow> = sqlx::query_as(
         "SELECT status, product_id, direction, COALESCE(product_type, 'spot'), COALESCE(total_quote_spent, 0), \
          COALESCE(total_base_acquired, 0), COALESCE(total_quote_received, 0), COALESCE(profit_quote, 0), \
-         COALESCE(entry_fees_quote, 0), COALESCE(exit_fees_quote, 0) \
+         COALESCE(entry_fees_quote, 0), COALESCE(exit_fees_quote, 0), profit_usd \
          FROM trading.positions WHERE id = $1 AND account_id = $2 FOR UPDATE",
     )
     .bind(position_id)
@@ -410,6 +430,7 @@ async fn lock_position(
         profit_quote,
         entry_fees_quote,
         exit_fees_quote,
+        profit_usd,
     ) = row.ok_or(not_found)?;
     Ok(LockedPosition {
         status,
@@ -422,6 +443,7 @@ async fn lock_position(
         profit_quote,
         entry_fees_quote,
         exit_fees_quote,
+        profit_usd,
     })
 }
 
@@ -570,6 +592,11 @@ pub async fn apply_buy_totals(
 
 /// Persist the close totals on the position, account-scoped like
 /// [`apply_buy_totals`]. Public so the predicate can be tested directly.
+///
+/// `profit_usd` is the amount to add to the stored value (Python accumulates
+/// `position.profit_usd`), or `None` when the BTC/USD conversion is
+/// unavailable: Python then skips the assignment entirely, so `COALESCE` leaves
+/// whatever is already stored untouched instead of erasing it.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_close_totals(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -584,7 +611,8 @@ pub async fn apply_close_totals(
 ) -> Result<u64, PaperExecError> {
     let affected = sqlx::query(
         "UPDATE trading.positions SET status = 'closed', closed_at = $3, sell_price = $4, \
-         total_quote_received = $5, profit_quote = $6, profit_percentage = $7, profit_usd = $8 \
+         total_quote_received = $5, profit_quote = $6, profit_percentage = $7, \
+         profit_usd = COALESCE($8, profit_usd) \
          WHERE id = $1 AND account_id = $2",
     )
     .bind(position_id)
@@ -750,11 +778,14 @@ pub async fn execute_paper_take_profit_sell(
     validate_finite("total_quote_received", totals.total_quote_received)?;
     validate_finite("stored profit_quote", totals.profit_quote)?;
     validate_finite("profit_percentage", totals.profit_percentage)?;
-    // Python: for a BTC-quoted product profit_usd is profit_quote * BTC/USD; for
-    // every other quote it is profit_quote itself. This primitive fetches no
-    // BTC/USD price, so a BTC-quoted close mirrors Python's failed-conversion
-    // branch and leaves profit_usd unset instead of inventing a rate.
-    let profit_usd = (quote != "BTC").then_some(totals.profit_quote);
+    // Python: for a non-BTC quote profit_usd is the fee-net step profit and it
+    // is ADDED to whatever the position already stored
+    // (`position.profit_usd = (profit_usd or 0) + profit_usd`). For a BTC-quoted
+    // product it is profit_quote * BTC/USD; this primitive fetches no BTC/USD
+    // price, so it mirrors Python's failed-conversion branch, which skips the
+    // assignment and leaves the stored value alone (None -> preserved in SQL).
+    let profit_usd =
+        (quote != "BTC").then(|| position.profit_usd.unwrap_or(0.0) + totals.profit_quote);
     let affected = apply_close_totals(
         &mut tx,
         request.account_id,
