@@ -10,8 +10,13 @@
 //!
 //! * `trading.bots` carries its own `account_id`.
 //! * `trading.positions` carries its own `account_id`.
-//! * `trading.pending_orders` has **no** `account_id`, so it is scoped
-//!   *through its position* (`p.account_id = $1`).
+//! * `trading.pending_orders` has **no** `account_id`, so its scope is
+//!   *derived* from two independent foreign keys — the order's own `bot_id`
+//!   and its `position_id` — with **no consistency constraint** between them.
+//!   The order loader therefore validates BOTH ends: `p.account_id = $1` AND
+//!   `b.account_id = $1`. A NULL or conflicting association satisfies neither
+//!   and is dropped (fail closed), instead of leaking a row whose bot belongs
+//!   to another account or user of the requested scope.
 //!
 //! Secret columns (`wallet_private_key`, `rpc_url`, `webhook_token`) are
 //! never selected; wiring extends the column list as the runtime needs more
@@ -133,9 +138,20 @@ pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<V
     .await
 }
 
-/// The account's open orders (`OPEN_STATUSES`), id-ordered. `pending_orders`
-/// has no `account_id` column, so scope comes from the position row — an
-/// order whose position belongs to another account (or to none) never loads.
+/// The account's open orders (`OPEN_STATUSES`), id-ordered.
+///
+/// `pending_orders` has no `account_id` column and two independent foreign
+/// keys (`position_id`, `bot_id`) with no consistency constraint, so scope is
+/// validated on **both** ends:
+///
+/// * `p.account_id = $1` — the order's position belongs to the account, and
+/// * `b.account_id = $1` — the order's own bot belongs to the same account.
+///
+/// A NULL or conflicting association matches neither predicate and never
+/// loads (fail closed). An order whose bot lives in another account — or
+/// another user's account — is dropped rather than leaked into either scope.
+/// Open-status orders on CLOSED positions still load as long as both ends
+/// agree (Python's cancel/reconciliation paths need them).
 pub async fn load_open_orders(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<OrderRow>> {
     sqlx::query_as::<_, OrderRow>(
         "SELECT o.id, o.position_id, o.bot_id, o.order_id, o.product_id, o.side, \
@@ -146,7 +162,9 @@ pub async fn load_open_orders(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<
                 o.is_manual \
          FROM trading.pending_orders AS o \
          JOIN trading.positions AS p ON p.id = o.position_id \
+         JOIN trading.bots AS b ON b.id = o.bot_id \
          WHERE p.account_id = $1 \
+           AND b.account_id = $1 \
            AND o.status IN ('pending', 'partially_filled') \
          ORDER BY o.id ASC",
     )
