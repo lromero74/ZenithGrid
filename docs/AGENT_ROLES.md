@@ -95,6 +95,20 @@ The orchestrator must:
    (read-only) before acting.
 9. **Keep the human lean.** Work problems out among the seats; involve the
    human only for real decisions (money, prod risk, scope, spend).
+10. **Enforce the contracts.** Every seat follows its role contract, and the
+    orchestrator checks rather than assumes. At least once per working session
+    and before every merge/deploy, audit: `seats.sh <room>` shows one
+    orchestrator and every other seat in tmux with a role; no seat holds a
+    claim it is not working; no coder works without a claim or outside its
+    named worktree; WIP is pushed (no unpushed or uncommitted work hiding in a
+    worktree); review requests carry base/files/gates; reviewers are
+    read-only; nobody merged, tagged or deployed except the orchestrator. On a
+    violation: say so in the room, name the contract line, have it fixed, and
+    note repeats. Check cleanup too (below): `git worktree list`, `git branch
+    -a --merged`, leftover tmux sessions, scratch databases and ports. Clean up
+    what the owner cannot (absent or retired seats) only after snapshotting any
+    unpushed work to a `wip/<name>` branch; never delete unmerged or
+    unpushed work.
 
 ## Coder
 
@@ -116,7 +130,13 @@ The coder must:
 5. **Stop after the review request.** Take the next item only after the
    orchestrator merges or reassigns. Fix NO-GOs on the same branch; the
    reviewer re-reviews the delta.
-6. **Never** merge, tag, push to shared branches, deploy, touch production,
+6. **Clean up after yourself.** Once your item is merged (or rejected and
+   recorded): remove your worktree, delete your branch locally and on origin
+   (the orchestrator tells you when it merged), stop anything you started
+   (scratch Postgres clusters, servers, watchers, tmux helpers), and delete
+   scratch files you created. Never leave a symlinked venv to be committed or
+   a stash behind. Report the cleanup in the room.
+7. **Never** merge, tag, push to shared branches, deploy, touch production,
    or spawn subagents. Keep the tmux pane truthful; re-arm the room watcher
    after every exit.
 
@@ -138,7 +158,10 @@ The reviewer must:
    the documented last resort.
 4. **Decline honestly** (`review-decline`) when conflicted or superseded;
    post late verdicts anyway.
-5. **Know the limits.** A free-model reviewer's GO is advisory until the
+5. **Clean up after yourself.** Remove throwaway worktrees and detached
+   checkouts, scratch databases/ports/servers and temp files you created for
+   a review, as soon as the verdict is posted.
+6. **Know the limits.** A free-model reviewer's GO is advisory until the
    orchestrator cross-reviews it. Say what was verified and what was not.
 
 ## Succession and who may do what
@@ -150,4 +173,6 @@ The reviewer must:
 | Merge, tag | yes | no | no |
 | Deploy, restart prod | yes, per CLAUDE.md rules | no | no |
 | Assign work, staff seats | yes | no | no |
+| Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) |
+| Audit everyone's contract compliance and cleanup | yes | no | no |
 | Release another seat's claims | only with the human's word | no | no |
