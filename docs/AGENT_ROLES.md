@@ -62,7 +62,7 @@ The orchestrator must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> orchestrator` at check-in
    (the only permitted watcher once it ships) and re-arm it on every exit.
-1. **Know the staffing.** Keep `seats.sh <room>` clean: every non-orchestrator
+1. **Know the staffing.** To add a seat, follow [SEAT_PROFILES.md](SEAT_PROFILES.md) (launch command, caps, model, pitfalls per family). Keep `seats.sh <room>` clean: every non-orchestrator
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
    the agent `join`. Retire seats explicitly (push WIP, release claims, stop).
