@@ -5797,9 +5797,15 @@
     "classes": {
       "TradingLeaderLease": [
         "__init__",
+        "_close_sync_client",
         "_fire_lease_lost",
+        "_lease_heartbeat_loop",
+        "_loop_heartbeat_is_stale",
         "_renew_loop",
+        "_renew_once",
+        "_stamp_loop_tick",
         "acquire",
+        "create_sync_client",
         "release",
         "wait_until_stopped"
       ]
