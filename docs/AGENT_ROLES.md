@@ -280,9 +280,15 @@ actions, deploys, or clearing a hold.
     room while doing nothing, so the orchestrator must not rely on the room:
     - Every tmux seat has a **seat launch file**
       (`~/agent-bridge/rooms/<room>/seats/<id>.launch`): working directory,
-      the exact start command, and the standing brief (join/rejoin command,
-      watcher, role, current task pointer). A restart is mechanical, not
-      improvised.
+      the exact start command, model, known session limit, and the standing
+      brief (join/rejoin command, watcher, role, current task pointer). A
+      restart is mechanical, not improvised. **The seat owns its launch file:**
+      the guard writes it at check-in (reading its own tmux start command and
+      directory) and refreshes it whenever the model, directory or command
+      changes; the orchestrator does not hand-maintain them. The orchestrator
+      **audits** that each seat's file exists and is current, and **uses** it
+      to restart. (Bootstrap: until the guard exists, the orchestrator writes
+      them once by hand.)
     - The guard (and the orchestrator's audit) reads each pane every cycle for
       dead-session markers ("session was released", "Choose a model", "usage
       limit", a bare shell prompt, a crashed process) and **restarts the seat
