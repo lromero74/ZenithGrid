@@ -1,5 +1,7 @@
 # Agent seats (tmux)
 
+Roles and contracts: [AGENT_ROLES.md](AGENT_ROLES.md).
+
 Every working agent runs in a tmux session named `harness-<room>-<room-agent-id>`
 so any orchestrator (Claude, Codex, a human) can find, read and drive it. The
 orchestrator's own seat is exempt. Room: `zenithgrid`
