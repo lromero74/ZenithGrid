@@ -1,0 +1,156 @@
+//! Account-scoped state loaders for the Rust trader runtime
+//! (T-rust-state-loaders; docs/RUST_MIGRATION_PLAN.md "Open ToDos" →
+//! "Build a database-backed Rust trader runtime"). UNWIRED: no caller yet,
+//! so merging changes no runtime behaviour — wiring is a separate step.
+//!
+//! HARD RULE (AGENTS.md, cross-account contamination): **every** query in this
+//! module filters `account_id`, so a load can never bleed rows across
+//! accounts of the same user, across users, or pick up rows whose
+//! `account_id` is NULL (fail closed):
+//!
+//! * `trading.bots` carries its own `account_id`.
+//! * `trading.positions` carries its own `account_id`.
+//! * `trading.pending_orders` has **no** `account_id`, so it is scoped
+//!   *through its position* (`p.account_id = $1`).
+//!
+//! Secret columns (`wallet_private_key`, `rpc_url`, `webhook_token`) are
+//! never selected; wiring extends the column list as the runtime needs more
+//! (the queries themselves do not change).
+//!
+//! Python references:
+//! * Bot order = `monitor/multi_bot_monitor.py::get_active_bots`
+//!   (`ORDER BY last_signal_check ASC NULLS FIRST, id ASC`). This loader
+//!   returns the account's whole bot set with `is_active` in the row; the
+//!   runtime applies the active / managing-open-positions policy.
+//! * Open order statuses = `trading_engine`/`services` `OPEN_STATUSES`
+//!   `("pending", "partially_filled")`, matched exactly; terminal statuses
+//!   (filled/canceled/…) do not load. Position `status` is NOT a filter here:
+//!   Python's cancel/reconciliation paths load open orders on closed
+//!   positions too.
+
+use chrono::NaiveDateTime;
+use serde_json::Value;
+use sqlx::PgPool;
+
+/// One `trading.bots` row (secret columns such as `wallet_private_key` are
+/// never selected).
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct BotRow {
+    pub id: i32,
+    pub user_id: Option<i32>,
+    pub account_id: Option<i32>,
+    pub name: Option<String>,
+    pub is_active: Option<bool>,
+    pub exchange_type: String,
+    pub market_type: Option<String>,
+    pub strategy_type: Option<String>,
+    pub strategy_config: Option<Value>,
+    pub product_id: Option<String>,
+    pub product_ids: Option<Value>,
+    pub check_interval_seconds: Option<i32>,
+    pub last_signal_check: Option<NaiveDateTime>,
+}
+
+/// One `trading.positions` row for an **open** position.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct PositionRow {
+    pub id: i32,
+    pub bot_id: Option<i32>,
+    pub account_id: Option<i32>,
+    pub user_id: Option<i32>,
+    pub product_id: Option<String>,
+    pub status: Option<String>,
+    pub direction: Option<String>,
+    pub exchange_type: String,
+    pub opened_at: Option<NaiveDateTime>,
+    pub entry_price: Option<f64>,
+    pub average_buy_price: Option<f64>,
+    pub total_quote_spent: Option<f64>,
+    pub total_base_acquired: Option<f64>,
+    pub product_type: Option<String>,
+    pub leverage: Option<i32>,
+    pub safety_order_plan: Option<Value>,
+}
+
+/// One `trading.pending_orders` row in an open status.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct OrderRow {
+    pub id: i32,
+    pub position_id: i32,
+    pub bot_id: i32,
+    pub order_id: String,
+    pub product_id: String,
+    pub side: String,
+    pub order_type: String,
+    pub limit_price: f64,
+    pub quote_amount: f64,
+    pub base_amount: Option<f64>,
+    pub trade_type: String,
+    pub status: String,
+    pub created_at: NaiveDateTime,
+    pub filled_at: Option<NaiveDateTime>,
+    pub filled_price: Option<f64>,
+    pub filled_quote_amount: Option<f64>,
+    pub filled_base_amount: Option<f64>,
+    pub remaining_base_amount: Option<f64>,
+    pub reserved_amount_quote: f64,
+    pub reserved_amount_base: f64,
+    pub time_in_force: String,
+    pub is_manual: bool,
+}
+
+/// Every bot belonging to `account_id`, in the Python monitor's evaluation
+/// order (`last_signal_check` ASC NULLS FIRST, then id). Rows with a NULL
+/// `account_id` never load: `NULL = $1` is not true, so an unknown or NULL
+/// scope yields an empty vec rather than someone else's bots.
+pub async fn load_bots(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<BotRow>> {
+    sqlx::query_as::<_, BotRow>(
+        "SELECT b.id, b.user_id, b.account_id, b.name, b.is_active, b.exchange_type, \
+                b.market_type, b.strategy_type, b.strategy_config, b.product_id, \
+                b.product_ids, b.check_interval_seconds, b.last_signal_check \
+         FROM trading.bots AS b \
+         WHERE b.account_id = $1 \
+         ORDER BY b.last_signal_check ASC NULLS FIRST, b.id ASC",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The account's open positions (`status = 'open'`), id-ordered.
+pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<PositionRow>> {
+    sqlx::query_as::<_, PositionRow>(
+        "SELECT p.id, p.bot_id, p.account_id, p.user_id, p.product_id, p.status, \
+                p.direction, p.exchange_type, p.opened_at, p.entry_price, \
+                p.average_buy_price, p.total_quote_spent, p.total_base_acquired, \
+                p.product_type, p.leverage, p.safety_order_plan \
+         FROM trading.positions AS p \
+         WHERE p.account_id = $1 AND p.status = 'open' \
+         ORDER BY p.id ASC",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The account's open orders (`OPEN_STATUSES`), id-ordered. `pending_orders`
+/// has no `account_id` column, so scope comes from the position row — an
+/// order whose position belongs to another account (or to none) never loads.
+pub async fn load_open_orders(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<OrderRow>> {
+    sqlx::query_as::<_, OrderRow>(
+        "SELECT o.id, o.position_id, o.bot_id, o.order_id, o.product_id, o.side, \
+                o.order_type, o.limit_price, o.quote_amount, o.base_amount, \
+                o.trade_type, o.status, o.created_at, o.filled_at, o.filled_price, \
+                o.filled_quote_amount, o.filled_base_amount, o.remaining_base_amount, \
+                o.reserved_amount_quote, o.reserved_amount_base, o.time_in_force, \
+                o.is_manual \
+         FROM trading.pending_orders AS o \
+         JOIN trading.positions AS p ON p.id = o.position_id \
+         WHERE p.account_id = $1 \
+           AND o.status IN ('pending', 'partially_filled') \
+         ORDER BY o.id ASC",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
