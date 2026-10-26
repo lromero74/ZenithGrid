@@ -1189,3 +1189,45 @@ async fn non_btc_close_accumulates_onto_a_stored_profit_usd() {
         "profit_usd must be stored + step, got {stored}"
     );
 }
+
+/// The stored + step sum can overflow to +inf even when every other derived
+/// value is finite (spent 1e308, proceeds 1.5e308, prior 1.7e308). Postgres
+/// float8 would store +inf, so the derived USD value gets the same finiteness
+/// guard as every other derived amount, and the whole close rolls back.
+///
+/// Deliberate, documented divergence: Python would store `+inf` here (its only
+/// guard is the arithmetic itself). This primitive's stated posture is to
+/// refuse nonsense rather than persist it, consistent with the step-percentage
+/// and balance overflow refusals above.
+#[tokio::test]
+async fn non_btc_close_refuses_a_profit_usd_sum_that_overflows() {
+    let Some(pool) = test_pool("profit_usd_sum_overflow").await else {
+        return;
+    };
+    let f = seed_with_product(&pool, true, 0.0, 2.0, false, "ETH-USD", "USD").await;
+    sqlx::query(
+        "UPDATE trading.positions SET total_quote_spent = 1e308, profit_usd = 1.7e308 WHERE id = $1",
+    )
+    .bind(f.position_id)
+    .execute(&pool)
+    .await
+    .expect("seed large cost basis and stored profit_usd");
+    // proceeds = 2.0 * 7.5e307 = 1.5e308: finite, as are the step profit,
+    // percentage and lifetime totals. Only stored + step (1.7e308 + 5e307)
+    // overflows.
+    let result = execute_paper_take_profit_sell(
+        &pool,
+        &tp_sell_product(&f, "cid-usd-inf", 7.5e307, "ETH-USD"),
+    )
+    .await;
+    assert!(
+        matches!(result, Err(PaperExecError::InvalidRequest(_))),
+        "got {result:?}"
+    );
+    let (status, _, _, received, profit) = position_row(&pool, f.position_id).await;
+    assert_eq!(status, "open");
+    assert!(approx(received, 0.0) && approx(profit, 0.0));
+    assert_eq!(profit_usd_of(&pool, f.position_id).await, Some(1.7e308));
+    assert!(approx(balances_of(&pool, f.account_id).await["ETH"], 2.0));
+    assert_eq!(trade_count(&pool, f.position_id).await, 0);
+}
