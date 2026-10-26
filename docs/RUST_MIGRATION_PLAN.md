@@ -411,6 +411,90 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 | 5 Trading engine / exchange execution | **not cut over; priority for Rust completion** | `backend-rs` currently builds `zenith-server` and `zenith-stream`; there is no Rust trader binary. Golden-tested Rust indicator, strategy, sizing, and exit primitives are not yet the production decision/order path. The live trader and exchange execution remain Python. Add the missing stateful delisted-pair monitor and validate every exchange product before moving execution. |
 | 7–8 | not started | |
 
+## Open ToDos: complete the Rust trader and retire Python
+
+The Rust web route count is not a measure of trader completion. These items
+remain open; keep their order and acceptance evidence current as work lands.
+
+### Rust trader ownership
+
+- [ ] **Complete the Rust decision path.** Add a first-canary base-entry/exit
+  dispatcher that calls the existing buy evaluator with no position and the
+  existing sell evaluator for an already-filtered open long spot position; pin
+  the dispatch and hold/error behavior with Python-oracle cases. This narrow
+  slice does not handle DCA/safety orders (`should_buy(Some(position))`),
+  shorts, perps, runtime position filtering, or runtime state propagation; all
+  remain open. Then connect the golden-tested indicators, strategy
+  evaluation, sizing, exits, rebalancer, adaptive
+  budgets, soft ceiling, order validation/precision, and stateful delisted-pair
+  monitor into a single Rust trading path. Differential golden tests must
+  cover each production strategy and edge case; the stateful product monitor
+  must validate the complete enabled exchange product catalog before it can
+  authorize execution.
+- [ ] **Build a database-backed Rust trader runtime.** Add a `zenith-trader`
+  binary/service that loads account-scoped bots, positions, orders, and
+  persisted candle history; runs the required schedules and monitoring loops;
+  publishes health and per-bot progress; drains safely on shutdown; and uses
+  the token-checked `zenith:trading-leader` lease. Prove that lease loss fails
+  closed and that Python and Rust cannot trade concurrently.
+- [ ] **Finish safe paper exchange execution.** Start with the documented
+  allowlisted paper account and one indicator-based spot pair. Implement
+  account-row locking and an atomic transaction for paper balances, positions,
+  trades, and order identity/idempotency. Match Python behavior with recorded
+  fixtures and tests for insufficient balance, duplicate/replayed execution,
+  partial/failed writes, and cross-account isolation. Do not add signed live
+  order transport to this first slice.
+- [ ] **Prove engine shadow parity.** Run Rust decisions alongside Python on
+  all eligible accounts and produce daily, account-scoped diffs for signals,
+  sizing, exits, and order intent. Resolve every unexplained mismatch before
+  paper execution canary.
+- [ ] **Unblock the Rust market stream.** Establish shared cross-process REST
+  budgeting and ownership; meet G1's 24-hour OHLCV agreement; complete G3's
+  48-hour paper canary and G4 rollback drill. Keep Rust stream inactive until
+  all gates pass and Python warmup/history recovery is safe.
+- [ ] **Run the Rust paper trader canary.** Progress through paper demo
+  accounts 7/8/9, one exact account/bot scope at a time. Verify account
+  isolation, order idempotency, fresh candle/evaluation telemetry, persisted
+  history recovery, and rollback to Python after each stage. Do not start
+  development-created bots.
+- [ ] **Run a gated live canary.** Only after paper canaries and production
+  readiness gates pass, move real account 1 through a reviewed Rust canary.
+  Confirm fresh trades and per-bot progress, error/latency budgets, durable
+  history, and tested rollback before expanding ownership.
+
+### Finish the backend migration
+
+- [ ] **Move scheduled and stateful backend jobs.** Port the remaining web-role,
+  cleanup, reporting, snapshot, ban, coin-review, and content jobs individually;
+  for each, prove behavior and disable its Python copy in the same release.
+- [ ] **Port remaining API routes.** Bring the 94 Python-only routes in the
+  current 306/400 route ledger to parity, updating the ledger and differential
+  contract coverage. Keep route coverage separate from trader and job status.
+- [ ] **Replace Python-only sidecars.** Implement native Rust article
+  extraction and Edge TTS clients, pass their stored-corpus/audio parity
+  suites, and remove trafilatura, edge-tts, and their Python runtime from the
+  host.
+- [ ] **Decommission Python and release v4.0.0.** Transfer schema ownership
+  to `sqlx` migrations from a captured live-schema baseline; remove Python
+  backend services from service definitions and deploy scripts; verify no
+  Python backend or sidecar process remains; update architecture/deployment
+  docs; then pass the full v4 release and rollback gates. Do not create a
+  `v4.0.0` tag before this acceptance gate.
+
+### Cross-cutting release gates
+
+- [ ] For every new or shared financial path, prove `account_id` isolation for
+  another account owned by the same user and an account owned by another user;
+  run the multiuser-security review.
+- [ ] For every behavior implemented in both languages, keep one authoritative
+  calculation and test Python/Rust parity. Run critical-path, Rust formatting,
+  clippy with warnings denied, full Rust tests, differential parity, registry,
+  version, and release-line checks on the final source revision.
+- [ ] Before any production cutover, prove backups/WAL recovery, healthy
+  warmup, fresh trading telemetry, CPU and latency budgets, exclusive lease
+  ownership, and a rehearsed rollback. A passing test suite or HTTP health
+  response alone does not qualify production readiness.
+
 ## Sizing (relative, not dates)
 
 Roughly: phase 0 ≈ 5%, phases 1–3 ≈ 30%, phase 4 ≈ 10%, phase 5 ≈ 25%,
