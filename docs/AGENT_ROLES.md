@@ -185,3 +185,35 @@ The reviewer must:
 | Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) |
 | Audit everyone's contract compliance and cleanup | yes | no | no |
 | Release another seat's claims | only with the human's word | no | no |
+
+## Review panels (policy, 2026-10-26)
+
+Goal (Louis): code is reviewed by every available reviewer, who reach a
+consensus, and one reviewer gives the author that single feedback.
+
+- **Panel.** The reviewers ACTIVE at assignment time (AWAY/OFFLINE excluded),
+  across model families where possible. The orchestrator also cross-reviews any
+  GO from a free or small-model reviewer.
+- **Independent first, then converge.** Each panelist posts findings before
+  reading the others, then the panel discusses (short, in the room) and
+  converges. No anchoring on the first reply.
+- **One verdict.** A lead reviewer (strongest present, rotating) posts a single
+  GO/NO-GO to the author, with every finding tagged by who raised it. The
+  author never has to merge three opinions; the orchestrator does not relay.
+- **Rule of one.** Any open NO-GO blocks the merge until its author withdraws
+  it after discussion. Consensus is not a majority vote.
+- **Quorum and deadline.** After 30 minutes a quorum of two reviewers from
+  different model families may close the review. A reviewer who is AWAY at
+  assignment is waited for only if the human or the orchestrator says so.
+- **Shared gates.** One reviewer (or `verify.sh`) runs the expensive full
+  critical-path suite once; the others verify that GATEPASS binds the exact
+  sha and run targeted checks of their own. Review cost is real (usage limits).
+- **Scale to risk.** Docs and tests only: one reviewer + orchestrator
+  cross-check. Ordinary code: two reviewers from different families. Anything
+  touching trading, money, migrations, prod routing, auth/scoping or shared
+  contracts: the full panel. The orchestrator sets the tier in the assignment.
+- **Tooling.** `room.sh review-assign` picks one reviewer today; panel mode
+  (assign N, track each verdict, `check-go` needs quorum with no open NO-GO)
+  is queued as `T-room-panel`. Until it ships, the orchestrator runs panels by
+  hand: it assigns the primary reviewer through the room and asks the others
+  via tmux/room message to post findings addressed to the lead reviewer.
