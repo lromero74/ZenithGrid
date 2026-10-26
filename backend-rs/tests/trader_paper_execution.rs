@@ -5,7 +5,9 @@
 //! this slice adds no execution path. Pure tests always run. DB tests run only
 //! when `ZENITH_PAPER_EXEC_TEST_DATABASE_URL` points at a throwaway PostgreSQL
 //! database that already has `parity/schema.sql` loaded; otherwise each DB test
-//! prints SKIPPED and returns, and that is reported as such.
+//! prints SKIPPED and returns, and that is reported as such. With
+//! `ZENITH_REQUIRE_PG_TESTS=1` a missing URL fails instead of skipping;
+//! verify gates for this crate must set it.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -328,21 +330,89 @@ fn balances_round_trip_through_json_object() {
     assert_eq!(parse_paper_balances(&rendered).unwrap(), parsed);
 }
 
+/// Hidden probe for pg_tests_require_flag_is_fail_closed: executed only as a
+/// child process with a controlled environment (see below). Returns
+/// immediately in normal suite runs.
 #[test]
-fn pg_tests_required_respects_env() {
-    let saved = std::env::var("ZENITH_REQUIRE_PG_TESTS").ok();
-    // Only this test touches ZENITH_REQUIRE_PG_TESTS, so save/set/restore
-    // here cannot race any other test.
-    unsafe { std::env::remove_var("ZENITH_REQUIRE_PG_TESTS") };
-    assert!(!pg_tests_required());
-    unsafe { std::env::set_var("ZENITH_REQUIRE_PG_TESTS", "1") };
-    assert!(pg_tests_required());
-    unsafe {
-        match saved {
-            Some(v) => std::env::set_var("ZENITH_REQUIRE_PG_TESTS", v),
-            None => std::env::remove_var("ZENITH_REQUIRE_PG_TESTS"),
-        }
+fn pg_tests_required_child_probe() {
+    let mode = std::env::var("ZENITH_PG_TESTS_PROBE").unwrap_or_default();
+    if mode.is_empty() {
+        return;
     }
+    if mode == "flag" {
+        std::process::exit(i32::from(!pg_tests_required()));
+    }
+    // mode == "pool": the parent clears the database URL, so reaching the
+    // skip path (exit 42) proves optional mode while a fail-closed panic
+    // (exit 7) proves required mode. The panic is caught so the child
+    // reports a stable code instead of relying on the runtime panic code.
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("probe runtime");
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        rt.block_on(async { test_pool("probe").await })
+    }));
+    match result {
+        Err(_) => std::process::exit(7),
+        Ok(None) => std::process::exit(42),
+        Ok(Some(_)) => std::process::exit(3),
+    }
+}
+
+/// The fail-closed gate flag is process-global: asserting it here by
+/// mutating our own environment would race parallel tests reading it through
+/// test_pool. Instead each case runs in a child process with its own
+/// environment; the parent environment is never touched.
+#[test]
+fn pg_tests_require_flag_is_fail_closed() {
+    fn run_probe(mode: &str, require: bool) -> std::process::Output {
+        let exe = std::env::current_exe().expect("test executable");
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.arg("--exact")
+            .arg("pg_tests_required_child_probe")
+            .env("ZENITH_PG_TESTS_PROBE", mode)
+            // The probe must never touch a database; clearing the URL in the
+            // child proves the missing-URL path instead of connecting anywhere.
+            .env_remove("ZENITH_PAPER_EXEC_TEST_DATABASE_URL");
+        if require {
+            cmd.env("ZENITH_REQUIRE_PG_TESTS", "1");
+        } else {
+            cmd.env_remove("ZENITH_REQUIRE_PG_TESTS");
+        }
+        // Captured, not inherited: child harness noise stays out of this log
+        // and is shown only when an assertion below fails.
+        cmd.output().expect("spawn probe")
+    }
+    fn child_log(out: &std::process::Output) -> String {
+        format!(
+            "status={} stdout={} stderr={}",
+            out.status,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+    let flag_set = run_probe("flag", true);
+    assert!(flag_set.status.success(), "flag set must report required");
+    let flag_unset = run_probe("flag", false);
+    assert!(
+        !flag_unset.status.success(),
+        "flag unset must report optional"
+    );
+    let pool_skip = run_probe("pool", false);
+    assert_eq!(
+        pool_skip.status.code(),
+        Some(42),
+        "optional missing-URL must skip, not fail ({})",
+        child_log(&pool_skip)
+    );
+    let pool_fail = run_probe("pool", true);
+    assert_eq!(
+        pool_fail.status.code(),
+        Some(7),
+        "required missing-URL must fail closed, not skip ({})",
+        child_log(&pool_fail)
+    );
 }
 
 #[test]
@@ -1423,6 +1493,13 @@ async fn account_row_lock_serializes_concurrent_writers() {
         // the row lock, so it must roll back at once or the probe itself
         // would block the buyer forever.
         let mut probe = probe_pool.begin().await.expect("probe tx");
+        // Bound the probe statement: NOWAIT skips row locks but still queues
+        // behind relation locks (e.g. a concurrent DDL test's DROP TRIGGER),
+        // which would hang the gate instead of failing the test.
+        sqlx::query("SET LOCAL lock_timeout = '500ms'")
+            .execute(&mut *probe)
+            .await
+            .expect("set probe lock_timeout");
         let attempt = sqlx::query(
             "SELECT paper_balances FROM trading.accounts WHERE id = $1 FOR UPDATE NOWAIT",
         )
@@ -1431,14 +1508,23 @@ async fn account_row_lock_serializes_concurrent_writers() {
         .await;
         drop(probe);
         if let Err(e) = attempt {
-            let is_lock = matches!(&e, sqlx::Error::Database(d)
-                if d.code().as_deref() == Some("55P03"));
-            if is_lock {
+            // Only a ROW lock conflict proves the first buyer holds the
+            // account row: a lock_timeout (relation queue) or deadlock must
+            // NOT count as evidence, or a missing FOR UPDATE could pass.
+            // SQLSTATE is 55P03 in both row and timeout cases, so tell them
+            // apart by the server message.
+            let msg = match &e {
+                sqlx::Error::Database(d) => d.message().to_string(),
+                _ => String::new(),
+            };
+            if msg.contains("lock on row") {
                 break true;
             }
-            panic!("unexpected NOWAIT error: {e}");
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                panic!("probe never saw the account row lock: {e}");
+            }
         }
-        if start.elapsed() > std::time::Duration::from_secs(5) {
+        if start.elapsed() > std::time::Duration::from_secs(10) {
             break false;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -1460,8 +1546,17 @@ async fn account_row_lock_serializes_concurrent_writers() {
         "second buyer proceeded while the first held the account row"
     );
     drop(holder);
-    let r1 = h1.await.expect("join first").expect("first buy succeeds");
-    let r2 = h2.await.expect("join second").expect("second buy succeeds");
+    // Bounded joins: no mutant may hang the gate past these windows.
+    let r1 = tokio::time::timeout(std::time::Duration::from_secs(15), h1)
+        .await
+        .expect("first buyer finishes")
+        .expect("join first")
+        .expect("first buy succeeds");
+    let r2 = tokio::time::timeout(std::time::Duration::from_secs(15), h2)
+        .await
+        .expect("second buyer finishes")
+        .expect("join second")
+        .expect("second buy succeeds");
     assert!(!r1.replayed && !r2.replayed);
     assert_ne!(r1.trade_id, r2.trade_id);
     assert!(approx(
