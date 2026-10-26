@@ -334,3 +334,27 @@ async fn invalid_requirements_fail_before_any_database_access() {
         Err(CandleHistoryReadError::InvalidExchange)
     ));
 }
+
+/// Regression (Sonnet NO-GO #6404): the ancient floor uses lookback+1, as Python does.
+/// Floor = now - (2*51 + 8) * 60 = T0 - 6290 for lookback 50.
+#[tokio::test]
+async fn ancient_floor_uses_window_limit_like_python() {
+    let pg = start_postgres();
+    let db = setup(&pg).await;
+    insert_good(&db, DEFAULT_HISTORY_EXCHANGE, BTC, 0).await;
+    insert_good(&db, DEFAULT_HISTORY_EXCHANGE, BTC, -104).await; // T0-6240: inside floor
+    insert_good(&db, DEFAULT_HISTORY_EXCHANGE, BTC, -105).await; // T0-6300: below floor
+    let now = T0 + 5 * 60 + 10;
+
+    let windows = load_history_windows(
+        &db,
+        &lookbacks(BTC, MINUTE, 50),
+        DEFAULT_HISTORY_EXCHANGE,
+        Some(now),
+    )
+    .await
+    .unwrap();
+    let window = &windows[&(BTC.to_string(), MINUTE.to_string())];
+    assert_eq!(starts(window), vec![T0 - 104 * 60, T0]);
+    assert_eq!(window.rejected, 1);
+}
