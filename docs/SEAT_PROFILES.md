@@ -116,9 +116,11 @@ files.
 
 ## Coder context policy (2026-10-26)
 
-- Codex seats: the fixed prompt is about 3.8k tokens, so context is not the cost driver.
-  Set `model_reasoning_effort = "low"`.
+- Codex coder seats (Luna): the fixed prompt is about 3.8k tokens, so context is not the
+  cost driver. Set `model_reasoning_effort = "low"`. Codex reviewer and orchestrator seats
+  keep `medium` as their templates say.
 - Haiku seats: use the slim launch (32k fixed prompt vs 68k default) from
   [AGENT_ROLES.md](AGENT_ROLES.md) "Bringing up each role".
-- Coders run at low effort and start a fresh session per item. Carry state through the
+- Coder seats (Haiku, Luna, freebuff, Muse, opencode) run at low effort and start a fresh
+  session per item. Carry state through the
   claim, the branch and the room, not through a long-lived session.
