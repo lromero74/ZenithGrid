@@ -8,9 +8,12 @@
 //!   * an account of a **different user** (cross-user), nor
 //!   * rows whose `account_id` is NULL (fail closed).
 //!
-//! `trading.pending_orders` has no `account_id` column, so the order loader is
-//! scoped **through the position's account**. Tests run against a throwaway
-//! PostgreSQL cluster loaded from `parity/schema.sql` — the exact prod schema.
+//! `trading.pending_orders` has no `account_id` column and two independent
+//! foreign keys (`position_id`, `bot_id`) with no consistency constraint, so
+//! the order loader validates **both** the position's and the order's own
+//! bot's `account_id`, failing closed on a NULL or conflicting association.
+//! Tests run against a throwaway PostgreSQL cluster loaded from
+//! `parity/schema.sql` — the exact prod schema.
 
 mod pg;
 
@@ -72,6 +75,27 @@ const SEED: &[&str] = &[
          'pending',          '2026-10-26 07:00:00', 50.0, 0.0, 'GTC', false),
         (3050, 1500, 150, 'oz1', 'SOL-USD', 'BUY',  'LIMIT', 10.0,  20.0, 'base_order',
          'pending',          '2026-10-26 07:00:00', 20.0, 0.0, 'GTC', false)",
+    // Cross-FK conflict regressions (codex P2 #6279, orchestrator #6280):
+    // trading.pending_orders has independent FKs to positions and bots and
+    // NO consistency constraint, so an open order may name a bot owned by a
+    // different account (or user, or none) than its position. Every one of
+    // these must never load for ANY account.
+    //   3005: position 1000 (account 10) + bot 101 (account 11, same user)
+    //   3006: position 1000 (account 10) + bot 200 (account 20, other user)
+    //   3007: position 1000 (account 10) + bot 150 (account NULL)
+    //   3008: position 2000 (account 20) + bot 100 (account 10, other user)
+    "INSERT INTO trading.pending_orders
+        (id, position_id, bot_id, order_id, product_id, side, order_type, limit_price,
+         quote_amount, trade_type, status, created_at, reserved_amount_quote,
+         reserved_amount_base, time_in_force, is_manual) VALUES
+        (3005, 1000, 101, 'oa6', 'ETH-USD', 'BUY', 'LIMIT', 100.0, 50.0, 'base_order',
+         'pending', '2026-10-26 07:05:00', 50.0, 0.0, 'GTC', false),
+        (3006, 1000, 200, 'oa7', 'ETH-USD', 'BUY', 'LIMIT', 100.0, 50.0, 'base_order',
+         'pending', '2026-10-26 07:06:00', 50.0, 0.0, 'GTC', false),
+        (3007, 1000, 150, 'oa8', 'ETH-USD', 'BUY', 'LIMIT', 100.0, 50.0, 'base_order',
+         'pending', '2026-10-26 07:07:00', 50.0, 0.0, 'GTC', false),
+        (3008, 2000, 100, 'oc2', 'ETH-USD', 'BUY', 'LIMIT', 100.0, 50.0, 'base_order',
+         'pending', '2026-10-26 07:08:00', 50.0, 0.0, 'GTC', false)",
 ];
 
 async fn exec(pool: &sqlx::PgPool, sql: &str) {
@@ -223,7 +247,7 @@ async fn open_positions_loader_is_scoped_by_account_and_status() {
 // ── open orders ─────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn open_orders_loader_scopes_through_the_positions_account() {
+async fn open_orders_loader_scopes_through_position_and_bot_account() {
     let pg = seeded_cluster().await;
 
     // Account 10 has two open orders on position 1000 (pending,
@@ -285,4 +309,87 @@ async fn open_orders_loader_scopes_through_the_positions_account() {
         .await
         .expect("load_open_orders(999)");
     assert!(unknown.is_empty(), "unknown account must load nothing");
+}
+
+/// Regression for codex P2 #6279 / orchestrator #6280: the order loader used
+/// to scope ONLY through `position.account_id`, ignoring the order's own
+/// `bot_id` account. `pending_orders` has independent FKs and no consistency
+/// constraint, so an open order whose bot belongs to another account (or to
+/// none) leaked into the load. Scope must be validated on BOTH ends and fail
+/// closed on a NULL or conflicting association.
+#[tokio::test]
+async fn open_orders_fail_closed_when_the_orders_bot_account_conflicts() {
+    let pg = seeded_cluster().await;
+
+    async fn loaded(account: i32, pg: &PgCluster) -> Vec<i32> {
+        order_ids(
+            load_open_orders(&pg.pool, account)
+                .await
+                .unwrap_or_else(|e| panic!("load_open_orders({account}): {e}")),
+        )
+    }
+
+    // 3005: same USER, other ACCOUNT — position 1000 is account 10, its bot
+    // 101 is account 11. Neither account may see it: for 10 the bot is
+    // foreign, for 11 the position is foreign.
+    assert!(
+        !loaded(10, &pg).await.contains(&3005),
+        "cross-account bleed: order 3005 (bot 101 of account 11) loaded for account 10"
+    );
+    assert!(
+        !loaded(11, &pg).await.contains(&3005),
+        "conflicting association leaked: order 3005 (position of account 10) loaded for account 11"
+    );
+
+    // 3006: different USER — position 1000 is alice's account 10, bot 200 is
+    // bob's account 20.
+    assert!(
+        !loaded(10, &pg).await.contains(&3006),
+        "cross-user bleed: order 3006 (bot 200 of user 2) loaded for account 10"
+    );
+    assert!(
+        !loaded(20, &pg).await.contains(&3006),
+        "conflicting association leaked: order 3006 (position of account 10) loaded for account 20"
+    );
+
+    // 3007: the order's bot has account_id NULL — must fail closed, never
+    // fall back to the position's scope alone.
+    assert!(
+        !loaded(10, &pg).await.contains(&3007),
+        "fail-closed violated: order 3007 (NULL-account bot 150) loaded for account 10"
+    );
+
+    // 3008: the mirror direction — position 2000 is bob's account 20, bot 100
+    // is alice's account 10.
+    assert!(
+        !loaded(20, &pg).await.contains(&3008),
+        "cross-user bleed: order 3008 (bot 100 of user 1) loaded for account 20"
+    );
+    assert!(
+        !loaded(10, &pg).await.contains(&3008),
+        "conflicting association leaked: order 3008 (position of account 20) loaded for account 10"
+    );
+
+    // The four conflict rows must not show up anywhere else either.
+    for account in [10, 11, 20, 999] {
+        let ids = loaded(account, &pg).await;
+        for conflict in [3005, 3006, 3007, 3008] {
+            assert!(
+                !ids.contains(&conflict),
+                "conflict order {conflict} loaded for account {account}: {ids:?}"
+            );
+        }
+    }
+
+    // Scopes that DO agree still load, including an open-status order on a
+    // CLOSED position (Python reconciliation needs it): 3004 sits on closed
+    // position 1001 with bot 100, all account 10.
+    assert_eq!(
+        loaded(10, &pg).await,
+        vec![3000, 3001, 3004],
+        "orders with agreeing scopes (incl. closed-position 3004) must still load"
+    );
+    assert!(loaded(10, &pg).await.contains(&3004));
+    assert_eq!(loaded(11, &pg).await, vec![3010]);
+    assert_eq!(loaded(20, &pg).await, vec![3020]);
 }
