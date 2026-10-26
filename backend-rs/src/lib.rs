@@ -31,6 +31,7 @@ pub mod routes;
 pub mod soft_block;
 pub mod state;
 pub mod stream;
+pub mod trader_leader_lease;
 pub mod trader_product_catalog;
 pub mod version;
 
