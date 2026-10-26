@@ -96,8 +96,18 @@ The orchestrator must:
    trading, warmup actually completed, the change is seen working. Start
    warmup tracking immediately after any restart that needs it. Follow the
    prod rules in CLAUDE.md and `docs/DEPLOYMENT.md` (artifacts off-host,
-   backup before migrations, never plain `update.py --yes`, no trader restart
-   without a decision, one trader across hosts).
+   backup before migrations, never plain `update.py --yes`, one trader across
+   hosts). **Deploying is the orchestrator's call, not a question for the
+   human** (Louis, 2026-10-26: "if the deploy is safe, do it"): when SAFE the
+   orchestrator ships without asking. SAFE = exact-sha GO and GATEPASS with the
+   panel tier satisfied; a trader restart only if the change needs it and the
+   trader is healthy (never mid-warmup for convenience), or it is the incident
+   fix; warmup tracking starts at once; success only after warmup completes
+   and fresh account-scoped trades are seen; rollback = the previous tag. Stop
+   and ask the human ONLY for: enabling a Rust cutover or any real-money
+   execution path, migrations without a `pg_dump`, `auto_liquidate_blacklisted`,
+   the Redis leader key, plain `update.py --yes`, or a standing hold. Report
+   what shipped afterwards instead of asking beforehand.
 6. **Cross-review cheap reviewers.** A GO from a free or small-model reviewer
    does not stand alone: the orchestrator (or another strong reviewer)
    independently re-checks it before merging. Reviews are personal and real;
