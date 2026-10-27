@@ -489,7 +489,9 @@ still has no live market-frame or free-balance source; this wiring uses empty
 signals/inputs, zero balance, and the persisted entry price as a neutral mark.
 Those records exercise decision-core wiring and fail-closed scope behavior,
 not Python parity or live-signal behavior. Candle-derived inputs and the full
-signal/sizing/exit/order-intent composition below remain future work.
+signal/sizing/exit/order-intent composition below remain future work. The
+parity differ excludes journal records carrying explicit `snapshot_source`
+provenance before pairing; their account/day scope is still validated.
 
 Read-only decision emitter for paper demo accounts **7, 8, 9 only**. It runs
 the exact composition order above (loaders → dispatcher → decide → budget →

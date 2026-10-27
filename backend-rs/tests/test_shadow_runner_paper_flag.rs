@@ -357,6 +357,130 @@ async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
         .expect("delete bot");
 }
 
+/// A later invalid-mark pair must fail the whole buffered cycle without
+/// changing an already-existing journal, even after a valid earlier pair.
+#[tokio::test]
+async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
+    let Some(pool) =
+        test_pool("invalid_entry_mark_after_valid_pair_preserves_existing_journal").await
+    else {
+        return;
+    };
+    let invalid_marks = [
+        ("zero", 0.0),
+        ("negative", -1.0),
+        ("nan", f64::NAN),
+        ("positive_infinity", f64::INFINITY),
+        ("negative_infinity", f64::NEG_INFINITY),
+    ];
+    for (case, invalid_mark) in invalid_marks {
+        let ids = id_block(100);
+        let (bot_id, valid_position, invalid_position) = (ids, ids + 1, ids + 2);
+        sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+            .bind(vec![valid_position, invalid_position])
+            .execute(&pool)
+            .await
+            .expect("clear stale positions");
+        sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+            .bind(bot_id)
+            .execute(&pool)
+            .await
+            .expect("clear stale bot");
+        sqlx::query(
+            "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+             VALUES (7, 'shadow-invalid-mark-test', 'paper', true, true) \
+             ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+        )
+        .execute(&pool)
+        .await
+        .expect("ensure paper account 7");
+        sqlx::query(
+            "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+             strategy_config, product_id, product_ids, is_active) \
+             VALUES ($1, 7, 'coinbase', 'shadow-invalid-mark-test', 'indicator_based', \
+             '{}'::json, 'ETH-USD', '[\"ETH-USD\", \"BAD-USD\"]'::json, true)",
+        )
+        .bind(bot_id)
+        .execute(&pool)
+        .await
+        .expect("insert scoped bot");
+        let valid_opened_at = chrono::Utc::now().naive_utc();
+        let invalid_opened_at = valid_opened_at - chrono::Duration::minutes(1);
+        sqlx::query(
+            "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
+             status, direction, opened_at, entry_price, average_buy_price, \
+             short_average_sell_price, total_quote_spent, total_base_acquired) \
+             VALUES ($1, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', $4, 100, 100, 100, 100, 1), \
+                    ($2, $3, 7, 'coinbase', 'BAD-USD', 'open', 'long', $5, $6, $6, $6, 100, 1)",
+        )
+        .bind(valid_position)
+        .bind(invalid_position)
+        .bind(bot_id)
+        .bind(valid_opened_at)
+        .bind(invalid_opened_at)
+        .bind(invalid_mark)
+        .execute(&pool)
+        .await
+        .expect("insert valid then invalid-mark positions");
+        let bot_positions = zenith::trader_state_loaders::load_open_positions(&pool, 7)
+            .await
+            .expect("load fixture positions")
+            .into_iter()
+            .filter(|position| position.bot_id == Some(bot_id))
+            .map(|position| position.id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            bot_positions,
+            [valid_position, invalid_position],
+            "case {case}: valid pair must be evaluated before the invalid-mark pair"
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let journal = dir.path().join("shadow.jsonl");
+        let existing_record = zenith::shadow_diff::DecisionRecord {
+            day: chrono::Utc::now().date_naive(),
+            account_id: 7,
+            bot_id,
+            product_id: "EXISTING-USD".into(),
+            category: zenith::shadow_diff::DecisionCategory::Signal,
+            timestamp: chrono::Utc::now().naive_utc(),
+            payload: serde_json::json!({"action": "existing"}),
+        };
+        let mut existing_bytes =
+            serde_json::to_vec(&existing_record).expect("serialize existing journal record");
+        existing_bytes.push(b'\n');
+        std::fs::write(&journal, &existing_bytes).expect("write existing journal");
+
+        let error = run_shadow_snapshot(&pool, 7, &journal)
+            .await
+            .expect_err("invalid entry mark must fail the buffered cycle");
+        assert!(
+            matches!(
+                error,
+                ShadowRunError::Decision(RuntimeDecisionError::Configuration(_))
+            ),
+            "case {case}: unexpected runner error: {error}"
+        );
+        assert_eq!(
+            std::fs::read(&journal).expect("read journal after refusal"),
+            existing_bytes,
+            "case {case}: failed cycle must preserve prior journal bytes exactly"
+        );
+
+        sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+            .bind(vec![valid_position, invalid_position])
+            .execute(&pool)
+            .await
+            .expect("delete positions");
+        sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+            .bind(bot_id)
+            .execute(&pool)
+            .await
+            .expect("delete bot");
+    }
+}
+
 /// The runner's pool is read-only by construction: any write through it
 /// must fail at the database (SQLSTATE 25006), not land silently.
 #[tokio::test]

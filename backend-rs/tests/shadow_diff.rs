@@ -586,3 +586,51 @@ fn journal_loader_reports_a_missing_file_as_an_io_error() {
         "expected Io error, got {err:?}"
     );
 }
+
+#[test]
+fn neutral_journal_record_does_not_consume_a_real_parity_counterpart() {
+    let python = signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:01",
+        "hold",
+    );
+    let neutral = rec(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        DecisionCategory::Signal,
+        "2026-10-26 12:00:00",
+        json!({
+            "observation": "open_position",
+            "snapshot_source": "neutral_position_baseline",
+            "decision": {"action": "sell"}
+        }),
+    );
+    let rust_parity = signal(
+        "2026-10-26",
+        10,
+        100,
+        "ETH-USD",
+        "2026-10-26 12:00:02",
+        "hold",
+    );
+    let lines = [neutral, rust_parity]
+        .iter()
+        .map(|record| serde_json::to_string(record).expect("serialize journal record"))
+        .collect::<Vec<_>>();
+    let refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let dir = write_journal(&refs);
+    let loaded =
+        load_journal(&dir.path().join("journal.jsonl"), 10, day()).expect("journal records load");
+
+    let report = diff_day(10, day(), &[python], &loaded).expect("parity diff");
+    let signals = cat(&report, DecisionCategory::Signal);
+    assert_eq!(signals.matched, 1);
+    assert!(signals.mismatches.is_empty());
+    assert!(signals.python_only.is_empty());
+    assert!(signals.rust_only.is_empty());
+}

@@ -9,16 +9,21 @@ is in flight, and what to do next.
 - `T-rust-core-fidelity` is merged to `main` at `7d8a05095`.
 - `T-rust-shadow-core-integration` is in progress in
   `.claude/worktrees/rust-shadow-core-integration-codex4-20261027`, based on
-  that merge. The runner now calls `evaluate_account_bot_product` once per
-  attributed open-position pair and records the resulting intent in its
-  existing Signal journal record. Duplicate positions fail closed before
-  journal append. The current runner has no live market-frame or free-balance
-  source; this slice deliberately uses an empty signal snapshot, zero balance,
-  and persisted entry price as a neutral mark, so it is plumbing coverage and
-  not a live-signal parity sample. It remains dev/test-only, read-only, and has
-  no Redis, lease, scheduler, or order path. Focused PostgreSQL tests and all
-  offline Rust gates passed; the frozen diff is awaiting orchestrator commit
-  and exact-SHA review.
+  that merge. Commit `a4fd9a9f` wires
+  `evaluate_account_bot_product` once per attributed open-position pair and
+  journals each intent. The neutral baseline is marked as observational and
+  excluded from parity pairing, so it cannot mismatch or consume Python
+  counterparts. Duplicate positions fail closed before journal append. The
+  current runner has no live market-frame or free-balance source; it still
+  uses empty signal inputs, zero balance, and persisted entry price, so these
+  records are plumbing coverage, not live-signal parity samples. Terra/Codex
+  review NO-GO #7964 is fixed in the frozen follow-up diff: the journal-to-diff
+  regression proves neutral records cannot consume parity counterparts, and a
+  valid-then-invalid test proves existing journal bytes remain unchanged for
+  zero, negative, NaN and infinite marks. Full offline Rust tests, fmt, clippy,
+  registry/version checks and diff check pass. The runner remains dev/test-only,
+  read-only, with no Redis, lease, scheduler, or order path. Follow-up diff is
+  awaiting orchestrator commit and fresh review.
 
 ## 2026-10-26 v3.63.41 bundle (prep branch, pending merge and deploy)
 
