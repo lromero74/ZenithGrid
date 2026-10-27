@@ -70,11 +70,28 @@ pub struct PositionRow {
     pub opened_at: Option<NaiveDateTime>,
     pub entry_price: Option<f64>,
     pub average_buy_price: Option<f64>,
+    pub short_average_sell_price: Option<f64>,
     pub total_quote_spent: Option<f64>,
     pub total_base_acquired: Option<f64>,
+    pub short_total_sold_quote: Option<f64>,
+    pub short_total_sold_base: Option<f64>,
+    pub entry_fees_quote: Option<f64>,
+    pub exit_fees_quote: Option<f64>,
+    pub total_quote_received: Option<f64>,
+    pub profit_quote: Option<f64>,
+    pub max_quote_allowed: Option<f64>,
+    pub entry_stop_loss: Option<f64>,
+    pub entry_take_profit_target: Option<f64>,
+    pub trailing_stop_loss_price: Option<f64>,
+    pub trailing_tp_active: Option<bool>,
+    pub highest_price_since_tp: Option<f64>,
+    pub highest_price_since_entry: Option<f64>,
+    pub tp_condition_armed: Option<bool>,
+    pub previous_indicators: Option<Value>,
     pub product_type: Option<String>,
     pub leverage: Option<i32>,
     pub safety_order_plan: Option<Value>,
+    pub trades: Value,
 }
 
 /// One `trading.pending_orders` row in an open status.
@@ -127,8 +144,22 @@ pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<V
     sqlx::query_as::<_, PositionRow>(
         "SELECT p.id, p.bot_id, p.account_id, p.user_id, p.product_id, p.status, \
                 p.direction, p.exchange_type, p.opened_at, p.entry_price, \
-                p.average_buy_price, p.total_quote_spent, p.total_base_acquired, \
-                p.product_type, p.leverage, p.safety_order_plan \
+                p.average_buy_price, p.short_average_sell_price, p.total_quote_spent, \
+                p.total_base_acquired, p.short_total_sold_quote, p.short_total_sold_base, \
+                p.entry_fees_quote, p.exit_fees_quote, p.total_quote_received, \
+                p.profit_quote, p.max_quote_allowed, p.entry_stop_loss, \
+                p.entry_take_profit_target, p.trailing_stop_loss_price, \
+                p.trailing_tp_active, p.highest_price_since_tp, p.highest_price_since_entry, \
+                p.tp_condition_armed, p.previous_indicators, p.product_type, p.leverage, \
+                p.safety_order_plan, \
+                COALESCE((SELECT jsonb_agg(jsonb_build_object( \
+                    'side', t.side, \
+                    'timestamp', extract(epoch FROM t.\"timestamp\"), \
+                    'price', t.price, \
+                    'quote_amount', t.quote_amount, \
+                    'dca_levels', t.dca_levels \
+                ) ORDER BY t.id ASC) FROM trading.trades AS t WHERE t.position_id = p.id), \
+                '[]'::jsonb) AS trades \
          FROM trading.positions AS p \
          WHERE p.account_id = $1 AND p.status = 'open' \
          ORDER BY p.id ASC",

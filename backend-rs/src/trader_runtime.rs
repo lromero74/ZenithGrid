@@ -4,14 +4,214 @@ use std::net::IpAddr;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::trader_leader_lease::{LeaseConfig, TRADING_LEADER_KEY};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
+use serde_json::{Map, Value, json};
+
+use crate::engine::pyconfig::TypeError;
+use crate::engine::strategy::intent::{
+    PositionScope, ScopedPosition, TraderIntent, evaluate_scoped_intent,
+};
+use crate::engine::strategy::types::{DecisionConfig, Position, Trade};
+use crate::trader_leader_lease::{LeaseConfig, TRADING_LEADER_KEY};
+use crate::trader_state_loaders::{load_bots, load_open_positions};
 
 const DEVELOPMENT_LEASE_PREFIX: &str = "zenith:trading-leader:dev:";
 const TEST_LEASE_PREFIX: &str = "zenith:trading-leader:test:";
 const DEFAULT_DEVELOPMENT_LEASE_KEY: &str = "zenith:trading-leader:dev:local";
+
+/// One caller-captured set of market and indicator inputs for exactly one
+/// account, bot, and product. `balance` must already be scoped to the account.
+#[derive(Debug, Clone)]
+pub struct CapturedDecisionSnapshot {
+    pub account_id: i32,
+    pub bot_id: i32,
+    pub product_id: String,
+    pub signal_data: Map<String, Value>,
+    pub inputs: Map<String, Value>,
+    pub balance: f64,
+    pub current_price: f64,
+    pub now_epoch: f64,
+}
+
+/// Fail-closed errors from loading scoped state and evaluating one strategy.
+#[derive(Debug)]
+pub enum RuntimeDecisionError {
+    Database(sqlx::Error),
+    Scope(String),
+    Configuration(String),
+    Dispatch(TypeError),
+}
+
+impl std::fmt::Display for RuntimeDecisionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(error) => write!(f, "runtime decision database read failed: {error}"),
+            Self::Scope(reason) => write!(f, "runtime decision scope refused: {reason}"),
+            Self::Configuration(reason) => write!(f, "runtime decision config refused: {reason}"),
+            Self::Dispatch(error) => write!(f, "runtime decision evaluation failed: {}", error.0),
+        }
+    }
+}
+
+impl std::error::Error for RuntimeDecisionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Database(error) => Some(error),
+            Self::Scope(_) | Self::Configuration(_) | Self::Dispatch(_) => None,
+        }
+    }
+}
+
+/// Load one bot and its account-scoped open positions, then route the supplied
+/// captured input through the canonical pure intent dispatcher. This function
+/// reads only; it never schedules work, writes state, or submits an order.
+pub async fn evaluate_account_bot_product(
+    db: &sqlx::PgPool,
+    account_id: i32,
+    bot_id: i32,
+    product_id: &str,
+    snapshot: &mut CapturedDecisionSnapshot,
+) -> Result<TraderIntent, RuntimeDecisionError> {
+    if account_id <= 0 || bot_id <= 0 || product_id.trim().is_empty() {
+        return Err(RuntimeDecisionError::Scope(
+            "account, bot, and product are required".into(),
+        ));
+    }
+    if snapshot.account_id != account_id
+        || snapshot.bot_id != bot_id
+        || snapshot.product_id != product_id
+    {
+        return Err(RuntimeDecisionError::Scope(
+            "captured decision snapshot does not match the requested account, bot, and product"
+                .into(),
+        ));
+    }
+
+    let bots = load_bots(db, account_id)
+        .await
+        .map_err(RuntimeDecisionError::Database)?;
+    let bot = bots
+        .into_iter()
+        .find(|row| row.id == bot_id)
+        .ok_or_else(|| RuntimeDecisionError::Scope("bot is not owned by this account".into()))?;
+    if bot.is_active != Some(true) {
+        return Err(RuntimeDecisionError::Scope(
+            "bot is not active for decision evaluation".into(),
+        ));
+    }
+    if !bot_targets_product(&bot, product_id) {
+        return Err(RuntimeDecisionError::Scope(
+            "product is not configured on this bot".into(),
+        ));
+    }
+
+    let config = match bot.strategy_config {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(config)) => config,
+        Some(other) => {
+            return Err(RuntimeDecisionError::Configuration(format!(
+                "strategy_config must be an object, found {other}"
+            )));
+        }
+    };
+    let config = DecisionConfig::from_config(&config)
+        .map_err(|error| RuntimeDecisionError::Configuration(error.0))?;
+
+    let rows = load_open_positions(db, account_id)
+        .await
+        .map_err(RuntimeDecisionError::Database)?;
+    let mut positions = rows.into_iter().map(scoped_position).collect::<Vec<_>>();
+
+    evaluate_scoped_intent(
+        &config,
+        &mut snapshot.signal_data,
+        &mut positions,
+        PositionScope {
+            account_id: Some(i64::from(account_id)),
+            bot_id: Some(i64::from(bot_id)),
+            product_id,
+        },
+        snapshot.balance,
+        &snapshot.inputs,
+        snapshot.current_price,
+        snapshot.now_epoch,
+    )
+    .map_err(RuntimeDecisionError::Dispatch)
+}
+
+fn bot_targets_product(bot: &crate::trader_state_loaders::BotRow, product_id: &str) -> bool {
+    bot.product_id.as_deref() == Some(product_id)
+        || bot
+            .product_ids
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|products| {
+                products
+                    .iter()
+                    .any(|value| value.as_str() == Some(product_id))
+            })
+}
+
+fn scoped_position(row: crate::trader_state_loaders::PositionRow) -> ScopedPosition {
+    let trades = row
+        .trades
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_object)
+        .map(|trade| Trade {
+            side: trade.get("side").and_then(Value::as_str).map(str::to_owned),
+            timestamp: trade.get("timestamp").and_then(Value::as_f64),
+            price: trade.get("price").and_then(Value::as_f64),
+            quote_amount: trade.get("quote_amount").cloned(),
+            dca_levels: trade.get("dca_levels").cloned(),
+        })
+        .collect();
+    let position = Position {
+        id: Some(json!(row.id)),
+        product_id: row.product_id.clone().map(Value::String),
+        direction: row.direction.clone(),
+        average_buy_price: row.average_buy_price,
+        short_average_sell_price: row.short_average_sell_price,
+        total_quote_spent: row.total_quote_spent,
+        total_base_acquired: row.total_base_acquired,
+        short_total_sold_quote: row.short_total_sold_quote,
+        short_total_sold_base: row.short_total_sold_base,
+        entry_fees_quote: row.entry_fees_quote,
+        exit_fees_quote: row.exit_fees_quote,
+        total_quote_received: row.total_quote_received,
+        profit_quote: row.profit_quote,
+        max_quote_allowed: row.max_quote_allowed,
+        entry_stop_loss: row.entry_stop_loss,
+        entry_take_profit_target: row.entry_take_profit_target,
+        trailing_stop_loss_price: row.trailing_stop_loss_price,
+        trailing_tp_active: row.trailing_tp_active,
+        has_trailing_tp_active: true,
+        highest_price_since_tp: row.highest_price_since_tp,
+        highest_price_since_entry: row.highest_price_since_entry,
+        tp_condition_armed: row.tp_condition_armed.unwrap_or(false),
+        previous_indicators: row
+            .previous_indicators
+            .as_ref()
+            .and_then(Value::as_object)
+            .cloned(),
+        has_previous_indicators: true,
+        opened_at: row
+            .opened_at
+            .map(|timestamp| timestamp.and_utc().timestamp_millis() as f64 / 1_000.0),
+        safety_order_plan: row.safety_order_plan.clone(),
+        trades,
+    };
+    ScopedPosition {
+        account_id: row.account_id.map(i64::from),
+        bot_id: row.bot_id.map(i64::from),
+        product_id: row.product_id,
+        status: row.status,
+        position,
+    }
+}
 
 #[derive(Clone)]
 struct TraderHealthState {
