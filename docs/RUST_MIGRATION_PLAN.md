@@ -416,16 +416,27 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 The Rust web route count is not a measure of trader completion. These items
 remain open; keep their order and acceptance evidence current as work lands.
 
-### Runtime composition boundary (design; no trading path yet)
+### Runtime composition boundary (dev/test skeleton; no trading path)
 
-The first `zenith-trader` increment is an inert runtime skeleton. It loads
-configuration, opens the Postgres pool, reports health with its
-`process_role`, and obtains the token-checked `zenith:trading-leader` lease
-before it can report itself ready as a trader. Lease contention prevents
-readiness; a failed renewal, expired local lease window, or lost token fences
-the worker and makes the process exit non-zero. Shutdown stops workers before
-releasing the lease. This skeleton schedules no decisions and has no order or
-exchange-write path.
+The first `zenith-trader` increment is an inert, dev/test-only runtime
+skeleton. Until Louis authorizes a trader handover, it has no production
+systemd unit and is not activated in production. Before connecting to
+Postgres or Redis, startup validates the environment, Redis endpoint, and
+configured lease key; it refuses production settings, a production Redis
+endpoint, or the canonical `zenith:trading-leader` key unless an explicit
+handover flag is set (default off). Development uses a configurable,
+clearly separate lease namespace; tests use a throwaway Redis namespace and
+never the canonical key. The dev lease uses the same token-checked
+acquire/renew/release implementation. Contention, renewal failure, lease
+expiry, or token loss fences the dev worker and makes it exit non-zero.
+Shutdown stops workers before releasing its test lease. This skeleton
+schedules no decisions and has no order or exchange-write path.
+
+A later read-only shadow runner is separate from the trader skeleton. It has no
+lease-acquisition capability, does not connect to Redis for trading ownership,
+and cannot submit orders. It may read account-scoped state and emit comparison
+intents only; it takes no lease and must not contend for the production lease
+while Python owns trading.
 
 When decision work is added, one account-scoped evaluation cycle composes the
 existing modules in this order:
@@ -445,8 +456,10 @@ existing modules in this order:
    and claims a `CeilingReservations` slot. `allocate_budget` computes the
    quote budget from already loaded, account-scoped balances and positions;
    the runtime must not reimplement its split/full/grace formulas. A blocked
-   or failed path releases its reservation. A successful decision retains
-   the slot only until its owning execution step explicitly releases it.
+   or failed path releases its reservation. A shadow-only decision releases
+   its slot immediately after intent emission (and on emission failure), since
+   no execution step will consume it. A future authorized execution path must
+   own and release any reservation it retains.
 4. **Authorize intent.** Construct `check_pretrade` inputs from the validated
    catalog and exact intent/cap authorities for this same account, product,
    currency, and side. Any absent or mismatched authority refuses. The gate
@@ -455,11 +468,13 @@ existing modules in this order:
 
 The dispatcher, sizing helpers, gate, and reservation map remain pure or
 in-memory components; none is a complete runtime or an execution authority by
-itself. A later read-only shadow runner may emit these intents for comparison.
-Any paper-execution work is a separate reviewed phase with its own atomicity,
-idempotency, and account-isolation tests. Live exchange transport is outside
-this runtime skeleton. Until those phases are independently gated, Python
-remains the only trader and the Rust process must never act on an intent.
+itself. Any paper-execution work is a separate reviewed phase with its own
+atomicity, idempotency, and account-isolation tests. Live exchange transport
+is outside this runtime skeleton. A separately reviewed and Louis-authorized
+handover may enable the production lease only after Python has released it;
+the token-checked lease remains the single-trader fence and the two traders
+must never run concurrently. Until then, Python remains the only trader and no
+Rust process may execute an intent or acquire its production lease.
 
 ### Rust trader ownership
 
