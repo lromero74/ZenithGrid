@@ -12,7 +12,10 @@
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
-use zenith::order_validation::{OrderMinimums, validate_order_size, validate_order_size_decimal};
+use zenith::order_validation::{
+    OrderMinimums, calculate_minimum_budget_percentage, default_minimums, validate_order_size,
+    validate_order_size_decimal,
+};
 
 /// (quote_min_size, base_min_size, quote_currency, base_currency) — the four
 /// keys `get_product_minimums` always returns.
@@ -272,6 +275,130 @@ fn non_finite_amounts_match_python() {
     );
 }
 
+/// The ONE intentional divergence from Python, pinned per the orchestrator's
+/// decision (option (b), #7812) on Sonnet's P2 parity finding (#7811):
+/// finite amounts whose `Decimal(str(x))` falls outside rust_decimal's
+/// 28-digit range.
+///
+/// Python's `Decimal(str(x))` always succeeds for a finite float, so Python
+/// returns a verdict. Recorded from the real
+/// `order_validation.py::validate_order_size` (main-checkout venv,
+/// `get_product_minimums` patched to `ETH_USD`, base 3ebfba39d, 2026-10-27):
+///
+/// * quote `1e-30`  -> `(False, 'Order size 1e-30 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `1e-300` -> `(False, 'Order size 1e-300 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `5e-324` -> `(False, 'Order size 5e-324 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `1e29` / `1e30` / `1e300` -> `(True, None)`
+/// * base  `5e-324` -> `(False, 'Order size 5e-324 ETH is below minimum 0.001 ETH for ETH-USD')`
+/// * base  `1e30`   -> `(True, None)`
+///
+/// Rust refuses instead: an explicit fail-closed `Err`, deliberately on the
+/// refuse side. These are not realistic order sizes, and a magnitude fallback
+/// would be new untested logic in a financial path — so the divergence is a
+/// documented, pinned decision rather than an accident. The six exact `Err`
+/// strings below are asserted byte-for-byte so this divergence can never
+/// widen or change shape silently; in-range amounts keep exact parity (also
+/// pinned here, so the boundary cannot drift).
+///
+/// Revisit if a real order size can ever reach this range.
+#[test]
+fn amounts_outside_decimal_scale_fail_closed_and_differ_from_python() {
+    let m = mins(ETH_USD);
+
+    // Tiny finite amounts: Python says "below minimum", Rust errs.
+    let tiny: &[(f64, &str)] = &[
+        (
+            1e-30,
+            "decimal.InvalidOperation on Decimal(str(1e-30)): Number has a high precision that can not be represented.",
+        ),
+        (
+            1e-300,
+            "decimal.InvalidOperation on Decimal(str(1e-300)): Number has a high precision that can not be represented.",
+        ),
+        (
+            5e-324,
+            "decimal.InvalidOperation on Decimal(str(5e-324)): Number has a high precision that can not be represented.",
+        ),
+    ];
+    for (amount, want) in tiny {
+        assert_eq!(
+            validate_order_size(&m, "ETH-USD", Some(*amount), None),
+            Err((*want).to_string()),
+            "quote {amount} must fail closed (Python would answer below-minimum)"
+        );
+    }
+
+    // Huge finite amounts: Python says (True, None), Rust errs.
+    let huge: &[(f64, &str)] = &[
+        (
+            1e29,
+            "decimal.InvalidOperation on Decimal(str(1e+29)): Invalid decimal: overflow from too many digits",
+        ),
+        (
+            1e30,
+            "decimal.InvalidOperation on Decimal(str(1e+30)): Invalid decimal: overflow from too many digits",
+        ),
+        (
+            1e300,
+            "decimal.InvalidOperation on Decimal(str(1e+300)): Invalid decimal: overflow from too many digits",
+        ),
+    ];
+    for (amount, want) in huge {
+        assert_eq!(
+            validate_order_size(&m, "ETH-USD", Some(*amount), None),
+            Err((*want).to_string()),
+            "quote {amount} must fail closed (Python would answer (True, None))"
+        );
+    }
+
+    // The helper is shared: the base amount diverges the same way.
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(5e-324)),
+        Err(
+            "decimal.InvalidOperation on Decimal(str(5e-324)): Number has a high precision that can not be represented."
+                .to_string()
+        ),
+        "base 5e-324 must fail closed (Python: below-minimum message)"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(1e30)),
+        Err(
+            "decimal.InvalidOperation on Decimal(str(1e+30)): Invalid decimal: overflow from too many digits"
+                .to_string()
+        ),
+        "base 1e30 must fail closed (Python: (True, None))"
+    );
+
+    // In-range amounts keep EXACT Python parity across the same boundary:
+    // negative zero parses (and is below the minimum), 1.5e28 is in range.
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", Some(-0.0), None),
+        Ok((
+            false,
+            Some("Order size -0.0 USD is below minimum 1.00 USD for ETH-USD".to_string())
+        )),
+        "-0.0 quote must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(-0.0)),
+        Ok((
+            false,
+            Some("Order size -0.0 ETH is below minimum 0.001 ETH for ETH-USD".to_string())
+        )),
+        "-0.0 base must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", Some(1.5e28), None),
+        Ok((true, None)),
+        "1.5e28 quote must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(1.5e28)),
+        Ok((true, None)),
+        "1.5e28 base must match Python"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Exact-decimal entry point (pre-trade gate's authoritative amounts)
 // ---------------------------------------------------------------------------
@@ -380,4 +507,91 @@ fn malformed_minimums_raise_like_python() {
         err.is_err(),
         "malformed base_min_size must raise even quote-only, got {err:?}"
     );
+}
+
+/// Recorded from the real Python `calculate_minimum_budget_percentage`
+/// (`quote_min_size` supplied through a stubbed `get_product_minimums`),
+/// main-checkout venv, base b3faa0781, 2026-10-27. The `Err` strings are
+/// the Python exception text `round()` raises for NaN / infinity.
+#[test]
+fn minimum_budget_percentage_matches_python_oracle() {
+    let cases: &[(&str, f64, Result<f64, &str>)] = &[
+        ("1.00", 100.0, Ok(1.0)),
+        ("1.00", 33.0, Ok(3.0)),
+        ("1.00", 3.0, Ok(33.3)),
+        ("1.00", 0.0, Ok(100.0)),
+        ("1.00", -7.5, Ok(100.0)),
+        ("1.00", 1e-09, Ok(100000000000.0)),
+        ("1.00", f64::INFINITY, Ok(0.0)),
+        (
+            "1.00",
+            f64::NAN,
+            Err("ValueError: cannot convert float NaN to integer"),
+        ),
+        ("0.0001", 50.0, Ok(0.0)),
+        ("0.0001", 0.07, Ok(0.1)),
+        ("10.00", 777.777, Ok(1.3)),
+        ("10.00", 0.001, Ok(1000000.0)),
+        ("0.001", 1234.5678, Ok(0.0)),
+        ("0.001", 0.5, Ok(0.2)),
+        ("0.1", 0.7, Ok(14.3)),
+        ("0.1", 0.3, Ok(33.3)),
+        ("0.1", 0.5, Ok(20.0)),
+        ("0.3", 1.0, Ok(30.0)),
+        ("0.7", 1.0, Ok(70.0)),
+        ("0.05", 1.0, Ok(5.0)),
+        ("0.15", 1.0, Ok(15.0)),
+        ("0.25", 1.0, Ok(25.0)),
+        ("0.00000001", 100000.0, Ok(0.0)),
+        ("12345.67891", 98765.4321, Ok(12.5)),
+        ("1.0", 80.0, Ok(1.2)),
+        ("1.0", 1.6, Ok(62.5)),
+        ("5.0", 40.0, Ok(12.5)),
+        ("1.0", 40000.0, Ok(0.0)),
+        ("7.0", 80.0, Ok(8.8)),
+        ("1.0", 0.3333333333333333, Ok(300.0)),
+        ("2.0", 0.999, Ok(200.2)),
+        ("2.0", 1e+18, Ok(0.0)),
+        (
+            "2.0",
+            5e-324,
+            Err("OverflowError: cannot convert float infinity to integer"),
+        ),
+    ];
+    for (quote_min, balance, want) in cases {
+        let got = calculate_minimum_budget_percentage(quote_min, *balance);
+        let got = got.as_ref().map(|v| *v).map_err(|e| e.as_str());
+        assert_eq!(got, *want, "quote_min_size={quote_min:?} balance={balance}");
+    }
+}
+
+/// Recorded from the real Python `get_product_minimums` fallback path (an
+/// exchange whose `get_product` raises, empty cache), main-checkout venv,
+/// base b3faa0781, 2026-10-27.
+#[test]
+fn default_minimums_fallback_matches_python() {
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("BTC-USD", "1.00", "0.00000001", "USD", "BTC"),
+        ("ETH-USDT", "10.00", "0.001", "USDT", "ETH"),
+        ("XLM-BTC", "0.0001", "0.00000001", "BTC", "XLM"),
+        ("DOGE-USD", "1.00", "0.00000001", "USD", "DOGE"),
+        ("FOO-XYZ", "0.0001", "0.00000001", "XYZ", "FOO"),
+        ("NODASH", "0.0001", "0.00000001", "BTC", ""),
+        ("A-B-C", "0.0001", "0.00000001", "B", "A"),
+        ("-USD", "1.00", "0.00000001", "USD", ""),
+        ("BTC-", "0.0001", "0.00000001", "", "BTC"),
+    ];
+    for (product, quote_min, base_min, quote_ccy, base_ccy) in cases {
+        let got = default_minimums(product);
+        assert_eq!(
+            (
+                got.quote_min_size.as_str(),
+                got.base_min_size.as_str(),
+                got.quote_currency.as_str(),
+                got.base_currency.as_str(),
+            ),
+            (*quote_min, *base_min, *quote_ccy, *base_ccy),
+            "product_id={product:?}",
+        );
+    }
 }
