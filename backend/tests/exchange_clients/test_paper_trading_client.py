@@ -1939,6 +1939,13 @@ def _make_failing_price_client(account=None):
 class TestGetPriceWarningThrottle:
     """Failure case: repeated price-fetch failures for a dead pair warn once."""
 
+    @pytest.fixture(autouse=True)
+    def _fresh_throttle_state(self):
+        from app.exchange_clients import paper_trading_client as ptc
+        ptc._WARN_STATE.clear()
+        yield
+        ptc._WARN_STATE.clear()
+
     @pytest.mark.asyncio
     async def test_repeated_failures_warn_once_then_debug(self, caplog):
         client = _make_failing_price_client()
@@ -1978,7 +1985,7 @@ class TestGetPriceWarningThrottle:
         assert "1 further failure" in warnings[1].getMessage()
 
     @pytest.mark.asyncio
-    async def test_throttle_state_is_per_pair_and_per_client(self, caplog):
+    async def test_throttle_state_is_per_pair_shared_across_clients(self, caplog):
         client = _make_failing_price_client()
         other = _make_failing_price_client(_make_mock_account(account_id=2))
         with patch(
@@ -1991,7 +1998,8 @@ class TestGetPriceWarningThrottle:
                 assert await client.get_price("OMNI-USD") is None
                 assert await other.get_price("OMNI-USD") is None
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
-        assert len(warnings) == 3  # OMNI + STORJ on client 1, OMNI on client 2
+        # One window per pair, shared by every paper client: OMNI + STORJ only.
+        assert len(warnings) == 2
 
     @pytest.mark.asyncio
     async def test_success_resets_throttle(self, caplog):
