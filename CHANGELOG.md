@@ -10,6 +10,20 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.43] - 2026-10-27
+
+### Fixed
+
+- Trade-replay gap check now rejects an oversized trade-ID gap before building
+  the expected-ID set, so a large forwarded jump can no longer allocate memory or
+  CPU ahead of the bounded page limit. Gaps within the bound behave exactly as
+  before.
+- Candle-fetch warnings for paper accounts are throttled per pair, shared across
+  paper clients, and kept separate from price warnings. Repeated failures for a
+  delisted pair (for example a paper position that can no longer be priced) log
+  one warning per 15-minute window instead of one per fetch. Order placement is
+  unchanged.
+
 ## [v3.63.42] - 2026-10-27
 
 ### Fixed
