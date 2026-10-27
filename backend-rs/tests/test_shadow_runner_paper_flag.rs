@@ -366,6 +366,204 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     .expect("delete test candles");
 }
 
+/// One scoped paper pair must publish the Python-derived indicator frame.
+/// The latest supplied history candle is CLOSED; the existing calculator
+/// contract treats that final supplied row as in-progress, so RSI ends at the
+/// second-newest closed candle. This deliberately pins the one-bar lag.
+#[tokio::test]
+async fn run_shadow_snapshot_emits_python_parity_indicator_frame_for_one_paper_pair() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
+    let Some(pool) =
+        test_pool("run_shadow_snapshot_emits_python_parity_indicator_frame_for_one_paper_pair")
+            .await
+    else {
+        return;
+    };
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../parity/golden/shadow_indicator_signal.json"
+    ))
+    .expect("Python-generated shadow indicator fixture");
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../../parity/golden/strategy_helpers.json"))
+            .expect("Python candle source fixture");
+    let ids = id_block(10);
+    let (bot_id, position_id) = (ids, ids + 1);
+    sqlx::query(
+        "DELETE FROM trading.positions p USING trading.bots b \
+         WHERE p.bot_id = b.id AND b.name = 'shadow-indicator-fixture'",
+    )
+    .execute(&pool)
+    .await
+    .expect("clear interrupted indicator fixture positions");
+    sqlx::query("DELETE FROM trading.bots WHERE name = 'shadow-indicator-fixture'")
+        .execute(&pool)
+        .await
+        .expect("clear interrupted indicator fixture bot");
+    sqlx::query(
+        "DELETE FROM trading.stream_candle_history \
+         WHERE (exchange = 'shadow-indicator-main' OR exchange = 'shadow-indicator-decoy') \
+           AND product_id = 'BTC-USD' AND timeframe IN ('ONE_MINUTE', 'FIFTEEN_MINUTE')",
+    )
+    .execute(&pool)
+    .await
+    .expect("clear interrupted indicator fixture candles");
+    sqlx::query(
+        "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+         VALUES (7, 'shadow-indicator-fixture', 'paper', true, true) \
+         ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+    )
+    .execute(&pool)
+    .await
+    .expect("ensure paper account 7");
+    sqlx::query(
+        "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+         strategy_config, product_id, product_ids, is_active) \
+         VALUES ($1, 7, 'shadow-indicator-main', 'shadow-indicator-fixture', \
+                 'indicator_based', '{}'::json, 'BTC-USD', '[\"BTC-USD\"]'::json, true)",
+    )
+    .bind(bot_id)
+    .execute(&pool)
+    .await
+    .expect("insert indicator bot");
+    sqlx::query(
+        "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
+         status, direction, entry_price, average_buy_price, total_quote_spent, \
+         total_base_acquired, strategy_config_snapshot) \
+         VALUES ($1, $2, 7, 'shadow-indicator-main', 'BTC-USD', 'open', 'long', 9, 9, 9, 1, $3::json)",
+    )
+    .bind(position_id)
+    .bind(bot_id)
+    .bind(fixture["config"].to_string())
+    .execute(&pool)
+    .await
+    .expect("insert open indicator position");
+
+    let now = chrono::Utc::now().timestamp();
+    let current_minute = now - now.rem_euclid(60);
+    let current_fifteen_minute = now - now.rem_euclid(900);
+    let latest_closed_minute = current_minute - 60;
+    let latest_closed_fifteen = current_fifteen_minute - 900;
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-indicator-main', 'BTC-USD', 'ONE_MINUTE', $1, 10.4, 10.6, 10.3, $2::numeric, 10, 2, false, 0, 0)",
+    )
+    .bind(latest_closed_minute)
+    .bind(fixture["expected"]["live_price"].as_f64().expect("Python live price").to_string())
+    .execute(&pool)
+    .await
+    .expect("insert fresh one-minute mark");
+
+    let source_candles = source["traditional"][14]["candles_by_timeframe"]["FIFTEEN_MINUTE"]
+        .as_array()
+        .expect("fixture candle list");
+    assert_eq!(source_candles.len(), 40, "oracle window size is pinned");
+    for (index, candle) in source_candles.iter().enumerate() {
+        let start = latest_closed_fifteen - ((source_candles.len() - index - 1) as i64 * 900);
+        sqlx::query(
+            "INSERT INTO trading.stream_candle_history \
+             (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+              is_synthetic, synthetic_count, synthetic_total) \
+             VALUES ('shadow-indicator-main', 'BTC-USD', 'FIFTEEN_MINUTE', $1, $2::numeric, \
+                     $3::numeric, $4::numeric, $5::numeric, $6::numeric, 1, false, 0, 0)",
+        )
+        .bind(start)
+        .bind(candle["open"].as_f64().expect("open").to_string())
+        .bind(candle["high"].as_f64().expect("high").to_string())
+        .bind(candle["low"].as_f64().expect("low").to_string())
+        .bind(candle["close"].as_f64().expect("close").to_string())
+        .bind(candle["volume"].as_f64().expect("volume").to_string())
+        .execute(&pool)
+        .await
+        .expect("insert Python oracle history");
+    }
+    // Same pair, other venue, newer start and a close that would radically
+    // alter RSI if the history query lost its exchange scope.
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-indicator-decoy', 'BTC-USD', 'FIFTEEN_MINUTE', $1, 999, 999, 999, 999, 999, 1, false, 0, 0)",
+    )
+    .bind(current_fifteen_minute)
+    .execute(&pool)
+    .await
+    .expect("insert other-exchange RSI decoy");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let journal = dir.path().join("shadow.jsonl");
+    let emitted = run_shadow_snapshot(&pool, 7, &journal)
+        .await
+        .expect("captured indicator frame evaluates");
+    assert_eq!(emitted, 1);
+    let records =
+        zenith::shadow_diff::journal::load_journal(&journal, 7, chrono::Utc::now().date_naive())
+            .expect("reload indicator journal");
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    let expected = &fixture["expected"]["indicators"];
+    for key in [
+        "FIFTEEN_MINUTE_rsi_14",
+        "prev_FIFTEEN_MINUTE_rsi_14",
+        "FIFTEEN_MINUTE_price",
+        "FIFTEEN_MINUTE_volume",
+    ] {
+        let actual = record.payload["indicator_frame"]["indicators"][key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("missing indicator {key}: {}", record.payload));
+        let python = expected[key].as_f64().expect("Python fixture value");
+        assert!(
+            (actual - python).abs() <= 1e-12,
+            "{key}: Rust {actual:.16} != Python {python:.16}"
+        );
+    }
+    assert_eq!(
+        record.payload["indicator_frame"]["last_supplied_candle_treated_as_in_progress"], true,
+        "latest closed input must stay excluded from indicator history"
+    );
+    assert_eq!(
+        record.payload["indicator_frame"]["indicator_cutoff_start"],
+        latest_closed_fifteen - 900
+    );
+    assert_eq!(
+        record.payload["indicator_frame"]["take_profit_signal"],
+        fixture["expected"]["take_profit_signal"]
+    );
+    assert_eq!(
+        record.payload["market_frame"]["exchange"],
+        "shadow-indicator-main"
+    );
+    assert_eq!(
+        record.payload["indicator_frame"]["history_exchange"],
+        "shadow-indicator-main"
+    );
+    assert_eq!(
+        record.payload["market_frame"]["close"].as_f64(),
+        fixture["expected"]["live_price"].as_f64(),
+        "the Python oracle's live price is the captured one-minute mark"
+    );
+
+    sqlx::query("DELETE FROM trading.positions WHERE id = $1")
+        .bind(position_id)
+        .execute(&pool)
+        .await
+        .expect("delete indicator position");
+    sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+        .bind(bot_id)
+        .execute(&pool)
+        .await
+        .expect("delete indicator bot");
+    sqlx::query(
+        "DELETE FROM trading.stream_candle_history \
+         WHERE (exchange = 'shadow-indicator-main' OR exchange = 'shadow-indicator-decoy') \
+           AND product_id = 'BTC-USD' AND timeframe IN ('ONE_MINUTE', 'FIFTEEN_MINUTE')",
+    )
+    .execute(&pool)
+    .await
+    .expect("delete indicator fixture candles");
+}
+
 /// Missing and stale captured frames fail the whole buffered cycle. A valid
 /// pair comes first so this also proves it cannot append a partial cycle.
 #[tokio::test]
