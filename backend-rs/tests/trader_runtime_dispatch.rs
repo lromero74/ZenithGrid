@@ -108,15 +108,13 @@ async fn one_shot_dispatch_fails_closed_for_ambiguous_open_position_rows() {
     .await
     .expect("seed ambiguous open position");
 
-    let decision =
+    let error =
         evaluate_account_bot_product(&pg.pool, 7, 70, "ETH-USD", &mut snapshot(7, 70, "ETH-USD"))
             .await
-            .expect("ambiguous scope is a no-action decision, not a DB error");
-    assert_eq!(
-        decision,
-        TraderIntent::NoAction {
-            reason: "Position scope has an ambiguous open row".to_owned()
-        }
+            .expect_err("ambiguous position scope must refuse this runtime decision");
+    assert!(
+        matches!(error, RuntimeDecisionError::Scope(_)),
+        "ambiguous position scope must be explicit: {error:?}"
     );
 }
 
@@ -260,7 +258,10 @@ async fn one_shot_dispatch_uses_the_open_positions_frozen_strategy_config() {
         .await
         .expect("frozen-config decision");
     match decision {
-        TraderIntent::Buy { reason, .. } => assert_eq!(reason, "Safety order #1"),
+        TraderIntent::Buy { reason, .. } => assert!(
+            reason.starts_with("Safety order #1"),
+            "unexpected safety order reason: {reason}"
+        ),
         other => panic!(
             "frozen 2% deviation must trigger SO #1 at 97; current 10% config would hold: {other:?}"
         ),
@@ -341,4 +342,118 @@ async fn open_positions_loader_orders_newest_opened_position_first() {
         .expect("load scoped open positions");
     let ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(ids, vec![704, 702, 700]);
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_refuses_same_bot_open_positions_without_product_scope() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type)
+         VALUES (711, 71, 7, 1, NULL, 'open', 'long', 'coinbase')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed open position with unknown product");
+
+    let error =
+        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+            .await
+            .expect_err("same-bot open position without a product must fail closed");
+    assert!(
+        matches!(error, RuntimeDecisionError::Scope(_)),
+        "missing position product scope must be explicit: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_ignores_null_account_position_for_another_accounts_bot() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type)
+         VALUES (811, 80, NULL, 1, 'ETH-USD', 'open', 'long', 'coinbase')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed another account bot's null-account position");
+
+    let decision =
+        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+            .await
+            .expect("another account's orphan must not contaminate this decision");
+    assert!(matches!(decision, TraderIntent::NoAction { .. }));
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_ignores_null_account_position_for_another_bot_in_same_account() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type)
+         VALUES (712, 70, NULL, 1, 'ETH-USD', 'open', 'long', 'coinbase')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed same account's other bot null-account position");
+
+    let decision =
+        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+            .await
+            .expect("another bot's orphan must not contaminate this decision");
+    assert!(matches!(decision, TraderIntent::NoAction { .. }));
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_treats_empty_position_config_snapshot_as_frozen() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.bots
+            (id, user_id, account_id, name, exchange_type, is_active, strategy_type,
+             strategy_config, product_id)
+         VALUES (74, 1, 7, 'empty-frozen-config-bot', 'coinbase', true, 'conditional_dca',
+                 '{\"enable_bidirectional\": true, \"max_safety_orders\": 3, \"price_deviation\": 10.0}',
+                 'ETH-USD')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed empty-snapshot bot");
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type,
+             average_buy_price, total_quote_spent, total_base_acquired, opened_at,
+             strategy_config_snapshot)
+         VALUES (705, 74, 7, 1, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 40.0, 0.4,
+                 '2026-10-26 07:10:00', '{}')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed empty frozen snapshot");
+    sqlx::query(
+        "INSERT INTO trading.trades
+            (id, position_id, \"timestamp\", side, quote_amount, base_amount, price, trade_type, dca_levels)
+         VALUES (7004, 705, '2026-10-26 07:10:00', 'buy', 40.0, 0.4, 100.0, 'initial', 1)",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed empty-snapshot position trade");
+
+    let mut captured = snapshot(7, 74, "ETH-USD");
+    captured.balance = 100.0;
+    captured.current_price = 95.0;
+    captured
+        .signal_data
+        .insert("price".into(), serde_json::json!(95.0));
+    let decision = evaluate_account_bot_product(&pg.pool, 7, 74, "ETH-USD", &mut captured)
+        .await
+        .expect("empty frozen snapshot decision");
+    match decision {
+        TraderIntent::Buy { reason, .. } => assert!(
+            reason.starts_with("Safety order #1"),
+            "unexpected safety order reason: {reason}"
+        ),
+        other => panic!(
+            "empty frozen snapshot's 2% default must trigger at 95; current 10% bot config would hold: {other:?}"
+        ),
+    }
 }

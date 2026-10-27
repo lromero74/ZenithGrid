@@ -143,6 +143,26 @@ pub async fn evaluate_account_bot_product(
             "open position has no account scope".into(),
         ));
     }
+    let has_matching_position_without_product: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM trading.positions AS p
+            WHERE p.account_id = $1
+              AND p.bot_id = $2
+              AND p.status = 'open'
+              AND (p.product_id IS NULL OR btrim(p.product_id) = '')
+        )",
+    )
+    .bind(account_id)
+    .bind(bot_id)
+    .fetch_one(db)
+    .await
+    .map_err(RuntimeDecisionError::Database)?;
+    if has_matching_position_without_product {
+        return Err(RuntimeDecisionError::Scope(
+            "open position has no product scope".into(),
+        ));
+    }
     let rows = load_open_positions(db, account_id)
         .await
         .map_err(RuntimeDecisionError::Database)?;
@@ -169,9 +189,11 @@ pub async fn evaluate_account_bot_product(
                 && row.status.as_deref() == Some("open")
         })
         .and_then(|row| row.strategy_config_snapshot.as_ref())
-        .filter(|value| {
-            !value.is_null() && value.as_object().is_none_or(|object| !object.is_empty())
-        });
+        .filter(|value| !value.is_null());
+    // Match build_effective_strategy_config: a present snapshot, even `{}`, is
+    // authoritative for position decisions. pair_processor.py's `snapshot or
+    // bot config` use is logging-only. Per-deal reserved-balance division stays
+    // in buy_budget::allocate_budget via split_budget_across_pairs/deals_for_split.
     let config_value = frozen_config.or(bot.strategy_config.as_ref());
     let config = match config_value {
         None | Some(Value::Null) => Map::new(),
