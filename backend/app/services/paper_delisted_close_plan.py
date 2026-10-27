@@ -46,9 +46,17 @@ def _usable_reference(reference: ReferenceCandle) -> bool:
     close = reference.close
     if not isinstance(close, (int, float)) or isinstance(close, bool):
         return False
-    if not math.isfinite(close) or close <= 0:
+    try:
+        # isfinite raises OverflowError for an int too large for float; that is "unusable", not a crash.
+        if not math.isfinite(close) or close <= 0:
+            return False
+    except OverflowError:
         return False
-    if not reference.source or not isinstance(reference.as_of, int) or reference.as_of <= 0:
+    source = reference.source
+    if not isinstance(source, str) or not source.strip():
+        return False
+    as_of = reference.as_of
+    if not isinstance(as_of, int) or isinstance(as_of, bool) or as_of <= 0:
         return False
     return True
 

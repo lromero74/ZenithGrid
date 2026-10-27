@@ -148,3 +148,29 @@ def test_estimated_close_requires_usable_provenance(source, as_of):
     )
     assert [item.action for item in plan] == ["leave_open_no_reference"]
     assert plan[0].price is None
+
+
+def test_boolean_as_of_is_not_usable_provenance():
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(43, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={"OMNI-USD": ReferenceCandle(close=12.5, as_of=True, source="candle:ONE_MINUTE")},
+    )
+    assert [item.action for item in plan] == ["leave_open_no_reference"]
+
+
+@pytest.mark.parametrize("blank", ["   ", "\t\n"])
+def test_whitespace_only_source_is_not_usable_provenance(blank):
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(44, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={"OMNI-USD": ReferenceCandle(close=12.5, as_of=1_790_000_000, source=blank)},
+    )
+    assert [item.action for item in plan] == ["leave_open_no_reference"]
+
+
+def test_huge_integer_close_is_rejected_without_raising():
+    huge = 10 ** 400  # math.isfinite(int) raises OverflowError for this; it must become "no reference"
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(45, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={"OMNI-USD": ReferenceCandle(close=huge, as_of=1_790_000_000, source="candle:ONE_MINUTE")},
+    )
+    assert [item.action for item in plan] == ["leave_open_no_reference"]
