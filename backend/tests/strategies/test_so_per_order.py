@@ -410,6 +410,33 @@ class TestPreview:
         assert [(o["order_number"], o["source"], o["inherited"])
                 for o in preview["orders"]] == [(1, "global", False), (2, "global", False)]
 
+    def test_preview_caps_resolver_work_with_override(self, monkeypatch):
+        # Terra #7942: the preview loop was capped, but the ORIGINAL config
+        # still reached resolve_safety_order_sets, which looped to the
+        # unclamped ceiling (5000+5000 with one override -> 10,000 rows).
+        # Spy on the real resolver: assert what IT was given and built,
+        # not just the final preview row count.
+        import app.services.bot_validation_service as svc
+        import app.strategies.safety_order_calculator as calc
+        real_resolve = calc.resolve_safety_order_sets
+        seen = {}
+
+        def spy(config):
+            seen["max"] = config.get("max_safety_orders")
+            seen["grace"] = config.get("grace_safety_orders")
+            result = real_resolve(config)
+            seen["rows"] = len(result)
+            return result
+        monkeypatch.setattr(
+            calc, "resolve_safety_order_sets", spy)
+        preview = svc.build_so_condition_preview(_base_config(
+            max_safety_orders=5000, grace_safety_orders=5000,
+            safety_order_overrides=[{"order_number": 2, "mode": "custom",
+                                     "conditions": [_rsi_above_70()]}]))
+        assert seen["max"] <= 100 and seen["grace"] <= 100, seen
+        assert seen["rows"] <= 200, seen
+        assert len(preview["orders"]) == 200
+
     def test_preview_caps_huge_counts_at_declared_max(self):
         # Unbounded counts must not generate unbounded rows: each field is
         # capped at its declared strategy maximum (100), so generation is
