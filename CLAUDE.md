@@ -205,7 +205,7 @@ These ignored dirs ignore their contents wholesale, so put throwaway scripts the
 
 ## Service Management
 
-**Production (Lightsail `zenithgrid-large`):** follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Python web/trader and Rust web run as native system services, with PostgreSQL, Redis, and nginx on the host. Fedora is the stopped warm failback host. The `bot.sh` commands below are for local development/legacy setups, not the production deploy.
+**Production (Lightsail `zenithgrid-xl`, since the 2026-10-26 resize):** follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Python web/trader and Rust web run as native system services, with PostgreSQL, Redis, and nginx on the host. Fedora is the stopped warm failback host. The `bot.sh` commands below are for local development/legacy setups, not the production deploy.
 
 ```bash
 ./bot.sh restart --dev --back-end     # Backend only (Python changes)
@@ -280,7 +280,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 
 ## Environment Detection
 
-**⚠️ Production is Lightsail `zenithgrid-large` as of 2026-10-23/24.** History: Lightsail 2026-06-13 → Fedora 2026-07-29 → Lightsail 2026-09-23 → Fedora 2026-09-24 → Lightsail 2026-10-23. Verify with `ssh zenithgrid-prod`, system service state, health at `:8100` (`web`), `:8101` (`trader`), and `:8200` (Rust web), and current warmup/trade telemetry. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md).
+**⚠️ Production is Lightsail `zenithgrid-xl` since the 2026-10-26 resize** (was `zenithgrid-large`, cut over 2026-10-23/24). History: Lightsail 2026-06-13 → Fedora 2026-07-29 → Lightsail 2026-09-23 → Fedora 2026-09-24 → Lightsail 2026-10-23 (`zenithgrid-large`, `large_3_0`) → resized to `zenithgrid-xl` (`c_xlarge_1_0`, dedicated 4 vCPU / 8 GB) 2026-10-26. The old instance is retained rollback-only with app units disabled, fate undecided. Verify with `ssh zenithgrid-prod`, system service state, health at `:8100` (`web`), `:8101` (`trader`), and `:8200` (Rust web), and current warmup/trade telemetry. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md).
 
 **If hostname is `fedora`**: you are on the warm failback host; it must remain stopped while Lightsail trades.
 - Per-service user units grouped by `zenithgrid.target`, all in `zenith-box`: `zenithgrid-postgres` (PostgreSQL 16 `:5433`), `zenithgrid-redis` (valkey `:6379`), `zenithgrid-web` (web Uvicorn `:8100`, `PROCESS_ROLE=web`), `zenithgrid-trader` (trader Uvicorn `:8101`, `PROCESS_ROLE=trader`). Never start or restart the legacy `zenithgrid-local` unit.
@@ -288,7 +288,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 - Logs: `journalctl --user -u zenithgrid-trader -f` (trader) and `journalctl --user -u zenithgrid-web -f` (web). Mind the distrobox orphan-process caveat after every restart.
 - fedora is also a workstation. Watch for CPU/memory contention; the steal-watch scripts live under `scripts/`.
 
-**Lightsail `zenithgrid-large` is production** (us-east-1a, Ubuntu 24.04, `large_3_0`, static IP `98.82.198.202`; connect using `ssh zenithgrid-prod`). Native systemd runs Python web/trader and Rust web; the Rust shadow stream is paused during Python warmup. nginx uses the self-signed origin cert behind Cloudflare. The host has no GitHub credentials, so releases use verified off-host artifacts. Fedora is the stopped warm failback. Never run traders on both hosts: each has its own Redis, so the leader lease does not protect across hosts.
+**Lightsail `zenithgrid-xl` is production** (us-east-1a, Ubuntu 24.04, `c_xlarge_1_0` dedicated 4 vCPU / 8 GB, static IP `98.82.198.202`; connect using `ssh zenithgrid-prod`). The old `zenithgrid-large` instance is retained rollback-only (app units disabled). Native systemd runs Python web/trader and Rust web; the Rust shadow stream is paused during Python warmup. nginx uses the self-signed origin cert behind Cloudflare. The host has no GitHub credentials, so releases use verified off-host artifacts. Fedora is the stopped warm failback. Never run traders on both hosts: each has its own Redis, so the leader lease does not protect across hosts.
 
 **Otherwise** (e.g., MacBook): you are on the development machine. The production SSH target is `zenithgrid-prod`.
 
@@ -296,7 +296,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 
 | Item | Value |
 |------|-------|
-| **Prod host** | Lightsail `zenithgrid-large` (since 2026-10-23), native system units. SSH: `ssh zenithgrid-prod`. |
+| **Prod host** | Lightsail `zenithgrid-xl` (since the 2026-10-26 resize), native system units. SSH: `ssh zenithgrid-prod`. |
 | **Service** | Python web `:8100` + Python trader `:8101` + Rust web `:8200` + PostgreSQL 16 `:5432` + Redis `:6379`; nginx routes mapped APIs to Rust with Python fallback. Rust shadow stream paused during warmup. |
 | **URL** | https://bigtruckincrypto.com / https://bigtruckincryptobot.com (each +www; tradebot.romerotechsolutions.com unchanged) |
 | **Ingress** | Cloudflare proxied A records → Lightsail nginx `:443` with origin certificate → static frontend and route-based API upstreams. |
