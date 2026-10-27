@@ -203,3 +203,20 @@ pub async fn load_open_orders(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<
     .fetch_all(db)
     .await
 }
+
+/// Exact query for [`load_paper_flag`], exposed so tests can assert it names
+/// no secret column (`SELECT *` would silently sweep in `api_private_key`,
+/// wallet material, and RPC credentials on schema changes).
+pub const PAPER_FLAG_QUERY: &str =
+    "SELECT id, is_paper_trading FROM trading.accounts WHERE id = $1";
+
+/// Whether `account_id` is flagged paper trading. Unknown or missing accounts
+/// read as non-paper (fail closed: the runner refuses anything it cannot
+/// prove is a paper account).
+pub async fn load_paper_flag(db: &PgPool, account_id: i32) -> sqlx::Result<bool> {
+    let row: Option<(i32, Option<bool>)> = sqlx::query_as(PAPER_FLAG_QUERY)
+        .bind(account_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.is_some_and(|(_, flag)| flag.unwrap_or(false)))
+}

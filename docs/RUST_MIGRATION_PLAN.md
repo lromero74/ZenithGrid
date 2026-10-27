@@ -499,6 +499,10 @@ to the production database. That is what makes the refusal coherent — in
 production there is nothing for it to read, and in development the paper demo
 accounts exist in the snapshot. An explicit read-only production mode is
 rejected: it would widen the production blast radius for a shadow observer.
+The snapshot restore scrubs/nulls the `trading.accounts` secret columns
+(`api_private_key`, wallet material, RPC credentials) on the dev machine —
+"secrets are never selected" alone is not the barrier between a restored
+copy and a dev laptop.
 
 Per account in {7, 8, 9}:
 1. Load with `trader_state_loaders::{load_bots, load_open_positions,
@@ -532,10 +536,17 @@ Per account in {7, 8, 9}:
 
 Journal append is a new `shadow_diff::journal` writer alongside the reader:
 the cycle's records are built in memory, then a single `write_all` + fsync
-per account cycle (or temp file + atomic rename) — never a torn partial line
-(`load_journal` rejects the whole file on any corrupt line). An `O_EXCL`
-lock file guards the journal path: two concurrent manual runs must refuse
-rather than interleave. The runner writes its own journal file, passed to
+per account cycle (or temp file + atomic rename), under an `O_EXCL`
+lock file (two concurrent manual runs refuse rather than interleave).
+`write_all` can still write a prefix then error, so on any write error the
+appender truncates back to the pre-cycle length (unit-tested with a failing
+writer) — best-effort, since the truncation itself can fail: a failed
+rollback marks the journal INVALID (surfaced in the error, unit-tested with
+a failing rollback) and it must be rebuilt all the same. A process crash
+mid-write is likewise outside that recovery, so `load_journal` keeps
+rejecting any corrupt line and a torn journal must be rebuilt (delete +
+rerun the cycles), never used as evidence. The runner
+writes its own journal file, passed to
 `load_journal`/`diff_day` as the Rust side — no `DecisionRecord` schema
 change (the Python side stays a read-only DB query).
 
