@@ -90,6 +90,7 @@ pub struct PositionRow {
     pub previous_indicators: Option<Value>,
     pub product_type: Option<String>,
     pub leverage: Option<i32>,
+    pub strategy_config_snapshot: Option<Value>,
     pub safety_order_plan: Option<Value>,
     pub trades: Value,
 }
@@ -139,7 +140,8 @@ pub async fn load_bots(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<BotRow>
     .await
 }
 
-/// The account's open positions (`status = 'open'`), id-ordered.
+/// The account's open positions (`status = 'open'`), newest opened first,
+/// matching Python's active-position selection order.
 pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<PositionRow>> {
     sqlx::query_as::<_, PositionRow>(
         "SELECT p.id, p.bot_id, p.account_id, p.user_id, p.product_id, p.status, \
@@ -151,7 +153,7 @@ pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<V
                 p.entry_take_profit_target, p.trailing_stop_loss_price, \
                 p.trailing_tp_active, p.highest_price_since_tp, p.highest_price_since_entry, \
                 p.tp_condition_armed, p.previous_indicators, p.product_type, p.leverage, \
-                p.safety_order_plan, \
+                p.strategy_config_snapshot, p.safety_order_plan, \
                 COALESCE((SELECT jsonb_agg(jsonb_build_object( \
                     'side', t.side, \
                     'timestamp', extract(epoch FROM t.\"timestamp\"), \
@@ -162,7 +164,7 @@ pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<V
                 '[]'::jsonb) AS trades \
          FROM trading.positions AS p \
          WHERE p.account_id = $1 AND p.status = 'open' \
-         ORDER BY p.id ASC",
+         ORDER BY p.opened_at DESC, p.id DESC",
     )
     .bind(account_id)
     .fetch_all(db)
