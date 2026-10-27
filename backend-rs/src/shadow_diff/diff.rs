@@ -54,6 +54,10 @@ impl DiffReport {
 ///
 /// * Refuses (`Err`) any record whose `account_id` or `day` differs from the
 ///   requested scope — cross-scope input is an error, never a filter.
+/// * Records with explicit `snapshot_source` provenance are observational,
+///   not parity samples, and are excluded from pairing. Scope/day validation
+///   still applies to them before exclusion. Unmarked legacy records remain
+///   eligible for comparison.
 /// * Groups by `(category, bot_id, product_id)`, sorts each side by
 ///   `timestamp` (stable, so equal timestamps keep input order), pairs
 ///   positionally and classifies by **exact** payload equality.
@@ -88,11 +92,17 @@ pub fn diff_day(
     let key_of = |r: &DecisionRecord| (r.category, r.bot_id, r.product_id.clone());
 
     let mut py_groups: BTreeMap<GroupKey, Vec<&DecisionRecord>> = BTreeMap::new();
-    for r in python {
+    for r in python
+        .iter()
+        .filter(|record| record.payload.get("snapshot_source").is_none())
+    {
         py_groups.entry(key_of(r)).or_default().push(r);
     }
     let mut rs_groups: BTreeMap<GroupKey, Vec<&DecisionRecord>> = BTreeMap::new();
-    for r in rust {
+    for r in rust
+        .iter()
+        .filter(|record| record.payload.get("snapshot_source").is_none())
+    {
         rs_groups.entry(key_of(r)).or_default().push(r);
     }
 
