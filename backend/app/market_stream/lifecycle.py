@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any
 
 from app.coinbase_api.public_market_data import subscribe_public_rate_limits
-from app.database import async_session_maker
+from app.database import noncritical_async_session_maker
 from app.market_stream.acceptance import StreamAcceptanceTracker
 from app.market_stream.config import StreamMarketDataConfig, resolve_stream_rest_profile
 from app.market_stream.external_source import ExternalSourceConfig
@@ -221,7 +221,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
             # start_market_stream only runs on trading-role processes (main.py
             # returns early for PROCESS_ROLE=web), so the durable candle window
             # is written by the trader alone.
-            history_session_factory=async_session_maker,
+            history_session_factory=noncritical_async_session_maker,
             external_source=ExternalSourceConfig.from_settings(settings),
         )
         started = await supervisor.start()
