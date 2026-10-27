@@ -275,6 +275,130 @@ fn non_finite_amounts_match_python() {
     );
 }
 
+/// The ONE intentional divergence from Python, pinned per the orchestrator's
+/// decision (option (b), #7812) on Sonnet's P2 parity finding (#7811):
+/// finite amounts whose `Decimal(str(x))` falls outside rust_decimal's
+/// 28-digit range.
+///
+/// Python's `Decimal(str(x))` always succeeds for a finite float, so Python
+/// returns a verdict. Recorded from the real
+/// `order_validation.py::validate_order_size` (main-checkout venv,
+/// `get_product_minimums` patched to `ETH_USD`, base 3ebfba39d, 2026-10-27):
+///
+/// * quote `1e-30`  -> `(False, 'Order size 1e-30 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `1e-300` -> `(False, 'Order size 1e-300 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `5e-324` -> `(False, 'Order size 5e-324 USD is below minimum 1.00 USD for ETH-USD')`
+/// * quote `1e29` / `1e30` / `1e300` -> `(True, None)`
+/// * base  `5e-324` -> `(False, 'Order size 5e-324 ETH is below minimum 0.001 ETH for ETH-USD')`
+/// * base  `1e30`   -> `(True, None)`
+///
+/// Rust refuses instead: an explicit fail-closed `Err`, deliberately on the
+/// refuse side. These are not realistic order sizes, and a magnitude fallback
+/// would be new untested logic in a financial path — so the divergence is a
+/// documented, pinned decision rather than an accident. The six exact `Err`
+/// strings below are asserted byte-for-byte so this divergence can never
+/// widen or change shape silently; in-range amounts keep exact parity (also
+/// pinned here, so the boundary cannot drift).
+///
+/// Revisit if a real order size can ever reach this range.
+#[test]
+fn amounts_outside_decimal_scale_fail_closed_and_differ_from_python() {
+    let m = mins(ETH_USD);
+
+    // Tiny finite amounts: Python says "below minimum", Rust errs.
+    let tiny: &[(f64, &str)] = &[
+        (
+            1e-30,
+            "decimal.InvalidOperation on Decimal(str(1e-30)): Number has a high precision that can not be represented.",
+        ),
+        (
+            1e-300,
+            "decimal.InvalidOperation on Decimal(str(1e-300)): Number has a high precision that can not be represented.",
+        ),
+        (
+            5e-324,
+            "decimal.InvalidOperation on Decimal(str(5e-324)): Number has a high precision that can not be represented.",
+        ),
+    ];
+    for (amount, want) in tiny {
+        assert_eq!(
+            validate_order_size(&m, "ETH-USD", Some(*amount), None),
+            Err((*want).to_string()),
+            "quote {amount} must fail closed (Python would answer below-minimum)"
+        );
+    }
+
+    // Huge finite amounts: Python says (True, None), Rust errs.
+    let huge: &[(f64, &str)] = &[
+        (
+            1e29,
+            "decimal.InvalidOperation on Decimal(str(1e+29)): Invalid decimal: overflow from too many digits",
+        ),
+        (
+            1e30,
+            "decimal.InvalidOperation on Decimal(str(1e+30)): Invalid decimal: overflow from too many digits",
+        ),
+        (
+            1e300,
+            "decimal.InvalidOperation on Decimal(str(1e+300)): Invalid decimal: overflow from too many digits",
+        ),
+    ];
+    for (amount, want) in huge {
+        assert_eq!(
+            validate_order_size(&m, "ETH-USD", Some(*amount), None),
+            Err((*want).to_string()),
+            "quote {amount} must fail closed (Python would answer (True, None))"
+        );
+    }
+
+    // The helper is shared: the base amount diverges the same way.
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(5e-324)),
+        Err(
+            "decimal.InvalidOperation on Decimal(str(5e-324)): Number has a high precision that can not be represented."
+                .to_string()
+        ),
+        "base 5e-324 must fail closed (Python: below-minimum message)"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(1e30)),
+        Err(
+            "decimal.InvalidOperation on Decimal(str(1e+30)): Invalid decimal: overflow from too many digits"
+                .to_string()
+        ),
+        "base 1e30 must fail closed (Python: (True, None))"
+    );
+
+    // In-range amounts keep EXACT Python parity across the same boundary:
+    // negative zero parses (and is below the minimum), 1.5e28 is in range.
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", Some(-0.0), None),
+        Ok((
+            false,
+            Some("Order size -0.0 USD is below minimum 1.00 USD for ETH-USD".to_string())
+        )),
+        "-0.0 quote must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(-0.0)),
+        Ok((
+            false,
+            Some("Order size -0.0 ETH is below minimum 0.001 ETH for ETH-USD".to_string())
+        )),
+        "-0.0 base must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", Some(1.5e28), None),
+        Ok((true, None)),
+        "1.5e28 quote must match Python"
+    );
+    assert_eq!(
+        validate_order_size(&m, "ETH-USD", None, Some(1.5e28)),
+        Ok((true, None)),
+        "1.5e28 base must match Python"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Exact-decimal entry point (pre-trade gate's authoritative amounts)
 // ---------------------------------------------------------------------------
