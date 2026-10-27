@@ -129,25 +129,43 @@ impl AppendTarget for std::fs::File {
     }
 }
 
-/// Append one account cycle's buffer. On a write error the journal is
-/// rolled back to its pre-cycle length (best-effort — `set_len` is not
-/// guaranteed). If rollback itself fails, the returned error says the
-/// journal is INVALID: it must be rebuilt (delete + rerun the cycles),
-/// never used as evidence. A process crash mid-write can also tear the
-/// file — outside this function's reach — so `load_journal` keeps
-/// rejecting any corrupt line.
+/// Append one account cycle's buffer, atomically from the caller's view:
+/// success means the whole cycle is durable; any `Err` return means the
+/// file is exactly as it was before the cycle, so a retry can re-append
+/// without duplicating. A write error rolls back to the pre-cycle length;
+/// a durability-barrier (`finish`) failure rolls back too, because bytes
+/// the runner believes were never stored must not linger for a retry to
+/// duplicate. Rollback is best-effort (`set_len` is not guaranteed): if
+/// it fails, the returned error says the journal is INVALID and it must
+/// be rebuilt (delete + rerun the cycles), never used as evidence.
+/// A process crash mid-write is outside this function's reach, so
+/// `load_journal` keeps rejecting any corrupt line.
 pub fn append_buffer<T: AppendTarget>(target: &mut T, buf: &[u8]) -> std::io::Result<()> {
     let pre_len = target.pre_len()?;
     match target.write_all(buf) {
-        Ok(()) => target.finish(),
-        Err(write_err) => match target.rollback(pre_len) {
-            Ok(()) => Err(write_err),
-            Err(rollback_err) => Err(std::io::Error::other(format!(
-                "journal write failed ({write_err}); rollback to {pre_len} bytes \
-                 also failed ({rollback_err}): journal INVALID, rebuild required, \
-                 never use as evidence"
-            ))),
+        Ok(()) => match target.finish() {
+            Ok(()) => Ok(()),
+            Err(finish_err) => rollback_or_invalid(target, pre_len, finish_err),
         },
+        Err(write_err) => rollback_or_invalid(target, pre_len, write_err),
+    }
+}
+
+/// Roll the journal back after a failed cycle step. Success carries the
+/// original error with the file restored; a failed rollback invalidates
+/// the journal instead of returning as if it were intact.
+fn rollback_or_invalid<T: AppendTarget>(
+    target: &mut T,
+    pre_len: u64,
+    step_err: std::io::Error,
+) -> std::io::Result<()> {
+    match target.rollback(pre_len) {
+        Ok(()) => Err(step_err),
+        Err(rollback_err) => Err(std::io::Error::other(format!(
+            "journal cycle failed ({step_err}); rollback to {pre_len} bytes \
+             also failed ({rollback_err}): journal INVALID, rebuild required, \
+             never use as evidence"
+        ))),
     }
 }
 
