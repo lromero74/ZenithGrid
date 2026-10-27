@@ -2650,6 +2650,13 @@
         "note_observation",
         "note_success"
       ],
+      "DelistedProductQuarantine": [
+        "__init__",
+        "add",
+        "filter_pending",
+        "is_quarantined",
+        "sync"
+      ],
       "LiveRepairTelemetry": [
         "__call__",
         "__init__",
