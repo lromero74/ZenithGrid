@@ -409,3 +409,52 @@ class TestPreview:
         preview = build_so_condition_preview(_base_config(max_safety_orders=2))
         assert [(o["order_number"], o["source"], o["inherited"])
                 for o in preview["orders"]] == [(1, "global", False), (2, "global", False)]
+
+    def test_preview_caps_resolver_work_with_override(self, monkeypatch):
+        # Terra #7942: the preview loop was capped, but the ORIGINAL config
+        # still reached resolve_safety_order_sets, which looped to the
+        # unclamped ceiling (5000+5000 with one override -> 10,000 rows).
+        # Spy on the real resolver: assert what IT was given and built,
+        # not just the final preview row count.
+        import copy
+        import app.services.bot_validation_service as svc
+        import app.strategies.safety_order_calculator as calc
+        real_resolve = calc.resolve_safety_order_sets
+        seen = {}
+        given = _base_config(
+            max_safety_orders=5000, grace_safety_orders=5000,
+            safety_order_overrides=[{"order_number": 2, "mode": "custom",
+                                     "conditions": [_rsi_above_70()]}])
+        frozen = copy.deepcopy(given)
+
+        def spy(config):
+            seen["max"] = config.get("max_safety_orders")
+            seen["grace"] = config.get("grace_safety_orders")
+            result = real_resolve(config)
+            seen["rows"] = len(result)
+            return result
+        monkeypatch.setattr(
+            calc, "resolve_safety_order_sets", spy)
+        preview = svc.build_so_condition_preview(given)
+        assert seen["max"] <= 100 and seen["grace"] <= 100, seen
+        assert seen["rows"] <= 200, seen
+        assert len(preview["orders"]) == 200
+        # The preview must not rewrite the caller's config: the input dict
+        # is identical before and after (counts still 5000).
+        assert given == frozen, (
+            {k: (frozen.get(k), given.get(k)) for k in frozen
+             if frozen.get(k) != given.get(k)})
+
+    def test_preview_caps_huge_counts_at_declared_max(self):
+        # Unbounded counts must not generate unbounded rows: each field is
+        # capped at its declared strategy maximum (100), so generation is
+        # bounded at 200 rows no matter the input.
+        from app.services.bot_validation_service import (
+            build_so_condition_preview,
+        )
+        preview = build_so_condition_preview(_base_config(
+            max_safety_orders=5000, grace_safety_orders=5000))
+        orders = preview["orders"]
+        assert len(orders) == 200
+        assert orders[0]["order_number"] == 1
+        assert orders[-1]["order_number"] == 200
