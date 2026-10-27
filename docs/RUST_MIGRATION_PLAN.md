@@ -688,6 +688,17 @@ writes, live accounts.
   calculation and test Python/Rust parity. Run critical-path, Rust formatting,
   clippy with warnings denied, full Rust tests, differential parity, registry,
   version, and release-line checks on the final source revision.
+- [ ] **Known intentional parity divergence — order validation scale range.**
+  `order_validation::validate_order_size` returns an explicit fail-closed `Err`
+  for finite amounts outside rust_decimal's 28-digit range (`1e-30`, `1e-300`,
+  `5e-324`, `1e29`, `1e30`, `1e300`), where Python's `Decimal(str(x))` still
+  returns a verdict (orchestrator decision #7812 on Sonnet's P2 finding #7811).
+  **Intentional fail-closed; revisit if a real order size can reach it.**
+  Pinned byte-for-byte — together with the in-range `-0.0` and `1.5e28` values
+  that must keep exact parity — by
+  `backend-rs/tests/order_validation.rs::amounts_outside_decimal_scale_fail_closed_and_differ_from_python`.
+  NaN/`±inf` behaviour is unchanged and still matches Python; no live path is
+  wired to Rust yet.
 - [ ] Before any production cutover, prove backups/WAL recovery, healthy
   warmup, fresh trading telemetry, CPU and latency budgets, exclusive lease
   ownership, and a rehearsed rollback. A passing test suite or HTTP health

@@ -24,6 +24,21 @@
 //! * `+inf` passes (Python compares `Decimal('Infinity')` fine), `-inf` fails
 //!   with an `-inf` message, and `nan` raises like `decimal.InvalidOperation`.
 //!
+//! **The one intentional divergence from Python** (orchestrator decision
+//! #7812, on Sonnet's P2 parity finding #7811): Python builds
+//! `Decimal(str(amount))`, which succeeds for every finite float, while
+//! rust_decimal cannot represent a finite amount outside its 28-digit range —
+//! so amounts such as `1e-30`, `1e-300`, `5e-324`, `1e29`, `1e30` and `1e300`
+//! get an explicit **fail-closed `Err`** here instead of Python's verdict.
+//! This is deliberate and on the refuse side: those are not realistic order
+//! sizes, and a magnitude fallback would be new untested logic in a financial
+//! path. It is pinned byte-for-byte by
+//! `tests/order_validation.rs::amounts_outside_decimal_scale_fail_closed_and_differ_from_python`,
+//! together with the in-range values (`-0.0`, `1.5e28`) that must keep exact
+//! parity, so the divergence can neither widen nor change shape unnoticed.
+//! `NaN` / `±inf` behaviour is unchanged and still matches Python. Revisit if
+//! a real order size can ever reach this range.
+//!
 //! Two more pure helpers live here, both ported with their own oracle
 //! vectors in `tests/order_validation.rs`:
 //! * [`calculate_minimum_budget_percentage`] — the percentage core of
