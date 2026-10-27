@@ -46,11 +46,14 @@ pub fn history_window_limit(lookback: i64) -> Result<i64, CandleHistoryReadError
     Ok(lookback + 1)
 }
 
-/// One series' validated window, oldest first, plus how many stored rows were rejected.
+/// One series' validated window, oldest first, plus rejected row metadata.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SeriesWindow {
     pub candles: Vec<ClosedCandle>,
     pub rejected: usize,
+    /// Starts for structurally decoded rows rejected by validation. Keeping
+    /// these lets callers fail closed when the newest closed mark is corrupt.
+    pub rejected_starts: Vec<i64>,
 }
 
 /// Python _validate_stored_row plus the optional `now` guard of load_history_windows.
@@ -151,6 +154,7 @@ pub async fn load_history_windows(
 
         let mut candles = Vec::with_capacity(rows.len());
         let mut rejected = 0usize;
+        let mut rejected_starts = Vec::new();
         for row in &rows {
             let stored_exchange: String = row.try_get("exchange")?;
             let candle = ClosedCandle {
@@ -174,13 +178,20 @@ pub async fn load_history_windows(
             // Python passes the window limit (lookback + 1) to the ancient floor.
             match validate_stored(&candle, exchange, &stored_exchange, limit, now_ts) {
                 Ok(()) => candles.push(candle),
-                Err(_) => rejected += 1,
+                Err(_) => {
+                    rejected += 1;
+                    rejected_starts.push(candle.start);
+                }
             }
         }
         candles.reverse();
         windows.insert(
             (product_id.clone(), timeframe.clone()),
-            SeriesWindow { candles, rejected },
+            SeriesWindow {
+                candles,
+                rejected,
+                rejected_starts,
+            },
         );
     }
     tx.commit().await?;

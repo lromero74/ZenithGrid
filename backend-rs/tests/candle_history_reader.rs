@@ -204,6 +204,10 @@ async fn corrupt_stored_rows_are_rejected_and_counted_not_resumed() {
     let window = &windows[&(BTC.to_string(), MINUTE.to_string())];
     assert_eq!(starts(window), vec![T0, T0 + 60, T0 + 120]);
     assert_eq!(window.rejected, 3);
+    assert_eq!(
+        window.rejected_starts,
+        vec![T0 + 5 * 60, T0 + 4 * 60, T0 + 3 * 60 + 30]
+    );
 }
 
 #[tokio::test]
