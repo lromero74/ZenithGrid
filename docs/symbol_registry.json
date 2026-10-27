@@ -5141,6 +5141,13 @@
       "validate_order_size"
     ]
   },
+  "backend/app/services/paper_delisted_close_plan.py": {
+    "classes": {},
+    "functions": [
+      "_usable_reference",
+      "plan_delisted_paper_closes"
+    ]
+  },
   "backend/app/services/paper_valuation_service.py": {
     "classes": {},
     "functions": [
