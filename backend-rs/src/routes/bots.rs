@@ -3827,9 +3827,17 @@ fn so_resolve_sets<'a>(
     resolved
 }
 
+/// Generation guard for the SO preview: each count is capped at its
+/// declared strategy maximum (`indicator_based` declares `max_value` 100
+/// for both fields, mirrored in `bot_strategy_data.json`). The preview is
+/// strategy-agnostic, so the shared declared max bounds every row the loop
+/// below can generate — a hostile or corrupt config cannot make preview
+/// generation unbounded.
+const SO_PREVIEW_MAX_COUNT: i64 = 100;
+
 fn build_so_condition_preview(config: &Map<String, Value>) -> Result<Value, ApiError> {
-    let configured = so_parse_count(config, "max_safety_orders", 5)?;
-    let grace = so_parse_count(config, "grace_safety_orders", 0)?;
+    let configured = so_parse_count(config, "max_safety_orders", 5)?.min(SO_PREVIEW_MAX_COUNT);
+    let grace = so_parse_count(config, "grace_safety_orders", 0)?.min(SO_PREVIEW_MAX_COUNT);
     let ceiling = configured + grace.max(0);
     let empty = Value::Array(Vec::new());
     let global_conditions: &Value = config.get("safety_order_conditions").unwrap_or(&empty);
@@ -4801,5 +4809,33 @@ fn query_req_int(map: &HashMap<String, String>, errors: &mut Errors, name: &str)
                 None
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod so_preview_cap_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn config_with_counts(max_so: i64, grace: i64) -> Map<String, Value> {
+        let mut config = Map::new();
+        config.insert("max_safety_orders".to_string(), json!(max_so));
+        config.insert("grace_safety_orders".to_string(), json!(grace));
+        config
+    }
+
+    #[test]
+    fn preview_caps_huge_counts_at_declared_max() {
+        // Each field is capped at its declared strategy maximum (100), so
+        // generation stays bounded at 200 rows no matter the input.
+        let preview = build_so_condition_preview(&config_with_counts(5000, 5000))
+            .expect("huge counts preview");
+        let orders = preview
+            .get("orders")
+            .and_then(Value::as_array)
+            .expect("orders array");
+        assert_eq!(orders.len(), 200);
+        assert_eq!(orders[0].get("order_number"), Some(&json!(1)));
+        assert_eq!(orders[199].get("order_number"), Some(&json!(200)));
     }
 }
