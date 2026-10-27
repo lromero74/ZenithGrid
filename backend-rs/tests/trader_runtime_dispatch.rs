@@ -21,6 +21,7 @@ const SEED: &[&str] = &[
          strategy_config, product_id) VALUES
         (70, 1, 7, 'paper-a-bot', 'coinbase', true, 'rsi', '{"enable_bidirectional": true}', 'ETH-USD'),
         (71, 1, 7, 'paper-a-flat-bot', 'coinbase', true, 'rsi', '{"enable_bidirectional": true}', 'ETH-USD'),
+        (72, 1, 7, 'paper-a-dca-bot', 'coinbase', true, 'rsi', '{"enable_bidirectional": true, "dca_target_reference": "last_buy", "max_safety_orders": 5, "price_deviation": 10.0}', 'ETH-USD'),
         (80, 1, 8, 'paper-b-bot', 'coinbase', true, 'rsi', '{"enable_bidirectional": true}', 'ETH-USD'),
         (90, 2, 9, 'paper-c-bot', 'coinbase', true, 'rsi', '{"enable_bidirectional": true}', 'ETH-USD')"#,
     "INSERT INTO trading.positions
@@ -28,13 +29,17 @@ const SEED: &[&str] = &[
          average_buy_price, total_quote_spent, total_base_acquired, entry_stop_loss, opened_at) VALUES
         (700, 70, 7, 1, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 100.0, 1.0, 95.0,
          '2026-10-26 06:00:00'),
+        (702, 72, 7, 1, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 100.0, 1.0, NULL,
+         '2026-10-26 06:00:00'),
         (800, 80, 8, 1, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 100.0, 1.0, NULL,
          '2026-10-26 06:00:00'),
         (900, 90, 9, 2, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 100.0, 1.0, NULL,
          '2026-10-26 06:00:00')",
     "INSERT INTO trading.trades
         (id, position_id, \"timestamp\", side, quote_amount, base_amount, price, trade_type, dca_levels)
-     VALUES (7000, 700, '2026-10-26 06:00:00', 'buy', 100.0, 1.0, 100.0, 'initial', 1)",
+     VALUES (7000, 700, '2026-10-26 06:00:00', 'buy', 100.0, 1.0, 100.0, 'initial', 1),
+            (7001, 702, '2026-10-26 06:10:00', 'buy', 80.0, 1.0, 90.0, 'dca', 2),
+            (7002, 702, '2026-10-26 06:00:00', 'buy', 40.0, 1.0, 100.0, 'initial', 1)",
 ];
 
 async fn seeded_database() -> pg::PgCluster {
@@ -113,6 +118,68 @@ async fn one_shot_dispatch_fails_closed_for_ambiguous_open_position_rows() {
             reason: "Position scope has an ambiguous open row".to_owned()
         }
     );
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_refuses_duplicate_complete_positions_for_the_scope() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type,
+             average_buy_price, total_quote_spent, total_base_acquired, entry_stop_loss)
+         VALUES (701, 70, 7, 1, 'ETH-USD', 'open', 'long', 'coinbase', 100.0, 100.0, 1.0, 95.0)",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed duplicate fully-scoped position");
+
+    let mut captured = snapshot(7, 70, "ETH-USD");
+    captured.current_price = 90.0;
+    let error = evaluate_account_bot_product(&pg.pool, 7, 70, "ETH-USD", &mut captured)
+        .await
+        .expect_err("two complete matching open positions must fail closed");
+    assert!(
+        matches!(error, RuntimeDecisionError::Scope(ref reason) if reason == "ambiguous open positions"),
+        "duplicate matching positions must be an explicit scope refusal: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn one_shot_dispatch_uses_persisted_trade_fields_for_dca_decisions() {
+    let pg = seeded_database().await;
+    let mut above_target = snapshot(7, 72, "ETH-USD");
+    above_target.balance = 45.0;
+    above_target.current_price = 68.0;
+    above_target
+        .signal_data
+        .insert("price".into(), serde_json::json!(68.0));
+    let decision = evaluate_account_bot_product(&pg.pool, 7, 72, "ETH-USD", &mut above_target)
+        .await
+        .expect("decision from timestamp-ordered DCA history");
+    assert!(
+        matches!(decision, TraderIntent::Hold { .. }),
+        "timestamp and price must select the newest trade reference and avoid SO #3: {decision:?}"
+    );
+
+    let mut at_target = snapshot(7, 72, "ETH-USD");
+    at_target.balance = 45.0;
+    at_target.current_price = 60.0;
+    at_target
+        .signal_data
+        .insert("price".into(), serde_json::json!(60.0));
+    let decision = evaluate_account_bot_product(&pg.pool, 7, 72, "ETH-USD", &mut at_target)
+        .await
+        .expect("safety order uses the persisted base-trade quote amount");
+    match decision {
+        TraderIntent::Buy { amount, reason } => {
+            assert!(
+                (amount - 20.0).abs() < 1e-9,
+                "expected 50% of the $40 base trade: {amount}"
+            );
+            assert_eq!(reason, "Safety order #3");
+        }
+        other => panic!("expected the persisted DCA ledger to request SO #3: {other:?}"),
+    }
 }
 
 #[tokio::test]
