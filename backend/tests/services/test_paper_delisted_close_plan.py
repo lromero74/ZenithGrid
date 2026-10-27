@@ -5,7 +5,10 @@ is left open and flagged, never closed at its entry price. Only paper accounts a
 planned, every row is account-scoped, and a closed position is never planned again.
 """
 
+import math
 from dataclasses import replace
+
+import pytest
 
 from app.services.paper_delisted_close_plan import (
     PositionRow,
@@ -106,3 +109,42 @@ def test_plan_is_deterministic_and_sorted_by_account_then_position():
         confirmed_delisted=CONFIRMED, reference_candles=_ref(),
     )
     assert [(item.account_id, item.position_id) for item in plan] == [(7, 10), (7, 20), (9, 30)]
+
+
+@pytest.mark.parametrize("bad_close", [0.0, -0.0, -1.0, float("nan"), float("inf"), float("-inf")])
+def test_invalid_reference_close_is_never_used_for_an_estimated_close(bad_close):
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(40, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={
+            "OMNI-USD": ReferenceCandle(close=bad_close, as_of=1_790_000_000, source="candle:ONE_MINUTE"),
+        },
+    )
+
+    assert [item.action for item in plan] == ["leave_open_no_reference"]
+    assert plan[0].price is None
+    assert plan[0].price_source is None
+
+
+def test_smallest_positive_finite_close_is_accepted():
+    tiny = 5e-324
+    assert math.isfinite(tiny) and tiny > 0
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(41, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={"OMNI-USD": ReferenceCandle(close=tiny, as_of=1_790_000_000, source="candle:ONE_MINUTE")},
+    )
+    assert [item.action for item in plan] == ["close_estimated"]
+    assert plan[0].price == tiny
+
+
+@pytest.mark.parametrize(
+    "source,as_of",
+    [("", 1_790_000_000), (None, 1_790_000_000), ("candle:ONE_MINUTE", None),
+     ("candle:ONE_MINUTE", 0), ("candle:ONE_MINUTE", -5)],
+)
+def test_estimated_close_requires_usable_provenance(source, as_of):
+    plan = plan_delisted_paper_closes(
+        positions=[_pos(42, 7)], paper_account_ids=PAPER, confirmed_delisted=CONFIRMED,
+        reference_candles={"OMNI-USD": ReferenceCandle(close=12.5, as_of=as_of, source=source)},
+    )
+    assert [item.action for item in plan] == ["leave_open_no_reference"]
+    assert plan[0].price is None
