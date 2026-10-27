@@ -36,6 +36,7 @@ pub mod stream;
 pub mod trader_leader_lease;
 pub mod trader_paper_execution;
 pub mod trader_product_catalog;
+pub mod trader_runtime;
 pub mod trader_state_loaders;
 pub mod version;
 
