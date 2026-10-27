@@ -416,10 +416,16 @@ class TestPreview:
         # unclamped ceiling (5000+5000 with one override -> 10,000 rows).
         # Spy on the real resolver: assert what IT was given and built,
         # not just the final preview row count.
+        import copy
         import app.services.bot_validation_service as svc
         import app.strategies.safety_order_calculator as calc
         real_resolve = calc.resolve_safety_order_sets
         seen = {}
+        given = _base_config(
+            max_safety_orders=5000, grace_safety_orders=5000,
+            safety_order_overrides=[{"order_number": 2, "mode": "custom",
+                                     "conditions": [_rsi_above_70()]}])
+        frozen = copy.deepcopy(given)
 
         def spy(config):
             seen["max"] = config.get("max_safety_orders")
@@ -429,13 +435,15 @@ class TestPreview:
             return result
         monkeypatch.setattr(
             calc, "resolve_safety_order_sets", spy)
-        preview = svc.build_so_condition_preview(_base_config(
-            max_safety_orders=5000, grace_safety_orders=5000,
-            safety_order_overrides=[{"order_number": 2, "mode": "custom",
-                                     "conditions": [_rsi_above_70()]}]))
+        preview = svc.build_so_condition_preview(given)
         assert seen["max"] <= 100 and seen["grace"] <= 100, seen
         assert seen["rows"] <= 200, seen
         assert len(preview["orders"]) == 200
+        # The preview must not rewrite the caller's config: the input dict
+        # is identical before and after (counts still 5000).
+        assert given == frozen, (
+            {k: (frozen.get(k), given.get(k)) for k in frozen
+             if frozen.get(k) != given.get(k)})
 
     def test_preview_caps_huge_counts_at_declared_max(self):
         # Unbounded counts must not generate unbounded rows: each field is
