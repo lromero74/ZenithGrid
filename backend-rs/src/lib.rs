@@ -30,6 +30,7 @@ pub mod pytime;
 pub mod ratelimit;
 pub mod routes;
 pub mod shadow_diff;
+pub mod shadow_runner;
 pub mod soft_block;
 pub mod state;
 pub mod stream;
