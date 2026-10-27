@@ -39,6 +39,13 @@ SO_UI_STATE_REFUSED = "SO_UI_STATE_REFUSED"
 GRACE_BUDGET_INVALID = "GRACE_BUDGET_INVALID"
 SO_PREVIEW_INVALID_CONFIG = "SO_PREVIEW_INVALID_CONFIG"
 
+# Generation guard for the SO preview: each count is capped at its declared
+# strategy maximum (indicator_params.py declares max_value 100 for both
+# max_safety_orders and grace_safety_orders). The preview is
+# strategy-agnostic, so the shared declared max bounds every row the loop in
+# build_so_condition_preview can generate.
+SO_PREVIEW_MAX_COUNT = 100
+
 SO_ERROR_CODES = (
     SO_OVERRIDE_ORDER_INVALID,
     SO_OVERRIDE_DUPLICATE_ORDER,
@@ -258,6 +265,8 @@ def build_so_condition_preview(config: Optional[Dict[str, Any]]) -> Dict[str, An
             f"[{SO_PREVIEW_INVALID_CONFIG}] max_safety_orders and "
             f"grace_safety_orders must be >= 0"
         )
+    configured = min(configured, SO_PREVIEW_MAX_COUNT)
+    grace = min(grace, SO_PREVIEW_MAX_COUNT)
     ceiling = configured + max(0, grace)
     global_conditions = config.get("safety_order_conditions", [])
     entries = index_override_entries(
