@@ -109,6 +109,35 @@ impl std::error::Error for ShadowRunError {
     }
 }
 
+fn select_fresh_closed_candle(
+    window: &crate::stream::candle_history_reader::SeriesWindow,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<&crate::stream::models::ClosedCandle, String> {
+    let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE")
+        .expect("ONE_MINUTE is a registered timeframe");
+    let now_ts = now.timestamp();
+    let current_minute_start = now_ts - now_ts.rem_euclid(minute_seconds);
+    let max_age = chrono::Duration::seconds(180);
+    let selected = window
+        .candles
+        .iter()
+        .filter(|candle| {
+            let closed_at = chrono::DateTime::from_timestamp(candle.start + minute_seconds, 0)
+                .expect("validated candle timestamp is representable");
+            closed_at.timestamp() <= current_minute_start
+                && now.signed_duration_since(closed_at) <= max_age
+        })
+        .max_by_key(|candle| candle.start)
+        .ok_or_else(|| "no fresh closed ONE_MINUTE candle".to_string())?;
+    if window.rejected_starts.iter().any(|start| {
+        let rejected_closed_at = start + minute_seconds;
+        rejected_closed_at <= current_minute_start && *start > selected.start
+    }) {
+        return Err("newer closed ONE_MINUTE candle was rejected".to_string());
+    }
+    Ok(selected)
+}
+
 /// One read-only shadow cycle for `account_id`.
 ///
 /// Order is the contract: environment fence, account allowlist, paper-flag
@@ -139,12 +168,11 @@ pub async fn run_shadow_snapshot(
     let positions = crate::trader_state_loaders::load_open_positions(db, account_id)
         .await
         .map_err(ShadowRunError::Db)?;
-    let now = chrono::Utc::now().naive_utc();
-    let now_ts = now.and_utc().timestamp();
+    let now = chrono::Utc::now();
+    let now_ts = now.timestamp();
     let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE")
         .expect("ONE_MINUTE is a registered timeframe");
-    let current_minute_start = now_ts - now_ts.rem_euclid(minute_seconds);
-    const MAX_CLOSED_CANDLE_AGE_SECONDS: i64 = 180;
+    let now_naive = now.naive_utc();
     let mut records = Vec::new();
     for position in &positions {
         let (Some(bot_id), Some(product_id)) = (position.bot_id, position.product_id.as_deref())
@@ -165,17 +193,6 @@ pub async fn run_shadow_snapshot(
         .map_err(ShadowRunError::CandleHistory)?;
         let frame = windows
             .get(&(product_id.to_owned(), "ONE_MINUTE".to_string()))
-            .and_then(|window| {
-                window
-                    .candles
-                    .iter()
-                    .filter(|candle| {
-                        let closed_at = candle.start + minute_seconds;
-                        closed_at <= current_minute_start
-                            && closed_at >= now_ts - MAX_CLOSED_CANDLE_AGE_SECONDS
-                    })
-                    .max_by_key(|candle| candle.start)
-            })
             .ok_or_else(|| {
                 ShadowRunError::Decision(
                     crate::trader_runtime::RuntimeDecisionError::Configuration(format!(
@@ -184,6 +201,14 @@ pub async fn run_shadow_snapshot(
                     )),
                 )
             })?;
+        let frame = select_fresh_closed_candle(frame, now).map_err(|reason| {
+            ShadowRunError::Decision(crate::trader_runtime::RuntimeDecisionError::Configuration(
+                format!(
+                    "open position {} {} for {} on {}",
+                    position.id, reason, product_id, position.exchange_type
+                ),
+            ))
+        })?;
         let current_price = rust_decimal::prelude::ToPrimitive::to_f64(&frame.close)
             .filter(|price| price.is_finite() && *price > 0.0)
             .ok_or_else(|| {
@@ -230,12 +255,12 @@ pub async fn run_shadow_snapshot(
             }
         };
         records.push(crate::shadow_diff::DecisionRecord {
-            day: now.date(),
+            day: now_naive.date(),
             account_id,
             bot_id,
             product_id: product_id.to_string(),
             category: crate::shadow_diff::DecisionCategory::Signal,
-            timestamp: now,
+            timestamp: now_naive,
             payload: serde_json::json!({
                 "observation": "open_position",
                 "position_id": position.id,
@@ -256,4 +281,84 @@ pub async fn run_shadow_snapshot(
     crate::shadow_diff::journal::append_records(journal_path, &records)
         .map_err(ShadowRunError::Journal)?;
     Ok(records.len())
+}
+
+#[cfg(test)]
+mod captured_candle_selection_tests {
+    use super::select_fresh_closed_candle;
+    use crate::stream::candle_history_reader::SeriesWindow;
+    use crate::stream::models::ClosedCandle;
+    use chrono::{DateTime, Utc};
+    use rust_decimal::Decimal;
+
+    fn window_with_candle(start: i64) -> SeriesWindow {
+        SeriesWindow {
+            candles: vec![ClosedCandle {
+                product_id: "BTC-USD".into(),
+                timeframe: "ONE_MINUTE".into(),
+                start,
+                open: Decimal::ONE,
+                high: Decimal::ONE,
+                low: Decimal::ONE,
+                close: Decimal::ONE,
+                volume: Decimal::ZERO,
+                trade_count: 0,
+                synthetic: false,
+                synthetic_count: 0,
+                synthetic_total: 0,
+            }],
+            rejected: 0,
+            rejected_starts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn closed_candle_exactly_180_seconds_old_is_accepted() {
+        let now = DateTime::<Utc>::from_timestamp(12_000, 0).expect("valid test timestamp");
+        let candle = window_with_candle(11_760);
+        assert!(select_fresh_closed_candle(&candle, now).is_ok());
+    }
+
+    #[test]
+    fn closed_candle_more_than_180_seconds_old_is_refused_with_subsecond_precision() {
+        let now = DateTime::<Utc>::from_timestamp(12_000, 1_000_000).expect("valid test timestamp");
+        let candle = window_with_candle(11_760);
+        assert!(select_fresh_closed_candle(&candle, now).is_err());
+    }
+
+    #[test]
+    fn candle_closed_60_to_119_seconds_ago_is_accepted() {
+        let now =
+            DateTime::<Utc>::from_timestamp(12_000, 500_000_000).expect("valid test timestamp");
+        let candle = window_with_candle(11_880);
+        assert!(select_fresh_closed_candle(&candle, now).is_ok());
+    }
+
+    #[test]
+    fn candle_closed_240_to_299_seconds_ago_is_refused() {
+        let now =
+            DateTime::<Utc>::from_timestamp(12_000, 500_000_000).expect("valid test timestamp");
+        let candle = window_with_candle(11_700);
+        assert!(select_fresh_closed_candle(&candle, now).is_err());
+    }
+
+    #[test]
+    fn candle_closed_exactly_240_seconds_ago_is_refused() {
+        let now = DateTime::<Utc>::from_timestamp(12_000, 0).expect("valid test timestamp");
+        let candle = window_with_candle(11_700);
+        assert!(select_fresh_closed_candle(&candle, now).is_err());
+    }
+
+    #[test]
+    fn newer_rejected_closed_candle_refuses_older_valid_fallback() {
+        let now = DateTime::<Utc>::from_timestamp(12_000, 0).expect("valid test timestamp");
+        let mut window = window_with_candle(11_760);
+        window.rejected = 1;
+        window.rejected_starts.push(11_820);
+        assert!(
+            select_fresh_closed_candle(&window, now)
+                .expect_err("newest invalid close must fail")
+                .contains("newer closed ONE_MINUTE candle was rejected")
+        );
+    }
 }
