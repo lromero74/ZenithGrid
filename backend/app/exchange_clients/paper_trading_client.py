@@ -53,6 +53,10 @@ logger = logging.getLogger(__name__)
 # pair per window; repeats in between go to DEBUG. 15 minutes.
 PRICE_WARN_THROTTLE_SECONDS = 900
 
+# Shared across every paper client (several exist per process) so one delisted
+# pair warns once per window, not once per client. Keyed by (kind, product_id).
+_WARN_STATE: Dict[tuple, list] = {}
+
 # Per-task toggle for VWAP-based fill simulation.
 # Each asyncio.Task in multi_bot_monitor gets its own copy via ContextVar,
 # so concurrent bots on the same paper account don't race.
@@ -123,7 +127,6 @@ class PaperTradingClient(ExchangeClient):
         # Instance-level, so state never crosses accounts (each client
         # serves exactly one account): product_id -> [last warned
         # monotonic seconds, suppressed-since count].
-        self._warn_state: Dict[str, list] = {}
 
         # Load virtual balances
         if account.paper_balances:
@@ -275,19 +278,21 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Slippage simulation book fetch failed for {product_id}: {e}")
             return mid_price
 
-    def _warn_throttled(self, product_id: str, message: str) -> None:
+    def _warn_throttled(self, product_id: str, message: str, kind: str = "price") -> None:
         """Log a repeated-failure WARNING at most once per pair per window.
 
         Suppressed repeats go to DEBUG with no counter spam; when the
         window lapses the next WARNING carries how many were suppressed.
+        Price and candle failures keep separate windows (kind).
         """
         now = time.monotonic()
-        entry = self._warn_state.get(product_id)
+        key = (kind, product_id)
+        entry = _WARN_STATE.get(key)
         if entry is None or now - entry[0] >= PRICE_WARN_THROTTLE_SECONDS:
             suppressed = entry[1] if entry else 0
             suffix = f" ({suppressed} further failures suppressed)" if suppressed else ""
             logger.warning("%s%s", message, suffix)
-            self._warn_state[product_id] = [now, 0]
+            _WARN_STATE[key] = [now, 0]
         else:
             entry[1] += 1
             logger.debug("%s (warning suppressed: rate-limited)", message)
@@ -315,7 +320,7 @@ class PaperTradingClient(ExchangeClient):
             self._warn_throttled(product_id, f"Public API price fetch failed for {product_id}: {e}")
             _note_price_outcome(product_id, error=e)
             return None
-        self._warn_state.pop(product_id, None)
+        _WARN_STATE.pop(("price", product_id), None)
         _note_price_outcome(product_id, price=price)
         return price
 
@@ -944,7 +949,7 @@ class PaperTradingClient(ExchangeClient):
             candles.reverse()
             return candles
         except Exception as e:
-            logger.warning(f"Public API candles fetch failed for {product_id}: {e}")
+            self._warn_throttled(product_id, f"Public API candles fetch failed for {product_id}: {e}", kind="candles")
             # Feed the shared dead-product tracker before swallowing: without this a
             # delisted pair's candle failures never reach the repair/warmup parking.
             _note_price_outcome(product_id, error=e)
