@@ -409,3 +409,17 @@ class TestPreview:
         preview = build_so_condition_preview(_base_config(max_safety_orders=2))
         assert [(o["order_number"], o["source"], o["inherited"])
                 for o in preview["orders"]] == [(1, "global", False), (2, "global", False)]
+
+    def test_preview_caps_huge_counts_at_declared_max(self):
+        # Unbounded counts must not generate unbounded rows: each field is
+        # capped at its declared strategy maximum (100), so generation is
+        # bounded at 200 rows no matter the input.
+        from app.services.bot_validation_service import (
+            build_so_condition_preview,
+        )
+        preview = build_so_condition_preview(_base_config(
+            max_safety_orders=5000, grace_safety_orders=5000))
+        orders = preview["orders"]
+        assert len(orders) == 200
+        assert orders[0]["order_number"] == 1
+        assert orders[-1]["order_number"] == 200
