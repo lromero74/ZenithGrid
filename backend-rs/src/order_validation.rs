@@ -23,6 +23,28 @@
 //!   keeping trailing zeros (`1.00`);
 //! * `+inf` passes (Python compares `Decimal('Infinity')` fine), `-inf` fails
 //!   with an `-inf` message, and `nan` raises like `decimal.InvalidOperation`.
+//!
+//! **The one intentional divergence from Python** (orchestrator decision
+//! #7812, on Sonnet's P2 parity finding #7811): Python builds
+//! `Decimal(str(amount))`, which succeeds for every finite float, while
+//! rust_decimal cannot represent a finite amount outside its 28-digit range —
+//! so amounts such as `1e-30`, `1e-300`, `5e-324`, `1e29`, `1e30` and `1e300`
+//! get an explicit **fail-closed `Err`** here instead of Python's verdict.
+//! This is deliberate and on the refuse side: those are not realistic order
+//! sizes, and a magnitude fallback would be new untested logic in a financial
+//! path. It is pinned byte-for-byte by
+//! `tests/order_validation.rs::amounts_outside_decimal_scale_fail_closed_and_differ_from_python`,
+//! together with the in-range values (`-0.0`, `1.5e28`) that must keep exact
+//! parity, so the divergence can neither widen nor change shape unnoticed.
+//! `NaN` / `±inf` behaviour is unchanged and still matches Python. Revisit if
+//! a real order size can ever reach this range.
+//!
+//! Two more pure helpers live here, both ported with their own oracle
+//! vectors in `tests/order_validation.rs`:
+//! * [`calculate_minimum_budget_percentage`] — the percentage core of
+//!   `order_validation.py:188`, with the exchange read passed in as data;
+//! * [`default_minimums`] — the `DEFAULT_MINIMUMS` fallback table
+//!   (`:54`) that `get_product_minimums` returns when the exchange read fails.
 
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -204,4 +226,101 @@ pub fn validate_order_size_decimal(
     }
 
     Ok((true, None))
+}
+
+// --- RED stubs: the parity tests in `tests/order_validation.rs` are written
+// first and fail against these; the implementation step replaces them.
+
+/// Port of `calculate_minimum_budget_percentage` (order_validation.py:188) —
+/// the pure core behind the exchange read.
+///
+/// Python:
+/// ```text
+/// if quote_balance <= 0: return 100.0
+/// quote_min = Decimal(minimums["quote_min_size"])
+/// min_percentage = (float(quote_min) / quote_balance) * 100
+/// min_percentage = round(min_percentage * 10) / 10
+/// ```
+/// Parity points pinned by `tests/order_validation.rs`:
+/// * the balance check runs FIRST, so `<= 0` returns `100.0` without ever
+///   parsing the minimum (a malformed minimum is therefore not raised);
+/// * `NaN` does NOT satisfy `<= 0`, so it falls through and Python's
+///   `round()` raises `ValueError`, reported here as `Err`;
+/// * infinity in the balance gives `0.0`, but an infinite percentage
+///   (`round()` of `inf`) raises `OverflowError`;
+/// * `round()` is ties-to-even (`12.5 -> 12`), then `/ 10`.
+///
+/// The minimum arrives as data — no exchange read, still unwired.
+pub fn calculate_minimum_budget_percentage(
+    quote_min_size: &str,
+    quote_balance: f64,
+) -> Result<f64, String> {
+    if quote_balance <= 0.0 {
+        return Ok(100.0);
+    }
+
+    // `Decimal(minimums["quote_min_size"])`: raises like Python for garbage.
+    let quote_min = dec_min(quote_min_size)?;
+    // `float(quote_min)`: correctly rounded decimal -> binary64.
+    let quote_min = quote_min.to_string().parse::<f64>().map_err(|e| {
+        format!("OverflowError: cannot convert Decimal({quote_min_size}) to float: {e}")
+    })?;
+
+    let scaled = (quote_min / quote_balance) * 100.0 * 10.0;
+
+    // Python's `round()` raises before it can return.
+    if scaled.is_nan() {
+        return Err("ValueError: cannot convert float NaN to integer".to_string());
+    }
+    if scaled.is_infinite() {
+        return Err("OverflowError: cannot convert float infinity to integer".to_string());
+    }
+
+    Ok(scaled.round_ties_even() / 10.0)
+}
+
+/// `DEFAULT_MINIMUMS` (order_validation.py:54): `(quote_currency,
+/// quote_min_size, base_min_size)`, the documented fallback when the exchange
+/// read fails. `"BTC"` is both a key and Python's default choice.
+const DEFAULT_MINIMUMS: [(&str, &str, &str); 5] = [
+    ("BTC", "0.0001", "0.00000001"),
+    ("USD", "1.00", "0.00000001"),
+    ("USDT", "10.00", "0.001"),
+    ("USDC", "10.00", "0.001"),
+    ("ETH", "0.001", "0.00000001"),
+];
+
+/// The fallback `get_product_minimums` returns when the exchange read raises
+/// (order_validation.py:131-137), as data:
+///
+/// ```text
+/// quote_currency = product_id.split("-")[1] if "-" in product_id else "BTC"
+/// base_currency  = product_id.split("-")[0] if "-" in product_id else ""
+/// defaults = DEFAULT_MINIMUMS.get(quote_currency, DEFAULT_MINIMUMS["BTC"]).copy()
+/// ```
+///
+/// So an unknown quote currency gets BTC's numbers but keeps its own name,
+/// `"A-B-C"` reads index 1 (not the last part), and a product without a dash
+/// reports `quote_currency="BTC"`, `base_currency=""`. Unwired: Python's
+/// exchange/cache path still owns every live minimums read.
+pub fn default_minimums(product_id: &str) -> OrderMinimums {
+    let parts: Vec<&str> = product_id.split('-').collect();
+    let (quote_currency, base_currency) = if parts.len() >= 2 {
+        (parts[1], parts[0])
+    } else {
+        ("BTC", "")
+    };
+
+    let (quote_min_size, base_min_size) = DEFAULT_MINIMUMS
+        .iter()
+        .find(|(currency, _, _)| *currency == quote_currency)
+        .map(|(_, quote, base)| (*quote, *base))
+        .unwrap_or(("0.0001", "0.00000001"));
+
+    OrderMinimums {
+        quote_min_size: quote_min_size.to_string(),
+        base_min_size: base_min_size.to_string(),
+        quote_currency: quote_currency.to_string(),
+        base_currency: base_currency.to_string(),
+    }
 }
