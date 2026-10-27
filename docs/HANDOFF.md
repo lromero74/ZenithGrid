@@ -4,6 +4,22 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+## Current Rust work (2026-10-27)
+
+- `T-rust-core-fidelity` is merged to `main` at `7d8a05095`.
+- `T-rust-shadow-core-integration` is in progress in
+  `.claude/worktrees/rust-shadow-core-integration-codex4-20261027`, based on
+  that merge. The runner now calls `evaluate_account_bot_product` once per
+  attributed open-position pair and records the resulting intent in its
+  existing Signal journal record. Duplicate positions fail closed before
+  journal append. The current runner has no live market-frame or free-balance
+  source; this slice deliberately uses an empty signal snapshot, zero balance,
+  and persisted entry price as a neutral mark, so it is plumbing coverage and
+  not a live-signal parity sample. It remains dev/test-only, read-only, and has
+  no Redis, lease, scheduler, or order path. Focused PostgreSQL tests and all
+  offline Rust gates passed; the frozen diff is awaiting orchestrator commit
+  and exact-SHA review.
+
 ## 2026-10-26 v3.63.41 bundle (prep branch, pending merge and deploy)
 
 - Merged into the `release/v3.63.41-prep` branch (not yet `release/v3.x`) after
