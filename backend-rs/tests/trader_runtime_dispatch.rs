@@ -367,6 +367,25 @@ async fn one_shot_dispatch_refuses_same_bot_open_positions_without_product_scope
 }
 
 #[tokio::test]
+async fn one_shot_dispatch_ignores_other_bot_open_position_without_product_scope() {
+    let pg = seeded_database().await;
+    sqlx::query(
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type)
+         VALUES (713, 70, 7, 1, NULL, 'open', 'long', 'coinbase')",
+    )
+    .execute(&pg.pool)
+    .await
+    .expect("seed same-account other-bot open position with unknown product");
+
+    let decision =
+        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+            .await
+            .expect("another bot's uncertain position must not refuse this decision");
+    assert!(matches!(decision, TraderIntent::NoAction { .. }));
+}
+
+#[tokio::test]
 async fn one_shot_dispatch_ignores_null_account_position_for_another_accounts_bot() {
     let pg = seeded_database().await;
     sqlx::query(

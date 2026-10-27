@@ -191,9 +191,12 @@ pub async fn evaluate_account_bot_product(
         .and_then(|row| row.strategy_config_snapshot.as_ref())
         .filter(|value| !value.is_null());
     // Match build_effective_strategy_config: a present snapshot, even `{}`, is
-    // authoritative for position decisions. pair_processor.py's `snapshot or
-    // bot config` use is logging-only. Per-deal reserved-balance division stays
-    // in buy_budget::allocate_budget via split_budget_across_pairs/deals_for_split.
+    // authoritative for position decisions. Python's pair_processor.py also
+    // uses `snapshot or bot config` to gate DCA-slot eligibility, so its empty-
+    // snapshot behavior is inconsistent; this core follows the authoritative
+    // resolver for the strategy config. Budget-stage reserved-balance division
+    // is separate in buy_budget::allocate_budget (split flag + deals_for_split);
+    // it is not the resolver's percentage-key normalization.
     let config_value = frozen_config.or(bot.strategy_config.as_ref());
     let config = match config_value {
         None | Some(Value::Null) => Map::new(),
