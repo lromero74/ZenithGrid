@@ -6,6 +6,7 @@ stays open and is flagged. Only long positions on paper accounts are planned,
 and rows are keyed by account_id so one account's plan never includes another's.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Optional
 
@@ -39,6 +40,19 @@ class PlannedClose:
     as_of: Optional[int]
 
 
+def _usable_reference(reference: ReferenceCandle) -> bool:
+    """A reference may price an estimated close only when its price is a finite
+    positive number and its provenance (source, as-of) is recorded."""
+    close = reference.close
+    if not isinstance(close, (int, float)) or isinstance(close, bool):
+        return False
+    if not math.isfinite(close) or close <= 0:
+        return False
+    if not reference.source or not isinstance(reference.as_of, int) or reference.as_of <= 0:
+        return False
+    return True
+
+
 def plan_delisted_paper_closes(
     *,
     positions: Iterable[PositionRow],
@@ -55,7 +69,7 @@ def plan_delisted_paper_closes(
         if row.account_id not in paper or row.product_id not in delisted:
             continue
         reference = reference_candles.get(row.product_id)
-        if reference is None:
+        if reference is None or not _usable_reference(reference):
             plan.append(PlannedClose(
                 "leave_open_no_reference", row.account_id, row.id, row.product_id, None, None, None,
             ))
