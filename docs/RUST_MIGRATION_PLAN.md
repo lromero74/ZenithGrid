@@ -476,6 +476,61 @@ the token-checked lease remains the single-trader fence and the two traders
 must never run concurrently. Until then, Python remains the only trader and no
 Rust process may execute an intent or acquire its production lease.
 
+### Shadow decision runner (design; T-rust-shadow-decision-runner)
+
+Read-only decision emitter for paper demo accounts **7, 8, 9 only**. It runs
+the exact composition order above (loaders → dispatcher → decide → budget →
+gate) per account, bot, and product, and appends one `DecisionRecord` (schema
+v1) per evaluated pair to the `shadow_diff` journal — `signal`, `sizing`,
+`exit`, and `order_intent` categories. Python stays the only trader: the
+runner writes nothing to the database, opens no orders, holds no lease, and
+connects to no Redis at all (candle history is Postgres-read via
+`stream::candle_history_reader::load_history_windows`; current price is the
+newest closed close). It refuses `ENVIRONMENT=production` before connecting,
+exactly like the skeleton.
+
+Per account in {7, 8, 9}:
+1. Load with `trader_state_loaders::{load_bots, load_open_positions,
+   load_open_orders}` filtered by that `account_id` (plain `SELECT`, never
+   `FOR UPDATE` — nothing is written, so no row lock is ever needed).
+2. Per active bot × product with a candle window: `DecisionConfig::from_config`
+   over the bot's `strategy_config`, then
+   `engine::strategy::intent::evaluate_scoped_intent` with the same
+   signal-data/inputs construction the `strategy_intent_dispatch` golden
+   tests pin.
+3. The dispatcher routes first: a DCA/exit intent maps straight to `exit`
+   (and, when sized, `order_intent`) records.
+4. No open position: `decide_new_position` claims a ceiling slot on admission
+   and the runner releases it on every path that does not reach emission —
+   blocked, failed, and gated alike — so a shadow cycle never holds a
+   reservation past its own pair.
+5. `allocate_budget` from the already-loaded account balances and positions
+   (no formula reimplementation), then `check_pretrade` against a
+   `ValidatedCatalog` (`trader_product_catalog::validated`) and
+   `OrderMinimums` (`order_validation`) with the exact intent and exact cap.
+6. Approved decisions append `sizing` + `order_intent` records; blocked or
+   gated pairs append `signal` with the block reason.
+
+Journal append is a new `shadow_diff::journal` writer alongside the reader:
+one JSON line per `DecisionRecord` via append-opened file handle, fsync per
+account cycle (not per line); a single runner process evaluates one account
+at a time, so no file locking. The runner writes its own journal file, passed
+to `load_day`/`diff_day` as the Rust side — no `DecisionRecord` schema change
+(the Python side stays a read-only DB query).
+
+Account scoping is structural: the runner accepts only account ids 7/8/9
+(hard-coded allowlist) and checks `is_paper_trading` on the loaded account
+row; anything else refuses before loading. Secrets are never selected (the
+loaders already exclude them) and never logged.
+
+Acceptance for the later implementation (test-first, throwaway PG + golden
+fixtures, no live wiring): signal/sizing/exit/order_intent records for a
+seeded paper account; a second paper account untouched; a non-paper / outside
+7-8-9 account refused; every reservation released after emission (observed via
+the reported `released` flag); `ENVIRONMENT=production` refuses; the runner
+never opens a Redis connection. Non-goals: scheduling (manual one-shot first),
+execution, paper-trading writes, live accounts.
+
 ### Rust trader ownership
 
 - [ ] **Wire the pure Rust intent dispatcher into the runtime.** The pure
