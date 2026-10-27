@@ -124,9 +124,9 @@ class PaperTradingClient(ExchangeClient):
         self._order_cache: Dict[str, Dict[str, Any]] = {}
         # Per-pair warning throttle for repeated price-fetch failures
         # (P1d: delisted pairs must not log a WARNING on every tick).
-        # Instance-level, so state never crosses accounts (each client
-        # serves exactly one account): product_id -> [last warned
-        # monotonic seconds, suppressed-since count].
+        # Per-pair warning state is process-wide (_WARN_STATE), keyed by
+        # (kind, product_id). It holds market-data identifiers and counters only,
+        # never account data.
 
         # Load virtual balances
         if account.paper_balances:
