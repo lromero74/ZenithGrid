@@ -18,7 +18,10 @@ use sqlx::PgPool;
 use zenith::shadow_runner::{
     RunnerRefusal, ShadowRunError, connect_shadow_db, run_shadow_snapshot,
 };
+use zenith::trader_runtime::RuntimeDecisionError;
 use zenith::trader_state_loaders::{PAPER_FLAG_QUERY, load_paper_flag};
+
+static SHADOW_ACCOUNT_FIXTURE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The flag query must name exactly the columns it needs. `SELECT *` would
 /// silently sweep in `api_private_key`, wallet material, RPC credentials,
@@ -155,16 +158,17 @@ async fn load_paper_flag_is_account_scoped() {
 
 #[tokio::test]
 async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
     let Some(pool) =
         test_pool("run_shadow_snapshot_emits_one_signal_per_attributed_position").await
     else {
         return;
     };
-    // An allowlisted account id (7/8/9) flagged paper, with two open
-    // positions: one attributed to a bot, one orphaned. Account 7 is a
-    // fixed allowlist member, so position ids (not the account id) carry
-    // the per-test uniqueness.
-    let pos_base = id_block(100);
+    // An allowlisted account id (7/8/9) flagged paper, with two attributed
+    // pairs and one orphaned position. Account 7 is fixed by the allowlist;
+    // per-test bot and position ids are unique to avoid parallel collisions.
+    let ids = id_block(100);
+    let (bot_id, pos_base) = (ids, ids + 1);
     sqlx::query(
         "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
          VALUES (7, 'shadow-decision-test', 'paper', true, true) \
@@ -174,25 +178,46 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     .await
     .expect("ensure paper account 7");
     sqlx::query(
-        "INSERT INTO trading.bots (id, account_id, exchange_type, name) \
-         VALUES (4242, 7, 'coinbase', 'shadow-decision-test') \
-         ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+         strategy_config, product_id, product_ids, is_active) \
+         VALUES ($1, 7, 'coinbase', 'shadow-decision-test', 'indicator_based', \
+         '{}'::json, 'ETH-USD', '[\"ETH-USD\", \"BTC-USD\"]'::json, true) \
+         ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id, \
+         strategy_type = EXCLUDED.strategy_type, strategy_config = EXCLUDED.strategy_config, \
+         product_id = EXCLUDED.product_id, product_ids = EXCLUDED.product_ids, \
+         is_active = EXCLUDED.is_active",
     )
+    .bind(bot_id)
     .execute(&pool)
     .await
-    .expect("ensure bot 4242");
+    .expect("ensure scoped bot");
     sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
-        .bind(vec![pos_base, pos_base + 1])
+        .bind(vec![pos_base, pos_base + 1, pos_base + 2])
         .execute(&pool)
         .await
         .expect("clear stale positions");
-    for (id, bot) in [(pos_base, Some(4242)), (pos_base + 1, None)] {
+    for (id, bot, product, frozen_config, high) in [
+        (
+            pos_base,
+            Some(bot_id),
+            "ETH-USD",
+            Some(r#"{"trailing_stop_loss":true}"#),
+            120.0,
+        ),
+        (pos_base + 1, Some(bot_id), "BTC-USD", None, 100.0),
+        (pos_base + 2, None, "SOL-USD", None, 100.0),
+    ] {
         sqlx::query(
             "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
-             status, direction) VALUES ($1, $2, 7, 'coinbase', 'ETH-USD', 'open', 'long')",
+             status, direction, entry_price, average_buy_price, total_quote_spent, \
+             total_base_acquired, strategy_config_snapshot, highest_price_since_entry) \
+         VALUES ($1, $2, 7, 'coinbase', $3, 'open', 'long', 100, 100, 100, 1, $4::json, $5)",
         )
         .bind(id)
         .bind(bot)
+        .bind(product)
+        .bind(frozen_config)
+        .bind(high)
         .execute(&pool)
         .await
         .expect("insert position");
@@ -204,23 +229,129 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .await
         .expect("shadow snapshot succeeds");
 
-    // Only the bot-attributed position becomes a record; the orphan is
-    // skipped because a DecisionRecord must name a bot.
-    assert_eq!(emitted, 1);
+    // Both scoped bot/product pairs run through the decision core; the orphan
+    // is skipped because a DecisionRecord must name a bot.
+    assert_eq!(emitted, 2);
     let today = chrono::Utc::now().date_naive();
     let records =
         zenith::shadow_diff::journal::load_journal(&journal, 7, today).expect("reload journal");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].account_id, 7);
-    assert_eq!(records[0].bot_id, 4242);
-    assert_eq!(records[0].product_id, "ETH-USD");
+    assert_eq!(records.len(), 2);
+    assert!(records.iter().all(|record| record.account_id == 7));
+    assert!(records.iter().all(|record| record.bot_id == bot_id));
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| record.product_id.as_str())
+            .collect::<Vec<_>>(),
+        ["BTC-USD", "ETH-USD"]
+    );
+    assert!(
+        records
+            .iter()
+            .all(|record| record.category == zenith::shadow_diff::DecisionCategory::Signal)
+    );
+    let action_for = |product: &str| {
+        records
+            .iter()
+            .find(|record| record.product_id == product)
+            .expect("record for pair")
+            .payload["decision"]["action"]
+            .as_str()
+            .expect("serialized decision action")
+    };
+    assert_eq!(action_for("ETH-USD"), "sell");
+    assert_eq!(action_for("BTC-USD"), "hold");
 
     sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
-        .bind(vec![pos_base, pos_base + 1])
+        .bind(vec![pos_base, pos_base + 1, pos_base + 2])
         .execute(&pool)
         .await
         .expect("delete positions");
-    sqlx::query("DELETE FROM trading.bots WHERE id = 4242")
+    sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+        .bind(bot_id)
+        .execute(&pool)
+        .await
+        .expect("delete bot");
+}
+
+/// The runner must propagate the core's duplicate-position refusal without
+/// emitting a partial journal cycle.
+#[tokio::test]
+async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
+    let Some(pool) =
+        test_pool("run_shadow_snapshot_fails_closed_on_duplicate_pair_positions").await
+    else {
+        return;
+    };
+    let ids = id_block(100);
+    let (bot_id, first_position, second_position) = (ids, ids + 1, ids + 2);
+    sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+        .bind(vec![first_position, second_position])
+        .execute(&pool)
+        .await
+        .expect("clear stale duplicate positions");
+    sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+        .bind(bot_id)
+        .execute(&pool)
+        .await
+        .expect("clear stale bot");
+    sqlx::query(
+        "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+         VALUES (7, 'shadow-duplicate-test', 'paper', true, true) \
+         ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+    )
+    .execute(&pool)
+    .await
+    .expect("ensure paper account 7");
+    sqlx::query(
+        "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+         strategy_config, product_id, is_active) \
+         VALUES ($1, 7, 'coinbase', 'shadow-duplicate-test', 'indicator_based', \
+         '{}'::json, 'ETH-USD', true)",
+    )
+    .bind(bot_id)
+    .execute(&pool)
+    .await
+    .expect("insert scoped bot");
+    sqlx::query(
+        "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
+         status, direction, entry_price, average_buy_price, total_quote_spent, \
+         total_base_acquired) \
+         VALUES ($1, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1), \
+                ($2, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
+    )
+    .bind(first_position)
+    .bind(second_position)
+    .bind(bot_id)
+    .execute(&pool)
+    .await
+    .expect("insert duplicate open positions");
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let journal = dir.path().join("shadow.jsonl");
+    let error = run_shadow_snapshot(&pool, 7, &journal)
+        .await
+        .expect_err("duplicate complete positions must be refused by the core");
+    assert!(
+        matches!(
+            error,
+            ShadowRunError::Decision(RuntimeDecisionError::Scope(_))
+        ),
+        "unexpected runner error: {error}"
+    );
+    assert!(
+        !journal.exists(),
+        "failed cycle must not append partial records"
+    );
+
+    sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+        .bind(vec![first_position, second_position])
+        .execute(&pool)
+        .await
+        .expect("delete duplicate positions");
+    sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+        .bind(bot_id)
         .execute(&pool)
         .await
         .expect("delete bot");
@@ -254,6 +385,7 @@ async fn runner_pool_rejects_writes() {
 /// cycle through the read-only pool still emits.
 #[tokio::test]
 async fn runner_pool_serves_runner_reads() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
     let Some(pool) = test_pool("runner_pool_serves_runner_reads").await else {
         return;
     };
@@ -269,16 +401,22 @@ async fn runner_pool_serves_runner_reads() {
     .await
     .expect("ensure paper account 9");
     sqlx::query(
-        "INSERT INTO trading.bots (id, account_id, exchange_type, name) \
-         VALUES (4244, 9, 'coinbase', 'shadow-ro-reads') \
-         ON CONFLICT (id) DO NOTHING",
+        "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+         strategy_config, product_id, is_active) \
+         VALUES (4244, 9, 'coinbase', 'shadow-ro-reads', 'indicator_based', \
+         '{}'::json, 'ETH-USD', true) \
+         ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id, \
+         strategy_type = EXCLUDED.strategy_type, strategy_config = EXCLUDED.strategy_config, \
+         product_id = EXCLUDED.product_id, is_active = EXCLUDED.is_active",
     )
     .execute(&pool)
     .await
     .expect("ensure bot 4244");
     sqlx::query(
         "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
-         status, direction) VALUES ($1, 4244, 9, 'coinbase', 'ETH-USD', 'open', 'long')",
+         status, direction, entry_price, average_buy_price, total_quote_spent, \
+         total_base_acquired) \
+         VALUES ($1, 4244, 9, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
     )
     .bind(base)
     .execute(&pool)
@@ -310,6 +448,7 @@ async fn runner_pool_serves_runner_reads() {
 /// listener as REDIS_URL, the binary completes while nobody connects.
 #[tokio::test]
 async fn binary_never_dials_redis_on_eligible_path() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
     let Some(pool) = test_pool("binary_never_dials_redis_on_eligible_path").await else {
         return;
     };
@@ -357,6 +496,7 @@ async fn binary_never_dials_redis_on_eligible_path() {
 
 #[tokio::test]
 async fn run_shadow_snapshot_refuses_non_paper_allowlisted_account() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
     let Some(pool) = test_pool("run_shadow_snapshot_refuses_non_paper_allowlisted_account").await
     else {
         return;
