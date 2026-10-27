@@ -13,7 +13,7 @@
 | Auth | JWT (python-jose) + bcrypt + TOTP MFA (pyotp) + Email MFA (AWS SES) |
 | Encryption | MultiFernet (AES-128-CBC + HMAC-SHA256) with key rotation |
 | Email | AWS SES (IAM role auth, us-east-1) |
-| Deployment | AWS Lightsail `zenithgrid-large` (Ubuntu 24.04) + nginx + native systemd units; Cloudflare-proxied A records. |
+| Deployment | AWS Lightsail `zenithgrid-xl` (`c_xlarge_1_0`, Ubuntu 24.04) + nginx + native systemd units; Cloudflare-proxied A records. Old `zenithgrid-large` retained rollback-only. |
 | Exchange | Coinbase (HMAC/CDP), ByBit V5, MT5 Bridge |
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 

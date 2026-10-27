@@ -336,7 +336,7 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 
 ## Environment note
 
-- **Production is Lightsail `zenithgrid-large`** (cutover 2026-10-23/24).
+- **Production is Lightsail `zenithgrid-xl`** (`c_xlarge_1_0`: dedicated 4 vCPU / 8 GB, static IP `98.82.198.202`, since the 2026-10-26 resize). The old `zenithgrid-large` (`large_3_0`) is retained rollback-only with app units disabled; its fate is undecided.
   Native system units run Python web (`zenithgrid-web.service`, `:8100`),
   Python trader (`zenithgrid-trader.service`, `:8101`), and Rust web
   (`zenithgrid-rs.service`, `:8200`); the Rust shadow-stream unit is paused
