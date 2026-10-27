@@ -19,9 +19,15 @@ const MAX_BRAND_IMAGE_CACHE_BYTES: usize = 20 * 1024 * 1024;
 const BRAND_IMAGE_CACHE_TTL: Duration = Duration::from_secs(300);
 /// Bounded retry for a transient object-store blip at startup: a single
 /// failed read must not pin the local fallback for the process lifetime.
-/// Only `Unavailable` is retried (`NotFound`/bad bytes are definitive).
+/// Only `Unavailable` is retried (`NotFound` and unparseable `Ok` bytes
+/// are definitive and fall through on the first attempt). S3-mapped
+/// oversize bodies and non-`NoSuchKey` service errors arrive as
+/// `Unavailable`, so they retry too — bounded and harmless by design.
+/// Every attempt carries its own timeout, so a hung store cannot stall
+/// startup past attempts × (timeout + backoff).
 const MAX_BRAND_READ_ATTEMPTS: u32 = 3;
 const BRAND_READ_RETRY_DELAY: Duration = Duration::from_millis(200);
+const BRAND_READ_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct BrandImage {
@@ -101,17 +107,25 @@ impl BrandAssets {
         })
     }
 
-    /// One logical read with bounded retries: only a transient
-    /// (`Unavailable`) object-store error is retried, everything else —
-    /// a missing object, oversize or invalid bytes — fails through to the
-    /// local fallback on the first attempt.
+    /// One logical read with bounded retries and a per-attempt timeout: a
+    /// hung store resolves via the timeout (mapped to `Unavailable`, so it
+    /// is retried like any transient blip). Only `Unavailable` is retried;
+    /// `NotFound` and an `Ok` body that fails parse/size checks fall
+    /// through to the local fallback on the first attempt.
     async fn get_with_retry(
         store: &Arc<dyn BrandObjectStore>,
         key: &str,
     ) -> Result<Vec<u8>, BrandObjectError> {
         let mut attempt: u32 = 0;
         loop {
-            match store.get(key).await {
+            let outcome = tokio::time::timeout(BRAND_READ_ATTEMPT_TIMEOUT, store.get(key)).await;
+            let outcome = match outcome {
+                Ok(result) => result,
+                Err(_elapsed) => Err(BrandObjectError::Unavailable(anyhow!(
+                    "brand object read timed out"
+                ))),
+            };
+            match outcome {
                 Ok(bytes) => return Ok(bytes),
                 Err(BrandObjectError::Unavailable(_)) if attempt + 1 < MAX_BRAND_READ_ATTEMPTS => {
                     attempt += 1;
@@ -731,11 +745,13 @@ mod brand_retry_tests {
 
     use super::{BrandAssets, BrandObjectError, BrandObjectStore};
 
-    /// Fails the first `failures` reads with a transient error, then serves.
+    /// Fails the first `failures` reads with an `Unavailable` error carrying
+    /// `error_message`, then serves `payload`.
     struct FlakyStore {
         failures_left: Arc<AtomicUsize>,
         payload: Vec<u8>,
         reads: Arc<AtomicUsize>,
+        error_message: String,
     }
 
     #[async_trait]
@@ -744,7 +760,8 @@ mod brand_retry_tests {
             self.reads.fetch_add(1, Ordering::SeqCst);
             if self.failures_left.fetch_sub(1, Ordering::SeqCst) > 0 {
                 return Err(BrandObjectError::Unavailable(anyhow::anyhow!(
-                    "transient S3 blip"
+                    "{}",
+                    self.error_message
                 )));
             }
             Ok(self.payload.clone())
@@ -768,11 +785,68 @@ mod brand_retry_tests {
                 failures_left: Arc::new(AtomicUsize::new(1000)),
                 payload: br#"{"shortName":"S3 Brand"}"#.to_vec(),
                 reads: reads.clone(),
+                error_message: "transient S3 blip".to_string(),
             }),
         );
 
         let brand = assets.load().await;
 
+        assert_eq!(brand["shortName"], "Local");
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+    }
+
+    /// Never resolves: without a per-attempt timeout the load would hang
+    /// past any retry budget. The paused clock makes the bound observable:
+    /// 3 attempts × (5s timeout + 200ms backoff) of virtual time, then the
+    /// local fallback — fast in real time.
+    struct NeverReturns;
+
+    #[async_trait]
+    impl BrandObjectStore for NeverReturns {
+        async fn get(&self, _key: &str) -> Result<Vec<u8>, BrandObjectError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn hung_store_cannot_stall_startup() {
+        // Paused clock (auto-advancing): a store that never returns must
+        // still resolve to the local fallback in bounded virtual time —
+        // fast in real time. Without a per-attempt timeout the load never
+        // finishes and this test hangs (run it under a shell timeout to
+        // see the RED).
+        let root = tempfile::tempdir().unwrap();
+        let assets = local_fallback_assets(root.path(), Arc::new(NeverReturns));
+        let start = tokio::time::Instant::now();
+        let brand = assets.load().await;
+        let elapsed = start.elapsed();
+        assert_eq!(brand["shortName"], "Local");
+        assert!(
+            elapsed <= super::BRAND_READ_RETRY_DELAY * 3 + super::BRAND_READ_ATTEMPT_TIMEOUT * 3,
+            "load must be time-bounded, took {elapsed:?}"
+        );
+    }
+
+    /// S3 maps oversize bodies and non-NoSuchKey service errors to
+    /// `Unavailable`, so they are retried like any transient blip (bounded,
+    /// by design — not first-attempt definitive). Pins that intent: an
+    /// `Unavailable` "too large" fails the load only after exactly 3 reads.
+    #[tokio::test]
+    async fn unavailable_size_error_is_retried_not_definitive() {
+        let root = tempfile::tempdir().unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let assets = local_fallback_assets(
+            root.path(),
+            Arc::new(FlakyStore {
+                failures_left: Arc::new(AtomicUsize::new(1000)),
+                payload: Vec::new(),
+                reads: reads.clone(),
+                // The exact message the real store emits for oversize
+                // bodies (see S3BrandObjectStore::get).
+                error_message: "S3 brand asset exceeds the configured size limit".to_string(),
+            }),
+        );
+        let brand = assets.load().await;
         assert_eq!(brand["shortName"], "Local");
         assert_eq!(reads.load(Ordering::SeqCst), 3);
     }
@@ -818,9 +892,12 @@ mod brand_retry_tests {
 
     #[tokio::test]
     async fn definitive_errors_are_never_retried() {
-        // A missing object and invalid bytes are definitive: each must fall
+        // Only these are definitive: a missing object (`NotFound`) and
+        // bytes that arrive intact but fail to parse. Each must fall
         // through to the local fallback on the first attempt (reads == 1).
-        // (Oversize bytes take the same non-retry path as invalid JSON.)
+        // S3-mapped oversize/service errors arrive as `Unavailable` and
+        // ARE retried (bounded) — see
+        // unavailable_size_error_is_retried_not_definitive.
         let missing_reads = Arc::new(AtomicUsize::new(0));
         let bad_json_reads = Arc::new(AtomicUsize::new(0));
         let cases: [(&str, Arc<dyn BrandObjectStore>, Arc<AtomicUsize>); 2] = [
@@ -864,6 +941,7 @@ mod brand_retry_tests {
                 failures_left: failures,
                 payload: br#"{"shortName":"S3 Brand"}"#.to_vec(),
                 reads: reads.clone(),
+                error_message: "transient S3 blip".to_string(),
             }),
         );
 
