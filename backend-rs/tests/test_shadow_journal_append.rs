@@ -132,6 +132,85 @@ fn partial_write_rolls_back_to_pre_cycle_length() {
     assert_eq!(target.content, b"OLD\n", "torn tail must be rolled back");
 }
 
+/// Rollback itself can fail (`set_len` is not guaranteed): then the error
+/// must say the journal is invalid and must be rebuilt — never silently
+/// keep the original write error as if the file were intact.
+#[test]
+fn failed_rollback_marks_journal_invalid() {
+    struct NoRollback {
+        content: Vec<u8>,
+        budget: usize,
+    }
+    impl Write for NoRollback {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let n = cmp::min(buf.len(), self.budget);
+            self.content.extend_from_slice(&buf[..n]);
+            self.budget -= n;
+            if n < buf.len() {
+                return Err(io::Error::other("injected write fault"));
+            }
+            Ok(n)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl AppendTarget for NoRollback {
+        fn pre_len(&mut self) -> io::Result<u64> {
+            Ok(self.content.len() as u64)
+        }
+        fn rollback(&mut self, _len: u64) -> io::Result<()> {
+            Err(io::Error::other("injected rollback fault"))
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut target = NoRollback {
+        content: b"OLD\n".to_vec(),
+        budget: 8,
+    };
+    let err = append_buffer(&mut target, b"NEW-CYCLE-DATA-THAT-TEARS").unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("rollback") && message.contains("INVALID"),
+        "rollback failure must invalidate the journal, got: {message}"
+    );
+}
+
+/// A failing durability barrier (`finish`/fsync) fails the cycle loudly
+/// instead of reporting a durable append that never reached disk.
+#[test]
+fn failed_finish_fails_the_cycle() {
+    struct NoFinish {
+        content: Vec<u8>,
+    }
+    impl Write for NoFinish {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.content.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl AppendTarget for NoFinish {
+        fn pre_len(&mut self) -> io::Result<u64> {
+            Ok(self.content.len() as u64)
+        }
+        fn rollback(&mut self, len: u64) -> io::Result<()> {
+            self.content.truncate(len as usize);
+            Ok(())
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Err(io::Error::other("injected fsync fault"))
+        }
+    }
+    let mut target = NoFinish { content: vec![] };
+    let err = append_buffer(&mut target, b"NEW\n").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Other, "{err:?}");
+}
+
 #[test]
 fn successful_write_keeps_everything() {
     let mut target = FailAfter {

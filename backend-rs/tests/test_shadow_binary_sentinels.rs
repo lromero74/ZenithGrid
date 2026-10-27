@@ -26,7 +26,7 @@ fn binary_refuses_production_before_connecting() {
     assert_eq!(out.status.code(), Some(2), "stdout: {}", show(&out));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("ProductionEnvironment"),
+        stderr.contains("NonDevelopmentEnvironment"),
         "must name the fence: {stderr}"
     );
 }
@@ -45,6 +45,42 @@ fn binary_refuses_out_of_scope_account_without_database() {
         stderr.contains("OutOfScopeAccount(1)"),
         "must name the refusal: {stderr}"
     );
+}
+
+/// A missing `ENVIRONMENT` refuses: the guard is an allowlist, and an
+/// unset environment proves nothing about where the database lives.
+#[test]
+fn binary_refuses_missing_environment() {
+    let mut cmd = shadow_binary();
+    cmd.arg("7").arg("shadow.jsonl");
+    cmd.env_remove("ENVIRONMENT");
+    cmd.env_remove("DATABASE_URL");
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(2), "stdout: {}", show(&out));
+}
+
+/// `staging` is not a development value: anything outside the allowlist
+/// refuses, even though it is not production either.
+#[test]
+fn binary_refuses_staging_environment() {
+    let mut cmd = shadow_binary();
+    cmd.arg("7").arg("shadow.jsonl");
+    cmd.env("ENVIRONMENT", "staging");
+    cmd.env_remove("DATABASE_URL");
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(2), "stdout: {}", show(&out));
+}
+
+/// Whitespace padding does not smuggle `production` past the fence: the
+/// value is trimmed before the allowlist check.
+#[test]
+fn binary_refuses_whitespace_padded_production() {
+    let mut cmd = shadow_binary();
+    cmd.arg("7").arg("shadow.jsonl");
+    cmd.env("ENVIRONMENT", " production ");
+    cmd.env_remove("DATABASE_URL");
+    let out = run(cmd);
+    assert_eq!(out.status.code(), Some(2), "stdout: {}", show(&out));
 }
 
 /// A bogus `REDIS_URL` changes nothing: the runner never consults Redis

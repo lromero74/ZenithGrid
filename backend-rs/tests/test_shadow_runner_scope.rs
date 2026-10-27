@@ -43,9 +43,44 @@ fn production_environment_is_refused() {
 }
 
 #[test]
-fn non_production_environment_passes() {
-    assert!(require_development_from(None).is_ok());
-    assert!(require_development_from(Some("development")).is_ok());
-    assert!(require_development_from(Some("test")).is_ok());
-    assert!(require_development_from(Some("")).is_ok());
+fn development_allowlist_is_exactly_dev_variants() {
+    for env in [
+        "development",
+        "dev",
+        "test",
+        "Development",
+        "DEV",
+        "TEST",
+        " dev ",
+    ] {
+        assert!(
+            require_development_from(Some(env)).is_ok(),
+            "{env:?} must be an accepted development value"
+        );
+    }
+}
+
+#[test]
+fn missing_or_empty_environment_is_refused() {
+    assert!(require_development_from(None).is_err());
+    assert!(require_development_from(Some("")).is_err());
+    assert!(require_development_from(Some("   ")).is_err());
+}
+
+#[test]
+fn non_development_environments_are_refused() {
+    for env in [
+        "production",
+        "Production",
+        "PRODUCTION",
+        " production ",
+        "staging",
+        "prod",
+        "developmentX",
+    ] {
+        assert!(
+            require_development_from(Some(env)).is_err(),
+            "{env:?} must be refused"
+        );
+    }
 }

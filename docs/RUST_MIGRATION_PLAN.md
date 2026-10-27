@@ -536,9 +536,12 @@ per account cycle (or temp file + atomic rename), under an `O_EXCL`
 lock file (two concurrent manual runs refuse rather than interleave).
 `write_all` can still write a prefix then error, so on any write error the
 appender truncates back to the pre-cycle length (unit-tested with a failing
-writer) — but a process crash mid-write is outside that recovery, so
-`load_journal` keeps rejecting any corrupt line and a torn journal must be
-rebuilt (delete + rerun the cycles), never used as evidence. The runner
+writer) — best-effort, since the truncation itself can fail: a failed
+rollback marks the journal INVALID (surfaced in the error, unit-tested with
+a failing rollback) and it must be rebuilt all the same. A process crash
+mid-write is likewise outside that recovery, so `load_journal` keeps
+rejecting any corrupt line and a torn journal must be rebuilt (delete +
+rerun the cycles), never used as evidence. The runner
 writes its own journal file, passed to
 `load_journal`/`diff_day` as the Rust side — no `DecisionRecord` schema
 change (the Python side stays a read-only DB query).

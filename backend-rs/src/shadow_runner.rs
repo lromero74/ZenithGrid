@@ -12,8 +12,11 @@ pub const PAPER_ACCOUNTS: [i32; 3] = [7, 8, 9];
 pub enum RunnerRefusal {
     /// The account is outside the paper allowlist (includes live accounts).
     OutOfScopeAccount(i32),
-    /// `ENVIRONMENT=production`: there is nothing to read in production.
-    ProductionEnvironment,
+    /// `ENVIRONMENT` is missing or not in the development allowlist
+    /// (`development`/`dev`/`test` after trim + case-fold). Carries the
+    /// trimmed value, or `None` when unset or blank: anything the runner
+    /// cannot prove is a dev value refuses, production included.
+    NonDevelopmentEnvironment(Option<String>),
     /// The account row is missing or not flagged `is_paper_trading`.
     /// Fail closed: the runner only evaluates accounts it can prove are paper.
     NotPaperAccount(i32),
@@ -28,21 +31,40 @@ pub fn validate_account_scope(account_id: i32) -> Result<(), RunnerRefusal> {
     }
 }
 
-/// Pure core of [`require_development`]: refuse exactly the production
-/// environment (case-insensitive), allow everything else.
+/// Pure core of [`require_development`]: an explicit allowlist that must
+/// accept exactly `development`, `dev`, or `test` (after trim +
+/// ASCII case-fold). Everything else — missing, blank, `staging`,
+/// `production` (however padded or cased), and anything unknown —
+/// refuses before any connection is made.
 pub fn require_development_from(environment: Option<&str>) -> Result<(), RunnerRefusal> {
-    match environment {
-        Some(name) if name.eq_ignore_ascii_case("production") => {
-            Err(RunnerRefusal::ProductionEnvironment)
-        }
-        _ => Ok(()),
+    let normalized = environment
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| name.to_ascii_lowercase());
+    match normalized.as_deref() {
+        Some("development" | "dev" | "test") => Ok(()),
+        other => Err(RunnerRefusal::NonDevelopmentEnvironment(
+            other.map(str::to_string),
+        )),
     }
 }
 
-/// Refuse `ENVIRONMENT=production` before connecting anywhere. A missing or
-/// any other value passes: the runner only ever runs in development.
+/// Refuse anything outside the development allowlist before connecting
+/// anywhere: the runner only ever runs against a dev snapshot.
 pub fn require_development() -> Result<(), RunnerRefusal> {
     require_development_from(std::env::var("ENVIRONMENT").ok().as_deref())
+}
+
+/// Build the runner's database pool: every connection starts with
+/// `default_transaction_read_only=on` (a `-c` startup flag, so it holds
+/// for every pooled connection before any query runs). Any write through
+/// this pool errors at the database instead of landing; the runner only
+/// ever reads, so enforcement costs it nothing.
+pub async fn connect_shadow_db(database_url: &str) -> Result<sqlx::PgPool, sqlx::Error> {
+    let options = crate::db::connect_options(database_url)
+        .map_err(|e| sqlx::Error::Configuration(e.into()))?
+        .options([("default_transaction_read_only", "on")]);
+    sqlx::PgPool::connect_with(options).await
 }
 
 /// Why one shadow cycle failed. Refusals are the expected stop path, never

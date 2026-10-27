@@ -6,11 +6,18 @@
 //! database that already has `parity/schema.sql` loaded (same cluster the
 //! paper-exec tests use); otherwise each DB test prints SKIPPED and returns.
 //! With `ZENITH_REQUIRE_PG_TESTS=1` a missing URL fails instead of skipping.
+//! DB tests that exercise `run_shadow_snapshot` additionally require
+//! `ENVIRONMENT=development` in the gate invocation: the runner refuses an
+//! unset environment by design, and the refusal branches themselves are
+//! proven hermetically by the subprocess sentinels (explicit child env, no
+//! parent mutation) rather than by mutating this process's environment.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use sqlx::PgPool;
-use zenith::shadow_runner::{RunnerRefusal, ShadowRunError, run_shadow_snapshot};
+use zenith::shadow_runner::{
+    RunnerRefusal, ShadowRunError, connect_shadow_db, run_shadow_snapshot,
+};
 use zenith::trader_state_loaders::{PAPER_FLAG_QUERY, load_paper_flag};
 
 /// The flag query must name exactly the columns it needs. `SELECT *` would
@@ -75,8 +82,15 @@ async fn test_pool(test_name: &str) -> Option<PgPool> {
     )
 }
 
-/// Each DB test owns distinct ids so parallel tests never share rows.
-static NEXT_ID: AtomicI32 = AtomicI32::new(910_000);
+/// Each DB test owns distinct ids so parallel tests never share rows. The
+/// base is randomized per process (pid-derived): a previous failed run
+/// leaves rows behind, and a fixed base would collide with them on rerun
+/// while parallel tests in this binary carve nondeterministic offsets.
+fn id_block(size: i32) -> i32 {
+    static OFFSET: AtomicI32 = AtomicI32::new(0);
+    let base = 910_000 + ((std::process::id() % 400) as i32) * 200_000;
+    base + OFFSET.fetch_add(size, Ordering::SeqCst)
+}
 
 async fn seed_account(pool: &PgPool, id: i32, is_paper: Option<bool>) {
     sqlx::query(
@@ -105,7 +119,7 @@ async fn load_paper_flag_true_false_null_and_missing() {
     let Some(pool) = test_pool("load_paper_flag_true_false_null_and_missing").await else {
         return;
     };
-    let base = NEXT_ID.fetch_add(10, Ordering::SeqCst);
+    let base = id_block(10);
     let (paper, live, null_flag) = (base, base + 1, base + 2);
     let missing = base + 3;
     seed_account(&pool, paper, Some(true)).await;
@@ -127,7 +141,7 @@ async fn load_paper_flag_is_account_scoped() {
     let Some(pool) = test_pool("load_paper_flag_is_account_scoped").await else {
         return;
     };
-    let base = NEXT_ID.fetch_add(10, Ordering::SeqCst);
+    let base = id_block(10);
     let (account_a, account_b) = (base, base + 1);
     seed_account(&pool, account_a, Some(true)).await;
     seed_account(&pool, account_b, Some(false)).await;
@@ -150,7 +164,7 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     // positions: one attributed to a bot, one orphaned. Account 7 is a
     // fixed allowlist member, so position ids (not the account id) carry
     // the per-test uniqueness.
-    let pos_base = NEXT_ID.fetch_add(100, Ordering::SeqCst);
+    let pos_base = id_block(100);
     sqlx::query(
         "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
          VALUES (7, 'shadow-decision-test', 'paper', true, true) \
@@ -210,6 +224,135 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .execute(&pool)
         .await
         .expect("delete bot");
+}
+
+/// The runner's pool is read-only by construction: any write through it
+/// must fail at the database (SQLSTATE 25006), not land silently.
+#[tokio::test]
+async fn runner_pool_rejects_writes() {
+    let Some(pool) = test_pool("runner_pool_rejects_writes").await else {
+        return;
+    };
+    let url = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL")
+        .expect("test_pool returned, so the URL is set");
+    let ro = connect_shadow_db(&url)
+        .await
+        .expect("read-only pool connects");
+    let err =
+        sqlx::query("INSERT INTO trading.accounts (id, name, type) VALUES (-1, 'x', 'paper')")
+            .execute(&ro)
+            .await
+            .expect_err("INSERT through the runner pool must fail");
+    let db_err = err
+        .as_database_error()
+        .expect("write refusal must be a database error");
+    assert_eq!(db_err.code().as_deref(), Some("25006"));
+    drop(pool);
+}
+
+/// Enforcement must not break the runner's own reads: a full snapshot
+/// cycle through the read-only pool still emits.
+#[tokio::test]
+async fn runner_pool_serves_runner_reads() {
+    let Some(pool) = test_pool("runner_pool_serves_runner_reads").await else {
+        return;
+    };
+    let url = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL")
+        .expect("test_pool returned, so the URL is set");
+    let base = id_block(100);
+    sqlx::query(
+        "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+         VALUES (9, 'shadow-ro-reads', 'paper', true, true) \
+         ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+    )
+    .execute(&pool)
+    .await
+    .expect("ensure paper account 9");
+    sqlx::query(
+        "INSERT INTO trading.bots (id, account_id, exchange_type, name) \
+         VALUES (4244, 9, 'coinbase', 'shadow-ro-reads') \
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .expect("ensure bot 4244");
+    sqlx::query(
+        "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
+         status, direction) VALUES ($1, 4244, 9, 'coinbase', 'ETH-USD', 'open', 'long')",
+    )
+    .bind(base)
+    .execute(&pool)
+    .await
+    .expect("insert position");
+
+    let ro = connect_shadow_db(&url)
+        .await
+        .expect("read-only pool connects");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let journal = dir.path().join("shadow.jsonl");
+    let emitted = run_shadow_snapshot(&ro, 9, &journal)
+        .await
+        .expect("reads succeed through the read-only pool");
+    assert_eq!(emitted, 1);
+
+    sqlx::query("DELETE FROM trading.positions WHERE id = $1")
+        .bind(base)
+        .execute(&pool)
+        .await
+        .expect("delete position");
+    sqlx::query("DELETE FROM trading.bots WHERE id = 4244")
+        .execute(&pool)
+        .await
+        .expect("delete bot");
+}
+
+/// Eligible path never dials Redis: with guards passing and a sentinel
+/// listener as REDIS_URL, the binary completes while nobody connects.
+#[tokio::test]
+async fn binary_never_dials_redis_on_eligible_path() {
+    let Some(pool) = test_pool("binary_never_dials_redis_on_eligible_path").await else {
+        return;
+    };
+    let url = std::env::var("ZENITH_PAPER_EXEC_TEST_DATABASE_URL")
+        .expect("test_pool returned, so the URL is set");
+    sqlx::query(
+        "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+         VALUES (9, 'shadow-redis-proof', 'paper', true, true) \
+         ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+    )
+    .execute(&pool)
+    .await
+    .expect("ensure paper account 9");
+    drop(pool);
+
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").expect("bind redis sentinel listener");
+    listener
+        .set_nonblocking(true)
+        .expect("sentinel nonblocking");
+    let port = listener.local_addr().expect("sentinel addr").port();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let journal = dir.path().join("shadow.jsonl");
+
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_zenith_shadow"))
+        .arg("9")
+        .arg(&journal)
+        .env("ENVIRONMENT", "development")
+        .env("DATABASE_URL", &url)
+        .env("REDIS_URL", format!("redis://127.0.0.1:{port}"))
+        .output()
+        .await
+        .expect("spawn zenith_shadow");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "eligible run must succeed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        listener.accept().is_err(),
+        "sentinel listener must see no Redis connection"
+    );
 }
 
 #[tokio::test]
