@@ -75,6 +75,8 @@ pub enum ShadowRunError {
     Refused(RunnerRefusal),
     /// The dev-snapshot database could not be read.
     Db(sqlx::Error),
+    /// The canonical decision core refused or could not evaluate a pair.
+    Decision(crate::trader_runtime::RuntimeDecisionError),
     /// The journal append failed (lock held, serialization, or I/O).
     Journal(crate::shadow_diff::journal::JournalWriteError),
 }
@@ -84,6 +86,7 @@ impl std::fmt::Display for ShadowRunError {
         match self {
             ShadowRunError::Refused(r) => write!(f, "shadow run refused: {r:?}"),
             ShadowRunError::Db(e) => write!(f, "shadow run database read failed: {e}"),
+            ShadowRunError::Decision(e) => write!(f, "shadow run decision failed: {e}"),
             ShadowRunError::Journal(e) => write!(f, "shadow run journal append failed: {e}"),
         }
     }
@@ -94,6 +97,7 @@ impl std::error::Error for ShadowRunError {
         match self {
             ShadowRunError::Refused(_) => None,
             ShadowRunError::Db(e) => Some(e),
+            ShadowRunError::Decision(e) => Some(e),
             ShadowRunError::Journal(e) => Some(e),
         }
     }
@@ -103,9 +107,13 @@ impl std::error::Error for ShadowRunError {
 ///
 /// Order is the contract: environment fence, account allowlist, paper-flag
 /// proof, and only then state reads. Nothing is connected, read, or written
-/// before the guards pass. Each open position with an attributed bot becomes
-/// one `Signal` observation record appended to `journal_path`; positions
-/// without a bot or product are skipped (a `DecisionRecord` names both).
+/// before the guards pass. Each unique scoped open-position pair is evaluated
+/// by the canonical runtime core and becomes one `Signal` record appended to
+/// `journal_path`; positions without a bot or product are skipped (a
+/// `DecisionRecord` names both). This runner currently has no live market
+/// frame source, so it supplies empty signal/indicator inputs, zero available
+/// balance, and the persisted entry price as a neutral mark. This supports
+/// wiring and fail-closed scope checks; it is not a live-signal parity sample.
 /// Returns the number of records appended.
 pub async fn run_shadow_snapshot(
     db: &sqlx::PgPool,
@@ -126,29 +134,81 @@ pub async fn run_shadow_snapshot(
         .await
         .map_err(ShadowRunError::Db)?;
     let now = chrono::Utc::now().naive_utc();
-    let records: Vec<crate::shadow_diff::DecisionRecord> = positions
-        .iter()
-        .filter_map(|p| {
-            let (bot_id, product_id) = match (p.bot_id, p.product_id.as_deref()) {
-                (Some(bot), Some(product)) => (bot, product),
-                _ => return None,
-            };
-            Some(crate::shadow_diff::DecisionRecord {
-                day: now.date(),
-                account_id,
-                bot_id,
-                product_id: product_id.to_string(),
-                category: crate::shadow_diff::DecisionCategory::Signal,
-                timestamp: now,
-                payload: serde_json::json!({
-                    "observation": "open_position",
-                    "position_id": p.id,
-                    "direction": p.direction,
-                    "exchange_type": p.exchange_type,
-                }),
-            })
-        })
-        .collect();
+    let mut records = Vec::new();
+    for position in &positions {
+        let (Some(bot_id), Some(product_id)) = (position.bot_id, position.product_id.as_deref())
+        else {
+            continue;
+        };
+        let entry_mark = [
+            position.entry_price,
+            position.average_buy_price,
+            position.short_average_sell_price,
+        ]
+        .into_iter()
+        .flatten()
+        .find(|price| price.is_finite() && *price > 0.0)
+        .ok_or_else(|| {
+            ShadowRunError::Decision(crate::trader_runtime::RuntimeDecisionError::Configuration(
+                format!(
+                    "open position {} has no positive finite entry mark for shadow evaluation",
+                    position.id
+                ),
+            ))
+        })?;
+        // Until this runner has an explicit captured market-frame input, use a
+        // neutral snapshot so stale persisted indicators cannot synthesize a
+        // signal. The account has no supplied free-balance snapshot here.
+        let mut snapshot = crate::trader_runtime::CapturedDecisionSnapshot {
+            account_id,
+            bot_id,
+            product_id: product_id.to_owned(),
+            signal_data: Default::default(),
+            inputs: Default::default(),
+            balance: 0.0,
+            current_price: entry_mark,
+            now_epoch: now.and_utc().timestamp() as f64,
+        };
+        let intent = crate::trader_runtime::evaluate_account_bot_product(
+            db,
+            account_id,
+            bot_id,
+            product_id,
+            &mut snapshot,
+        )
+        .await
+        .map_err(ShadowRunError::Decision)?;
+        let decision = match intent {
+            crate::engine::strategy::intent::TraderIntent::Buy { amount, reason } => {
+                serde_json::json!({"action": "buy", "amount": amount, "reason": reason})
+            }
+            crate::engine::strategy::intent::TraderIntent::Sell { reason } => {
+                serde_json::json!({"action": "sell", "reason": reason})
+            }
+            crate::engine::strategy::intent::TraderIntent::Hold { reason } => {
+                serde_json::json!({"action": "hold", "reason": reason})
+            }
+            crate::engine::strategy::intent::TraderIntent::NoAction { reason } => {
+                serde_json::json!({"action": "no_action", "reason": reason})
+            }
+        };
+        records.push(crate::shadow_diff::DecisionRecord {
+            day: now.date(),
+            account_id,
+            bot_id,
+            product_id: product_id.to_string(),
+            category: crate::shadow_diff::DecisionCategory::Signal,
+            timestamp: now,
+            payload: serde_json::json!({
+                "observation": "open_position",
+                "position_id": position.id,
+                "direction": position.direction,
+                "exchange_type": position.exchange_type,
+                "snapshot_source": "neutral_position_baseline",
+                "decision": decision,
+            }),
+        });
+    }
     crate::shadow_diff::journal::append_records(journal_path, &records)
         .map_err(ShadowRunError::Journal)?;
     Ok(records.len())
