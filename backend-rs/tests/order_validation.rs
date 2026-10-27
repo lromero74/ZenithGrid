@@ -12,7 +12,10 @@
 use std::str::FromStr;
 
 use rust_decimal::Decimal;
-use zenith::order_validation::{OrderMinimums, validate_order_size, validate_order_size_decimal};
+use zenith::order_validation::{
+    OrderMinimums, calculate_minimum_budget_percentage, default_minimums, validate_order_size,
+    validate_order_size_decimal,
+};
 
 /// (quote_min_size, base_min_size, quote_currency, base_currency) — the four
 /// keys `get_product_minimums` always returns.
@@ -380,4 +383,91 @@ fn malformed_minimums_raise_like_python() {
         err.is_err(),
         "malformed base_min_size must raise even quote-only, got {err:?}"
     );
+}
+
+/// Recorded from the real Python `calculate_minimum_budget_percentage`
+/// (`quote_min_size` supplied through a stubbed `get_product_minimums`),
+/// main-checkout venv, base b3faa0781, 2026-10-27. The `Err` strings are
+/// the Python exception text `round()` raises for NaN / infinity.
+#[test]
+fn minimum_budget_percentage_matches_python_oracle() {
+    let cases: &[(&str, f64, Result<f64, &str>)] = &[
+        ("1.00", 100.0, Ok(1.0)),
+        ("1.00", 33.0, Ok(3.0)),
+        ("1.00", 3.0, Ok(33.3)),
+        ("1.00", 0.0, Ok(100.0)),
+        ("1.00", -7.5, Ok(100.0)),
+        ("1.00", 1e-09, Ok(100000000000.0)),
+        ("1.00", f64::INFINITY, Ok(0.0)),
+        (
+            "1.00",
+            f64::NAN,
+            Err("ValueError: cannot convert float NaN to integer"),
+        ),
+        ("0.0001", 50.0, Ok(0.0)),
+        ("0.0001", 0.07, Ok(0.1)),
+        ("10.00", 777.777, Ok(1.3)),
+        ("10.00", 0.001, Ok(1000000.0)),
+        ("0.001", 1234.5678, Ok(0.0)),
+        ("0.001", 0.5, Ok(0.2)),
+        ("0.1", 0.7, Ok(14.3)),
+        ("0.1", 0.3, Ok(33.3)),
+        ("0.1", 0.5, Ok(20.0)),
+        ("0.3", 1.0, Ok(30.0)),
+        ("0.7", 1.0, Ok(70.0)),
+        ("0.05", 1.0, Ok(5.0)),
+        ("0.15", 1.0, Ok(15.0)),
+        ("0.25", 1.0, Ok(25.0)),
+        ("0.00000001", 100000.0, Ok(0.0)),
+        ("12345.67891", 98765.4321, Ok(12.5)),
+        ("1.0", 80.0, Ok(1.2)),
+        ("1.0", 1.6, Ok(62.5)),
+        ("5.0", 40.0, Ok(12.5)),
+        ("1.0", 40000.0, Ok(0.0)),
+        ("7.0", 80.0, Ok(8.8)),
+        ("1.0", 0.3333333333333333, Ok(300.0)),
+        ("2.0", 0.999, Ok(200.2)),
+        ("2.0", 1e+18, Ok(0.0)),
+        (
+            "2.0",
+            5e-324,
+            Err("OverflowError: cannot convert float infinity to integer"),
+        ),
+    ];
+    for (quote_min, balance, want) in cases {
+        let got = calculate_minimum_budget_percentage(quote_min, *balance);
+        let got = got.as_ref().map(|v| *v).map_err(|e| e.as_str());
+        assert_eq!(got, *want, "quote_min_size={quote_min:?} balance={balance}");
+    }
+}
+
+/// Recorded from the real Python `get_product_minimums` fallback path (an
+/// exchange whose `get_product` raises, empty cache), main-checkout venv,
+/// base b3faa0781, 2026-10-27.
+#[test]
+fn default_minimums_fallback_matches_python() {
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("BTC-USD", "1.00", "0.00000001", "USD", "BTC"),
+        ("ETH-USDT", "10.00", "0.001", "USDT", "ETH"),
+        ("XLM-BTC", "0.0001", "0.00000001", "BTC", "XLM"),
+        ("DOGE-USD", "1.00", "0.00000001", "USD", "DOGE"),
+        ("FOO-XYZ", "0.0001", "0.00000001", "XYZ", "FOO"),
+        ("NODASH", "0.0001", "0.00000001", "BTC", ""),
+        ("A-B-C", "0.0001", "0.00000001", "B", "A"),
+        ("-USD", "1.00", "0.00000001", "USD", ""),
+        ("BTC-", "0.0001", "0.00000001", "", "BTC"),
+    ];
+    for (product, quote_min, base_min, quote_ccy, base_ccy) in cases {
+        let got = default_minimums(product);
+        assert_eq!(
+            (
+                got.quote_min_size.as_str(),
+                got.base_min_size.as_str(),
+                got.quote_currency.as_str(),
+                got.base_currency.as_str(),
+            ),
+            (*quote_min, *base_min, *quote_ccy, *base_ccy),
+            "product_id={product:?}",
+        );
+    }
 }
