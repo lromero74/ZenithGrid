@@ -451,6 +451,10 @@ existing modules in this order:
    identity. It routes a matching open position to the existing DCA/exit
    evaluator and refuses ambiguous scope. Only a confirmed no-position route
    can proceed as a new entry.
+   The one-shot runtime also refuses more than one fully matching open row.
+   Dispatcher-level duplicate handling remains a follow-up if multiple open
+   positions per bot and product become legitimate; do not select the first
+   row by database order in that case.
 3. **Admit and size a new position.** Under the per-bot admission lock,
    `decide_new_position` owns the existing ceiling and post-admission gates
    and claims a `CeilingReservations` slot. `allocate_budget` computes the

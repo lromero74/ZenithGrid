@@ -123,7 +123,20 @@ pub async fn evaluate_account_bot_product(
         .await
         .map_err(RuntimeDecisionError::Database)?;
     let mut positions = rows.into_iter().map(scoped_position).collect::<Vec<_>>();
-
+    let matching_open_positions = positions
+        .iter()
+        .filter(|row| {
+            row.account_id == Some(i64::from(account_id))
+                && row.bot_id == Some(i64::from(bot_id))
+                && row.product_id.as_deref() == Some(product_id)
+                && row.status.as_deref() == Some("open")
+        })
+        .count();
+    if matching_open_positions > 1 {
+        return Err(RuntimeDecisionError::Scope(
+            "ambiguous open positions".into(),
+        ));
+    }
     evaluate_scoped_intent(
         &config,
         &mut snapshot.signal_data,
