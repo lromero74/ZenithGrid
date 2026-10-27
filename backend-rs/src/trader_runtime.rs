@@ -101,33 +101,76 @@ pub async fn evaluate_account_bot_product(
             "bot is not active for decision evaluation".into(),
         ));
     }
+    match bot.strategy_type.as_deref() {
+        Some("indicator_based" | "conditional_dca") => {}
+        Some(strategy_type) => {
+            return Err(RuntimeDecisionError::Configuration(format!(
+                "unsupported strategy type: {strategy_type}"
+            )));
+        }
+        None => {
+            return Err(RuntimeDecisionError::Configuration(
+                "strategy type is missing".into(),
+            ));
+        }
+    }
     if !bot_targets_product(&bot, product_id) {
         return Err(RuntimeDecisionError::Scope(
             "product is not configured on this bot".into(),
         ));
     }
 
-    let config = match bot.strategy_config {
-        None | Some(Value::Null) => Map::new(),
-        Some(Value::Object(config)) => config,
-        Some(other) => {
-            return Err(RuntimeDecisionError::Configuration(format!(
-                "strategy_config must be an object, found {other}"
-            )));
-        }
-    };
-    let config = DecisionConfig::from_config(&config)
-        .map_err(|error| RuntimeDecisionError::Configuration(error.0))?;
-
+    let has_unscoped_matching_position: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM trading.positions AS p
+            JOIN trading.bots AS b ON b.id = p.bot_id
+            WHERE b.account_id = $1
+              AND p.bot_id = $2
+              AND p.account_id IS NULL
+              AND p.status = 'open'
+              AND (p.product_id = $3 OR p.product_id IS NULL OR btrim(p.product_id) = '')
+        )",
+    )
+    .bind(account_id)
+    .bind(bot_id)
+    .bind(product_id)
+    .fetch_one(db)
+    .await
+    .map_err(RuntimeDecisionError::Database)?;
+    if has_unscoped_matching_position {
+        return Err(RuntimeDecisionError::Scope(
+            "open position has no account scope".into(),
+        ));
+    }
+    let has_matching_position_without_product: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1
+            FROM trading.positions AS p
+            WHERE p.account_id = $1
+              AND p.bot_id = $2
+              AND p.status = 'open'
+              AND (p.product_id IS NULL OR btrim(p.product_id) = '')
+        )",
+    )
+    .bind(account_id)
+    .bind(bot_id)
+    .fetch_one(db)
+    .await
+    .map_err(RuntimeDecisionError::Database)?;
+    if has_matching_position_without_product {
+        return Err(RuntimeDecisionError::Scope(
+            "open position has no product scope".into(),
+        ));
+    }
     let rows = load_open_positions(db, account_id)
         .await
         .map_err(RuntimeDecisionError::Database)?;
-    let mut positions = rows.into_iter().map(scoped_position).collect::<Vec<_>>();
-    let matching_open_positions = positions
+    let matching_open_positions = rows
         .iter()
         .filter(|row| {
-            row.account_id == Some(i64::from(account_id))
-                && row.bot_id == Some(i64::from(bot_id))
+            row.account_id == Some(account_id)
+                && row.bot_id == Some(bot_id)
                 && row.product_id.as_deref() == Some(product_id)
                 && row.status.as_deref() == Some("open")
         })
@@ -137,6 +180,37 @@ pub async fn evaluate_account_bot_product(
             "ambiguous open positions".into(),
         ));
     }
+    let frozen_config = rows
+        .iter()
+        .find(|row| {
+            row.account_id == Some(account_id)
+                && row.bot_id == Some(bot_id)
+                && row.product_id.as_deref() == Some(product_id)
+                && row.status.as_deref() == Some("open")
+        })
+        .and_then(|row| row.strategy_config_snapshot.as_ref())
+        .filter(|value| !value.is_null());
+    // Match build_effective_strategy_config: a present snapshot, even `{}`, is
+    // authoritative for position decisions. Python's pair_processor.py also
+    // uses `snapshot or bot config` to gate DCA-slot eligibility, so its empty-
+    // snapshot behavior is inconsistent; this core follows the authoritative
+    // resolver for the strategy config. Budget-stage reserved-balance division
+    // is separate in buy_budget::allocate_budget (split flag + deals_for_split);
+    // it is not the resolver's percentage-key normalization.
+    let config_value = frozen_config.or(bot.strategy_config.as_ref());
+    let config = match config_value {
+        None | Some(Value::Null) => Map::new(),
+        Some(Value::Object(config)) => config.clone(),
+        Some(other) => {
+            return Err(RuntimeDecisionError::Configuration(format!(
+                "strategy config must be an object, found {other}"
+            )));
+        }
+    };
+    let config = DecisionConfig::from_config(&config)
+        .map_err(|error| RuntimeDecisionError::Configuration(error.0))?;
+
+    let mut positions = rows.into_iter().map(scoped_position).collect::<Vec<_>>();
     evaluate_scoped_intent(
         &config,
         &mut snapshot.signal_data,
