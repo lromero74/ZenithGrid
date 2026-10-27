@@ -71,9 +71,11 @@ class ExchangeTradeReplay:
         if observed_trade_id < 0 or heartbeat_trade_id <= observed_trade_id:
             raise ValueError("Exchange trade replay requires an increasing non-negative trade ID range")
 
-        expected_ids = set(range(observed_trade_id + 1, heartbeat_trade_id + 1))
-        if len(expected_ids) > self.max_pages * EXCHANGE_TRADES_PAGE_SIZE:
+        # Bound the integer gap before materializing anything: a forwarded trade-ID jump
+        # must never allocate O(gap) memory or CPU ahead of the page-limit rejection.
+        if heartbeat_trade_id - observed_trade_id > self.max_pages * EXCHANGE_TRADES_PAGE_SIZE:
             raise ExchangeTradeReplayUnavailable("Exchange trade replay exceeds its bounded page limit")
+        expected_ids = set(range(observed_trade_id + 1, heartbeat_trade_id + 1))
 
         records_by_id: dict[int, dict[str, Any]] = {}
         after = None
