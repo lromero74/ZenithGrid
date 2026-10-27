@@ -12,6 +12,10 @@ path = "src/main.rs"
 name = "zenith-stream"
 path = "src/bin/zenith_stream.rs"
 
+[[bin]]
+name = "zenith-trader"
+path = "src/bin/zenith_trader.rs"
+
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
