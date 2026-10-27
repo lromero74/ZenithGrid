@@ -271,7 +271,13 @@ def build_so_condition_preview(config: Optional[Dict[str, Any]]) -> Dict[str, An
     global_conditions = config.get("safety_order_conditions", [])
     entries = index_override_entries(
         config.get("safety_order_overrides"), ceiling)
-    resolved = resolve_safety_order_sets(config)
+    # The resolver derives its own ceiling from the config it is given:
+    # hand it the capped counts (a copy — the caller's config is untouched)
+    # so its per-order loop stays bounded whenever overrides exist.
+    capped = dict(config)
+    capped["max_safety_orders"] = configured
+    capped["grace_safety_orders"] = grace
+    resolved = resolve_safety_order_sets(capped)
     orders = []
     last_explicit: Optional[int] = None
     for order in range(1, ceiling + 1):
