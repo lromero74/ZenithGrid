@@ -75,6 +75,8 @@ pub enum ShadowRunError {
     Refused(RunnerRefusal),
     /// The dev-snapshot database could not be read.
     Db(sqlx::Error),
+    /// The persisted market-history read failed.
+    CandleHistory(crate::stream::candle_history_reader::CandleHistoryReadError),
     /// The canonical decision core refused or could not evaluate a pair.
     Decision(crate::trader_runtime::RuntimeDecisionError),
     /// The journal append failed (lock held, serialization, or I/O).
@@ -86,6 +88,9 @@ impl std::fmt::Display for ShadowRunError {
         match self {
             ShadowRunError::Refused(r) => write!(f, "shadow run refused: {r:?}"),
             ShadowRunError::Db(e) => write!(f, "shadow run database read failed: {e}"),
+            ShadowRunError::CandleHistory(e) => {
+                write!(f, "shadow run candle-history read failed: {e}")
+            }
             ShadowRunError::Decision(e) => write!(f, "shadow run decision failed: {e}"),
             ShadowRunError::Journal(e) => write!(f, "shadow run journal append failed: {e}"),
         }
@@ -97,6 +102,7 @@ impl std::error::Error for ShadowRunError {
         match self {
             ShadowRunError::Refused(_) => None,
             ShadowRunError::Db(e) => Some(e),
+            ShadowRunError::CandleHistory(e) => Some(e),
             ShadowRunError::Decision(e) => Some(e),
             ShadowRunError::Journal(e) => Some(e),
         }
@@ -110,10 +116,10 @@ impl std::error::Error for ShadowRunError {
 /// before the guards pass. Each unique scoped open-position pair is evaluated
 /// by the canonical runtime core and becomes one `Signal` record appended to
 /// `journal_path`; positions without a bot or product are skipped (a
-/// `DecisionRecord` names both). This runner currently has no live market
-/// frame source, so it supplies empty signal/indicator inputs, zero available
-/// balance, and the persisted entry price as a neutral mark. This supports
-/// wiring and fail-closed scope checks; it is not a live-signal parity sample.
+/// `DecisionRecord` names both). For each attributed pair, the newest fresh
+/// closed ONE_MINUTE candle supplies the current price; absent or stale frames
+/// fail the cycle closed. Signal/indicator inputs remain empty and available
+/// balance remains zero, so this is not a live-signal parity sample.
 /// Returns the number of records appended.
 pub async fn run_shadow_snapshot(
     db: &sqlx::PgPool,
@@ -134,31 +140,62 @@ pub async fn run_shadow_snapshot(
         .await
         .map_err(ShadowRunError::Db)?;
     let now = chrono::Utc::now().naive_utc();
+    let now_ts = now.and_utc().timestamp();
+    let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE")
+        .expect("ONE_MINUTE is a registered timeframe");
+    let current_minute_start = now_ts - now_ts.rem_euclid(minute_seconds);
+    const MAX_CLOSED_CANDLE_AGE_SECONDS: i64 = 180;
     let mut records = Vec::new();
     for position in &positions {
         let (Some(bot_id), Some(product_id)) = (position.bot_id, position.product_id.as_deref())
         else {
             continue;
         };
-        let entry_mark = [
-            position.entry_price,
-            position.average_buy_price,
-            position.short_average_sell_price,
-        ]
-        .into_iter()
-        .flatten()
-        .find(|price| price.is_finite() && *price > 0.0)
-        .ok_or_else(|| {
-            ShadowRunError::Decision(crate::trader_runtime::RuntimeDecisionError::Configuration(
-                format!(
-                    "open position {} has no positive finite entry mark for shadow evaluation",
-                    position.id
-                ),
-            ))
-        })?;
-        // Until this runner has an explicit captured market-frame input, use a
-        // neutral snapshot so stale persisted indicators cannot synthesize a
-        // signal. The account has no supplied free-balance snapshot here.
+        let lookbacks = std::collections::BTreeMap::from([(
+            (product_id.to_owned(), "ONE_MINUTE".to_string()),
+            4,
+        )]);
+        let windows = crate::stream::candle_history_reader::load_history_windows(
+            db,
+            &lookbacks,
+            &position.exchange_type,
+            Some(now_ts),
+        )
+        .await
+        .map_err(ShadowRunError::CandleHistory)?;
+        let frame = windows
+            .get(&(product_id.to_owned(), "ONE_MINUTE".to_string()))
+            .and_then(|window| {
+                window
+                    .candles
+                    .iter()
+                    .filter(|candle| {
+                        let closed_at = candle.start + minute_seconds;
+                        closed_at <= current_minute_start
+                            && closed_at >= now_ts - MAX_CLOSED_CANDLE_AGE_SECONDS
+                    })
+                    .max_by_key(|candle| candle.start)
+            })
+            .ok_or_else(|| {
+                ShadowRunError::Decision(
+                    crate::trader_runtime::RuntimeDecisionError::Configuration(format!(
+                        "open position {} has no fresh closed ONE_MINUTE candle for {} on {}",
+                        position.id, product_id, position.exchange_type
+                    )),
+                )
+            })?;
+        let current_price = rust_decimal::prelude::ToPrimitive::to_f64(&frame.close)
+            .filter(|price| price.is_finite() && *price > 0.0)
+            .ok_or_else(|| {
+                ShadowRunError::Decision(
+                    crate::trader_runtime::RuntimeDecisionError::Configuration(format!(
+                        "closed candle for {} has no positive finite close",
+                        product_id
+                    )),
+                )
+            })?;
+        // This slice intentionally supplies no live signal/indicator inputs or
+        // account balance. It does supply a real closed-candle market mark.
         let mut snapshot = crate::trader_runtime::CapturedDecisionSnapshot {
             account_id,
             bot_id,
@@ -166,8 +203,8 @@ pub async fn run_shadow_snapshot(
             signal_data: Default::default(),
             inputs: Default::default(),
             balance: 0.0,
-            current_price: entry_mark,
-            now_epoch: now.and_utc().timestamp() as f64,
+            current_price,
+            now_epoch: now_ts as f64,
         };
         let intent = crate::trader_runtime::evaluate_account_bot_product(
             db,
@@ -204,7 +241,14 @@ pub async fn run_shadow_snapshot(
                 "position_id": position.id,
                 "direction": position.direction,
                 "exchange_type": position.exchange_type,
-                "snapshot_source": "neutral_position_baseline",
+                "snapshot_source": "captured_closed_candle",
+                "market_frame": {
+                    "exchange": position.exchange_type,
+                    "timeframe": frame.timeframe,
+                    "start": frame.start,
+                    "closed_at": frame.start + minute_seconds,
+                    "close": current_price,
+                },
                 "decision": decision,
             }),
         });

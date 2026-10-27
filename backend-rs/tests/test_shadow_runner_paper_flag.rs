@@ -180,7 +180,7 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     sqlx::query(
         "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
          strategy_config, product_id, product_ids, is_active) \
-         VALUES ($1, 7, 'coinbase', 'shadow-decision-test', 'indicator_based', \
+         VALUES ($1, 7, 'shadow-captured-main', 'shadow-decision-test', 'indicator_based', \
          '{}'::json, 'ETH-USD', '[\"ETH-USD\", \"BTC-USD\"]'::json, true) \
          ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id, \
          strategy_type = EXCLUDED.strategy_type, strategy_config = EXCLUDED.strategy_config, \
@@ -201,7 +201,9 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
             pos_base,
             Some(bot_id),
             "ETH-USD",
-            Some(r#"{"trailing_stop_loss":true}"#),
+            Some(
+                r#"{"trailing_stop_loss":true,"trailing_stop_deviation":15,"take_profit_mode":"fixed","take_profit_percentage":10}"#,
+            ),
             120.0,
         ),
         (pos_base + 1, Some(bot_id), "BTC-USD", None, 100.0),
@@ -211,7 +213,7 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
             "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
              status, direction, entry_price, average_buy_price, total_quote_spent, \
              total_base_acquired, strategy_config_snapshot, highest_price_since_entry) \
-         VALUES ($1, $2, 7, 'coinbase', $3, 'open', 'long', 100, 100, 100, 1, $4::json, $5)",
+             VALUES ($1, $2, 7, 'shadow-captured-main', $3, 'open', 'long', 100, 100, 100, 1, $4::json, $5)",
         )
         .bind(id)
         .bind(bot)
@@ -222,6 +224,44 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .await
         .expect("insert position");
     }
+
+    // Use a recent fully closed candle whose close differs from the entry
+    // marks. ETH's close is above its trailing-stop threshold; the persisted
+    // entry mark is below it, so the decision proves which price was supplied.
+    let now = chrono::Utc::now().timestamp();
+    let current_minute = now - now.rem_euclid(60);
+    let candle_start = current_minute - 60;
+    for (product, close) in [("ETH-USD", "105"), ("BTC-USD", "100")] {
+        sqlx::query(
+            "INSERT INTO trading.stream_candle_history \
+             (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+              is_synthetic, synthetic_count, synthetic_total) \
+             VALUES ('shadow-captured-main', $1, 'ONE_MINUTE', $2, $3::numeric, $3::numeric, \
+                     $3::numeric, $3::numeric, 1, 1, false, 0, 0) \
+             ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET \
+                 open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, \
+                 close = EXCLUDED.close, volume = EXCLUDED.volume, trade_count = EXCLUDED.trade_count",
+        )
+        .bind(product)
+        .bind(candle_start)
+        .bind(close)
+        .execute(&pool)
+        .await
+        .expect("insert fresh captured candle");
+    }
+    // A newer row is deliberately present for the current, still-forming
+    // minute. The runner must select the preceding closed candle instead.
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-captured-main', 'ETH-USD', 'ONE_MINUTE', $1, 130, 130, 130, 130, 1, 1, false, 0, 0) \
+         ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = 130",
+    )
+    .bind(current_minute)
+    .execute(&pool)
+    .await
+    .expect("insert newer forming candle");
 
     let dir = tempfile::tempdir().expect("tempdir");
     let journal = dir.path().join("shadow.jsonl");
@@ -259,8 +299,31 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
             .as_str()
             .expect("serialized decision action")
     };
-    assert_eq!(action_for("ETH-USD"), "sell");
+    assert_eq!(
+        action_for("ETH-USD"),
+        "hold",
+        "ETH frame decision payload: {:?}",
+        records
+            .iter()
+            .find(|record| record.product_id == "ETH-USD")
+            .unwrap()
+            .payload
+    );
     assert_eq!(action_for("BTC-USD"), "hold");
+    let eth_record = records
+        .iter()
+        .find(|record| record.product_id == "ETH-USD")
+        .expect("ETH record");
+    assert_eq!(
+        eth_record.payload["snapshot_source"],
+        "captured_closed_candle"
+    );
+    assert_eq!(
+        eth_record.payload["market_frame"]["timeframe"],
+        "ONE_MINUTE"
+    );
+    assert_eq!(eth_record.payload["market_frame"]["start"], candle_start);
+    assert_eq!(eth_record.payload["market_frame"]["close"], 105.0);
 
     sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
         .bind(vec![pos_base, pos_base + 1, pos_base + 2])
@@ -272,6 +335,179 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .execute(&pool)
         .await
         .expect("delete bot");
+    sqlx::query(
+        "DELETE FROM trading.stream_candle_history \
+             WHERE exchange = 'shadow-captured-main' AND timeframe = 'ONE_MINUTE' \
+           AND start = ANY($1) AND product_id = ANY($2)",
+    )
+    .bind(vec![candle_start, current_minute])
+    .bind(vec!["ETH-USD", "BTC-USD"])
+    .execute(&pool)
+    .await
+    .expect("delete test candles");
+}
+
+/// Missing and stale captured frames fail the whole buffered cycle. A valid
+/// pair comes first so this also proves it cannot append a partial cycle.
+#[tokio::test]
+async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_journal() {
+    let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
+    let Some(pool) =
+        test_pool("run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_journal")
+            .await
+    else {
+        return;
+    };
+    let now = chrono::Utc::now().naive_utc();
+    let current_minute = now.and_utc().timestamp() - now.and_utc().timestamp().rem_euclid(60);
+    let fresh_start = current_minute - 60;
+    let stale_start = current_minute - 10 * 60;
+    for (case_index, case) in ["missing", "stale"].into_iter().enumerate() {
+        let ids = id_block(100);
+        let bot_id = ids;
+        let valid_position = ids + 1;
+        let invalid_position = ids + 2;
+        let valid_product = format!("GOOD{case_index}-USD");
+        let invalid_product = format!("{case}-USD").to_uppercase();
+        sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+            .bind(vec![valid_position, invalid_position])
+            .execute(&pool)
+            .await
+            .expect("clear stale positions");
+        sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+            .bind(bot_id)
+            .execute(&pool)
+            .await
+            .expect("clear stale bot");
+        sqlx::query(
+            "INSERT INTO trading.accounts (id, name, type, is_active, is_paper_trading) \
+             VALUES (9, 'shadow-captured-frame-test', 'paper', true, true) \
+             ON CONFLICT (id) DO UPDATE SET is_paper_trading = true",
+        )
+        .execute(&pool)
+        .await
+        .expect("ensure paper account 9");
+        sqlx::query(
+            "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
+             strategy_config, product_id, product_ids, is_active) \
+             VALUES ($1, 9, 'coinbase', 'shadow-captured-frame-test', 'indicator_based', \
+             '{}'::json, $2, $3::json, true)",
+        )
+        .bind(bot_id)
+        .bind(&valid_product)
+        .bind(serde_json::json!([valid_product, invalid_product]).to_string())
+        .execute(&pool)
+        .await
+        .expect("insert scoped bot");
+        sqlx::query(
+            "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
+             status, direction, opened_at, entry_price, average_buy_price, total_quote_spent, \
+             total_base_acquired) \
+             VALUES ($1, $3, 9, 'coinbase', $4, 'open', 'long', $5, 100, 100, 100, 1), \
+                    ($2, $3, 9, 'coinbase', $6, 'open', 'long', $7, 100, 100, 100, 1)",
+        )
+        .bind(valid_position)
+        .bind(invalid_position)
+        .bind(bot_id)
+        .bind(&valid_product)
+        .bind(now)
+        .bind(&invalid_product)
+        .bind(now - chrono::Duration::minutes(1))
+        .execute(&pool)
+        .await
+        .expect("insert valid then incomplete-frame positions");
+        sqlx::query(
+            "INSERT INTO trading.stream_candle_history \
+             (exchange, product_id, timeframe, start, open, high, low, close, volume, \
+              trade_count, is_synthetic, synthetic_count, synthetic_total) \
+             VALUES ('coinbase', $1, 'ONE_MINUTE', $2, 110, 110, 110, 110, 1, 1, false, 0, 0) \
+             ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = 110",
+        )
+        .bind(&valid_product)
+        .bind(fresh_start)
+        .execute(&pool)
+        .await
+        .expect("insert valid fresh candle");
+        if case == "stale" {
+            sqlx::query(
+                "INSERT INTO trading.stream_candle_history \
+                 (exchange, product_id, timeframe, start, open, high, low, close, volume, \
+                  trade_count, is_synthetic, synthetic_count, synthetic_total) \
+                 VALUES ('coinbase', $1, 'ONE_MINUTE', $2, 100, 100, 100, 100, 1, 1, false, 0, 0) \
+                 ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = 100",
+            )
+            .bind(&invalid_product)
+            .bind(stale_start)
+            .execute(&pool)
+            .await
+            .expect("insert stale candle");
+        }
+        let loaded_ids = zenith::trader_state_loaders::load_open_positions(&pool, 9)
+            .await
+            .expect("load fixture positions")
+            .into_iter()
+            .filter(|position| position.bot_id == Some(bot_id))
+            .map(|position| position.id)
+            .collect::<Vec<_>>();
+        assert_eq!(loaded_ids, [valid_position, invalid_position]);
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let journal = dir.path().join("shadow.jsonl");
+        let existing_record = zenith::shadow_diff::DecisionRecord {
+            day: now.date(),
+            account_id: 9,
+            bot_id,
+            product_id: "EXISTING-USD".into(),
+            category: zenith::shadow_diff::DecisionCategory::Signal,
+            timestamp: now,
+            payload: serde_json::json!({"action": "existing"}),
+        };
+        let mut existing_bytes =
+            serde_json::to_vec(&existing_record).expect("serialize existing record");
+        existing_bytes.push(b'\n');
+        std::fs::write(&journal, &existing_bytes).expect("seed existing journal");
+        let error = run_shadow_snapshot(&pool, 9, &journal)
+            .await
+            .expect_err("missing or stale closed frame must fail closed");
+        assert!(
+            matches!(
+                error,
+                ShadowRunError::Decision(RuntimeDecisionError::Configuration(_))
+            ),
+            "{case}: unexpected runner error: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("no fresh closed ONE_MINUTE candle"),
+            "{case}: expected the captured-frame refusal, got {error}"
+        );
+        assert_eq!(
+            std::fs::read(&journal).expect("read prior journal"),
+            existing_bytes,
+            "{case}: failure must preserve the journal byte-for-byte"
+        );
+
+        sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
+            .bind(vec![valid_position, invalid_position])
+            .execute(&pool)
+            .await
+            .expect("delete test positions");
+        sqlx::query("DELETE FROM trading.bots WHERE id = $1")
+            .bind(bot_id)
+            .execute(&pool)
+            .await
+            .expect("delete test bot");
+        sqlx::query(
+            "DELETE FROM trading.stream_candle_history WHERE exchange = 'coinbase' \
+             AND timeframe = 'ONE_MINUTE' AND product_id = ANY($1) AND start = ANY($2)",
+        )
+        .bind(vec![&valid_product, &invalid_product])
+        .bind(vec![fresh_start, stale_start])
+        .execute(&pool)
+        .await
+        .expect("delete test candles");
+    }
 }
 
 /// The runner must propagate the core's duplicate-position refusal without
@@ -307,7 +543,7 @@ async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
     sqlx::query(
         "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
          strategy_config, product_id, is_active) \
-         VALUES ($1, 7, 'coinbase', 'shadow-duplicate-test', 'indicator_based', \
+         VALUES ($1, 7, 'shadow-captured-duplicate', 'shadow-duplicate-test', 'indicator_based', \
          '{}'::json, 'ETH-USD', true)",
     )
     .bind(bot_id)
@@ -318,8 +554,8 @@ async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
         "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
          status, direction, entry_price, average_buy_price, total_quote_spent, \
          total_base_acquired) \
-         VALUES ($1, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1), \
-                ($2, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
+         VALUES ($1, $3, 7, 'shadow-captured-duplicate', 'ETH-USD', 'open', 'long', 100, 100, 100, 1), \
+                ($2, $3, 7, 'shadow-captured-duplicate', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
     )
     .bind(first_position)
     .bind(second_position)
@@ -327,6 +563,17 @@ async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
     .execute(&pool)
     .await
     .expect("insert duplicate open positions");
+    let candle_start = chrono::Utc::now().timestamp().div_euclid(60) * 60 - 60;
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-captured-duplicate', 'ETH-USD', 'ONE_MINUTE', $1, 100, 100, 100, 100, 1, 1, false, 0, 0)",
+    )
+    .bind(candle_start)
+    .execute(&pool)
+    .await
+    .expect("insert current candle so duplicate scope is checked");
 
     let dir = tempfile::tempdir().expect("tempdir");
     let journal = dir.path().join("shadow.jsonl");
@@ -355,15 +602,22 @@ async fn run_shadow_snapshot_fails_closed_on_duplicate_pair_positions() {
         .execute(&pool)
         .await
         .expect("delete bot");
+    sqlx::query(
+        "DELETE FROM trading.stream_candle_history WHERE exchange = 'shadow-captured-duplicate' \
+         AND product_id = 'ETH-USD' AND timeframe = 'ONE_MINUTE' AND start = $1",
+    )
+    .bind(candle_start)
+    .execute(&pool)
+    .await
+    .expect("delete duplicate-test candle");
 }
 
-/// A later invalid-mark pair must fail the whole buffered cycle without
-/// changing an already-existing journal, even after a valid earlier pair.
+/// Position entry marks are irrelevant once a valid captured close exists.
 #[tokio::test]
-async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
+async fn captured_close_is_used_when_position_entry_marks_are_invalid() {
     let _account_guard = SHADOW_ACCOUNT_FIXTURE_LOCK.lock().await;
     let Some(pool) =
-        test_pool("invalid_entry_mark_after_valid_pair_preserves_existing_journal").await
+        test_pool("captured_close_is_used_when_position_entry_marks_are_invalid").await
     else {
         return;
     };
@@ -398,7 +652,7 @@ async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
         sqlx::query(
             "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
              strategy_config, product_id, product_ids, is_active) \
-             VALUES ($1, 7, 'coinbase', 'shadow-invalid-mark-test', 'indicator_based', \
+             VALUES ($1, 7, 'shadow-invalid-mark', 'shadow-invalid-mark-test', 'indicator_based', \
              '{}'::json, 'ETH-USD', '[\"ETH-USD\", \"BAD-USD\"]'::json, true)",
         )
         .bind(bot_id)
@@ -411,8 +665,8 @@ async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
             "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
              status, direction, opened_at, entry_price, average_buy_price, \
              short_average_sell_price, total_quote_spent, total_base_acquired) \
-             VALUES ($1, $3, 7, 'coinbase', 'ETH-USD', 'open', 'long', $4, 100, 100, 100, 100, 1), \
-                    ($2, $3, 7, 'coinbase', 'BAD-USD', 'open', 'long', $5, $6, $6, $6, 100, 1)",
+             VALUES ($1, $3, 7, 'shadow-invalid-mark', 'ETH-USD', 'open', 'long', $4, 100, 100, 100, 100, 1), \
+                    ($2, $3, 7, 'shadow-invalid-mark', 'BAD-USD', 'open', 'long', $5, $6, 100, 100, 100, 1)",
         )
         .bind(valid_position)
         .bind(invalid_position)
@@ -423,6 +677,23 @@ async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
         .execute(&pool)
         .await
         .expect("insert valid then invalid-mark positions");
+        let candle_start = chrono::Utc::now().timestamp().div_euclid(60) * 60 - 60;
+        for (product, close) in [("ETH-USD", "105"), ("BAD-USD", "110")] {
+            sqlx::query(
+                "INSERT INTO trading.stream_candle_history \
+                 (exchange, product_id, timeframe, start, open, high, low, close, volume, \
+                  trade_count, is_synthetic, synthetic_count, synthetic_total) \
+                 VALUES ('shadow-invalid-mark', $1, 'ONE_MINUTE', $2, $3::numeric, $3::numeric, \
+                         $3::numeric, $3::numeric, 1, 1, false, 0, 0) \
+                 ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = EXCLUDED.close",
+            )
+            .bind(product)
+            .bind(candle_start)
+            .bind(close)
+            .execute(&pool)
+            .await
+            .expect("insert captured close for entry-mark regression");
+        }
         let bot_positions = zenith::trader_state_loaders::load_open_positions(&pool, 7)
             .await
             .expect("load fixture positions")
@@ -452,21 +723,27 @@ async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
         existing_bytes.push(b'\n');
         std::fs::write(&journal, &existing_bytes).expect("write existing journal");
 
-        let error = run_shadow_snapshot(&pool, 7, &journal)
+        let emitted = run_shadow_snapshot(&pool, 7, &journal)
             .await
-            .expect_err("invalid entry mark must fail the buffered cycle");
-        assert!(
-            matches!(
-                error,
-                ShadowRunError::Decision(RuntimeDecisionError::Configuration(_))
-            ),
-            "case {case}: unexpected runner error: {error}"
-        );
+            .unwrap_or_else(|error| panic!("case {case}: captured frame should suffice: {error}"));
+        assert_eq!(emitted, 2);
+        let journal_bytes = std::fs::read(&journal).expect("read appended journal");
+        assert!(journal_bytes.starts_with(&existing_bytes));
+        let records = zenith::shadow_diff::journal::load_journal(
+            &journal,
+            7,
+            chrono::Utc::now().date_naive(),
+        )
+        .expect("reload journal");
+        let bad_record = records
+            .iter()
+            .find(|record| record.product_id == "BAD-USD")
+            .expect("captured record for invalid entry marks");
         assert_eq!(
-            std::fs::read(&journal).expect("read journal after refusal"),
-            existing_bytes,
-            "case {case}: failed cycle must preserve prior journal bytes exactly"
+            bad_record.payload["snapshot_source"],
+            "captured_closed_candle"
         );
+        assert_eq!(bad_record.payload["market_frame"]["close"], 110.0);
 
         sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
             .bind(vec![valid_position, invalid_position])
@@ -478,6 +755,14 @@ async fn invalid_entry_mark_after_valid_pair_preserves_existing_journal() {
             .execute(&pool)
             .await
             .expect("delete bot");
+        sqlx::query(
+            "DELETE FROM trading.stream_candle_history WHERE exchange = 'shadow-invalid-mark' \
+             AND timeframe = 'ONE_MINUTE' AND product_id IN ('ETH-USD', 'BAD-USD') AND start = $1",
+        )
+        .bind(candle_start)
+        .execute(&pool)
+        .await
+        .expect("delete captured test candles");
     }
 }
 
@@ -527,7 +812,7 @@ async fn runner_pool_serves_runner_reads() {
     sqlx::query(
         "INSERT INTO trading.bots (id, account_id, exchange_type, name, strategy_type, \
          strategy_config, product_id, is_active) \
-         VALUES (4244, 9, 'coinbase', 'shadow-ro-reads', 'indicator_based', \
+         VALUES (4244, 9, 'shadow-captured-read', 'shadow-ro-reads', 'indicator_based', \
          '{}'::json, 'ETH-USD', true) \
          ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id, \
          strategy_type = EXCLUDED.strategy_type, strategy_config = EXCLUDED.strategy_config, \
@@ -540,12 +825,23 @@ async fn runner_pool_serves_runner_reads() {
         "INSERT INTO trading.positions (id, bot_id, account_id, exchange_type, product_id, \
          status, direction, entry_price, average_buy_price, total_quote_spent, \
          total_base_acquired) \
-         VALUES ($1, 4244, 9, 'coinbase', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
+         VALUES ($1, 4244, 9, 'shadow-captured-read', 'ETH-USD', 'open', 'long', 100, 100, 100, 1)",
     )
     .bind(base)
     .execute(&pool)
     .await
     .expect("insert position");
+    let candle_start = chrono::Utc::now().timestamp().div_euclid(60) * 60 - 60;
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-captured-read', 'ETH-USD', 'ONE_MINUTE', $1, 105, 105, 105, 105, 1, 1, false, 0, 0)",
+    )
+    .bind(candle_start)
+    .execute(&pool)
+    .await
+    .expect("insert current candle");
 
     let ro = connect_shadow_db(&url)
         .await
@@ -566,6 +862,14 @@ async fn runner_pool_serves_runner_reads() {
         .execute(&pool)
         .await
         .expect("delete bot");
+    sqlx::query(
+        "DELETE FROM trading.stream_candle_history WHERE exchange = 'shadow-captured-read' \
+         AND product_id = 'ETH-USD' AND timeframe = 'ONE_MINUTE' AND start = $1",
+    )
+    .bind(candle_start)
+    .execute(&pool)
+    .await
+    .expect("delete read-test candle");
 }
 
 /// Eligible path never dials Redis: with guards passing and a sentinel

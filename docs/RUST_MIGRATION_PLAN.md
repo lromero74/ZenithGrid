@@ -482,16 +482,18 @@ Rust process may execute an intent or acquire its production lease.
 
 ### Shadow decision runner (design; T-rust-shadow-decision-runner)
 
-Implementation status (2026-10-27): the runner now invokes the canonical
-`evaluate_account_bot_product` core for each attributed open-position pair and
-stores its intent in the existing Signal journal record. The current runner
-still has no live market-frame or free-balance source; this wiring uses empty
-signals/inputs, zero balance, and the persisted entry price as a neutral mark.
-Those records exercise decision-core wiring and fail-closed scope behavior,
-not Python parity or live-signal behavior. Candle-derived inputs and the full
-signal/sizing/exit/order-intent composition below remain future work. The
-parity differ excludes journal records carrying explicit `snapshot_source`
-provenance before pairing; their account/day scope is still validated.
+Implementation status (2026-10-27): the runner invokes the canonical
+`evaluate_account_bot_product` core for each attributed open-position pair
+and stores its intent in the existing Signal journal record. The
+`T-rust-shadow-captured-close` slice replaces the entry-price neutral mark with
+the newest fresh, validated, closed ONE_MINUTE candle from
+`stream::candle_history_reader::load_history_windows`; a missing or stale
+frame fails closed, with no entry-price fallback. Signal/indicator inputs
+remain empty and available balance remains zero, so this is not a full live
+signal or sizing parity sample. The parity differ excludes journal records
+carrying explicit `snapshot_source` provenance before pairing; their
+account/day scope is still validated. Full signal generation, scoped balance,
+and order-intent composition remain future work.
 
 Read-only decision emitter for paper demo accounts **7, 8, 9 only**. It runs
 the exact composition order above (loaders → dispatcher → decide → budget →
