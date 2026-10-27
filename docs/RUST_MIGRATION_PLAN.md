@@ -489,10 +489,19 @@ connects to no Redis at all (candle history is Postgres-read via
 newest closed close). It refuses `ENVIRONMENT=production` before connecting,
 exactly like the skeleton.
 
+Data source: the runner connects only to a development database restored
+from a snapshot/copy (same schema and account ids 7/8/9); it never connects
+to the production database. That is what makes the refusal coherent — in
+production there is nothing for it to read, and in development the paper demo
+accounts exist in the snapshot. An explicit read-only production mode is
+rejected: it would widen the production blast radius for a shadow observer.
+
 Per account in {7, 8, 9}:
 1. Load with `trader_state_loaders::{load_bots, load_open_positions,
    load_open_orders}` filtered by that `account_id` (plain `SELECT`, never
-   `FOR UPDATE` — nothing is written, so no row lock is ever needed).
+   `FOR UPDATE` — nothing is written, so no row lock is ever needed), with
+   every transaction `SET TRANSACTION READ ONLY` (as `candle_history_reader`
+   does). A test asserts an `INSERT` through the runner's pool fails.
 2. Per active bot × product with a candle window: `DecisionConfig::from_config`
    over the bot's `strategy_config`, then
    `engine::strategy::intent::evaluate_scoped_intent` with the same
@@ -506,9 +515,9 @@ Per account in {7, 8, 9}:
    (reason/trigger); an exit that requires an order passes the same gate into
    `order_intent`. No intent bypasses the gate.
 4. No open position: `decide_new_position` claims a ceiling slot on admission
-   and the runner releases it on every path that does not reach emission —
-   blocked, failed, and gated alike — so a shadow cycle never holds a
-   reservation past its own pair.
+   and the runner releases it on every path, including after emission —
+   blocked, failed, gated, and emitted alike — so a shadow cycle never holds
+   a reservation past its own pair.
 5. `allocate_budget` from the already-loaded account balances and positions
    (no formula reimplementation), then `check_pretrade` against a
    `ValidatedCatalog` (`trader_product_catalog::validated`) and
@@ -518,10 +527,12 @@ Per account in {7, 8, 9}:
    approved through the gate; `exit` when the dispatcher routes to an exit.
 
 Journal append is a new `shadow_diff::journal` writer alongside the reader:
-one JSON line per `DecisionRecord` via append-opened file handle, fsync per
-account cycle (not per line); a single runner process evaluates one account
-at a time, so no file locking. The runner writes its own journal file, passed
-to `load_journal`/`diff_day` as the Rust side — no `DecisionRecord` schema
+the cycle's records are built in memory, then a single `write_all` + fsync
+per account cycle (or temp file + atomic rename) — never a torn partial line
+(`load_journal` rejects the whole file on any corrupt line). An `O_EXCL`
+lock file guards the journal path: two concurrent manual runs must refuse
+rather than interleave. The runner writes its own journal file, passed to
+`load_journal`/`diff_day` as the Rust side — no `DecisionRecord` schema
 change (the Python side stays a read-only DB query).
 
 First artifact scope: emission/shape, not oracle parity. The current
@@ -535,9 +546,12 @@ is a follow-up: capture one shared snapshot (evaluation inputs, config, and
 timestamp) and run both pure evaluators against it.
 
 Account scoping is structural: the runner accepts only account ids 7/8/9
-(hard-coded allowlist) and checks `is_paper_trading` on the loaded account
-row; anything else refuses before loading. Secrets are never selected (the
-loaders already exclude them) and never logged.
+(hard-coded allowlist) and checks `is_paper_trading` via a new
+`trader_state_loaders::load_paper_flag` with an explicit column list —
+`SELECT id, is_paper_trading FROM trading.accounts WHERE id = $1`
+(no `SELECT *`, no secret columns); anything else refuses before loading. A
+test asserts that SELECT names no secret column (`api_private_key`, wallet
+material, RPC credentials). Secrets are never selected and never logged.
 
 Acceptance for the later implementation (test-first, throwaway PG + golden
 fixtures, no live wiring): signal/sizing/exit/order_intent records for a
@@ -546,7 +560,10 @@ seeded paper account; a second paper account untouched; a non-paper / outside
 success AND after a forced emission failure (journal write made to fail) —
 the bot's slot count returns to its pre-cycle value in both cases, so a
 leaked reservation cannot hide behind the self-reported `released` flag;
-`ENVIRONMENT=production` refuses; the runner never opens a Redis connection.
+`ENVIRONMENT=production` refuses; the runner's pool rejects writes. The
+production-refusal and never-opens-Redis items are subprocess tests of the
+real runner binary with sentinel listeners (a refused environment exits
+before connecting; a run against a sentinel Redis address never dials it).
 Non-goals: scheduling (manual one-shot first), execution, paper-trading
 writes, live accounts.
 
