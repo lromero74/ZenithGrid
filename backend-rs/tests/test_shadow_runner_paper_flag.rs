@@ -230,7 +230,9 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     // entry mark is below it, so the decision proves which price was supplied.
     let now = chrono::Utc::now().timestamp();
     let current_minute = now - now.rem_euclid(60);
-    let candle_start = current_minute - 60;
+    // current_minute-120 closes 60-119 seconds ago, proving the intended
+    // freshness interval accepts a real, recently closed mark.
+    let candle_start = current_minute - 120;
     for (product, close) in [("ETH-USD", "105"), ("BTC-USD", "100")] {
         sqlx::query(
             "INSERT INTO trading.stream_candle_history \
@@ -249,6 +251,19 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .await
         .expect("insert fresh captured candle");
     }
+    // A same-product decoy on another venue carries a deliberately different
+    // close. Selection must stay scoped to the open position's exchange.
+    sqlx::query(
+        "INSERT INTO trading.stream_candle_history \
+         (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+          is_synthetic, synthetic_count, synthetic_total) \
+         VALUES ('shadow-other-exchange', 'ETH-USD', 'ONE_MINUTE', $1, 999, 999, 999, 999, 1, 1, false, 0, 0) \
+         ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = 999",
+    )
+    .bind(candle_start)
+    .execute(&pool)
+    .await
+    .expect("insert other-exchange decoy candle");
     // A newer row is deliberately present for the current, still-forming
     // minute. The runner must select the preceding closed candle instead.
     sqlx::query(
@@ -324,6 +339,10 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
     );
     assert_eq!(eth_record.payload["market_frame"]["start"], candle_start);
     assert_eq!(eth_record.payload["market_frame"]["close"], 105.0);
+    assert_eq!(
+        eth_record.payload["market_frame"]["exchange"],
+        "shadow-captured-main"
+    );
 
     sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
         .bind(vec![pos_base, pos_base + 1, pos_base + 2])
@@ -337,8 +356,8 @@ async fn run_shadow_snapshot_emits_one_signal_per_attributed_position() {
         .expect("delete bot");
     sqlx::query(
         "DELETE FROM trading.stream_candle_history \
-             WHERE exchange = 'shadow-captured-main' AND timeframe = 'ONE_MINUTE' \
-           AND start = ANY($1) AND product_id = ANY($2)",
+             WHERE (exchange = 'shadow-captured-main' OR exchange = 'shadow-other-exchange') \
+               AND timeframe = 'ONE_MINUTE' AND start = ANY($1) AND product_id = ANY($2)",
     )
     .bind(vec![candle_start, current_minute])
     .bind(vec!["ETH-USD", "BTC-USD"])
@@ -358,17 +377,53 @@ async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_jou
     else {
         return;
     };
+    // Prior interrupted runs may leave open paper positions in the shared
+    // account. The runner evaluates every account position, so remove only
+    // this fixture's named bots before seeding this process's unique ids.
+    sqlx::query(
+        "DELETE FROM trading.positions p USING trading.bots b \
+         WHERE p.bot_id = b.id AND b.name = 'shadow-captured-frame-test'",
+    )
+    .execute(&pool)
+    .await
+    .expect("clear positions from interrupted captured-frame test");
+    sqlx::query("DELETE FROM trading.bots WHERE name = 'shadow-captured-frame-test'")
+        .execute(&pool)
+        .await
+        .expect("clear bots from interrupted captured-frame test");
     let now = chrono::Utc::now().naive_utc();
     let current_minute = now.and_utc().timestamp() - now.and_utc().timestamp().rem_euclid(60);
     let fresh_start = current_minute - 60;
     let stale_start = current_minute - 10 * 60;
-    for (case_index, case) in ["missing", "stale"].into_iter().enumerate() {
+    let boundary_stale_start = current_minute - 300;
+    let older_closed_start = current_minute - 2 * 60;
+    let invalid_newer_closed_start = current_minute - 60;
+    for (case_index, case) in [
+        "missing",
+        "stale",
+        "stale_240",
+        "invalid_zero",
+        "invalid_nan",
+        "other_exchange",
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let ids = id_block(100);
         let bot_id = ids;
         let valid_position = ids + 1;
         let invalid_position = ids + 2;
         let valid_product = format!("GOOD{case_index}-USD");
-        let invalid_product = format!("{case}-USD").to_uppercase();
+        let invalid_product = format!("{}-USD", case.replace('_', "-")).to_uppercase();
+        sqlx::query(
+            "DELETE FROM trading.stream_candle_history \
+             WHERE (exchange = 'coinbase' OR exchange = 'shadow-other-exchange') \
+               AND timeframe = 'ONE_MINUTE' AND product_id = ANY($1)",
+        )
+        .bind(vec![&valid_product, &invalid_product])
+        .execute(&pool)
+        .await
+        .expect("clear prior test candles");
         sqlx::query("DELETE FROM trading.positions WHERE id = ANY($1)")
             .bind(vec![valid_position, invalid_position])
             .execute(&pool)
@@ -428,7 +483,12 @@ async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_jou
         .execute(&pool)
         .await
         .expect("insert valid fresh candle");
-        if case == "stale" {
+        if case == "stale" || case == "stale_240" {
+            let stale_case_start = if case == "stale_240" {
+                boundary_stale_start
+            } else {
+                stale_start
+            };
             sqlx::query(
                 "INSERT INTO trading.stream_candle_history \
                  (exchange, product_id, timeframe, start, open, high, low, close, volume, \
@@ -437,10 +497,39 @@ async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_jou
                  ON CONFLICT (exchange, product_id, timeframe, start) DO UPDATE SET close = 100",
             )
             .bind(&invalid_product)
-            .bind(stale_start)
+            .bind(stale_case_start)
             .execute(&pool)
             .await
             .expect("insert stale candle");
+        }
+        if case == "invalid_zero" || case == "invalid_nan" {
+            sqlx::query(
+                "INSERT INTO trading.stream_candle_history \
+                 (exchange, product_id, timeframe, start, open, high, low, close, volume, \
+                  trade_count, is_synthetic, synthetic_count, synthetic_total) \
+                 VALUES ('coinbase', $1, 'ONE_MINUTE', $2, 100, 100, 100, 100, 1, 1, false, 0, 0), \
+                        ('coinbase', $1, 'ONE_MINUTE', $3, 100, 100, 100, $4::numeric, 1, 1, false, 0, 0)",
+            )
+            .bind(&invalid_product)
+            .bind(older_closed_start)
+            .bind(invalid_newer_closed_start)
+            .bind(if case == "invalid_zero" { "0" } else { "NaN" })
+            .execute(&pool)
+            .await
+            .expect("insert older valid and newer invalid closed candles");
+        }
+        if case == "other_exchange" {
+            sqlx::query(
+                "INSERT INTO trading.stream_candle_history \
+                 (exchange, product_id, timeframe, start, open, high, low, close, volume, \
+                  trade_count, is_synthetic, synthetic_count, synthetic_total) \
+                 VALUES ('shadow-other-exchange', $1, 'ONE_MINUTE', $2, 100, 100, 100, 100, 1, 1, false, 0, 0)",
+            )
+            .bind(&invalid_product)
+            .bind(fresh_start)
+            .execute(&pool)
+            .await
+            .expect("insert only other-exchange candle");
         }
         let loaded_ids = zenith::trader_state_loaders::load_open_positions(&pool, 9)
             .await
@@ -466,22 +555,43 @@ async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_jou
             serde_json::to_vec(&existing_record).expect("serialize existing record");
         existing_bytes.push(b'\n');
         std::fs::write(&journal, &existing_bytes).expect("seed existing journal");
-        let error = run_shadow_snapshot(&pool, 9, &journal)
-            .await
-            .expect_err("missing or stale closed frame must fail closed");
-        assert!(
-            matches!(
-                error,
-                ShadowRunError::Decision(RuntimeDecisionError::Configuration(_))
+        let error = match run_shadow_snapshot(&pool, 9, &journal).await {
+            Err(error) => error,
+            Ok(emitted) => panic!(
+                "{case}: invalid frame unexpectedly allowed a complete cycle ({emitted} records)"
             ),
-            "{case}: unexpected runner error: {error}"
-        );
-        assert!(
-            error
-                .to_string()
-                .contains("no fresh closed ONE_MINUTE candle"),
-            "{case}: expected the captured-frame refusal, got {error}"
-        );
+        };
+        if case == "invalid_nan" {
+            // rust_decimal cannot decode PostgreSQL numeric NaN as a finite
+            // candle, so the history read itself must fail closed.
+            assert!(
+                matches!(error, ShadowRunError::CandleHistory(_)),
+                "{case}: NaN must fail the history read closed: {error}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    error,
+                    ShadowRunError::Decision(RuntimeDecisionError::Configuration(_))
+                ),
+                "{case}: unexpected runner error: {error}"
+            );
+        }
+        if case == "invalid_zero" {
+            assert!(
+                error
+                    .to_string()
+                    .contains("newer closed ONE_MINUTE candle was rejected"),
+                "{case}: expected fail-closed rejection of the newest candle, got {error}"
+            );
+        } else if case != "invalid_nan" {
+            assert!(
+                error
+                    .to_string()
+                    .contains("no fresh closed ONE_MINUTE candle"),
+                "{case}: expected the captured-frame refusal, got {error}"
+            );
+        }
         assert_eq!(
             std::fs::read(&journal).expect("read prior journal"),
             existing_bytes,
@@ -499,11 +609,18 @@ async fn run_shadow_snapshot_refuses_missing_or_stale_candle_without_partial_jou
             .await
             .expect("delete test bot");
         sqlx::query(
-            "DELETE FROM trading.stream_candle_history WHERE exchange = 'coinbase' \
-             AND timeframe = 'ONE_MINUTE' AND product_id = ANY($1) AND start = ANY($2)",
+            "DELETE FROM trading.stream_candle_history \
+             WHERE (exchange = 'coinbase' OR exchange = 'shadow-other-exchange') \
+               AND timeframe = 'ONE_MINUTE' AND product_id = ANY($1) AND start = ANY($2)",
         )
         .bind(vec![&valid_product, &invalid_product])
-        .bind(vec![fresh_start, stale_start])
+        .bind(vec![
+            fresh_start,
+            stale_start,
+            boundary_stale_start,
+            older_closed_start,
+            invalid_newer_closed_start,
+        ])
         .execute(&pool)
         .await
         .expect("delete test candles");
