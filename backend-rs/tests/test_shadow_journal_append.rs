@@ -221,6 +221,47 @@ fn failed_finish_rolls_back_to_pre_cycle_length() {
     );
 }
 
+/// A failing `finish` combined with a failing rollback must invalidate
+/// the journal, not discard the rollback error: this is the finish-path
+/// twin of the write-path `failed_rollback_marks_journal_invalid`.
+#[test]
+fn failed_finish_and_failed_rollback_marks_journal_invalid() {
+    // Same shape as the `NoRollback` write-path mock, but `finish`
+    // fails instead of `write`: both recovery layers are down.
+    struct FinishAndRollbackFail {
+        content: Vec<u8>,
+    }
+    impl Write for FinishAndRollbackFail {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.content.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl AppendTarget for FinishAndRollbackFail {
+        fn pre_len(&mut self) -> io::Result<u64> {
+            Ok(self.content.len() as u64)
+        }
+        fn rollback(&mut self, _len: u64) -> io::Result<()> {
+            Err(io::Error::other("injected rollback fault"))
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Err(io::Error::other("injected fsync fault"))
+        }
+    }
+    let mut target = FinishAndRollbackFail {
+        content: b"OLD\n".to_vec(),
+    };
+    let err = append_buffer(&mut target, b"NEW\n").unwrap_err();
+    let message = err.to_string();
+    assert!(
+        message.contains("rollback") && message.contains("INVALID"),
+        "finish+rollback failure must invalidate the journal, got: {message}"
+    );
+}
+
 /// A failing durability barrier (`finish`/fsync) fails the cycle loudly
 /// instead of reporting a durable append that never reached disk.
 #[test]
