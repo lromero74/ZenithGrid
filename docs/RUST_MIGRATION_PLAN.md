@@ -416,6 +416,51 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
 The Rust web route count is not a measure of trader completion. These items
 remain open; keep their order and acceptance evidence current as work lands.
 
+### Runtime composition boundary (design; no trading path yet)
+
+The first `zenith-trader` increment is an inert runtime skeleton. It loads
+configuration, opens the Postgres pool, reports health with its
+`process_role`, and obtains the token-checked `zenith:trading-leader` lease
+before it can report itself ready as a trader. Lease contention prevents
+readiness; a failed renewal, expired local lease window, or lost token fences
+the worker and makes the process exit non-zero. Shutdown stops workers before
+releasing the lease. This skeleton schedules no decisions and has no order or
+exchange-write path.
+
+When decision work is added, one account-scoped evaluation cycle composes the
+existing modules in this order:
+
+1. **Load and validate state.** Use `trader_state_loaders` for bots, open
+   positions, and open orders with an explicit `account_id`; orders must
+   continue to satisfy both their position and bot account joins. Load bounded
+   persisted candle history through the history reader. Reject incomplete or
+   contradictory identity rather than filling gaps from another scope.
+2. **Resolve the route.** Build the dispatcher's scoped positions from those
+   rows and call `evaluate_scoped_intent` with account, bot, and product
+   identity. It routes a matching open position to the existing DCA/exit
+   evaluator and refuses ambiguous scope. Only a confirmed no-position route
+   can proceed as a new entry.
+3. **Admit and size a new position.** Under the per-bot admission lock,
+   `decide_new_position` owns the existing ceiling and post-admission gates
+   and claims a `CeilingReservations` slot. `allocate_budget` computes the
+   quote budget from already loaded, account-scoped balances and positions;
+   the runtime must not reimplement its split/full/grace formulas. A blocked
+   or failed path releases its reservation. A successful decision retains
+   the slot only until its owning execution step explicitly releases it.
+4. **Authorize intent.** Construct `check_pretrade` inputs from the validated
+   catalog and exact intent/cap authorities for this same account, product,
+   currency, and side. Any absent or mismatched authority refuses. The gate
+   approves a candidate for submission; it does not submit an order. The
+   runtime skeleton has no submission step.
+
+The dispatcher, sizing helpers, gate, and reservation map remain pure or
+in-memory components; none is a complete runtime or an execution authority by
+itself. A later read-only shadow runner may emit these intents for comparison.
+Any paper-execution work is a separate reviewed phase with its own atomicity,
+idempotency, and account-isolation tests. Live exchange transport is outside
+this runtime skeleton. Until those phases are independently gated, Python
+remains the only trader and the Rust process must never act on an intent.
+
 ### Rust trader ownership
 
 - [ ] **Wire the pure Rust intent dispatcher into the runtime.** The pure
