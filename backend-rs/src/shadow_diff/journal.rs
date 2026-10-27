@@ -129,20 +129,25 @@ impl AppendTarget for std::fs::File {
     }
 }
 
-/// Append one account cycle's buffer. On a write error the journal is rolled
-/// back to its pre-cycle length, so the file stays valid: a torn tail would
-/// fail the whole journal closed on the next read. A process crash mid-write
-/// can still tear the file — outside this function's reach — so `load_journal`
-/// keeps rejecting any corrupt line and a torn journal must be rebuilt
-/// (delete + rerun the cycles), never used as evidence.
+/// Append one account cycle's buffer. On a write error the journal is
+/// rolled back to its pre-cycle length (best-effort — `set_len` is not
+/// guaranteed). If rollback itself fails, the returned error says the
+/// journal is INVALID: it must be rebuilt (delete + rerun the cycles),
+/// never used as evidence. A process crash mid-write can also tear the
+/// file — outside this function's reach — so `load_journal` keeps
+/// rejecting any corrupt line.
 pub fn append_buffer<T: AppendTarget>(target: &mut T, buf: &[u8]) -> std::io::Result<()> {
     let pre_len = target.pre_len()?;
     match target.write_all(buf) {
         Ok(()) => target.finish(),
-        Err(e) => {
-            let _ = target.rollback(pre_len);
-            Err(e)
-        }
+        Err(write_err) => match target.rollback(pre_len) {
+            Ok(()) => Err(write_err),
+            Err(rollback_err) => Err(std::io::Error::other(format!(
+                "journal write failed ({write_err}); rollback to {pre_len} bytes \
+                 also failed ({rollback_err}): journal INVALID, rebuild required, \
+                 never use as evidence"
+            ))),
+        },
     }
 }
 

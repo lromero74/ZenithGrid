@@ -45,11 +45,8 @@ async fn main() {
         eprintln!("zenith_shadow: DATABASE_URL is not set (dev-snapshot database required)");
         std::process::exit(1);
     });
-    let options = zenith::db::connect_options(&db_url).unwrap_or_else(|e| {
-        eprintln!("zenith_shadow: invalid DATABASE_URL: {e}");
-        std::process::exit(1);
-    });
-    let pool = sqlx::PgPool::connect_with(options)
+    // Read-only pool: any write through it errors at the database.
+    let pool = zenith::shadow_runner::connect_shadow_db(&db_url)
         .await
         .unwrap_or_else(|e| {
             eprintln!("zenith_shadow: cannot connect to dev-snapshot database: {e}");
