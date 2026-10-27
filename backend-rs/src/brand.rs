@@ -17,6 +17,11 @@ use serde_json::{Map, Value, json};
 const MAX_BRAND_ASSET_BYTES: usize = 5 * 1024 * 1024;
 const MAX_BRAND_IMAGE_CACHE_BYTES: usize = 20 * 1024 * 1024;
 const BRAND_IMAGE_CACHE_TTL: Duration = Duration::from_secs(300);
+/// Bounded retry for a transient object-store blip at startup: a single
+/// failed read must not pin the local fallback for the process lifetime.
+/// Only `Unavailable` is retried (`NotFound`/bad bytes are definitive).
+const MAX_BRAND_READ_ATTEMPTS: u32 = 3;
+const BRAND_READ_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Clone)]
 pub struct BrandImage {
@@ -96,9 +101,31 @@ impl BrandAssets {
         })
     }
 
+    /// One logical read with bounded retries: only a transient
+    /// (`Unavailable`) object-store error is retried, everything else —
+    /// a missing object, oversize or invalid bytes — fails through to the
+    /// local fallback on the first attempt.
+    async fn get_with_retry(
+        store: &Arc<dyn BrandObjectStore>,
+        key: &str,
+    ) -> Result<Vec<u8>, BrandObjectError> {
+        let mut attempt: u32 = 0;
+        loop {
+            match store.get(key).await {
+                Ok(bytes) => return Ok(bytes),
+                Err(BrandObjectError::Unavailable(_)) if attempt + 1 < MAX_BRAND_READ_ATTEMPTS => {
+                    attempt += 1;
+                    tracing::debug!("brand object store unavailable (attempt {attempt}); retrying");
+                    tokio::time::sleep(BRAND_READ_RETRY_DELAY).await;
+                }
+                Err(other) => return Err(other),
+            }
+        }
+    }
+
     pub async fn load(&self) -> Value {
         let remote = if let Some(store) = &self.object_store {
-            match store.get(&self.object_key("brand.json")).await {
+            match Self::get_with_retry(store, &self.object_key("brand.json")).await {
                 Ok(bytes) if bytes.len() <= MAX_BRAND_ASSET_BYTES => {
                     match serde_json::from_slice::<Value>(&bytes) {
                         Ok(value) if value.is_object() => Some(value),
@@ -690,5 +717,159 @@ mod s3_tests {
 
         assert!(matches!(assets.image("notes.txt").await, Ok(None)));
         assert_eq!(reads.load(Ordering::SeqCst), 0);
+    }
+}
+
+#[cfg(test)]
+mod brand_retry_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use async_trait::async_trait;
+
+    use super::{BrandAssets, BrandObjectError, BrandObjectStore};
+
+    /// Fails the first `failures` reads with a transient error, then serves.
+    struct FlakyStore {
+        failures_left: Arc<AtomicUsize>,
+        payload: Vec<u8>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl BrandObjectStore for FlakyStore {
+        async fn get(&self, _key: &str) -> Result<Vec<u8>, BrandObjectError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            if self.failures_left.fetch_sub(1, Ordering::SeqCst) > 0 {
+                return Err(BrandObjectError::Unavailable(anyhow::anyhow!(
+                    "transient S3 blip"
+                )));
+            }
+            Ok(self.payload.clone())
+        }
+    }
+
+    /// Always fails transiently: the load must give up after exactly
+    /// MAX_BRAND_READ_ATTEMPTS reads and serve the local fallback —
+    /// a persistent outage must not stall startup, nor retry forever.
+    #[tokio::test]
+    async fn persistent_outage_falls_back_after_bounded_attempts() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("branding/custom");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("brand.json"), r#"{"shortName":"Local"}"#).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let assets = BrandAssets::with_object_store(
+            root.path().to_path_buf(),
+            "tenant/brand".to_string(),
+            Arc::new(FlakyStore {
+                failures_left: Arc::new(AtomicUsize::new(1000)),
+                payload: br#"{"shortName":"S3 Brand"}"#.to_vec(),
+                reads: reads.clone(),
+            }),
+        );
+
+        let brand = assets.load().await;
+
+        assert_eq!(brand["shortName"], "Local");
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
+    }
+
+    /// Counts reads and always reports the object missing: a definitive
+    /// `NotFound` must fall through on the first attempt, never retry.
+    struct AlwaysMissing {
+        reads: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl BrandObjectStore for AlwaysMissing {
+        async fn get(&self, _key: &str) -> Result<Vec<u8>, BrandObjectError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Err(BrandObjectError::NotFound)
+        }
+    }
+
+    /// Counts reads and always serves bytes: invalid JSON is definitive,
+    /// so it must fall through on the first attempt, never retry.
+    struct CountingBytes {
+        reads: Arc<AtomicUsize>,
+        payload: Vec<u8>,
+    }
+
+    #[async_trait]
+    impl BrandObjectStore for CountingBytes {
+        async fn get(&self, _key: &str) -> Result<Vec<u8>, BrandObjectError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(self.payload.clone())
+        }
+    }
+
+    fn local_fallback_assets(
+        root: &std::path::Path,
+        store: Arc<dyn BrandObjectStore>,
+    ) -> BrandAssets {
+        let local = root.join("branding/custom");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("brand.json"), r#"{"shortName":"Local"}"#).unwrap();
+        BrandAssets::with_object_store(root.to_path_buf(), "tenant/brand".to_string(), store)
+    }
+
+    #[tokio::test]
+    async fn definitive_errors_are_never_retried() {
+        // A missing object and invalid bytes are definitive: each must fall
+        // through to the local fallback on the first attempt (reads == 1).
+        // (Oversize bytes take the same non-retry path as invalid JSON.)
+        let missing_reads = Arc::new(AtomicUsize::new(0));
+        let bad_json_reads = Arc::new(AtomicUsize::new(0));
+        let cases: [(&str, Arc<dyn BrandObjectStore>, Arc<AtomicUsize>); 2] = [
+            (
+                "missing object",
+                Arc::new(AlwaysMissing {
+                    reads: missing_reads.clone(),
+                }),
+                missing_reads.clone(),
+            ),
+            (
+                "invalid json",
+                Arc::new(CountingBytes {
+                    reads: bad_json_reads.clone(),
+                    payload: br#"["not", "a", "brand object"]"#.to_vec(),
+                }),
+                bad_json_reads.clone(),
+            ),
+        ];
+        for (tag, store, reads) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let assets = local_fallback_assets(root.path(), store);
+            let brand = assets.load().await;
+            assert_eq!(brand["shortName"], "Local", "{tag}");
+            assert_eq!(reads.load(Ordering::SeqCst), 1, "{tag}");
+        }
+    }
+
+    #[tokio::test]
+    async fn transient_s3_failure_is_retried_before_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let local = root.path().join("branding/custom");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("brand.json"), r#"{"shortName":"Local"}"#).unwrap();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let failures = Arc::new(AtomicUsize::new(1));
+        let assets = BrandAssets::with_object_store(
+            root.path().to_path_buf(),
+            "tenant/brand".to_string(),
+            Arc::new(FlakyStore {
+                failures_left: failures,
+                payload: br#"{"shortName":"S3 Brand"}"#.to_vec(),
+                reads: reads.clone(),
+            }),
+        );
+
+        let brand = assets.load().await;
+
+        assert_eq!(brand["shortName"], "S3 Brand");
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
     }
 }
