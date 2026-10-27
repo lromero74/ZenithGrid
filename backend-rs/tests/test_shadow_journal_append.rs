@@ -178,6 +178,49 @@ fn failed_rollback_marks_journal_invalid() {
     );
 }
 
+/// A failing durability barrier (`finish`/fsync) must roll the journal
+/// back to its pre-cycle length: the cycle reports failure, so a retry
+/// must not find — and duplicate — bytes the runner believes were never
+/// stored. An `Err` return with the bytes left in place would let a retry
+/// append the same cycle twice.
+#[test]
+fn failed_finish_rolls_back_to_pre_cycle_length() {
+    // Writes succeed, `finish` fails: the cycle must vanish, not linger.
+    struct FinishFails {
+        content: Vec<u8>,
+    }
+    impl Write for FinishFails {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.content.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl AppendTarget for FinishFails {
+        fn pre_len(&mut self) -> io::Result<u64> {
+            Ok(self.content.len() as u64)
+        }
+        fn rollback(&mut self, len: u64) -> io::Result<()> {
+            self.content.truncate(len as usize);
+            Ok(())
+        }
+        fn finish(&mut self) -> io::Result<()> {
+            Err(io::Error::other("injected fsync fault"))
+        }
+    }
+    let mut target = FinishFails {
+        content: b"OLD\n".to_vec(),
+    };
+    let err = append_buffer(&mut target, b"NEW\n").unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert_eq!(
+        target.content, b"OLD\n",
+        "failed finish must roll back the unwritten cycle"
+    );
+}
+
 /// A failing durability barrier (`finish`/fsync) fails the cycle loudly
 /// instead of reporting a durable append that never reached disk.
 #[test]
