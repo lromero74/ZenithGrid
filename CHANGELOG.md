@@ -10,6 +10,21 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.42] - 2026-10-27
+
+### Fixed
+
+- Products Coinbase reports as delisted (confirmed by five consecutive "not
+  found" repair cycles) are no longer polled and logged every cycle: they are set
+  aside for six hours, a single warning is logged, and they are retried once the
+  window ends. A product that answers again is restored immediately. The
+  quarantine renews only on fresh "not found" evidence, so a deferred or failed
+  retry never extends it. The six-hour window does mean a relisted product can
+  take up to six hours to resume repair polling.
+- Candle-history writes now use their own database connection pool instead of
+  sharing the trading pool, so history traffic cannot starve trading writes of
+  connections. No timeouts, concurrency limits or queries changed.
+
 ## [v3.63.41] - 2026-10-26
 
 ### Fixed
