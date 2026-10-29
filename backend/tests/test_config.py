@@ -6,11 +6,14 @@ Ensures the JWT secret key default cannot accidentally ship to production.
 
 import logging
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings, DEFAULT_JWT_SECRET
+from app.config import Settings, settings, DEFAULT_JWT_SECRET
 
 
 class TestJwtSecretKeyValidator:
@@ -45,6 +48,109 @@ class TestJwtSecretKeyValidator:
             jwt_secret_key="dev-only-secret-still-not-default",
         )
         assert s.jwt_secret_key != DEFAULT_JWT_SECRET
+
+
+class TestTestHarnessJwtSecret:
+    """The TEST HARNESS supplies an explicit non-production JWT secret.
+
+    `app.config` builds a module-level ``Settings()`` at import time. On a run
+    with no .env (CI, a fresh checkout, this suite) that falls back to the
+    publicly-known DEFAULT_JWT_SECRET and prints the operator warning
+    ``jwt_secret_key is using the default ...`` on every single test run.
+
+    The harness therefore sets an explicit, obviously-fake, non-production
+    secret BEFORE app.config is imported (tests/conftest.py), so ordinary runs
+    are warning-free. What must NOT change: the safety check itself. See
+    TestJwtSecretKeyValidator above -- the default is still rejected in
+    production and still warns in development whenever it is actually used.
+    """
+
+    WARNING_TEXT = "jwt_secret_key is using the default"
+
+    def test_harness_supplies_an_explicit_non_default_jwt_secret(self):
+        """conftest must export a real (non-default) secret to the process env.
+
+        RED before the harness change, on a run where JWT_SECRET_KEY is absent
+        (CI, fresh checkout) - measured, not assumed: base conftest plus this
+        test with ``env -u JWT_SECRET_KEY`` gives 2 failed / 1 passed.
+
+        AMBIENT-ENV DEPENDENCY (review P3-2): the RED is conditional on the
+        variable already being absent. If the shell exports JWT_SECRET_KEY,
+        app.config never falls back to DEFAULT_JWT_SECRET even with the base
+        conftest, so all three tests here pass at base (measured: 3 passed).
+        The GREEN direction is unconditional - with the harness in place it
+        holds either way - and the clean-checkout case is the one this task
+        exists to fix. We do not unset the variable here, because its presence
+        IS the property under test.
+        """
+        assert "JWT_SECRET_KEY" in os.environ, (
+            "test harness must export JWT_SECRET_KEY so app.config never falls "
+            "back to DEFAULT_JWT_SECRET"
+        )
+        assert settings.jwt_secret_key != DEFAULT_JWT_SECRET, (
+            "the harness secret must not be the publicly-known default"
+        )
+
+    def test_app_config_import_under_harness_logs_no_default_secret_warning(self, tmp_path):
+        """End-to-end: importing app.config with the harness environment (no .env)
+        must emit zero default-secret warnings.
+
+        RED before the harness change: the subprocess prints the warning.
+        Same AMBIENT-ENV DEPENDENCY as the test above (review P3-2): the
+        subprocess inherits ``{**os.environ}``, so an already-exported
+        JWT_SECRET_KEY would keep it green at base too. Stated rather than
+        hidden - see the measurement in that docstring.
+        """
+        backend_dir = Path(__file__).resolve().parents[1]
+        code = (
+            "import logging, sys\n"
+            "logging.basicConfig(stream=sys.stderr, level=logging.WARNING)\n"
+            "import app.config\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(tmp_path),  # no .env anywhere near it
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env={**os.environ, "PYTHONPATH": str(backend_dir)},
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert self.WARNING_TEXT not in proc.stderr, (
+            "importing app.config still warns about the default JWT secret:\n"
+            + proc.stderr
+        )
+
+    def test_config_logger_is_not_muted_by_the_harness(self):
+        """Guard the OTHER half of the brief: the harness must silence the
+        warning by supplying a secret, never by muting the logger that carries
+        the production safety warning.
+
+        Muting happens above ``app.config`` too, so this checks the two global
+        routes a conftest-level cheat uses: ``logging.disable(...)`` (a process
+        -wide ceiling no per-logger state can show) and raising the root
+        logger's level past WARNING (which drops the propagated record before
+        any handler sees it).
+        """
+        cfg = logging.getLogger("app.config")
+        assert cfg.level == logging.NOTSET, "app.config logger level must not be overridden"
+        assert cfg.disabled is False, "app.config logger must not be disabled"
+        assert cfg.filters == [], "no filter may be attached to app.config"
+        assert cfg.propagate is True, "app.config must still propagate to the root logger"
+
+        # Global route 1: logging.disable() is a process-wide ceiling that
+        # short-circuits every logger, so app.config can look perfectly healthy
+        # while its warning is discarded.
+        assert logging.root.manager.disable == logging.NOTSET, (
+            "the harness must not call logging.disable(); supply a secret instead"
+        )
+
+        # Global route 2: with propagate=True the record still has to clear the
+        # root logger's own level, so raising it to ERROR hides the warning.
+        root = logging.getLogger()
+        assert root.level <= logging.WARNING, (
+            "the root logger must not be raised above WARNING by the harness"
+        )
 
 
 class TestCorsOriginsValidator:
