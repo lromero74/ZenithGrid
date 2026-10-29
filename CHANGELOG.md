@@ -10,6 +10,13 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.46] - 2026-10-29
+
+### Fixed
+
+- Rust web startup retries temporary branding-storage failures and falls back
+  promptly if the storage service does not respond.
+
 ## [v3.63.43] - 2026-10-27
 
 ### Fixed
