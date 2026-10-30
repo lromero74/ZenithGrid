@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [v3.63.44] - 2026-10-30
+
+### Changed
+
+- Simplified the profit and loss chart's currency-axis calculations while
+  preserving their existing display behavior.
+
 ## [v3.63.43] - 2026-10-27
 
 ### Fixed
