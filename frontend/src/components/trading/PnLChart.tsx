@@ -11,6 +11,7 @@ import { useChartMountGate } from './useChartMountGate'
 import { useSoftBlock } from './useSoftBlock'
 import { SoftBlockControls, SoftBlockHandle } from './SoftBlockOverlay'
 import { HouseIndex } from './HouseIndex'
+import { pairDomain, pairTicks } from './pairDomain'
 
 // Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
 const USD_LOG_C = 1
@@ -686,16 +687,8 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
         : undefined,
     }
   })
-  // Give each currency its own symmetric range so zero occupies the same
-  // vertical position on both axes, even when their PnL distributions differ.
-  const pairDomain = (values: number[]): [number, number] => {
-    const extent = values.reduce((max, value) => Number.isFinite(value) ? Math.max(max, Math.abs(value)) : max, 0)
-    const limit = extent || 1
-    return [-limit, limit]
-  }
   const pairBtcDomain = pairDomain(pairChartData.map((point) => point.plot_btc))
   const pairUsdDomain = pairDomain(pairChartData.map((point) => point.plot_usd))
-  const pairTicks = ([min, max]: [number, number]) => [min, min / 2, 0, max / 2, max]
   const fmtUsdTick = (v: number) => {
     const real = logScale ? symlogInverse(v, USD_LOG_C) : v
     return `$${logScale ? Number(real.toPrecision(2)) : real}`
