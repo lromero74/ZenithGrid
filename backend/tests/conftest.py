@@ -8,6 +8,7 @@ Provides reusable fixtures for:
 - Sample model factories
 """
 
+import os
 import sys
 import threading as _threading
 from pathlib import Path
@@ -27,6 +28,26 @@ _REPO_ROOT = _BACKEND_DIR.parent
 for _p in (str(_BACKEND_DIR), str(_REPO_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+
+# ---------------------------------------------------------------------------
+# explicit NON-PRODUCTION JWT secret for the test harness
+# ---------------------------------------------------------------------------
+# app/config.py builds a module-level `settings = Settings()` at import time.
+# With no .env present (CI, a fresh checkout, this suite) that falls back to the
+# publicly-known DEFAULT_JWT_SECRET and prints
+#     jwt_secret_key is using the default — override it in .env before deploying
+# on every test run. Supplying an explicit, obviously-fake test secret here —
+# BEFORE anything imports app.config — keeps test output warning-free.
+#
+# This does NOT weaken the safety check, and it must never be done by muting the
+# logger: config.require_non_default_secret_in_production is untouched and still
+# (a) raises when environment=production is given the default, and (b) warns
+# whenever the default value is actually used. backend/tests/test_config.py
+# pins both, plus asserts this logger stays unmuted.
+#
+# setdefault: an explicitly exported JWT_SECRET_KEY (a developer's own env) wins.
+TEST_JWT_SECRET = "zenithgrid-test-only-jwt-secret-not-for-production"
+os.environ.setdefault("JWT_SECRET_KEY", TEST_JWT_SECRET)
 
 # Note: we intentionally do NOT define a custom `event_loop` fixture.
 # pytest-asyncio (>=0.21) manages the event loop itself; overriding it is

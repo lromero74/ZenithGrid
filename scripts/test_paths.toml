@@ -122,5 +122,6 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 "tests/test_backfill_transfers.py" = "loads scripts/backfill_transfers.py by name; already covered by the scripts/** referencing rule"
 "tests/deployment/test_atomic_frontend_release.py" = "iterdir only over its own tmp_path fixture; exercises deployment/activate-frontend-release.sh, selected by the deployment/** rule"
 "tests/deployment/test_rust_release_prune.py" = "iterdir only over its own tmp_path fixture; exercises deployment/prune-releases.sh, selected by the deployment/** rule"
+"tests/deployment/test_ship_lightsail.py" = "iterdir only over its own tmp_path fixture; exercises deployment/ship-lightsail.sh, selected by the deployment/** rule"
 "tests/test_check_release_lineage.py" = "loads scripts/check_release_lineage.py by name; already covered by the scripts/** referencing rule"
 "tests/test_prune_parity_clusters.py" = "loads scripts/prune_parity_clusters.py by name; already covered by the scripts/** referencing rule"
