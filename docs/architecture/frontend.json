@@ -240,8 +240,12 @@
         "purpose": "Pure data-transform module for AccountValueChart. Exports buildAccountValueSeries(snapshots, activity) which converts raw AccountValueSnapshot rows and daily activity markers into the lightweight-charts line-series format with annotated markers. No React, no side effects \u2014 unit-testable in isolation."
       },
       {
-        "file": "components/PnLChart.tsx",
-        "purpose": "P&L bar/line chart by time period"
+        "file": "components/trading/PnLChart.tsx",
+        "purpose": "P&L bar/line chart by time period; uses pairDomain.ts for symmetric per-currency chart axes."
+      },
+      {
+        "file": "components/trading/pairDomain.ts",
+        "purpose": "Pure symmetric-axis domain and tick helpers for the P&L chart."
       },
       {
         "file": "components/Sparkline.tsx",
