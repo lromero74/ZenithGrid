@@ -284,3 +284,33 @@ class TestGeminiUsage:
             )
         assert usage.input_tokens == 0
         assert usage.output_tokens == 0
+
+
+class TestGeminiThoughtsTokens:
+    """Gemini 2.5 thinking tokens are billed as output and must be counted."""
+
+    @staticmethod
+    def _resp(**meta):
+        return SimpleNamespace(usage_metadata=SimpleNamespace(**meta))
+
+    def test_thoughts_tokens_counted_as_output(self):
+        from app.indicators.ai_providers.gemini_provider import _accumulate_gemini_usage
+        usage = TokenUsage()
+        _accumulate_gemini_usage(usage, self._resp(
+            prompt_token_count=10, candidates_token_count=5, thoughts_token_count=7))
+        assert usage.input_tokens == 10
+        assert usage.output_tokens == 12
+
+    def test_thoughts_none_leaves_output_unchanged(self):
+        from app.indicators.ai_providers.gemini_provider import _accumulate_gemini_usage
+        usage = TokenUsage()
+        _accumulate_gemini_usage(usage, self._resp(
+            prompt_token_count=10, candidates_token_count=5, thoughts_token_count=None))
+        assert usage.output_tokens == 5
+
+    def test_thoughts_absent_attribute_unchanged(self):
+        from app.indicators.ai_providers.gemini_provider import _accumulate_gemini_usage
+        usage = TokenUsage()
+        _accumulate_gemini_usage(usage, self._resp(
+            prompt_token_count=10, candidates_token_count=5))
+        assert usage.output_tokens == 5

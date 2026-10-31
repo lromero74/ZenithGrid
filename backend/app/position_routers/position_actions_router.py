@@ -162,8 +162,9 @@ async def force_close_position(
         if trade is None and not is_closed_as_dust(trade, position):
             raise HTTPException(
                 status_code=409,
-                detail="Force-close did not produce a market fill; position may still be open. "
-                       "Retry or use Limit Close.",
+                detail="Could not close: no market fill was produced and the position is still open "
+                       "(its base may be reserved by resting limit orders that could not be cancelled). "
+                       "Retry shortly or use Limit Close.",
             )
 
         return {

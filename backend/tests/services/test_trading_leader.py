@@ -132,7 +132,7 @@ async def test_web_role_never_starts_trading_monitors():
     register_jobs = MagicMock()
     with (
         patch.object(settings, "process_role", "web"),
-        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch.object(settings, "jwt_secret_key", "test-secret-key-for-trading-leader-32b+"),
         patch("app.redis_client.init_redis", new=AsyncMock()),
         patch("app.main.TradingLeaderLease.create_sync_client") as sync_redis_factory,
         patch("app.main.init_db", new=AsyncMock()),
@@ -173,7 +173,7 @@ async def test_web_role_installs_cross_process_stream_invalidation_when_feature_
     with (
         patch.object(settings, "process_role", "web"),
         patch.object(settings, "stream_market_data_enabled", True),
-        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch.object(settings, "jwt_secret_key", "test-secret-key-for-trading-leader-32b+"),
         patch("app.redis_client.init_redis", new=AsyncMock()),
         patch("app.redis_client.get_redis", new=AsyncMock(return_value=AsyncMock())),
         patch("app.main.init_db", new=AsyncMock()),
@@ -216,7 +216,7 @@ async def test_trader_role_does_not_start_monitors_without_leadership():
     lease_factory.create_sync_client = MagicMock(return_value=sync_client)
     with (
         patch.object(settings, "process_role", "trader"),
-        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch.object(settings, "jwt_secret_key", "test-secret-key-for-trading-leader-32b+"),
         patch("app.redis_client.init_redis", new=AsyncMock()),
         patch("app.redis_client.get_redis", new=AsyncMock()),
         patch("app.main.init_db", new=AsyncMock()),
@@ -252,7 +252,7 @@ async def test_stream_startup_failure_releases_trading_leadership():
     lease_factory.create_sync_client = MagicMock(return_value=sync_client)
     with (
         patch.object(settings, "process_role", "trader"),
-        patch.object(settings, "jwt_secret_key", "test-secret"),
+        patch.object(settings, "jwt_secret_key", "test-secret-key-for-trading-leader-32b+"),
         patch("app.redis_client.init_redis", new=AsyncMock()),
         patch("app.redis_client.get_redis", new=AsyncMock()),
         patch("app.main.init_db", new=AsyncMock()),
