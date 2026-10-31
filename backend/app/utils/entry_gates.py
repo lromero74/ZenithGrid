@@ -299,10 +299,14 @@ VOLUME_GATE_USE_7D_MEDIAN = "volume_gate_use_7d_median"
 #: Config key capping the entry spread in percent (0 = off).
 MAX_ENTRY_SPREAD_PCT = "max_entry_spread_pct"
 
-#: Minimum completed daily candles required for the median measure.
+#: Minimum usable days in the 7-day calendar window. Usable = a day with a
+#: parseable candle of finite, non-negative legs (an explicit zero volume
+#: counts: a dead day is a real observation). Fewer usable days means too
+#: little history to judge (e.g. a brand-new listing) -> block fail-closed.
 MIN_DAILY_HISTORY_DAYS = 5
 
-#: How many daily candles to request (7 completed + the partial current day).
+#: Request window in days (7 completed + the partial current day, so the
+#: calendar window is always covered regardless of alignment).
 DAILY_HISTORY_LOOKBACK_DAYS = 8
 
 
@@ -313,17 +317,24 @@ def _candle_start_epoch(candle: Dict[str, Any]) -> Optional[int]:
         return None
 
 
+_UNSET = object()
+
+
 def _daily_quote_volume(candle: Dict[str, Any]) -> Optional[float]:
     """Quote volume of one daily candle: base volume x typical price.
 
-    NaN/infinite/negative legs make the candle unusable (it is skipped, so
-    it can never poison the median); zero volume is also skipped.
+    An explicit zero volume is a genuine observation (a dead day counts).
+    A missing leg, NaN/infinite/negative leg, or degenerate zero price
+    makes the candle unusable (returns None): it contributes 0.0 to the
+    window but does not count as history, so it can never poison the median.
     """
-    volume = _finite_or_none(candle.get("volume", 0))
-    high = _finite_or_none(candle.get("high", 0))
-    low = _finite_or_none(candle.get("low", 0))
-    close = _finite_or_none(candle.get("close", 0))
-    if not volume or not high or not low or not close:
+    volume = _finite_or_none(candle.get("volume", _UNSET))
+    high = _finite_or_none(candle.get("high", _UNSET))
+    low = _finite_or_none(candle.get("low", _UNSET))
+    close = _finite_or_none(candle.get("close", _UNSET))
+    if volume is None or high is None or low is None or close is None:
+        return None
+    if high == 0 or low == 0 or close == 0:
         return None
     return volume * (high + low + close) / 3.0
 
@@ -331,7 +342,7 @@ def _daily_quote_volume(candle: Dict[str, Any]) -> Optional[float]:
 async def fetch_7d_median_quote_volume(
     exchange: Any, product_id: str
 ) -> Tuple[Optional[float], str]:
-    """Median of the last 7 COMPLETED daily quote volumes.
+    """Median over a calendar window of the last 7 COMPLETED UTC days.
 
     Daily candles come from the exchange's ONE_DAY series. The cache key
     carries the market-data venue (Coinbase/DEX/Bybit can share a product
@@ -346,43 +357,52 @@ async def fetch_7d_median_quote_volume(
     day = int(utcnow_epoch()) // 86400
     cache_key = f"entry_gate_daily_volumes:{market_data_venue(exchange)}:{product_id}:{day}"
 
-    async def _fetch() -> List[List[float]]:
+    async def _fetch() -> Dict[str, Any]:
+        # Calendar window: the last 7 COMPLETED UTC days. Each day's quote
+        # volume is the candle's value when a usable candle exists for that
+        # day, else 0.0. Genuine zero-volume days are real observations and
+        # pull the median down (the thin-pair pattern this gate catches);
+        # corrupt days (NaN/inf/negative/missing legs, unparseable start)
+        # contribute 0.0 but do NOT count as history.
         now = int(utcnow_epoch())
+        today_midnight = now - (now % 86400)
+        wanted = {today_midnight - k * 86400 for k in range(1, 8)}
         candles = await exchange.get_candles(
-            product_id, now - DAILY_HISTORY_LOOKBACK_DAYS * 86400, now, "ONE_DAY"
+            product_id, today_midnight - DAILY_HISTORY_LOOKBACK_DAYS * 86400,
+            now, "ONE_DAY",
         )
-        midnight = now - (now % 86400)
-        completed: List[List[float]] = []
+        by_day: Dict[int, float] = {}
         for candle in candles or []:
             if not isinstance(candle, dict):
                 continue
             start = _candle_start_epoch(candle)
-            if start is None or start >= midnight:
+            if start is None or start not in wanted or start in by_day:
                 continue
             quote_volume = _daily_quote_volume(candle)
             if quote_volume is None:
                 continue
-            completed.append([float(start), quote_volume])
-        completed.sort(key=lambda row: row[0])
-        return completed[-7:]
+            by_day[start] = quote_volume
+        window = [by_day.get(day_start, 0.0) for day_start in sorted(wanted)]
+        return {"volumes": window, "usable": len(by_day)}
 
     try:
-        completed = await api_cache.get_or_fetch(
+        history = await api_cache.get_or_fetch(
             cache_key, _fetch, CANDLE_CACHE_TTL.get("ONE_DAY", 86400)
         )
     except Exception as exc:
         reason = f"{product_id} daily volume history unavailable ({exc}); entry blocked"
         logger.warning("  🚫 %s", reason)
         return None, reason
-    if not isinstance(completed, list) or len(completed) < MIN_DAILY_HISTORY_DAYS:
-        count = len(completed) if isinstance(completed, list) else 0
+    volumes = history.get("volumes") if isinstance(history, dict) else None
+    usable = history.get("usable", 0) if isinstance(history, dict) else 0
+    if not isinstance(volumes, list) or len(volumes) != 7 or usable < MIN_DAILY_HISTORY_DAYS:
         reason = (
-            f"{product_id} only {count} completed daily candles "
+            f"{product_id} only {usable} usable daily candles "
             f"(need {MIN_DAILY_HISTORY_DAYS}); entry blocked"
         )
         logger.warning("  🚫 %s", reason)
         return None, reason
-    return statistics.median(row[1] for row in completed), ""
+    return statistics.median(volumes), ""
 
 
 def _book_level_price(level: Any) -> Optional[float]:
