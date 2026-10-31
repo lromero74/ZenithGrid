@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import time
-import weakref
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -25,13 +24,9 @@ from decimal import InvalidOperation
 from typing import Any
 
 from app.market_stream.candle_encoding import EncodedWindowMemo, _encode_candle
+from app.market_stream.checkpoint_writer import CheckpointWriteMixin
 from app.market_stream.models import ClosedCandle, contiguous_candle_suffix, is_valid_product_id
 from app.utils.candle_utils import TIMEFRAME_MAP
-
-
-_CHECKPOINT_PREFIX = "zenith:market-stream:candle"
-_HISTORY_PREFIX = "zenith:market-stream:candle-history"
-_CHECKPOINT_BATCH_SIZE = 250
 
 
 # Keep the existing list encoding while deduplicating before capacity trimming.
@@ -106,6 +101,11 @@ redis.call('EXPIRE', KEYS[2], ttl)
 if not stale then redis.call('SET', KEYS[1], ARGV[3], 'EX', ttl) end
 return total
 """
+
+
+_CHECKPOINT_PREFIX = "zenith:market-stream:candle"
+_HISTORY_PREFIX = "zenith:market-stream:candle-history"
+_CHECKPOINT_BATCH_SIZE = 250
 
 
 _SAVE_INCREMENTAL_LUA = """\
@@ -527,9 +527,18 @@ class CheckpointError(ValueError):
 class CheckpointBatchError(RuntimeError):
     """A checkpoint pipeline failed after zero or more prior batches completed."""
 
-    def __init__(self, message: str, *, failed_count: int) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        failed_count: int,
+        failed_series: Sequence[tuple[str, str]] | None = None,
+        budget_deferred: bool = False,
+    ) -> None:
         super().__init__(message)
         self.failed_count = failed_count
+        self.failed_series = tuple(failed_series) if failed_series is not None else None
+        self.budget_deferred = budget_deferred
 
 
 def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
@@ -589,7 +598,21 @@ def _decode_candle(product_id: str, timeframe: str, raw: Any) -> ClosedCandle:
         raise CheckpointError(f"invalid candle checkpoint for {product_id} {timeframe}: {exc}") from exc
 
 
-class CandleCheckpointStore:
+class CandleCheckpointStore(CheckpointWriteMixin):
+    def _checkpoint_writer_hooks(self) -> dict[str, Any]:
+        """Supply current module hooks without a checkpoint_writer import cycle."""
+        return {
+            "batch_error_type": CheckpointBatchError,
+            "batch_size": _CHECKPOINT_BATCH_SIZE,
+            "advance_descriptor": advance_descriptor,
+            "decide_shape": decide_incremental_shape,
+            "encode_candle": _encode_candle,
+            "forced_heal_cap": _FORCED_HEAL_CAP_PER_CALL,
+            "incremental_enabled": incremental_enabled,
+            "suffix_token": _suffix_token,
+            "token_suffix_len": _TOKEN_SUFFIX_LEN,
+        }
+
     def __init__(
         self,
         redis: Any,
@@ -622,7 +645,7 @@ class CandleCheckpointStore:
         self._incr = {
             "incremental": 0, "diverted": 0, "forced": 0, "healed": 0,
             "full": 0, "set": 0, "eval_bytes": 0, "eval_batches": 0,
-            "eval_usec_total": 0,
+            "eval_usec_total": 0, "full_deferred": 0, "full_deferred_bytes": 0,
         }
         # Per-reason divert counters (C-107): every diverted op lands in
         # exactly one bucket. no_history_key observes fast-path flushes
@@ -944,105 +967,6 @@ class CandleCheckpointStore:
         await self._save_checkpoint_history_batch(
             candles, timeout_seconds=timeout_seconds, histories=histories
         )
-
-    async def _save_checkpoints_from_store(
-        self,
-        candles: Iterable[ClosedCandle],
-        store: Any,
-        *,
-        timeout_seconds: float | None = None,
-    ) -> None:
-        """Trusted pipeline path; snapshot only data needed for incremental planning."""
-        trusted_store_ref = weakref.ref(store)
-        store = None
-        await self._save_checkpoint_history_batch(
-            candles, timeout_seconds=timeout_seconds, trusted_store_ref=trusted_store_ref
-        )
-
-    async def _save_checkpoint_history_batch(
-        self,
-        candles: Iterable[ClosedCandle],
-        *,
-        timeout_seconds: float | None = None,
-        histories: Mapping[tuple[str, str], tuple[ClosedCandle, ...]] | None = None,
-        trusted_store_ref: Any = None,
-    ) -> None:
-        if self.read_only:
-            raise RuntimeError("checkpoint store is read-only")
-        if timeout_seconds is not None and timeout_seconds <= 0:
-            raise ValueError("checkpoint timeout_seconds must be positive")
-        deadline = (
-            asyncio.get_running_loop().time() + timeout_seconds
-            if timeout_seconds is not None
-            else None
-        )
-        fast = incremental_enabled()
-        now = time.monotonic()
-        self._forced_used_this_call = 0
-        planned = []
-        histories = histories or {}
-        trusted_store = trusted_store_ref() if trusted_store_ref is not None else None
-        from app.market_stream.checkpoint_planner import plan_checkpoint_op
-
-        planned = [
-            plan_checkpoint_op(
-                self, candle, histories, fast=fast, now=now, trusted_store=trusted_store,
-                encode_candle=_encode_candle,
-                decide_shape=decide_incremental_shape,
-                suffix_token=_suffix_token,
-                token_suffix_len=_TOKEN_SUFFIX_LEN,
-                forced_heal_cap=_FORCED_HEAL_CAP_PER_CALL,
-            )
-            for candle in candles
-        ]
-        # No mutable CandleStore reference survives the first Redis await.
-        trusted_store = None
-
-        for offset in range(0, len(planned), _CHECKPOINT_BATCH_SIZE):
-            batch = planned[offset:offset + _CHECKPOINT_BATCH_SIZE]
-            declining: list[dict[str, Any]] = []
-            full_sent: list[dict[str, Any]] = []
-            results = await self._execute_batch(batch, deadline, len(planned) - offset)
-            for op, result in zip(batch, results):
-                if op["kind"] == "incr":
-                    if result == -1:
-                        if trusted_store_ref is None:
-                            fallback_history = tuple(histories.get(tuple(op["series"]), ()))
-                        else:
-                            live_store = trusted_store_ref()
-                            if live_store is None:
-                                raise CheckpointBatchError(
-                                    "trusted candle store disappeared during checkpoint write",
-                                    failed_count=len(planned) - offset,
-                                )
-                            fallback_history = tuple(live_store.get_history(*op["series"]))
-                            if fallback_history:
-                                # A concurrent append may have made this snapshot
-                                # newer; the store tail is the current authority.
-                                op["payload"] = _encode_candle(fallback_history[-1])
-                        op["history"] = self._encode_checkpoint_history(
-                            tuple(op["series"]), fallback_history
-                        )
-                        declining.append(op)
-                    else:
-                        series_desc = self._flush_desc.get(op["series"])
-                        if series_desc is not None:
-                            self._flush_desc[op["series"]] = advance_descriptor(
-                                series_desc, shape=op["shape"], slice_starts=op["slice_starts"],
-                                candle_start=op["candle_start"], new_digest=op["new_hash"],
-                                tail_raw=op["payload"], window_length=op.get("window_length"),
-                            )
-                        self._incr["incremental"] += 1
-                elif op["kind"] in ("forced", "diverted"):
-                    full_sent.append(op)
-                    self._incr[op["kind"]] += 1
-                elif op["kind"] == "full":
-                    full_sent.append(op)
-                    self._incr["full"] += 1
-                else:
-                    self._incr["set"] += 1
-            if declining or (fast and full_sent):
-                await self._heal_batch(declining, full_sent, deadline, len(planned) - offset)
 
     async def load_checkpoint(self, product_id: str, timeframe: str) -> ClosedCandle | None:
         raw = await self.redis.get(self.checkpoint_key(product_id, timeframe))
