@@ -66,9 +66,12 @@ def _ctx(bot, open_count: int, monkeypatch):
     strategy.config = {}          # no deal cooldown
     db = MagicMock()
     db.commit = AsyncMock()
+    exchange = MagicMock()
+    # Ceiling-mechanics double stands in for a paper exchange (safeguard off).
+    exchange.is_paper_trading = MagicMock(return_value=True)
     return TradeContext(
         db=db,
-        exchange=MagicMock(),
+        exchange=exchange,
         trading_client=MagicMock(),
         bot=bot,
         product_id="SOL-USD",      # not a stable pair

@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 
 from app.exchange_clients.base import ExchangeClient
 from app.models import Bot, Position
+from app.utils.entry_gates import with_volume_gate_audit
 from app.strategies.safety_order_calculator import (
     calculate_safety_order_size, resolve_fixed_base_order_size,
 )
@@ -330,6 +331,7 @@ async def create_position(
     aggregate_value: float = None,
     pattern_data: dict = None,
     direction: str = "long",
+    volume_gate_audit: dict = None,
 ) -> Position:
     """
     Create a new position for this bot
@@ -344,6 +346,8 @@ async def create_position(
         aggregate_value: Total account liquidation value (for manual sizing budget calc)
         pattern_data: Optional pattern data (bull_flag targets: entry, stop_loss, take_profit_target)
         direction: Position direction - "long" (buy) or "short" (sell)
+        volume_gate_audit: Entry volume-gate audit dict for the snapshot
+            (None = gate not evaluated on this path).
     """
     # Get BTC/USD price for USD tracking
     try:
@@ -386,7 +390,11 @@ async def create_position(
         total_base_acquired=0.0,
         average_buy_price=0.0,
         btc_usd_price_at_open=btc_usd_price,
-        strategy_config_snapshot=bot.strategy_config,  # Freeze config at position creation
+        # Freeze config at position creation, carrying the volume-gate audit
+        # (or the not-evaluated marker) under "entry_volume_gate".
+        strategy_config_snapshot=with_volume_gate_audit(
+            bot.strategy_config, volume_gate_audit
+        ),
     )
 
     # If pattern data provided (e.g., bull_flag), set up trailing stops

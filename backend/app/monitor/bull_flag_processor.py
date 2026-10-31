@@ -439,17 +439,26 @@ async def _enter_bull_flag_position(
     # Minimum 24h volume gate (conditions contract: never decoration).
     # The funnel preflight covers the shared entry path; bull-flag entries
     # bypass it, so the same shared gate runs here before any sizing/order.
-    min_daily_volume = 0.0
-    if bot.strategy_config:
-        min_daily_volume = bot.strategy_config.get("min_daily_volume", 0.0) or 0.0
-    if min_daily_volume > 0:
-        from app.utils.entry_gates import check_min_daily_volume
-        blocked, reason = await check_min_daily_volume(
-            monitor.exchange, product_id, min_daily_volume
+    from app.services.exchange_paper import exchange_is_paper
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+    bot_config = bot.strategy_config or {}
+    gate_config = {
+        key: bot_config[key]
+        for key in (
+            "min_daily_volume",
+            "volume_gate_use_7d_median",
+            "max_entry_spread_pct",
+            "allow_unrestricted_volume",
         )
-        if blocked:
-            logger.info(f"  Skipping {product_id} - {reason}")
-            return
+        if key in bot_config
+    }
+    blocked, reason, volume_gate_audit = await evaluate_entry_volume_gate(
+        monitor.exchange, product_id, gate_config,
+        is_paper=await exchange_is_paper(monitor.exchange),
+    )
+    if blocked:
+        logger.info(f"  Skipping {product_id} - {reason}")
+        return
 
     entry_authorization = None
     try:
@@ -495,6 +504,7 @@ async def _enter_bull_flag_position(
         entry = await run_order_finalize(
             _execute_bull_flag_entry_order(
                 monitor, db, bot, product_id, pattern, usd_amount, entry_authorization,
+                volume_gate_audit=volume_gate_audit,
             ),
             label=f"bull flag buy {product_id}",
         )
@@ -534,6 +544,7 @@ async def _execute_bull_flag_entry_order(
     pattern: dict,
     usd_amount: float,
     entry_authorization,
+    volume_gate_audit: dict | None = None,
 ) -> dict | None:
     """Submit, reconcile, and durably book a bull-flag entry."""
     from app.models import Position
@@ -585,6 +596,7 @@ async def _execute_bull_flag_entry_order(
     if filled_quote <= 0:
         filled_quote = filled_base * fill_price
 
+    from app.utils.entry_gates import with_volume_gate_audit
     position = Position(
         bot_id=bot.id,
         account_id=bot.account_id,
@@ -597,7 +609,9 @@ async def _execute_bull_flag_entry_order(
         total_quote_spent=0.0,
         initial_quote_balance=filled_quote,
         max_quote_allowed=filled_quote,
-        strategy_config_snapshot=(bot.strategy_config.copy() if bot.strategy_config else {}),
+        strategy_config_snapshot=with_volume_gate_audit(
+            bot.strategy_config, volume_gate_audit
+        ),
     )
     setup_bull_flag_position_stops(position, pattern)
     db.add(position)

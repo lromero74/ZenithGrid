@@ -6651,12 +6651,25 @@
   "backend/app/utils/entry_gates.py": {
     "classes": {},
     "functions": [
+      "_book_level_price",
       "_candle_closes",
+      "_candle_start_epoch",
+      "_daily_quote_volume",
+      "_finite_or_none",
+      "_is_test_double",
+      "_parse_gate_threshold",
+      "_parse_max_spread",
       "check_min_daily_volume",
+      "check_min_daily_volume_with_audit",
       "compute_confluence_score",
       "effective_confluence_threshold",
+      "evaluate_entry_volume_gate",
+      "fetch_7d_median_quote_volume",
+      "fetch_entry_spread_pct",
+      "market_data_venue",
       "trend_allows_entry",
-      "trend_direction"
+      "trend_direction",
+      "with_volume_gate_audit"
     ]
   },
   "backend/app/utils/gemini_client.py": {
