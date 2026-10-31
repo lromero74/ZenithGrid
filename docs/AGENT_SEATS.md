@@ -14,18 +14,16 @@ roster; this table is only the tmux map and can drift).
 | `harness-zenithgrid-claude-haiku-decision` | claude-haiku-decision | Haiku | coder |
 | `harness-zenithgrid-claude-haiku-lease` | claude-haiku-lease | Haiku | retired; hand work to the coders above |
 | `harness-zenithgrid-claude-haiku-products` | claude-haiku-products | Haiku | retired; hand work to the coders above |
-| `harness-zenithgrid-freebuff` | freebuff | freebuff | coder |
-| `harness-zenithgrid-freebuff-reviewer` | freebuff-reviewer-2 | freebuff | reviewer; its GO needs an orchestrator cross-review |
 | `harness-zenithgrid-claude-sonnet-reviewer` | claude-sonnet-reviewer | Sonnet | standby reviewer |
 
 ## Driving a seat
 
 ```bash
 tmux ls | grep harness-zenithgrid                       # find seats
-tmux capture-pane -t harness-zenithgrid-freebuff -p | tail -30   # read it
-tmux send-keys -t harness-zenithgrid-freebuff -l "one-line brief"   # type
-tmux send-keys -t harness-zenithgrid-freebuff Enter                 # submit
-tmux attach -t harness-zenithgrid-freebuff               # human takeover
+tmux capture-pane -t harness-zenithgrid-claude-haiku-paper -p | tail -30   # read it
+tmux send-keys -t harness-zenithgrid-claude-haiku-paper -l "one-line brief"   # type
+tmux send-keys -t harness-zenithgrid-claude-haiku-paper Enter                 # submit
+tmux attach -t harness-zenithgrid-claude-haiku-paper               # human takeover
 ```
 
 Send one-line briefs; the pane shows "working..." while busy. Prefer room

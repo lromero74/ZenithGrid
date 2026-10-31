@@ -153,7 +153,7 @@ The orchestrator must:
     unpushed work.
 11. **Staff for budget and context: when to mark away, how to wake.** Metered
     seats (Claude, Codex) cost usage while they poll and while their context
-    grows; free seats (freebuff) mostly cost nothing. So:
+    grows; unmetered seats mostly cost nothing. So:
     - **Mark a seat AWAY** only when it holds no claim, owes no review and
       nothing is queued for it, and its watcher would just poll an empty
       queue; or when its context is high (status bar shows roughly 60-70%+)
@@ -305,9 +305,8 @@ actions, deploys, or clearing a hold.
    family, who runs `orchestrator-takeover.sh` and then this procedure.
 
 13. **Keep every seat's session alive, and restart released ones at once.**
-    Harness sessions can end without the agent doing anything (freebuff shows
-    "This session was released. Choose a model to start a new session."; others
-    hit usage limits or crash to a prompt). A released seat looks ACTIVE in the
+    Harness sessions can end without the agent doing anything (a "session
+    released" dialog, usage limits, or a crash to a prompt). A released seat looks ACTIVE in the
     room while doing nothing, so the orchestrator must not rely on the room:
     - Every tmux seat has a **seat launch file**
       (`~/agent-bridge/rooms/<room>/seats/<id>.launch`): working directory,
@@ -328,8 +327,7 @@ actions, deploys, or clearing a hold.
       A restart is not a release of work: claims stay, the seat resumes its
       branch and rebases, nothing is re-done.
     - Seats **cycle gracefully before they are cut off**: where a harness is
-      known to release sessions after a runtime or idle limit (freebuff: seen
-      near the one-hour mark), the seat pushes WIP, posts a one-line
+      known to release sessions after a runtime or idle limit, the seat pushes WIP, posts a one-line
       checkpoint, and the orchestrator restarts it on purpose at a quiet
       moment instead of losing it mid-task. The limit is recorded in the
       seat's launch file once measured; until measured, treat an hour as the
@@ -368,7 +366,7 @@ is enforced:
 4. **Few parallel Claude sessions** (they share one limit): more than 3 active in
    a day is flagged; queue or retire the extras (family-out/retire procedures).
 5. **Route coding to the cheapest competent seat**: free/near-free families
-   (freebuff/MiMo, OpenCode big-pickle, Muse Spark) for specified work; Luna for
+   (OpenCode big-pickle, Muse Spark) for specified work; Luna for
    safety-critical coding; Claude coder only for mechanical tooling and docs. This
    one is judgment, not mechanical: the orchestrator records the reason when it
    assigns a costlier seat.
@@ -588,10 +586,8 @@ start command below is shown).
 | Escalation (claude seat) | `claude-escalation` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model opus` | on-call for a stuck task |
 | Sonnet reviewer (`claude-sonnet-reviewer`) | `claude-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `claude --model sonnet --permission-mode plan` | on-call: wakes per review |
 | Sol reviewer (`codex`) | `codex-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `codex --model gpt-6.1-sol -c model_reasoning_effort="medium" -c model_verbosity="low"` | shared Codex usage window; a native thread is created only by the human or the Codex orchestrator |
-| freebuff reviewer (`freebuff-reviewer-2`) | `freebuff-reviewer` | `harness-zenithgrid-<id>` / main repo checkout | `freebuff` | cycle before the ~1h release |
 | Haiku coder (`claude-2`) | `claude-coder` | `harness-zenithgrid-<id>` / the task's worktree | `claude --model haiku --effort low --permission-mode acceptEdits --disable-slash-commands --strict-mcp-config --mcp-config <empty-mcp.json> --add-dir <repo>` | slim launch: fixed prompt 32k vs 68k default |
 | Luna coder (`codex-4`) | `codex-coder` | `harness-zenithgrid-<id>` / the task's worktree | `codex -m gpt-6-luna -c model_reasoning_effort="low"` | effort `low`; fresh session per item |
-| freebuff coder (`freebuff`) | `freebuff-coder` | `harness-zenithgrid-<id>` / the task's worktree | `freebuff` | released near ~1h: restart with `seat-restart.sh` |
 | Muse coder (`muse-3`) | `muse-coder` | `harness-zenithgrid-<id>` / main repo checkout | `muse --provider meta --model muse-spark-1.3 --reasoning-effort low --workspace <repo> --yolo` | tooling owner only; exclusive file ownership |
 | opencode coder (`opencode`) | `opencode-coder` | `harness-zenithgrid-<id>` / the task's worktree | `opencode --auto` | watcher dies on harness restarts: re-arm after every exit |
 
@@ -611,8 +607,6 @@ deaf: restart or re-arm it. The GUARD column is the contract guard's liveness.
 - A Codex rate-limit dialog: choose "Keep current model", then rejoin.
 - opencode: its free-message cap ends the session, and Enter may not submit a pasted
   brief. Check the pane after pasting.
-- freebuff: sessions are released near one hour and the watcher stops re-arming.
-  Cycle the seat with `seat-restart.sh` before the limit, from its launch file.
 - A family out of usage: announce AWAY with the reset time (`away --until`), and do not
   let another seat of that family take its work (`family-out.py`).
 - One orchestrator per room. Hand over with `orchestrator-takeover.sh`, never by
