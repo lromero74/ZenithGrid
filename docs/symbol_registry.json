@@ -2540,6 +2540,7 @@
       ]
     },
     "functions": [
+      "_cancel_and_join_task",
       "history_resume_enabled",
       "history_writes_enabled"
     ]
