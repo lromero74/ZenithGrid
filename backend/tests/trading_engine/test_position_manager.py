@@ -459,3 +459,54 @@ class TestAllPositionsExhaustedSafetyOrders:
         """For shorts, entry trades are sells — they must be counted as safety orders."""
         pos = _pos(_t("sell"), _t("sell"), _t("sell"), _t("sell"), direction="short")
         assert all_positions_exhausted_safety_orders([pos], 3) is True
+
+
+@pytest.mark.asyncio
+async def test_create_position_stores_volume_gate_audit_in_snapshot(db_session):
+    """Slice 1: gate audit reaches strategy_config_snapshot; default is not-evaluated."""
+    from unittest.mock import AsyncMock
+    from app.trading_engine.position_manager import create_position
+
+    owner = User(email="gate-audit-owner@example.com", hashed_password="x", created_at=utcnow())
+    db_session.add(owner)
+    await db_session.flush()
+    account = Account(user_id=owner.id, name="Target", type="cex", exchange="coinbase")
+    db_session.add(account)
+    await db_session.flush()
+    bot = Bot(
+        user_id=owner.id,
+        account_id=account.id,
+        name="Gate bot",
+        strategy_type="indicator_based",
+        strategy_config={"min_daily_volume": 100.0},
+        product_ids=["BTC-USDC"],
+    )
+    db_session.add(bot)
+    await db_session.flush()
+
+    exchange = AsyncMock()
+    exchange.get_btc_usd_price = AsyncMock(return_value=50000.0)
+
+    audit = {
+        "threshold": 100.0,
+        "observed_quote_volume_24h": 25_643_000.0,
+        "median_7d_quote_volume": None,
+        "spread_pct": None,
+        "enabled": True,
+        "evaluated_at_utc": "2026-10-31T00:00:00+00:00",
+    }
+    position = await create_position(
+        db_session, exchange, bot, "BTC-USDC", 1000.0, 100.0, None,
+        volume_gate_audit=audit,
+    )
+    assert position.strategy_config_snapshot["entry_volume_gate"] == audit
+    assert position.strategy_config_snapshot["min_daily_volume"] == 100.0
+
+    plain = await create_position(
+        db_session, exchange, bot, "BTC-USDC", 1000.0, 100.0, None,
+    )
+    assert plain.strategy_config_snapshot["entry_volume_gate"] == {
+        "enabled": False, "note": "not evaluated",
+    }
+    # The live bot config must not gain the snapshot-only key.
+    assert "entry_volume_gate" not in bot.strategy_config

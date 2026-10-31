@@ -140,6 +140,8 @@ def _strategy():
 
 def _ctx(db, bot, product_id):
     exchange = MagicMock()
+    # Ceiling-mechanics double stands in for a paper exchange (safeguard off).
+    exchange.is_paper_trading = MagicMock(return_value=True)
     exchange.get_btc_usd_price = AsyncMock(return_value=100_000.0)
     return TradeContext(
         db=db,

@@ -80,6 +80,8 @@ def _make_position(pos_id=1, bot_id=1, product_id="BTC-USD", status="open", tota
 def _make_monitor():
     monitor = MagicMock()
     monitor.exchange = MagicMock()
+    # Entry-mechanics double stands in for a paper exchange (safeguard off).
+    monitor.exchange.is_paper_trading = MagicMock(return_value=True)
     monitor.exchange.supports_stable_order_identity = False
     monitor.exchange.get_current_price = AsyncMock(return_value=50000.0)
     # Only real ExchangeClient market primitive
