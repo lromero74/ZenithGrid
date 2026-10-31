@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use zenith::stream::checkpoint::{
     CandleCheckpointStore, CheckpointFlushSummary, DivertReasons, FlushMode, Namespace,
-    decode_candle, encode_candle,
+    TOKEN_SUFFIX_LEN, decode_candle, encode_candle,
 };
 use zenith::stream::models::ClosedCandle;
 
@@ -1973,4 +1973,312 @@ async fn sparse_series_gaps_stay_incremental() {
             "cap {capacity} seed {seed}"
         );
     }
+}
+
+/// Shape 5 counts actual retained closes after the attested tail, not elapsed
+/// minute buckets. A sparse catch-up at capacity must append the two missed
+/// rows and incoming candle in one incremental write while preserving exact
+/// Redis and descriptor state.
+#[tokio::test]
+async fn sparse_shape5_catch_up_at_capacity_preserves_exact_state() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    redis::cmd("FLUSHALL")
+        .query_async::<()>(&mut raw.clone())
+        .await
+        .unwrap();
+    let capacity = 24;
+    let mut rig = Rig::seeded(raw, capacity, capacity).await;
+    let initial = rig.window.clone();
+    let tail = initial.last().unwrap().start;
+    let missed = [candle(tail + 2 * INTERVAL), candle(tail + 4 * INTERVAL)];
+    let latest = candle(tail + 5 * INTERVAL);
+
+    // The ring has already discarded the three oldest candles. Redis still
+    // contains the original full window and the descriptor attests its tail.
+    rig.window = initial[3..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest.clone());
+    let expected = rig.window.clone();
+    let summary = rig.flush().await;
+
+    assert_eq!(
+        (summary.incremental, summary.fallback),
+        (1, 0),
+        "{summary:?}"
+    );
+    rig.assert_stored_equals_window("sparse capacity catch-up")
+        .await;
+    let desc = rig.store.descriptor(&rig.series).unwrap();
+    assert_eq!(desc.hlen, capacity);
+    assert_eq!(desc.head, Some(expected[0].start));
+    assert_eq!(desc.second, Some(expected[1].start));
+    assert_eq!(desc.tail, expected.last().unwrap().start);
+}
+
+/// Unordered retained pre-anchor rows are outside the suffix token, but once
+/// the ring evicts its head they would produce unsafe descriptor geometry.
+/// Shape 5 must divert and let the full-send path sort and heal the window.
+#[tokio::test]
+async fn shape5_unordered_retained_pre_anchor_window_diverts_and_heals() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    redis::cmd("FLUSHALL")
+        .query_async::<()>(&mut raw.clone())
+        .await
+        .unwrap();
+    let capacity = 24;
+    let mut rig = Rig::seeded(raw, capacity, capacity).await;
+    let initial = rig.window.clone();
+    let tail = initial.last().unwrap().start;
+    let mut reordered = initial.clone();
+    reordered.swap(3, 4);
+    let missed = [candle(tail + 2 * INTERVAL), candle(tail + 4 * INTERVAL)];
+    let latest = candle(tail + 5 * INTERVAL);
+
+    // Evict three rows while retaining the swapped pair; the attested tail
+    // suffix and the rows after it remain ordered.
+    rig.window = reordered[3..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest.clone());
+    rig.window.sort_by_key(|c| c.start);
+    let expected = rig.window.clone();
+    // Supply the intentionally unordered pre-image to the planner; `flush`
+    // normally slices the ring as-is.
+    rig.window = reordered[3..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest);
+    let summary = rig.flush().await;
+
+    assert_eq!(
+        (summary.incremental, summary.fallback),
+        (0, 1),
+        "{summary:?}"
+    );
+    rig.window = expected.clone();
+    rig.assert_stored_equals_window("unordered pre-anchor full-send heal")
+        .await;
+}
+
+/// Unordered retained pre-anchor rows are outside the suffix token, but once
+/// the ring evicts its head they would produce unsafe descriptor geometry.
+/// Shape 5 must divert and let the full-send path sort and heal the window.
+#[tokio::test]
+async fn shape5_unordered_interior_retained_window_diverts_and_heals() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    redis::cmd("FLUSHALL")
+        .query_async::<()>(&mut raw.clone())
+        .await
+        .unwrap();
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../parity/stream/shape5_interior_order_vectors.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        vectors.as_array().unwrap().len(),
+        2,
+        "new interior vector added: consume it here, do not let Rust ignore it"
+    );
+    let vector = &vectors[0];
+    let capacity = vector["capacity"].as_u64().unwrap() as usize;
+    let initial_count = vector["initial_count"].as_u64().unwrap() as usize;
+    let trim = vector["trim"].as_u64().unwrap() as usize;
+    let mut rig = Rig::seeded(raw, capacity, initial_count).await;
+    let initial = rig.window.clone();
+    let tail = initial.last().unwrap().start;
+    let mut reordered = initial.clone();
+    reordered.swap(
+        vector["swap"][0].as_u64().unwrap() as usize,
+        vector["swap"][1].as_u64().unwrap() as usize,
+    );
+    let missed: Vec<_> = vector["missed_offsets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offset| candle(tail + offset.as_i64().unwrap() * INTERVAL))
+        .collect();
+    let latest = candle(tail + vector["latest_offset"].as_i64().unwrap() * INTERVAL);
+
+    // Evict three rows while retaining the swapped interior pair. The projected
+    // head/second and the attested 16-row tail suffix remain unchanged.
+    //
+    // Interiority: the swapped pair sits behind the head/second pair and
+    // outside the TOKEN_SUFFIX_LEN tail suffix, so the disorder is genuinely
+    // interior and the projected edges are untouched.
+    assert!(
+        initial.windows(2).all(|pair| pair[0].start < pair[1].start),
+        "precondition: the seeded window is ordered"
+    );
+    {
+        let swap0 = vector["swap"][0].as_u64().unwrap() as usize;
+        let swap1 = vector["swap"][1].as_u64().unwrap() as usize;
+        assert!(swap0 >= 2, "swap must sit behind the head/second pair");
+        assert!(
+            swap1 < initial.len() - TOKEN_SUFFIX_LEN,
+            "swap must sit outside the attested tail suffix"
+        );
+    }
+    rig.window = reordered[trim..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest.clone());
+    rig.window.sort_by_key(|c| c.start);
+    let expected = rig.window.clone();
+    // Supply the intentionally unordered pre-image to the planner; `flush`
+    // normally slices the ring as-is.
+    rig.window = reordered[trim..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest);
+    let reasons_before = rig.store.divert_reasons();
+    let summary = rig.flush().await;
+
+    assert_eq!(
+        (summary.incremental, summary.fallback),
+        (
+            vector["incremental"].as_u64().unwrap() as usize,
+            vector["fallback"].as_u64().unwrap() as usize
+        ),
+        "{summary:?}"
+    );
+    // The divert must come from the new unordered-retained-prefix path, not
+    // any other decline: exactly one divert, bucketed prior_none.
+    let reasons = rig.store.divert_reasons();
+    assert_eq!(
+        reasons.prior_none - reasons_before.prior_none,
+        1,
+        "expected the unordered-prefix divert, got {reasons:?} (was {reasons_before:?})"
+    );
+    assert_eq!(
+        total_diverts(reasons) - total_diverts(reasons_before),
+        1,
+        "exactly one divert expected, got {reasons:?} (was {reasons_before:?})"
+    );
+    rig.window = expected.clone();
+    rig.assert_stored_equals_window("unordered interior full-send heal")
+        .await;
+    // Mirror the Python side: the healed descriptor must attest the sorted
+    // geometry, not just the stored bytes.
+    let desc = rig.store.descriptor(&rig.series).unwrap();
+    assert_eq!(desc.head, Some(expected[0].start), "descriptor head");
+    assert_eq!(desc.second, Some(expected[1].start), "descriptor second");
+    assert_eq!(desc.tail, expected.last().unwrap().start, "descriptor tail");
+}
+
+/// Unordered interior rows outside the suffix token must also divert when
+/// the projected window grows without eviction.
+#[tokio::test]
+async fn shape5_unordered_interior_without_eviction_diverts_and_heals() {
+    let server = match try_start_redis() {
+        Some(server) => server,
+        None => return,
+    };
+    let client = redis::Client::open(format!("redis://127.0.0.1:{}/", server.port)).unwrap();
+    let raw = client.get_multiplexed_async_connection().await.unwrap();
+    redis::cmd("FLUSHALL")
+        .query_async::<()>(&mut raw.clone())
+        .await
+        .unwrap();
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../parity/stream/shape5_interior_order_vectors.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        vectors.as_array().unwrap().len(),
+        2,
+        "new interior vector added: consume it here, do not let Rust ignore it"
+    );
+    let vector = &vectors[1];
+    let capacity = vector["capacity"].as_u64().unwrap() as usize;
+    let initial_count = vector["initial_count"].as_u64().unwrap() as usize;
+    let trim = vector["trim"].as_u64().unwrap() as usize;
+    let mut rig = Rig::seeded(raw, capacity, initial_count).await;
+    let initial = rig.window.clone();
+    let tail = initial.last().unwrap().start;
+    let mut reordered = initial.clone();
+    reordered.swap(
+        vector["swap"][0].as_u64().unwrap() as usize,
+        vector["swap"][1].as_u64().unwrap() as usize,
+    );
+    let missed: Vec<_> = vector["missed_offsets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|offset| candle(tail + offset.as_i64().unwrap() * INTERVAL))
+        .collect();
+    let latest = candle(tail + vector["latest_offset"].as_i64().unwrap() * INTERVAL);
+
+    // The projected head/second and 16-row tail suffix stay unchanged;
+    // the three new closes fit without eviction.
+    //
+    // Interiority: the swapped pair sits behind the head/second pair and
+    // outside the TOKEN_SUFFIX_LEN tail suffix, so the disorder is genuinely
+    // interior and the projected edges are untouched.
+    assert!(
+        initial.windows(2).all(|pair| pair[0].start < pair[1].start),
+        "precondition: the seeded window is ordered"
+    );
+    {
+        let swap0 = vector["swap"][0].as_u64().unwrap() as usize;
+        let swap1 = vector["swap"][1].as_u64().unwrap() as usize;
+        assert!(swap0 >= 2, "swap must sit behind the head/second pair");
+        assert!(
+            swap1 < initial.len() - TOKEN_SUFFIX_LEN,
+            "swap must sit outside the attested tail suffix"
+        );
+    }
+    rig.window = reordered[trim..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest.clone());
+    rig.window.sort_by_key(|c| c.start);
+    let expected = rig.window.clone();
+    // Supply the intentionally unordered pre-image to the planner; `flush`
+    // normally slices the ring as-is.
+    rig.window = reordered[trim..].to_vec();
+    rig.window.extend(missed.iter().cloned());
+    rig.window.push(latest);
+    let reasons_before = rig.store.divert_reasons();
+    let summary = rig.flush().await;
+
+    assert_eq!(
+        (summary.incremental, summary.fallback),
+        (
+            vector["incremental"].as_u64().unwrap() as usize,
+            vector["fallback"].as_u64().unwrap() as usize
+        ),
+        "{summary:?}"
+    );
+    // The divert must come from the new unordered-retained-prefix path, not
+    // any other decline: exactly one divert, bucketed prior_none.
+    let reasons = rig.store.divert_reasons();
+    assert_eq!(
+        reasons.prior_none - reasons_before.prior_none,
+        1,
+        "expected the unordered-prefix divert, got {reasons:?} (was {reasons_before:?})"
+    );
+    assert_eq!(
+        total_diverts(reasons) - total_diverts(reasons_before),
+        1,
+        "exactly one divert expected, got {reasons:?} (was {reasons_before:?})"
+    );
+    rig.window = expected.clone();
+    rig.assert_stored_equals_window("unordered interior without eviction heal")
+        .await;
+    // Mirror the Python side: the healed descriptor must attest the sorted
+    // geometry, not just the stored bytes.
+    let desc = rig.store.descriptor(&rig.series).unwrap();
+    assert_eq!(desc.head, Some(expected[0].start), "descriptor head");
+    assert_eq!(desc.second, Some(expected[1].start), "descriptor second");
+    assert_eq!(desc.tail, expected.last().unwrap().start, "descriptor tail");
 }

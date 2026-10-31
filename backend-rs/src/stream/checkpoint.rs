@@ -1102,6 +1102,17 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         let new_hash = suffix_token(&window[window.len() - tail_len..]);
         let retained_pre_len = width.saturating_sub(1);
         let retained_start = n.checked_sub(retained_pre_len)?;
+        // Public callers can supply an unordered retained prefix that is not
+        // covered by the suffix token or projected-edge checks. CandleStore's
+        // trusted history already guarantees ordering, so keep that path bounded.
+        if !trusted_history
+            && !history[retained_start..]
+                .windows(2)
+                .all(|pair| pair[0].start < pair[1].start)
+        {
+            self.divert_reasons.prior_none += 1;
+            return Some(Plan::Divert);
+        }
         let shape5_edges = (
             encode_candle(&history[retained_start]).ok()?,
             encode_candle(&history[retained_start + 1]).ok()?,
