@@ -109,6 +109,25 @@ impl std::error::Error for ShadowRunError {
     }
 }
 
+fn closed_candles_through_boundary<'a>(
+    window: &'a crate::stream::candle_history_reader::SeriesWindow,
+    timeframe: &str,
+    boundary: i64,
+) -> Vec<&'a crate::stream::models::ClosedCandle> {
+    let interval = crate::stream::timeframes::seconds(timeframe)
+        .expect("closed-row filtering uses a registered timeframe");
+    window
+        .candles
+        .iter()
+        .filter(|candle| {
+            candle
+                .start
+                .checked_add(interval)
+                .is_some_and(|closed_at| closed_at <= boundary)
+        })
+        .collect()
+}
+
 fn select_fresh_closed_candle(
     window: &crate::stream::candle_history_reader::SeriesWindow,
     now: chrono::DateTime<chrono::Utc>,
@@ -118,14 +137,12 @@ fn select_fresh_closed_candle(
     let now_ts = now.timestamp();
     let current_minute_start = now_ts - now_ts.rem_euclid(minute_seconds);
     let max_age = chrono::Duration::seconds(180);
-    let selected = window
-        .candles
-        .iter()
+    let selected = closed_candles_through_boundary(window, "ONE_MINUTE", current_minute_start)
+        .into_iter()
         .filter(|candle| {
             let closed_at = chrono::DateTime::from_timestamp(candle.start + minute_seconds, 0)
                 .expect("validated candle timestamp is representable");
-            closed_at.timestamp() <= current_minute_start
-                && now.signed_duration_since(closed_at) <= max_age
+            now.signed_duration_since(closed_at) <= max_age
         })
         .max_by_key(|candle| candle.start)
         .ok_or_else(|| "no fresh closed ONE_MINUTE candle".to_string())?;
@@ -138,6 +155,13 @@ fn select_fresh_closed_candle(
     Ok(selected)
 }
 
+#[derive(Debug)]
+enum ShadowIndicatorFrameOutcome {
+    Unsupported,
+    NeedsHistory { required: usize, actual: usize },
+    Frame(serde_json::Value),
+}
+
 /// Build the supported RSI-14 take-profit snapshot from the exact closed
 /// FIFTEEN_MINUTE rows passed by the runner. Python's calculator treats the
 /// final supplied row as in-progress, so with closed-only inputs the indicator
@@ -147,7 +171,7 @@ fn build_shadow_indicator_signal_frame(
     raw_config: &serde_json::Map<String, serde_json::Value>,
     candles: &[crate::engine::indicators::Candle],
     current_price: f64,
-) -> Result<Option<serde_json::Value>, String> {
+) -> Result<ShadowIndicatorFrameOutcome, String> {
     use crate::engine::phase_conditions::IndicatorValues;
     use crate::engine::strategy::signal::{build_signal_response, evaluate_phase_conditions};
     use crate::engine::strategy::types::DecisionConfig;
@@ -164,12 +188,12 @@ fn build_shadow_indicator_signal_frame(
             .as_array()
             .is_none_or(|items| !items.is_empty())
     {
-        return Ok(None);
+        return Ok(ShadowIndicatorFrameOutcome::Unsupported);
     }
     // This slice deliberately supports one exact indicator profile. Other
     // profiles retain the runner's existing empty-signal behavior for now.
     let Some(conditions) = config.take_profit_conditions.as_array() else {
-        return Ok(None);
+        return Ok(ShadowIndicatorFrameOutcome::Unsupported);
     };
     if conditions.len() != 1
         || config
@@ -178,20 +202,20 @@ fn build_shadow_indicator_signal_frame(
             .and_then(Value::as_bool)
             .unwrap_or(false)
     {
-        return Ok(None);
+        return Ok(ShadowIndicatorFrameOutcome::Unsupported);
     }
     let condition = &conditions[0];
     if condition.get("type").and_then(Value::as_str) != Some("rsi")
         || condition.get("period").and_then(Value::as_i64) != Some(14)
         || condition.get("timeframe").and_then(Value::as_str) != Some("FIFTEEN_MINUTE")
     {
-        return Ok(None);
+        return Ok(ShadowIndicatorFrameOutcome::Unsupported);
     }
     if candles.len() < 30 {
-        return Err(format!(
-            "FIFTEEN_MINUTE RSI-14 requires at least 30 closed input candles, got {}",
-            candles.len()
-        ));
+        return Ok(ShadowIndicatorFrameOutcome::NeedsHistory {
+            required: 30,
+            actual: candles.len(),
+        });
     }
     let empty = Value::Array(Vec::new());
     let expressions = PhaseExpressions {
@@ -218,7 +242,7 @@ fn build_shadow_indicator_signal_frame(
         Some("long"),
     )
     .map_err(|error| error.0)?;
-    Ok(Some(build_signal_response(
+    Ok(ShadowIndicatorFrameOutcome::Frame(build_signal_response(
         &mut config,
         &indicator_values,
         current_price,
@@ -334,114 +358,138 @@ pub async fn run_shadow_snapshot(
             == Some("indicator_based")
         {
             if let Some(config) = config {
-                let supported =
-                    match build_shadow_indicator_signal_frame(config, &[], current_price) {
-                        Ok(None) => false,
-                        Err(reason)
-                            if reason.starts_with(
-                                "FIFTEEN_MINUTE RSI-14 requires at least 30 closed input candles",
-                            ) =>
-                        {
-                            true
-                        }
-                        Err(reason) => {
-                            return Err(ShadowRunError::Decision(
-                                crate::trader_runtime::RuntimeDecisionError::Configuration(reason),
-                            ));
-                        }
-                        Ok(Some(_)) => {
-                            unreachable!("empty history cannot produce an indicator frame")
-                        }
-                    };
-                if !supported {
-                    None
-                } else {
-                    let indicator_lookbacks = std::collections::BTreeMap::from([(
-                        (product_id.to_owned(), "FIFTEEN_MINUTE".to_string()),
-                        40,
-                    )]);
-                    let indicator_windows =
-                        crate::stream::candle_history_reader::load_history_windows(
-                            db,
-                            &indicator_lookbacks,
-                            &position.exchange_type,
-                            Some(now_ts),
-                        )
-                        .await
-                        .map_err(ShadowRunError::CandleHistory)?;
-                    let key = (product_id.to_owned(), "FIFTEEN_MINUTE".to_string());
-                    let window = indicator_windows.get(&key).ok_or_else(|| {
-                    ShadowRunError::Decision(
-                        crate::trader_runtime::RuntimeDecisionError::Configuration(format!(
-                            "open position {} has no FIFTEEN_MINUTE indicator history for {} on {}",
-                            position.id, product_id, position.exchange_type
-                        )),
-                    )
-                })?;
-                    let closed = window.candles.last().ok_or_else(|| {
+                match build_shadow_indicator_signal_frame(config, &[], current_price).map_err(
+                    |reason| {
                         ShadowRunError::Decision(
-                            crate::trader_runtime::RuntimeDecisionError::Configuration(
-                                "FIFTEEN_MINUTE indicator history is empty".into(),
-                            ),
+                            crate::trader_runtime::RuntimeDecisionError::Configuration(reason),
+                        )
+                    },
+                )? {
+                    ShadowIndicatorFrameOutcome::Unsupported => None,
+                    ShadowIndicatorFrameOutcome::NeedsHistory { required, .. } => {
+                        let indicator_lookbacks = std::collections::BTreeMap::from([(
+                            (product_id.to_owned(), "FIFTEEN_MINUTE".to_string()),
+                            42,
+                        )]);
+                        let indicator_windows =
+                            crate::stream::candle_history_reader::load_history_windows(
+                                db,
+                                &indicator_lookbacks,
+                                &position.exchange_type,
+                                Some(now_ts),
+                            )
+                            .await
+                            .map_err(ShadowRunError::CandleHistory)?;
+                        let key = (product_id.to_owned(), "FIFTEEN_MINUTE".to_string());
+                        let window = indicator_windows.get(&key).ok_or_else(|| {
+                        ShadowRunError::Decision(
+                            crate::trader_runtime::RuntimeDecisionError::Configuration(format!(
+                                "open position {} has no FIFTEEN_MINUTE indicator history for {} on {}",
+                                position.id, product_id, position.exchange_type
+                            )),
                         )
                     })?;
-                    if window
-                        .rejected_starts
-                        .iter()
-                        .any(|start| *start > closed.start)
-                    {
-                        return Err(ShadowRunError::Decision(
-                            crate::trader_runtime::RuntimeDecisionError::Configuration(
-                                "newer FIFTEEN_MINUTE indicator candle was rejected".into(),
-                            ),
-                        ));
-                    }
-                    use rust_decimal::prelude::ToPrimitive;
-                    let candles = window
-                        .candles
-                        .iter()
-                        .map(|candle| {
-                            let converted = crate::engine::indicators::Candle {
-                                high: candle.high.to_f64().ok_or("non-finite candle high")?,
-                                low: candle.low.to_f64().ok_or("non-finite candle low")?,
-                                close: candle.close.to_f64().ok_or("non-finite candle close")?,
-                                volume: candle.volume.to_f64().ok_or("non-finite candle volume")?,
-                                synthetic: candle.synthetic,
-                                synthetic_count: candle.synthetic_count,
-                                synthetic_total: candle.synthetic_total,
-                            };
-                            if [
-                                converted.high,
-                                converted.low,
-                                converted.close,
-                                converted.volume,
-                            ]
+                        let interval = crate::stream::timeframes::seconds("FIFTEEN_MINUTE")
+                            .expect("FIFTEEN_MINUTE is a registered timeframe");
+                        let boundary = now_ts - now_ts.rem_euclid(interval);
+                        // This is shared with the captured-close selector: only rows
+                        // whose end is at or before the current timeframe boundary
+                        // enter the closed-only indicator window.
+                        let mut closed_history =
+                            closed_candles_through_boundary(window, "FIFTEEN_MINUTE", boundary);
+                        if closed_history.len() > 40 {
+                            let keep_from = closed_history.len() - 40;
+                            closed_history.drain(..keep_from);
+                        }
+                        let newest_closed = closed_history.last().copied();
+                        if window.rejected_starts.iter().any(|start| {
+                            start
+                                .checked_add(interval)
+                                .is_some_and(|closed_at| closed_at <= boundary)
+                                && newest_closed.is_none_or(|newest| *start > newest.start)
+                        }) {
+                            return Err(ShadowRunError::Decision(
+                                crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                    "newer FIFTEEN_MINUTE indicator candle was rejected".into(),
+                                ),
+                            ));
+                        }
+                        if closed_history.len() < required {
+                            return Err(ShadowRunError::Decision(
+                                crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                    format!(
+                                        "FIFTEEN_MINUTE RSI-14 requires at least {required} closed input candles, got {}",
+                                        closed_history.len()
+                                    ),
+                                ),
+                            ));
+                        }
+                        use rust_decimal::prelude::ToPrimitive;
+                        let candles = closed_history
                             .iter()
-                            .any(|number| !number.is_finite())
-                            {
-                                return Err("non-finite FIFTEEN_MINUTE candle".to_string());
-                            }
-                            Ok(converted)
-                        })
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|error| {
+                            .map(|candle| {
+                                let converted = crate::engine::indicators::Candle {
+                                    high: candle.high.to_f64().ok_or("non-finite candle high")?,
+                                    low: candle.low.to_f64().ok_or("non-finite candle low")?,
+                                    close: candle
+                                        .close
+                                        .to_f64()
+                                        .ok_or("non-finite candle close")?,
+                                    volume: candle
+                                        .volume
+                                        .to_f64()
+                                        .ok_or("non-finite candle volume")?,
+                                    synthetic: candle.synthetic,
+                                    synthetic_count: candle.synthetic_count,
+                                    synthetic_total: candle.synthetic_total,
+                                };
+                                if [
+                                    converted.high,
+                                    converted.low,
+                                    converted.close,
+                                    converted.volume,
+                                ]
+                                .iter()
+                                .any(|number| !number.is_finite())
+                                {
+                                    return Err("non-finite FIFTEEN_MINUTE candle".to_string());
+                                }
+                                Ok(converted)
+                            })
+                            .collect::<Result<Vec<_>, _>>()
+                            .map_err(|error| {
+                                ShadowRunError::Decision(
+                                    crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                        error,
+                                    ),
+                                )
+                            })?;
+                        match build_shadow_indicator_signal_frame(config, &candles, current_price)
+                            .map_err(|error| {
                             ShadowRunError::Decision(
                                 crate::trader_runtime::RuntimeDecisionError::Configuration(error),
                             )
-                        })?;
-                    build_shadow_indicator_signal_frame(config, &candles, current_price)
-                        .map_err(|error| {
-                            ShadowRunError::Decision(
-                                crate::trader_runtime::RuntimeDecisionError::Configuration(error),
-                            )
-                        })?
-                        .map(|signal| {
-                            (
+                        })? {
+                            ShadowIndicatorFrameOutcome::Frame(signal) => Some((
                                 signal,
-                                window.candles.len(),
-                                window.candles[window.candles.len() - 2].start,
-                            )
-                        })
+                                closed_history.len(),
+                                closed_history[closed_history.len() - 2].start,
+                            )),
+                            ShadowIndicatorFrameOutcome::Unsupported => None,
+                            ShadowIndicatorFrameOutcome::NeedsHistory { actual, .. } => {
+                                return Err(ShadowRunError::Decision(
+                                    crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                        format!(
+                                            "unexpected short indicator history after validation: {actual}"
+                                        ),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    ShadowIndicatorFrameOutcome::Frame(_) => {
+                        unreachable!("empty history cannot produce an indicator frame")
+                    }
                 }
             } else {
                 None
@@ -611,6 +659,7 @@ mod captured_candle_selection_tests {
 
 #[cfg(test)]
 mod shadow_indicator_frame_tests {
+    use super::ShadowIndicatorFrameOutcome;
     use super::build_shadow_indicator_signal_frame;
     use crate::engine::indicators::Candle;
     use serde_json::{Map, Value};
@@ -636,12 +685,21 @@ mod shadow_indicator_frame_tests {
     #[test]
     fn rsi_frame_refuses_29_candles_and_accepts_the_30_candle_minimum() {
         let (config, candles) = fixture();
-        assert!(build_shadow_indicator_signal_frame(&config, &candles[..29], 10.0).is_err());
-        assert!(
-            build_shadow_indicator_signal_frame(&config, &candles[..30], 10.0)
-                .expect("30 candles meet the analyzer threshold")
-                .is_some()
-        );
+        assert!(matches!(
+            build_shadow_indicator_signal_frame(&config, &candles[..29], 10.0),
+            Ok(ShadowIndicatorFrameOutcome::NeedsHistory {
+                required: 30,
+                actual: 29
+            })
+        ));
+        assert!(matches!(
+            build_shadow_indicator_signal_frame(&config, &candles[..30], 10.0),
+            Ok(ShadowIndicatorFrameOutcome::Frame(_))
+        ));
+        assert!(matches!(
+            build_shadow_indicator_signal_frame(&Map::new(), &candles, 10.0),
+            Ok(ShadowIndicatorFrameOutcome::Unsupported)
+        ));
     }
 
     #[test]
@@ -655,9 +713,12 @@ mod shadow_indicator_frame_tests {
             candles.len(),
             fixture_value["expected"]["input_candle_count"]
         );
-        let response = build_shadow_indicator_signal_frame(&config, &candles, 105.0)
-            .expect("supported golden config")
-            .expect("supported RSI frame");
+        let ShadowIndicatorFrameOutcome::Frame(response) =
+            build_shadow_indicator_signal_frame(&config, &candles, 105.0)
+                .expect("supported golden config")
+        else {
+            panic!("supported RSI frame")
+        };
         for key in [
             "FIFTEEN_MINUTE_rsi_14",
             "prev_FIFTEEN_MINUTE_rsi_14",
@@ -687,5 +748,14 @@ mod shadow_indicator_frame_tests {
             candles.len() - 2,
             "closed-only mode treats the last supplied closed row as in-progress"
         );
+    }
+
+    #[test]
+    fn python_golden_generator_reproduces_the_committed_fixture() {
+        let status = std::process::Command::new("python3")
+            .args(["../parity/golden/gen_shadow_indicator_signal.py", "--check"])
+            .status()
+            .expect("launch Python oracle generator");
+        assert!(status.success(), "Python oracle generator --check failed");
     }
 }
