@@ -30,3 +30,8 @@ class TradeContext:
     # (e.g. a FULL-mode pair pool exhausted by sibling deals). Threaded into the
     # strategy's budget-blocker message so the persisted reason explains it.
     budget_note: Optional[str] = None
+    # What the entry volume gate saw for this pair evaluation. Carried from
+    # the preflight to position creation and stored in the position's
+    # strategy_config_snapshot under "entry_volume_gate". None until the
+    # preflight evaluates the gate for this evaluation.
+    entry_volume_gate_audit: Optional[dict] = None
