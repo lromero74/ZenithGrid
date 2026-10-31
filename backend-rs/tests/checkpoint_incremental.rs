@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use zenith::stream::checkpoint::{
     CandleCheckpointStore, CheckpointFlushSummary, DivertReasons, FlushMode, Namespace,
-    decode_candle, encode_candle,
+    TOKEN_SUFFIX_LEN, decode_candle, encode_candle,
 };
 use zenith::stream::models::ClosedCandle;
 
@@ -2087,6 +2087,11 @@ async fn shape5_unordered_interior_retained_window_diverts_and_heals() {
         "../../parity/stream/shape5_interior_order_vectors.json"
     ))
     .unwrap();
+    assert_eq!(
+        vectors.as_array().unwrap().len(),
+        2,
+        "new interior vector added: consume it here, do not let Rust ignore it"
+    );
     let vector = &vectors[0];
     let capacity = vector["capacity"].as_u64().unwrap() as usize;
     let initial_count = vector["initial_count"].as_u64().unwrap() as usize;
@@ -2109,6 +2114,23 @@ async fn shape5_unordered_interior_retained_window_diverts_and_heals() {
 
     // Evict three rows while retaining the swapped interior pair. The projected
     // head/second and the attested 16-row tail suffix remain unchanged.
+    //
+    // Interiority: the swapped pair sits behind the head/second pair and
+    // outside the TOKEN_SUFFIX_LEN tail suffix, so the disorder is genuinely
+    // interior and the projected edges are untouched.
+    assert!(
+        initial.windows(2).all(|pair| pair[0].start < pair[1].start),
+        "precondition: the seeded window is ordered"
+    );
+    {
+        let swap0 = vector["swap"][0].as_u64().unwrap() as usize;
+        let swap1 = vector["swap"][1].as_u64().unwrap() as usize;
+        assert!(swap0 >= 2, "swap must sit behind the head/second pair");
+        assert!(
+            swap1 < initial.len() - TOKEN_SUFFIX_LEN,
+            "swap must sit outside the attested tail suffix"
+        );
+    }
     rig.window = reordered[trim..].to_vec();
     rig.window.extend(missed.iter().cloned());
     rig.window.push(latest.clone());
@@ -2119,6 +2141,7 @@ async fn shape5_unordered_interior_retained_window_diverts_and_heals() {
     rig.window = reordered[trim..].to_vec();
     rig.window.extend(missed.iter().cloned());
     rig.window.push(latest);
+    let reasons_before = rig.store.divert_reasons();
     let summary = rig.flush().await;
 
     assert_eq!(
@@ -2129,9 +2152,28 @@ async fn shape5_unordered_interior_retained_window_diverts_and_heals() {
         ),
         "{summary:?}"
     );
+    // The divert must come from the new unordered-retained-prefix path, not
+    // any other decline: exactly one divert, bucketed prior_none.
+    let reasons = rig.store.divert_reasons();
+    assert_eq!(
+        reasons.prior_none - reasons_before.prior_none,
+        1,
+        "expected the unordered-prefix divert, got {reasons:?} (was {reasons_before:?})"
+    );
+    assert_eq!(
+        total_diverts(reasons) - total_diverts(reasons_before),
+        1,
+        "exactly one divert expected, got {reasons:?} (was {reasons_before:?})"
+    );
     rig.window = expected.clone();
     rig.assert_stored_equals_window("unordered interior full-send heal")
         .await;
+    // Mirror the Python side: the healed descriptor must attest the sorted
+    // geometry, not just the stored bytes.
+    let desc = rig.store.descriptor(&rig.series).unwrap();
+    assert_eq!(desc.head, Some(expected[0].start), "descriptor head");
+    assert_eq!(desc.second, Some(expected[1].start), "descriptor second");
+    assert_eq!(desc.tail, expected.last().unwrap().start, "descriptor tail");
 }
 
 /// Unordered interior rows outside the suffix token must also divert when
@@ -2152,6 +2194,11 @@ async fn shape5_unordered_interior_without_eviction_diverts_and_heals() {
         "../../parity/stream/shape5_interior_order_vectors.json"
     ))
     .unwrap();
+    assert_eq!(
+        vectors.as_array().unwrap().len(),
+        2,
+        "new interior vector added: consume it here, do not let Rust ignore it"
+    );
     let vector = &vectors[1];
     let capacity = vector["capacity"].as_u64().unwrap() as usize;
     let initial_count = vector["initial_count"].as_u64().unwrap() as usize;
@@ -2174,6 +2221,23 @@ async fn shape5_unordered_interior_without_eviction_diverts_and_heals() {
 
     // The projected head/second and 16-row tail suffix stay unchanged;
     // the three new closes fit without eviction.
+    //
+    // Interiority: the swapped pair sits behind the head/second pair and
+    // outside the TOKEN_SUFFIX_LEN tail suffix, so the disorder is genuinely
+    // interior and the projected edges are untouched.
+    assert!(
+        initial.windows(2).all(|pair| pair[0].start < pair[1].start),
+        "precondition: the seeded window is ordered"
+    );
+    {
+        let swap0 = vector["swap"][0].as_u64().unwrap() as usize;
+        let swap1 = vector["swap"][1].as_u64().unwrap() as usize;
+        assert!(swap0 >= 2, "swap must sit behind the head/second pair");
+        assert!(
+            swap1 < initial.len() - TOKEN_SUFFIX_LEN,
+            "swap must sit outside the attested tail suffix"
+        );
+    }
     rig.window = reordered[trim..].to_vec();
     rig.window.extend(missed.iter().cloned());
     rig.window.push(latest.clone());
@@ -2184,6 +2248,7 @@ async fn shape5_unordered_interior_without_eviction_diverts_and_heals() {
     rig.window = reordered[trim..].to_vec();
     rig.window.extend(missed.iter().cloned());
     rig.window.push(latest);
+    let reasons_before = rig.store.divert_reasons();
     let summary = rig.flush().await;
 
     assert_eq!(
@@ -2194,7 +2259,26 @@ async fn shape5_unordered_interior_without_eviction_diverts_and_heals() {
         ),
         "{summary:?}"
     );
+    // The divert must come from the new unordered-retained-prefix path, not
+    // any other decline: exactly one divert, bucketed prior_none.
+    let reasons = rig.store.divert_reasons();
+    assert_eq!(
+        reasons.prior_none - reasons_before.prior_none,
+        1,
+        "expected the unordered-prefix divert, got {reasons:?} (was {reasons_before:?})"
+    );
+    assert_eq!(
+        total_diverts(reasons) - total_diverts(reasons_before),
+        1,
+        "exactly one divert expected, got {reasons:?} (was {reasons_before:?})"
+    );
     rig.window = expected.clone();
     rig.assert_stored_equals_window("unordered interior without eviction heal")
         .await;
+    // Mirror the Python side: the healed descriptor must attest the sorted
+    // geometry, not just the stored bytes.
+    let desc = rig.store.descriptor(&rig.series).unwrap();
+    assert_eq!(desc.head, Some(expected[0].start), "descriptor head");
+    assert_eq!(desc.second, Some(expected[1].start), "descriptor second");
+    assert_eq!(desc.tail, expected.last().unwrap().start, "descriptor tail");
 }
