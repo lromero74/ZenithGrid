@@ -192,7 +192,7 @@ def _telemetry_sample():
     return {
         "incremental": 10, "diverted": 1, "forced": 0, "healed": 1,
         "full": 0, "set": 0, "eval_bytes": 2048, "eval_batches": 4,
-        "eval_usec_total": 900,
+        "eval_usec_total": 900, "full_deferred": 0, "full_deferred_bytes": 0,
         "prior_none_by_shape": {"1": 0, "3": 0, "4": 0, "5": 0},
         "divert_reasons": {
             "no_history_key": 0, "short_history": 0, "tail_mismatch": 0,
