@@ -96,6 +96,77 @@ class TestRateLimitFunctionality:
         public_market_data._public_rate_limit_cooldown_until = 0.0
         public_market_data._priority_request_waiters = 0
 
+    def test_public_requests_reuse_client_within_event_loop(self):
+        from app.coinbase_api import public_market_data
+
+        response = mock.MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"ok": True}
+        response.raise_for_status = mock.MagicMock()
+        client = mock.AsyncMock()
+        client.__aenter__ = mock.AsyncMock(return_value=client)
+        client.__aexit__ = mock.AsyncMock(return_value=False)
+        client.get = mock.AsyncMock(return_value=response)
+
+        async def run_requests():
+            tier_token = public_market_data.public_request_tier.set(public_market_data.TIER_HELD)
+            try:
+                with mock.patch(
+                    "app.coinbase_api.public_market_data.httpx.AsyncClient",
+                    return_value=client,
+                ) as client_factory:
+                    assert await public_market_data._public_request("/first") == {"ok": True}
+                    assert await public_market_data._public_request("/second") == {"ok": True}
+                    assert client_factory.call_count == 1
+                    assert client.get.await_count == 2
+                    limits = client_factory.call_args.kwargs["limits"]
+                    assert limits.max_connections == public_market_data.PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+                    assert limits.max_keepalive_connections == public_market_data.PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+            finally:
+                public_market_data.public_request_tier.reset(tier_token)
+
+        asyncio.run(run_requests())
+
+    def test_public_clients_are_isolated_between_event_loops(self):
+        from app.coinbase_api import public_market_data
+
+        first_client = mock.AsyncMock()
+        second_client = mock.AsyncMock()
+
+        async def get_client():
+            return public_market_data._get_public_market_data_client()
+
+        with mock.patch(
+            "app.coinbase_api.public_market_data.httpx.AsyncClient",
+            side_effect=[first_client, second_client],
+        ) as client_factory:
+            first = asyncio.run(get_client())
+            second = asyncio.run(get_client())
+
+        assert first is first_client
+        assert second is second_client
+        assert first is not second
+        assert client_factory.call_count == 2
+
+    def test_close_public_client_closes_and_removes_current_loop_client(self):
+        from app.coinbase_api import public_market_data
+
+        client = mock.AsyncMock()
+        client.is_closed = False
+
+        async def close_client():
+            assert public_market_data._get_public_market_data_client() is client
+            await public_market_data.close_public_market_data_clients()
+
+        with mock.patch(
+            "app.coinbase_api.public_market_data.httpx.AsyncClient",
+            return_value=client,
+        ):
+            asyncio.run(close_client())
+
+        client.aclose.assert_awaited_once()
+        assert not public_market_data._PUBLIC_HTTP_CLIENTS
+
     def test_rate_limit_slot_reserved_before_sleep(self):
         """
         _last_request_time must be advanced (slot reserved) BEFORE
