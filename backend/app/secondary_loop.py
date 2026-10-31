@@ -93,6 +93,10 @@ def start_secondary_loop():
     # Must run inside the secondary loop so asyncpg binds to it.
     future = asyncio.run_coroutine_threadsafe(_init_secondary_engine(), _loop)
     future.result(timeout=30)  # Block until engine is ready
+    # Opt the secondary loop into the shared public-market-data pool (closed
+    # in stop_secondary_loop via close_public_market_data_clients).
+    from app.coinbase_api.public_market_data import register_public_market_data_loop
+    register_public_market_data_loop(_loop)
     logger.info("Secondary event loop started (Tier 2/3 tasks)")
 
 

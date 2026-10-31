@@ -109,6 +109,7 @@ class TestRateLimitFunctionality:
         client.get = mock.AsyncMock(return_value=response)
 
         async def run_requests():
+            public_market_data.register_public_market_data_loop()
             tier_token = public_market_data.public_request_tier.set(public_market_data.TIER_HELD)
             try:
                 with mock.patch(
@@ -134,6 +135,7 @@ class TestRateLimitFunctionality:
         second_client = mock.AsyncMock()
 
         async def get_client():
+            public_market_data.register_public_market_data_loop()
             return public_market_data._get_public_market_data_client()
 
         with mock.patch(
@@ -155,6 +157,7 @@ class TestRateLimitFunctionality:
         client.is_closed = False
 
         async def close_client():
+            public_market_data.register_public_market_data_loop()
             assert public_market_data._get_public_market_data_client() is client
             await public_market_data.close_public_market_data_clients()
             # Scope the removal assertion to this loop: other tests may leave

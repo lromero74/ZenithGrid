@@ -629,6 +629,7 @@
     },
     "functions": [
       "_get_public_market_data_client",
+      "_new_public_market_data_client",
       "_notify_public_rate_limit",
       "_public_request",
       "bulk_prices_for_products",
@@ -644,7 +645,9 @@
       "get_ticker",
       "held_position_requests",
       "list_products",
-      "subscribe_public_rate_limits"
+      "register_public_market_data_loop",
+      "subscribe_public_rate_limits",
+      "unregister_public_market_data_loop"
     ]
   },
   "backend/app/coinbase_api/transaction_api.py": {
