@@ -478,6 +478,25 @@ async fn run_shadow_snapshot_emits_python_parity_indicator_frame_for_one_paper_p
         .await
         .expect("insert Python oracle history");
     }
+    // The history reader can return the current forming bar and a future row.
+    // Neither belongs in the closed-only oracle window, even though both are
+    // on the correct product and exchange.
+    for (start, close) in [
+        (current_fifteen_minute, 999.0),
+        (current_fifteen_minute + 900, 888.0),
+    ] {
+        sqlx::query(
+            "INSERT INTO trading.stream_candle_history \
+             (exchange, product_id, timeframe, start, open, high, low, close, volume, trade_count, \
+              is_synthetic, synthetic_count, synthetic_total) \
+             VALUES ('shadow-indicator-main', 'BTC-USD', 'FIFTEEN_MINUTE', $1, $2, $2, $2, $2, 999, 1, false, 0, 0)",
+        )
+        .bind(start)
+        .bind(close)
+        .execute(&pool)
+        .await
+        .expect("insert same-exchange forming/future decoy");
+    }
     // Same pair, other venue, newer start and a close that would radically
     // alter RSI if the history query lost its exchange scope.
     sqlx::query(
@@ -491,6 +510,25 @@ async fn run_shadow_snapshot_emits_python_parity_indicator_frame_for_one_paper_p
     .await
     .expect("insert other-exchange RSI decoy");
 
+    let decoy_window = zenith::stream::candle_history_reader::load_history_windows(
+        &pool,
+        &std::collections::BTreeMap::from([(
+            ("BTC-USD".to_string(), "FIFTEEN_MINUTE".to_string()),
+            42,
+        )]),
+        "shadow-indicator-main",
+        Some(now),
+    )
+    .await
+    .expect("read the indicator fixture window");
+    let loaded_starts = &decoy_window[&("BTC-USD".to_string(), "FIFTEEN_MINUTE".to_string())]
+        .candles
+        .iter()
+        .map(|candle| candle.start)
+        .collect::<Vec<_>>();
+    assert!(loaded_starts.contains(&current_fifteen_minute));
+    assert!(loaded_starts.contains(&(current_fifteen_minute + 900)));
+
     let dir = tempfile::tempdir().expect("tempdir");
     let journal = dir.path().join("shadow.jsonl");
     let emitted = run_shadow_snapshot(&pool, 7, &journal)
@@ -503,6 +541,10 @@ async fn run_shadow_snapshot_emits_python_parity_indicator_frame_for_one_paper_p
     assert_eq!(records.len(), 1);
     let record = &records[0];
     let expected = &fixture["expected"]["indicators"];
+    assert_eq!(
+        record.payload["indicator_frame"]["input_candle_count"], 40,
+        "forming and future rows must not enter the closed-only indicator input"
+    );
     for key in [
         "FIFTEEN_MINUTE_rsi_14",
         "prev_FIFTEEN_MINUTE_rsi_14",
