@@ -150,13 +150,16 @@ def _accumulate_gemini_usage(usage: TokenUsage, response: Any) -> None:
     """Sum a Gemini response's usage into the running tally.
 
     Gemini exposes `response.usage_metadata.prompt_token_count` and
-    `candidates_token_count`. Missing fields are treated as 0 so stubbed
-    test responses don't need to stub usage.
+    `candidates_token_count`. Gemini 2.5 "thinking" tokens
+    (`thoughts_token_count`) are billed as output, so they count toward
+    output. Missing/None fields are treated as 0 so stubbed test responses
+    don't need to stub usage.
     """
     u = getattr(response, "usage_metadata", None)
     if u is None:
         return
     usage.add(
         getattr(u, "prompt_token_count", 0),
-        getattr(u, "candidates_token_count", 0),
+        (getattr(u, "candidates_token_count", 0) or 0)
+        + (getattr(u, "thoughts_token_count", 0) or 0),
     )
