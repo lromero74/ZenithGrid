@@ -565,3 +565,164 @@ async def test_nan_max_spread_blocks():
         blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
         assert blocked is True, bad
         assert "spread" in reason.lower(), bad
+
+
+# ---------------------------------------------------------------------------
+# Venue-scoped 7d-median cache + midnight roll (Terra BLOCKING)
+# ---------------------------------------------------------------------------
+
+class _CoinbaseLikeExchange:
+    """Fake whose candles come from the Coinbase venue."""
+
+    def __init__(self, daily_base_volumes):
+        from unittest.mock import AsyncMock
+
+        self.get_candles = AsyncMock(side_effect=self._candles)
+        self._volumes = list(daily_base_volumes)
+        self.get_product_stats = AsyncMock(return_value={"quote_volume_24h": 25_643_000})
+
+    async def _candles(self, product_id, start, end, granularity):
+        import time as _time
+
+        now = int(_time.time())
+        midnight = now - (now % 86400)
+        return [
+            {
+                "start": midnight - (len(self._volumes) - 1 - i) * 86400,
+                "low": 99.0, "high": 101.0, "open": 100.0, "close": 100.0,
+                "volume": vol,
+            }
+            for i, vol in enumerate(self._volumes)
+        ]
+
+
+class _BybitLikeExchange(_CoinbaseLikeExchange):
+    """Fake whose candles come from the Bybit venue."""
+
+
+class _PaperLikeExchange:
+    """Paper double delegating candles to its real client (or Coinbase)."""
+
+    def __init__(self, real_client=None):
+        from unittest.mock import AsyncMock
+
+        self.real_client = real_client
+        self.get_product_stats = AsyncMock(return_value={"quote_volume_24h": 25_643_000})
+
+    async def get_candles(self, product_id, start, end, granularity):
+        if self.real_client is not None:
+            return await self.real_client.get_candles(product_id, start, end, granularity)
+        return await _CoinbaseLikeExchange([])._candles(product_id, start, end, granularity)
+
+
+@pytest.mark.asyncio
+async def test_distinct_venues_do_not_share_median():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    coinbase = _CoinbaseLikeExchange([10_000.0] * 8)
+    bybit = _BybitLikeExchange([1_000_000.0] * 8)
+    config = {"min_daily_volume": 6_000_000.0, "volume_gate_use_7d_median": True}
+    coin_blocked, _, coin_audit = await evaluate_entry_volume_gate(coinbase, "ETH-USDC", config)
+    bybit_blocked, _, bybit_audit = await evaluate_entry_volume_gate(bybit, "ETH-USDC", config)
+    assert coin_blocked is True
+    assert bybit_blocked is False
+    assert coin_audit["median_7d_quote_volume"] == pytest.approx(10_000.0 * 100.0)
+    assert bybit_audit["median_7d_quote_volume"] == pytest.approx(1_000_000.0 * 100.0)
+    # Re-query: no cross-contamination in either direction.
+    _, _, coin_audit2 = await evaluate_entry_volume_gate(coinbase, "ETH-USDC", config)
+    assert coin_audit2["median_7d_quote_volume"] == pytest.approx(10_000.0 * 100.0)
+
+
+@pytest.mark.asyncio
+async def test_paper_shares_coinbase_venue_key():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    real = _CoinbaseLikeExchange([10_000.0] * 8)
+    paper = _PaperLikeExchange(real_client=real)
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+    await evaluate_entry_volume_gate(paper, "ETH-USDC", config)
+    calls_after_paper = real.get_candles.await_count
+    await evaluate_entry_volume_gate(real, "ETH-USDC", config)
+    assert real.get_candles.await_count == calls_after_paper, "paper+real must share one cache entry"
+
+
+@pytest.mark.asyncio
+async def test_unknown_client_gets_collision_free_key():
+    from app.utils.entry_gates import market_data_venue
+
+    class _WeirdFeed:
+        pass
+
+    first, second = _WeirdFeed(), _WeirdFeed()
+    assert market_data_venue(first) != market_data_venue(second)
+    assert "unknown" in market_data_venue(first)
+
+
+@pytest.mark.asyncio
+async def test_venue_key_never_carries_account_data():
+    from app.utils.entry_gates import market_data_venue
+
+    exchange = _CoinbaseLikeExchange([10_000.0] * 8)
+    exchange.user_id = 1
+    exchange.account_id = 999
+    exchange.bot_strategy_config = {"secret": "x"}
+    venue = market_data_venue(exchange)
+    assert venue == "coinbase"
+    assert "1" not in venue and "999" not in venue and "secret" not in venue
+
+
+@pytest.mark.asyncio
+async def test_median_cache_rolls_at_utc_midnight(monkeypatch):
+    import app.utils.entry_gates as gates
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    day = 20_000
+    t_before = day * 86400 - 60
+    t_after = day * 86400 + 60
+    # Nine daily candles for days D-8..D; at 23:59 the completed set is
+    # D-8..D-2 (median 3M), after midnight D-8..D-1 drops D-8 and gains the
+    # fresh D-1 (median 4M).
+    vols = [500_000.0, 1_000_000.0, 2_000_000.0, 3_000_000.0, 4_000_000.0,
+            5_000_000.0, 6_000_000.0, 7_000_000.0, 900_000_000.0]
+
+    async def _candles(product_id, start, end, granularity):
+        return [
+            {
+                "start": (day - 8 + i) * 86400,
+                "low": 99.0, "high": 101.0, "open": 100.0, "close": 100.0,
+                "volume": vol,
+            }
+            for i, vol in enumerate(vols)
+        ]
+
+    from unittest.mock import AsyncMock
+
+    exchange = _CoinbaseLikeExchange(vols)
+    exchange.get_candles = AsyncMock(side_effect=_candles)
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+
+    monkeypatch.setattr(gates, "utcnow_epoch", lambda: float(t_before))
+    _, _, before = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert before["median_7d_quote_volume"] == pytest.approx(3_000_000.0 * 100.0)
+
+    monkeypatch.setattr(gates, "utcnow_epoch", lambda: float(t_after))
+    _, _, after = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert after["median_7d_quote_volume"] == pytest.approx(4_000_000.0 * 100.0)
+    assert exchange.get_candles.await_count == 2, "midnight must not reuse the prior entry"
+
+
+@pytest.mark.asyncio
+async def test_median_cache_hits_within_same_day(monkeypatch):
+    import app.utils.entry_gates as gates
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    from unittest.mock import AsyncMock
+
+    exchange = _CoinbaseLikeExchange([10_000.0] * 8)
+    exchange.get_candles = AsyncMock(wraps=exchange.get_candles)
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+
+    monkeypatch.setattr(gates, "utcnow_epoch", lambda: float(20_000 * 86400 + 3600))
+    await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert exchange.get_candles.await_count == 1
