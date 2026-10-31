@@ -76,8 +76,8 @@ async def plan_chunked_exit(
 
     ``progress`` is caller-side ``get_exit_progress`` output (same pattern as
     the slippage inputs: this module does no DB reads). When it shows sold
-    chunks, an unchanged remainder, and a last fill older than the optional
-    ``chunk_stall_minutes`` config (default 30), the plan holds as stalled.
+    chunks and a last fill older than the optional ``chunk_stall_minutes``
+    config (default 30), the plan holds as stalled.
     """
     try:
         book = await fetch_sell_book(exchange, product_id)
@@ -102,20 +102,22 @@ async def plan_chunked_exit(
     if 0 < total < min_base:
         return 0.0, (f"Chunked exit paused: dust remainder {total} "
                      f"below minimum {min_base} — chunking complete")
-    # Stall signal: chunks were sold but the remainder has not shrunk since
-    # the last recorded chunk and no fill has landed within chunk_stall_minutes
-    # (optional bot/strategy config, default 30). Pure signal — still holds.
+    # Stall signal: chunks were sold but no fill has landed within
+    # chunk_stall_minutes (optional bot/strategy config, default 30). A fill
+    # records a partial_sell, so last_chunk_at is the progress signal
+    # (progress["remaining_base"] is always the live total_base_acquired,
+    # identical to ``total`` here, so comparing the two is a tautology and
+    # carries no stall information). Pure signal — still holds.
     if progress:
         try:
             stall_raw = config.get("chunk_stall_minutes", 30)
             stall_minutes = float(30 if stall_raw is None else stall_raw)
-            prog_remaining = float(progress.get("remaining_base"))
             prog_chunks = int(progress.get("chunks") or 0)
             last_chunk_at = progress.get("last_chunk_at")
             last_naive = (last_chunk_at.replace(tzinfo=None) if last_chunk_at.tzinfo
                           else last_chunk_at)
             age_minutes = (utcnow() - last_naive).total_seconds() / 60.0
-            if prog_chunks > 0 and prog_remaining == total and age_minutes > stall_minutes:
+            if prog_chunks > 0 and age_minutes > stall_minutes:
                 return 0.0, (f"Chunked exit paused: stalled — no fill progress since "
                              f"{last_chunk_at} ({prog_chunks} chunks sold)")
         except (TypeError, ValueError, AttributeError):
