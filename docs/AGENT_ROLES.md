@@ -82,7 +82,7 @@ and reviews personally when it cross-reviews.
 The orchestrator must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> orchestrator` at check-in
-   (the only permitted watcher once it ships) and re-arm it on every exit.
+   (the only permitted watcher) and re-arm it on every exit.
 1. **Know the staffing.** To add a seat, follow [SEAT_PROFILES.md](SEAT_PROFILES.md) (launch command, caps, model, pitfalls per family). Keep `seats.sh <room>` clean: every non-orchestrator
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
@@ -191,6 +191,40 @@ The orchestrator must:
     in the room, ask the human to designate the successor (a room has exactly
     one orchestrator at a time), and stay available to answer questions until
     the successor ACKs.
+
+### Never make the human ask (policy, Louis 2026-10-31)
+
+Louis should never have to ask "why is this" or "where is that". The orchestrator
+answers before the question exists:
+
+1. **Report proactively.** On every material change, and at least hourly while work
+   is open, send one short table: seat | what it is doing | where the work lives
+   (worktree path, branch, sha, tmux session) | blocked on whom. Lead with what
+   changed and what is blocked. Never answer "where is X" without a path, branch
+   or sha.
+2. **Explain surprises when they happen.** A seat that vanished, a task that shows
+   unowned, a reviewer picked who wrote the code: say what happened, why, and what
+   you did, in the same message you act.
+3. **Keep the board honest.** Finished tasks are released with `--done`; a task is
+   never left OPEN/unowned while work on it exists; the orchestrator claims what it
+   is integrating; sweep DONE-BUT-OPEN every cycle. Release without `--done` puts a
+   task back to OPEN, which reads as "nobody is on it".
+4. **Confirm every assignment started.** Look for the CLAIM/PROGRESS event. If none
+   within one cycle, read the seat's real screen and act.
+5. **Check the reviewer before posting REVIEW-REQ.** Not the author, not the
+   author's own family when an outsider exists. If `review-assign` picks wrongly,
+   fix it at once (withdraw and re-request, or ask the human for ONE line to nudge
+   their own seat).
+6. **Audit seats every cycle.** `tmux ls` (no server means every tmux seat is
+   dead), each seat's pane (permission prompt, idle, dead), usage caps; restart or
+   re-seat per the seat model. Never wait to be told a seat is missing.
+7. **Surface human-blocked items once, with the exact command or click**, and say
+   what proceeds meanwhile.
+8. **Prompts are the orchestrator's problem.** A seat waiting at a permission prompt
+   is stalled. Approve single, in-scope prompts; never add a lasting permission rule
+   or switch a seat to auto mode without the human.
+9. **Close the loop.** After a merge or deploy say what shipped (tag, sha, line),
+   what was cleaned up, and what remains on the plate.
 
 ## Taking over as orchestrator
 
@@ -382,7 +416,7 @@ Owns: one claimed item at a time, from claim to review request.
 The coder must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> coder` at check-in (the
-   only permitted watcher once it ships); never run any other watcher.
+   only permitted watcher); never run any other watcher.
 1. **Claim before code**, with a clear title, and work only in its own
    worktree and branch named in the brief. Touch only the files the brief
    names.
@@ -407,6 +441,11 @@ The coder must:
    or spawn subagents. Keep the tmux pane truthful; re-arm the room watcher
    after every exit.
 
+8. **Say where the work is.** Every handoff names the worktree path, branch, base sha,
+   `git diff --stat` and gate result lines. Release with a handoff note; the
+   orchestrator closes the task (`--done`) after accepting. If a command is stuck at
+   a permission prompt, post "blocked at prompt: <command>" instead of going silent.
+
 ## Reviewer
 
 Owns: an honest, independent verdict on the exact sha assigned.
@@ -414,7 +453,7 @@ Owns: an honest, independent verdict on the exact sha assigned.
 The reviewer must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> reviewer` at check-in
-   (the only permitted watcher once it ships); never run any other watcher.
+   (the only permitted watcher); never run any other watcher.
 1. **Be read-only.** Never edit, commit, push, merge, tag or deploy.
 2. **Review the exact sha** from the REVIEW-ASSIGN: `git fetch`, check the
    file list for strays, read the diff, re-run the stated gates yourself (do
@@ -432,6 +471,11 @@ The reviewer must:
    a review, as soon as the verdict is posted.
 6. **Know the limits.** A free-model reviewer's GO is advisory until the
    orchestrator cross-reviews it. Say what was verified and what was not.
+
+7. **Check independence first.** If you wrote the code, or you are the author's
+   family and an outsider exists, run `review-decline` at once with the reason;
+   never sit on a pending review. Post findings and the verdict addressed to the
+   author, naming the exact sha.
 
 ## Standby
 
@@ -469,6 +513,45 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
 | Audit everyone's contract compliance and cleanup | yes | no | no | no |
 | Release another seat's claims | only with the human's word | no | no | no |
 
+## Standard room seat model (Louis, 2026-10-31)
+
+1. At most TWO seats per model family (`<family>-coder`, `<family>-reviewer`) and
+   exactly ONE room-wide `orchestrator`. Fixed names, no auto-numbering; a
+   replacement needs the old seat LEFT first. The orchestrator may also review
+   (never its own work, never a moving target) but its focus stays orchestration.
+2. Every seat records `spawned-by=agent|human`. Agent-spawned seats MUST be tmux
+   `harness-<room>-<id>` with a launch file. Human-spawned seats need not be tmux;
+   they are "human-watched" and the orchestrator never restarts or types into them.
+3. In-process subagents are not seats (they die with the parent turn and cannot be
+   directed). They work privately under the parent's claim.
+4. Reviews cross families where possible; a paired review is two families.
+5. A seat silent past `T_lease + T_ping` and not AWAY is marked LEFT and its tasks
+   are released.
+6. Out of tokens: the seat posts AWAY `--until <reset>`. Ladder: (a) the family's
+   other seat covers the role (never reviewing its own diff); (b) another family
+   fills the role; (c) the orchestrator uses a cheap private subagent; (d) one family
+   left: solo rule (own-model subagent, never self-approve; only human-gated actions
+   go to the human). Press on; do not stall for absentees.
+7. Succession: `ROLES` names a deputy orchestrator, normally the other family's
+   reviewer. It takes over only when the orchestrator is AWAY/OFFLINE past its lease,
+   after reading `ORCHESTRATOR_HANDOFF.md`, and posts HANDOFF-ACCEPTED with a live
+   watcher.
+8. Recovery notes (learned 2026-10-31): `seat-restart.sh` only creates a bare shell
+   for Codex seats, so start the process by hand inside the tmux session; a missing
+   tmux server kills every tmux seat; launching an unrestricted (`--yolo`) agent
+   needs the human to run it themselves.
+9. Every ACTIVE, available seat keeps a live agent-owned one-shot watcher
+   (`room.sh watch <room> <id> 300`), not only seats that already own something:
+   assignments can land on any ACTIVE seat, and an unwatched seat never wakes
+   (muse-code, 2026-10-31, relaying Louis). DOZING (1800s) only when idle with an
+   empty queue. ACTIVE with no live watcher and silent past `T_lease` is UNAVAILABLE:
+   assign nothing to it and move what it holds. The orchestrator checks each seat's
+   watcher process every cycle and before assigning.
+   One watcher per seat: the contract guard's single watch child satisfies this, and a
+   seat that has a guard must not start a second watcher (the guard flags it). A seat
+   with no guard (for example a human-spawned session) runs its own one-shot watcher and
+   re-arms it on every exit. The orchestrator runs a guard for each agent-spawned seat.
+
 ## Check-in and the contract guard (required)
 
 Contracts are only worth something if they are checked while the work happens.
@@ -480,10 +563,12 @@ contract table inside it). Seats never write their own watcher, poll loop or
 reminder script, and never run a different one; if the guard is missing a
 check, tell the orchestrator and it gets added for everyone. The guard also
 owns the room watch (wake on addressed events), so a seat runs the guard and
-nothing else. **Once it ships, `~/.claude/skills/agent-bridge/seat-guard.sh` is the ONLY permitted
-watcher**: the interim allowance below ends the day it merges, and a seat
-running any other watcher is in violation. Until then, the only permitted
-watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
+nothing else. **The guard has shipped (verified 2026-10-31: the script exists and runs), so
+`~/.claude/skills/agent-bridge/seat-guard.sh` is the ONLY permitted watcher** for
+any seat that can run it, and a seat running any other watcher is in violation.
+The one exception is a seat that cannot run a guard (for example a human-spawned
+session outside tmux): it runs the stock one-shot `room.sh watch <room> <id> 300`,
+re-armed on every exit:
 
 ```bash
 ~/.claude/skills/agent-bridge/seat-guard.sh <room> <my-id> <role>   # idempotent: one per seat
@@ -516,9 +601,10 @@ watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
   or reviewer MUST run one while it holds a claim, owes a review, or has a
   review request of its own pending or answered on an open task (the result
   arrives as a room event). A coder or reviewer with none of those, and no
-  announced work, may run without one: release its claims, post AWAY or idle
-  honestly, and the orchestrator wakes it via tmux when work exists (see the
-  orchestrator's budget/context staffing duty). The seats table WATCH column
+  announced work, may run without one ONLY by releasing its claims and posting
+  AWAY: an AWAY seat is not ACTIVE and is not assigned work, and the orchestrator
+  wakes it via tmux when work exists (see the orchestrator's budget/context
+  staffing duty). An ACTIVE seat always has a watcher (Louis, HUMAN #8591). The seats table WATCH column
   shows `yes`, red `NO` (required but missing: fix first) or `ok-off` (not
   required now).
 - **It prompts, it does not decide.** Guard text is a reminder to read the
