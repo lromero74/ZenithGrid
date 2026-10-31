@@ -52,6 +52,7 @@ def reset_rate_limiter():
     mod._consecutive_priority_requests = 0
     mod._public_rate_limit_cooldown_until = 0.0
     mod._priority_request_waiters = 0
+    mod._PUBLIC_HTTP_CLIENTS.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +145,11 @@ class TestPublicRequest:
         client.assert_called_once_with(
             timeout=10.0,
             verify=public_market_data._PUBLIC_SSL_CONTEXT,
+            limits=httpx.Limits(
+                max_connections=public_market_data.PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+                max_keepalive_connections=public_market_data.PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+                keepalive_expiry=60.0,
+            ),
         )
 
     @pytest.mark.asyncio
