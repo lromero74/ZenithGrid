@@ -565,6 +565,142 @@ fn minimum_budget_percentage_matches_python_oracle() {
     }
 }
 
+/// T-order-precision-nits (Sonnet P4 #7998): negative-side rounding, recorded
+/// from the real Python `calculate_minimum_budget_percentage` (main-checkout
+/// venv, 2026-10-27). The oracle table above only ever quotes positive
+/// minimums. The `(-1.00, 80.0)` row is the negative tie: `-12.5` rounds to
+/// `-12` (ties to EVEN) so the answer is `-1.2`; half-away `round()` would
+/// say `-13 -> -1.3`, and truncation of the `-12.857…` row below would say
+/// `-12 -> -1.2` instead of `-1.3`.
+#[test]
+fn negative_minimums_round_ties_to_even_like_python() {
+    let cases: &[(&str, f64, f64)] = &[
+        ("-1.00", 80.0, -1.2),
+        ("-1.00", 33.0, -3.0),
+        ("-10.00", 777.777, -1.3),
+        ("-0.1", 0.7, -14.3),
+        ("-1.00", 40.0, -2.5),
+        ("-2.0", 0.999, -200.2),
+        ("-1.00", 8.0, -12.5),
+        ("-7.0", 80.0, -8.8),
+    ];
+    for (quote_min, balance, want) in cases {
+        let got = calculate_minimum_budget_percentage(quote_min, *balance);
+        assert_eq!(
+            got,
+            Ok(*want),
+            "quote_min_size={quote_min:?} balance={balance}"
+        );
+    }
+}
+
+/// T-order-precision-nits: expression-order pin for the scaled product.
+/// Python evaluates `((quote_min / quote_balance) * 100) * 10` — two
+/// roundings — while a fused `* 1000` folds them into one; the orders
+/// disagree once the double-rounded value lands just past a `.5` tie. For
+/// `quote_min_size="0.0145"`, `balance=1.0`: Python computes
+/// `round(14.500000000000002) = 15 -> 1.5`, the fused form would take
+/// `round_ties_even(14.5) = 14 -> 1.4`. Recorded from the real Python
+/// (main-checkout venv, 2026-10-27).
+#[test]
+fn scaled_multiply_order_matches_python_double_rounding() {
+    let cases: &[(&str, f64, f64)] = &[
+        ("0.0145", 1.0, 1.5),
+        ("0.0245", 1.0, 2.4),
+        ("0.0145", 2.0, 0.7),
+        ("0.0145", 0.5, 2.9),
+    ];
+    for (quote_min, balance, want) in cases {
+        let got = calculate_minimum_budget_percentage(quote_min, *balance);
+        assert_eq!(
+            got,
+            Ok(*want),
+            "quote_min_size={quote_min:?} balance={balance}"
+        );
+    }
+}
+
+/// T-order-precision-nits: non-finite MINIMUM STRINGS — pinned fail-closed,
+/// with the Python divergence stated. Python's `Decimal("nan")` /
+/// `Decimal("inf")` are valid, so Python reaches `round()` and raises
+/// `ValueError` / `OverflowError` THERE (oracle, main-checkout venv,
+/// 2026-10-27); the Rust port parses through `stream/pydecimal.rs`
+/// `parse_py_decimal`, which refuses every non-finite text up front
+/// (`numeric value must be finite`) — the same fail-closed choice that
+/// shared parser documents and the same shape the orchestrator pinned as
+/// intentional in #7812: Rust refuses where Python would answer. A
+/// `<= 0` balance still returns `100.0` before any parse, matching Python.
+///
+/// Why it earns its rows: every other vector in this file reaches the
+/// NaN/inf `round()` branches only via a NaN/inf *balance*, so a mutant
+/// that tests `quote_balance` instead of the scaled product
+/// (`quote_balance.is_nan()`) passes them all. REVISIT if a real minimums
+/// source can carry non-finite text.
+#[test]
+fn non_finite_minimum_strings_fail_closed_at_parse() {
+    for quote_min in ["nan", "NaN", "inf", "-inf", "Infinity"] {
+        assert_eq!(
+            calculate_minimum_budget_percentage(quote_min, 1.0),
+            Err(format!(
+                "decimal.InvalidOperation (ConversionSyntax) on {quote_min:?}: numeric value must be finite"
+            )),
+            "quote_min_size={quote_min:?} balance=1.0",
+        );
+    }
+    for quote_min in ["nan", "inf"] {
+        assert_eq!(
+            calculate_minimum_budget_percentage(quote_min, 0.0),
+            Ok(100.0),
+            "quote_min_size={quote_min:?} balance=0.0: guard runs first, like Python",
+        );
+    }
+}
+
+/// T-order-precision-nits (Sonnet P4 #7998): the balance guard runs BEFORE
+/// the minimum is parsed — the first parity point documented on the fn.
+/// Recorded from the real Python (main-checkout venv, 2026-10-27): with
+/// `quote_balance <= 0` Python returns `100.0` without ever reaching
+/// `Decimal(minimums["quote_min_size"])`, so a malformed minimum does NOT
+/// raise; a positive, NaN or infinite balance falls through to the parse and
+/// raises `InvalidOperation` exactly like the valid-minimum vectors pin the
+/// other errors. A parse-before-guard implementation flips the first four
+/// assertions to `Err`.
+#[test]
+fn balance_guard_precedes_minimum_parse_like_python() {
+    for balance in [0.0, -7.5] {
+        assert_eq!(
+            calculate_minimum_budget_percentage("not-a-number", balance),
+            Ok(100.0),
+            "balance={balance}: guard must return before the parse",
+        );
+    }
+    for balance in [100.0, f64::NAN, f64::INFINITY] {
+        let got = calculate_minimum_budget_percentage("not-a-number", balance);
+        assert!(
+            got.is_err(),
+            "balance={balance}: parse must raise like Python, got {got:?}",
+        );
+    }
+}
+
+/// One oracle table checked the same way for both fallback tests:
+/// `(product_id, quote_min_size, base_min_size, quote_currency, base_currency)`.
+fn assert_default_minimums(cases: &[(&str, &str, &str, &str, &str)]) {
+    for (product, quote_min, base_min, quote_ccy, base_ccy) in cases {
+        let got = default_minimums(product);
+        assert_eq!(
+            (
+                got.quote_min_size.as_str(),
+                got.base_min_size.as_str(),
+                got.quote_currency.as_str(),
+                got.base_currency.as_str(),
+            ),
+            (*quote_min, *base_min, *quote_ccy, *base_ccy),
+            "product_id={product:?}",
+        );
+    }
+}
+
 /// Recorded from the real Python `get_product_minimums` fallback path (an
 /// exchange whose `get_product` raises, empty cache), main-checkout venv,
 /// base b3faa0781, 2026-10-27.
@@ -581,17 +717,24 @@ fn default_minimums_fallback_matches_python() {
         ("-USD", "1.00", "0.00000001", "USD", ""),
         ("BTC-", "0.0001", "0.00000001", "", "BTC"),
     ];
-    for (product, quote_min, base_min, quote_ccy, base_ccy) in cases {
-        let got = default_minimums(product);
-        assert_eq!(
-            (
-                got.quote_min_size.as_str(),
-                got.base_min_size.as_str(),
-                got.quote_currency.as_str(),
-                got.base_currency.as_str(),
-            ),
-            (*quote_min, *base_min, *quote_ccy, *base_ccy),
-            "product_id={product:?}",
-        );
-    }
+    assert_default_minimums(cases);
+}
+
+/// T-order-precision-nits (Sonnet P4 #7998): every one of the five
+/// `DEFAULT_MINIMUMS` quote rows, recorded from the REAL fallback path
+/// (exchange raising, empty cache), main-checkout venv, 2026-10-27. The
+/// original nine-vector table above never quotes in USDC or ETH, so a
+/// dropped or corrupted `("USDC", …)` / `("ETH", …)` row used to pass.
+#[test]
+fn default_minimums_covers_every_default_currency_row() {
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        ("BTC-USDC", "10.00", "0.001", "USDC", "BTC"),
+        ("ETH-USDC", "10.00", "0.001", "USDC", "ETH"),
+        ("BTC-ETH", "0.001", "0.00000001", "ETH", "BTC"),
+        ("XLM-ETH", "0.001", "0.00000001", "ETH", "XLM"),
+        ("BTC-USDT", "10.00", "0.001", "USDT", "BTC"),
+        ("BTC-USD", "1.00", "0.00000001", "USD", "BTC"),
+        ("BTC-BTC", "0.0001", "0.00000001", "BTC", "BTC"),
+    ];
+    assert_default_minimums(cases);
 }
