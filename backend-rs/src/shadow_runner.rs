@@ -113,10 +113,10 @@ fn closed_candles_through_boundary<'a>(
     window: &'a crate::stream::candle_history_reader::SeriesWindow,
     timeframe: &str,
     boundary: i64,
-) -> Vec<&'a crate::stream::models::ClosedCandle> {
+) -> Result<Vec<&'a crate::stream::models::ClosedCandle>, String> {
     let interval = crate::stream::timeframes::seconds(timeframe)
-        .expect("closed-row filtering uses a registered timeframe");
-    window
+        .ok_or_else(|| format!("unregistered timeframe for closed-row filtering: {timeframe}"))?;
+    Ok(window
         .candles
         .iter()
         .filter(|candle| {
@@ -125,7 +125,7 @@ fn closed_candles_through_boundary<'a>(
                 .checked_add(interval)
                 .is_some_and(|closed_at| closed_at <= boundary)
         })
-        .collect()
+        .collect())
 }
 
 fn select_fresh_closed_candle(
@@ -133,16 +133,15 @@ fn select_fresh_closed_candle(
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<&crate::stream::models::ClosedCandle, String> {
     let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE")
-        .expect("ONE_MINUTE is a registered timeframe");
+        .ok_or_else(|| "ONE_MINUTE is not a registered timeframe".to_string())?;
     let now_ts = now.timestamp();
     let current_minute_start = now_ts - now_ts.rem_euclid(minute_seconds);
     let max_age = chrono::Duration::seconds(180);
-    let selected = closed_candles_through_boundary(window, "ONE_MINUTE", current_minute_start)
+    let selected = closed_candles_through_boundary(window, "ONE_MINUTE", current_minute_start)?
         .into_iter()
         .filter(|candle| {
-            let closed_at = chrono::DateTime::from_timestamp(candle.start + minute_seconds, 0)
-                .expect("validated candle timestamp is representable");
-            now.signed_duration_since(closed_at) <= max_age
+            chrono::DateTime::from_timestamp(candle.start + minute_seconds, 0)
+                .is_some_and(|closed_at| now.signed_duration_since(closed_at) <= max_age)
         })
         .max_by_key(|candle| candle.start)
         .ok_or_else(|| "no fresh closed ONE_MINUTE candle".to_string())?;
@@ -288,8 +287,11 @@ pub async fn run_shadow_snapshot(
         .map_err(ShadowRunError::Db)?;
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
-    let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE")
-        .expect("ONE_MINUTE is a registered timeframe");
+    let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE").ok_or_else(|| {
+        ShadowRunError::Decision(crate::trader_runtime::RuntimeDecisionError::Configuration(
+            "ONE_MINUTE is not a registered timeframe".into(),
+        ))
+    })?;
     let now_naive = now.naive_utc();
     let mut records = Vec::new();
     for position in &positions {
@@ -390,13 +392,26 @@ pub async fn run_shadow_snapshot(
                         )
                     })?;
                         let interval = crate::stream::timeframes::seconds("FIFTEEN_MINUTE")
-                            .expect("FIFTEEN_MINUTE is a registered timeframe");
+                            .ok_or_else(|| {
+                                ShadowRunError::Decision(
+                                    crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                        "FIFTEEN_MINUTE is not a registered timeframe".into(),
+                                    ),
+                                )
+                            })?;
                         let boundary = now_ts - now_ts.rem_euclid(interval);
                         // This is shared with the captured-close selector: only rows
                         // whose end is at or before the current timeframe boundary
                         // enter the closed-only indicator window.
                         let mut closed_history =
-                            closed_candles_through_boundary(window, "FIFTEEN_MINUTE", boundary);
+                            closed_candles_through_boundary(window, "FIFTEEN_MINUTE", boundary)
+                                .map_err(|reason| {
+                                    ShadowRunError::Decision(
+                                        crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                            reason,
+                                        ),
+                                    )
+                                })?;
                         if closed_history.len() > 40 {
                             let keep_from = closed_history.len() - 40;
                             closed_history.drain(..keep_from);
@@ -488,7 +503,11 @@ pub async fn run_shadow_snapshot(
                         }
                     }
                     ShadowIndicatorFrameOutcome::Frame(_) => {
-                        unreachable!("empty history cannot produce an indicator frame")
+                        return Err(ShadowRunError::Decision(
+                            crate::trader_runtime::RuntimeDecisionError::Configuration(
+                                "empty history cannot produce an indicator frame".into(),
+                            ),
+                        ));
                     }
                 }
             } else {
@@ -685,6 +704,15 @@ mod shadow_indicator_frame_tests {
     #[test]
     fn rsi_frame_refuses_29_candles_and_accepts_the_30_candle_minimum() {
         let (config, candles) = fixture();
+        // The empty probe the production cycle runs must take the NeedsHistory
+        // arm (never Frame, never a panic) for a supported config.
+        assert!(matches!(
+            build_shadow_indicator_signal_frame(&config, &[], 10.0),
+            Ok(ShadowIndicatorFrameOutcome::NeedsHistory {
+                required: 30,
+                actual: 0
+            })
+        ));
         assert!(matches!(
             build_shadow_indicator_signal_frame(&config, &candles[..29], 10.0),
             Ok(ShadowIndicatorFrameOutcome::NeedsHistory {
