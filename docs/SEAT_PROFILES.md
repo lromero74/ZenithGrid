@@ -81,16 +81,6 @@ guides, unverified. The bigger savings: wake Codex for the high-risk tier only, 
 expensive gate run (one runner, others check the GATEPASS), and use a fresh thread per
 review rather than one long thread.
 
-## freebuff (free; MiMo v2.6 Flash Fast)
-
-`freebuff` in the target directory (cwd = repo root for a reviewer, the task's worktree for
-a coder), then paste the one-line brief. Good as breadth reviewer and for tightly
-specified coding; its GO is advisory until the orchestrator cross-reviews. The harness
-**releases a session near the one-hour mark** ("This session was released. Choose a
-model..."): the pane shows it while the room still says ACTIVE. Restart from the launch
-file (kill the tmux session, recreate, re-brief, `rejoin`), and cycle it gracefully
-(push WIP, checkpoint) before the limit. It tends to stop re-arming its watcher: audit it.
-
 ## opencode (OpenCode v2.1.4, big-pickle, free "for a limited time")
 
 `opencode --auto --prompt "<brief>"` in tmux. Its harness restarts cancel its background
@@ -121,6 +111,6 @@ files.
   keep `medium` as their templates say.
 - Haiku seats: use the slim launch (32k fixed prompt vs 68k default) from
   [AGENT_ROLES.md](AGENT_ROLES.md) "Bringing up each role".
-- Coder seats (Haiku, Luna, freebuff, Muse, opencode) run at low effort and start a fresh
+- Coder seats (Haiku, Luna, Muse, opencode) run at low effort and start a fresh
   session per item. Carry state through the
   claim, the branch and the room, not through a long-lived session.
