@@ -40,8 +40,9 @@ HISTORY_CALL_DEADLINE_SECONDS = 15.0
 HISTORY_FLUSH_INTERVAL_SECONDS = 30.0
 
 #: Cap for the graceful-shutdown drain: a hung database must not hang the
-#: process past this bound. Anything still buffered is left for the next
-#: process (repair re-fills the rest on startup).
+#: drain indefinitely. This is a soft drain budget; cancellation cleanup is
+#: joined before shutdown returns. The trader unit's 75s TimeoutStopSec is the
+#: hard process-stop cap if a database task ignores cancellation.
 HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS = 60.0
 
 #: Maximum buffered candles. Over the bound the oldest-inserted entries are
@@ -62,6 +63,30 @@ HISTORY_FLUSH_LOG_INTERVAL_SECONDS = 60.0
 #: left requirements after their grace expires (D2). Hourly, not per chunk: the
 #: per-chunk path never decides a dropped pair's fate.
 HISTORY_SWEEP_INTERVAL_SECONDS = 3600.0
+
+
+async def _cancel_and_join_task(task: asyncio.Task[Any]) -> None:
+    """Cancel and retain ownership until the task and its cleanup finish.
+
+    The caller's cancellation is deferred until the child settles. The service
+    manager's hard stop cap handles a database driver that never unwinds.
+    """
+    if not task.cancelling():
+        task.cancel()
+    parent_cancelled = False
+    current = asyncio.current_task()
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if current is not None and current.cancelling():
+                parent_cancelled = True
+            if task.done():
+                break
+    if parent_cancelled:
+        raise asyncio.CancelledError
+    if not task.cancelled():
+        task.exception()
 
 
 def history_writes_enabled() -> bool:
@@ -647,34 +672,104 @@ class StreamHistoryPersistenceMixin:
             self.history_max_chunk_seconds = max(self.history_max_chunk_seconds, elapsed)
 
     async def stop_history_flusher(self) -> None:
-        """Cancel the writer task, then drain the buffer inside the named cap.
+        """Cancel the writer task, then drain until empty or the shutdown cap.
 
         Logs the depth at start and end. A hung database must not hang the
-        process past ``HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS``: the drain is
-        one flush cycle (itself bounded by the call deadline), and anything
-        still buffered is left for the next process.
+        drain past ``HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS``. Each flush
+        cycle is independently bounded; repeat cycles while they make progress
+        so a deadline-limited cycle cannot strand the remaining buffer. Any
+        remainder is reported explicitly for recovery on the next process.
+        Cancelled writes are joined before this method returns. If driver
+        cancellation cleanup stalls beyond the 60s drain budget, systemd's
+        75s trader stop cap is the final process boundary.
         """
+        started = time.monotonic()
+        deadline = started + HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS
         task = self._history_flusher_task
         if task is not None:
-            self._history_flusher_task = None
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            remaining = max(0.0, deadline - time.monotonic())
+            try:
+                done, _ = await asyncio.wait({task}, timeout=remaining)
+            except asyncio.CancelledError:
+                await _cancel_and_join_task(task)
+                self._history_flusher_task = None
+                raise
+            if not done:
+                elapsed = time.monotonic() - started
+                logger.warning(
+                    "candle history shutdown drain budget expired; joining flusher cancellation "
+                    "depth=%d written=0 elapsed=%.2fs",
+                    len(self._history_buffer), elapsed,
+                )
+            await _cancel_and_join_task(task)
+            self._history_flusher_task = None
         logger.info(
             "candle history flusher shutdown drain starting: depth=%d", len(self._history_buffer)
         )
-        try:
-            await asyncio.wait_for(
-                asyncio.shield(self.flush_history_buffer()),
-                timeout=HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS,
+        total_written = 0
+        while self._history_buffer:
+            depth_before = len(self._history_buffer)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "candle history shutdown drain reached its time cap: depth=%d written=%d",
+                    len(self._history_buffer), total_written,
+                )
+                break
+            flush_task = asyncio.create_task(
+                self.flush_history_buffer(), name="candle-history-shutdown-drain"
             )
-        except (asyncio.TimeoutError, TimeoutError):
+
+            try:
+                done, _ = await asyncio.wait({flush_task}, timeout=remaining)
+            except asyncio.CancelledError:
+                await _cancel_and_join_task(flush_task)
+                raise
+            if not done:
+                logger.warning(
+                    "candle history shutdown drain budget expired; joining write cancellation: "
+                    "depth=%d written=%d",
+                    len(self._history_buffer), total_written,
+                )
+                await _cancel_and_join_task(flush_task)
+                break
+            try:
+                written = flush_task.result()
+            except asyncio.CancelledError:
+                logger.warning(
+                    "candle history shutdown drain cycle was cancelled: depth=%d written=%d",
+                    len(self._history_buffer), total_written,
+                )
+                break
+            except Exception as exc:
+                logger.exception(
+                    "candle history shutdown drain failed: depth=%d written=%d: %s",
+                    len(self._history_buffer), total_written, exc,
+                )
+                break
+            total_written += written
+            depth_after = len(self._history_buffer)
+            if depth_after == 0:
+                break
+            if written <= 0 and depth_after >= depth_before:
+                logger.warning(
+                    "candle history shutdown drain made no progress: depth=%d written=%d",
+                    depth_after, total_written,
+                )
+                break
+
+        elapsed = time.monotonic() - started
+        if self._history_buffer:
             logger.warning(
-                "candle history flusher shutdown drain timed out (non-fatal): depth=%d",
-                len(self._history_buffer),
+                "candle history shutdown drain incomplete: depth=%d written=%d elapsed=%.2fs",
+                len(self._history_buffer), total_written, elapsed,
             )
-        logger.info(
-            "candle history flusher shutdown drain finished: depth=%d", len(self._history_buffer)
-        )
+        else:
+            logger.info(
+                "candle history shutdown drain finished: depth=0 written=%d elapsed=%.2fs",
+                total_written, elapsed,
+            )
 
     async def restore_history_windows(
         self, session_factory: Any = None, *, now: datetime | None = None

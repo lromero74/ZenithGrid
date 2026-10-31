@@ -316,6 +316,159 @@ class TestHungDatabase:
         assert elapsed < 2.0
         assert len(pipeline._history_buffer) == 1
 
+    async def test_shutdown_drain_cancels_cycle_at_global_cap(
+        self, pipeline_factory, monkeypatch
+    ):
+        pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 5})
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
+
+        async def _hang_forever():
+            await asyncio.Event().wait()
+
+        pipeline.persist_closed_history(_series([BASE_START]))
+        monkeypatch.setattr(pipeline, "flush_history_buffer", _hang_forever)
+
+        started = time.monotonic()
+        await pipeline.stop_history_flusher()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 0.5
+        assert len(pipeline._history_buffer) == 1
+
+    async def test_shutdown_cap_includes_cancelling_running_flusher_and_children(
+        self, pipeline_factory, monkeypatch
+    ):
+        pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 5})
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
+        pipeline.history_flush_interval_seconds = 0.01
+        child_started = asyncio.Event()
+        child_cancelled = asyncio.Event()
+        allow_child_cleanup = asyncio.Event()
+
+        async def _persist_until_cancelled(factory_arg, product_id, timeframe, candles, lookback):
+            child_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                child_cancelled.set()
+                await allow_child_cleanup.wait()
+
+        monkeypatch.setattr(history_module, "persist_one_series", _persist_until_cancelled)
+        pipeline.persist_closed_history(_series([BASE_START]))
+        flusher_task = pipeline._history_flusher_task
+        assert flusher_task is not None
+        stop_task = None
+        cleanup_release_task = None
+        try:
+            await asyncio.wait_for(child_started.wait(), timeout=1.0)
+            started = time.monotonic()
+            stop_task = asyncio.create_task(pipeline.stop_history_flusher())
+            await asyncio.wait_for(child_cancelled.wait(), timeout=1.0)
+            cleanup_release_task = asyncio.create_task(asyncio.sleep(0.08))
+            await cleanup_release_task
+            assert not stop_task.done(), "shutdown returned while the writer child was still cleaning up"
+            allow_child_cleanup.set()
+            await asyncio.wait_for(stop_task, timeout=0.5)
+            elapsed = time.monotonic() - started
+
+            assert elapsed >= 0.08
+            assert flusher_task.done()
+            assert pipeline._history_flusher_task is None
+            assert len(pipeline._history_buffer) == 1
+        finally:
+            allow_child_cleanup.set()
+            await asyncio.gather(flusher_task, return_exceptions=True)
+            if stop_task is not None:
+                await asyncio.gather(stop_task, return_exceptions=True)
+            if cleanup_release_task is not None:
+                await asyncio.gather(cleanup_release_task, return_exceptions=True)
+
+    async def test_shutdown_cap_includes_direct_drain_child_cleanup(
+        self, pipeline_factory, monkeypatch
+    ):
+        pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 5})
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS", 0.05)
+        child_started = asyncio.Event()
+        child_cancelled = asyncio.Event()
+        allow_child_cleanup = asyncio.Event()
+        drain_tasks = []
+        real_flush = pipeline.flush_history_buffer
+
+        async def _tracked_flush():
+            drain_tasks.append(asyncio.current_task())
+            return await real_flush()
+
+        async def _persist_until_cancelled(factory_arg, product_id, timeframe, candles, lookback):
+            child_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                child_cancelled.set()
+                await allow_child_cleanup.wait()
+
+        monkeypatch.setattr(history_module, "persist_one_series", _persist_until_cancelled)
+        monkeypatch.setattr(pipeline, "flush_history_buffer", _tracked_flush)
+        pipeline._history_buffer[("BTC-USD", "FIVE_MINUTE", BASE_START)] = _candle(BASE_START)
+        stop_task = asyncio.create_task(pipeline.stop_history_flusher())
+        try:
+            await asyncio.wait_for(child_started.wait(), timeout=1.0)
+            await asyncio.wait_for(child_cancelled.wait(), timeout=1.0)
+            await asyncio.sleep(0.08)
+            assert not stop_task.done(), "shutdown returned while the drain child was still cleaning up"
+            allow_child_cleanup.set()
+            await asyncio.wait_for(stop_task, timeout=0.5)
+            assert drain_tasks and all(task.done() for task in drain_tasks)
+            assert len(pipeline._history_buffer) == 1
+        finally:
+            allow_child_cleanup.set()
+            await asyncio.gather(stop_task, return_exceptions=True)
+
+    async def test_cancelling_shutdown_cancels_direct_drain_task(
+        self, pipeline_factory, monkeypatch
+    ):
+        pipeline = pipeline_factory({("BTC-USD", "FIVE_MINUTE"): 5})
+        child_started = asyncio.Event()
+        child_cancelled = asyncio.Event()
+        allow_child_cleanup = asyncio.Event()
+        drain_tasks = []
+        release_cleanup_task = None
+        real_flush = pipeline.flush_history_buffer
+
+        async def _persist_until_cancelled(factory_arg, product_id, timeframe, candles, lookback):
+            child_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                child_cancelled.set()
+                await allow_child_cleanup.wait()
+
+        async def _tracked_flush():
+            drain_tasks.append(asyncio.current_task())
+            return await real_flush()
+
+        monkeypatch.setattr(history_module, "persist_one_series", _persist_until_cancelled)
+        monkeypatch.setattr(pipeline, "flush_history_buffer", _tracked_flush)
+        pipeline._history_buffer[("BTC-USD", "FIVE_MINUTE", BASE_START)] = _candle(BASE_START)
+        stop_task = asyncio.create_task(pipeline.stop_history_flusher())
+        try:
+            await asyncio.wait_for(child_started.wait(), timeout=1.0)
+            stop_task.cancel()
+            await asyncio.wait_for(child_cancelled.wait(), timeout=1.0)
+            release_cleanup_task = asyncio.create_task(asyncio.sleep(0.08))
+            await release_cleanup_task
+            assert not stop_task.done(), "cancelled shutdown returned while the drain child was still cleaning up"
+            allow_child_cleanup.set()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(stop_task, timeout=0.5)
+            assert child_cancelled.is_set()
+            assert drain_tasks and all(task.done() for task in drain_tasks)
+            assert len(pipeline._history_buffer) == 1
+        finally:
+            allow_child_cleanup.set()
+            await asyncio.gather(stop_task, *drain_tasks, return_exceptions=True)
+            if release_cleanup_task is not None:
+                await asyncio.gather(release_cleanup_task, return_exceptions=True)
+
     async def test_shutdown_drain_persists_buffered_rows(
         self, pipeline_factory, async_engine
     ):
@@ -327,6 +480,60 @@ class TestHungDatabase:
 
         loaded = await load_history_windows(factory, {("BTC-USD", "FIVE_MINUTE"): 5})
         assert [c.start for c in loaded[("BTC-USD", "FIVE_MINUTE")]] == [BASE_START]
+
+    async def test_shutdown_drain_repeats_bounded_cycles_until_buffer_is_empty(
+        self, pipeline_factory, async_engine, monkeypatch
+    ):
+        products = ("AAA-USD", "BBB-USD", "CCC-USD")
+        pipeline = pipeline_factory({(product, "FIVE_MINUTE"): 5 for product in products})
+        pipeline.configure_history_persistence(_session_factory(async_engine))
+        pipeline.history_call_deadline_seconds = 0.05
+        pipeline.history_flush_chunk_timeout_seconds = 0.1
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_SERIES_PER_CHUNK", 2)
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_MAX_CONCURRENCY", 1)
+        monkeypatch.setattr(history_module, "HISTORY_FLUSH_SHUTDOWN_TIMEOUT_SECONDS", 2.0)
+        pipeline._history_last_sweep_at = time.monotonic()
+        batch_calls = []
+        single_calls = []
+        cycle_states = []
+        real_flush = pipeline.flush_history_buffer
+
+        async def _tracked_flush():
+            depth_before = len(pipeline._history_buffer)
+            written = await real_flush()
+            cycle_states.append((depth_before, len(pipeline._history_buffer), written))
+            return written
+
+        async def _slow_batch(factory_arg, candles_by_series, lookbacks):
+            batch_calls.append(tuple(candles_by_series))
+            await asyncio.sleep(0.01)
+            return {series: len(candles) for series, candles in candles_by_series.items()}
+
+        async def _slow_single(factory_arg, product_id, timeframe, candles, lookback):
+            single_calls.append((product_id, timeframe))
+            # Cycle 1's final series exceeds the remaining call deadline. Its
+            # retry in cycle 2 is quick and commits the still-buffered candle.
+            await asyncio.sleep(0.1 if len(single_calls) == 1 else 0.01)
+            return len(candles)
+
+        monkeypatch.setattr(history_module, "persist_series_batch", _slow_batch)
+        monkeypatch.setattr(history_module, "persist_one_series", _slow_single)
+        monkeypatch.setattr(pipeline, "flush_history_buffer", _tracked_flush)
+        pipeline.persist_closed_history([
+            _candle(BASE_START, product_id=product) for product in products
+        ])
+
+        await pipeline.stop_history_flusher()
+
+        assert cycle_states[0] == (3, 1, 2), cycle_states
+        assert cycle_states[1] == (1, 0, 1), cycle_states
+        assert len(cycle_states) == 2, cycle_states
+        assert batch_calls[0] == (("AAA-USD", "FIVE_MINUTE"), ("BBB-USD", "FIVE_MINUTE"))
+        assert single_calls == [
+            ("CCC-USD", "FIVE_MINUTE"),
+            ("CCC-USD", "FIVE_MINUTE"),
+        ]
+        assert pipeline._history_buffer == {}
 
 
 class TestLoopSurvival:
