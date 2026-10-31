@@ -57,6 +57,11 @@ _PUBLIC_HTTP_CLIENTS: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, httpx.AsyncClient
 ] = weakref.WeakKeyDictionary()
 _public_http_client_lock = threading.Lock()
+# Loops that opted into the shared pool (main + secondary, registered at
+# startup). Any other loop (one-shot asyncio.run scripts/CLIs) gets a
+# short-lived per-request client in _public_request instead, so nothing
+# pooled is ever left un-closed on a loop nobody shuts down.
+_REGISTERED_POOL_LOOPS: weakref.WeakSet[asyncio.AbstractEventLoop] = weakref.WeakSet()
 
 # Module-level pacing shared by every public Coinbase caller.
 # threading.Lock (not asyncio.Lock) so this is safe from both the main event
@@ -75,27 +80,59 @@ _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
 
+def _new_public_market_data_client() -> httpx.AsyncClient:
+    """Build one bounded public HTTP client (pooled or short-lived)."""
+    return httpx.AsyncClient(
+        timeout=10.0,
+        verify=_PUBLIC_SSL_CONTEXT,
+        limits=httpx.Limits(
+            max_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+            max_keepalive_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+            keepalive_expiry=60.0,
+        ),
+    )
+
+
+def register_public_market_data_loop(loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+    """Opt a long-lived loop into the shared pool.
+
+    Call at startup for loops whose shutdown awaits
+    :func:`close_public_market_data_clients` (today: main + secondary).
+    Idempotent.
+    """
+    if loop is None:
+        loop = get_running_loop()
+    with _public_http_client_lock:
+        _REGISTERED_POOL_LOOPS.add(loop)
+
+
+def unregister_public_market_data_loop(loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+    """Drop a loop's pool opt-in (shutdown path; also runs inside close)."""
+    if loop is None:
+        loop = get_running_loop()
+    with _public_http_client_lock:
+        _REGISTERED_POOL_LOOPS.discard(loop)
+
+
 def _get_public_market_data_client() -> httpx.AsyncClient:
     """Return the persistent, bounded HTTP pool for the current event loop.
 
-    Callers must run on a long-lived loop whose shutdown awaits
-    :func:`close_public_market_data_clients` (today: main + secondary).
-    Ad-hoc ``asyncio.run`` callers would register a pooled client that is
-    never ``aclose``d, so keep ``_public_request`` off one-shot loops.
+    Fail-closed: the loop must have opted in via
+    :func:`register_public_market_data_loop`. Ad-hoc ``asyncio.run``
+    callers go through :func:`_public_request`, which gives them a
+    short-lived client instead of a pooled one nobody closes.
     """
     loop = get_running_loop()
     with _public_http_client_lock:
+        if loop not in _REGISTERED_POOL_LOOPS:
+            raise RuntimeError(
+                "event loop is not registered for the pooled public market data client; "
+                "call register_public_market_data_loop() at startup, or use _public_request "
+                "(short-lived client) on one-shot loops"
+            )
         client = _PUBLIC_HTTP_CLIENTS.get(loop)
         if client is None:
-            client = httpx.AsyncClient(
-                timeout=10.0,
-                verify=_PUBLIC_SSL_CONTEXT,
-                limits=httpx.Limits(
-                    max_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
-                    max_keepalive_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
-                    keepalive_expiry=60.0,
-                ),
-            )
+            client = _new_public_market_data_client()
             _PUBLIC_HTTP_CLIENTS[loop] = client
         return client
 
@@ -105,6 +142,7 @@ async def close_public_market_data_clients() -> None:
     loop = get_running_loop()
     with _public_http_client_lock:
         client = _PUBLIC_HTTP_CLIENTS.pop(loop, None)
+        _REGISTERED_POOL_LOOPS.discard(loop)
     if client is not None and not client.is_closed:
         await client.aclose()
 
@@ -193,152 +231,169 @@ async def _public_request(
     tier = TIER_PRIORITY if priority else public_request_tier.get()
     held = tier == TIER_HELD
 
-    for attempt in range(2):
-        priority_registered = False
-        if priority:
-            with _rate_lock:
-                _priority_request_waiters += 1
-                priority_registered = True
-        try:
-            # Legacy callers reserve future slots so simultaneous cache misses
-            # spread out. Coordinated stream requests already own a separate
-            # configured budget, so they skip that unbounded tail and compete only
-            # for the next physical slot.
-            if tier == TIER_ORDINARY:
+    # One-shot loops (scripts/CLIs via asyncio.run) never opted into the
+    # pool: serve them with a short-lived client closed after the call, so
+    # no pooled client is left open on a loop nobody shuts down.
+    with _public_http_client_lock:
+        pooled = get_running_loop() in _REGISTERED_POOL_LOOPS
+    own_client: Optional[httpx.AsyncClient] = None
+    if pooled:
+        client = _get_public_market_data_client()
+    else:
+        own_client = client = _new_public_market_data_client()
+    try:
+        for attempt in range(2):
+            priority_registered = False
+            if priority:
                 with _rate_lock:
-                    now = time.monotonic()
-                    wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
-                    _last_request_time = now + wait
-                if wait > 0.0:
-                    await asyncio.sleep(wait)
-
+                    _priority_request_waiters += 1
+                    priority_registered = True
             try:
-                client = _get_public_market_data_client()
-                with _rate_lock:
-                    physical_ticket = _next_physical_ticket
-                    _next_physical_ticket += 1
-                    _pending_physical_requests[physical_ticket] = tier
+                # Legacy callers reserve future slots so simultaneous cache misses
+                # spread out. Coordinated stream requests already own a separate
+                # configured budget, so they skip that unbounded tail and compete only
+                # for the next physical slot.
+                if tier == TIER_ORDINARY:
+                    with _rate_lock:
+                        now = time.monotonic()
+                        wait = max(0.0, PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_request_time))
+                        _last_request_time = now + wait
+                    if wait > 0.0:
+                        await asyncio.sleep(wait)
+
                 try:
-                    # Keep a bounded pool of physical response turns active.
-                    # Emissions stay paced >=0.2s apart (per-host pacing
-                    # preserved), so concurrent turns only overlap while a
-                    # response is actually in flight. Priority requests may
-                    # pass queued normal callers for a bounded burst, but
-                    # never beyond the pool size.
-                    while True:
-                        with _rate_lock:
-                            now = time.monotonic()
-                            held_ticket = min(
-                                (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
-                                default=None,
-                            )
-                            others = {
-                                t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
-                            }
-                            ordinary_ticket = min(
-                                (t for t, q in others.items() if q == TIER_ORDINARY),
-                                default=None,
-                            )
-                            if held_ticket is not None and (
-                                not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
-                            ):
-                                next_ticket = held_ticket
-                            elif (
-                                ordinary_ticket is not None
-                                and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
-                            ):
-                                next_ticket = ordinary_ticket
-                            else:
-                                next_ticket = min(
-                                    others,
-                                    key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
+                    with _rate_lock:
+                        physical_ticket = _next_physical_ticket
+                        _next_physical_ticket += 1
+                        _pending_physical_requests[physical_ticket] = tier
+                    try:
+                        # Keep a bounded pool of physical response turns active.
+                        # Emissions stay paced >=0.2s apart (per-host pacing
+                        # preserved), so concurrent turns only overlap while a
+                        # response is actually in flight. Priority requests may
+                        # pass queued normal callers for a bounded burst, but
+                        # never beyond the pool size.
+                        while True:
+                            with _rate_lock:
+                                now = time.monotonic()
+                                held_ticket = min(
+                                    (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
+                                    default=None,
                                 )
-                            if (
-                                len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
-                                or physical_ticket != next_ticket
-                            ):
-                                emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
-                            else:
-                                emission_wait = max(
-                                    0.0,
-                                    PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                others = {
+                                    t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
+                                }
+                                ordinary_ticket = min(
+                                    (t for t, q in others.items() if q == TIER_ORDINARY),
+                                    default=None,
                                 )
-                            emission_wait = max(
-                                emission_wait,
-                                _public_rate_limit_cooldown_until - now,
-                            )
-                            if emission_wait == 0.0:
-                                _last_physical_request_time = now
-                                _active_physical_tickets.add(physical_ticket)
-                                if held:
-                                    _consecutive_held_requests += 1
+                                if held_ticket is not None and (
+                                    not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
+                                ):
+                                    next_ticket = held_ticket
+                                elif (
+                                    ordinary_ticket is not None
+                                    and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
+                                ):
+                                    next_ticket = ordinary_ticket
                                 else:
-                                    _consecutive_held_requests = 0
-                                    _consecutive_priority_requests = (
-                                        min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
-                                            _consecutive_priority_requests + 1)
-                                        if priority else 0
+                                    next_ticket = min(
+                                        others,
+                                        key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
                                     )
-                                _pending_physical_requests.pop(physical_ticket, None)
-                                if priority_registered:
-                                    _priority_request_waiters -= 1
-                                    priority_registered = False
-                                break
-                        await asyncio.sleep(emission_wait)
-                    resp = await client.get(url, params=params)
-                finally:
+                                if (
+                                    len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+                                    or physical_ticket != next_ticket
+                                ):
+                                    emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+                                else:
+                                    emission_wait = max(
+                                        0.0,
+                                        PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                    )
+                                emission_wait = max(
+                                    emission_wait,
+                                    _public_rate_limit_cooldown_until - now,
+                                )
+                                if emission_wait == 0.0:
+                                    _last_physical_request_time = now
+                                    _active_physical_tickets.add(physical_ticket)
+                                    if held:
+                                        _consecutive_held_requests += 1
+                                    else:
+                                        _consecutive_held_requests = 0
+                                        _consecutive_priority_requests = (
+                                            min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
+                                                _consecutive_priority_requests + 1)
+                                            if priority else 0
+                                        )
+                                    _pending_physical_requests.pop(physical_ticket, None)
+                                    if priority_registered:
+                                        _priority_request_waiters -= 1
+                                        priority_registered = False
+                                    break
+                            await asyncio.sleep(emission_wait)
+                        resp = await client.get(url, params=params)
+                    finally:
+                        with _rate_lock:
+                            _active_physical_tickets.discard(physical_ticket)
+                            _pending_physical_requests.pop(physical_ticket, None)
+
+                    if resp.status_code == 429:
+                        logger.warning("Public API rate-limited (429) for %s", endpoint)
+                        with _rate_lock:
+                            cooldown_deadline = time.monotonic() + PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS
+                            _public_rate_limit_cooldown_until = max(
+                                _public_rate_limit_cooldown_until,
+                                cooldown_deadline,
+                            )
+                        if notify_rate_limit:
+                            _notify_public_rate_limit()
+                        if not retry_on_failure:
+                            raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
+                        await asyncio.sleep(PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS)
+                        with _rate_lock:
+                            if _public_rate_limit_cooldown_until <= cooldown_deadline:
+                                _public_rate_limit_cooldown_until = 0.0
+                        continue
+
+                    resp.raise_for_status()
+                    return resp.json()
+
+                except PublicRateLimitError:
+                    raise
+                except httpx.HTTPStatusError as exc:
+                    logger.error(
+                        "Public API HTTP %s for %s: %s",
+                        exc.response.status_code,
+                        endpoint,
+                        exc.response.text[:200],
+                    )
+                    if exc.response.status_code == 400 and _DELISTED_PRODUCT_BODY in str(exc.response.text):
+                        raise PublicProductNotFoundError(
+                            f"Public API product not found for {endpoint} (HTTP 400 INVALID_ARGUMENT)",
+                            request=exc.request,
+                            response=exc.response,
+                        ) from exc
+                    raise
+                except Exception as exc:
+                    if retry_on_failure and attempt == 0:
+                        logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
+                        await asyncio.sleep(0.5)
+                        continue
+                    raise
+            finally:
+                if priority_registered:
                     with _rate_lock:
-                        _active_physical_tickets.discard(physical_ticket)
-                        _pending_physical_requests.pop(physical_ticket, None)
+                        _priority_request_waiters -= 1
 
-                if resp.status_code == 429:
-                    logger.warning("Public API rate-limited (429) for %s", endpoint)
-                    with _rate_lock:
-                        cooldown_deadline = time.monotonic() + PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS
-                        _public_rate_limit_cooldown_until = max(
-                            _public_rate_limit_cooldown_until,
-                            cooldown_deadline,
-                        )
-                    if notify_rate_limit:
-                        _notify_public_rate_limit()
-                    if not retry_on_failure:
-                        raise PublicRateLimitError(f"Public API rate-limited (429) for {endpoint}")
-                    await asyncio.sleep(PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS)
-                    with _rate_lock:
-                        if _public_rate_limit_cooldown_until <= cooldown_deadline:
-                            _public_rate_limit_cooldown_until = 0.0
-                    continue
-
-                resp.raise_for_status()
-                return resp.json()
-
-            except PublicRateLimitError:
-                raise
-            except httpx.HTTPStatusError as exc:
-                logger.error(
-                    "Public API HTTP %s for %s: %s",
-                    exc.response.status_code,
-                    endpoint,
-                    exc.response.text[:200],
-                )
-                if exc.response.status_code == 400 and _DELISTED_PRODUCT_BODY in str(exc.response.text):
-                    raise PublicProductNotFoundError(
-                        f"Public API product not found for {endpoint} (HTTP 400 INVALID_ARGUMENT)",
-                        request=exc.request,
-                        response=exc.response,
-                    ) from exc
-                raise
-            except Exception as exc:
-                if retry_on_failure and attempt == 0:
-                    logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
-                    await asyncio.sleep(0.5)
-                    continue
-                raise
-        finally:
-            if priority_registered:
-                with _rate_lock:
-                    _priority_request_waiters -= 1
-
+    finally:
+        # Duck-typed test doubles may lack is_closed/aclose; only real
+        # clients need closing, and only when still open.
+        if own_client is not None and getattr(own_client, "is_closed", False) is False:
+            aclose = getattr(own_client, "aclose", None)
+            if aclose is not None:
+                await aclose()
     raise RuntimeError(f"Public API request failed after retries: {endpoint}")
 
 

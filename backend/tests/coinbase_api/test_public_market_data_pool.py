@@ -45,10 +45,20 @@ def reset_pool_state():
     public_market_data._public_rate_limit_cooldown_until = 0.0
     public_market_data._priority_request_waiters = 0
     keys_before = set(map(id, public_market_data._PUBLIC_HTTP_CLIENTS.keys()))
+    registered_before = set(map(id, public_market_data._REGISTERED_POOL_LOOPS))
     yield
     for key in list(public_market_data._PUBLIC_HTTP_CLIENTS.keys()):
         if id(key) not in keys_before:
             public_market_data._PUBLIC_HTTP_CLIENTS.pop(key, None)
+    for loop in list(public_market_data._REGISTERED_POOL_LOOPS):
+        if id(loop) not in registered_before:
+            public_market_data._REGISTERED_POOL_LOOPS.discard(loop)
+
+
+async def _register_current_loop():
+    """Opt the running loop into the pool (helper for run_until_complete tests)."""
+    from app.coinbase_api import public_market_data
+    public_market_data.register_public_market_data_loop()
 
 
 def _real_client_factory(seen_requests=None, created=None, **overrides):
@@ -253,6 +263,7 @@ class TestRealClientLifecycle:
 
         seen_requests = []
         created = []
+        public_market_data.register_public_market_data_loop()
         with patch.object(public_market_data.httpx, "AsyncClient",
                           side_effect=_real_client_factory(seen_requests, created)), \
              patch.object(public_market_data, "PUBLIC_REQUEST_MIN_INTERVAL_SECONDS", 0.0):
@@ -285,6 +296,7 @@ class TestRealClientLifecycle:
         def _factory(**kwargs):
             return _REAL_ASYNC_CLIENT(transport=httpx.MockTransport(_failing), **kwargs)
 
+        public_market_data.register_public_market_data_loop()
         with patch.object(public_market_data.httpx, "AsyncClient", side_effect=_factory), \
              patch.object(public_market_data, "PUBLIC_REQUEST_MIN_INTERVAL_SECONDS", 0.0):
             try:
@@ -313,7 +325,9 @@ class TestWeakKeyRetention:
         try:
             with patch.object(public_market_data.httpx, "AsyncClient",
                               side_effect=_real_client_factory(created=created)):
+                loop_a.run_until_complete(_register_current_loop())
                 client_a = loop_a.run_until_complete(_get_client())
+                loop_b.run_until_complete(_register_current_loop())
                 assert public_market_data._PUBLIC_HTTP_CLIENTS.get(loop_a) is client_a
 
                 loop_a.close()
@@ -323,6 +337,8 @@ class TestWeakKeyRetention:
                 assert loop_ref() is None, "closed loop must be collectable (weak keys only)"
                 assert set(map(id, public_market_data._PUBLIC_HTTP_CLIENTS.keys())) == keys_before, \
                     "dead loop entry must be evicted"
+                assert list(public_market_data._REGISTERED_POOL_LOOPS) == [loop_b], \
+                    "dead loop registration must be evicted"
                 assert len(created) == 1
 
                 client_b = loop_b.run_until_complete(_get_client())
@@ -354,6 +370,7 @@ class TestWeakKeyRetention:
         try:
             with patch.object(public_market_data.httpx, "AsyncClient",
                               side_effect=_real_client_factory()):
+                loop.run_until_complete(_register_current_loop())
                 client = loop.run_until_complete(_get_client())
                 gc.collect()
                 assert public_market_data._PUBLIC_HTTP_CLIENTS.get(loop) is client
@@ -377,6 +394,7 @@ class TestCloseReopenConcurrency:
         from app.coinbase_api import public_market_data
 
         created = []
+        public_market_data.register_public_market_data_loop()
         with patch.object(public_market_data.httpx, "AsyncClient",
                           side_effect=_real_client_factory(created=created)):
             client = public_market_data._get_public_market_data_client()
@@ -393,6 +411,7 @@ class TestCloseReopenConcurrency:
         from app.coinbase_api import public_market_data
 
         created = []
+        public_market_data.register_public_market_data_loop()
         with patch.object(public_market_data.httpx, "AsyncClient",
                           side_effect=_real_client_factory(created=created)):
             try:
@@ -400,6 +419,7 @@ class TestCloseReopenConcurrency:
                 await public_market_data.close_public_market_data_clients()
                 assert first.is_closed
 
+                public_market_data.register_public_market_data_loop()
                 second = public_market_data._get_public_market_data_client()
                 assert second is not first
                 assert not second.is_closed
@@ -425,6 +445,8 @@ class TestCloseReopenConcurrency:
         try:
             with patch.object(public_market_data.httpx, "AsyncClient",
                               side_effect=_real_client_factory()):
+                loop_a.run_until_complete(_register_current_loop())
+                loop_b.run_until_complete(_register_current_loop())
                 client_a = loop_a.run_until_complete(_get_client())
                 client_b = loop_b.run_until_complete(_get_client())
                 assert client_a is not client_b
@@ -456,6 +478,7 @@ class TestCloseReopenConcurrency:
         async def _borrow():
             return public_market_data._get_public_market_data_client()
 
+        public_market_data.register_public_market_data_loop()
         with patch.object(public_market_data.httpx, "AsyncClient",
                           side_effect=_real_client_factory(created=created)):
             try:
@@ -465,3 +488,44 @@ class TestCloseReopenConcurrency:
 
         assert len(created) == 1, "concurrent borrowers must share one pooled client"
         assert all(client is clients[0] for client in clients)
+
+
+class TestOneShotLoopLifecycle:
+    """Terra BLOCKING finding: a one-shot asyncio.run loop must not leak a pooled client."""
+
+    def test_oneshot_asyncio_run_leaves_no_open_pooled_client(self):
+        """Repro: asyncio.run(_public_request(...)) left client.is_closed False."""
+        from app.coinbase_api import public_market_data
+
+        created = []
+        with patch.object(public_market_data.httpx, "AsyncClient",
+                          side_effect=_real_client_factory(created=created)), \
+             patch.object(public_market_data, "PUBLIC_REQUEST_MIN_INTERVAL_SECONDS", 0.0):
+            result = asyncio.run(public_market_data._public_request("/markets", priority=True))
+
+        assert result == {"price": "123.45"}
+        assert len(created) == 1, "one request must build exactly one short-lived client"
+        client, _ = created[0]
+        assert client.is_closed, "one-shot request must close its short-lived client"
+
+    @pytest.mark.asyncio
+    async def test_registered_loop_reuses_one_pooled_client(self):
+        """Opted-in loops keep pooling: two requests share one client that outlives the calls."""
+        from app.coinbase_api import public_market_data
+
+        created = []
+        public_market_data.register_public_market_data_loop()
+        try:
+            with patch.object(public_market_data.httpx, "AsyncClient",
+                              side_effect=_real_client_factory(created=created)), \
+                 patch.object(public_market_data, "PUBLIC_REQUEST_MIN_INTERVAL_SECONDS", 0.0):
+                first = await public_market_data._public_request("/markets", priority=True)
+                second = await public_market_data._public_request("/markets", priority=True)
+        finally:
+            await public_market_data.close_public_market_data_clients()
+
+        assert first == {"price": "123.45"}
+        assert second == {"price": "123.45"}
+        assert len(created) == 1, "registered loop must reuse one pooled client"
+        client, _ = created[0]
+        assert client.is_closed, "teardown close must close the pooled client"
