@@ -299,7 +299,7 @@ async def test_store_backed_incremental_checkpoint_work_is_bounded_and_matches_f
             (latest,), histories={reference_series: reference_pipeline.store.get_history(*reference_series)}
         )
         monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
-        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ()
+        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ((), False)
         await _assert_same_state()
 
         bisect_key_calls = 0
@@ -321,7 +321,7 @@ async def test_store_backed_incremental_checkpoint_work_is_bounded_and_matches_f
                 histories={reference_series: reference_pipeline.store.get_history(*reference_series)},
             )
             monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
-            assert await trusted_pipeline._save_checkpoint_chunk((candle,)) == ()
+            assert await trusted_pipeline._save_checkpoint_chunk((candle,)) == ((), False)
             await _assert_same_state()
 
         await _publish(_candle(BASE_START + (length - 1) * ONE_MINUTE, product))
@@ -338,7 +338,7 @@ async def test_store_backed_incremental_checkpoint_work_is_bounded_and_matches_f
             (latest,), histories={reference_series: reference_pipeline.store.get_history(*reference_series)}
         )
         monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
-        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ()
+        assert await trusted_pipeline._save_checkpoint_chunk((latest,)) == ((), False)
         await _assert_same_state()
 
         corrected = replace(latest, close=Decimal("100.25"))
@@ -350,7 +350,7 @@ async def test_store_backed_incremental_checkpoint_work_is_bounded_and_matches_f
             (corrected,), histories={reference_series: reference_pipeline.store.get_history(*series)}
         )
         monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
-        assert await trusted_pipeline._save_checkpoint_chunk((corrected,)) == ()
+        assert await trusted_pipeline._save_checkpoint_chunk((corrected,)) == ((), False)
         await _assert_same_state()
 
     assert observed_shapes == [1, 3, 5, 4] * 2, observed_shapes

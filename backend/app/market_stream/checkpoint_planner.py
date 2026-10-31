@@ -126,7 +126,7 @@ def plan_checkpoint_op(
     else:
         desc = owner._flush_desc.get(series)
         pre_items = history[:-1]
-        if owner._forced_due(series, now) and owner._forced_used_this_call < forced_heal_cap:
+        if owner._forced_used_this_call < forced_heal_cap and owner._forced_due(series, now):
             owner._forced_used_this_call += 1
             op["kind"] = "forced"
         elif desc is None:

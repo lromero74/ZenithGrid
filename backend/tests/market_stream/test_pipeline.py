@@ -1253,6 +1253,76 @@ async def test_failed_checkpoint_wave_does_not_drop_newer_pending_wave():
 
 
 @pytest.mark.asyncio
+async def test_checkpoint_batch_execution_failure_stops_later_chunks():
+    candles = tuple(_checkpoint(f"ASSET-{index}-USD") for index in range(11))
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = CheckpointBatchError(
+        "redis pipeline failed",
+        failed_count=10,
+        failed_series=tuple((c.product_id, c.timeframe) for c in candles[:10]),
+    )
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+
+    failed = await pipeline._save_checkpoints(candles)
+
+    assert checkpoints.save_checkpoints.side_effect.budget_deferred is False
+    assert failed == candles
+    checkpoints.save_checkpoints.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_same_start_checkpoint_does_not_replace_newer_pending_correction():
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    persisted = []
+    checkpoints = AsyncMock()
+    pipeline = StreamCandlePipeline(
+        redis=AsyncMock(),
+        checkpoint_store=checkpoints,
+        checkpoint_timeout_seconds=0.2,
+        checkpoint_retry_delay_seconds=0,
+    )
+    original = _checkpoint()
+    correction = ClosedCandle(**{**original.__dict__, "close": Decimal("100.5")})
+
+    async def save(candles, *, timeout_seconds, histories):
+        if not first_started.is_set():
+            first_started.set()
+            await asyncio.wait_for(release_first.wait(), timeout=timeout_seconds)
+            raise CheckpointBatchError("first wave failed", failed_count=len(candles))
+        persisted.extend(candles)
+
+    checkpoints.save_checkpoints.side_effect = save
+    pipeline._queue_checkpoints((original,))
+    await asyncio.wait_for(first_started.wait(), timeout=0.05)
+    pipeline._queue_checkpoints((correction,))
+    release_first.set()
+    await pipeline.flush_checkpoints()
+
+    assert persisted == [correction]
+    assert checkpoints.save_checkpoints.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_writer_requeues_exact_deferred_series():
+    first = _checkpoint("BTC-USD")
+    deferred = _checkpoint("ETH-USD")
+    third = _checkpoint("SOL-USD")
+    checkpoints = AsyncMock()
+    checkpoints.save_checkpoints.side_effect = CheckpointBatchError(
+        "full-send byte budget reached",
+        failed_count=1,
+        failed_series=(("ETH-USD", "ONE_MINUTE"),),
+        budget_deferred=True,
+    )
+    pipeline = StreamCandlePipeline(redis=AsyncMock(), checkpoint_store=checkpoints)
+
+    failed = await pipeline._save_checkpoints((first, deferred, third))
+
+    assert failed == (deferred,)
+
+
+@pytest.mark.asyncio
 async def test_checkpoint_shutdown_bounds_persistent_failure_and_counts_terminal_loss_once():
     checkpoints = AsyncMock()
     checkpoints.save_checkpoints.side_effect = ConnectionError("redis unavailable")
