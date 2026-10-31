@@ -248,9 +248,36 @@ class TestStallSignal:
         assert "Chunked exit paused: stalled" in msg
 
     @pytest.mark.asyncio
-    async def test_fill_since_snapshot_clears_stall(self):
-        prog = _progress(200.0, 2, 120)
-        chunk, _ = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+    async def test_real_progress_old_last_chunk_stalls(self, db_session):
+        now = utcnow()
+        db_session.add_all([
+            Trade(position_id=21, side="buy", base_amount=400, quote_amount=400, price=1,
+                  trade_type="initial", timestamp=now - timedelta(hours=5)),
+            Trade(position_id=21, side="sell", base_amount=103, quote_amount=103, price=1,
+                  trade_type="partial_sell", timestamp=now - timedelta(minutes=90)),
+        ])
+        await db_session.commit()
+        pos = types.SimpleNamespace(id=21, total_base_acquired=297.0)
+        prog = await get_exit_progress(db_session, pos)  # REAL progress, not hand-built
+        chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
+        assert chunk == 0.0
+        assert msg.startswith("Chunked exit paused: stalled")
+
+    @pytest.mark.asyncio
+    async def test_real_progress_recent_fill_clears_stall(self, db_session):
+        now = utcnow()
+        db_session.add_all([
+            Trade(position_id=22, side="buy", base_amount=400, quote_amount=400, price=1,
+                  trade_type="initial", timestamp=now - timedelta(hours=5)),
+            Trade(position_id=22, side="sell", base_amount=50, quote_amount=50, price=1,
+                  trade_type="partial_sell", timestamp=now - timedelta(minutes=90)),
+            Trade(position_id=22, side="sell", base_amount=53, quote_amount=53, price=1,
+                  trade_type="partial_sell", timestamp=now - timedelta(minutes=5)),
+        ])
+        await db_session.commit()
+        pos = types.SimpleNamespace(id=22, total_base_acquired=297.0)
+        prog = await get_exit_progress(db_session, pos)  # REAL progress, not hand-built
+        chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
         assert chunk == pytest.approx(297)
 
     @pytest.mark.asyncio
