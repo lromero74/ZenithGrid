@@ -177,6 +177,30 @@ def _isolate_account_exchange_cache():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_ceiling_reservations():
+    """Clear in-flight ceiling slots around every test.
+
+    _run_new_position_preflight reserves a per-bot slot held until the
+    position commits or the attempt is abandoned. Tests that drive the
+    preflight directly (without the full decide flow that releases the
+    slot) strand the reservation in the process-global dict; the next
+    test reusing the bot id then sees a phantom in-flight deal and its
+    ceiling check fails. Observed: speculative_preflight before
+    test_signal_processor blocked buys with 'Max concurrent deals (1/1)'.
+    """
+    from app.trading_engine.signal_processor.buy_ceiling_reservation import (
+        _bot_ceiling_reservations,
+        _ceiling_reservation_ctx,
+    )
+
+    _bot_ceiling_reservations.clear()
+    token = _ceiling_reservation_ctx.set(None)
+    yield
+    _bot_ceiling_reservations.clear()
+    _ceiling_reservation_ctx.reset(token)
+
+
+@pytest.fixture(autouse=True)
 async def _close_shared_redis_client():
     """Close the shared Redis singleton after every test.
 
