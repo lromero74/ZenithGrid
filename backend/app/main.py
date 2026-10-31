@@ -386,6 +386,10 @@ async def startup_event():
     from app.redis_client import init_redis
     await init_redis()
 
+    # Opt the main loop into the shared pool (closed in shutdown_event).
+    from app.coinbase_api.public_market_data import register_public_market_data_loop
+    register_public_market_data_loop()
+
     # Swap ServiceRegistry to Redis-backed implementations
     import app.registry as _reg
     from app.auth_routers.rate_limit_backend import RedisRateLimitBackend
@@ -638,6 +642,9 @@ async def shutdown_event():
     # The stream is leader-owned and publishes through Redis, so stop it before
     # releasing the trading fence or closing the shared Redis pool.
     await stop_market_stream(app)
+
+    from app.coinbase_api.public_market_data import close_public_market_data_clients
+    await close_public_market_data_clients()
 
     invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
     if invalidation_publisher is not None:
