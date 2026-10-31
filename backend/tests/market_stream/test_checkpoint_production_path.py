@@ -9,6 +9,8 @@ latest flushed with the store's own window. At steady state the fast path
 must prove (incremental > 0) instead of diverting every flush.
 """
 
+import json
+from pathlib import Path
 import shutil
 import socket
 import subprocess
@@ -588,6 +590,52 @@ async def test_shape5_unordered_pre_anchor_window_diverts(redis_server, monkeypa
         after = store.incremental_telemetry()
         assert after["prior_none_by_shape"]["5"] == before["prior_none_by_shape"]["5"] + 1, after
         assert after["incremental"] == before["incremental"], after
+        expected = sorted(supplied, key=lambda item: item.start)
+        assert await client.lrange(store.history_key(*series), 0, -1) == [
+            _encode_candle(candle) for candle in expected
+        ]
+        desc = store._flush_desc[series]
+        assert (desc.head, desc.second, desc.tail) == (
+            expected[0].start, expected[1].start, expected[-1].start,
+        )
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.parametrize("vector", json.loads(
+    (Path(__file__).resolve().parents[3] / "parity/stream/shape5_interior_order_vectors.json").read_text()
+), ids=lambda vector: vector["name"])
+async def test_shape5_shared_interior_order_vectors_divert_and_heal(redis_server, monkeypatch, vector):
+    """Python and Rust exercise the same unordered retained-window vectors."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore, _encode_candle
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        series = ("SHARED-SHAPE5-USD", "ONE_MINUTE")
+        store.set_history_capacities({series: vector["capacity"]})
+        initial = [_candle(BASE + i * 60, "100.0", series[0]) for i in range(vector["initial_count"])]
+        await store.save_checkpoints((initial[-1],), histories={series: tuple(initial)})
+        before = store.incremental_telemetry()
+        tail = initial[-1].start
+        reordered = initial.copy()
+        left, right = vector["swap"]
+        reordered[left], reordered[right] = reordered[right], reordered[left]
+        supplied = reordered[vector["trim"]:] + [
+            _candle(tail + offset * 60, "100.0", series[0]) for offset in vector["missed_offsets"]
+        ]
+        latest = _candle(tail + vector["latest_offset"] * 60, "100.0", series[0])
+        supplied.append(latest)
+        await store.save_checkpoints((latest,), histories={series: tuple(supplied)})
+        after = store.incremental_telemetry()
+        assert after["incremental"] - before["incremental"] == vector["incremental"]
+        assert after["prior_none_by_shape"]["5"] - before["prior_none_by_shape"]["5"] == vector["fallback"]
         expected = sorted(supplied, key=lambda item: item.start)
         assert await client.lrange(store.history_key(*series), 0, -1) == [
             _encode_candle(candle) for candle in expected
