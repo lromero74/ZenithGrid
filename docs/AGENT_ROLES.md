@@ -547,6 +547,10 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
    empty queue. ACTIVE with no live watcher and silent past `T_lease` is UNAVAILABLE:
    assign nothing to it and move what it holds. The orchestrator checks each seat's
    watcher process every cycle and before assigning.
+   One watcher per seat: the contract guard's single watch child satisfies this, and a
+   seat that has a guard must not start a second watcher (the guard flags it). A seat
+   with no guard (for example a human-spawned session) runs its own one-shot watcher and
+   re-arms it on every exit. The orchestrator runs a guard for each agent-spawned seat.
 
 ## Check-in and the contract guard (required)
 
