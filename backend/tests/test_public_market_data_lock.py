@@ -157,6 +157,10 @@ class TestRateLimitFunctionality:
         async def close_client():
             assert public_market_data._get_public_market_data_client() is client
             await public_market_data.close_public_market_data_clients()
+            # Scope the removal assertion to this loop: other tests may leave
+            # pooled clients on already-collected loops (weak-key zombies are
+            # reaped only by GC), so global emptiness is order-dependent.
+            assert asyncio.get_running_loop() not in public_market_data._PUBLIC_HTTP_CLIENTS
 
         with mock.patch(
             "app.coinbase_api.public_market_data.httpx.AsyncClient",
@@ -165,7 +169,6 @@ class TestRateLimitFunctionality:
             asyncio.run(close_client())
 
         client.aclose.assert_awaited_once()
-        assert not public_market_data._PUBLIC_HTTP_CLIENTS
 
     def test_rate_limit_slot_reserved_before_sleep(self):
         """
