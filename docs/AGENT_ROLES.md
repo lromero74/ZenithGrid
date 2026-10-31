@@ -540,6 +540,13 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
    for Codex seats, so start the process by hand inside the tmux session; a missing
    tmux server kills every tmux seat; launching an unrestricted (`--yolo`) agent
    needs the human to run it themselves.
+9. Every ACTIVE, available seat keeps a live agent-owned one-shot watcher
+   (`room.sh watch <room> <id> 300`), not only seats that already own something:
+   assignments can land on any ACTIVE seat, and an unwatched seat never wakes
+   (muse-code, 2026-10-31, relaying Louis). DOZING (1800s) only when idle with an
+   empty queue. ACTIVE with no live watcher and silent past `T_lease` is UNAVAILABLE:
+   assign nothing to it and move what it holds. The orchestrator checks each seat's
+   watcher process every cycle and before assigning.
 
 ## Check-in and the contract guard (required)
 
