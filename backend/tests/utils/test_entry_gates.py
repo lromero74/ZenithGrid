@@ -465,3 +465,103 @@ async def test_no_gate_keys_means_no_book_or_stats_calls():
     exchange.get_product_stats.assert_not_awaited()
     exchange.get_product_book.assert_not_awaited()
     exchange.get_candles.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# NaN fail-open hardening (Terra BLOCKING): non-finite or negative numbers
+# never read as satisfied; invalid config blocks on every account.
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_nan_threshold_blocks_real_account():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _exchange(quote_volume=25_643_000)
+    for bad in ("nan", float("nan"), float("inf"), float("-inf"), "abc"):
+        blocked, reason, audit = await evaluate_entry_volume_gate(
+            exchange, "BTC-USDC", {"min_daily_volume": bad}, is_paper=False
+        )
+        assert blocked is True, bad
+        assert "invalid min_daily_volume" in reason, bad
+        assert audit["enabled"] is True, bad
+        assert isinstance(audit["evaluated_at_utc"], str) and audit["evaluated_at_utc"], bad
+
+
+@pytest.mark.asyncio
+async def test_none_and_zero_threshold_still_mean_unset():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    # No paper flag => safeguard skipped; unset threshold disables the gate
+    # with zero exchange calls (real-account + unset still safeguard-blocks,
+    # covered by the Slice 3 tests).
+    for off in (None, 0, 0.0):
+        exchange = _exchange(quote_volume=25_643_000)
+        blocked, _, audit = await evaluate_entry_volume_gate(
+            exchange, "BTC-USDC", {"min_daily_volume": off}
+        )
+        assert blocked is False, off
+        assert audit == {"enabled": False, "note": "not evaluated"}, off
+        exchange.get_product_stats.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_nan_quote_volume_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    for bad in ("nan", float("nan"), float("inf"), -5.0):
+        exchange = _exchange(quote_volume=bad)
+        blocked, reason, audit = await evaluate_entry_volume_gate(
+            exchange, "BTC-USDC", {"min_daily_volume": 100.0}
+        )
+        assert blocked is True, bad
+        assert audit["observed_quote_volume_24h"] is None, bad
+        assert "unavailable" in reason or "invalid" in reason, bad
+
+
+@pytest.mark.asyncio
+async def test_nan_daily_candle_excluded_from_median():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    vols = [10_000.0] * 6 + [float("nan")] + [10_000.0]
+    exchange = _spike_exchange(observed=25_000_000.0, daily_volumes=vols)
+    config = {"min_daily_volume": 6_000_000.0, "volume_gate_use_7d_median": True}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True  # median 1M < 6M even without the poisoned candle
+    assert audit["median_7d_quote_volume"] == pytest.approx(10_000.0 * 100.0)
+
+
+@pytest.mark.asyncio
+async def test_all_nan_daily_history_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(
+        observed=25_000_000.0, daily_volumes=[float("nan")] * 8
+    )
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+    blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True
+    assert "completed daily candles" in reason
+
+
+@pytest.mark.asyncio
+async def test_nan_bid_or_ask_blocks_spread():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    for bid, ask in [(float("nan"), 101.0), (99.0, float("nan")), (101.0, 99.0)]:
+        exchange = _spike_exchange(observed=25_000_000.0, bid=bid, ask=ask)
+        config = {"min_daily_volume": 100.0, "max_entry_spread_pct": 1.0}
+        blocked, _, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+        assert blocked is True, (bid, ask)
+        assert audit["spread_pct"] is None, (bid, ask)
+
+
+@pytest.mark.asyncio
+async def test_nan_max_spread_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    for bad in ("nan", float("nan"), "abc"):
+        exchange = _spike_exchange(observed=25_000_000.0, bid=99.9, ask=100.1)
+        config = {"min_daily_volume": 100.0, "max_entry_spread_pct": bad}
+        blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+        assert blocked is True, bad
+        assert "spread" in reason.lower(), bad

@@ -8,10 +8,12 @@ entry is blocked with an explicit reason rather than waved through.
 """
 
 import logging
+import math
 import statistics
 import time
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+from app.utils.timeutil import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +22,62 @@ ENTRY_VOLUME_GATE_SNAPSHOT_KEY = "entry_volume_gate"
 
 #: Stored when no entry path evaluated the gate for the position.
 VOLUME_GATE_NOT_EVALUATED = {"enabled": False, "note": "not evaluated"}
+
+
+def _finite_or_none(value: Any) -> Optional[float]:
+    """Parse to float; None when unparseable, NaN, infinite, or negative.
+
+    ONE place where market/config numbers are validated. NaN and infinities
+    never satisfy a comparison (``nan < x`` is False), so they must be
+    rejected here, fail-closed, instead of flowing into gate arithmetic.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return number
+
+
+def _parse_gate_threshold(raw: Any) -> Tuple[str, float]:
+    """Classify a min_daily_volume knob.
+
+    ("unset", 0.0) for None/zero/negative (gate off, legacy meaning);
+    ("invalid", 0.0) for NaN, infinities, and unparseable values, which
+    block fail-closed on every account; ("ok", value) otherwise.
+    """
+    if raw is None:
+        return "unset", 0.0
+    try:
+        number = float(raw)
+    except (TypeError, ValueError):
+        return "invalid", 0.0
+    if not math.isfinite(number):
+        return "invalid", 0.0
+    if number <= 0:
+        return "unset", 0.0
+    return "ok", number
+
+
+def _parse_max_spread(raw: Any) -> Tuple[str, float]:
+    """Classify a max_entry_spread_pct knob.
+
+    ("off", 0.0) for missing/zero/negative (legacy: stage skipped);
+    ("invalid", 0.0) for NaN, infinities, and unparseable values, which
+    block fail-closed; ("ok", value) otherwise.
+    """
+    if raw is None:
+        return "off", 0.0
+    try:
+        number = float(raw)
+    except (TypeError, ValueError):
+        return "invalid", 0.0
+    if not math.isfinite(number):
+        return "invalid", 0.0
+    if number <= 0:
+        return "off", 0.0
+    return "ok", number
 
 
 def with_volume_gate_audit(
@@ -69,38 +127,58 @@ async def check_min_daily_volume_with_audit(
     robust measure lands), spread_pct (None until it lands), enabled,
     and evaluated_at_utc. Scalars only.
     """
-    if not threshold or threshold <= 0:
+    if not threshold:
+        return False, "", dict(VOLUME_GATE_NOT_EVALUATED)
+    try:
+        threshold_value = float(threshold)
+    except (TypeError, ValueError):
+        threshold_value = None
+    if threshold_value is None or not math.isfinite(threshold_value):
+        # NaN/inf/unparseable threshold would silently pass every comparison.
+        reason = f"{product_id} invalid min_daily_volume {threshold!r}; entry blocked"
+        logger.warning("  🚫 %s", reason)
+        return True, reason, {
+            "threshold": None,
+            "observed_quote_volume_24h": None,
+            "median_7d_quote_volume": None,
+            "spread_pct": None,
+            "enabled": True,
+            "evaluated_at_utc": utcnow().isoformat(),
+        }
+    if threshold_value <= 0:
         return False, "", dict(VOLUME_GATE_NOT_EVALUATED)
     try:
         stats: Dict[str, Any] = await exchange.get_product_stats(product_id)
         # Thresholds are quote currency (UI: "X USDC/BTC daily volume");
         # volume_24h is base units and must never be compared directly.
-        quote_volume = stats.get("quote_volume_24h")
-        if quote_volume is None:
+        raw_quote = stats.get("quote_volume_24h")
+        if raw_quote is None:
             raise ValueError("quote_volume_24h missing from product stats")
-        volume = float(quote_volume or 0.0)
+        volume = _finite_or_none(raw_quote)
+        if volume is None:
+            raise ValueError(f"quote_volume_24h invalid ({raw_quote!r})")
     except Exception as exc:
         reason = f"{product_id} volume stats unavailable ({exc}); entry blocked"
         logger.warning("  🚫 %s", reason)
         return True, reason, {
-            "threshold": threshold,
+            "threshold": threshold_value,
             "observed_quote_volume_24h": None,
             "median_7d_quote_volume": None,
             "spread_pct": None,
             "enabled": True,
-            "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "evaluated_at_utc": utcnow().isoformat(),
         }
     audit = {
-        "threshold": threshold,
+        "threshold": threshold_value,
         "observed_quote_volume_24h": volume,
         "median_7d_quote_volume": None,
         "spread_pct": None,
         "enabled": True,
-        "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "evaluated_at_utc": utcnow().isoformat(),
     }
-    if volume < threshold:
+    if volume < threshold_value:
         reason = (
-            f"{product_id} 24h volume {volume:.2f} below minimum {threshold:.2f}; "
+            f"{product_id} 24h volume {volume:.2f} below minimum {threshold_value:.2f}; "
             "no new base order"
         )
         logger.info("  ⏭️  %s", reason)
@@ -189,15 +267,16 @@ def _candle_start_epoch(candle: Dict[str, Any]) -> Optional[int]:
 
 
 def _daily_quote_volume(candle: Dict[str, Any]) -> Optional[float]:
-    """Quote volume of one daily candle: base volume x typical price."""
-    try:
-        volume = float(candle.get("volume", 0) or 0)
-        high = float(candle.get("high", 0) or 0)
-        low = float(candle.get("low", 0) or 0)
-        close = float(candle.get("close", 0) or 0)
-    except (TypeError, ValueError):
-        return None
-    if volume <= 0 or high <= 0 or low <= 0 or close <= 0:
+    """Quote volume of one daily candle: base volume x typical price.
+
+    NaN/infinite/negative legs make the candle unusable (it is skipped, so
+    it can never poison the median); zero volume is also skipped.
+    """
+    volume = _finite_or_none(candle.get("volume", 0))
+    high = _finite_or_none(candle.get("high", 0))
+    low = _finite_or_none(candle.get("low", 0))
+    close = _finite_or_none(candle.get("close", 0))
+    if not volume or not high or not low or not close:
         return None
     return volume * (high + low + close) / 3.0
 
@@ -257,17 +336,15 @@ async def fetch_7d_median_quote_volume(
 
 
 def _book_level_price(level: Any) -> Optional[float]:
+    """Best-level price; None when missing, non-positive, NaN, or infinite."""
     if isinstance(level, dict):
         raw = level.get("price", 0)
     elif isinstance(level, (list, tuple)) and level:
         raw = level[0]
     else:
         return None
-    try:
-        price = float(raw or 0)
-    except (TypeError, ValueError):
-        return None
-    return price if price > 0 else None
+    price = _finite_or_none(raw)
+    return price if price else None
 
 
 async def fetch_entry_spread_pct(
@@ -323,11 +400,37 @@ async def evaluate_entry_volume_gate(
     (zero calls when the threshold itself is off).
     """
     config = config or {}
-    try:
-        threshold = float(config.get("min_daily_volume", 0) or 0)
-    except (TypeError, ValueError):
-        threshold = 0.0
-    if is_paper is False and threshold <= 0:
+    thresh_state, threshold = _parse_gate_threshold(config.get("min_daily_volume", 0))
+    spread_state, max_spread = _parse_max_spread(config.get(MAX_ENTRY_SPREAD_PCT, 0))
+    if thresh_state == "invalid":
+        reason = (
+            f"invalid min_daily_volume {config.get('min_daily_volume')!r}; "
+            "entry blocked"
+        )
+        logger.warning("  🚫 %s %s", product_id, reason)
+        return True, reason, {
+            "threshold": None,
+            "observed_quote_volume_24h": None,
+            "median_7d_quote_volume": None,
+            "spread_pct": None,
+            "enabled": True,
+            "evaluated_at_utc": utcnow().isoformat(),
+        }
+    if spread_state == "invalid":
+        reason = (
+            f"invalid max_entry_spread_pct {config.get(MAX_ENTRY_SPREAD_PCT)!r}; "
+            "entry blocked"
+        )
+        logger.warning("  🚫 %s %s", product_id, reason)
+        return True, reason, {
+            "threshold": threshold,
+            "observed_quote_volume_24h": None,
+            "median_7d_quote_volume": None,
+            "spread_pct": None,
+            "enabled": True,
+            "evaluated_at_utc": utcnow().isoformat(),
+        }
+    if is_paper is False and thresh_state == "unset":
         if config.get("allow_unrestricted_volume", False) is not True:
             reason = (
                 "real-account bot has no min_daily_volume; set one or "
@@ -340,17 +443,13 @@ async def evaluate_entry_volume_gate(
                 "median_7d_quote_volume": None,
                 "spread_pct": None,
                 "enabled": True,
-                "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
+                "evaluated_at_utc": utcnow().isoformat(),
             }
     blocked, reason, audit = await check_min_daily_volume_with_audit(
         exchange, product_id, threshold
     )
     if blocked:
         return blocked, reason, audit
-    try:
-        max_spread = float(config.get(MAX_ENTRY_SPREAD_PCT, 0) or 0)
-    except (TypeError, ValueError):
-        max_spread = 0.0
     if threshold <= 0:
         # No volume threshold: the 24h and median stages are meaningless, but
         # the spread stage still runs when its key is set. Anything else costs
@@ -363,7 +462,7 @@ async def evaluate_entry_volume_gate(
             "median_7d_quote_volume": None,
             "spread_pct": None,
             "enabled": True,
-            "evaluated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "evaluated_at_utc": utcnow().isoformat(),
         }
     elif config.get(VOLUME_GATE_USE_7D_MEDIAN):
         median, median_reason = await fetch_7d_median_quote_volume(exchange, product_id)
