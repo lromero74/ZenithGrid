@@ -7,9 +7,11 @@ import pytest
 from app.utils.entry_gates import (
     ENTRY_GATE_ENFORCE,
     check_min_daily_volume,
+    check_min_daily_volume_with_audit,
     compute_confluence_score,
     effective_confluence_threshold,
     trend_direction,
+    with_volume_gate_audit,
 )
 
 
@@ -164,3 +166,302 @@ def test_trend_direction_string_closes_and_short_series():
 
 def test_phase1_is_warn_only():
     assert ENTRY_GATE_ENFORCE is False
+
+
+# ---------------------------------------------------------------------------
+# Slice 1: volume-gate audit record (position snapshot)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_with_audit_pass_carries_observed_volume():
+    blocked, reason, audit = await check_min_daily_volume_with_audit(
+        _exchange(quote_volume=25_643_000, base_volume=367_353_000), "BTC-USDC", 6_000_000
+    )
+    assert blocked is False
+    assert reason == ""
+    assert audit["threshold"] == 6_000_000
+    assert audit["observed_quote_volume_24h"] == 25_643_000
+    assert audit["median_7d_quote_volume"] is None
+    assert audit["spread_pct"] is None
+    assert audit["enabled"] is True
+    assert isinstance(audit["evaluated_at_utc"], str) and audit["evaluated_at_utc"]
+
+
+@pytest.mark.asyncio
+async def test_with_audit_block_carries_observed_volume():
+    blocked, reason, audit = await check_min_daily_volume_with_audit(
+        _exchange(quote_volume=25_643, base_volume=367_353), "KAVA-USDC", 6_000_000
+    )
+    assert blocked is True
+    assert "KAVA-USDC" in reason
+    assert audit["threshold"] == 6_000_000
+    assert audit["observed_quote_volume_24h"] == 25_643
+    assert audit["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_with_audit_disabled_gate_records_not_evaluated():
+    blocked, reason, audit = await check_min_daily_volume_with_audit(
+        _exchange(quote_volume=25_643_000), "BTC-USDC", 0
+    )
+    assert blocked is False
+    assert audit == {"enabled": False, "note": "not evaluated"}
+
+
+def test_with_volume_gate_audit_merges_without_touching_config():
+    config = {"min_daily_volume": 100.0, "take_profit_percentage": 2.0}
+    audit = {"threshold": 100.0, "enabled": True}
+    snapshot = with_volume_gate_audit(config, audit)
+    assert snapshot["entry_volume_gate"] == audit
+    assert snapshot["min_daily_volume"] == 100.0
+    assert "entry_volume_gate" not in config
+
+
+def test_with_volume_gate_audit_defaults_to_not_evaluated():
+    assert with_volume_gate_audit({"a": 1}, None)["entry_volume_gate"] == {
+        "enabled": False, "note": "not evaluated",
+    }
+    assert with_volume_gate_audit(None, None)["entry_volume_gate"] == {
+        "enabled": False, "note": "not evaluated",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Slice 2: robust measure, opt-in (7d median + spread)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+async def _clear_entry_gate_caches():
+    """Median history is cached cluster-wide: isolate each test's view."""
+    from app.cache import api_cache
+
+    await api_cache.clear()
+    yield
+    await api_cache.clear()
+
+
+def _spike_exchange(*, observed=25_000_000.0, daily_volumes=None, bid=99.0, ask=101.0):
+    """Exchange mock: spiky 24h print over flat daily history, 2% spread book."""
+    import time
+
+    exchange = _exchange(quote_volume=observed)
+    now = int(time.time())
+    midnight = now - (now % 86400)
+    if daily_volumes is None:
+        daily_volumes = [1_000_000.0] * 8
+    candles = []
+    for i, vol in enumerate(daily_volumes):
+        candles.append({
+            "start": midnight - (len(daily_volumes) - 1 - i) * 86400,
+            "low": 99.0, "high": 101.0, "open": 100.0, "close": 100.0,
+            "volume": vol,
+        })
+    exchange.get_candles = AsyncMock(return_value=candles)
+    exchange.get_product_book = AsyncMock(return_value={
+        "pricebook": {"bids": [{"price": bid, "size": 1.0}], "asks": [{"price": ask, "size": 1.0}]},
+    })
+    return exchange
+
+
+@pytest.mark.asyncio
+async def test_spike_blocked_with_median_option_on():
+    """Spike (24h high, 7d median low) BLOCKED when the option is on."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(daily_volumes=[10_000.0] * 8)
+    config = {"min_daily_volume": 6_000_000.0, "volume_gate_use_7d_median": True}
+    blocked, reason, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True
+    assert "median" in reason.lower()
+    assert audit["median_7d_quote_volume"] == pytest.approx(10_000.0 * 100.0)
+    assert audit["observed_quote_volume_24h"] == 25_000_000.0
+
+
+@pytest.mark.asyncio
+async def test_spike_allowed_with_median_option_off():
+    """Same spike ALLOWED with the option off; no candle fetch happens."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange()
+    config = {"min_daily_volume": 6_000_000.0}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is False
+    assert audit["median_7d_quote_volume"] is None
+    exchange.get_candles.assert_not_awaited()
+    exchange.get_product_book.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_fewer_than_five_days_blocks_fail_closed():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(daily_volumes=[1_000_000.0] * 4)
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+    blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True
+    assert "completed daily candles" in reason.lower()
+
+
+@pytest.mark.asyncio
+async def test_spread_above_max_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_000_000.0, bid=99.0, ask=101.0)
+    config = {"min_daily_volume": 100.0, "max_entry_spread_pct": 1.0}
+    blocked, reason, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True
+    assert "spread" in reason.lower()
+    assert audit["spread_pct"] == pytest.approx(2.0, abs=0.05)
+
+
+@pytest.mark.asyncio
+async def test_spread_below_max_passes():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_000_000.0, bid=99.9, ask=100.1)
+    config = {"min_daily_volume": 100.0, "max_entry_spread_pct": 1.0}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is False
+    assert audit["spread_pct"] == pytest.approx(0.2, abs=0.05)
+
+
+@pytest.mark.asyncio
+async def test_spread_missing_book_blocks_fail_closed():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_000_000.0)
+    exchange.get_product_book = AsyncMock(return_value={"pricebook": {"bids": [], "asks": []}})
+    config = {"min_daily_volume": 100.0, "max_entry_spread_pct": 1.0}
+    blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
+    assert blocked is True
+    assert "bid/ask" in reason.lower()
+
+
+# ---------------------------------------------------------------------------
+# Slice 3: real-money safeguard
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_real_account_without_threshold_blocks_fail_closed():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _exchange(quote_volume=25_643_000)
+    blocked, reason, audit = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", {}, is_paper=False
+    )
+    assert blocked is True
+    assert "real-account bot has no min_daily_volume" in reason
+    assert audit["enabled"] is True
+    assert isinstance(audit["evaluated_at_utc"], str) and audit["evaluated_at_utc"]
+
+
+@pytest.mark.asyncio
+async def test_real_account_allow_override_passes_without_stats_call():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _exchange(quote_volume=25_643_000)
+    config = {"allow_unrestricted_volume": True}
+    blocked, _, _ = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", config, is_paper=False
+    )
+    assert blocked is False
+    exchange.get_product_stats.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_real_account_with_threshold_uses_normal_gate():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _exchange(quote_volume=25_643_000)
+    config = {"min_daily_volume": 6_000_000.0}
+    blocked, _, audit = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", config, is_paper=False
+    )
+    assert blocked is False
+    assert audit["observed_quote_volume_24h"] == 25_643_000
+
+
+@pytest.mark.asyncio
+async def test_paper_account_without_threshold_passes():
+    """Paper accounts are unchanged: no threshold needed, no stats call."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _exchange(quote_volume=25_643_000)
+    blocked, _, _ = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", {}, is_paper=True
+    )
+    assert blocked is False
+    exchange.get_product_stats.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cross_account_isolation_same_product():
+    """A paper user's bot is unaffected by a real bot's missing threshold."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    real_exchange = _exchange(quote_volume=25_643_000)
+    paper_exchange = _exchange(quote_volume=25_643_000)
+    real_blocked, _, _ = await evaluate_entry_volume_gate(
+        real_exchange, "BTC-USDC", {}, is_paper=False
+    )
+    paper_blocked, _, _ = await evaluate_entry_volume_gate(
+        paper_exchange, "BTC-USDC", {}, is_paper=True
+    )
+    assert real_blocked is True
+    assert paper_blocked is False
+
+
+# ---------------------------------------------------------------------------
+# Review follow-up: spread stage runs without a volume threshold
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_spread_only_config_blocks_wide_spread():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_643_000, bid=99.0, ask=101.0)
+    blocked, reason, audit = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", {"max_entry_spread_pct": 1.0}
+    )
+    assert blocked is True
+    assert "spread" in reason.lower()
+    assert audit["spread_pct"] == pytest.approx(2.0, abs=0.05)
+    assert audit["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_spread_only_config_allows_tight_spread():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_643_000, bid=99.9, ask=100.1)
+    blocked, _, audit = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", {"max_entry_spread_pct": 1.0}
+    )
+    assert blocked is False
+    assert audit["median_7d_quote_volume"] is None
+    assert audit["observed_quote_volume_24h"] is None
+
+
+@pytest.mark.asyncio
+async def test_spread_only_config_missing_book_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_643_000)
+    exchange.get_product_book = AsyncMock(return_value={"pricebook": {"bids": [], "asks": []}})
+    blocked, reason, _ = await evaluate_entry_volume_gate(
+        exchange, "BTC-USDC", {"max_entry_spread_pct": 1.0}
+    )
+    assert blocked is True
+    assert "bid/ask" in reason.lower()
+
+
+@pytest.mark.asyncio
+async def test_no_gate_keys_means_no_book_or_stats_calls():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    exchange = _spike_exchange(observed=25_643_000)
+    blocked, _, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", {})
+    assert blocked is False
+    exchange.get_product_stats.assert_not_awaited()
+    exchange.get_product_book.assert_not_awaited()
+    exchange.get_candles.assert_not_awaited()
