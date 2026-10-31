@@ -1913,6 +1913,7 @@
     "classes": {
       "CandleCheckpointStore": [
         "__init__",
+        "_checkpoint_writer_hooks",
         "_encode_checkpoint_history",
         "_execute_batch",
         "_forced_due",
@@ -1921,8 +1922,6 @@
         "_op_bytes",
         "_prepare_shape5_candidate",
         "_prime_side_key",
-        "_save_checkpoint_history_batch",
-        "_save_checkpoints_from_store",
         "_side_key",
         "_validate_checkpoint_history",
         "checkpoint_key",
@@ -1957,6 +1956,19 @@
       "plan_checkpoint_op",
       "prepare_shape5_from_store"
     ]
+  },
+  "backend/app/market_stream/checkpoint_writer.py": {
+    "classes": {
+      "CheckpointFullSendBudget": [
+        "__post_init__",
+        "try_consume"
+      ],
+      "CheckpointWriteMixin": [
+        "_save_checkpoint_history_batch",
+        "_save_checkpoints_from_store"
+      ]
+    },
+    "functions": []
   },
   "backend/app/market_stream/close_capture.py": {
     "classes": {
