@@ -223,12 +223,21 @@ class TestDustTerminus:
 
 class TestStallSignal:
     @pytest.mark.asyncio
-    async def test_stalled_progress_holds_with_stall_message(self):
+    async def test_stalled_progress_with_fillable_chunk_keeps_selling_and_notes_stall(self):
         prog = _progress(297.0, 2, 31)
         chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
-        assert chunk == 0.0
-        assert msg.startswith("Chunked exit paused: stalled — no fill progress since ")
+        assert chunk == pytest.approx(297)
+        assert "stalled" in msg
         assert msg.endswith("(2 chunks sold)")
+
+    @pytest.mark.asyncio
+    async def test_stalled_progress_without_fillable_chunk_reports_both_reasons(self):
+        prog = _progress(297.0, 2, 31)
+        chunk, msg = await _plan(297.0, _b((0.5, 0.5)), MINS, progress=prog)
+        assert chunk == 0.0
+        assert "no chunk >= min" in msg
+        assert "stalled" in msg
+        assert "(2 chunks sold)" in msg
 
     @pytest.mark.asyncio
     async def test_fresh_progress_proceeds_with_chunk(self):
@@ -244,8 +253,8 @@ class TestStallSignal:
         assert chunk == pytest.approx(297)
         chunk_old, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS,
                                      progress=_progress(297.0, 2, 61), cfg=cfg)
-        assert chunk_old == 0.0
-        assert "Chunked exit paused: stalled" in msg
+        assert chunk_old == pytest.approx(297)
+        assert "stalled" in msg
 
     @pytest.mark.asyncio
     async def test_real_progress_old_last_chunk_stalls(self, db_session):
@@ -260,8 +269,8 @@ class TestStallSignal:
         pos = types.SimpleNamespace(id=21, total_base_acquired=297.0)
         prog = await get_exit_progress(db_session, pos)  # REAL progress, not hand-built
         chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=prog)
-        assert chunk == 0.0
-        assert msg.startswith("Chunked exit paused: stalled")
+        assert chunk == pytest.approx(297)
+        assert "stalled" in msg
 
     @pytest.mark.asyncio
     async def test_real_progress_recent_fill_clears_stall(self, db_session):
@@ -286,18 +295,24 @@ class TestStallSignal:
         assert chunk == pytest.approx(297)
         assert msg.startswith("Chunked exit: selling")
 
+    @pytest.mark.asyncio
+    async def test_malformed_progress_sells_normally(self):
+        malformed = {"chunks": "bad", "last_chunk_at": None}
+        chunk, msg = await _plan(297.0, _b((1.0, 200), (0.999, 97)), MINS, progress=malformed)
+        assert chunk == pytest.approx(297)
+        assert msg.startswith("Chunked exit: selling")
+
 
 class TestStallWiring:
     @pytest.mark.asyncio
-    async def test_stale_progress_holds_through_gates(self):
-        # 100-deep book depth-blocks the 297 remainder; stale progress stalls.
+    async def test_stale_progress_keeps_fillable_chunk_through_gates(self):
+        # 100-deep book cannot fill the full remainder, but the chunk is valid.
         prog = _progress(297.0, 2, 31)
         ctx = _ctx(_b((1.0, 100)))
         sig = {}
         res = await _gates(ctx, sig, pos=_pos(total_base_acquired=297.0), progress=prog)
-        assert res["action"] == "hold"
-        assert "Chunked exit paused: stalled" in res["reason"]
-        assert "_base_amount_override" not in sig
+        assert res is None
+        assert sig["_base_amount_override"] == pytest.approx(100)
 
     @pytest.mark.asyncio
     async def test_fresh_progress_chunks_through_gates(self):

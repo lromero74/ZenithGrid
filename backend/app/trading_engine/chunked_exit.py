@@ -77,7 +77,8 @@ async def plan_chunked_exit(
     ``progress`` is caller-side ``get_exit_progress`` output (same pattern as
     the slippage inputs: this module does no DB reads). When it shows sold
     chunks and a last fill older than the optional ``chunk_stall_minutes``
-    config (default 30), the plan holds as stalled.
+    config (default 30), the plan adds a stall note but continues to sell any
+    chunk that is otherwise fillable.
     """
     try:
         book = await fetch_sell_book(exchange, product_id)
@@ -102,12 +103,14 @@ async def plan_chunked_exit(
     if 0 < total < min_base:
         return 0.0, (f"Chunked exit paused: dust remainder {total} "
                      f"below minimum {min_base} — chunking complete")
-    # Stall signal: chunks were sold but no fill has landed within
+    # Stall note: chunks were sold but no fill has landed within
     # chunk_stall_minutes (optional bot/strategy config, default 30). A fill
     # records a partial_sell, so last_chunk_at is the progress signal
     # (progress["remaining_base"] is always the live total_base_acquired,
     # identical to ``total`` here, so comparing the two is a tautology and
-    # carries no stall information). Pure signal — still holds.
+    # carries no stall information). A stall cannot latch a hold because a
+    # paused plan sells nothing and therefore cannot advance last_chunk_at.
+    stall_note = None
     if progress:
         try:
             stall_raw = config.get("chunk_stall_minutes", 30)
@@ -118,16 +121,22 @@ async def plan_chunked_exit(
                           else last_chunk_at)
             age_minutes = (utcnow() - last_naive).total_seconds() / 60.0
             if prog_chunks > 0 and age_minutes > stall_minutes:
-                return 0.0, (f"Chunked exit paused: stalled — no fill progress since "
-                             f"{last_chunk_at} ({prog_chunks} chunks sold)")
+                stall_note = (f"stalled — no fill progress since {last_chunk_at} "
+                              f"({prog_chunks} chunks sold)")
         except (TypeError, ValueError, AttributeError):
             pass  # malformed progress/config: skip the stall signal, chunk normally
     chunk, vwap = max_sellable_chunk(bids, total, floor_price, min_base)
     if chunk <= 0:
-        return 0.0, (f"Chunked exit paused: no chunk >= min {min_base} fillable at floor "
-                     f"{_fmt_price(floor_price)}")
-    return chunk, (f"Chunked exit: selling {chunk:.8f} of {total:.8f} base "
-                   f"(VWAP {_fmt_price(vwap)} >= floor {_fmt_price(floor_price)})")
+        message = (f"Chunked exit paused: no chunk >= min {min_base} fillable at floor "
+                   f"{_fmt_price(floor_price)}")
+        if stall_note:
+            message = f"{message}; {stall_note}"
+        return 0.0, message
+    message = (f"Chunked exit: selling {chunk:.8f} of {total:.8f} base "
+               f"(VWAP {_fmt_price(vwap)} >= floor {_fmt_price(floor_price)})")
+    if stall_note:
+        message = f"{message}; {stall_note}"
+    return chunk, message
 
 
 async def get_exit_progress(
