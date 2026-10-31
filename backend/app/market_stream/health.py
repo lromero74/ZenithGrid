@@ -329,11 +329,11 @@ class StreamHealthTracker:
 
     def record_checkpoint_telemetry(self, telemetry: dict[str, Any]) -> None:
         """O(1) checkpoint fast-path counters (P1c): per-kind EVAL counts
-        plus wire bytes, batch counts, client-side microseconds, and the
-        per-reason divert breakdown (v3.57.36)."""
+        plus wire bytes, batch counts, client-side microseconds, full-send
+        budget deferrals, and the per-reason divert breakdown (v3.57.36)."""
         counters = {
             "incremental", "diverted", "forced", "healed", "full", "set",
-            "eval_bytes", "eval_batches", "eval_usec_total",
+            "eval_bytes", "eval_batches", "eval_usec_total", "full_deferred", "full_deferred_bytes",
         }
         reasons = {
             "no_history_key", "short_history", "tail_mismatch",

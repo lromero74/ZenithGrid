@@ -10,6 +10,34 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.45] - 2026-10-31
+
+### Fixed
+
+- A chunked exit (selling a large position in pieces) can no longer get stuck. After a
+  piece sold and then 30 minutes passed with no fill, the stall check paused the exit
+  every cycle, and since a pause sells nothing, the hold could never lift even when the
+  order book became fillable again. A stall is now only a note on the plan: any piece that
+  meets the exchange minimum and your price floor still sells, and the exit pauses only
+  when nothing is fillable (the message then shows both reasons).
+- One-shot scripts and background reviews (such as the weekly coin review) can no longer
+  leave an open connection pool behind when they use public market data.
+
+### Changed
+
+- Public market-data requests now reuse a bounded connection pool on the main and
+  background event loops instead of opening a new connection for every request. One-shot
+  scripts keep using a short-lived connection that is always closed.
+- Live candle checkpoints are written with a per-flush size budget: a single flush can no
+  longer send an unbounded amount of full candle history to Redis. Series that do not fit
+  are deferred to the next flush, and a failed retry no longer overwrites a newer
+  correction for the same candle.
+
+### Added
+
+- Stream health now reports `full_deferred` and `full_deferred_bytes`, counting checkpoint
+  sends deferred by the new size budget.
+
 ## [v3.63.44] - 2026-10-31
 
 ### Added
