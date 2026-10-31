@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [v3.63.46] - 2026-10-31
+
+### Added
+
+- Every new position now records why it was allowed to open: the 24-hour volume, the
+  threshold, the 7-day median (when used), the spread, and the time of the check are
+  saved with the position, so a thinly traded entry can always be explained afterwards.
+- A bot can now require steady volume instead of a single busy day: with
+  `volume_gate_use_7d_median` on, the volume that counts is the lower of the last 24
+  hours and the median of the last 7 completed UTC days. Days with no trading count as
+  zero, and a pair with fewer than 5 days of history is blocked rather than guessed at.
+- A bot can now refuse to enter a pair whose order book is too wide: set
+  `max_entry_spread_pct` and a new position only opens when the gap between the best bid
+  and ask is within it. If the order book can't be read, the entry is blocked.
+- A real-money bot with no minimum daily volume set is now blocked from opening new
+  positions until you set one (or explicitly set `allow_unrestricted_volume`). Paper
+  accounts are unaffected, and existing positions are never touched.
+
+### Fixed
+
+- A volume check could be fooled by a bad number from the exchange (not-a-number or
+  infinite values slipped through as "enough volume"); those now block the entry. The
+  cached 7-day figures are also kept separately per exchange and per day, so one market's
+  history can no longer be used for another or carry over past midnight.
+
 ## [v3.63.45] - 2026-10-31
 
 ### Fixed
