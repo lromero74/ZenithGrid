@@ -354,6 +354,14 @@ cutover gates in [the stream plan](STREAM_CUTOVER_PLAN.md).
 
 ## Operational commands
 
+On Linux, `./service.sh status` checks known Python web and trader, Rust web
+and stream, and nginx units in both the system and current user's systemd
+managers, including known legacy combined units. An unknown nginx mode does
+not imply that the backend is stopped. Unit status alone is not readiness:
+verify the role-specific health endpoints and stream telemetry as described in
+the tagged release procedure. On Fedora, the distrobox orphan-process check
+after restarts is a separate step.
+
 fedora.local (warm failback, disabled during Lightsail production):
 
 - Logs (web + trader + DB): `journalctl --user -u zenithgrid-local -f`

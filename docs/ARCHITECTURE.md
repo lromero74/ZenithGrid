@@ -19,6 +19,11 @@
 
 The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
+On Linux, `./service.sh status` reports detected Python web/trader, Rust
+web/stream, and nginx units from the system and current user's systemd
+managers. Unit results are independent of nginx mode detection; they report
+service state, not application readiness.
+
 **Current production status (2026-10-24 22:24 UTC):** Lightsail runs Python
 `v3.63.36` and Rust web `rust-0.9.45`; Python web/trader, Rust web, PostgreSQL,
 Redis, Nginx, and the backup timer are active. Fedora is stopped. The reviewed
