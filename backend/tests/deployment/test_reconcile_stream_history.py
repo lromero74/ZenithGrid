@@ -327,3 +327,37 @@ async def test_archive_preserves_invalid_raw_candle_and_stream_reader_skips_it(t
     assert report["series"][0]["redis_window"]["invalid_payload_count"] == 1
     assert tool.validate_archive(destination)["valid"] is False
     assert list(tool.iter_validated_history_payloads(destination)) == []
+
+
+@pytest.mark.asyncio
+async def test_checkpoint_store_is_constructed_read_only_with_incremental_path_on(
+    tmp_path, monkeypatch
+):
+    """Pin the read-only guard the whole suite depends on.
+
+    ``CandleCheckpointStore.load_history`` primes side keys with ``redis.set``
+    whenever the incremental fast path is on and the store is not read-only.
+    Forcing the flag on here reproduces the production condition: if the
+    ``read_only=True`` construction arg is ever dropped, ``FakeRedis.set``
+    raises and this test fails instead of silently covering a writer.
+    """
+    tool = _load_tool()
+    history_key = "zenith:market-stream:candle-history:BTC-USD:ONE_MINUTE"
+    redis = FakeRedis({history_key: [_candle(60)]})
+    engine = await _sqlite_history(tmp_path, [60])
+    checkpoint_module = importlib.import_module("app.market_stream.checkpoint")
+    monkeypatch.setattr(checkpoint_module, "incremental_enabled", lambda: True)
+    seen = {}
+    real_store = tool.CandleCheckpointStore
+
+    def recording_store(wrapped_redis, *, namespace, read_only):
+        seen["read_only"] = read_only
+        return real_store(wrapped_redis, namespace=namespace, read_only=read_only)
+
+    monkeypatch.setattr(tool, "CandleCheckpointStore", recording_store)
+    try:
+        await tool.reconcile_stream_history(redis, engine, now_epoch=1_000)
+    finally:
+        await engine.dispose()
+    assert seen.get("read_only") is True
+    assert redis.write_calls == []
