@@ -228,9 +228,6 @@ pub fn validate_order_size_decimal(
     Ok((true, None))
 }
 
-// --- RED stubs: the parity tests in `tests/order_validation.rs` are written
-// first and fail against these; the implementation step replaces them.
-
 /// Port of `calculate_minimum_budget_percentage` (order_validation.py:188) —
 /// the pure core behind the exchange read.
 ///
