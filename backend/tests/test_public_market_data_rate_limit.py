@@ -30,11 +30,8 @@ async def test_strict_stream_request_does_not_retry_429_outside_coordinator_budg
     )
     client = AsyncMock()
     client.get.return_value = response
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    context.__aexit__.return_value = False
 
-    with patch.object(public_market_data.httpx, "AsyncClient", return_value=context):
+    with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
         with pytest.raises(public_market_data.PublicRateLimitError, match="/test"):
             await public_market_data._public_request("/test", retry_on_failure=False)
 
@@ -45,11 +42,8 @@ async def test_strict_stream_request_does_not_retry_429_outside_coordinator_budg
 async def test_strict_stream_request_does_not_retry_network_failure_outside_budget():
     client = AsyncMock()
     client.get.side_effect = httpx.ConnectError("network unavailable")
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    context.__aexit__.return_value = False
 
-    with patch.object(public_market_data.httpx, "AsyncClient", return_value=context):
+    with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
         with pytest.raises(httpx.ConnectError, match="network unavailable"):
             await public_market_data._public_request("/test", retry_on_failure=False)
 
@@ -64,12 +58,9 @@ async def test_normal_public_request_preserves_single_transport_retry():
     response.json.return_value = {"ok": True}
     client = AsyncMock()
     client.get.side_effect = [httpx.ConnectError("temporary failure"), response]
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    context.__aexit__.return_value = False
 
     with (
-        patch.object(public_market_data.httpx, "AsyncClient", return_value=context),
+        patch.object(public_market_data.httpx, "AsyncClient", return_value=client),
         patch.object(public_market_data.asyncio, "sleep", new=AsyncMock()),
     ):
         result = await public_market_data._public_request("/test")

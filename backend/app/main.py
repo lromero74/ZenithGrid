@@ -639,6 +639,9 @@ async def shutdown_event():
     # releasing the trading fence or closing the shared Redis pool.
     await stop_market_stream(app)
 
+    from app.coinbase_api.public_market_data import close_public_market_data_clients
+    await close_public_market_data_clients()
+
     invalidation_publisher = getattr(app.state, "stream_subscription_invalidation_publisher", None)
     if invalidation_publisher is not None:
         invalidation_publisher.close()

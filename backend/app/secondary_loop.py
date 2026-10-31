@@ -105,6 +105,11 @@ def stop_secondary_loop():
     """
     global _loop, _thread, _session_maker, _engine
     if _loop and _loop.is_running():
+        try:
+            from app.coinbase_api.public_market_data import close_public_market_data_clients
+            asyncio.run_coroutine_threadsafe(close_public_market_data_clients(), _loop).result(timeout=10)
+        except Exception as exc:
+            logger.warning("Secondary public-market HTTP client close failed: %s", exc)
         if _engine is not None:
             try:
                 asyncio.run_coroutine_threadsafe(_engine.dispose(), _loop).result(timeout=10)

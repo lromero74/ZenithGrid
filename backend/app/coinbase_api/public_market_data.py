@@ -18,6 +18,8 @@ import contextvars
 import logging
 import threading
 import time
+import weakref
+from asyncio import get_running_loop
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
@@ -51,6 +53,10 @@ public_request_tier: contextvars.ContextVar[int] = contextvars.ContextVar(
 )
 PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _PUBLIC_SSL_CONTEXT = httpx.create_ssl_context()
+_PUBLIC_HTTP_CLIENTS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, httpx.AsyncClient
+] = weakref.WeakKeyDictionary()
+_public_http_client_lock = threading.Lock()
 
 # Module-level pacing shared by every public Coinbase caller.
 # threading.Lock (not asyncio.Lock) so this is safe from both the main event
@@ -67,6 +73,34 @@ _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
+
+
+def _get_public_market_data_client() -> httpx.AsyncClient:
+    """Return the persistent, bounded HTTP pool for the current event loop."""
+    loop = get_running_loop()
+    with _public_http_client_lock:
+        client = _PUBLIC_HTTP_CLIENTS.get(loop)
+        if client is None:
+            client = httpx.AsyncClient(
+                timeout=10.0,
+                verify=_PUBLIC_SSL_CONTEXT,
+                limits=httpx.Limits(
+                    max_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+                    max_keepalive_connections=PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT,
+                    keepalive_expiry=60.0,
+                ),
+            )
+            _PUBLIC_HTTP_CLIENTS[loop] = client
+        return client
+
+
+async def close_public_market_data_clients() -> None:
+    """Close this event loop's public HTTP pool during application shutdown."""
+    loop = get_running_loop()
+    with _public_http_client_lock:
+        client = _PUBLIC_HTTP_CLIENTS.pop(loop, None)
+    if client is not None and not client.is_closed:
+        await client.aclose()
 
 
 @contextlib.contextmanager
@@ -173,83 +207,83 @@ async def _public_request(
                     await asyncio.sleep(wait)
 
             try:
-                async with httpx.AsyncClient(timeout=10.0, verify=_PUBLIC_SSL_CONTEXT) as client:
-                    with _rate_lock:
-                        physical_ticket = _next_physical_ticket
-                        _next_physical_ticket += 1
-                        _pending_physical_requests[physical_ticket] = tier
-                    try:
-                        # Keep a bounded pool of physical response turns active.
-                        # Emissions stay paced >=0.2s apart (per-host pacing
-                        # preserved), so concurrent turns only overlap while a
-                        # response is actually in flight. Priority requests may
-                        # pass queued normal callers for a bounded burst, but
-                        # never beyond the pool size.
-                        while True:
-                            with _rate_lock:
-                                now = time.monotonic()
-                                held_ticket = min(
-                                    (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
-                                    default=None,
-                                )
-                                others = {
-                                    t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
-                                }
-                                ordinary_ticket = min(
-                                    (t for t, q in others.items() if q == TIER_ORDINARY),
-                                    default=None,
-                                )
-                                if held_ticket is not None and (
-                                    not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
-                                ):
-                                    next_ticket = held_ticket
-                                elif (
-                                    ordinary_ticket is not None
-                                    and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
-                                ):
-                                    next_ticket = ordinary_ticket
-                                else:
-                                    next_ticket = min(
-                                        others,
-                                        key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
-                                    )
-                                if (
-                                    len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
-                                    or physical_ticket != next_ticket
-                                ):
-                                    emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
-                                else:
-                                    emission_wait = max(
-                                        0.0,
-                                        PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
-                                    )
-                                emission_wait = max(
-                                    emission_wait,
-                                    _public_rate_limit_cooldown_until - now,
-                                )
-                                if emission_wait == 0.0:
-                                    _last_physical_request_time = now
-                                    _active_physical_tickets.add(physical_ticket)
-                                    if held:
-                                        _consecutive_held_requests += 1
-                                    else:
-                                        _consecutive_held_requests = 0
-                                        _consecutive_priority_requests = (
-                                            min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
-                                                _consecutive_priority_requests + 1)
-                                            if priority else 0
-                                        )
-                                    _pending_physical_requests.pop(physical_ticket, None)
-                                    if priority_registered:
-                                        _priority_request_waiters -= 1
-                                        priority_registered = False
-                                    break
-                            await asyncio.sleep(emission_wait)
-                        resp = await client.get(url, params=params)
-                    finally:
+                client = _get_public_market_data_client()
+                with _rate_lock:
+                    physical_ticket = _next_physical_ticket
+                    _next_physical_ticket += 1
+                    _pending_physical_requests[physical_ticket] = tier
+                try:
+                    # Keep a bounded pool of physical response turns active.
+                    # Emissions stay paced >=0.2s apart (per-host pacing
+                    # preserved), so concurrent turns only overlap while a
+                    # response is actually in flight. Priority requests may
+                    # pass queued normal callers for a bounded burst, but
+                    # never beyond the pool size.
+                    while True:
                         with _rate_lock:
-                            _active_physical_tickets.discard(physical_ticket)
-                            _pending_physical_requests.pop(physical_ticket, None)
+                            now = time.monotonic()
+                            held_ticket = min(
+                                (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
+                                default=None,
+                            )
+                            others = {
+                                t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
+                            }
+                            ordinary_ticket = min(
+                                (t for t, q in others.items() if q == TIER_ORDINARY),
+                                default=None,
+                            )
+                            if held_ticket is not None and (
+                                not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
+                            ):
+                                next_ticket = held_ticket
+                            elif (
+                                ordinary_ticket is not None
+                                and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
+                            ):
+                                next_ticket = ordinary_ticket
+                            else:
+                                next_ticket = min(
+                                    others,
+                                    key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
+                                )
+                            if (
+                                len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+                                or physical_ticket != next_ticket
+                            ):
+                                emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+                            else:
+                                emission_wait = max(
+                                    0.0,
+                                    PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                                )
+                            emission_wait = max(
+                                emission_wait,
+                                _public_rate_limit_cooldown_until - now,
+                            )
+                            if emission_wait == 0.0:
+                                _last_physical_request_time = now
+                                _active_physical_tickets.add(physical_ticket)
+                                if held:
+                                    _consecutive_held_requests += 1
+                                else:
+                                    _consecutive_held_requests = 0
+                                    _consecutive_priority_requests = (
+                                        min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
+                                            _consecutive_priority_requests + 1)
+                                        if priority else 0
+                                    )
+                                _pending_physical_requests.pop(physical_ticket, None)
+                                if priority_registered:
+                                    _priority_request_waiters -= 1
+                                    priority_registered = False
+                                break
+                        await asyncio.sleep(emission_wait)
+                    resp = await client.get(url, params=params)
+                finally:
+                    with _rate_lock:
+                        _active_physical_tickets.discard(physical_ticket)
+                        _pending_physical_requests.pop(physical_ticket, None)
 
                 if resp.status_code == 429:
                     logger.warning("Public API rate-limited (429) for %s", endpoint)
