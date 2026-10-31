@@ -76,7 +76,13 @@ _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
 
 def _get_public_market_data_client() -> httpx.AsyncClient:
-    """Return the persistent, bounded HTTP pool for the current event loop."""
+    """Return the persistent, bounded HTTP pool for the current event loop.
+
+    Callers must run on a long-lived loop whose shutdown awaits
+    :func:`close_public_market_data_clients` (today: main + secondary).
+    Ad-hoc ``asyncio.run`` callers would register a pooled client that is
+    never ``aclose``d, so keep ``_public_request`` off one-shot loops.
+    """
     loop = get_running_loop()
     with _public_http_client_lock:
         client = _PUBLIC_HTTP_CLIENTS.get(loop)

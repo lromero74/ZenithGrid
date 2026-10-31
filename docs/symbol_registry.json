@@ -628,9 +628,11 @@
       ]
     },
     "functions": [
+      "_get_public_market_data_client",
       "_notify_public_rate_limit",
       "_public_request",
       "bulk_prices_for_products",
+      "close_public_market_data_clients",
       "get_btc_usd_price",
       "get_candles",
       "get_candles_strict",
