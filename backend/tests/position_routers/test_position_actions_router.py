@@ -331,6 +331,29 @@ class TestForceClosePosition:
         assert exc_info.value.status_code == 409
 
     @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.close_position_at_market", new_callable=AsyncMock)
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_force_close_base_reserved_by_resting_steps_is_409_naming_cause(
+        self, mock_get_client, mock_close, db_session,
+    ):
+        """All base reserved (ladder step cancel failed): 409 saying so, never a success body."""
+        from app.position_routers.position_actions_router import force_close_position
+
+        user, account = await _create_user_with_account(db_session, email="fc_resv@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        ex = AsyncMock()
+        ex.get_current_price = AsyncMock(return_value=0.03)
+        mock_get_client.return_value = ex
+        mock_close.return_value = (None, 0.0, 0.0)  # what close_position_at_market returns when held
+
+        with pytest.raises(HTTPException) as exc_info:
+            await force_close_position(position_id=pos.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "reserved" in exc_info.value.detail and "retry" in exc_info.value.detail.lower()
+        assert pos.status == "open"
+
+    @pytest.mark.asyncio
     @patch("app.trading_engine.position_close_service.StrategyTradingEngine")
     @patch("app.strategies.StrategyRegistry")
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")

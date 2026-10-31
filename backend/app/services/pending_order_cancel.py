@@ -162,6 +162,13 @@ async def _book_ladder_fills(
     never raised (a failed read must not block the cancel; the monitor reconciles open rows), and
     the session is rolled back so half-applied booking state can never be flushed by a later commit.
     Returns False only when it had to roll back (the caller must re-apply its own unflushed edits).
+
+    Commit contract: ``reconcile_ladder_order`` COMMITS, which commits the whole session including
+    the caller's earlier uncommitted work (a success is durable, SAVEPOINT or not). A failure
+    before the commit undoes only the booking (SAVEPOINT). If the commit itself fails the DB
+    discards the entire transaction, the caller's uncommitted work included; this function still
+    returns False without raising and the row stays open for the monitor. Callers that must not
+    lose edits should commit them before cancelling (the cancel is a commit point anyway).
     """
     get_order = getattr(exchange, "get_order", None)
     if not callable(get_order):
@@ -230,6 +237,10 @@ async def cancel_pending_orders_on_exchange(
     in an open status so safety/limit monitors keep reconciling live makers.
 
     Returns ``{"attempted": N, "cancelled": N, "failed": N}``.
+
+    Commit contract: booking a ladder step's fill commits the session (see ``_book_ladder_fills``),
+    so any caller edits pending at that point are committed with it - or, if that commit fails,
+    discarded with it. Commit your own edits BEFORE calling this when losing them would matter.
     """
     orders = await _load_open_pending_orders(
         db, bot_id=bot_id, account_id=account_id, position_ids=position_ids,

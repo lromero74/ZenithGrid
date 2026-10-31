@@ -74,6 +74,11 @@ async def _liquidate_one(db, account_id: int, position_id: int, exchange) -> boo
         "BLACKLIST LIQUIDATION: account=%s position=%s coin=%s reason=%s closed=%s",
         account_id, position_id, coin, EXIT_REASON, closed,
     )
+    if not closed:  # e.g. all base reserved by resting ladder steps whose cancel failed
+        logger.warning(
+            "BLACKLIST LIQUIDATION: account=%s position=%s coin=%s NOT closed (base may be reserved by "
+            "resting limit orders); will retry next cycle", account_id, position_id, coin,
+        )
     return closed
 
 
