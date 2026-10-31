@@ -299,7 +299,7 @@ async def test_fewer_than_five_days_blocks_fail_closed():
     config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
     blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
     assert blocked is True
-    assert "completed daily candles" in reason.lower()
+    assert "usable daily candles" in reason.lower()
 
 
 @pytest.mark.asyncio
@@ -519,7 +519,7 @@ async def test_nan_quote_volume_blocks():
 
 
 @pytest.mark.asyncio
-async def test_nan_daily_candle_excluded_from_median():
+async def test_nan_daily_candle_counts_zero_not_usable():
     from app.utils.entry_gates import evaluate_entry_volume_gate
 
     vols = [10_000.0] * 6 + [float("nan")] + [10_000.0]
@@ -540,7 +540,7 @@ async def test_all_nan_daily_history_blocks():
     config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
     blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "BTC-USDC", config)
     assert blocked is True
-    assert "completed daily candles" in reason
+    assert "usable daily candles" in reason
 
 
 @pytest.mark.asyncio
@@ -726,3 +726,87 @@ async def test_median_cache_hits_within_same_day(monkeypatch):
     await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
     await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
     assert exchange.get_candles.await_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Calendar-window median (Terra 4th finding): zero/missing days are data.
+# ---------------------------------------------------------------------------
+
+def _calendar_exchange(day_numbers, base_volumes):
+    """Fake with one candle per given UTC day number (volume in base units)."""
+    from unittest.mock import AsyncMock
+
+    exchange = _CoinbaseLikeExchange([])
+    candles = [
+        {
+            "start": day_no * 86400,
+            "low": 99.0, "high": 101.0, "open": 100.0, "close": 100.0,
+            "volume": vol,
+        }
+        for day_no, vol in zip(day_numbers, base_volumes)
+    ]
+    exchange.get_candles = AsyncMock(return_value=candles)
+    return exchange
+
+
+@pytest.mark.asyncio
+async def test_zero_days_count_in_median():
+    """True 7-day [0,0,a,b,c,d,e] -> median b, not the skip-zeros median c."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    import time as _time
+
+    today = int(_time.time()) // 86400
+    days = [today - k for k in range(7, 0, -1)]
+    exchange = _calendar_exchange(days, [0.0, 0.0, 10.0, 20.0, 30.0, 40.0, 50.0])
+    config = {"min_daily_volume": 6_000_000.0, "volume_gate_use_7d_median": True}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert blocked is True
+    assert audit["median_7d_quote_volume"] == pytest.approx(20.0 * 100.0)
+
+
+@pytest.mark.asyncio
+async def test_single_zero_day_counts_in_median():
+    """True 7-day [0,a..f] -> median c, not the skipped avg(c,d)."""
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    import time as _time
+
+    today = int(_time.time()) // 86400
+    days = [today - k for k in range(7, 0, -1)]
+    exchange = _calendar_exchange(days, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0])
+    config = {"min_daily_volume": 6_000_000.0, "volume_gate_use_7d_median": True}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert blocked is True
+    assert audit["median_7d_quote_volume"] == pytest.approx(30.0 * 100.0)
+
+
+@pytest.mark.asyncio
+async def test_missing_days_count_as_zero():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    import time as _time
+
+    today = int(_time.time()) // 86400
+    days = [today - k for k in range(5, 0, -1)]
+    exchange = _calendar_exchange(days, [10.0, 20.0, 30.0, 40.0, 50.0])
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+    blocked, _, audit = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert blocked is False
+    assert audit["median_7d_quote_volume"] == pytest.approx(20.0 * 100.0)
+
+
+@pytest.mark.asyncio
+async def test_brand_new_listing_blocks():
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+
+    import time as _time
+
+    today = int(_time.time()) // 86400
+    exchange = _calendar_exchange(
+        [today - 3, today - 2, today - 1], [10.0, 20.0, 30.0]
+    )
+    config = {"min_daily_volume": 100.0, "volume_gate_use_7d_median": True}
+    blocked, reason, _ = await evaluate_entry_volume_gate(exchange, "ETH-USDC", config)
+    assert blocked is True
+    assert "usable" in reason.lower() or "history" in reason.lower()
