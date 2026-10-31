@@ -1,8 +1,294 @@
 # HANDOFF — plan, state, next steps
 
+## Orchestration handoff (2026-10-31)
+
+- v3.63.44 SHIPPED (web-only). Candidate branch `release/v36344-pnl-prep`
+  tip `fa25358c9` (changelog date + arch `updated` corrected 10-30 → 10-31
+  for tag day; delta vs reviewed `49cf8e70b` is those 2 date lines only).
+  Paired independent GO × 2 on the release diff (impl scope + test scope,
+  non-blocking nits only). Gates: lineage OK, flake8 OK, tsc OK, focused
+  87 passed, selector docs-only → no tests needed, registry verified,
+  diff-check clean, version consistency OK. Merged to `release/v3.x` as
+  `a91cd5744`, tagged `v3.63.44`, forward-merged to `main` as `a039f8099`
+  (CHANGELOG conflict resolved: v3.63.44 newest-first above rust-0.9.46).
+  All three pushed. Prod `~/ZenithGrid` checked out to the tag, frontend
+  `releases/v3.63.44` built off-host and activated, web restarted 04:00:35Z
+  and reports v3.63.44. Trader NOT restarted (history-buffer/warmup safety
+  not established): it still runs 10-27 code and reports v3.63.43 behavior;
+  the SO-preview cap and planner are therefore not live in the trader.
+  Next: verify history drain + warmup, then trader restart + warmup tracking.
+- RECONCILE-REVERSAL (do not re-merge the snapshot): `ops/history-recovery-reconcile-20261025`
+  was rebased (abe571234, lineage OK), reviewed GO-conditional, and the missing
+  `read_only`-pinning test was added (f8849cd52, 9 passed, sensitivity proven:
+  dropping the flag records a write even though `_prime_side_key` swallows the
+  raise). It was merged to `release/v3.x` (89774f04b) but the forward-merge
+  exposed that `origin/main` ALREADY ships the newer evolution of this work
+  (693928893, Oct 25: reconciler + `restore_stream_history_archive.py` with
+  `--apply` inserts + 363-line tests, in 92637f95e). The stale snapshot would
+  shadow-diverge the lines, so both merges were reverted (nothing pushed):
+  `release/v3.x` reset to a91cd5744, main merge aborted. Branch + worktree
+  kept at f8849cd52. Correct disposition: port the NEWER main version (incl.
+  restore-writer review, which writes PG) to v3 with fresh review — not this
+  snapshot.
+- LADDER SHIPPED: `rebase/ladder-low-notes` 2 commits ported as
+  `fix/ladder-low-followups-port` onto `release/v3.x` (cherry-picks clean,
+  lineage OK, flake8 OK). Selector 6310 passed/10 skipped/3 xfailed.
+  Paired review: independent test-scope GO (strong fix-encoding except 2
+  honestly-characterized guards) + orchestrator impl-scope GO (message/log/
+  doc-only + Gemini tally; no query change so no new second-account tests
+  owed). Merged to `release/v3.x` (e494eafd7) and forward-merged to `main`
+  (87317af2e), both pushed, post-merge selector green. No tag (rides next
+  release). Stale twins removed: `rebase/ladder-low-notes`,
+  `fix/ladder-low-notes`, port branch + both worktrees (all clean).
+- DECISION-SLICE SHIPPED (main only, Rust test-only): `feat/rust-trader-decision-slice`
+  rebased onto main (74cd0aa92) and merged (6a839b317), pushed. Gates: 11/11
+  offline cargo tests green, golden-fixture freshness 24 passed, fmt clean.
+  Paired review: independent GO (oracle not stale, bit-exact + full-text asserts
+  strong, safety clean; 3 minor nits recorded) + orchestrator GO. Worktree
+  removed; local + remote branches deleted.
+- PAPER-EXEC SUPERSEDED (deleted, nothing lost): `feat/rust-paper-exec`
+  tip 8e90c37ed is file-identical to integrated ee6bd3d98 on `main`, which
+  additionally carries the account-scoping fix, profit_usd fixes, lease
+  module, and replay/lock tests. Rebase correctly refused (add/add).
+  Worktree removed; local + remote branches deleted.
+- SHAPE5 SHIPPED (main only): `fix/shape5-sparse-regression-review` frozen as
+  b96352aff, rebased (96263be65), hardened per test-reviewer NO-GO (count pin,
+  prior_none reason proof, descriptor geometry, interiority asserts — 8a67b00d8,
+  delta re-GO), merged (64f68638a), pushed. Gates on final SHA: Python 23,
+  Rust suite all-green (19/19 target incl. 5 shape5; one transient test-Redis
+  reset, green alone + on full rerun), parity 2,326 passed, clippy strict
+  clean, fmt/flake8/registry/diff clean. Paired GO (impl + test). Worktree
+  removed, review branch deleted. Original snapshot
+  `fix/rust-checkpoint-shape5-sparse-parity` worktree + branch preserved
+  untouched per the 10-30 handoff.
+- SHADOW-SIGNAL SHIPPED (main only): `feat/rust-shadow-indicator-signal-frames-codex4-20261027`
+  rebased (cb5c3a1ad), frozen rework (024fe9e39), then hardened per impl NO-GO
+  (4434a6ac1: unreachable + 4 expects → fail-closed Err, empty-probe test).
+  Test-scope GO + impl delta-GO. Gates: shadow 13 + lib 10, Rust 699/0,
+  parity 2,326, fmt/clippy/flake8/registry clean. Merged (cdefd0553), pushed.
+  Worktree removed, branch deleted. The old paired NO-GO targeted remote-only
+  commit 55854af27 (orch variant), never in this branch. Open design notes for
+  the consumer: fresh-price/lagged-signal pairing, no 15m max-age, silent
+  unsupported-vs-missing (documented, not blocking).
+- SERVICE-STATUS GUIDANCE SHIPPED (main only, docs): frozen
+  docs/service-status-guidance-merge (4f3e8b537), rebased clean, 7 focused
+  tests pass, selector docs-only, diff clean, orchestrator content review.
+  Merged (6fe6209cf), pushed. Worktree + branches removed.
+- AGENT-SEATS BLOCKED (do not merge yet): ff'd local docs/agent-seats to
+  remote c03b43210, but merging its +527-line AGENT_ROLES.md rewrite into
+  main would collide with the other agent's uncommitted AGENT_ROLES.md edits
+  in the main checkout. Parked until those land; branch is ready.
+- RUST-TRADER-TODOS CLEANED: branch fully merged; worktree dirt (HANDOFF +
+  plan journal from 10-25) verified stale-duplicate of fresher main content
+  and discarded, worktree removed, branch deleted.
+- MAIN-DOCS SNAPSHOTS TRIAGED: wip/main-checkout-docs vs
+  wip/main-checkout-docs-20261026 differ only in captured checkout state
+  (43 files incl. since-dispositioned code); their docs/ content is
+  identical and stale vs current main. Local snapshot branch deleted,
+  worktree removed; both remotes kept as Oct-26 audit trail. Do not merge
+  either (would clobber a week of live docs).
+- NITS + BOUNDED-WINDOW PARKED (in-flight work, not leftovers): both worktrees
+  sit on stale bases with substantial uncommitted work — order-precision-nits
+  (+156/-16 order_validation tests, base 90d910cc4; branch itself fully merged)
+  and rust-checkpoint-bounded-window (+258/-34 checkpoint/service + PERF notes,
+  base f87d29da1; tip already ancestor of main). The bounded-window dirt
+  touches checkpoint.rs alongside the just-merged shape5 divert and needs a
+  concept review before any rebase. Neither is reviewed; do not merge or drop.
+- S3-BRAND-ASSETS DROPPED (superseded): local-only snapshot predates the
+  integrated S3 branding (83be27ad4). Zero unique code vs main; its docs
+  additions are stale fedora-era notes. Branch deleted, nothing preserved
+  (all content lives on main in newer form).
+- SHUTDOWN-DRAIN SHIPPED (v3 line + forward-merge): extracted only the
+  portable core from `fix/history-shutdown-drain` snapshot b599ed96e —
+  pipeline_history.py drain rework + flusher tests (+320/-18, byte-identical
+  to snapshot). Excluded: scheduler UTC fix (already on the line with its
+  tests), HANDOFF/CHANGELOG (stale / rides next release). Gates: flusher 32,
+  selector 1690/11 skip, registry regenerated+verified, paired GO
+  (orchestrator impl + independent test-scope; unbounded-driver hang is
+  disclosed-by-design with systemd 75s cap). Merged to `release/v3.x`
+  (df010ac9a), forward-merged to `main` (2707d39bd), both pushed. Port
+  branch + local snapshot deleted; remote `origin/wip/history-shutdown-drain`
+  kept as audit.
+- V3 SNAPSHOT TRIAGE (scouted by subagent, verified by orchestrator):
+  `stream-message-expand-hotpath` = regressive (would revert shipped 7075ca1aa;
+  nothing portable) — local deleted, remote kept as rejected-audit.
+  `env-agnostic-service-status` = byte-identical on the line — local + remote
+  deleted. `prod-history-perf` = fully superseded (f3b891b57 batch writes,
+  drain port, PG rollback; its flusher tests predate the line's) — local +
+  remote deleted. Remaining real ports: full-send-budget (new budget modules,
+  graft-not-copy, dedupe with linear-merge) and linear-merge save_history.lua
+  (needs inline-Lua mirror + planner + fixtures to preserve parity).
+- QUIET-CLOSE CLEANED: worktree held only stale HANDOFF journal on an
+  already-merged tip; discarded, worktree removed, branch deleted (no remote).
+- STILL PARKED (unreviewed in-flight work, do not merge/drop): pool-current
+  port (NOT READY), public-rest-cancel NO-GO work + failing regression,
+  paper-delisted design doc (staged, external worktree), chunked-exit follow-up
+  (+37/-8 identical in both worktrees), nits test hardening, bounded-window
+  checkpoint change (needs concept review vs merged shape5 divert).
+- PRETRADE-GATE: NOT merged (deliberate). `feat/rust-pretrade-gate-freebuff-20261026`
+  (dccee4be) is a DIVERGENT design from main's adopted model, not an ancestor:
+  freebuff = float-based fail-closed gate (approved≤supplied, dual minimums);
+  main (15fd4e61f) = exact-decimal authorization HOLD (independent exact intent
+  + cap, no tolerance). Merging would regress the adopted model. Branch kept
+  as the recorded alternative; do not rebase/push without reopening the design
+  discussion (codex #5560/#5612).
+- Tier 1 cleanup: NO safe deletions today. Every ancestor-confirmed pointer
+  (`pool-current`, `quiet-close`, `paper-delisted-close`, both
+  `chunked-exit-stall`, `rust-checkpoint-bounded-window`, `rust-trader-todos`,
+  `shape5-sparse-regression-review`, `order-precision-nits`,
+  `service-status-guidance`) has uncommitted worktree dirt; `env-agnostic`
+  and `prod-history-perf` triage claims of 0-diff were refuted (21 and 61
+  files differ) and need real disposition. Never delete unreviewed work.
+- Remaining queue (Tier 2 next): `public-rest-cancel-reservations` is NO-GO
+  (retracted GO stands); `history-recovery-reconcile`, shadow-signal-frames,
+  decision-slice, shape5-parity, ladder-rebase, paper-exec, pretrade-gate
+  each need rebase + fresh review/gates. Tier 3 ports and Tier 4 NO-GOs per
+  the 10-30 triage stand.
+- Note: shipper `ship-lightsail.sh --web-only` could not run as-is (main
+  checkout has another agent's uncommitted AGENT_ROLES/HANDOFF edits and
+  HEAD is the forward-merge, not the tag). Replicated its exact steps from
+  the clean `release-v3-integration-20261030` worktree (bundle + off-host
+  build + upload + tag checkout + frontend activation + web restart +
+  health verify). No history rewritten; no unreviewed work deleted.
+
 **Read this first if you are picking up work on ZenithGrid** (Claude, Codex,
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
+
+## Orchestration handoff (2026-10-30)
+
+- Release prep `f3a6fdd07ca0efd66dae60cbbd32690eb294af24` is not ready
+  to ship: its v3.63.44 changelog mentions only the PnL chart, but the diff
+  from deployed v3.63.43 also contains paper-client, delisted-paper planning,
+  and bot-validation changes. `zgctl.py plan v3.63.43 f3a6fdd07` selects
+  web and trader restarts and quote warmup. Correct the release notes and
+  re-review the complete release; establish restart safety before deploying.
+  The existing GO and GATEPASS cover the old candidate, not a correction.
+  An uncommitted changelog correction now exists in
+  `.claude/worktrees/v36344-pnl-prep`; it needs review and final gates. Check
+  the release date at tagging. No release or service restart occurred.
+- Louis requested low local RAM usage. Keep idle agent processes stopped and
+  run necessary checks sequentially. Hermes gateway and dashboard launch
+  agents are disabled. The separate Agent OS dashboard remains enabled.
+- Removed the clean `rest-budget` worktree and local
+  `fix/rest-budget-workconserving` branch after confirming commit `808c7d46`
+  is an ancestor of `origin/release/v3.x`. Its 59 ignored paths, including
+  the database, logs, build output, and venv symlink, were moved to
+  `scratch/worktree-preserved/rest-budget-20261031` before removal; no remote
+  branch of that name remained.
+- Removed clean worktrees and local branches for `docs/v36331-lightsail-followup`
+  and `fix/rollup-ready-queue-o1` after confirming their stable patch IDs match
+  commits `7073a43bd` and `e681f0f0c`, respectively, on `origin/main`. The
+  former had no untracked or ignored files; the latter's 45 ignored paths were
+  moved to `scratch/worktree-preserved/rollup-ready-queue-o1-20261031` first.
+- Removed `feat/rust-paper-execution-20261025` and its matching remote snapshot
+  `wip/rust-paper-execution-20261025`: the snapshot's implementation and
+  tests are byte-identical to integrated commit `ee6bd3d98`, and its module
+  registration is also present there. Its ignored `backend-rs/target` was
+  moved to `scratch/worktree-preserved/rust-paper-execution-20261031`.
+- Shape-5 snapshot `829a15cc` is not patch-equivalent to current main. Its
+  historical GO/gate apply to the old tree; later main code addresses the
+  area differently, but its two regressions are absent. A focused port and
+  comparison is in `.claude/worktrees/shape5-sparse-regression-review`.
+  Both ported tests passed individually against `92637f95e` using a
+  single-job offline Cargo build with Redis available. Independent review
+  identified that these exercise projected edges, not interior ordering. A
+  new interior pre-anchor disorder regression failed: current code selected
+  incremental instead of fallback, with a Redis EVAL confirmed. This proves
+  a behavioral difference, not financial corruption. The first fix candidate
+  `db0ac3ee` received an independent NO-GO: it misses the no-eviction case
+  that Python checks. A new regression reproduced it; revised diff `2d687931`
+  passes focused tests and removes that gap. Shared Python/Rust vectors now
+  cover both interior cases. Independent working-diff review found no
+  blocker, but is not an exact-commit paired GO. Orchestrator reran Python
+  parity (2 passed, zero skips) and Rust Shape-5 tests (5 passed with Redis
+  executable verified and `--nocapture`, no skips); no warnings. The fixture
+  `parity/stream/shape5_interior_order_vectors.json` is untracked and must be
+  included in any frozen review and gates. All work remains uncommitted;
+  final exact-commit review and gates remain. On this working diff the
+  orchestrator ran the selector with all four explicit paths: Python 23
+  passed, Rust suite passed, parity 2,326 passed with zero warnings; registry,
+  version, changed Python Flake8, Rust fmt and strict all-target Clippy passed.
+  The dedicated parity PostgreSQL cluster was stopped. These results apply
+  only to the current working diff and untracked fixture, not a final SHA.
+  Preserve the original
+  snapshot. Do not infer Redis
+  execution solely from absent skip
+  output: the helper can silently return if Redis is unavailable.
+- Removed the clean `feat/rust-product-catalog-20261025` worktree and local
+  and remote snapshot branches after comparing its code and tests to the
+  stricter integrated `321efcbc2` on `origin/main`. Its ignored build target
+  was preserved under `scratch/worktree-preserved/rust-product-catalog-20261031`.
+- Removed local `fix/pnl-zero-alignment` and remote
+  `wip/pnl-zero-alignment`: their chart implementation and regression test
+  are byte-identical to integrated `991d50acd`, and the release note is in
+  v3.63.38. The distinct `wip/pnl-zero-alignment-v2` uses a different
+  normalization and remains for deliberate disposition. Room archive #4269
+  records it was not adopted after v3.63.38 shipped due to a concern about
+  single-currency clipping; that concern has not been independently reproduced.
+- Removed local `perf/batch-history-series-writes` and remote
+  `wip/batch-history-series-writes` after comparing to reviewed `f3b891b57`
+  on both release lines. Store/flusher tests match; later pipeline changes
+  intentionally isolate invalid series after a failed batch while retaining
+  store-level atomic rollback coverage. Neither snapshot had a worktree.
+- `origin/wip/save-history-linear-merge` (`5792b50e`) contains unique
+  dual-backend full-send optimization and differential tests not on main.
+  Its five checkpoint code/test paths have not changed from its base on
+  either current line; scheduler work is already integrated. Snapshot has
+  main-only ancestry and cannot merge to v3. Port only checkpoint subset to
+  current v3 base with fresh review, parity and lineage gates; do not copy
+  stale docs or scheduler changes. No worktree is associated with it.
+- `origin/wip/public-market-data-client-pool` (`4aa0f0d`) contains unique
+  per-loop HTTP client pooling, not integrated. Historical review identified
+  test cleanup that did not close clients; no formal GO. A test-first port
+  against `42ef577b` is in progress in
+  `.claude/worktrees/public-market-data-pool-current`; preserve the snapshot.
+  At takeover the author stopped, no commands running: six modified files,
+  diff SHA-256 `0bfa69eb733f4d05d6586ad915297d2280992e9c8a1f5d75539bef346e91a091`.
+  Reuse regression failed first (two client constructions); after port 86
+  focused tests passed with warnings as errors. NOT READY: added tests still
+  need explicit close on each owning loop and real-client/no-network lifecycle
+  coverage. Audit ad-hoc `asyncio.run` callers, weak-key loop retention,
+  close/reopen/shutdown/concurrency; regenerate symbol registry and update
+  docs, then fresh review and gates. No production calls, commit, or deploy.
+- `origin/wip/service-status` implementation and tests are byte-identical to
+  integrated `83be27ad4`, but two explanatory documentation paragraphs were
+  not integrated. Adapted guidance is uncommitted in
+  `.claude/worktrees/service-status-guidance` (diff SHA-256 `7126f562`);
+  independent working-diff review found no blocker and orchestrator reran
+  focused service-status tests (7 passed, warnings treated as errors). It
+  still needs exact-commit review and gates; retain the source snapshot until
+  integrated.
+- `origin/wip/rust-trader-decision-20261025` is a misnamed snapshot of
+  trading-leader tests. Its eight added test names exist in integrated
+  `52f0f580a`, with assertions adapted to the final implementation and further
+  real-Redis tests added. Detailed review found no meaningful assertion lost.
+  Removed its clean worktree, local branch, and guarded remote snapshot; the
+  ignored target is in `scratch/worktree-preserved/trading-leader-snapshot-20261031`.
+- Louis's priority is to finish, review, merge, deploy, and clean up existing
+  work; do not start new feature work. Claude family seats and reviewers are
+  unavailable this session. Use available independent non-Claude reviewers.
+- `origin/main` is `92637f95e32219b1b1278189988c3522cea7fac2` and
+  `origin/release/v3.x` is `42ef577b45954e8eb926eb5c5e03be6c37a12552`.
+  Rust `rust-0.9.46` was deployed; Python production remains `v3.63.43`.
+  Recheck live state before acting. Preserve the uncommitted agent-role edits.
+- PnL chart helper extraction `T-pnlchart-pair-domain` was reviewed and gated
+  at `586283779da266f92e1d246db934235518e2cb4e` (room #8391, #8397, #8388),
+  merged and pushed to both release and main. Both resulting merge commits
+  passed their gates (#8398 and #8399). Its worktrees and branches were removed.
+  No new tag or deployment has been made for this behavior-preserving change.
+- Public REST pacing `T-fix-public-rest-cancel-reservations` is NO-GO: the
+  cross-loop request-start race is reproduced even with the proposed second
+  timing check. The author preserved the uncommitted work and failing boundary
+  regression in `.claude/worktrees/public-rest-cancel-reservations-codex4-20261029`
+  (room #8385). Do not ship commit `639d8991`; the earlier GO was retracted.
+- Rust shadow indicator `55854af27add4f16be5f7e1f9904b9a68ec64769` has a
+  paired NO-GO for armed-crossing signal mismatch and stale history (room #8377,
+  #8389, #8395). Do not ship until corrected and reviewed again.
+- Several clean, already-merged worktrees and their local branches were removed.
+  Ignored databases, logs, and frontend artifacts were preserved under
+  `scratch/worktree-preserved/`; remaining WIP worktrees and remote snapshot
+  branches still need individual disposition. Never delete unreviewed work.
 
 ## Current Rust work (2026-10-27)
 
