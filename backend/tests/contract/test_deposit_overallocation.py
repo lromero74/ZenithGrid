@@ -115,9 +115,13 @@ async def _make_bot(db_session, *, account_id=11, user_id=1, name="deposit-hole-
 
 
 def _make_ctx(db_session, bot, *, strategy=None):
+    # Deposit-fence double stands in for a paper exchange (safeguard off);
+    # these tests vary the deposit fence, not the volume gate.
+    exchange = MagicMock()
+    exchange.is_paper_trading = MagicMock(return_value=True)
     return TradeContext(
         db=db_session,
-        exchange=MagicMock(),
+        exchange=exchange,
         trading_client=MagicMock(),
         bot=bot,
         product_id="ETH-USD",
