@@ -10,12 +10,59 @@ entry is blocked with an explicit reason rather than waved through.
 import logging
 import math
 import statistics
-import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import utcnow, utcnow_epoch
 
 logger = logging.getLogger(__name__)
+
+
+def _is_test_double(obj: Any) -> bool:
+    """True for unittest.mock stand-ins (auto-create any attribute)."""
+    return type(obj).__module__.startswith("unittest.mock")
+
+
+def market_data_venue(exchange: Any) -> str:
+    """Stable venue string for the market data an exchange client reads.
+
+    Coinbase, DEX, Bybit, etc. can share a product id with different
+    candles; cache keys must discriminate by venue or one account's fetch
+    supplies another venue's volume. Mapping:
+    - wrappers exposing ``_inner`` (prop-guard style): the inner client's venue;
+    - paper client: its ``real_client``'s venue (it delegates), else
+      ``"coinbase"`` (its no-client fallback reads Coinbase public data);
+    - DEX client: ``dex:<chain_id>:<router>`` (chain/network identity);
+    - Coinbase / Bybit / MT5 clients: fixed venue names;
+    - anything else (including test doubles): a per-instance unique key
+      that can never collide with another venue — fail safe, just no sharing.
+    Never includes account/user data: only venue identity plus, for unknown
+    clients, the class path and instance id.
+    """
+    if exchange is None or _is_test_double(exchange):
+        return f"unknown:mock:{id(exchange)}"
+    inner = getattr(exchange, "_inner", None)
+    if inner is not None and inner is not exchange and not _is_test_double(inner):
+        return market_data_venue(inner)
+    dotted = f"{type(exchange).__module__}.{type(exchange).__qualname__}".lower()
+    if "paper" in dotted:
+        real = getattr(exchange, "real_client", None)
+        if real is not None and real is not exchange and not _is_test_double(real):
+            return market_data_venue(real)
+        return "coinbase"
+    chain_id = getattr(exchange, "chain_id", None)
+    if isinstance(chain_id, (int, str)):
+        return f"dex:{chain_id}:{getattr(exchange, 'dex_router', '')}"
+    if "bybit" in dotted:
+        return "bybit"
+    if "mt5" in dotted:
+        return "mt5"
+    if "coinbase" in dotted or "publicmarketdata" in dotted:
+        return "coinbase"
+    return (
+        f"unknown:{type(exchange).__module__}."
+        f"{type(exchange).__qualname__}:{id(exchange)}"
+    )
+
 
 #: Stored under this key in a position's strategy_config_snapshot.
 ENTRY_VOLUME_GATE_SNAPSHOT_KEY = "entry_volume_gate"
@@ -286,18 +333,21 @@ async def fetch_7d_median_quote_volume(
 ) -> Tuple[Optional[float], str]:
     """Median of the last 7 COMPLETED daily quote volumes.
 
-    Daily candles come from the exchange's ONE_DAY series, cached for a full
-    day (CANDLE_CACHE_TTL["ONE_DAY"]) since completed history never changes.
-    Returns (median, "") or (None, reason); fewer than 5 usable completed
-    days fail closed.
+    Daily candles come from the exchange's ONE_DAY series. The cache key
+    carries the market-data venue (Coinbase/DEX/Bybit can share a product
+    id with different candles) and the UTC day number, so the entry rolls
+    at 00:00 UTC instead of serving a stale median for up to 24h; the TTL
+    is only a generous upper bound. Returns (median, "") or (None, reason);
+    fewer than 5 usable completed days fail closed.
     """
     from app.cache import api_cache
     from app.constants import CANDLE_CACHE_TTL
 
-    cache_key = f"entry_gate_daily_volumes:{product_id}"
+    day = int(utcnow_epoch()) // 86400
+    cache_key = f"entry_gate_daily_volumes:{market_data_venue(exchange)}:{product_id}:{day}"
 
     async def _fetch() -> List[List[float]]:
-        now = int(time.time())
+        now = int(utcnow_epoch())
         candles = await exchange.get_candles(
             product_id, now - DAILY_HISTORY_LOOKBACK_DAYS * 86400, now, "ONE_DAY"
         )
