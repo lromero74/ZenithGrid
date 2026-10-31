@@ -1,0 +1,42 @@
+{
+  "config": {
+    "take_profit_conditions": [
+      {
+        "operator": "greater_than",
+        "period": 14,
+        "timeframe": "FIFTEEN_MINUTE",
+        "type": "rsi",
+        "value": 50
+      }
+    ]
+  },
+  "expected": {
+    "indicator_cutoff_start_index": 38,
+    "indicators": {
+      "FIFTEEN_MINUTE_price": 10.432248661731615,
+      "FIFTEEN_MINUTE_rsi_14": 56.18831646044479,
+      "FIFTEEN_MINUTE_volume": 124.83060986835615,
+      "prev_FIFTEEN_MINUTE_price": 10.438053808967,
+      "prev_FIFTEEN_MINUTE_rsi_14": 59.71412072554775,
+      "prev_FIFTEEN_MINUTE_volume": 524.8506587346452
+    },
+    "input_candle_count": 40,
+    "live_price": 10.432248661731615,
+    "take_profit_details": [
+      {
+        "actual_value": 56.18831646,
+        "operator": "greater_than",
+        "result": true,
+        "threshold": 50,
+        "timeframe": "FIFTEEN_MINUTE",
+        "type": "rsi"
+      }
+    ],
+    "take_profit_signal": true
+  },
+  "source": {
+    "candles": "parity/golden/strategy_helpers.json traditional[14].candles_by_timeframe.FIFTEEN_MINUTE (unchanged)",
+    "cutoff": "Python treats the last supplied row as in-progress; the frame must retain that one-bar lag",
+    "python": "backend/app/indicators/indicator_calculator.py:IndicatorCalculator.calculate_all_indicators; backend/app/indicators/phase_conditions.py:PhaseConditionEvaluator.evaluate_expression"
+  }
+}
