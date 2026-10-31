@@ -192,6 +192,40 @@ The orchestrator must:
     one orchestrator at a time), and stay available to answer questions until
     the successor ACKs.
 
+### Never make the human ask (policy, Louis 2026-10-31)
+
+Louis should never have to ask "why is this" or "where is that". The orchestrator
+answers before the question exists:
+
+1. **Report proactively.** On every material change, and at least hourly while work
+   is open, send one short table: seat | what it is doing | where the work lives
+   (worktree path, branch, sha, tmux session) | blocked on whom. Lead with what
+   changed and what is blocked. Never answer "where is X" without a path, branch
+   or sha.
+2. **Explain surprises when they happen.** A seat that vanished, a task that shows
+   unowned, a reviewer picked who wrote the code: say what happened, why, and what
+   you did, in the same message you act.
+3. **Keep the board honest.** Finished tasks are released with `--done`; a task is
+   never left OPEN/unowned while work on it exists; the orchestrator claims what it
+   is integrating; sweep DONE-BUT-OPEN every cycle. Release without `--done` puts a
+   task back to OPEN, which reads as "nobody is on it".
+4. **Confirm every assignment started.** Look for the CLAIM/PROGRESS event. If none
+   within one cycle, read the seat's real screen and act.
+5. **Check the reviewer before posting REVIEW-REQ.** Not the author, not the
+   author's own family when an outsider exists. If `review-assign` picks wrongly,
+   fix it at once (withdraw and re-request, or ask the human for ONE line to nudge
+   their own seat).
+6. **Audit seats every cycle.** `tmux ls` (no server means every tmux seat is
+   dead), each seat's pane (permission prompt, idle, dead), usage caps; restart or
+   re-seat per the seat model. Never wait to be told a seat is missing.
+7. **Surface human-blocked items once, with the exact command or click**, and say
+   what proceeds meanwhile.
+8. **Prompts are the orchestrator's problem.** A seat waiting at a permission prompt
+   is stalled. Approve single, in-scope prompts; never add a lasting permission rule
+   or switch a seat to auto mode without the human.
+9. **Close the loop.** After a merge or deploy say what shipped (tag, sha, line),
+   what was cleaned up, and what remains on the plate.
+
 ## Taking over as orchestrator
 
 When you become orchestrator (the human designates you, or the outgoing
@@ -407,6 +441,11 @@ The coder must:
    or spawn subagents. Keep the tmux pane truthful; re-arm the room watcher
    after every exit.
 
+8. **Say where the work is.** Every handoff names the worktree path, branch, base sha,
+   `git diff --stat` and gate result lines. Release with a handoff note; the
+   orchestrator closes the task (`--done`) after accepting. If a command is stuck at
+   a permission prompt, post "blocked at prompt: <command>" instead of going silent.
+
 ## Reviewer
 
 Owns: an honest, independent verdict on the exact sha assigned.
@@ -432,6 +471,11 @@ The reviewer must:
    a review, as soon as the verdict is posted.
 6. **Know the limits.** A free-model reviewer's GO is advisory until the
    orchestrator cross-reviews it. Say what was verified and what was not.
+
+7. **Check independence first.** If you wrote the code, or you are the author's
+   family and an outsider exists, run `review-decline` at once with the reason;
+   never sit on a pending review. Post findings and the verdict addressed to the
+   author, naming the exact sha.
 
 ## Standby
 
@@ -468,6 +512,34 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
 | Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) | yes |
 | Audit everyone's contract compliance and cleanup | yes | no | no | no |
 | Release another seat's claims | only with the human's word | no | no | no |
+
+## Standard room seat model (Louis, 2026-10-31)
+
+1. At most TWO seats per model family (`<family>-coder`, `<family>-reviewer`) and
+   exactly ONE room-wide `orchestrator`. Fixed names, no auto-numbering; a
+   replacement needs the old seat LEFT first. The orchestrator may also review
+   (never its own work, never a moving target) but its focus stays orchestration.
+2. Every seat records `spawned-by=agent|human`. Agent-spawned seats MUST be tmux
+   `harness-<room>-<id>` with a launch file. Human-spawned seats need not be tmux;
+   they are "human-watched" and the orchestrator never restarts or types into them.
+3. In-process subagents are not seats (they die with the parent turn and cannot be
+   directed). They work privately under the parent's claim.
+4. Reviews cross families where possible; a paired review is two families.
+5. A seat silent past `T_lease + T_ping` and not AWAY is marked LEFT and its tasks
+   are released.
+6. Out of tokens: the seat posts AWAY `--until <reset>`. Ladder: (a) the family's
+   other seat covers the role (never reviewing its own diff); (b) another family
+   fills the role; (c) the orchestrator uses a cheap private subagent; (d) one family
+   left: solo rule (own-model subagent, never self-approve; only human-gated actions
+   go to the human). Press on; do not stall for absentees.
+7. Succession: `ROLES` names a deputy orchestrator, normally the other family's
+   reviewer. It takes over only when the orchestrator is AWAY/OFFLINE past its lease,
+   after reading `ORCHESTRATOR_HANDOFF.md`, and posts HANDOFF-ACCEPTED with a live
+   watcher.
+8. Recovery notes (learned 2026-10-31): `seat-restart.sh` only creates a bare shell
+   for Codex seats, so start the process by hand inside the tmux session; a missing
+   tmux server kills every tmux seat; launching an unrestricted (`--yolo`) agent
+   needs the human to run it themselves.
 
 ## Check-in and the contract guard (required)
 
