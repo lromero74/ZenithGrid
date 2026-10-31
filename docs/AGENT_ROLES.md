@@ -1,13 +1,14 @@
 # Agent roles and contracts
 
-Every seat in a room has exactly one role: `orchestrator`, `coder` or
-`reviewer`. **A room has exactly one orchestrator, ever.** The role map lives
-in the room's `ROLES` file (`~/agent-bridge/rooms/<room>/ROLES`), maintained
-by the orchestrator with the agent-bridge skill's seats script:
+Every seat in a room has exactly one role: `orchestrator`, `coder`,
+`reviewer` or `standby`. **A room has exactly one orchestrator, ever.** The
+role map lives in the room's `ROLES` file
+(`~/agent-bridge/rooms/<room>/ROLES`), maintained by the orchestrator with
+the agent-bridge skill's seats script:
 
 ```bash
 seats.sh <room>                                  # table with a ROLE column; warns unless exactly one orchestrator
-seats.sh <room> --set-role <id> coder|reviewer   # assign a role
+seats.sh <room> --set-role <id> coder|reviewer|standby   # assign a role
 seats.sh <room> --set-role <id> orchestrator --handoff   # ONLY after an explicit handoff or human designation;
                                                  # refuses without --handoff, demotes the old one to reviewer
 ```
@@ -51,6 +52,26 @@ Rules that apply to everyone, first:
   your pane and type into it. Do not rely on room messages being the only
   channel; keep your pane's last state truthful (what you are doing, what you
   wait for).
+- **Spend tokens deliberately.** The orchestrator staffs each assignment with
+  the cheapest available competent model, subject to the review contract and
+  the human's model choices. Report the actual model, not a roster guess.
+- **Read narrowly and report evidence.** Read new addressed events and the
+  specific files or diffs needed for the current task; avoid repeated room
+  history dumps. Bound command output. Report the exact base and SHA, findings,
+  checks actually run, and actionable next step without repeating prior reports.
+- **Wait without a polling loop.** Arm the required watcher and wait for a
+  relevant event or the expected completion. A live test or deployment does
+  not need repeated model turns or status-only messages every few seconds.
+  Inspect a quiet or lost tasked seat as required by the watch rule; report
+  changes, failures, blockers and requested status promptly.
+- **Preserve gates, avoid redundant work.** Run the independent reviews and
+  final-SHA gates the contract requires. Do not repeat a full suite merely to
+  restate an already recorded result on the same unchanged SHA; rerun when a
+  gate, change, failure or unresolved concern requires it.
+- **Keep context small.** Before a long session accumulates unnecessary
+  history, compact or hand off with a concise durable record of the objective,
+  exact SHAs, live process handles, decisions and outstanding work. Reorient
+  from current evidence rather than replaying the full conversation.
 
 ## Orchestrator (one per room at a time)
 
@@ -414,18 +435,41 @@ The reviewer must:
 6. **Know the limits.** A free-model reviewer's GO is advisory until the
    orchestrator cross-reviews it. Say what was verified and what was not.
 
+## Standby
+
+Owns: nothing. A standby seat holds no duties and owns no work — typically
+a former orchestrator waiting to be needed again.
+
+The standby seat must:
+
+0. **Run the guard.** Start `seat-guard.sh <room> <my-id> standby` at
+   check-in (keeps the room watcher so it hears BACK/returns); never run
+   any other watcher.
+1. **Take on nothing.** Never claim tasks, never take or accept reviews;
+   the tooling refuses both, and review assignment skips standby seats
+   entirely (even ACTIVE ones with the review cap).
+2. **Hand off before standing by.** Release or reassign open claims and
+   decline or complete pending reviews first — the tooling blocks new
+   duties, not ones already held.
+3. **Stay readable, not writable.** Reading the room and posting
+   status/coordination messages is fine; GO/NO-GO verdicts, gates and
+   deploys are not yours to give.
+
+Coming back is an explicit act: the orchestrator reassigns the seat to
+`coder`, `reviewer` (or `orchestrator` with a handoff), never self-assumed.
+
 ## Succession and who may do what
 
-| Action | Orchestrator | Coder | Reviewer |
-|---|---|---|---|
-| Write code for a claimed item | no (delegates) | yes | no |
-| Review | yes (cross-review) | no | yes |
-| Merge, tag | yes | no | no |
-| Deploy, restart prod | yes, per CLAUDE.md rules | no | no |
-| Assign work, staff seats | yes | no | no |
-| Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) |
-| Audit everyone's contract compliance and cleanup | yes | no | no |
-| Release another seat's claims | only with the human's word | no | no |
+| Action | Orchestrator | Coder | Reviewer | Standby |
+|---|---|---|---|---|
+| Write code for a claimed item | no (delegates) | yes | no | no |
+| Review | yes (cross-review) | no | yes | no |
+| Merge, tag | yes | no | no | no |
+| Deploy, restart prod | yes, per CLAUDE.md rules | no | no | no |
+| Assign work, staff seats | yes | no | no | no |
+| Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) | yes |
+| Audit everyone's contract compliance and cleanup | yes | no | no | no |
+| Release another seat's claims | only with the human's word | no | no | no |
 
 ## Check-in and the contract guard (required)
 
