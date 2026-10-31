@@ -1,0 +1,4 @@
+[
+  {"name": "eviction", "capacity": 24, "initial_count": 24, "trim": 3, "swap": [5, 6], "missed_offsets": [2, 4], "latest_offset": 5, "incremental": 0, "fallback": 1},
+  {"name": "no_eviction", "capacity": 24, "initial_count": 20, "trim": 0, "swap": [2, 3], "missed_offsets": [2, 4], "latest_offset": 5, "incremental": 0, "fallback": 1}
+]
