@@ -80,8 +80,11 @@ async def test_decide_buy_releases_slot_on_collapse_block():
     bot = MagicMock(is_active=True, soft_ceiling_effective_max=None)
     strategy = MagicMock()
     strategy.should_buy = AsyncMock(return_value=(True, 5.0, "would buy"))
+    exchange = MagicMock()
+    # Ceiling-mechanics double stands in for a paper exchange (safeguard off).
+    exchange.is_paper_trading = MagicMock(return_value=True)
     ctx = TradeContext(
-        db=MagicMock(), exchange=MagicMock(), trading_client=MagicMock(), bot=bot,
+        db=MagicMock(), exchange=exchange, trading_client=MagicMock(), bot=bot,
         product_id="ROBO-USD", current_price=1.0, strategy=strategy,
     )
     block = MagicMock()
@@ -128,8 +131,11 @@ async def test_preflight_releases_slot_when_post_admission_raises(boom_target):
     }
     strategy = MagicMock()
     strategy.config = {"deal_cooldown_seconds": 60, "base_order_size": 10.0}
+    exchange = MagicMock()
+    # Ceiling-mechanics double stands in for a paper exchange (safeguard off).
+    exchange.is_paper_trading = MagicMock(return_value=True)
     ctx = TradeContext(
-        db=MagicMock(), exchange=MagicMock(), trading_client=MagicMock(), bot=bot,
+        db=MagicMock(), exchange=exchange, trading_client=MagicMock(), bot=bot,
         product_id="ROBO-USD", current_price=1.0, strategy=strategy,
     )
 

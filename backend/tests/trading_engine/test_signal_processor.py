@@ -462,6 +462,7 @@ class TestProcessSignal:
         """Happy path: buy signal with no existing position creates position and trade."""
         db = _make_db()
         exchange = _make_exchange()
+        exchange.is_paper_trading = MagicMock(return_value=True)
         tc = _make_trading_client()
         bot = _make_bot(reserved_usd_balance=5000.0)
         strategy = _make_strategy()
@@ -722,6 +723,7 @@ class TestProcessSignal:
         """Failure: buy fails for new position -> position marked as failed."""
         db = _make_db()
         exchange = _make_exchange()
+        exchange.is_paper_trading = MagicMock(return_value=True)
         tc = _make_trading_client()
         bot = _make_bot(reserved_usd_balance=5000.0)
         strategy = _make_strategy()
@@ -1060,3 +1062,82 @@ class TestVerifyMarkProfitAllowsSellShort:
                 ctx, pos, {"take_profit_order_type": "limit", "take_profit_percentage": 3.0})
         # long mark 2200: 0.5*2200 - 1000 = 100 on 1000 basis = 10% >= 3%
         assert allowed is True
+
+
+@pytest.mark.asyncio
+async def test_preflight_records_volume_gate_audit_on_ctx():
+    """Slice 1: a passing gate evaluation leaves its audit on ctx for the snapshot."""
+    from app.trading_engine.signal_processor.buy_decision import _run_new_position_preflight
+
+    db = _make_db()
+    exchange = _make_exchange()
+    exchange.get_product_stats = AsyncMock(return_value={"quote_volume_24h": 25_643_000})
+    bot = _make_bot(strategy_config={"min_daily_volume": 100.0, "max_concurrent_deals": 5})
+    strategy = _make_strategy(config={"min_daily_volume": 100.0, "max_concurrent_deals": 5})
+    ctx = TradeContext(
+        db=db,
+        exchange=exchange,
+        trading_client=_make_trading_client(),
+        bot=bot,
+        product_id="BTC-USDC",
+        current_price=50000.0,
+        strategy=strategy,
+    )
+    with patch(
+        "app.trading_engine.signal_processor.buy_decision.get_open_positions_count",
+        new_callable=AsyncMock,
+        return_value=0,
+    ):
+        blocked, _, _ = await _run_new_position_preflight(ctx, 10000.0, 0, max_deals=5)
+    assert blocked is False
+    assert ctx.entry_volume_gate_audit is not None
+    assert ctx.entry_volume_gate_audit["observed_quote_volume_24h"] == 25_643_000
+    assert ctx.entry_volume_gate_audit["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_preflight_safeguard_blocks_real_bot_without_threshold():
+    """Slice 3: real account + no min_daily_volume => blocked, audit recorded."""
+    from app.trading_engine.signal_processor.buy_decision import _run_new_position_preflight
+
+    db = _make_db()
+    exchange = _make_exchange()  # is_paper_trading False => real account
+    exchange.get_product_stats = AsyncMock(return_value={"quote_volume_24h": 25_643_000})
+    bot = _make_bot()
+    strategy = _make_strategy(config={"max_concurrent_deals": 5})
+    ctx = TradeContext(
+        db=db, exchange=exchange, trading_client=_make_trading_client(), bot=bot,
+        product_id="BTC-USDC", current_price=50000.0, strategy=strategy,
+    )
+    with patch(
+        "app.trading_engine.signal_processor.buy_decision.get_open_positions_count",
+        new_callable=AsyncMock, return_value=0,
+    ):
+        blocked, reason, _ = await _run_new_position_preflight(ctx, 10000.0, 0, max_deals=5)
+    assert blocked is True
+    assert "real-account bot has no min_daily_volume" in reason
+    assert ctx.entry_volume_gate_audit is not None
+    assert ctx.entry_volume_gate_audit["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_preflight_safeguard_passes_paper_bot_without_threshold():
+    """Slice 3: paper account + no threshold => safeguard off, gate passes."""
+    from app.trading_engine.signal_processor.buy_decision import _run_new_position_preflight
+
+    db = _make_db()
+    exchange = _make_exchange()
+    exchange.is_paper_trading = MagicMock(return_value=True)
+    exchange.get_product_stats = AsyncMock(return_value={"quote_volume_24h": 25_643_000})
+    bot = _make_bot()
+    strategy = _make_strategy(config={"max_concurrent_deals": 5})
+    ctx = TradeContext(
+        db=db, exchange=exchange, trading_client=_make_trading_client(), bot=bot,
+        product_id="BTC-USDC", current_price=50000.0, strategy=strategy,
+    )
+    with patch(
+        "app.trading_engine.signal_processor.buy_decision.get_open_positions_count",
+        new_callable=AsyncMock, return_value=0,
+    ):
+        blocked, _, _ = await _run_new_position_preflight(ctx, 10000.0, 0, max_deals=5)
+    assert blocked is False

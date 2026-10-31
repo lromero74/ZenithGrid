@@ -252,15 +252,31 @@ async def _run_new_position_preflight(
     # Runs here — inside the funnel every entry path passes through — not
     # just in the batch analyzer. Checked before the ceiling slot is
     # claimed, so a blocked pair holds no slot.
-    min_daily_volume = 0.0
-    if strategy is not None and getattr(strategy, "config", None):
-        min_daily_volume = strategy.config.get("min_daily_volume", 0.0) or 0.0
-    if min_daily_volume > 0:
-        from app.utils.entry_gates import check_min_daily_volume
-        blocked, reason = await check_min_daily_volume(ctx.exchange, product_id, min_daily_volume)
-        if blocked:
-            logger.debug(f"Should buy: FALSE - {reason}")
-            return True, reason, open_positions_count
+    strategy_config = (
+        strategy.config if strategy is not None and getattr(strategy, "config", None) else {}
+    )
+    # Gate keys the shared evaluator reads; passing only these keeps the
+    # funnel's dependency on min_daily_volume (+ opt-ins) explicit.
+    gate_config = {
+        key: strategy_config[key]
+        for key in (
+            "min_daily_volume",
+            "volume_gate_use_7d_median",
+            "max_entry_spread_pct",
+            "allow_unrestricted_volume",
+        )
+        if key in strategy_config
+    }
+    from app.services.exchange_paper import exchange_is_paper
+    from app.utils.entry_gates import evaluate_entry_volume_gate
+    blocked, reason, audit = await evaluate_entry_volume_gate(
+        ctx.exchange, product_id, gate_config,
+        is_paper=await exchange_is_paper(ctx.exchange),
+    )
+    ctx.entry_volume_gate_audit = audit
+    if blocked:
+        logger.debug(f"Should buy: FALSE - {reason}")
+        return True, reason, open_positions_count
 
     if open_positions_count is None:
         open_positions_count = await get_open_positions_count(db, bot)
@@ -929,7 +945,8 @@ async def _create_position_for_buy(
     position = await create_position(
         db, exchange, bot, product_id, quote_balance, quote_amount, aggregate_value,
         pattern_data=pattern_data,
-        direction=direction  # Pass direction to position
+        direction=direction,  # Pass direction to position
+        volume_gate_audit=getattr(ctx, "entry_volume_gate_audit", None),
     )
     from app.strategies.safety_order_spacing import seed_safety_order_plan
     seed_safety_order_plan(position, signal_data, bot.strategy_config)

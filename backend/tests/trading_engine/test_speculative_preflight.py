@@ -48,9 +48,12 @@ def _make_strategy(config=None):
 
 
 def _make_ctx(bot, strategy):
+    exchange = MagicMock()
+    # Bucket-mechanics double stands in for a paper exchange (safeguard off).
+    exchange.is_paper_trading = MagicMock(return_value=True)
     return TradeContext(
         db=_make_db(),
-        exchange=MagicMock(),
+        exchange=exchange,
         trading_client=MagicMock(),
         bot=bot,
         product_id="HYPE-USD",
