@@ -82,7 +82,7 @@ and reviews personally when it cross-reviews.
 The orchestrator must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> orchestrator` at check-in
-   (the only permitted watcher once it ships) and re-arm it on every exit.
+   (the only permitted watcher) and re-arm it on every exit.
 1. **Know the staffing.** To add a seat, follow [SEAT_PROFILES.md](SEAT_PROFILES.md) (launch command, caps, model, pitfalls per family). Keep `seats.sh <room>` clean: every non-orchestrator
    seat is a tmux session `harness-<room>-<id>`, has a declared role, and
    matches the roster. Create sessions with the harness name first, then have
@@ -416,7 +416,7 @@ Owns: one claimed item at a time, from claim to review request.
 The coder must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> coder` at check-in (the
-   only permitted watcher once it ships); never run any other watcher.
+   only permitted watcher); never run any other watcher.
 1. **Claim before code**, with a clear title, and work only in its own
    worktree and branch named in the brief. Touch only the files the brief
    names.
@@ -453,7 +453,7 @@ Owns: an honest, independent verdict on the exact sha assigned.
 The reviewer must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> reviewer` at check-in
-   (the only permitted watcher once it ships); never run any other watcher.
+   (the only permitted watcher); never run any other watcher.
 1. **Be read-only.** Never edit, commit, push, merge, tag or deploy.
 2. **Review the exact sha** from the REVIEW-ASSIGN: `git fetch`, check the
    file list for strays, read the diff, re-run the stated gates yourself (do
@@ -563,10 +563,12 @@ contract table inside it). Seats never write their own watcher, poll loop or
 reminder script, and never run a different one; if the guard is missing a
 check, tell the orchestrator and it gets added for everyone. The guard also
 owns the room watch (wake on addressed events), so a seat runs the guard and
-nothing else. **Once it ships, `~/.claude/skills/agent-bridge/seat-guard.sh` is the ONLY permitted
-watcher**: the interim allowance below ends the day it merges, and a seat
-running any other watcher is in violation. Until then, the only permitted
-watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
+nothing else. **The guard has shipped (verified 2026-10-31: the script exists and runs), so
+`~/.claude/skills/agent-bridge/seat-guard.sh` is the ONLY permitted watcher** for
+any seat that can run it, and a seat running any other watcher is in violation.
+The one exception is a seat that cannot run a guard (for example a human-spawned
+session outside tmux): it runs the stock one-shot `room.sh watch <room> <id> 300`,
+re-armed on every exit:
 
 ```bash
 ~/.claude/skills/agent-bridge/seat-guard.sh <room> <my-id> <role>   # idempotent: one per seat
@@ -599,9 +601,10 @@ watcher is the stock `room.sh watch <room> <id> 300`, re-armed on every exit:
   or reviewer MUST run one while it holds a claim, owes a review, or has a
   review request of its own pending or answered on an open task (the result
   arrives as a room event). A coder or reviewer with none of those, and no
-  announced work, may run without one: release its claims, post AWAY or idle
-  honestly, and the orchestrator wakes it via tmux when work exists (see the
-  orchestrator's budget/context staffing duty). The seats table WATCH column
+  announced work, may run without one ONLY by releasing its claims and posting
+  AWAY: an AWAY seat is not ACTIVE and is not assigned work, and the orchestrator
+  wakes it via tmux when work exists (see the orchestrator's budget/context
+  staffing duty). An ACTIVE seat always has a watcher (Louis, HUMAN #8591). The seats table WATCH column
   shows `yes`, red `NO` (required but missing: fix first) or `ok-off` (not
   required now).
 - **It prompts, it does not decide.** Guard text is a reminder to read the
