@@ -10,6 +10,25 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.63.44] - 2026-10-31
+
+### Added
+
+- Added a read-only planning component for identifying paper positions in
+  confirmed-delisted products and estimating closes from valid reference
+  candles. It does not close positions.
+
+### Changed
+
+- Simplified the profit and loss chart's currency-axis calculations while
+  preserving their existing display behavior.
+
+### Fixed
+
+- Limited safety-order preview generation to the declared strategy limits,
+  including when per-order overrides are present, preventing oversized
+  configurations from consuming excessive resources during validation.
+
 ## [rust-0.9.46] - 2026-10-29
 
 ### Fixed
