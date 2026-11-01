@@ -1662,3 +1662,15 @@ describe('transfersApi', () => {
     expect(result.last_30d_net_deposits_usd).toBe(500)
   })
 })
+
+describe('positionsApi untradable positions', () => {
+  test('fetches the Python-owned untradable-position endpoint', async () => {
+    const rows = [{ position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.' }]
+    vi.mocked(api.get).mockResolvedValue({ data: rows })
+
+    const result = await positionsApi.getUntradablePositions()
+
+    expect(api.get).toHaveBeenCalledWith('/untradable-positions')
+    expect(result).toEqual(rows)
+  })
+})
