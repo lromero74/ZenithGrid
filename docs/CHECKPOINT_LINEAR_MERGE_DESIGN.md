@@ -157,7 +157,37 @@ multi-candle catch-up crossing the trim boundary):
   read-side assertion where measurable (no `DEL` on steady shapes,
   fallback rate exposed via the existing fallback-shape telemetry).
 
-## 6. Rollout (Lua shared by both writers)
+## 6. Go/no-go: measure first
+
+The win is ONLY on the fallback path (heals, cold series, declined
+shapes). Steady closes already take the O(1) incremental path in both
+writers, so if fallbacks are rare and cheap, this redesign buys nothing
+and must not be implemented — the trader has bigger CPU fish (known:
+ORM eager loads, indicator recompute). Measure before approving
+implementation, using hooks that already exist:
+
+1. **Fallback share of saves.** Rust: `CheckpointFlushSummary.fallback /
+   evals` per flush (plus `forced_heals`, the `shape_*` counters, and the
+   `eval_usecs` health ring). Python: the `_divert_reasons` buckets
+   (`short_history`, `tail_mismatch`, `no_desc`, `shape_none`,
+   `prior_none`, `prior_none_by_shape`) plus shape stats. Read over a
+   full trading day, not a quiet hour; report the fallback fraction of
+   all series-saves and which buckets dominate.
+2. **EVAL cost on history keys** (`{history_prefix}:{product}:{timeframe}`
+   via `CandleCheckpointStore.history_key`). Client-observed p99 from the
+   Rust `eval_usecs` ring, split fallback vs incremental; server-side
+   `INFO commandstats` (`cmdstat_eval` usec/call) and `SLOWLOG` for the
+   history-key pattern. Compare fallback-EVAL p99 against the trader
+   event-loop budget and fallback CPU as a share of Valkey server time.
+3. **No-go rule.** Do NOT implement if all three hold: fallbacks are a
+   low single-digit share of saves, fallback-EVAL p99 sits inside the
+   event-loop budget with headroom, and fallback EVAL CPU is negligible
+   next to the rest of Valkey time. The implementer fills the measured
+   values into this section; the orchestrator and human own the final
+   go/no-go on those numbers. Re-measure after any change to shape
+   classification — a divert-bucket shift moves the win.
+
+## 7. Rollout (Lua shared by both writers)
 
 1. Land the candidate script bytes identically in both places in ONE
    commit (Rust file + Python-embedded copy; the byte-identity check is
