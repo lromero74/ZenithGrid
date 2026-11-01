@@ -174,14 +174,25 @@ implementation, using hooks that already exist:
    full trading day, not a quiet hour; report the fallback fraction of
    all series-saves and which buckets dominate.
 2. **EVAL cost on history keys** (`{history_prefix}:{product}:{timeframe}`
-   via `CandleCheckpointStore.history_key`). Client-observed p99 from the
-   Rust `eval_usecs` ring, split fallback vs incremental; server-side
-   `INFO commandstats` (`cmdstat_eval` usec/call) and `SLOWLOG` for the
-   history-key pattern. Compare fallback-EVAL p99 against the trader
-   event-loop budget and fallback CPU as a share of Valkey server time.
-3. **No-go rule.** Do NOT implement if all three hold: fallbacks are a
-   low single-digit share of saves, fallback-EVAL p99 sits inside the
-   event-loop budget with headroom, and fallback EVAL CPU is negligible
+   via `CandleCheckpointStore.history_key`). Limits of the existing
+   hooks, stated plainly: Rust `eval_usecs` records one amortized value
+   per series (`batch_usec / batch_len`, `record_eval` in `checkpoint.rs`)
+   with no kind label, so it canNOT be split fallback-vs-incremental and
+   is not per-EVAL latency; server-side `INFO commandstats`
+   (`cmdstat_eval`) is aggregate over every EVAL on the server, not
+   history-key-specific or per-path CPU. Attainable plan in two stages:
+   (a) read the fallback share from step 1 — if it is already tiny, stop
+   here, no instrumentation needed (the win is bounded no matter what
+   latency says); (b) only if the share is material, instrument first:
+   label eval records by write kind (or add a dedicated
+   fallback-latency vector) and sample `SLOWLOG GET` filtered to the
+   history-key pattern across a full trading day, then compare
+   fallback-EVAL p99 against the trader event-loop budget and fallback
+   CPU as a share of Valkey server time.
+3. **No-go rule.** Do NOT implement if fallbacks are a low single-digit
+   share of saves (step 1 alone suffices for this call), or — after the
+   stage-(b) instrumentation — if fallback-EVAL p99 sits inside the
+   event-loop budget with headroom and fallback EVAL CPU is negligible
    next to the rest of Valkey time. The implementer fills the measured
    values into this section; the orchestrator and human own the final
    go/no-go on those numbers. Re-measure after any change to shape
