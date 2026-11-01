@@ -1,7 +1,10 @@
 """Warn about open Coinbase positions whose product can no longer be traded."""
 
 import logging
-from typing import List
+import threading
+from collections import OrderedDict
+from time import monotonic
+from typing import List, Tuple
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
@@ -9,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import get_current_user
+from app.coinbase_api import public_market_data
 from app.database import get_db
 from app.models import Account, Position, User
 from app.services.account.account_access import manager_account_ids
@@ -16,6 +20,12 @@ from app.trading_engine import restricted_pairs
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["positions"])
+_ABSENT_PRODUCT_VERIFY_LIMIT = 20
+_ABSENT_PRODUCT_ALIVE_TTL_SECONDS = 300
+_ABSENT_PRODUCT_UNKNOWN_TTL_SECONDS = 60
+_ABSENT_PRODUCT_CACHE_LIMIT = 512
+_catalog_absent_product_verdicts: OrderedDict[str, Tuple[str, float]] = OrderedDict()
+_catalog_absent_cache_lock = threading.Lock()
 
 
 class UntradablePosition(BaseModel):
@@ -34,6 +44,9 @@ async def get_untradable_positions(
     The cached public catalog is authoritative only when it returned a
     non-empty result. Missing/error data fails open, so a Coinbase outage
     never labels an otherwise tradable position as untradable.
+
+    A Coinbase re-list may remain flagged for at most the shared
+    dead-product-cache TTL of one hour.
     """
     account_ids = await manager_account_ids(db, current_user.id)
     if not account_ids:
@@ -82,12 +95,57 @@ async def get_untradable_positions(
     if not catalog:
         return []
 
+    # Entry checks in restricted_pairs.check_pair_tradable fail open when a
+    # product is absent from the cached catalog. This exit-awareness endpoint
+    # verifies only absent held products against Coinbase's uncached product
+    # endpoint, and flags them only when its shared dead-product classifier
+    # has proof; unknown answers stay fail-open. Alive and inconclusive results
+    # use a bounded process-wide cache because catalog data is public.
+    absent_ids = list(dict.fromkeys(
+        str(position.product_id).strip()
+        for position in coinbase_positions
+        if str(position.product_id).strip().upper() not in catalog
+    ))
+    verified_dead = {}
+    for product_id in absent_ids[:_ABSENT_PRODUCT_VERIFY_LIMIT]:
+        cache_key = product_id.upper()
+        now = monotonic()
+        with _catalog_absent_cache_lock:
+            for cached_key, (_, expires_at) in list(_catalog_absent_product_verdicts.items()):
+                if expires_at <= now:
+                    _catalog_absent_product_verdicts.pop(cached_key, None)
+            cached_verdict = _catalog_absent_product_verdicts.get(cache_key)
+            if cached_verdict is not None and cached_verdict[1] > now:
+                _catalog_absent_product_verdicts.move_to_end(cache_key)
+                continue
+        try:
+            await public_market_data.get_product(product_id)
+        except Exception:
+            dead_kind = public_market_data.is_product_dead(product_id)
+            if dead_kind:
+                verified_dead[product_id.upper()] = (
+                    f"Coinbase confirmed {product_id} is no longer available ({dead_kind})."
+                )
+                continue
+            verdict = "unknown"
+            ttl = _ABSENT_PRODUCT_UNKNOWN_TTL_SECONDS
+        else:
+            verdict = "alive"
+            ttl = _ABSENT_PRODUCT_ALIVE_TTL_SECONDS
+        with _catalog_absent_cache_lock:
+            _catalog_absent_product_verdicts[cache_key] = (verdict, monotonic() + ttl)
+            _catalog_absent_product_verdicts.move_to_end(cache_key)
+            while len(_catalog_absent_product_verdicts) > _ABSENT_PRODUCT_CACHE_LIMIT:
+                _catalog_absent_product_verdicts.popitem(last=False)
+
     result = []
     for position in coinbase_positions:
         product_id = str(position.product_id).strip()
         product = catalog.get(product_id.upper())
         if product is None:
-            reason = f"Coinbase no longer lists {product_id}."
+            reason = verified_dead.get(product_id.upper())
+            if reason is None:
+                continue
         else:
             status = str(product.get("status") or "").strip()
             disabled_flags = [

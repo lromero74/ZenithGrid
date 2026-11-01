@@ -14,6 +14,7 @@ from app.utils.timeutil import utcnow
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from app.models import Account, Bot, Position, User
 
 
@@ -106,6 +107,7 @@ class TestCancelPosition:
         )
 
         assert result["message"] == f"Position {pos.id} cancelled successfully"
+        assert result["outcome"] == "cancelled"
         assert pos.status == "cancelled"
         assert pos.closed_at is not None
 
@@ -146,6 +148,90 @@ class TestCancelPosition:
         assert "entry-cancel-1" in cancelled_ids
         assert pos.status == "cancelled"
         assert pos.closing_via_limit is False
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_exchange_failure_returns_502_and_leaves_position_open(
+        self, mock_cancel_orders, mock_get_client, db_session,
+    ):
+        from app.position_routers.position_actions_router import cancel_position
+        from app.models import PendingOrder
+
+        user, account = await _create_user_with_account(db_session, email="cancel_unconfirmed@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        pending = PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="entry-unconfirmed",
+            product_id=pos.product_id, side="BUY", order_type="LIMIT", limit_price=1.0,
+            quote_amount=1.0, base_amount=1.0, trade_type="safety_order_1", status="pending",
+        )
+        db_session.add(pending)
+        await db_session.flush()
+        await db_session.commit()
+        position_id, pending_id = pos.id, pending.id
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_orders.return_value = {"attempted": 1, "cancelled": 0, "failed": 1}
+
+        with pytest.raises(HTTPException) as exc_info:
+            await cancel_position(position_id=pos.id, db=db_session, current_user=user)
+
+        assert exc_info.value.status_code == 502
+        persisted_pos = await db_session.scalar(select(Position).where(Position.id == position_id))
+        persisted_order = await db_session.scalar(select(PendingOrder).where(PendingOrder.id == pending_id))
+        assert persisted_pos.status == "open"
+        assert persisted_order.status == "pending"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_exception_returns_502_and_leaves_position_open(
+        self, mock_cancel_orders, mock_get_client, db_session,
+    ):
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="cancel_exception@example.com")
+        pos = await _create_position(db_session, account, status="open")
+        await db_session.commit()
+        position_id = pos.id
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_orders.side_effect = RuntimeError("exchange timeout")
+
+        with pytest.raises(HTTPException) as exc_info:
+            await cancel_position(position_id=position_id, db=db_session, current_user=user)
+
+        assert exc_info.value.status_code == 502
+        persisted_pos = await db_session.scalar(select(Position).where(Position.id == position_id))
+        assert persisted_pos.status == "open"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_position_limit_close", new_callable=AsyncMock)
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_closed_by_ladder_returns_already_closed_outcome(
+        self, mock_cancel_orders, mock_cancel_limit, mock_get_client, db_session,
+    ):
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="cancel_filled_ladder@example.com")
+        pos = await _create_position(db_session, account, status="open")
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_orders.return_value = {"attempted": 1, "cancelled": 1, "failed": 0}
+        mock_cancel_limit.return_value = True
+
+        async def close_by_fill(*_args, **_kwargs):
+            pos.status = "closed"
+            pos.closed_at = utcnow()
+            await db_session.commit()
+            return {"attempted": 1, "cancelled": 1, "failed": 0}
+
+        mock_cancel_orders.side_effect = close_by_fill
+        result = await cancel_position(position_id=pos.id, db=db_session, current_user=user)
+
+        assert result["outcome"] == "already_closed"
+        assert "filled" in result["message"].lower()
+        await db_session.refresh(pos)
+        assert pos.status == "closed"
 
     @pytest.mark.asyncio
     async def test_cancel_position_not_found(self, db_session):

@@ -72,13 +72,14 @@ function renderCard(
   currentPrice = 3000,
   extraProps: Record<string, unknown> = {},
   confirmFn: (options: { title: string; message: string }) => Promise<boolean> = async () => false,
+  addToast = notifications.addToast,
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const noop = () => {}
   return render(
     <QueryClientProvider client={client}>
       <ConfirmContext.Provider value={confirmFn}>
-        <NotificationContext.Provider value={notifications}>
+        <NotificationContext.Provider value={{ ...notifications, addToast }}>
           <PositionCard
             position={position}
             currentPrice={currentPrice}
@@ -113,7 +114,7 @@ describe('PositionCard untradable-position warning', () => {
       reason: 'Coinbase product status is delisted.',
     }
     const toggle = vi.fn()
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { message: 'cancelled' } } as never)
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
     renderCard(makePosition(), 3000, { untradablePosition: warning, onTogglePosition: toggle })
     const badge = screen.getByText('No longer tradable')
     expect(badge.getAttribute('title')).toBe(
@@ -133,7 +134,7 @@ describe('PositionCard untradable-position warning', () => {
 
   test('unflagged Show details still toggles the card without canceling the position', () => {
     const toggle = vi.fn()
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { message: 'cancelled' } } as never)
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
     renderCard(makePosition(), 3000, { onTogglePosition: toggle }, async () => true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
@@ -146,7 +147,7 @@ describe('PositionCard untradable-position warning', () => {
 
   test('selected card says Hide details and still toggles without canceling the position', () => {
     const toggle = vi.fn()
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { message: 'cancelled' } } as never)
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
     renderCard(makePosition(), 3000, { selectedPosition: 7, onTogglePosition: toggle })
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide details' }))
@@ -158,7 +159,7 @@ describe('PositionCard untradable-position warning', () => {
   })
 
   test('flagged cancel-position button confirms, calls the existing endpoint once, and refreshes', async () => {
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { message: 'cancelled' } } as never)
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
     const refetch = vi.fn()
     const toggle = vi.fn()
     renderCard(
@@ -185,8 +186,53 @@ describe('PositionCard untradable-position warning', () => {
     post.mockRestore()
   })
 
+  test('already-closed response explains filled orders without claiming coins remain', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { outcome: 'already_closed', message: 'Position was already closed by filled limit-ladder steps' },
+    } as never)
+    const refetch = vi.fn()
+    const addToast = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      async () => true,
+      addToast,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Position Already Closed',
+      message: expect.stringContaining('filled'),
+    })))
+    expect(addToast.mock.calls[0][0].message).not.toContain('coins remain')
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledOnce()
+    post.mockRestore()
+  })
+
+  test('cancel failure shows error and does not refetch as success', async () => {
+    const post = vi.spyOn(api, 'post').mockRejectedValue(new Error('cancel not confirmed'))
+    const refetch = vi.fn()
+    const addToast = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      async () => true,
+      addToast,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
+    expect(refetch).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
   test('declined flagged cancel confirmation makes no request', async () => {
-    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { message: 'cancelled' } } as never)
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
     const refetch = vi.fn()
     renderCard(
       makePosition(),
@@ -322,7 +368,7 @@ describe('PositionCard sale-in-progress block', () => {
     rerender(
       <QueryClientProvider client={client}>
         <ConfirmContext.Provider value={async () => false}>
-          <NotificationContext.Provider value={notifications}>
+          <NotificationContext.Provider value={{ ...notifications, addToast: notifications.addToast }}>
             <PositionCard
               position={makePosition({ product_id: 'AVT-USD' })}
               currentPrice={0.4}
