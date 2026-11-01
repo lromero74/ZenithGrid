@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.trading_engine.sell_bookkeeping import _create_sell_trade_record
+from app.services.pnl_service import calculate_realized_spot_profit
+from app.trading_engine.sell_bookkeeping import _accumulate_close_totals, _create_sell_trade_record
 
 
 def _position(**overrides):
@@ -163,3 +164,71 @@ async def test_remainder_below_exchange_minimum_closes_the_deal(valid, expect_cl
     kwargs = vos.await_args.kwargs
     assert kwargs["base_amount"] == pytest.approx(0.1)
     assert kwargs["quote_amount"] == pytest.approx(0.1)
+
+
+def _no_prior_position(**overrides):
+    fields = {
+        "total_quote_received": 0.0,
+        "profit_quote": 0.0,
+        "exit_fees_quote": 0.0,
+    }
+    fields.update(overrides)
+    return types.SimpleNamespace(**fields)
+
+
+def test_no_prior_close_stores_step_percentage():
+    """Canonical lifetime close: a no-prior full close stores the step percentage.
+
+    The reconstructed basis (received - exit_fees - profit) cancels
+    catastrophically at large magnitudes, so the no-prior plain close keeps
+    the step percentage the sell path already computed.
+    """
+    _profit, step_pct = calculate_realized_spot_profit(200.0, 230.0, 6.0, 1.0)
+    pos = _no_prior_position(exit_fees_quote=1.0)
+    _accumulate_close_totals(pos, 230.0, 23.0, profit_percentage=step_pct)
+    assert pos.total_quote_received == pytest.approx(230.0)
+    assert pos.profit_quote == pytest.approx(23.0)
+    assert pos.profit_percentage == pytest.approx(step_pct)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "spent, received",
+    [
+        (1.0, 1e22),  # reconstruction stores 0.0; step formula returns 1e24
+        (3.0, 1e16),  # reconstruction drifts; step formula is exact
+    ],
+)
+async def test_no_prior_full_close_pins_large_magnitude_vectors(spent, received):
+    """End-to-end through the real close path: pinned (1,1e22) and (3,1e16) vectors."""
+    fee = 0.01
+    step_profit, step_pct = calculate_realized_spot_profit(spent, received, 0.0, fee)
+    pos = _position(total_quote_spent=spent, entry_fees_quote=0.0, total_base_acquired=1.0)
+    trade, _profit, _pct = await _create_sell_trade_record(
+        _db(), _exchange(), pos, "OID-PIN", "ETH-USD",
+        actual_base_sold=1.0, quote_received=received,
+        actual_price=received, fee_quote=fee, signal_data=None,
+    )
+    assert trade.trade_type == "sell"
+    assert pos.status == "closed"
+    assert pos.profit_quote == pytest.approx(step_profit)
+    assert pos.profit_percentage == pytest.approx(step_pct)
+
+
+@pytest.mark.parametrize("bad_pct", [float("nan"), float("inf"), float("-inf")])
+def test_non_finite_step_percentage_falls_back_to_reconstruction(bad_pct):
+    """Non-finite guard: a bad step percentage never lands on the position."""
+    pos = _no_prior_position(exit_fees_quote=1.0)
+    _accumulate_close_totals(pos, 230.0, 23.0, profit_percentage=bad_pct)
+    # Old reconstruction: basis 230 - 1 - 23 = 206.
+    assert pos.profit_percentage == pytest.approx(23.0 / 206.0 * 100.0)
+
+
+def test_prior_partials_keep_reconstruction():
+    """A close with prior steps keeps the lifetime reconstruction, not the step value."""
+    _profit, step_pct = calculate_realized_spot_profit(100.0, 115.0, 3.0, 0.5)
+    pos = _no_prior_position(total_quote_received=110.0, profit_quote=6.5, exit_fees_quote=1.0)
+    _accumulate_close_totals(pos, 115.0, 11.5, profit_percentage=step_pct)
+    assert pos.total_quote_received == pytest.approx(225.0)
+    assert pos.profit_quote == pytest.approx(18.0)
+    assert pos.profit_percentage == pytest.approx(18.0 / 206.0 * 100.0)
