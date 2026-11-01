@@ -410,6 +410,94 @@ def _live_ordinary_reservation_head_locked() -> tuple[Optional[int], Optional[di
     return None, None, removed_closed_head
 
 
+async def _wait_for_ordinary_reservation(
+    ticket_id: int,
+    reservation: dict[str, Any],
+    wake_event: asyncio.Event,
+) -> None:
+    """Wait for an ordinary reservation, then release its slot and wake its successor."""
+    while True:
+        with _rate_lock:
+            current_reservation = _pending_ordinary_reservations.get(ticket_id)
+            if current_reservation is None:
+                break
+            first_id, first_reservation, removed_closed_head = _live_ordinary_reservation_head_locked()
+            wake_after_prune = (
+                first_reservation if removed_closed_head and first_id != ticket_id else None
+            )
+            delay = max(0.0, reservation["deadline"] - time.monotonic())
+            is_head = first_id == ticket_id
+            if not is_head and not removed_closed_head:
+                wake_event.clear()
+        if removed_closed_head:
+            if wake_after_prune is not None:
+                _notify_ordinary_reservation(wake_after_prune)
+            continue
+        if not is_head:
+            if delay <= 0.0:
+                try:
+                    await _asyncio.wait_for(
+                        wake_event.wait(), timeout=max(PUBLIC_REQUEST_MIN_INTERVAL_SECONDS, 1.0)
+                    )
+                except TimeoutError:
+                    pass
+                continue
+            current_task = _asyncio.current_task()
+            task_name = current_task.get_name() if current_task is not None else ""
+            sleeper = _asyncio.create_task(asyncio.sleep(delay), name=f"{task_name}-pacer-sleep")
+            wake = _asyncio.create_task(wake_event.wait())
+            try:
+                await _asyncio.wait(
+                    (sleeper, wake),
+                    timeout=max(PUBLIC_REQUEST_MIN_INTERVAL_SECONDS, 1.0),
+                    return_when=_asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                for waiter_task in (sleeper, wake):
+                    if not waiter_task.done():
+                        waiter_task.cancel()
+                await _asyncio.gather(sleeper, wake, return_exceptions=True)
+            continue
+        if delay > 0.0:
+            await asyncio.sleep(delay)
+        with _rate_lock:
+            current_reservation = _pending_ordinary_reservations.get(ticket_id)
+            if current_reservation is not reservation:
+                continue
+            _pending_ordinary_reservations.pop(ticket_id)
+            _, next_reservation, _ = _live_ordinary_reservation_head_locked()
+        if next_reservation is not None:
+            _notify_ordinary_reservation(next_reservation)
+        break
+
+
+def _release_cancelled_ordinary_reservation(ticket_id: int) -> Optional[dict[str, Any]]:
+    """Remove a cancelled reservation, compact later slots, and return its successor."""
+    global _last_request_time
+
+    with _rate_lock:
+        pending_items = list(_pending_ordinary_reservations.items())
+        cancelled_index = next(
+            (index for index, (ticket, _) in enumerate(pending_items) if ticket == ticket_id),
+            None,
+        )
+        cancelled = _pending_ordinary_reservations.pop(ticket_id, None)
+        if cancelled is None:
+            return None
+
+        interval = cancelled["interval"]
+        later_items = pending_items[cancelled_index + 1:] if cancelled_index is not None else ()
+        for ticket, waiter in later_items:
+            if ticket in _pending_ordinary_reservations:
+                waiter["deadline"] -= interval
+                waiter["previous"] = max(cancelled["previous"], waiter["previous"] - interval)
+        _last_request_time = max(cancelled["previous"], _last_request_time - interval)
+        return next(
+            (waiter for ticket, waiter in later_items if ticket in _pending_ordinary_reservations),
+            None,
+        )
+
+
 async def _public_request(
     endpoint: str,
     params: Optional[Dict[str, str]] = None,
@@ -477,102 +565,13 @@ async def _public_request(
                             }
                     if ordinary_reservation_id is not None:
                         try:
-                            while True:
-                                with _rate_lock:
-                                    reservation = _pending_ordinary_reservations.get(ordinary_reservation_id)
-                                    if reservation is None:
-                                        break
-                                    first_id, first_reservation, removed_closed_head = (
-                                        _live_ordinary_reservation_head_locked()
-                                    )
-                                    if removed_closed_head:
-                                        wake_after_prune = (
-                                            first_reservation if first_id != ordinary_reservation_id else None
-                                        )
-                                    else:
-                                        wake_after_prune = None
-                                    delay = max(0.0, reservation["deadline"] - time.monotonic())
-                                    is_head = first_id == ordinary_reservation_id
-                                    if not is_head and not removed_closed_head:
-                                        wake_event.clear()
-                                if removed_closed_head:
-                                    if wake_after_prune is not None:
-                                        _notify_ordinary_reservation(wake_after_prune)
-                                    continue
-                                if not is_head:
-                                    if delay <= 0.0:
-                                        try:
-                                            await _asyncio.wait_for(
-                                                wake_event.wait(),
-                                                timeout=max(PUBLIC_REQUEST_MIN_INTERVAL_SECONDS, 1.0),
-                                            )
-                                        except TimeoutError:
-                                            pass
-                                        continue
-                                    current_task = _asyncio.current_task()
-                                    task_name = current_task.get_name() if current_task is not None else ""
-                                    sleeper = _asyncio.create_task(
-                                        asyncio.sleep(delay), name=f"{task_name}-pacer-sleep"
-                                    )
-                                    wake = _asyncio.create_task(wake_event.wait())
-                                    try:
-                                        await _asyncio.wait(
-                                            (sleeper, wake),
-                                            timeout=max(PUBLIC_REQUEST_MIN_INTERVAL_SECONDS, 1.0),
-                                            return_when=_asyncio.FIRST_COMPLETED,
-                                        )
-                                    finally:
-                                        for waiter_task in (sleeper, wake):
-                                            if not waiter_task.done():
-                                                waiter_task.cancel()
-                                        await _asyncio.gather(sleeper, wake, return_exceptions=True)
-                                    continue
-                                if delay > 0.0:
-                                    await asyncio.sleep(delay)
-                                with _rate_lock:
-                                    current = _pending_ordinary_reservations.get(ordinary_reservation_id)
-                                    if current is not reservation:
-                                        continue
-                                    _pending_ordinary_reservations.pop(ordinary_reservation_id)
-                                    _, next_reservation, _ = _live_ordinary_reservation_head_locked()
-                                if next_reservation is not None:
-                                    _notify_ordinary_reservation(next_reservation)
-                                break
+                            await _wait_for_ordinary_reservation(
+                                ordinary_reservation_id,
+                                _pending_ordinary_reservations[ordinary_reservation_id],
+                                wake_event,
+                            )
                         except BaseException:
-                            with _rate_lock:
-                                pending_items = list(_pending_ordinary_reservations.items())
-                                cancelled_index = next(
-                                    (
-                                        index for index, (ticket, _) in enumerate(pending_items)
-                                        if ticket == ordinary_reservation_id
-                                    ),
-                                    None,
-                                )
-                                cancelled = _pending_ordinary_reservations.pop(ordinary_reservation_id, None)
-                                if cancelled is not None:
-                                    interval = cancelled["interval"]
-                                    later_items = (
-                                        pending_items[cancelled_index + 1:]
-                                        if cancelled_index is not None else ()
-                                    )
-                                    for ticket, waiter in later_items:
-                                        if ticket in _pending_ordinary_reservations:
-                                            waiter["deadline"] -= interval
-                                            waiter["previous"] = max(
-                                                cancelled["previous"], waiter["previous"] - interval
-                                            )
-                                    _last_request_time = max(
-                                        cancelled["previous"], _last_request_time - interval
-                                    )
-                                    wake_target = next(
-                                        (
-                                            waiter for ticket, waiter in later_items
-                                            if ticket in _pending_ordinary_reservations
-                                        ),
-                                        None,
-                                    )
-                                else:
-                                    wake_target = None
+                            wake_target = _release_cancelled_ordinary_reservation(ordinary_reservation_id)
                             if wake_target is not None:
                                 _notify_ordinary_reservation(wake_target)
                             raise
