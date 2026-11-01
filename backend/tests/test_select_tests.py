@@ -291,6 +291,22 @@ class TestPurposeMdRefusal:
         hits = sel.find_purpose_md(["docs/PURPOSE.md", "a/b/PURPOSE.md"], root=tmp_path)
         assert hits == ["a/b/PURPOSE.md", "docs/PURPOSE.md"]
 
+    def test_case_variants_are_refused(self, sel, tmp_path):
+        hits = sel.find_purpose_md(
+            ["purpose.md", "Purpose.md", "sub/dir/purpose.md", "PURPOSE.MD"],
+            root=tmp_path,
+        )
+        assert sorted(hits) == [
+            "PURPOSE.MD",
+            "Purpose.md",
+            "purpose.md",
+            "sub/dir/purpose.md",
+        ]
+
+    def test_tracked_case_variant_is_refused(self, sel, tmp_path):
+        repo = self._git_repo(tmp_path, ["Purpose.md", "other.txt"])
+        assert sel.find_purpose_md([], root=repo) == ["Purpose.md"]
+
     def test_tracked_but_unchanged_is_refused(self, sel, tmp_path):
         repo = self._git_repo(tmp_path, ["PURPOSE.md", "other.txt"])
         assert sel.find_purpose_md([], root=repo) == ["PURPOSE.md"]

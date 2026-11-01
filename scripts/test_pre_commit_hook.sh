@@ -27,16 +27,21 @@ printf '#!/bin/sh\nexit 0\n' > bin/gitleaks
 chmod +x bin/gitleaks
 export PATH="$TMP/bin:$PATH"
 
-# 1. PURPOSE.md staged -> commit must fail with the unstage message.
-echo "# scratch" > PURPOSE.md
-git add PURPOSE.md
-if git commit -qm "bad: commit PURPOSE.md" 2>err.txt; then
-    echo "FAIL: commit with staged PURPOSE.md succeeded (guard missing?)"
-    exit 1
-fi
-grep -q "PURPOSE.md must never be committed" err.txt \
-    || { echo "FAIL: wrong error message:"; cat err.txt; exit 1; }
-git rm --cached -q PURPOSE.md
+# 1. PURPOSE.md staged (any case, any directory) -> commit must fail
+# with the unstage message.
+for p in PURPOSE.md purpose.md Purpose.md sub/dir/PURPOSE.md; do
+    mkdir -p "$(dirname "$p")"
+    echo "# scratch" > "$p"
+    git add "$p"
+    if git commit -qm "bad: commit $p" 2>err.txt; then
+        echo "FAIL: commit with staged $p succeeded (guard missing?)"
+        exit 1
+    fi
+    grep -q "PURPOSE.md must never be committed" err.txt \
+        || { echo "FAIL: wrong error message for $p:"; cat err.txt; exit 1; }
+    git rm --cached -q "$p"
+    rm "$p"
+done
 
 # 2. Normal file still commits.
 echo "hello" > normal.txt

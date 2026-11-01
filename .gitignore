@@ -148,6 +148,9 @@ backend/db_backups/
 backend-rs/target/
 
 # Coder contract scratch file: created first on every branch/worktree,
-# never committed, deleted at merge. Bare name (not /PURPOSE.md) so it
-# also covers nested worktree roots.
+# never committed, deleted at merge. Bare names (not /PURPOSE.md) so they
+# also cover nested worktree roots; common case variants included because
+# macOS/Windows checkouts are case-insensitive.
 PURPOSE.md
+purpose.md
+Purpose.md
