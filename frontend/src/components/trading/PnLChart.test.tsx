@@ -14,6 +14,25 @@ vi.mock('recharts', async (importOriginal) => {
     // jsdom has no layout; give charts a fixed size so recharts doesn't warn about 0x0
     ResponsiveContainer: ({ children }: { children: React.ReactElement }) =>
       React.cloneElement(children, { width: 600, height: 300 } as object),
+    YAxis: (props: Record<string, unknown>) => {
+      const axis = props as {
+        yAxisId?: string
+        domain?: unknown
+        ticks?: number[]
+        tickFormatter?: (value: number) => string
+      }
+      const labels = (axis.ticks ?? []).map((tick) => axis.tickFormatter?.(tick) ?? String(tick))
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement('output', {
+          'data-testid': `axis-${axis.yAxisId ?? 'default'}`,
+          'data-domain': JSON.stringify(axis.domain),
+          'data-labels': JSON.stringify(labels),
+        }),
+        React.createElement(actual.YAxis as React.ComponentType<Record<string, unknown>>, props),
+      )
+    },
   }
 })
 
@@ -112,10 +131,10 @@ describe('PnLChart layout', () => {
           {
             timestamp: '2026-06-18T05:35:55',
             date: '2026-06-18',
-            cumulative_pnl_usd: 0.74,
-            cumulative_pnl_btc: 0.0000002,
-            profit_usd: 0.74,
-            profit_btc: 0.0000002,
+            cumulative_pnl_usd: 80,
+            cumulative_pnl_btc: 0.002,
+            profit_usd: 80,
+            profit_btc: 0.002,
             product_id: 'AKT-USD',
             bot_id: 41,
             bot_name: 'USD bot',
@@ -123,10 +142,10 @@ describe('PnLChart layout', () => {
           {
             timestamp: '2026-06-18T05:35:55',
             date: '2026-06-18',
-            cumulative_pnl_usd: -0.2,
-            cumulative_pnl_btc: -0.000009,
-            profit_usd: -0.2,
-            profit_btc: -0.000009,
+            cumulative_pnl_usd: -80,
+            cumulative_pnl_btc: -0.002,
+            profit_usd: -80,
+            profit_btc: -0.002,
             product_id: 'DRIFT-USD',
             bot_id: 42,
             bot_name: 'BTC bot',
@@ -141,8 +160,6 @@ describe('PnLChart layout', () => {
 
     const { container } = renderChart()
     fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Log scale' }))
-
     await waitFor(() => {
       const ticks = Array.from(container.querySelectorAll('.recharts-cartesian-axis-tick-value'))
       const btcZero = ticks
@@ -153,6 +170,64 @@ describe('PnLChart layout', () => {
       expect(btcZero).toBeDefined()
       expect(usdZero).toBeDefined()
       expect(btcZero?.getAttribute('y')).toBe(usdZero?.getAttribute('y'))
+      const btcAxis = screen.getByTestId('axis-left')
+      const usdAxis = screen.getByTestId('axis-right')
+      expect(JSON.parse(btcAxis.getAttribute('data-domain') ?? 'null')).toEqual([-1, 1])
+      expect(JSON.parse(usdAxis.getAttribute('data-domain') ?? 'null')).toEqual([-1, 1])
+      expect(JSON.parse(btcAxis.getAttribute('data-labels') ?? '[]')).toContain('0.001000')
+      expect(JSON.parse(usdAxis.getAttribute('data-labels') ?? '[]')).toContain('$40')
+    })
+  })
+
+  test('log scale keeps both normalized currency axes aligned and formats inverse ticks', async () => {
+    localStorage.clear()
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        summary: [
+          {
+            timestamp: '2026-06-18T05:35:55',
+            date: '2026-06-18',
+            cumulative_pnl_usd: 80,
+            cumulative_pnl_btc: 0.002,
+            profit_usd: 80,
+            profit_btc: 0.002,
+            product_id: 'AKT-USD',
+            bot_id: 41,
+            bot_name: 'USD bot',
+          },
+          {
+            timestamp: '2026-06-18T05:35:55',
+            date: '2026-06-18',
+            cumulative_pnl_usd: -80,
+            cumulative_pnl_btc: -0.002,
+            profit_usd: -80,
+            profit_btc: -0.002,
+            product_id: 'DRIFT-USD',
+            bot_id: 42,
+            bot_name: 'BTC bot',
+          },
+        ],
+        by_day: [],
+        by_pair: [],
+        active_trades: 0,
+        most_profitable_bot: null,
+      }),
+    } as Response)
+
+    renderChart()
+    fireEvent.click(await screen.findByRole('button', { name: 'PnL by pair' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Log scale' }))
+
+    await waitFor(() => {
+      const btcAxis = screen.getByTestId('axis-left')
+      const usdAxis = screen.getByTestId('axis-right')
+      expect(JSON.parse(btcAxis.getAttribute('data-domain') ?? 'null')).toEqual([-1, 1])
+      expect(JSON.parse(usdAxis.getAttribute('data-domain') ?? 'null')).toEqual([-1, 1])
+      const btcLabels = JSON.parse(btcAxis.getAttribute('data-labels') ?? '[]') as string[]
+      const usdLabels = JSON.parse(usdAxis.getAttribute('data-labels') ?? '[]') as string[]
+      expect(btcLabels).toEqual(['-0.002000', '-0.000044', '0.000000', '0.000044', '0.002000'])
+      expect(usdLabels).toEqual(['$-80', '$-8', '$0', '$8', '$80'])
     })
   })
 })
