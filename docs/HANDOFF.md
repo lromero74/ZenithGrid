@@ -74,10 +74,11 @@
   docs/service-status-guidance-merge (4f3e8b537), rebased clean, 7 focused
   tests pass, selector docs-only, diff clean, orchestrator content review.
   Merged (6fe6209cf), pushed. Worktree + branches removed.
-- AGENT-SEATS BLOCKED (do not merge yet): ff'd local docs/agent-seats to
-  remote c03b43210, but merging its +527-line AGENT_ROLES.md rewrite into
-  main would collide with the other agent's uncommitted AGENT_ROLES.md edits
-  in the main checkout. Parked until those land; branch is ready.
+- AGENT-SEATS DONE: no orphan states — the blocking AGENT_ROLES.md edits were
+  adopted (previous entry), unblocking this. ff'd to remote c03b43210, merged
+  to main (aeb116ee4): main's newer SEAT_PROFILES/AGENT_ROLES copies won both
+  add/add conflicts (branch lacked standby/discipline + coder-context-policy),
+  branch's AGENT_SEATS.md carried over. Pushed. Worktree + branch removed.
 - RUST-TRADER-TODOS CLEANED: branch fully merged; worktree dirt (HANDOFF +
   plan journal from 10-25) verified stale-duplicate of fresher main content
   and discarded, worktree removed, branch deleted.
@@ -125,6 +126,58 @@
   paper-delisted design doc (staged, external worktree), chunked-exit follow-up
   (+37/-8 identical in both worktrees), nits test hardening, bounded-window
   checkpoint change (needs concept review vs merged shape5 divert).
+- CHUNKED-EXIT SHIPPED (v3 line + forward-merge): froze the external worktree's
+  follow-up as fix/chunked-exit-stall-signal (81a15c29c), corrected the
+  dead-logic claim per reviewer (tautology, not dead-never-true; docstring +
+  message fixed), gates green (30 focused, selector 3863/10 skip, paired GO).
+  Merged (a0f79c64c) + forward-merged (15cf65e87), pushed. Port branch, old
+  merged branch, and external worktree removed.
+- CHUNKED-EXIT FORK (product call, kept): the codex4 worktree holds a
+  DIVERGENT design — stall becomes a note, fillable chunks still sell (never
+  pauses), vs the merged hold-on-stall. Minimal-change principle shipped the
+  hold (matches original intent); the proceed-variant awaits an explicit
+  product decision (pause vs proceed on stall). Worktree + do-not-merge branch
+  order preserved; do not merge or drop without that call.
+- NITS HARDENING LOST (my error, owned): porting the order-precision worktree's
+  uncommitted dirt with `checkout <branch> -- <paths>` overwrote it — 3-line
+  src change + ~169 lines of unreviewed test hardening, never committed,
+  no recovery path (recovery-save skipped). The merged branch work is safe;
+  only the uncommitted hardening is gone. If wanted, re-derive equivalent
+  coverage fresh from current order_validation.rs. Rule adopted: dirt gets
+  committed to a branch BEFORE any other git operation in a dirty worktree.
+  Worktree + both branches removed.
+- BOUNDED-WINDOW SUPERSEDED: dirt committed first (f5df9ad7a, preserved),
+  then concept-reviewed vs main — all of it already lives on main in evolved
+  form (15649f908, f3b891b57, descriptor_from_raws/suffix_token); snapshot
+  helpers are an older evolutionary stage with nothing unique to port. Pushed
+  to origin as audit, worktree removed, local branch deleted.
+- NO-GO BRANCHES ARE FINISHED AS REJECTED EVIDENCE (not orphans):
+  perf/checkpoint-bounded-incremental, fix/public-rest-cancel-reservations
+  (+preserved worktree + reproduced race), pnl-zero-v2 stay in place as
+  reviewed-and-rejected. Deleting them would erase the record of what was
+  considered and refused.
+- TRADER RESTART HELD (checked 10-31 ~18:12Z, do not restart yet): stream
+  healthy (gaps 0, coverage 100%) but blockers stand — active alerts
+  `shadow_evaluation_failures` + `stream_execution_ownership_failures`,
+  warmup 2237/2348 ready (111 warming, single sample, no plateau proof),
+  repair `live_gap_still_degraded` 1826, history `write_failures` 194
+  (recency unchecked). Restart needs: alerts clear, warmup plateau per the
+  new criteria (2-3 samples), degraded gaps ~0. Web on v3.63.44 is live;
+  trader still runs 10-27 code by decision, not oversight.
+- ORCHESTRATION HANDED TO CLAUDE (Louis order, room seq 8487; deconfliction
+  seq 8477): claude ack pending. State transferred: all shipped SHAs listed
+  in 8477 (verify via git log); in-flight pool branch fix/pool-current-tests
+  @ 04fb34d50 (needs full-selector re-run after the assertion-scope fix,
+  then merge); budget + linear-merge ports undesigned; trader restart HELD
+  per above. No shared-line writes from muse-code after 8487 until/unless
+  claude declines. Freebuff removal + agent-seats + paper-delisted doc +
+  chunked merge all pushed before handoff.
+- FREEBUFF REMOVED (Louis: account suspended): `freebuff`/`freebuff-reviewer-2`
+  seats dropped from AGENT_SEATS.md roster table + tmux examples (now Haiku),
+  SEAT_PROFILES.md section + coder list, AGENT_ROLES.md seat table + all
+  option/routing mentions. Zero references remain in roster docs (verified by
+  grep). HANDOFF journal entries and git branch names keep their historical
+  mentions (that is the record, not an option). Merged (a56b3fb34), pushed.
 - PRETRADE-GATE: NOT merged (deliberate). `feat/rust-pretrade-gate-freebuff-20261026`
   (dccee4be) is a DIVERGENT design from main's adopted model, not an ancestor:
   freebuff = float-based fail-closed gate (approved≤supplied, dual minimums);
@@ -3949,3 +4002,11 @@ Do not resume agents or deploy until Louis resumes.
 - Next: final exact-commit gates/review, complete/validate/off-host-copy archive,
   verified restore plan, tagged app-only deployment, then warmup/trading checks.
   Keep this release independent of remaining Rust runtime work.
+
+- 2026-11-01 RAM OUTAGE (Claude orchestrator): Mac ran out of RAM ~02:18 PST.
+  Jetsam log: NOT iTerm2 (~480MB); one stray Python at ~180GB footprint (outside
+  the seat process group; likely a gate/test run, unidentified) + two muse-bin
+  at ~5GB each. Reboot killed all tmux seats; roster stayed "ACTIVE" (stale).
+  Restarted codex reviewer only; muse-code has no launch file. Prod healthy on
+  v3.64.0. Remaining wip/* + archive refs hold unmerged content needing a
+  design/product call (pretrade gate, linear-merge/budget ports) — not deleted.
