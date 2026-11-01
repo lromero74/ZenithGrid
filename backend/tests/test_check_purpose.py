@@ -1,4 +1,4 @@
-"""Tests for scripts/check_purpose.py (run: pytest scripts/test_check_purpose.py -W error)."""
+"""Tests for scripts/check_purpose.py (run: cd backend && pytest tests/test_check_purpose.py -W error)."""
 import importlib.util
 import os
 import subprocess
@@ -10,7 +10,8 @@ import pytest
 
 
 def _load():
-    path = Path(__file__).resolve().parent / "check_purpose.py"
+    # backend/tests/ -> repo root: parents[2] is the repository root
+    path = Path(__file__).resolve().parents[2] / "scripts" / "check_purpose.py"
     spec = importlib.util.spec_from_file_location("_check_purpose", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
