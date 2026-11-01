@@ -10,6 +10,10 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+### Fixed
+
+- Aligned the BTC and USD zero lines on the PnL-by-pair chart while keeping tick labels in their currency units.
+
 ## [v3.63.46] - 2026-10-31
 
 ### Added
