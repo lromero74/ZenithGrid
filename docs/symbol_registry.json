@@ -3536,6 +3536,12 @@
       "set_soft_block_config_endpoint"
     ]
   },
+  "backend/app/position_routers/untradable_positions_router.py": {
+    "classes": {},
+    "functions": [
+      "get_untradable_positions"
+    ]
+  },
   "backend/app/precision.py": {
     "classes": {},
     "functions": [

@@ -42,6 +42,8 @@ EXPECTED_MODULE_LEVEL_INCLUDES = {
     "display_name_router.router", "donations_router.router", "webhook_router.router",
     "telegram_router.router", "backtesting_router.router", "automation_router.router",
     "alert_rules_router.router",
+    # Needed in single-user mode to warn that held Coinbase products cannot be sold.
+    "untradable_positions_router.router",
 }
 
 

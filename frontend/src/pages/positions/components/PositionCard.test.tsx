@@ -3,13 +3,22 @@
  * live exit order) swaps the PriceBar for a "Closing…" strip and disables
  * close/cancel actions, while dust remnants show their real sub-cent value.
  */
-import { describe, test, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterAll, beforeAll, describe, test, expect, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfirmContext } from '../../../contexts/ConfirmContext'
 import { NotificationContext, type NotificationContextType } from '../../../contexts/NotificationContext'
 import { PositionCard } from './PositionCard'
 import type { PositionWithPnL } from '../helpers'
+import { api } from '../../../services/api'
+
+const originalGetContext = HTMLCanvasElement.prototype.getContext
+beforeAll(() => {
+  HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as typeof originalGetContext
+})
+afterAll(() => {
+  HTMLCanvasElement.prototype.getContext = originalGetContext
+})
 
 const notifications: NotificationContextType = {
   addToast: () => {},
@@ -58,13 +67,19 @@ const exitOrder = {
   fill_pct: 0,
 }
 
-function renderCard(position: PositionWithPnL, currentPrice = 3000, extraProps: Record<string, unknown> = {}) {
+function renderCard(
+  position: PositionWithPnL,
+  currentPrice = 3000,
+  extraProps: Record<string, unknown> = {},
+  confirmFn: (options: { title: string; message: string }) => Promise<boolean> = async () => false,
+  addToast = notifications.addToast,
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const noop = () => {}
   return render(
     <QueryClientProvider client={client}>
-      <ConfirmContext.Provider value={async () => false}>
-        <NotificationContext.Provider value={notifications}>
+      <ConfirmContext.Provider value={confirmFn}>
+        <NotificationContext.Provider value={{ ...notifications, addToast }}>
           <PositionCard
             position={position}
             currentPrice={currentPrice}
@@ -91,6 +106,156 @@ function renderCard(position: PositionWithPnL, currentPrice = 3000, extraProps: 
   )
 }
 
+describe('PositionCard untradable-position warning', () => {
+  test('shows warning and flagged-only cancel action with exact Coinbase tooltip', () => {
+    const warning = {
+      position_id: 7,
+      product_id: 'GRT-BTC',
+      reason: 'Coinbase product status is delisted.',
+    }
+    const toggle = vi.fn()
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
+    renderCard(makePosition(), 3000, { untradablePosition: warning, onTogglePosition: toggle })
+    const badge = screen.getByText('No longer tradable')
+    expect(badge.getAttribute('title')).toBe(
+      'Coinbase product status is delisted. Cancel it to keep the coins.',
+    )
+    const oldCancel = screen.getByRole('button', { name: 'Show details' })
+    expect(oldCancel.className).toContain('text-red-400')
+    expect(oldCancel.textContent).toContain('📋')
+    expect(oldCancel.className).not.toContain('amber')
+    expect(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ })).toBeTruthy()
+
+    fireEvent.click(oldCancel)
+    expect(toggle).toHaveBeenCalledWith(7)
+    expect(post).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
+  test('unflagged Show details still toggles the card without canceling the position', () => {
+    const toggle = vi.fn()
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
+    renderCard(makePosition(), 3000, { onTogglePosition: toggle }, async () => true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
+
+    expect(toggle).toHaveBeenCalledWith(7)
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /Cancel position \(keep coins\)/ })).toBeNull()
+    post.mockRestore()
+  })
+
+  test('selected card says Hide details and still toggles without canceling the position', () => {
+    const toggle = vi.fn()
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
+    renderCard(makePosition(), 3000, { selectedPosition: 7, onTogglePosition: toggle })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide details' }))
+
+    expect(toggle).toHaveBeenCalledWith(7)
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull()
+    post.mockRestore()
+  })
+
+  test('flagged cancel-position button confirms, calls the existing endpoint once, and refreshes', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
+    const refetch = vi.fn()
+    const toggle = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      {
+        untradablePosition: {
+          position_id: 7,
+          product_id: 'GRT-BTC',
+          reason: 'Coinbase product status is delisted.',
+        },
+        onRefetch: refetch,
+        onTogglePosition: toggle,
+      },
+      async () => true,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/positions/7/cancel'))
+    expect(post).toHaveBeenCalledOnce()
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(toggle).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
+  test('already-closed response explains filled orders without claiming coins remain', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      data: { outcome: 'already_closed', message: 'Position was already closed by filled limit-ladder steps' },
+    } as never)
+    const refetch = vi.fn()
+    const addToast = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      async () => true,
+      addToast,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Position Already Closed',
+      message: expect.stringContaining('filled'),
+    })))
+    expect(addToast.mock.calls[0][0].message).not.toContain('coins remain')
+    expect(refetch).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledOnce()
+    post.mockRestore()
+  })
+
+  test('cancel failure shows error and does not refetch as success', async () => {
+    const post = vi.spyOn(api, 'post').mockRejectedValue(new Error('cancel not confirmed'))
+    const refetch = vi.fn()
+    const addToast = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      async () => true,
+      addToast,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' })))
+    expect(refetch).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+
+  test('declined flagged cancel confirmation makes no request', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
+    const refetch = vi.fn()
+    renderCard(
+      makePosition(),
+      3000,
+      {
+        untradablePosition: {
+          position_id: 7,
+          product_id: 'GRT-BTC',
+          reason: 'Coinbase product status is delisted.',
+        },
+        onRefetch: refetch,
+      },
+      async () => false,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }))
+
+    await waitFor(() => expect(post).not.toHaveBeenCalled())
+    expect(refetch).not.toHaveBeenCalled()
+    post.mockRestore()
+  })
+})
+
 describe('PositionCard closing strip', () => {
   test('closing via limit swaps the PriceBar for a Closing strip and disables Cancel', () => {
     renderCard(
@@ -108,7 +273,7 @@ describe('PositionCard closing strip', () => {
     )
     expect(screen.getByText(/Closing/)).toBeTruthy()
     expect(screen.queryByText('SO1')).toBeNull()
-    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeDisabled()
     // Escape hatches stay live: history + refresh.
     expect(screen.getByRole('button', { name: /Decision History/ })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Refresh/ })).toBeEnabled()
@@ -117,7 +282,7 @@ describe('PositionCard closing strip', () => {
   test('live exit order disables market/limit close actions', () => {
     renderCard(makePosition({ live_orders: [exitOrder] }))
     expect(screen.getByText(/Closing/)).toBeTruthy()
-    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '💱 Close at market' })).toBeDisabled()
     expect(screen.getByRole('button', { name: '📊 Close at limit' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Decision History/ })).toBeEnabled()
@@ -128,7 +293,7 @@ describe('PositionCard closing strip', () => {
     renderCard(makePosition())
     expect(screen.queryByText(/Closing/)).toBeNull()
     expect(screen.getByText('SO1')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '🚫 Cancel' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Show details' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '💱 Close at market' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '📊 Close at limit' })).toBeEnabled()
   })
@@ -203,7 +368,7 @@ describe('PositionCard sale-in-progress block', () => {
     rerender(
       <QueryClientProvider client={client}>
         <ConfirmContext.Provider value={async () => false}>
-          <NotificationContext.Provider value={notifications}>
+          <NotificationContext.Provider value={{ ...notifications, addToast: notifications.addToast }}>
             <PositionCard
               position={makePosition({ product_id: 'AVT-USD' })}
               currentPrice={0.4}
