@@ -652,7 +652,9 @@ class Position(Base):
         return "ETH"  # Default fallback
 
     def update_averages(self):
-        """Recalculate average buy/sell price and totals from trades (direction-aware)"""
+        """Recalculate average buy/sell price and totals from trades (direction-aware).
+
+        Reads self.trades; has no callers — do not call from async paths (lazy-loads -> MissingGreenlet)."""
         if self.direction == "long":
             # LONG: Track buy trades
             buy_trades = [t for t in self.trades if t.side == "buy"]
