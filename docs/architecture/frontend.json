@@ -183,7 +183,7 @@
       },
       {
         "file": "pages/positions/components/PositionCard.tsx",
-        "purpose": "Individual position display with P&L and actions; closed deals expose durable exit provenance (manual/automatic source, trigger, process role, hostname, and exchange order ID). Renders AIReasoningExpander and accepts optional forceCardLayout?: boolean for tiled grid view. v3.57.27: the averaging-orders column reads Completed/Open/Max (was Completed/Active/Max) with hover tooltips, and the Budget Used line keeps used/total plus percent. v3.27.0: renders ExecutionModeToggle for open positions and a live limit-order status block (order kind, resting bid/ask side, post-only badge, partial-fill %) sourced from Position.live_orders."
+        "purpose": "Individual position display with P&L and actions; closed deals expose durable exit provenance (manual/automatic source, trigger, process role, hostname, and exchange order ID). Renders AIReasoningExpander and accepts optional forceCardLayout?: boolean for tiled grid view. v3.57.27: the averaging-orders column reads Completed/Open/Max (was Completed/Active/Max) with hover tooltips, and the Budget Used line keeps used/total plus percent. v3.27.0: renders ExecutionModeToggle for open positions and a live limit-order status block (order kind, resting bid/ask side, post-only badge, partial-fill %) sourced from Position.live_orders. v3.64.0: positions on pairs Coinbase can no longer trade show an amber No longer tradable badge and a separate Cancel position (keep coins) button; the former Cancel toggle is now Show/Hide details."
       },
       {
         "file": "pages/positions/components/ExecutionModeToggle.tsx",
@@ -241,7 +241,7 @@
       },
       {
         "file": "components/trading/PnLChart.tsx",
-        "purpose": "P&L bar/line chart by time period; uses pairDomain.ts for symmetric per-currency chart axes."
+        "purpose": "P&L bar/line chart by time period; uses pairDomain.ts for symmetric per-currency chart axes. v3.64.0: in both-currency mode each series is normalized into one shared [-1, 1] range and the tick labels are scaled back to currency units (log scale included), so the BTC and USD zero lines share a row."
       },
       {
         "file": "components/trading/pairDomain.ts",
@@ -1052,6 +1052,10 @@
         {
           "file": "pages/positions/hooks/usePositionsData.ts",
           "purpose": "Fetch positions, bots, prices, calculate P&L. Scopes open positions and bot lists by selected account_id, reads BTC-USD from shared useMarketPrice(), deduplicates product IDs before /prices/batch requests, and skips polling while the document is hidden. v2.164.10: batch prices are fetched through React Query instead of a manual timer, open-position polling backs off from 5s to 30s when there are no active deals, and bot metadata uses a long stale window instead of a hot polling loop."
+        },
+        {
+          "file": "pages/positions/hooks/useUntradablePositions.ts",
+          "purpose": "Fetches GET /api/untradable-positions (tradingApi.getUntradablePositions) for the open-positions page and exposes the flagged position ids and reasons so PositionCard can show the No longer tradable badge."
         }
       ],
       "news": [

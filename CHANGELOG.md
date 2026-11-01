@@ -2,9 +2,33 @@
 
 ## [Unreleased]
 
+## [v3.64.0] - 2026-11-01
+
+### Added
+
+- Open positions on a pair that Coinbase can no longer trade are now flagged on the Positions
+  page with a "No longer tradable" badge and a separate "Cancel position (keep coins)" button.
+  Each pair is checked against Coinbase's own product list and verified one by one before it is
+  flagged; if the check cannot be completed, nothing is flagged.
+
+### Changed
+
+- On a position card, the old "Cancel" button, which only expanded the details panel, is now
+  labelled "Show/Hide details". Cancelling a position is its own clearly labelled action.
+- Cancelling a position now checks its pending and limit-close orders with the exchange and only
+  reports success when the exchange confirms; if a cancel cannot be confirmed you get an error and
+  the position stays open.
+- The shared market-data rate limiter now releases the slot of a queued request that is cancelled,
+  so later requests are not delayed by it. It stays bounded, and one disappearing waiter can no
+  longer block the others.
+
 ### Fixed
 
-- Aligned the BTC and USD zero lines on the PnL-by-pair chart while keeping tick labels in their currency units.
+- Stop asking Coinbase about retired products: a pair is treated as retired only when Coinbase
+  itself answers "not found" in one of its two known retired-product forms for that exact product,
+  and it is then skipped for an hour instead of being polled again and again.
+- Aligned the BTC and USD zero lines on the PnL-by-pair chart while keeping tick labels in their
+  currency units.
 
 ## [v3.63.46] - 2026-10-31
 
