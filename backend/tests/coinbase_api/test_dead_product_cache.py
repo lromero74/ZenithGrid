@@ -168,7 +168,8 @@ async def test_candles_404_dead_second_call_skips_http():
 @pytest.mark.asyncio
 async def test_product_404_dead_second_call_skips_http():
     calls = []
-    client = _error_client(404, PRODUCT_404_BODY, calls)
+    body = PRODUCT_404_BODY.replace("TGBP-USD", "IOTX-USD")
+    client = _error_client(404, body, calls)
     with patch.object(pmd.httpx, "AsyncClient", return_value=client):
         with pytest.raises(httpx.HTTPStatusError):
             await get_product("IOTX-USD")
@@ -386,11 +387,49 @@ PRODUCT_404_BODY = (
 def test_404_rule_requires_not_found_marker():
     from app.coinbase_api.public_market_data import _is_dead_product_answer
 
-    assert _is_dead_product_answer(404, TICKER_404_BODY) is True
-    assert _is_dead_product_answer(404, PRODUCT_404_BODY) is True
-    assert _is_dead_product_answer(404, "") is False
-    assert _is_dead_product_answer(404, "<html><body>Not Found</body></html>") is False
-    assert _is_dead_product_answer(404, '{"error":"SOMETHING_ELSE"}') is False
+    assert _is_dead_product_answer(404, TICKER_404_BODY, "OMNI-USD") is True
+    assert _is_dead_product_answer(404, PRODUCT_404_BODY, "TGBP-USD") is True
+    assert _is_dead_product_answer(404, "", "OMNI-USD") is False
+    assert _is_dead_product_answer(404, "<html><body>Not Found</body></html>", "OMNI-USD") is False
+    assert _is_dead_product_answer(404, '{"error":"SOMETHING_ELSE"}', "OMNI-USD") is False
+
+
+def test_404_rule_requires_this_product_named():
+    from app.coinbase_api.public_market_data import _is_dead_product_answer
+
+    # Real bodies name their own product only: another pair stays unparked.
+    assert _is_dead_product_answer(404, TICKER_404_BODY, "IP-USD") is False
+    assert _is_dead_product_answer(404, PRODUCT_404_BODY, "OMNI-USD") is False
+    # Case-insensitive match still counts.
+    lower = TICKER_404_BODY.replace("OMNI-USD", "omni-usd")
+    assert _is_dead_product_answer(404, lower, "OMNI-USD") is True
+    # NOT_FOUND for a route/resource, not a product, never parks.
+    assert _is_dead_product_answer(404, '{"error":"NOT_FOUND","message":"route not found"}', "OMNI-USD") is False
+    assert _is_dead_product_answer(404, '{"error":"NOT_FOUND","message":"Candles not found"}', "OMNI-USD") is False
+    # NOT_FOUND in non-JSON text is not proof.
+    assert _is_dead_product_answer(404, "error NOT_FOUND for OMNI-USD", "OMNI-USD") is False
+    # error_details carrying a DIFFERENT product never parks this one.
+    other = '{"error":"NOT_FOUND","error_details":"ProductID \\"FOO-BAR\\" could not be found."}'
+    assert _is_dead_product_answer(404, other, "OMNI-USD") is False
+
+
+@pytest.mark.asyncio
+async def test_ticker_404_naming_other_product_never_parks():
+    from app.cache import api_cache
+
+    calls = []
+    client = _error_client(404, TICKER_404_BODY, calls)
+    with patch.object(pmd.httpx, "AsyncClient", return_value=client):
+        with pytest.raises(httpx.HTTPStatusError):
+            await get_ticker("IP-USD")
+        assert not pmd._DEAD_PRODUCTS
+        # Expire the pre-existing 5-min per-endpoint negative cache: the
+        # 1h global must still have nothing parked, so HTTP is hit again.
+        await api_cache.clear()
+        with pytest.raises(httpx.HTTPStatusError):
+            await get_ticker("IP-USD")
+        assert not pmd._DEAD_PRODUCTS
+    assert len(calls) == 2, "NOT_FOUND for another product must never park"
 
 
 @pytest.mark.asyncio
