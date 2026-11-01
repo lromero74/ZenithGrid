@@ -630,8 +630,10 @@
     "functions": [
       "_get_public_market_data_client",
       "_is_dead_product_answer",
+      "_live_ordinary_reservation_head_locked",
       "_matches_retired_product_phrasing",
       "_new_public_market_data_client",
+      "_notify_ordinary_reservation",
       "_notify_public_rate_limit",
       "_public_request",
       "_raise_dead_product",
