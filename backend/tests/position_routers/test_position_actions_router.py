@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.models import Account, Bot, Position, User
 
 
@@ -203,6 +204,161 @@ class TestCancelPosition:
         assert exc_info.value.status_code == 502
         persisted_pos = await db_session.scalar(select(Position).where(Position.id == position_id))
         assert persisted_pos.status == "open"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_position_limit_close", new_callable=AsyncMock)
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_closed_fill_with_other_failed_order_returns_502_and_commits_confirmed_cancel(
+        self, mock_cancel_orders, mock_cancel_limit, mock_get_client, db_session,
+    ):
+        from app.models import PendingOrder
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="closed_fill_partial_cancel@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        confirmed = PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="confirmed-close", product_id=pos.product_id,
+            side="BUY", order_type="LIMIT", limit_price=1.0, quote_amount=1.0,
+            base_amount=1.0, trade_type="safety_order_1", status="pending",
+        )
+        unconfirmed = PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="unconfirmed-close", product_id=pos.product_id,
+            side="SELL", order_type="LIMIT", limit_price=2.0, quote_amount=1.0,
+            base_amount=0.5, trade_type="take_profit", status="pending",
+        )
+        db_session.add_all([confirmed, unconfirmed])
+        await db_session.commit()
+        position_id, confirmed_id, unconfirmed_id = pos.id, confirmed.id, unconfirmed.id
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_limit.return_value = True
+
+        async def close_after_fill(db, *_args, **_kwargs):
+            pos.status = "closed"
+            pos.closed_at = utcnow()
+            confirmed.status = "canceled"
+            confirmed.canceled_at = utcnow()
+            await db.flush()
+            return {"attempted": 2, "cancelled": 1, "failed": 1}
+
+        mock_cancel_orders.side_effect = close_after_fill
+        with pytest.raises(HTTPException) as exc_info:
+            await cancel_position(position_id=position_id, db=db_session, current_user=user)
+
+        assert exc_info.value.status_code == 502
+        assert "closed by filled orders" in exc_info.value.detail.lower()
+        assert "could not be confirmed cancelled" in exc_info.value.detail.lower()
+        # Simulate request teardown. If the handler skipped its commit, this rollback
+        # discards flushed helper statuses and the assertions below observe old values.
+        await db_session.rollback()
+        persisted_pos = await db_session.scalar(select(Position).where(Position.id == position_id))
+        persisted_confirmed = await db_session.scalar(select(PendingOrder).where(PendingOrder.id == confirmed_id))
+        persisted_unconfirmed = await db_session.scalar(select(PendingOrder).where(PendingOrder.id == unconfirmed_id))
+        assert persisted_pos.status == "closed"
+        assert persisted_confirmed.status == "canceled"
+        assert persisted_unconfirmed.status == "pending"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_position_limit_close", new_callable=AsyncMock)
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_closed_fill_with_failed_limit_order_returns_502(
+        self, mock_cancel_orders, mock_cancel_limit, mock_get_client, db_session, async_engine,
+    ):
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="closed_fill_limit_cancel@example.com")
+        pos = await _create_position(
+            db_session, account, status="open", closing_via_limit=True, limit_close_order_id="limit-resting-1",
+        )
+        await db_session.commit()
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_orders.return_value = {"attempted": 0, "cancelled": 0, "failed": 0}
+
+        async def close_after_fill(*_args, **_kwargs):
+            pos.status = "closed"
+            pos.closed_at = utcnow()
+            await db_session.flush()
+            return {"attempted": 0, "cancelled": 0, "failed": 0}
+
+        async def fail_limit_cancel(_exchange, position):
+            position.closing_via_limit = False
+            position.limit_close_order_id = None
+            return False
+
+        mock_cancel_orders.side_effect = close_after_fill
+        mock_cancel_limit.side_effect = fail_limit_cancel
+        with pytest.raises(HTTPException) as exc_info:
+            await cancel_position(position_id=pos.id, db=db_session, current_user=user)
+
+        assert exc_info.value.status_code == 502
+        assert "closed by filled orders" in exc_info.value.detail.lower()
+        assert "limit-close order" in exc_info.value.detail.lower()
+        mock_cancel_limit.assert_awaited_once()
+        async with async_sessionmaker(async_engine, expire_on_commit=False)() as fresh_db:
+            persisted_pos = await fresh_db.get(Position, pos.id)
+        assert persisted_pos.status == "closed"
+        assert persisted_pos.closing_via_limit is True
+        assert persisted_pos.limit_close_order_id == "limit-resting-1"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_position_limit_close", new_callable=AsyncMock)
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_closed_fill_with_all_orders_confirmed_commits_before_return(
+        self, mock_cancel_orders, mock_cancel_limit, mock_get_client, db_session,
+    ):
+        from app.models import PendingOrder
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="closed_fill_all_cancelled@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        confirmed = PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="confirmed-before-close", product_id=pos.product_id,
+            side="BUY", order_type="LIMIT", limit_price=1.0, quote_amount=1.0,
+            base_amount=1.0, trade_type="safety_order_1", status="pending",
+        )
+        db_session.add(confirmed)
+        await db_session.commit()
+        position_id, order_id = pos.id, confirmed.id
+        mock_get_client.return_value = AsyncMock()
+        mock_cancel_limit.return_value = True
+
+        async def close_after_fill(db, *_args, **_kwargs):
+            pos.status = "closed"
+            pos.closed_at = utcnow()
+            confirmed.status = "canceled"
+            confirmed.canceled_at = utcnow()
+            await db.flush()
+            return {"attempted": 1, "cancelled": 1, "failed": 0}
+
+        mock_cancel_orders.side_effect = close_after_fill
+        result = await cancel_position(position_id=position_id, db=db_session, current_user=user)
+
+        assert result["outcome"] == "already_closed"
+        await db_session.rollback()
+        persisted_pos = await db_session.scalar(select(Position).where(Position.id == position_id))
+        persisted_order = await db_session.scalar(select(PendingOrder).where(PendingOrder.id == order_id))
+        assert persisted_pos.status == "closed"
+        assert persisted_order.status == "canceled"
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    async def test_cancel_paper_account_without_resting_orders_still_succeeds(self, mock_get_client, db_session):
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="paper_cancel_unchanged@example.com")
+        account.exchange = "paper"
+        account.is_paper_trading = True
+        pos = await _create_position(db_session, account, status="open")
+        mock_get_client.return_value = AsyncMock()
+
+        result = await cancel_position(position_id=pos.id, db=db_session, current_user=user)
+
+        assert result["outcome"] == "cancelled"
+        assert pos.status == "cancelled"
 
     @pytest.mark.asyncio
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")

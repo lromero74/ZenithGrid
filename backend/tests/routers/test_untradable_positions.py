@@ -217,6 +217,7 @@ async def test_untradable_positions_fails_open_when_absent_product_is_live(db_se
     account = await _account(db_session, owner, "Coinbase")
     position = await _position(db_session, owner, account, "GRT-BTC")
     await db_session.commit()
+    public_market_data.clear_product_dead("GRT-BTC")
     monkeypatch.setattr(
         "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
         AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
@@ -231,6 +232,7 @@ async def test_untradable_positions_fails_open_when_absent_product_is_live(db_se
     assert result == []
     get_product.assert_awaited_once_with("GRT-BTC")
     assert position.status == "open"
+    public_market_data.clear_product_dead("GRT-BTC")
 
 
 @pytest.mark.asyncio
@@ -271,7 +273,7 @@ async def test_untradable_positions_does_not_flag_absent_product_without_dead_pr
 
 
 @pytest.mark.asyncio
-async def test_untradable_positions_deduplicates_catalog_absent_product_checks(db_session, monkeypatch):
+async def test_untradable_positions_resolves_cached_dead_proof_without_product_request(db_session, monkeypatch):
     owner = await _user(db_session, "untradable_dedupe@example.com")
     account = await _account(db_session, owner, "Coinbase")
     first = await _position(db_session, owner, account, "GRT-BTC")
@@ -293,7 +295,7 @@ async def test_untradable_positions_deduplicates_catalog_absent_product_checks(d
     result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
 
     assert set(result) == {first.id, second.id}
-    get_product.assert_awaited_once_with("GRT-BTC")
+    get_product.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -322,6 +324,97 @@ async def test_untradable_positions_caps_absent_product_verification(db_session,
     assert result == []
     assert get_product.await_count == 20
     assert positions[20].product_id == "PAIR-20-USD"
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_verifies_uncached_ids_after_cached_prefix(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_cached_prefix@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    positions = [
+        await _position(db_session, owner, account, f"PREFIX-{index}-USD") for index in range(25)
+    ]
+    await db_session.commit()
+    clock = [100.0]
+    monkeypatch.setattr(untradable_positions_router, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        untradable_positions_router,
+        "_catalog_absent_product_verdicts",
+        OrderedDict((f"PREFIX-{index}-USD", ("alive", 400.0)) for index in range(20)),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(return_value={"status": "online"})
+    monkeypatch.setattr(public_market_data, "get_product", get_product)
+    monkeypatch.setattr(public_market_data, "is_product_dead", lambda _pid: None)
+
+    result = await get_untradable_positions(db=db_session, current_user=owner)
+
+    assert result == []
+    assert {call.args[0] for call in get_product.await_args_list} == {
+        f"PREFIX-{index}-USD" for index in range(20, 25)
+    }
+    assert len(positions) == 25
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_new_verification_budget_rotates_across_polls(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_rotation@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    for index in range(45):
+        await _position(db_session, owner, account, f"ROTATE-{index}-USD")
+    await db_session.commit()
+    clock = [100.0]
+    monkeypatch.setattr(untradable_positions_router, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(untradable_positions_router, "_catalog_absent_product_verdicts", OrderedDict())
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(return_value={"status": "online"})
+    monkeypatch.setattr(public_market_data, "get_product", get_product)
+    monkeypatch.setattr(public_market_data, "is_product_dead", lambda _pid: None)
+
+    for expected_calls in (20, 40, 45, 45):
+        assert await get_untradable_positions(db=db_session, current_user=owner) == []
+        assert get_product.await_count == expected_calls
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_checks_dead_proof_after_new_verification_cap(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_dead_after_cap@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    for index in range(20):
+        await _position(db_session, owner, account, f"NEW-{index}-USD")
+    for index in range(20):
+        await _position(db_session, owner, account, f"CACHED-{index}-USD")
+    dead = await _position(db_session, owner, account, "RETIRED-USD")
+    await db_session.commit()
+    clock = [100.0]
+    monkeypatch.setattr(untradable_positions_router, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        untradable_positions_router,
+        "_catalog_absent_product_verdicts",
+        OrderedDict((f"CACHED-{index}-USD", ("alive", 400.0)) for index in range(20)),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(return_value={"status": "online"})
+    monkeypatch.setattr(public_market_data, "get_product", get_product)
+    monkeypatch.setattr(
+        public_market_data, "is_product_dead",
+        lambda product_id: "not_found" if product_id == "RETIRED-USD" else None,
+    )
+
+    result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
+
+    assert dead.id in result
+    assert {call.args[0] for call in get_product.await_args_list} == {
+        f"NEW-{index}-USD" for index in range(20)
+    }
 
 
 @pytest.mark.asyncio
