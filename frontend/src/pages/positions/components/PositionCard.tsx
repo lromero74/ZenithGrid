@@ -15,7 +15,7 @@ import { takeProfitFallbackPrice, isExitPending, isDustQuoteValue, toUsdNotional
 import { GridVisualizer } from '../../../components/trading/GridVisualizer'
 import { AIReasoningExpander } from './AIReasoningExpander'
 import { ExitProgressBlock } from './ExitProgressBlock'
-import type { ExitProgress } from '../../../services/api'
+import type { ExitProgress, UntradablePosition } from '../../../services/api'
 import { ExecutionModeToggle } from './ExecutionModeToggle'
 import { CoinCategoryBadge } from '../../../components/positions/CoinCategoryBadge'
 import { api, botsApi } from '../../../services/api'
@@ -59,6 +59,8 @@ interface PositionCardProps {
    * a red halo so blacklisted coins stand out on the open-positions page.
    */
   isBlacklisted?: boolean
+  /** Coinbase catalog says this open position's product cannot be traded. */
+  untradablePosition?: UntradablePosition | null
   /**
    * Page-wide cap on upcoming safety/grace levels drawn on the card's price
    * bar. 'all' shows the full ladder; a number shows breached levels plus
@@ -98,6 +100,7 @@ export const PositionCard = memo(function PositionCard({
   aiOpinionFetched,
   exitProgress,
   isBlacklisted = false,
+  untradablePosition = null,
   forceCardLayout = false,
   soDisplayLimit = 'all',
 }: PositionCardProps) {
@@ -122,6 +125,7 @@ export const PositionCard = memo(function PositionCard({
   // state — PriceBar renders the Closing strip, and close/cancel actions
   // below are disabled while history + refresh stay live.
   const exitPending = isExitPending(position)
+  const detailsToggleLabel = selectedPosition === position.id ? 'Hide details' : 'Show details'
   // Dust remnant: remaining quote value below the exchange minimum notional.
   const remainingQuoteValue = getRemainingBaseAmount(position)
     * (currentPrice ?? position.average_buy_price ?? 0)
@@ -181,9 +185,32 @@ export const PositionCard = memo(function PositionCard({
     }
   }
 
+  const handleCancelPosition = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!await confirm({
+      title: 'Cancel Position',
+      message: `Cancel ${position.product_id || 'this position'} without selling? The coins will stay in your account.`,
+      confirmLabel: 'Cancel Position',
+      variant: 'warning',
+    })) return
+    try {
+      await api.post(`/positions/${position.id}/cancel`)
+      addToast({
+        type: 'success',
+        title: 'Position Cancelled',
+        message: `${position.product_id || 'Position'} cancelled. The coins remain in your account.`,
+      })
+      onRefetch()
+    } catch (err: unknown) {
+      addToast({ type: 'error', title: 'Error', message: getApiErrorMessage(err, 'Unable to cancel position') })
+    }
+  }
+
   return (
     <div
-      className={`bg-slate-800 rounded-lg border ${isBlacklisted ? 'border-red-500 ring-2 ring-red-500/70' : 'border-slate-700'}`}
+      className={`bg-slate-800 rounded-lg border ${untradablePosition
+        ? 'border-amber-400 ring-2 ring-amber-500/50'
+        : isBlacklisted ? 'border-red-500 ring-2 ring-red-500/70' : 'border-slate-700'}`}
       {...(isBlacklisted ? { title: 'Coin is blacklisted — auto-sell may close this position' } : {})}
     >
       {/* Deal Row - Horizontal Layout */}
@@ -327,6 +354,14 @@ export const PositionCard = memo(function PositionCard({
                 )}
                 {/* Coin Status Badge - different colors by category */}
                 <CoinCategoryBadge position={position} />
+                {untradablePosition && (
+                  <span
+                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-amber-500/60 bg-amber-500/20 text-amber-300 cursor-help"
+                    title={`${untradablePosition.reason} Cancel it to keep the coins.`}
+                  >
+                    No longer tradable
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="text-[10px] text-slate-400">{bot?.account_name || 'Exchange Account'}</div>
@@ -523,16 +558,26 @@ export const PositionCard = memo(function PositionCard({
         {/* Action Buttons Row */}
         <div className="mt-3 px-4 flex flex-wrap items-center gap-2 sm:gap-3">
           {canWrite && (
-          <button
-            className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
-            disabled={exitPending}
-            onClick={(e) => {
-              e.stopPropagation()
-              onTogglePosition(position.id)
-            }}
-          >
-            <span>🚫</span> Cancel
-          </button>
+            <button
+              aria-label={detailsToggleLabel}
+              className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={exitPending}
+              onClick={(e) => {
+                e.stopPropagation()
+                onTogglePosition(position.id)
+              }}
+            >
+              <span aria-hidden="true">📋</span> {detailsToggleLabel}
+            </button>
+          )}
+          {canWrite && untradablePosition && (
+            <button
+              className="text-xs px-2 py-1 rounded border border-amber-400 bg-amber-500/20 font-semibold text-amber-200 hover:bg-amber-500/30 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={exitPending}
+              onClick={handleCancelPosition}
+            >
+              <span>🚫</span> Cancel position (keep coins)
+            </button>
           )}
 
           {/* Show edit/cancel if there's a pending limit order */}
