@@ -610,18 +610,27 @@ class TestRateLimitFunctionality:
         # request emits after it. Priority still jumps the *queue* (see the
         # reserved-tail test above); it just no longer overtakes requests that
         # already found a free lane.
+        #
+        # Fully deterministic: a fake clock replaces wall-clock pacing, and
+        # each step waits on a physical-start event instead of a sleep, so the
+        # asserted order is forced, never raced.
         from app.coinbase_api import public_market_data
 
         interval = public_market_data.PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+        public_market_data._consecutive_held_requests = 0
+        clock = {"now": 1000.0}
         physical_starts = []
         first_request_started = asyncio.Event()
+        queued_physically_started = asyncio.Event()
         release_first_request = asyncio.Event()
 
         async def physical_get(url, params=None):
-            physical_starts.append((url.rsplit("/", 1)[-1], time.monotonic()))
+            physical_starts.append((url.rsplit("/", 1)[-1], clock["now"]))
             if url.endswith("/normal-in-flight"):
                 first_request_started.set()
                 await release_first_request.wait()
+            if url.endswith("/normal-queued"):
+                queued_physically_started.set()
             response = mock.MagicMock(status_code=200)
             response.json.return_value = {}
             response.raise_for_status = mock.MagicMock()
@@ -633,7 +642,23 @@ class TestRateLimitFunctionality:
         client.get = mock.AsyncMock(side_effect=physical_get)
 
         async def run_test():
-            with mock.patch("httpx.AsyncClient", return_value=client):
+            real_sleep = asyncio.sleep
+
+            async def fake_sleep(duration):
+                clock["now"] += duration
+                await real_sleep(0)
+
+            with (
+                mock.patch(
+                    "app.coinbase_api.public_market_data.time.monotonic",
+                    side_effect=lambda: clock["now"],
+                ),
+                mock.patch(
+                    "app.coinbase_api.public_market_data.asyncio.sleep",
+                    side_effect=fake_sleep,
+                ),
+                mock.patch("httpx.AsyncClient", return_value=client),
+            ):
                 normal_in_flight = asyncio.create_task(
                     public_market_data._public_request("/normal-in-flight"),
                 )
@@ -641,11 +666,22 @@ class TestRateLimitFunctionality:
                 queued_normal = asyncio.create_task(
                     public_market_data._public_request("/normal-queued"),
                 )
-                await asyncio.sleep(interval + 0.05)
+                # Forced order: priority exists only after the queued request
+                # has physically started, so no schedule can invert them.
+                # Real-time bound is a deadlock guard only, not an ordering
+                # mechanism: on correct code the event fires without waiting.
+                await asyncio.wait_for(queued_physically_started.wait(), timeout=10.0)
                 priority = asyncio.create_task(
                     public_market_data._public_request("/priority", priority=True),
                 )
-                await asyncio.sleep(0)
+                # Let the priority task register (ticket + waiter count) before
+                # releasing: bounded real yields, no wall-clock timeout.
+                for _ in range(10000):
+                    if public_market_data._priority_request_waiters > 0:
+                        break
+                    await real_sleep(0)
+                else:
+                    raise AssertionError("priority request never registered")
                 release_first_request.set()
                 await asyncio.wait_for(
                     asyncio.gather(normal_in_flight, queued_normal, priority),
