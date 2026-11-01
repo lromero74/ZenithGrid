@@ -307,6 +307,32 @@ def test_stream_backfill_fixture_is_current():
     _assert_gz_fixture_current("backfill_golden.json.gz", "gen_backfill_golden.py")
 
 
+def test_stream_backfill_fixture_is_byte_identical():
+    """The backfill .gz must be byte-deterministic, not just content-identical.
+
+    gzip.open() embeds the current time in the gzip header, so every run
+    rewrites the tracked fixture bytes although the decompressed content is
+    the same. The generator must write with mtime=0: regenerate under two
+    hash seeds, restore the committed bytes, and require all three to match
+    byte-for-byte.
+    """
+    path = STREAM / "backfill_golden.json.gz"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(STREAM / "gen_backfill_golden.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_backfill_golden.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, (
+        "parity/stream/backfill_golden.json.gz is not byte-identical across runs: "
+        "the generator must write with mtime=0")
+
+
 def test_stream_rest_budget_fixture_is_current():
     _assert_gz_fixture_current("rest_budget_golden.json.gz", "gen_rest_budget_golden.py")
 
