@@ -638,8 +638,9 @@ writes, live accounts.
   brings it to 8.44. Python's `buy_executor._find_existing_stable_buy_trade`
   uses the same unindexed join, so one index serves both backends. Owner: next
   free coder, assigned by the orchestrator before any canary. The migration
-  runs under the pg_dump plus stop-writers protocol; Alembic lives in
-  `backend/alembic/versions/` while Python still owns the schema.
+  is `backend/migrations/113_trades_order_id_position_index.py`, discovered
+  and run by `update.py`; the production migration uses the
+  pg_dump-plus-stop-writers protocol.
 - [ ] **T-canonical-pnl-both-backends: canonical lifetime close percentage.**
   `sell_bookkeeping._accumulate_close_totals` and its Rust port
   `engine::position_state::accumulate_close_totals` reconstruct the lifetime
