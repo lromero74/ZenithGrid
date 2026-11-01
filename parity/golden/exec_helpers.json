@@ -872,6 +872,102 @@
   },
   {
    "expected": {
+    "profit_percentage": 1e+24,
+    "profit_quote": 1e+22,
+    "returned_total_profit": 1e+22,
+    "total_quote_received": 1e+22
+   },
+   "position": {
+    "exit_fees_quote": 0.01,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_percentage": 1e+24,
+   "profit_quote": 1e+22,
+   "quote_received": 1e+22
+  },
+  {
+   "expected": {
+    "profit_percentage": 3.333333333333332e+17,
+    "profit_quote": 9999999999999996.0,
+    "returned_total_profit": 9999999999999996.0,
+    "total_quote_received": 1e+16
+   },
+   "position": {
+    "exit_fees_quote": 0.01,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_percentage": 3.333333333333332e+17,
+   "profit_quote": 9999999999999996.0,
+   "quote_received": 1e+16
+  },
+  {
+   "expected": {
+    "profit_percentage": 104.16666666666667,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_percentage": "nan",
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 104.16666666666667,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_percentage": "inf",
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 104.16666666666667,
+    "profit_quote": 25.0,
+    "returned_total_profit": 25.0,
+    "total_quote_received": 50.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 0.0,
+    "total_quote_received": 0.0
+   },
+   "profit_percentage": "-inf",
+   "profit_quote": 25.0,
+   "quote_received": 50.0
+  },
+  {
+   "expected": {
+    "profit_percentage": 8.737864077669903,
+    "profit_quote": 18.0,
+    "returned_total_profit": 18.0,
+    "total_quote_received": 225.0
+   },
+   "position": {
+    "exit_fees_quote": 1.0,
+    "profit_quote": 6.5,
+    "total_quote_received": 110.0
+   },
+   "profit_percentage": 11.165048543689322,
+   "profit_quote": 11.5,
+   "quote_received": 115.0
+  },
+  {
+   "expected": {
     "profit_percentage": 2.0232259543989675,
     "profit_quote": 2.9379720117622625,
     "returned_total_profit": 2.9379720117622625,

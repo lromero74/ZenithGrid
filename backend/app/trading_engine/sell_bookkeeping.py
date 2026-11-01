@@ -10,6 +10,7 @@ reverse.
 
 from app.utils.timeutil import utcnow
 import logging
+import math
 from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,7 +30,9 @@ from app.trading_engine.order_logger import log_order_to_history, OrderLogEntry
 logger = logging.getLogger(__name__)
 
 
-def _accumulate_close_totals(position: Any, quote_received: float, profit_quote: float) -> float:
+def _accumulate_close_totals(
+    position: Any, quote_received: float, profit_quote: float, profit_percentage: Optional[float] = None,
+) -> float:
     """Fold one closing step into the deal's lifetime totals (single source of truth).
 
     Partial sells used to leave their gains off the position record, so the
@@ -40,13 +43,31 @@ def _accumulate_close_totals(position: Any, quote_received: float, profit_quote:
     lifetime cost basis (lifetime received minus lifetime exit fees minus
     lifetime profit), which reduces to spent + entry fees. Call only after
     the step's exit fee is already on ``position.exit_fees_quote``.
+
+    The one exception is a no-prior plain full close: with no earlier steps
+    the reconstructed basis cancels catastrophically at large magnitudes
+    (spent 1, received 1e22 stores 0.0 where the step formula returns 1e24),
+    so when the caller passes the step percentage it already computed
+    (``pnl_service.calculate_realized_spot_profit`` over spent + entry
+    fees) it is stored directly. Non-finite values fall back to the
+    reconstruction, and closes with prior steps always reconstruct.
     """
-    total_received = float(getattr(position, "total_quote_received", None) or 0.0) + quote_received
+    prior_received = float(getattr(position, "total_quote_received", None) or 0.0)
+    prior_profit = float(getattr(position, "profit_quote", None) or 0.0)
+    total_received = prior_received + quote_received
     position.total_quote_received = total_received
-    total_profit = float(getattr(position, "profit_quote", None) or 0.0) + profit_quote
+    total_profit = prior_profit + profit_quote
     position.profit_quote = total_profit
-    cost_basis = total_received - float(getattr(position, "exit_fees_quote", None) or 0.0) - total_profit
-    position.profit_percentage = (total_profit / cost_basis * 100.0) if cost_basis > 0 else 0.0
+    if (
+        profit_percentage is not None
+        and prior_received == 0.0
+        and prior_profit == 0.0
+        and math.isfinite(profit_percentage)
+    ):
+        position.profit_percentage = profit_percentage
+    else:
+        cost_basis = total_received - float(getattr(position, "exit_fees_quote", None) or 0.0) - total_profit
+        position.profit_percentage = (total_profit / cost_basis * 100.0) if cost_basis > 0 else 0.0
     return total_profit
 
 
@@ -230,7 +251,10 @@ async def _create_sell_trade_record(
         position.closed_at = utcnow()
         position.sell_price = actual_price
         position.exit_fees_quote = (position.exit_fees_quote or 0.0) + fee_quote
-        _accumulate_close_totals(position, quote_received, profit_quote)
+        # No-prior plain full closes store the step percentage directly
+        # (reconstruction cancels at large magnitudes); closes with prior
+        # steps ignore it and reconstruct the lifetime percentage.
+        _accumulate_close_totals(position, quote_received, profit_quote, profit_percentage=profit_percentage)
         position.btc_usd_price_at_close = btc_usd_price_at_close
         if profit_usd is not None:
             # A failed final conversion keeps the partial-step sum (best known),
