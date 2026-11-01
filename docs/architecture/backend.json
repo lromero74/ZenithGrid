@@ -270,7 +270,7 @@
       },
       {
         "file": "position_routers/position_actions_router.py",
-        "purpose": "Cancel, force-close, and update position settings. v3.64.0: cancel_position is truthful: it reconciles pending and limit-close orders with the exchange, commits only exchange-confirmed cancels, restores the limit reference, returns 502 and leaves the position open when a cancel cannot be confirmed, and skips the exchange step when the account has no exchange client; outcomes are cancelled or already_closed (the Rust cancel response adds outcome cancelled)."
+        "purpose": "Cancel, force-close, and update position settings. v3.64.0: cancel_position is truthful: it reconciles pending and limit-close orders with the exchange, commits only exchange-confirmed cancels, restores the limit reference, returns 502 when a cancel cannot be confirmed (the position stays open unless an order filled during reconciliation, in which case the message says it was closed by filled orders), and skips the exchange step when the account has no exchange client; outcomes are cancelled or already_closed (the Rust cancel response adds outcome cancelled)."
       },
       {
         "file": "position_routers/untradable_positions_router.py",
