@@ -13,6 +13,7 @@ Run: backend/venv/bin/python3 parity/golden/gen_news_metrics.py  (rewrites news_
 
 import asyncio
 import json
+import logging
 import os
 import random
 import sys
@@ -28,6 +29,11 @@ time.tzset()
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+
+# Golden harness: fixed test-only JWT (silences the default-secret warning)
+# and no log output — fixtures compare JSON only, so every run is stderr-quiet.
+os.environ.setdefault("JWT_SECRET_KEY", "parity-golden-test-only-not-for-production")
+logging.disable(logging.CRITICAL)
 OUT = Path(__file__).with_name("news_metrics.json")
 
 from app.services import market_metrics_service as mod  # noqa: E402
@@ -108,6 +114,7 @@ def run_case(metric, responses):
         patches = [
             patch.object(mod, "get_shared_session", get_session),
             patch.object(mod, "utcnow", lambda: NOW),
+            patch.object(mod, "utcnow_epoch", lambda: int(NOW.timestamp())),
             patch.object(mod, "datetime", FrozenDT),
             patch.object(mod, SAVERS[metric], lambda d: saved.append(d)),
             patch.object(mod, "record_metric_snapshot", snap),
