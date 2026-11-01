@@ -72,11 +72,18 @@ class TestPositionTradesEagerLoadGuard:
     async def test_per_cycle_queries_keep_trades_loaded(self, db_session):
         """All three per-cycle getters must return positions with trades loaded."""
         bot = await _seed_bot_with_position_and_trade(db_session)
+        # Each getter is checked independently: expunge first so the instance
+        # is created by THAT getter's own query, not reused from the
+        # session identity map populated by an earlier getter.
+        db_session.expunge_all()
         single = await get_active_position(db_session, bot, "ETH-BTC")
         assert single is not None
         assert "trades" not in sa_inspect(single).unloaded
-        for pos in await get_active_positions(db_session, bot):
-            assert "trades" not in sa_inspect(pos).unloaded
+        db_session.expunge_all()
+        all_positions = await get_active_positions(db_session, bot)
+        assert len(all_positions) == 1
+        assert "trades" not in sa_inspect(all_positions[0]).unloaded
+        db_session.expunge_all()
         pair_positions = await get_active_positions_for_pair(db_session, bot, "ETH-BTC")
         assert len(pair_positions) == 1
         assert "trades" not in sa_inspect(pair_positions[0]).unloaded
@@ -85,6 +92,7 @@ class TestPositionTradesEagerLoadGuard:
     async def test_entry_trades_for_position_needs_no_lazy_load(self, db_session):
         """The hot-path SO reader runs on a fetched position with no MissingGreenlet."""
         bot = await _seed_bot_with_position_and_trade(db_session)
+        db_session.expunge_all()
         pair_positions = await get_active_positions_for_pair(db_session, bot, "ETH-BTC")
         assert len(pair_positions) == 1
         entries = entry_trades_for_position(pair_positions[0])
