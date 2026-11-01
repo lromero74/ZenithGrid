@@ -262,3 +262,45 @@ class TestVerifyFlag:
     def test_missed_tests_empty_when_selection_is_full_suite(self, sel):
         plan = sel.Plan(suites={"backend": sel.ALL})
         assert sel.missed_tests(plan, {"tests/test_a.py"}) == []
+
+
+class TestPurposeMdRefusal:
+    """PURPOSE.md must never be committed in any branch: the selector fails
+    closed (exit 1) when it is changed or tracked, instead of printing
+    'no tests needed' and letting the gate through."""
+
+    @staticmethod
+    def _git_repo(tmp_path, tracked):
+        import subprocess
+
+        subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=tmp_path, check=True)
+        for path in tracked:
+            full = tmp_path / path
+            full.parent.mkdir(parents=True, exist_ok=True)
+            full.write_text("scratch\n")
+        subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+        subprocess.run(["git", "commit", "-qm", "x"], cwd=tmp_path, check=True)
+        return tmp_path
+
+    def test_changed_purpose_md_is_refused(self, sel, tmp_path):
+        assert sel.find_purpose_md(["PURPOSE.md"], root=tmp_path) == ["PURPOSE.md"]
+
+    def test_nested_purpose_md_is_refused(self, sel, tmp_path):
+        hits = sel.find_purpose_md(["docs/PURPOSE.md", "a/b/PURPOSE.md"], root=tmp_path)
+        assert hits == ["a/b/PURPOSE.md", "docs/PURPOSE.md"]
+
+    def test_tracked_but_unchanged_is_refused(self, sel, tmp_path):
+        repo = self._git_repo(tmp_path, ["PURPOSE.md", "other.txt"])
+        assert sel.find_purpose_md([], root=repo) == ["PURPOSE.md"]
+
+    def test_normal_change_is_unaffected(self, sel, tmp_path):
+        assert sel.find_purpose_md(["backend/app/x.py", "docs/NOTES.md"], root=tmp_path) == []
+
+    def test_main_exits_1_on_purpose_md(self, sel, capsys):
+        assert sel.main(["--files", "PURPOSE.md"]) == 1
+        assert "PURPOSE.md" in capsys.readouterr().out
+
+    def test_main_unaffected_for_normal_files(self, sel):
+        assert sel.main(["--files", "scripts/test_paths.toml"]) == 0

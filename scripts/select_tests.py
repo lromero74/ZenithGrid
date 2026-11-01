@@ -282,6 +282,24 @@ def _run_full_backend_and_get_failures(root: Path = REPO_ROOT) -> set[str]:
     return _parse_failed_files(result.stdout)
 
 
+def find_purpose_md(changed: list[str], *, root: Path = REPO_ROOT) -> list[str]:
+    """PURPOSE.md paths that must fail the gate closed: any changed file
+    named PURPOSE.md (any directory), plus any PURPOSE.md tracked in HEAD.
+
+    The coder contract says PURPOSE.md is never committed; the selector runs
+    in every gate, so a branch carrying it can never get a GATEPASS."""
+    hits = {p for p in changed if Path(p).name == "PURPOSE.md"}
+    try:
+        result = subprocess.run(
+            ["git", "ls-files"], cwd=root, capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        result = None
+    if result is not None and result.returncode == 0:
+        hits.update(p for p in result.stdout.splitlines() if Path(p).name == "PURPOSE.md")
+    return sorted(hits)
+
+
 def changed_files(base: str, root: Path = REPO_ROOT) -> list[str]:
     def git(*args: str) -> list[str]:
         result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True)
@@ -311,10 +329,19 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.full:
         plan = full_plan()
+        changed: list[str] = args.files or []
     else:
         files = args.files if args.files else changed_files(args.base)
         print(f"{len(files)} changed file(s)")
+        changed = files
         plan = plan_for(files)
+    violations = find_purpose_md(changed)
+    if violations:
+        print("REFUSED: PURPOSE.md must never be committed in any branch:")
+        for path in violations:
+            print(f"  {path}")
+        print("Remove it from the change (git reset HEAD <path>) and make sure it is untracked.")
+        return 1
     if args.verify:
         failing = _run_full_backend_and_get_failures()
         missed = missed_tests(plan, failing)
