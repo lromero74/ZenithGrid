@@ -761,10 +761,10 @@ pub async fn execute_paper_take_profit_sell(
     validate_finite("profit_quote", profit_quote)?;
     validate_finite("step profit percentage", step_percentage)?;
     // What is stored is the lifetime helper's result, exactly as Python stores it
-    // (sell_bookkeeping full-close branch -> _accumulate_close_totals). Its
-    // basis is reconstructed by cancellation, so at extreme magnitudes its
-    // percentage differs from the step percentage; that divergence is Python's
-    // and is pinned by the recorded-fixture tests rather than "fixed" here.
+    // (sell_bookkeeping full-close branch -> _accumulate_close_totals, which now
+    // takes the step percentage for the no-prior plain full close). Paper takes
+    // only plain full closes (require_plain_full_close above), so passing the
+    // validated step percentage mirrors Python on every path through here.
     let totals = accumulate_close_totals(
         &Position {
             total_quote_received: Some(position.total_quote_received),
@@ -774,6 +774,7 @@ pub async fn execute_paper_take_profit_sell(
         },
         proceeds,
         profit_quote,
+        Some(step_percentage),
     );
     validate_finite("total_quote_received", totals.total_quote_received)?;
     validate_finite("stored profit_quote", totals.profit_quote)?;

@@ -114,18 +114,32 @@ pub struct CloseTotals {
 /// spent + entry fees); call it only after the step's exit fee is already on
 /// `position.exit_fees_quote`. The returned `profit_quote` is Python's
 /// `total_profit` return value.
+///
+/// The one exception mirrors Python: a no-prior plain full close stores the
+/// caller-computed step percentage (`Some`, finite, no prior received or
+/// profit) directly, because the reconstructed basis cancels
+/// catastrophically at large magnitudes. Non-finite values and closes with
+/// prior steps always reconstruct.
 pub fn accumulate_close_totals(
     position: &Position,
     quote_received: f64,
     profit_quote: f64,
+    profit_percentage: Option<f64>,
 ) -> CloseTotals {
-    let total_received = or_zero(position.total_quote_received) + quote_received;
-    let total_profit = or_zero(position.profit_quote) + profit_quote;
-    let cost_basis = total_received - or_zero(position.exit_fees_quote) - total_profit;
-    let profit_percentage = if cost_basis > 0.0 {
-        total_profit / cost_basis * 100.0
-    } else {
-        0.0
+    let prior_received = or_zero(position.total_quote_received);
+    let prior_profit = or_zero(position.profit_quote);
+    let total_received = prior_received + quote_received;
+    let total_profit = prior_profit + profit_quote;
+    let profit_percentage = match profit_percentage {
+        Some(pct) if prior_received == 0.0 && prior_profit == 0.0 && pct.is_finite() => pct,
+        _ => {
+            let cost_basis = total_received - or_zero(position.exit_fees_quote) - total_profit;
+            if cost_basis > 0.0 {
+                total_profit / cost_basis * 100.0
+            } else {
+                0.0
+            }
+        }
     };
     CloseTotals {
         total_quote_received: total_received,
@@ -155,10 +169,59 @@ mod tests {
             exit_fees_quote: Some(1.0),
             ..pos()
         };
-        let out = accumulate_close_totals(&position, 20.0, 2.0);
+        let out = accumulate_close_totals(&position, 20.0, 2.0, None);
         assert!(out.total_quote_received.is_nan());
         assert_eq!(out.profit_quote, 3.0);
         assert_eq!(out.profit_percentage, 0.0);
+    }
+
+    /// Canonical lifetime close: a no-prior plain full close stores the
+    /// caller-computed step percentage instead of the cancelled
+    /// reconstruction (spent 1, received 1e22 stores 1e24, not 0.0).
+    #[test]
+    fn accumulate_no_prior_close_stores_step_percentage() {
+        let position = Position {
+            total_quote_received: Some(0.0),
+            profit_quote: Some(0.0),
+            exit_fees_quote: Some(0.01),
+            ..pos()
+        };
+        let out = accumulate_close_totals(&position, 1e22, 1e22, Some(1e24));
+        assert_eq!(out.total_quote_received, 1e22);
+        assert_eq!(out.profit_quote, 1e22);
+        assert_eq!(out.profit_percentage, 1e24);
+    }
+
+    /// Non-finite step percentages never land on the position: they fall
+    /// back to the reconstruction, exactly like Python.
+    #[test]
+    fn accumulate_non_finite_step_percentage_reconstructs() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let position = Position {
+                total_quote_received: Some(0.0),
+                profit_quote: Some(0.0),
+                exit_fees_quote: Some(1.0),
+                ..pos()
+            };
+            let out = accumulate_close_totals(&position, 230.0, 23.0, Some(bad));
+            assert_eq!(out.profit_percentage, 23.0 / 206.0 * 100.0);
+        }
+    }
+
+    /// A close with prior steps ignores the step percentage: the lifetime
+    /// reconstruction rules, exactly like Python.
+    #[test]
+    fn accumulate_prior_steps_ignore_step_percentage() {
+        let position = Position {
+            total_quote_received: Some(110.0),
+            profit_quote: Some(6.5),
+            exit_fees_quote: Some(1.0),
+            ..pos()
+        };
+        let out = accumulate_close_totals(&position, 115.0, 11.5, Some(11.165_048_543_689_322));
+        assert_eq!(out.total_quote_received, 225.0);
+        assert_eq!(out.profit_quote, 18.0);
+        assert_eq!(out.profit_percentage, 18.0 / 206.0 * 100.0);
     }
 
     /// `max(x, 0)` keeps the int 0 on a fully elapsed cooldown but the float on
