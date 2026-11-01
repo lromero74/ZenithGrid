@@ -25,6 +25,15 @@ from pathlib import Path
 
 import pytest
 
+# Pin the whole harness to UTC before anything else runs: pyotp's naive
+# datetime.now() timecode follows the local zone and is off by exactly
+# 3600 s in a DST-ambiguous local hour, while both backends verify TOTP
+# against the true epoch. Set at import so the spawned Rust/Python servers
+# inherit it too.
+os.environ["TZ"] = "UTC"
+if hasattr(time, "tzset"):
+    time.tzset()
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))

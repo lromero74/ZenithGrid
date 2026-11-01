@@ -554,3 +554,24 @@ def test_mfa_revoke_other_users_device(pair):
 def test_mfa_revoke_all_devices(pair, setup):
     seeded_call(pair, "DELETE", "/api/auth/mfa/devices", setup,
                 token=seed.token(seed.USER_ID), tables=["auth.trusted_devices"])
+
+
+def test_harness_clock_is_utc_for_totp():
+    """The parity harness must run in UTC (see parity/conftest.py TZ pin).
+
+    pyotp's naive datetime.now() timecode uses the local zone; in a
+    DST-ambiguous local hour it is off by exactly 3600 s from the true
+    epoch both backends verify against, which turns every TOTP comparison
+    red. UTC makes the naive code identical to the epoch counter.
+    """
+    import time
+
+    assert time.tzname == ("UTC", "UTC"), f"harness TZ is not UTC: {time.tzname}"
+    now_epoch = time.time()
+    naive_code = pyotp.TOTP(TEST_SECRET).timecode(datetime.now())
+    # abs()<=1: the two clocks are read microseconds apart, so a 30 s
+    # counter edge may legitimately differ by one; the DST bug differs
+    # by exactly 120 counters (3600 s).
+    assert abs(naive_code - int(now_epoch // 30)) <= 1, (
+        f"naive timecode {naive_code} != epoch counter {int(now_epoch // 30)}"
+    )
