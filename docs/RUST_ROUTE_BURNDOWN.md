@@ -267,11 +267,11 @@ Order-placing or order-cancelling names (panic-sell, force-close, sell-all-posit
 Method: each handler found by its router decorator (grep, router prefix checked for the transfers router only).
 Handler body and one callee level (functions it calls that are defined under backend/app) were grepped for
 live-client markers: get_exchange_client_for_account, get_coinbase_for_account, CoinbaseClient, httpx/requests,
-ws_manager, Valkey/redis, cancel_order, execute_buy/sell, send_email, and similar. A route with no marker found is
+ws_manager, Valkey/redis, cancel_order, execute_buy/sell, send_email / send_mfa_verification_email, and similar. A route with no marker found is
 an (i) candidate, not proof of purity. The marker list is a regex, not a type check, and two levels deep was not checked.
 Pin reasons come from `parity/ledger.py` `PYTHON_ROUTED` comments and `UNWIRED_SIDE_EFFECTS` / `TRADING_PATH`.
 
-### Pinned (28): all in iii, with live-marker class noted
+### Pinned (28): classified below, none yet in iii, with live-marker class noted
 
 No pinned route has an unpin plan in this doc yet. Each needs one before unpinning.
 
@@ -293,14 +293,14 @@ No pinned route has an unpin plan in this doc yet. Each needs one before unpinni
   - `POST /api/positions/{position_id}/resize-budget` (position_actions_router.py:390): no marker at one level.
   - `POST /api/positions/panic-sell` (panic_sell_router.py:152): no marker at one level; the handler name suggests a sell, not traced further.
   - `PUT /api/bots/rebalancer` (bot_rebalancer_router.py:126): no marker at one level; ledger comment says config drives live trading.
-- Pinned, email side effect (UNWIRED_SIDE_EFFECTS, reason recorded in ledger.py): send_email, no exchange marker:
+- Pinned, email side effect (UNWIRED_SIDE_EFFECTS, reason recorded in ledger.py): send_email or send_verification/invitation email helpers, no exchange marker:
   - `POST /api/accounts/{account_id}/sharing/invite` (account_sharing_router.py:53)
   - `POST /api/auth/signup` (auth_core_router.py:528)
   - `POST /api/auth/forgot-password` (password_router.py:36)
   - `POST /api/auth/resend-verification` (email_verify_router.py:98)
   - `POST /api/auth/mfa/resend-email` (mfa_email_router.py:260)
   - `POST /api/reports/generate` (reports_generation_router.py:577): Rust only inserts the pending row; Python runs generation.
-- Pinned, panic-sell MFA step (v3.60.0 comment): `POST /api/positions/panic-sell-send-mfa` (panic_sell_router.py:93), send_email; the ledger says it is a panic-sell flow step.
+- Pinned, panic-sell MFA step (v3.60.0 comment): `POST /api/positions/panic-sell-send-mfa` (panic_sell_router.py:93), send_mfa_verification_email; the ledger says it is a panic-sell flow step.
 - Pinned, v3.60.0 comment, no marker found at one level:
   - `POST /api/propguard/{account_id}/reset` (prop_guard_router.py:122): re-arms a killed account.
   - `POST /api/sessions/terminate` (sessions_router.py:97)
