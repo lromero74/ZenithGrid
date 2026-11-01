@@ -196,7 +196,7 @@ climbing v2.171, v2.172, …), and thereafter every 100 minors rolls the major
 (`v3.99.x` → `v4.0.0`). Patch increments are unaffected. Major bumps therefore no
 longer imply a breaking change on this project — they're just the odometer rolling.
 
-**Repo hygiene**: Keep tidy — local AND remote. Delete merged branches. Don't leave loose files in the tree or commit `.bak`/`.fixed` copies (git history is the backup). Script locations:
+**Repo hygiene**: Keep tidy — local AND remote. Delete merged branches. Don't leave loose files in the tree or commit `.bak`/`.fixed` copies (git history is the backup). Every branch/worktree starts with a git-ignored, never-committed `PURPOSE.md` at its root (see the PURPOSE.md-first rule in `docs/AGENT_ROLES.md`). Script locations:
 - `scripts/` (root, **tracked**) — permanent, shared tooling worth committing.
 - `backend/scripts/` (**gitignored**) — throwaway/local backend helpers; drop & forget.
 - `scratch/` (root, **gitignored**) — any other throwaway scripts/experiments. See `scratch/README.md`.

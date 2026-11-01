@@ -151,7 +151,29 @@ The orchestrator must:
     what the owner cannot (absent or retired seats) only after snapshotting any
     unpushed work to a `wip/<name>` branch; never delete unmerged or
     unpushed work.
-11. **Staff for budget and context: when to mark away, how to wake.** Metered
+11. **Enforce PURPOSE.md for new branches.** Every branch/worktree has one
+    (`docs/PURPOSE_TEMPLATE.md` is the format; `python3
+    scripts/check_purpose.py` is the test):
+    - **At assignment:** every coder brief says "first file: PURPOSE.md in the
+      canonical format"; briefs longer than a few lines live in a file.
+    - **Within one cycle of any CLAIM that creates a branch/worktree:** verify
+      PURPOSE.md exists at the worktree root and passes the validator; if
+      missing or invalid, ask the owner (seat-send) and re-check next cycle —
+      a coder who has coded without it creates it before more work.
+    - **Every insurance cycle:** loop `git worktree list`, run the validator
+      in each coder worktree (exempt: the permanent integration worktree and
+      the root checkout), report violations in the status table.
+    - **Gate on handoff/merge:** no REVIEW-REQ is posted, no orchestrator
+      commit is made, nothing merges while PURPOSE.md is missing/invalid or
+      its Status/Current state is stale against the diff; reviewers check it
+      too. Before every merge also run `git diff --name-only
+      <base>..<tip> | grep -E '(^|/)PURPOSE\.md$'` and `git ls-tree -r
+      --name-only <tip> | grep -E '(^|/)PURPOSE\.md$'` — both must print
+      nothing.
+    - **Cleanup at merge:** confirm the file was removed with the worktree
+      (`git worktree remove` works because the file is ignored) and that
+      Status was MERGED-PENDING-CLEANUP before deletion.
+12. **Staff for budget and context: when to mark away, how to wake.** Metered
     seats (Claude, Codex) cost usage while they poll and while their context
     grows; unmetered seats mostly cost nothing. So:
     - **Mark a seat AWAY** only when it holds no claim, owes no review and
@@ -177,7 +199,7 @@ The orchestrator must:
       review.
     - Record the reason and the planned wake in the room each time (one line).
 
-12. **Hand over before you run out.** The orchestrator's own usage is the
+13. **Hand over before you run out.** The orchestrator's own usage is the
     scarcest in the room. Keep a living handoff file
     (`~/agent-bridge/rooms/<room>/ORCHESTRATOR_HANDOFF.md`, updated after every
     merge, deploy or decision) and start the formal handover at about 80% of
@@ -417,31 +439,41 @@ The coder must:
 
 0. **Run the guard.** Start `seat-guard.sh <room> <my-id> coder` at check-in (the
    only permitted watcher); never run any other watcher.
-1. **Claim before code**, with a clear title, and work only in its own
+1. **PURPOSE.md first.** Before any coding, create `PURPOSE.md` at the worktree
+   root in the canonical v1 format (`docs/PURPOSE_TEMPLATE.md` is the
+   skeleton). It is NEVER committed (git-ignored; never `git add` it) and is
+   deleted with the branch/worktree when the work is merged, so anyone picking
+   the work up later knows what it is for. Three layers enforce never-commit:
+   `.gitignore`, the `.githooks/pre-commit` guard (runs before gitleaks), and
+   the gate itself — `scripts/select_tests.py` fails closed (exit 1) on any
+   changed or tracked PURPOSE.md, so no GATEPASS is possible. Validate it with
+   `python3 scripts/check_purpose.py` before handing off; reviewers run the
+   validator before reviewing and the orchestrator runs it before merging.
+2. **Claim before code**, with a clear title, and work only in its own
    worktree and branch named in the brief. Touch only the files the brief
    names.
-2. **Test first**, then minimal code; keep one authoritative implementation
+3. **Test first**, then minimal code; keep one authoritative implementation
    (check the symbol registry before adding a function); respect per-account
    scoping rules (`account_id`, never just `user_id`).
-3. **Gate with `verify.sh`**, which posts a GATEPASS bound to the exact sha.
+4. **Gate with `verify.sh`**, which posts a GATEPASS bound to the exact sha.
    Warnings count as failures.
-4. **Post a complete REVIEW-REQ:** author, `base=` sha, `files:` from
+5. **Post a complete REVIEW-REQ:** author, `base=` sha, `files:` from
    `git diff --name-only base..sha`, gate results, known doubts. Address it to
    the reviewer.
-5. **Stop after the review request.** Take the next item only after the
+6. **Stop after the review request.** Take the next item only after the
    orchestrator merges or reassigns. Fix NO-GOs on the same branch; the
    reviewer re-reviews the delta.
-6. **Clean up after yourself.** Once your item is merged (or rejected and
+7. **Clean up after yourself.** Once your item is merged (or rejected and
    recorded): remove your worktree, delete your branch locally and on origin
    (the orchestrator tells you when it merged), stop anything you started
    (scratch Postgres clusters, servers, watchers, tmux helpers), and delete
    scratch files you created. Never leave a symlinked venv to be committed or
    a stash behind. Report the cleanup in the room.
-7. **Never** merge, tag, push to shared branches, deploy, touch production,
+8. **Never** merge, tag, push to shared branches, deploy, touch production,
    or spawn subagents. Keep the tmux pane truthful; re-arm the room watcher
    after every exit.
 
-8. **Say where the work is.** Every handoff names the worktree path, branch, base sha,
+9. **Say where the work is.** Every handoff names the worktree path, branch, base sha,
    `git diff --stat` and gate result lines. Release with a handoff note; the
    orchestrator closes the task (`--done`) after accepting. If a command is stuck at
    a permission prompt, post "blocked at prompt: <command>" instead of going silent.
@@ -459,7 +491,9 @@ The reviewer must:
    file list for strays, read the diff, re-run the stated gates yourself (do
    not trust posted output), and look for what could break: edge inputs,
    account/user scoping, rollback, silent failures, tests that only ever
-   passed.
+   passed. Check that PURPOSE.md exists in the author's worktree, passes
+   `python3 scripts/check_purpose.py`, and matches the diff (right task,
+   right scope, honest acceptance section).
 3. **Post GO or NO-GO addressed to the author** with `--task` and `--sha`.
    Findings are specific and kind; a NO-GO is welcome and useful. Do not
    review a moving target, your own work, or your own family's work except as
