@@ -125,6 +125,12 @@ class StubExchange:
         self._aggregate = aggregate
         self._minimums = minimums or {}
 
+    def is_paper_trading(self):
+        # These decision vectors describe simulated fills, not real accounts.
+        # Keep v3's real-account volume safeguard outside this Python/Rust
+        # golden contract; its Rust parity is tracked separately.
+        return True
+
     async def calculate_market_budget(self, quote_currency, bypass_cache=False):
         return self._aggregate
 
