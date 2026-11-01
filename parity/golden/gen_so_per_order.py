@@ -26,12 +26,19 @@ regardless of PYTHONHASHSEED. Rust is deliberately untouched by this feature
 """
 
 import json
+import logging
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+
+# Golden harness: fixed test-only JWT (silences the default-secret warning)
+# and no log output — fixtures compare JSON only, so every run is stderr-quiet.
+os.environ.setdefault("JWT_SECRET_KEY", "parity-golden-test-only-not-for-production")
+logging.disable(logging.CRITICAL)
 OUT = Path(__file__).with_name("so_per_order.json")
 
 from app.services.bot_validation_service import (  # noqa: E402
