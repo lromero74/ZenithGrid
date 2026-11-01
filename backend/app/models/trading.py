@@ -680,6 +680,8 @@ class Trade(Base):
     __table_args__ = (
         # Position detail filters by position_id and orders by timestamp
         Index("ix_trades_position_timestamp", "position_id", "timestamp"),
+        # Stable replay lookup filters by order_id, then joins through position_id.
+        Index("ix_trades_order_id_position_id", "order_id", "position_id"),
         {'schema': 'trading'},
     )
 
