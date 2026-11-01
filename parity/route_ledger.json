@@ -1,9 +1,9 @@
 {
  "summary": {
-  "routes": 401,
+  "routes": 402,
   "rust": 306,
   "verified": 306,
-  "api_routes": 400,
+  "api_routes": 401,
   "nginx_served": 1
  },
  "routes": [
@@ -3893,6 +3893,16 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "GET",
+   "path": "/api/untradable-positions",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "PUT",
