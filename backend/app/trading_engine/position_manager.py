@@ -175,7 +175,10 @@ async def get_active_position(db: AsyncSession, bot: Bot, product_id: str) -> Op
     """Get currently active position for this bot/pair combination"""
     query = (
         select(Position)
-        .options(selectinload(Position.trades))  # Eager load trades to avoid greenlet errors in should_buy()
+        # Trades are eagerly loaded because entry_trades_for_position() reads
+        # position.trades in the async monitor/strategy path; removing this
+        # lazy-loads -> MissingGreenlet.
+        .options(selectinload(Position.trades))
         .where(
             Position.bot_id == bot.id,
             Position.account_id == bot.account_id,
@@ -190,7 +193,12 @@ async def get_active_position(db: AsyncSession, bot: Bot, product_id: str) -> Op
 
 
 async def get_active_positions_for_pair(db: AsyncSession, bot: Bot, product_id: str) -> List[Position]:
-    """Get ALL open positions for this bot/pair combination, ordered oldest first"""
+    """Get ALL open positions for this bot/pair combination, ordered oldest first.
+
+    Trades are eagerly loaded because entry_trades_for_position() reads
+    position.trades in the async monitor/strategy path; removing this
+    lazy-loads -> MissingGreenlet.
+    """
     query = (
         select(Position)
         .options(selectinload(Position.trades))
@@ -207,7 +215,12 @@ async def get_active_positions_for_pair(db: AsyncSession, bot: Bot, product_id: 
 
 
 async def get_active_positions(db: AsyncSession, bot: Bot) -> List[Position]:
-    """Get every open position for one exact bot/account scope."""
+    """Get every open position for one exact bot/account scope.
+
+    Trades are eagerly loaded because entry_trades_for_position() reads
+    position.trades in the async monitor/strategy path; removing this
+    lazy-loads -> MissingGreenlet.
+    """
     query = (
         select(Position)
         .options(selectinload(Position.trades))
