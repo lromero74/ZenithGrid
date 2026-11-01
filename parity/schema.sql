@@ -5573,6 +5573,13 @@ CREATE INDEX ix_trades_id ON trading.trades USING btree (id);
 
 
 --
+-- Name: ix_trades_order_id_position_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_trades_order_id_position_id ON trading.trades USING btree (order_id, position_id);
+
+
+--
 -- Name: ix_trades_position_id; Type: INDEX; Schema: trading; Owner: -
 --
 
