@@ -152,16 +152,25 @@ def _check_untracked(path, problems):
     directory = os.path.dirname(os.path.abspath(path)) or "."
     try:
         result = subprocess.run(
-            ["git", "ls-files", "--error-unmatch", os.path.basename(path)],
+            ["git", "ls-files"],
             cwd=directory,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
-    except FileNotFoundError:
+    except (FileNotFoundError, OSError, subprocess.SubprocessError):
         problems.append("cannot verify git-tracked status: git not found")
         return
-    if result.returncode == 0:
-        problems.append(f"{os.path.basename(path)} is tracked by git; PURPOSE.md must never be committed")
+    if result.returncode != 0:
+        return  # not a git repo (e.g. temp dir): nothing tracked
+    tracked = [
+        p for p in result.stdout.splitlines()
+        if os.path.basename(p).lower() == "purpose.md"
+    ]
+    if tracked:
+        problems.append(
+            f"{tracked[0]} is tracked by git; PURPOSE.md must never be committed (any case)"
+        )
 
 
 def validate(path):

@@ -288,7 +288,7 @@ def find_purpose_md(changed: list[str], *, root: Path = REPO_ROOT) -> list[str]:
 
     The coder contract says PURPOSE.md is never committed; the selector runs
     in every gate, so a branch carrying it can never get a GATEPASS."""
-    hits = {p for p in changed if Path(p).name == "PURPOSE.md"}
+    hits = {p for p in changed if Path(p).name.lower() == "purpose.md"}
     try:
         result = subprocess.run(
             ["git", "ls-files"], cwd=root, capture_output=True, text=True, timeout=30,
@@ -296,7 +296,9 @@ def find_purpose_md(changed: list[str], *, root: Path = REPO_ROOT) -> list[str]:
     except (OSError, subprocess.SubprocessError):
         result = None
     if result is not None and result.returncode == 0:
-        hits.update(p for p in result.stdout.splitlines() if Path(p).name == "PURPOSE.md")
+        hits.update(
+            p for p in result.stdout.splitlines() if Path(p).name.lower() == "purpose.md"
+        )
     return sorted(hits)
 
 

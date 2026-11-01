@@ -155,6 +155,22 @@ def test_tracked_file_fails():
     assert code != 0 and any("tracked" in p.lower() for p in problems)
 
 
+def test_tracked_case_variant_fails():
+    import subprocess
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "Purpose.md")
+        with open(path, "w") as fh:
+            fh.write(VALID)
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+        subprocess.run(["git", "config", "user.email", "t@t"], cwd=tmp, check=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=tmp, check=True)
+        subprocess.run(["git", "add", "Purpose.md"], cwd=tmp, check=True)
+        subprocess.run(["git", "commit", "-qm", "x"], cwd=tmp, check=True)
+        problems, code = check_purpose.validate(path)
+    assert code != 0 and any("tracked" in p.lower() for p in problems)
+
+
 def test_sections_out_of_order_fail():
     text = VALID.replace("## Out of scope", "## TEMP").replace(
         "## Release notes", "## Out of scope").replace("## TEMP", "## Release notes")
