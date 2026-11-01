@@ -14,12 +14,19 @@ PYTHONHASHSEED (sets are sorted explicitly; no other order is hash-derived).
 """
 
 import json
+import logging
 import random
+import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+
+# Golden harness: fixed test-only JWT (silences the default-secret warning)
+# and no log output — fixtures compare JSON only, so every run is stderr-quiet.
+os.environ.setdefault("JWT_SECRET_KEY", "parity-golden-test-only-not-for-production")
+logging.disable(logging.CRITICAL)
 OUT = Path(__file__).with_name("conditions.json")
 
 from app.indicators.conditions import (  # noqa: E402
