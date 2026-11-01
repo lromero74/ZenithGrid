@@ -15,7 +15,9 @@ Public endpoints used:
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
+import re
 import threading
 import time
 import weakref
@@ -178,6 +180,162 @@ class PublicProductNotFoundError(httpx.HTTPStatusError):
 
 
 _DELISTED_PRODUCT_BODY = "valid product_id is required"
+
+#: Max live entries in the in-process dead-product set (pairs come and go;
+#: oldest evicted first once full).
+_DEAD_PRODUCT_MAX_ENTRIES = 512
+
+# product_id -> (cause, monotonic expiry). Public market data only: every
+# writer of this set reads Coinbase-sourced venues (Bybit/DEX/MT5 clients hit
+# their own APIs; paper either delegates to its real client or reads Coinbase
+# public), so one process-global set keyed by product_id is venue-correct.
+_DEAD_PRODUCTS: Dict[str, Any] = {}
+_dead_product_lock = threading.Lock()
+
+
+def _matches_retired_product_phrasing(product_id: str, text: str) -> bool:
+    """Whether text states THIS product id is retired, in a known phrasing.
+
+    Only the two retired-product phrasings observed on prod match
+    (case-insensitive), with the product id bounded on both sides — i.e.
+    not preceded/followed by [A-Za-z0-9-] — so ETH-USD never matches inside
+    WETH-USD and vice versa:
+      (1) ProductID "<PID>" could not be found (quotes optional)
+      (2) Product <PID> not supported
+    """
+    if not product_id or not isinstance(text, str):
+        return False
+    pid = re.escape(product_id)
+    before, after = r"(?<![A-Za-z0-9-])", r"(?![A-Za-z0-9-])"
+    patterns = [
+        rf"productid\s+\"?{before}{pid}{after}\"?\s+could\s+not\s+be\s+found",
+        rf"product\s+{before}{pid}{after}\s+not\s+supported",
+    ]
+    return any(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
+def _is_dead_product_answer(status_code: int, body_text: str, product_id: str) -> bool:
+    """Whether an HTTP answer proves THIS product itself is retired.
+
+    400 counts ONLY with the exact INVALID_ARGUMENT delisted-product text
+    (the real 400 body names no product, so the exact-text rule stands;
+    any other 400 is a bad request on our side and must never park a pair).
+    404 counts ONLY when the body parses as JSON with error == NOT_FOUND
+    AND error_details or message matches a known retired-product phrasing
+    for the requested product id. Anything else — a coverage gap
+    ('Candles for BTC-USD not found'), a route 404, an unknown phrasing —
+    simply does NOT cache: the safe default, so a future Coinbase wording
+    change fails open (keeps polling) until this matcher is consciously
+    extended. 429/5xx/timeouts/connection errors never count.
+    """
+    if status_code == 400:
+        return _DELISTED_PRODUCT_BODY in (body_text or "")
+    if status_code != 404:
+        return False
+    try:
+        payload = json.loads(body_text or "")
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(payload, dict) or payload.get("error") != "NOT_FOUND":
+        return False
+    return any(
+        _matches_retired_product_phrasing(product_id, payload.get(key))
+        for key in ("error_details", "message")
+    )
+
+
+def is_product_dead(product_id: str) -> Optional[str]:
+    """Live dead-record cause ("invalid_argument"/"not_found"), or None.
+
+    Lazily evicts expired entries, so the set stays bounded without a
+    reaper. No account/user data is involved.
+    """
+    now = time.monotonic()
+    with _dead_product_lock:
+        record = _DEAD_PRODUCTS.get(product_id)
+        if record is None:
+            return None
+        kind, expiry = record
+        if expiry <= now:
+            del _DEAD_PRODUCTS[product_id]
+            return None
+        return kind
+
+
+def note_product_dead(product_id: str, kind: str) -> None:
+    """Record a proven-dead product; skips HTTP + pacer for DEAD_PRODUCT_TTL_SECONDS.
+
+    Logs WARNING on first detection per product per TTL (re-records inside the
+    window are DEBUG-only). Refreshes the entry after expiry, which is how a
+    re-listed pair comes back.
+    """
+    from app.constants import DEAD_PRODUCT_TTL_SECONDS
+
+    now = time.monotonic()
+    with _dead_product_lock:
+        existing = _DEAD_PRODUCTS.get(product_id)
+        if existing is not None and existing[1] > now:
+            logger.debug("Dead-product re-record for %s (already cached)", product_id)
+            return
+        for key in [k for k, (_, exp) in _DEAD_PRODUCTS.items() if exp <= now]:
+            del _DEAD_PRODUCTS[key]
+        while len(_DEAD_PRODUCTS) >= _DEAD_PRODUCT_MAX_ENTRIES:
+            _DEAD_PRODUCTS.pop(next(iter(_DEAD_PRODUCTS)))
+        _DEAD_PRODUCTS[product_id] = (kind, now + DEAD_PRODUCT_TTL_SECONDS)
+    logger.warning(
+        "Marking dead product %s (%s); skipping upstream calls for %ds",
+        product_id, kind, DEAD_PRODUCT_TTL_SECONDS,
+    )
+
+
+def clear_product_dead(product_id: str) -> None:
+    """Drop the dead record after a success (a re-listed pair works at once)."""
+    with _dead_product_lock:
+        _DEAD_PRODUCTS.pop(product_id, None)
+
+
+def _raise_dead_product(
+    product_id: str, path: str, kind: str, granularity: str = ""
+) -> None:
+    """Raise what the live path raised for this product, without any network.
+
+    Kind mirrors the recorded detection, so paper's PublicProductNotFoundError
+    branch (delisted must not look like an empty window) keeps working:
+    "invalid_argument" re-raises the 400 form, "not_found" the 404 form,
+    each in the shape the corresponding function raises today.
+    """
+    logger.debug("Short-circuiting dead product %s (%s path)", product_id, path)
+    if kind == "invalid_argument":
+        if path == "ticker":
+            endpoint = f"/api/v3/brokerage/market/products/{product_id}/ticker"
+            status, detail = 400, "HTTP 400 INVALID_ARGUMENT"
+        elif path == "candles":
+            endpoint = f"/api/v3/brokerage/market/products/{product_id}/candles"
+            status, detail = 400, "HTTP 400 INVALID_ARGUMENT"
+        else:
+            endpoint = f"/api/v3/brokerage/market/products/{product_id}"
+            status, detail = 400, "HTTP 400 INVALID_ARGUMENT"
+        request = httpx.Request("GET", f"{BASE_URL}{endpoint}")
+        raise PublicProductNotFoundError(
+            f"Public API product not found for {endpoint} ({detail}, negative cached)",
+            request=request,
+            response=httpx.Response(status, request=request),
+        )
+    if path == "ticker":
+        raise ValueError(f"{product_id} ticker not found (negative cached)")
+    if path == "candles":
+        raise CandleCoverageUnavailable(
+            f"Public candles unavailable for {product_id}/{granularity} (negative cached)",
+            not_found=True,
+        )
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/api/v3/brokerage/market/products/{product_id}"
+    )
+    raise httpx.HTTPStatusError(
+        f"Client error '404 Not Found' for url '{request.url}' (negative cached)",
+        request=request,
+        response=httpx.Response(404, request=request),
+    )
 
 
 class PublicRateLimitError(RuntimeError):
@@ -482,7 +640,21 @@ async def get_product(product_id: str) -> Dict[str, Any]:
             "status": "online",
             "trading_disabled": True,
         }
-    return await _public_request(f"/api/v3/brokerage/market/products/{product_id}")
+    dead_kind = is_product_dead(product_id)
+    if dead_kind is not None:
+        _raise_dead_product(product_id, "product", dead_kind)
+    try:
+        result = await _public_request(f"/api/v3/brokerage/market/products/{product_id}")
+    except httpx.HTTPStatusError as exc:
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
+            note_product_dead(
+                product_id,
+                "invalid_argument" if exc.response.status_code == 400 else "not_found",
+            )
+        raise
+    # A success means the pair is (re-)listed: clear immediately.
+    clear_product_dead(product_id)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -501,14 +673,27 @@ async def get_ticker(product_id: str) -> Dict[str, Any]:
     if await api_cache.is_not_found(cache_key):
         raise ValueError(f"{product_id} ticker not found (negative cached)")
 
+    dead_kind = is_product_dead(product_id)
+    if dead_kind is not None:
+        _raise_dead_product(product_id, "ticker", dead_kind)
+
     try:
-        return await _public_request(
+        result = await _public_request(
             f"/api/v3/brokerage/market/products/{product_id}/ticker"
         )
     except httpx.HTTPStatusError as exc:
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
+            note_product_dead(
+                product_id,
+                "invalid_argument" if exc.response.status_code == 400 else "not_found",
+            )
         if exc.response.status_code == 404:
             await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
         raise
+    else:
+        # A success means the pair is (re-)listed: clear immediately.
+        clear_product_dead(product_id)
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -655,6 +840,10 @@ async def get_candles_strict(
             not_found=True,
         )
 
+    dead_kind = is_product_dead(product_id)
+    if dead_kind is not None:
+        _raise_dead_product(product_id, "candles", dead_kind, granularity=granularity)
+
     try:
         params = {
             "start": str(start),
@@ -672,6 +861,8 @@ async def get_candles_strict(
             params=params,
             **request_kwargs,
         )
+        # A successful upstream answer means the pair is (re-)listed.
+        clear_product_dead(product_id)
         if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
             raise CandleCoverageUnavailable(
                 f"Public candles response for {product_id}/{granularity} did not contain a candles list"
@@ -684,6 +875,11 @@ async def get_candles_strict(
             )
         return candles
     except httpx.HTTPStatusError as exc:
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
+            note_product_dead(
+                product_id,
+                "invalid_argument" if exc.response.status_code == 400 else "not_found",
+            )
         if exc.response.status_code == 404:
             await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
             logger.warning(

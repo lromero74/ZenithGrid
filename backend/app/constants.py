@@ -124,6 +124,7 @@ CANDLE_INTERVALS = [
 BALANCE_CACHE_TTL = 60  # Cache balances for 60 seconds
 PRICE_CACHE_TTL = 60  # Cache prices for 60 seconds (budget calc doesn't need real-time prices)
 NEGATIVE_CACHE_TTL = 300  # Cache 404 not-found responses for 5 minutes
+DEAD_PRODUCT_TTL_SECONDS = 3600  # Skip upstream calls for proven-retired pairs for 1 hour
 AGGREGATE_VALUE_CACHE_TTL = 300  # Cache aggregate portfolio values for 5 minutes (was 2 min)
 PRODUCT_STATS_CACHE_TTL = 600  # Cache product stats (24h volume, etc.) for 10 minutes
 # Skip dust balances below this USD value in aggregate portfolio calculations.
