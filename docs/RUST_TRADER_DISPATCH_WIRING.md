@@ -39,8 +39,13 @@ development/shadow-only: no canonical production lease and no order writes.
 
 1. **Reuse one scoped state snapshot per shadow cycle.** Extract a core that
    accepts already-loaded bot/position rows; stop re-querying state per pair.
-   Decide transaction consistency, preferably one explicit read-only cycle
-   transaction. Do not add balance/order behavior. Files: `trader_runtime.rs`,
+   Load the cycle snapshot in an explicit PostgreSQL `REPEATABLE READ READ ONLY`
+   transaction: `READ COMMITTED READ ONLY` takes a fresh snapshot per statement
+   and can mix database states across pairs. Treat this as an intentional shadow
+   consistency choice, not proof of temporal parity with Python's per-pair reads.
+   Add a PostgreSQL concurrency test that changes rows between loader statements
+   and proves every pair in one cycle sees the same snapshot. Do not add
+   balance/order behavior. Files: `trader_runtime.rs`,
    `trader_state_loaders.rs`, `shadow_runner.rs`, and their PostgreSQL tests.
    Acceptance: same-user second-account and different-user fixtures; null,
    duplicate and wrong-scope refusal; stable multi-pair snapshot; read-only
