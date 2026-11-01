@@ -637,6 +637,8 @@
       "_notify_public_rate_limit",
       "_public_request",
       "_raise_dead_product",
+      "_release_cancelled_ordinary_reservation",
+      "_wait_for_ordinary_reservation",
       "bulk_prices_for_products",
       "clear_product_dead",
       "close_public_market_data_clients",
