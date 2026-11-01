@@ -5,8 +5,18 @@ order below are the orchestrator's recommendations (Claude's C-023 order
 adopted verbatim; SPA-denominator rule specified, implementation deferred
 to the performance-trio branch because it needs a full parity regen).
 Base: `origin/main` @ `234db0fc` (worktree `.claude/worktrees/p1b-burndown`, detached HEAD).
-Ledger: `parity/route_ledger.json` summary = 394 routes / 329 rust / 329 verified;
-recounted from the `routes` array: 394 rows, 329 `rust:true`, **65 not-yet-ported** (61 unpinned + 4 `pinned:true`). Split is accurate on this base.
+**Refresh 2026-11-01 (current ledger, supersedes the counts below where they differ):**
+`parity/route_ledger.json` summary = 402 routes / 306 rust / 306 verified / 401 api_routes / 1 nginx_served.
+Recounted from the `routes` array: 402 rows, 306 `rust:true`, **96 Python-only** (63 unpinned + 33 `pinned:true`).
+The pinned flag is `PYTHON_ROUTED` in `parity/ledger.py` (33 entries). The 96 are listed in the
+"Ledger refresh 2026-11-01" section at the end. The Python-only total is 96, not the 94 in the brief,
+because the ledger now has 402 rows (the brief's 400 total is also stale).
+Since the 2026-10-01 counts below: `GET /api/performance/summary`, `POST /api/performance/client`,
+`GET /api/market-stream/health`, `GET /api/market-stream/warmup` and `GET /api/product-precision/{product_id}` are now rust-served
+and are no longer Python-only. The bucket lists below still name them; treat those entries as done.
+
+Ledger (2026-10-01 base, historical): `parity/route_ledger.json` summary = 394 routes / 329 rust / 329 verified;
+recounted from the `routes` array: 394 rows, 329 `rust:true`, **65 not-yet-ported** (61 unpinned + 4 `pinned:true`). Split was accurate on that base.
 Rule context: Phase 0 forbids permanent pins/stubs at 394/394 — the 4 current pins are staged-rollout pins (bucket iii), each with a removal plan below.
 Update (trio delta, C-042 S1): the performance trio ported summary + client (331/394 rust-served), while `GET /api/performance/capacity` joined bucket (iii) as the 5th pin — Rust serves the identical shape for sandbox parity, but live traffic stays on Python so Python pool visibility never silently disappears while Python is the trading engine. Unpin condition: retire when the Python web process is retired.
 Method: imported the worktree app (`backend/app/main.py`) with the backend venv, mapped 64/65 keys to endpoints
@@ -200,3 +210,54 @@ The four doubts raised here (settings pair, reports/preview, performance trio st
   shape, which needs a full `pytest parity --write-ledger` regen, and no
   full parity run starts mid deploy-window while other suites are in
   flight.
+
+## Ledger refresh 2026-11-01: all 96 Python-only routes
+
+Source: `parity/route_ledger.json` `routes` (rust:false), `pinned` = `PYTHON_ROUTED`. Only the ledger
+and the existing bucket sections were used. The 36 routes not yet in a bucket are NOT classified
+here: their buckets are unverified and need a code grep for live-client markers, as in the Method
+section above.
+
+Coverage: 60 Python-only routes already have a bucket and one line each in the sections above
+(ii-a 19, ii-b 6, ii-c 6, ii-d 24, iii 5 pinned including capacity; capacity is in iii, not i).
+36 more are listed below. 60 + 36 = 96.
+
+### Unbucketed: pinned in PYTHON_ROUTED, not in iii (28, bucket UNVERIFIED)
+
+Pin reasons are not written down in this doc. Each pin needs a reason in `parity/ledger.py` before it is bucketed.
+
+- `DELETE /api/transfers/{transfer_id}`
+- `POST /api/transfers`
+- `POST /api/accounts/{account_id}/sharing/invite`
+- `POST /api/auth/signup`, `POST /api/auth/forgot-password`, `POST /api/auth/resend-verification`, `POST /api/auth/mfa/resend-email`
+- `POST /api/bots/{bot_id}/start`, `.../stop`, `.../force-run`, `.../cancel-all-positions`, `.../sell-all-positions`
+- `PUT /api/bots/rebalancer`
+- `POST /api/positions/panic-sell`, `POST /api/positions/panic-sell-send-mfa`, `POST /api/positions/resize-all-budgets`
+- `POST /api/positions/{position_id}/add-funds`, `.../cancel`, `.../cancel-limit-close`, `.../execution-mode`, `.../force-close`, `.../limit-close`, `.../resize-budget`, `.../update-limit-close`
+- `POST /api/propguard/{account_id}/reset`
+- `POST /api/reports/generate`
+- `POST /api/sessions/terminate`, `POST /api/sessions/terminate-others`
+
+Order-placing or order-cancelling names (panic-sell, force-close, sell-all-positions, cancel-all-positions, limit-close) fall under the Owner rule in `parity/ledger.py` (~line 283): a route that places, cancels or modifies a real order must stay Python-served unless certified. That is inferred from the names and the rule text, not checked per handler.
+
+### Unbucketed: unpinned, not in any bucket above (8, bucket UNVERIFIED)
+
+- `GET /api/accounts/{account_id}/blacklist-liquidation-settings`
+- `PUT /api/accounts/{account_id}/blacklist-liquidation-settings`
+- `GET /api/blacklist/collapse-risk`
+- `GET /api/positions/blacklisted/by-account`
+- `GET /api/positions/exit-progress/by-account`
+- `GET /api/untradable-positions`
+- `POST /api/bots/so-condition-preview`
+- `PUT /api/positions/soft-block-config`
+
+### Corrections to the bucket sections above
+
+- `GET /api/performance/summary`, `POST /api/performance/client`, `GET /api/market-stream/health`, `GET /api/market-stream/warmup`, `GET /api/product-precision/{product_id}`: rust-served on this base. Remove from their buckets when the next ledger regen lands.
+- `GET /api/performance/capacity` is python-only and pinned (see iii).
+
+### Gaps this refresh did not verify
+
+- Bucket for the 36 unbucketed routes above.
+- Reasons for the 28 pins not in iii. Each needs a reason in `parity/ledger.py` before it is bucketed.
+- Whether the ledger counts `WS /ws` and `GET /{full_path:path}` as API routes. The summary says 401 api_routes and 1 nginx_served, and this doc does not reconcile that with 402 rows.
