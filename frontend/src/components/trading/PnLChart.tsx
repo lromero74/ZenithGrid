@@ -687,8 +687,12 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
         : undefined,
     }
   })
-  const pairBtcDomain = pairDomain(pairChartData.map((point) => point.plot_btc))
-  const pairUsdDomain = pairDomain(pairChartData.map((point) => point.plot_usd))
+  const pairBtcExtent = pairDomain(pairChartData.map((point) => point.plot_btc))[1]
+  const pairUsdExtent = pairDomain(pairChartData.map((point) => point.plot_usd))[1]
+  const pairBothDomain = pairDomain([1])
+  const pairBothChartData = pairChartData.map((point) => ({
+    ...point, plot_btc: point.plot_btc / pairBtcExtent, plot_usd: point.plot_usd / pairUsdExtent,
+  }))
   const fmtUsdTick = (v: number) => {
     const real = logScale ? symlogInverse(v, USD_LOG_C) : v
     return `$${logScale ? Number(real.toPrecision(2)) : real}`
@@ -1097,7 +1101,7 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
           // Pair P&L bar chart (filtered by time range)
           chartMounted ? <div ref={sb.plotWrapRef} className="relative w-full h-full">
             <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={pairChartData} margin={{ top: 5, right: 30, left: 20, bottom: 80 }}>
+            <BarChart data={currencyDisplay === 'both' ? pairBothChartData : pairChartData} margin={{ top: 5, right: 30, left: 20, bottom: 80 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
               <XAxis
                 dataKey="pair"
@@ -1111,19 +1115,19 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
                   <YAxis
                     yAxisId="left"
                     orientation="left"
-                    domain={pairBtcDomain}
-                    ticks={pairTicks(pairBtcDomain)}
+                    domain={pairBothDomain}
+                    ticks={pairTicks(pairBothDomain)}
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
-                    tickFormatter={(value) => fmtBtcTick(value)}
+                    tickFormatter={(value) => fmtBtcTick(value * pairBtcExtent)}
                     label={{ value: 'BTC', angle: -90, position: 'insideLeft', fill: '#ff8800' }}
                   />
                   <YAxis
                     yAxisId="right"
                     orientation="right"
-                    domain={pairUsdDomain}
-                    ticks={pairTicks(pairUsdDomain)}
+                    domain={pairBothDomain}
+                    ticks={pairTicks(pairBothDomain)}
                     tick={{ fill: '#94a3b8', fontSize: 12 }}
-                    tickFormatter={(value) => fmtUsdTick(value)}
+                    tickFormatter={(value) => fmtUsdTick(value * pairUsdExtent)}
                     label={{ value: 'USD', angle: 90, position: 'insideRight', fill: '#4ade80' }}
                   />
                 </>
