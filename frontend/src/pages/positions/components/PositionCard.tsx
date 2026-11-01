@@ -189,17 +189,27 @@ export const PositionCard = memo(function PositionCard({
     e.stopPropagation()
     if (!await confirm({
       title: 'Cancel Position',
-      message: `Cancel ${position.product_id || 'this position'} without selling? The coins will stay in your account.`,
+      message: `Cancel ${position.product_id || 'this position'} without selling? If filled orders already closed it, the position will remain closed.`,
       confirmLabel: 'Cancel Position',
       variant: 'warning',
     })) return
     try {
-      await api.post(`/positions/${position.id}/cancel`)
-      addToast({
-        type: 'success',
-        title: 'Position Cancelled',
-        message: `${position.product_id || 'Position'} cancelled. The coins remain in your account.`,
-      })
+      const response = await api.post(`/positions/${position.id}/cancel`)
+      if (response.data?.outcome === 'cancelled') {
+        addToast({
+          type: 'success',
+          title: 'Position Cancelled',
+          message: `${position.product_id || 'Position'} cancelled. The coins remain in your account.`,
+        })
+      } else if (response.data?.outcome === 'already_closed') {
+        addToast({
+          type: 'info',
+          title: 'Position Already Closed',
+          message: `${position.product_id || 'Position'} was already closed by filled orders.`,
+        })
+      } else {
+        throw new Error('Unexpected position cancellation response')
+      }
       onRefetch()
     } catch (err: unknown) {
       addToast({ type: 'error', title: 'Error', message: getApiErrorMessage(err, 'Unable to cancel position') })

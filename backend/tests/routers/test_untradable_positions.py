@@ -1,12 +1,26 @@
 """Open-position warnings derived from the cached Coinbase product catalog."""
 
+from collections import OrderedDict
 from unittest.mock import AsyncMock
+
+import httpx
 
 import pytest
 
+from app.coinbase_api import public_market_data
 from app.models import Account, Position, User
+from app.position_routers import untradable_positions_router
 from app.position_routers.untradable_positions_router import get_untradable_positions
 from app.utils.timeutil import utcnow
+
+
+@pytest.fixture(autouse=True)
+def _clear_absent_product_verdict_cache():
+    with untradable_positions_router._catalog_absent_cache_lock:
+        untradable_positions_router._catalog_absent_product_verdicts.clear()
+    yield
+    with untradable_positions_router._catalog_absent_cache_lock:
+        untradable_positions_router._catalog_absent_product_verdicts.clear()
 
 
 async def _user(db, email):
@@ -56,6 +70,14 @@ async def test_untradable_positions_flags_missing_disabled_and_non_online_produc
             {"product_id": "IOTX-USD", "status": "delisted", "trading_disabled": False},
             {"product_id": "BTC-USD", "status": "online", "trading_disabled": False},
         ]),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product",
+        AsyncMock(side_effect=RuntimeError("product proven retired")),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.is_product_dead",
+        lambda product_id: "not_found" if product_id == "GRT-BTC" else None,
     )
 
     result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
@@ -187,3 +209,197 @@ async def test_untradable_positions_does_not_flag_sellable_restricted_modes(db_s
     result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
 
     assert position.id not in result
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_fails_open_when_absent_product_is_live(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_stale_catalog@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    position = await _position(db_session, owner, account, "GRT-BTC")
+    await db_session.commit()
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(return_value={"product_id": "GRT-BTC", "status": "online"})
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product", get_product,
+    )
+
+    result = await get_untradable_positions(db=db_session, current_user=owner)
+
+    assert result == []
+    get_product.assert_awaited_once_with("GRT-BTC")
+    assert position.status == "open"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [
+    httpx.TimeoutException("lookup timed out"),
+    httpx.HTTPStatusError(
+        "429 rate limited", request=httpx.Request("GET", "https://coinbase.test/product"),
+        response=httpx.Response(429),
+    ),
+    httpx.HTTPStatusError(
+        "503 unavailable", request=httpx.Request("GET", "https://coinbase.test/product"),
+        response=httpx.Response(503),
+    ),
+])
+async def test_untradable_positions_does_not_flag_absent_product_without_dead_proof(
+    db_session, monkeypatch, failure,
+):
+    failure_id = str(failure.response.status_code) if isinstance(failure, httpx.HTTPStatusError) else "timeout"
+    owner = await _user(db_session, f"untradable_no_proof_{failure_id}@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    await _position(db_session, owner, account, "GRT-BTC")
+    await db_session.commit()
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(side_effect=failure)
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product", get_product,
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.is_product_dead",
+        lambda _product_id: None,
+    )
+
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    get_product.assert_awaited_once_with("GRT-BTC")
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_deduplicates_catalog_absent_product_checks(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_dedupe@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    first = await _position(db_session, owner, account, "GRT-BTC")
+    second = await _position(db_session, owner, account, "GRT-BTC")
+    await db_session.commit()
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(side_effect=RuntimeError("proof recorded by shared classifier"))
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product", get_product,
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.is_product_dead",
+        lambda _product_id: "not_found",
+    )
+
+    result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
+
+    assert set(result) == {first.id, second.id}
+    get_product.assert_awaited_once_with("GRT-BTC")
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_caps_absent_product_verification(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_cap@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    positions = [
+        await _position(db_session, owner, account, f"PAIR-{index}-USD") for index in range(21)
+    ]
+    await db_session.commit()
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(side_effect=RuntimeError("no proof"))
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product", get_product,
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.is_product_dead",
+        lambda _product_id: None,
+    )
+
+    result = await get_untradable_positions(db=db_session, current_user=owner)
+
+    assert result == []
+    assert get_product.await_count == 20
+    assert positions[20].product_id == "PAIR-20-USD"
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_dead_product_poll_reuses_negative_cache(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_dead_poll@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    position = await _position(db_session, owner, account, "DEAD-CACHE-USD")
+    await db_session.commit()
+    public_market_data.clear_product_dead("DEAD-CACHE-USD")
+    monkeypatch.setattr(untradable_positions_router, "_catalog_absent_product_verdicts", OrderedDict())
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    physical_request = AsyncMock(side_effect=httpx.HTTPStatusError(
+        "retired", request=httpx.Request("GET", "https://coinbase.test/product/DEAD-CACHE-USD"),
+        response=httpx.Response(
+            404, json={"error": "NOT_FOUND", "message": "Product DEAD-CACHE-USD not supported"},
+        ),
+    ))
+    monkeypatch.setattr(public_market_data, "_public_request", physical_request)
+
+    try:
+        first = _rows(await get_untradable_positions(db=db_session, current_user=owner))
+        second = _rows(await get_untradable_positions(db=db_session, current_user=owner))
+        assert position.id in first and position.id in second
+        assert physical_request.await_count == 1
+    finally:
+        public_market_data.clear_product_dead("DEAD-CACHE-USD")
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_absent_alive_result_is_cached_for_300s(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_alive_ttl@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    position = await _position(db_session, owner, account, "LIVE-USD")
+    await db_session.commit()
+    clock = [100.0]
+    monkeypatch.setattr(untradable_positions_router, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(untradable_positions_router, "_catalog_absent_product_verdicts", OrderedDict())
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(return_value={"product_id": "LIVE-USD", "status": "online"})
+    monkeypatch.setattr(public_market_data, "get_product", get_product)
+    monkeypatch.setattr(public_market_data, "is_product_dead", lambda _pid: None)
+
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    assert get_product.await_count == 1
+    clock[0] += 301
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    assert get_product.await_count == 2
+    assert position.status == "open"
+
+
+@pytest.mark.asyncio
+async def test_untradable_positions_nonproof_failure_cache_expires_within_60s(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_unknown_ttl@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    await _position(db_session, owner, account, "UNKNOWN-USD")
+    await db_session.commit()
+    clock = [500.0]
+    monkeypatch.setattr(untradable_positions_router, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(untradable_positions_router, "_catalog_absent_product_verdicts", OrderedDict())
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[{"product_id": "BTC-USD", "status": "online"}]),
+    )
+    get_product = AsyncMock(side_effect=httpx.TimeoutException("timeout"))
+    monkeypatch.setattr(public_market_data, "get_product", get_product)
+    monkeypatch.setattr(public_market_data, "is_product_dead", lambda _pid: None)
+
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    clock[0] += 30
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    assert get_product.await_count == 1
+    clock[0] += 31
+    assert await get_untradable_positions(db=db_session, current_user=owner) == []
+    assert get_product.await_count == 2

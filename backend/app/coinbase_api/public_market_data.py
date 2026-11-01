@@ -628,7 +628,7 @@ async def bulk_prices_for_products(product_ids: List[str]) -> Dict[str, float]:
 # ---------------------------------------------------------------------------
 
 async def get_product(product_id: str) -> Dict[str, Any]:
-    """Fetch product details (no cache — lightweight call)."""
+    """Fetch product details, skipping upstream when the shared dead-product cache has proof."""
     stable_price = get_usd_equivalent_pair_price(product_id)
     if stable_price is not None:
         base, quote = product_id.split("-", 1)
