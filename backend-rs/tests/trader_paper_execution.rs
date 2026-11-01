@@ -1074,26 +1074,31 @@ async fn take_profit_sell_percentage_overflow_is_refused_with_no_writes() {
 /// from app.services.pnl_service import calculate_realized_spot_profit
 /// from app.trading_engine.sell_bookkeeping import _accumulate_close_totals
 /// profit, pct = calculate_realized_spot_profit(spent, received, 0.0, 0.0)
-/// _accumulate_close_totals(position, received, profit)
+/// _accumulate_close_totals(position, received, profit, profit_percentage=pct)
 /// ```
 ///
 /// i.e. the full-close branch of `sell_bookkeeping`. Tuples are
 /// `(total_quote_spent, quote_received, stored total_quote_received,
-/// stored profit_quote, stored profit_percentage)`.
+/// stored profit_quote, stored profit_percentage)`. All four vectors are
+/// no-prior plain full closes, so Python (and this port) stores the step
+/// percentage, not the reconstructed basis.
+/// (T-canonical-pnl-both-backends: the (1, 1e22) and (3, 1e16) vectors used
+/// to pin the cancelled reconstruction 0.0 / 2.5e17; they now pin the step
+/// values 1e24 / 3.333e17.)
 const PYTHON_FULL_CLOSE_FIXTURES: [(f64, f64, f64, f64, f64); 4] = [
     // plain profit
     (100.0, 160.0, 160.0, 60.0, 60.0),
     // fractional cost basis
     (0.1, 0.16, 0.16, 0.06, 60.0),
-    // cancellation: lifetime basis reconstructs to 0, Python stores 0.0
-    (1.0, 1e22, 1e22, 1e22, 0.0),
-    // near-cancellation: stored percentage is not the step percentage
+    // large magnitude: step percentage stored, not the cancelled 0.0
+    (1.0, 1e22, 1e22, 1e22, 1e24),
+    // near-cancellation: stored percentage IS the step percentage
     (
         3.0,
         1e16,
         1e16,
         9_999_999_999_999_996.0,
-        2.499_999_999_999_999e17,
+        3.333_333_333_333_332e17,
     ),
 ];
 
@@ -1101,6 +1106,7 @@ const PYTHON_FULL_CLOSE_FIXTURES: [(f64, f64, f64, f64, f64); 4] = [
 fn python_recorded_full_close_fixtures_match_stored_totals() {
     for (spent, received, want_received, want_profit, want_pct) in PYTHON_FULL_CLOSE_FIXTURES {
         let step_profit = received - spent; // calculate_realized_spot_profit(spent, received, 0, 0)
+        let step_percentage = step_profit / spent * 100.0;
         let totals = accumulate_close_totals(
             &Position {
                 total_quote_spent: Some(spent),
@@ -1112,6 +1118,7 @@ fn python_recorded_full_close_fixtures_match_stored_totals() {
             },
             received,
             step_profit,
+            Some(step_percentage),
         );
         assert_eq!(
             totals.total_quote_received, want_received,
@@ -1128,12 +1135,15 @@ fn python_recorded_full_close_fixtures_match_stored_totals() {
     }
 }
 
-/// The cancellation vector is real: Python's step percentage and its stored
-/// percentage disagree by 1e24 for this input because the stored basis is
-/// reconstructed by cancellation. Rust stores the same 0.0 Python stores; the
-/// step percentage is only used as a finiteness guard, never written.
+/// The former cancellation vector: the stored basis used to reconstruct to 0
+/// by cancellation while the step percentage was 1e24, and Rust stored the
+/// same 0.0 Python stored. Since T-canonical-pnl-both-backends the no-prior
+/// plain full close stores the step percentage in both backends, so stored
+/// and step agree at 1e24.
+/// (T-canonical-pnl-both-backends: this test asserted the old divergence;
+/// it now pins the agreement.)
 #[test]
-fn python_recorded_cancellation_vector_differs_from_step_percentage() {
+fn python_recorded_cancellation_vector_matches_step_percentage() {
     let (spent, received) = (1.0, 1e22);
     let step_profit = received - spent;
     let step_percentage = step_profit / spent * 100.0;
@@ -1148,13 +1158,14 @@ fn python_recorded_cancellation_vector_differs_from_step_percentage() {
         },
         received,
         step_profit,
+        Some(step_percentage),
     );
     assert_eq!(
         step_percentage, 1e24,
         "Python step percentage for this vector"
     );
-    assert_eq!(totals.profit_percentage, 0.0, "Python stored percentage");
-    assert_ne!(totals.profit_percentage, step_percentage);
+    assert_eq!(totals.profit_percentage, 1e24, "Python stored percentage");
+    assert_eq!(totals.profit_percentage, step_percentage);
 }
 
 // ---------- account scoping of the position writes ----------
