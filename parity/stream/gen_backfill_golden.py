@@ -205,8 +205,13 @@ async def run_case(rng):
 def main():
     rng = random.Random(20260926)
     cases = [asyncio.run(run_case(rng)) for _ in range(180)]
-    with gzip.open(HERE / "backfill_golden.json.gz", "wt", compresslevel=9) as fh:
-        fh.write(json.dumps(cases, separators=(",", ":")) + "\n")
+    # Deterministic bytes: mtime=0 and no embedded filename, so the tracked
+    # fixture only changes when the content changes (gzip.open stamps the
+    # current time and the filename into the header on every run).
+    with open(HERE / "backfill_golden.json.gz", "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", compresslevel=9,
+                           fileobj=raw, mtime=0) as fh:
+            fh.write((json.dumps(cases, separators=(",", ":")) + "\n").encode())
     runs = [r for c in cases for r in c["runs"]]
     ok = [r for r in runs if "result" in r]
     print(f"cases={len(cases)} runs={len(runs)} raised={len(runs) - len(ok)} "
