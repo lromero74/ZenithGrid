@@ -15,6 +15,7 @@ Public endpoints used:
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
 import threading
 import time
@@ -191,25 +192,33 @@ _DEAD_PRODUCTS: Dict[str, Any] = {}
 _dead_product_lock = threading.Lock()
 
 
-#: Explicit Coinbase JSON marker present in every real retired-pair 404 body
-#: ('"error":"NOT_FOUND"', e.g. ProductID "OMNI-USD" could not be found /
-#: Product TGBP-USD not supported). A bare/HTML/gateway 404 without it is
-#: not proof and must never park a working pair.
-_NOT_FOUND_MARKER = '"error":"NOT_FOUND"'
-
-
-def _is_dead_product_answer(status_code: int, body_text: str) -> bool:
-    """Whether an HTTP answer proves the product itself is retired.
+def _is_dead_product_answer(status_code: int, body_text: str, product_id: str) -> bool:
+    """Whether an HTTP answer proves THIS product itself is retired.
 
     400 counts ONLY with the exact INVALID_ARGUMENT delisted-product text
-    (any other 400 is a bad request on our side and must never park a pair);
-    404 counts ONLY with the explicit NOT_FOUND JSON marker in the body
-    (a bare/HTML/gateway/other 404 must never park a pair). 429/5xx/
-    timeouts/connection errors never count — those are transient.
+    (the real 400 body names no product, so the exact-text rule stands;
+    any other 400 is a bad request on our side and must never park a pair).
+    404 counts ONLY when the body parses as JSON with error == NOT_FOUND
+    AND the requested product_id appears in error_details or message
+    (case-insensitive) — a route/resource-specific NOT_FOUND on a healthy
+    pair must never park it. 429/5xx/timeouts/connection errors never
+    count — those are transient.
     """
-    if status_code == 404:
-        return _NOT_FOUND_MARKER in (body_text or "")
-    return status_code == 400 and _DELISTED_PRODUCT_BODY in (body_text or "")
+    if status_code == 400:
+        return _DELISTED_PRODUCT_BODY in (body_text or "")
+    if status_code != 404:
+        return False
+    try:
+        payload = json.loads(body_text or "")
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(payload, dict) or payload.get("error") != "NOT_FOUND":
+        return False
+    haystacks = [payload.get("error_details"), payload.get("message")]
+    needle = (product_id or "").lower()
+    return bool(needle) and any(
+        isinstance(hay, str) and needle in hay.lower() for hay in haystacks
+    )
 
 
 def is_product_dead(product_id: str) -> Optional[str]:
@@ -614,7 +623,7 @@ async def get_product(product_id: str) -> Dict[str, Any]:
     try:
         result = await _public_request(f"/api/v3/brokerage/market/products/{product_id}")
     except httpx.HTTPStatusError as exc:
-        if _is_dead_product_answer(exc.response.status_code, exc.response.text):
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
             note_product_dead(
                 product_id,
                 "invalid_argument" if exc.response.status_code == 400 else "not_found",
@@ -650,7 +659,7 @@ async def get_ticker(product_id: str) -> Dict[str, Any]:
             f"/api/v3/brokerage/market/products/{product_id}/ticker"
         )
     except httpx.HTTPStatusError as exc:
-        if _is_dead_product_answer(exc.response.status_code, exc.response.text):
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
             note_product_dead(
                 product_id,
                 "invalid_argument" if exc.response.status_code == 400 else "not_found",
@@ -843,7 +852,7 @@ async def get_candles_strict(
             )
         return candles
     except httpx.HTTPStatusError as exc:
-        if _is_dead_product_answer(exc.response.status_code, exc.response.text):
+        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
             note_product_dead(
                 product_id,
                 "invalid_argument" if exc.response.status_code == 400 else "not_found",
