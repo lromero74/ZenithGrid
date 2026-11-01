@@ -86,6 +86,7 @@ from app.trading_engine import position_manager as PM  # noqa: E402
 from app.trading_engine import position_quote as PQ  # noqa: E402
 from app.trading_engine import sell_bookkeeping as SB  # noqa: E402
 from app.trading_engine import sell_executor as SE  # noqa: E402
+from app.services.pnl_service import calculate_realized_spot_profit  # noqa: E402
 
 # build_pending_order stamps created_at=utcnow(); pin it so the golden is
 # deterministic and the Rust port can take the timestamp as injected data.
@@ -373,17 +374,21 @@ def run_cooldown(cooldown_seconds, closed_at_micros):
     return case
 
 
-def run_close_totals(position, quote_received, profit_quote):
+def run_close_totals(position, quote_received, profit_quote, profit_percentage=None):
     case = {
         "position": position, "quote_received": enc(quote_received),
         "profit_quote": enc(profit_quote),
     }
+    if profit_percentage is not None:
+        case["profit_percentage"] = enc(profit_percentage)
     pos = SimpleNamespace(
         total_quote_received=position["total_quote_received"],
         profit_quote=position["profit_quote"],
         exit_fees_quote=position["exit_fees_quote"],
     )
-    returned = SB._accumulate_close_totals(pos, quote_received, profit_quote)
+    returned = SB._accumulate_close_totals(
+        pos, quote_received, profit_quote, profit_percentage=profit_percentage,
+    )
     case["expected"] = {
         "total_quote_received": enc(pos.total_quote_received),
         "profit_quote": enc(pos.profit_quote),
@@ -707,6 +712,25 @@ def build():  # noqa: C901 - one long fixture builder
     close_totals.append(run_close_totals(prev(1e12, 1e11, 1.0), 1e5, 1e4))
     close_totals.append(run_close_totals(prev(0.02, 0.01, 0.005), 0.01, 0.005))
     close_totals.append(run_close_totals(prev(0.0, 0.0, 1.0), 0.5, 0.25))
+
+    # ---- canonical lifetime close percentage (T-canonical-pnl-both-backends)
+    # No-prior plain full closes carry the step percentage the sell path
+    # already computed; the reconstructed basis cancels at these magnitudes.
+    for spent, received in ((1.0, 1e22), (3.0, 1e16)):
+        step_profit, step_pct = calculate_realized_spot_profit(spent, received, 0.0, 0.01)
+        close_totals.append(run_close_totals(
+            prev(0.0, 0.0, 0.01), received, step_profit, profit_percentage=step_pct,
+        ))
+    # Non-finite step percentages fall back to the reconstruction.
+    for bad_pct in (float("nan"), float("inf"), float("-inf")):
+        close_totals.append(run_close_totals(
+            prev(0.0, 0.0, 1.0), 50.0, 25.0, profit_percentage=bad_pct,
+        ))
+    # A close with prior steps ignores the step percentage (lifetime rules).
+    _prior_profit, prior_step_pct = calculate_realized_spot_profit(100.0, 115.0, 3.0, 0.5)
+    close_totals.append(run_close_totals(
+        prev(110.0, 6.5, 1.0), 115.0, 11.5, profit_percentage=prior_step_pct,
+    ))
 
     # ---- deployed_quote ---------------------------------------------------
     deployed.append(run_deployed({"direction": "long", "total_quote_spent": 100.0}))
