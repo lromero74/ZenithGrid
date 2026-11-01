@@ -630,6 +630,7 @@
     "functions": [
       "_get_public_market_data_client",
       "_is_dead_product_answer",
+      "_matches_retired_product_phrasing",
       "_new_public_market_data_client",
       "_notify_public_rate_limit",
       "_public_request",
