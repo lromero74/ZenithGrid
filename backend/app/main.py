@@ -26,6 +26,7 @@ from app.database import init_db
 from app.monitor.multi_bot_monitor import MultiBotMonitor
 from app.performance_metrics import record_server_timing
 from app.position_routers import perps_router
+from app.position_routers import untradable_positions_router
 from app.accounts_routers import account_value_router  # Account value history tracking
 from app.accounts_routers import account_sharing_router  # Account co-management & invitations
 from app.accounts_routers import accounts_query_router  # Multi-account queries (GET)
@@ -292,6 +293,7 @@ app.include_router(bots_router)  # Existing routers
 app.include_router(order_history_router)
 app.include_router(templates_router)
 app.include_router(positions_router.router)  # New routers
+app.include_router(untradable_positions_router.router)  # Python-only path outside Rust positions routes
 app.include_router(account_router.router)
 app.include_router(accounts_query_router.router)  # Multi-account queries (GET)
 app.include_router(accounts_mutation_router.router)  # Multi-account mutations (POST/PUT/DELETE)
