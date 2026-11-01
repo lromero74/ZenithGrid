@@ -57,7 +57,9 @@ and the deal-budget allocation.
 
 import asyncio
 import json
+import logging
 import random
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +67,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
+
+# Golden harness: fixed test-only JWT (silences the default-secret warning)
+# and no log output — fixtures compare JSON only, so every run is stderr-quiet.
+os.environ.setdefault("JWT_SECRET_KEY", "parity-golden-test-only-not-for-production")
+logging.disable(logging.CRITICAL)
 OUT = Path(__file__).with_name("signal_buy.json")
 
 from app.services.monitors.delisted_pair_monitor import is_stable_pair  # noqa: E402
@@ -94,6 +101,10 @@ class StubResult:
 
     def scalar(self):
         return self._scalar
+
+    def first(self):
+        # No soft-block config row: the account simply has none configured.
+        return None
 
 
 class StubDB:
@@ -817,6 +828,7 @@ def buy_helper_cases(rng):
             bot = StubBot(reserved=0.0)
             ctx = ctx_for(bot, strategy, db=StubDB())
             with patch.object(BD, "log_indicator_evaluation", _noop), \
+                    patch.object(BGH, "log_indicator_evaluation", _noop), \
                     patch.object(BGH, "_is_duplicate_failed_order", _noop), \
                     patch.object(BGH, "log_order_to_history", _noop), \
                     patch.object(BGH, "OrderLogEntry",
@@ -976,6 +988,7 @@ def decide_buy_cases():
                 patch.object(BD, "_safe_new_deal_block", _no_block), \
                 patch.object(BD, "get_product_minimums", _minimums), \
                 patch.object(BD, "log_indicator_evaluation", _noop), \
+                patch.object(BGH, "log_indicator_evaluation", _noop), \
                 patch.object(BGH, "_is_duplicate_failed_order", _noop), \
                 patch.object(BGH, "log_order_to_history", _noop), \
                 patch.object(BGH, "OrderLogEntry", lambda **kw: SimpleNamespace(**kw)), \
