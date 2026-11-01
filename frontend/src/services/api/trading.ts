@@ -34,6 +34,12 @@ export interface ExitProgress {
   ladder_steps?: LadderStep[];
 }
 
+export interface UntradablePosition {
+  position_id: number;
+  product_id: string;
+  reason: string;
+}
+
 export interface UpdatePositionSettingsRequest {
   take_profit_percentage?: number;
   max_safety_orders?: number;
@@ -44,6 +50,8 @@ export interface UpdatePositionSettingsRequest {
 }
 
 export const positionsApi = {
+  getUntradablePositions: () =>
+    api.get<UntradablePosition[]>('/untradable-positions').then((res) => res.data),
   getAll: (status?: string, limit = 500, accountId?: number) =>
     api.get<Position[]>('/positions/', {
       params: { status, limit, ...(accountId != null ? { account_id: accountId } : {}) }
