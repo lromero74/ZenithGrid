@@ -1907,7 +1907,7 @@ async fn cancel_position(
         .execute(&state.db)
         .await?;
     Ok(Json(
-        json!({"message": format!("Position {position_id} cancelled successfully")}),
+        json!({"outcome": "cancelled", "message": format!("Position {position_id} cancelled successfully")}),
     ))
 }
 

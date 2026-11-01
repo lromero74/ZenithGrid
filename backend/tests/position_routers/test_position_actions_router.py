@@ -114,6 +114,39 @@ class TestCancelPosition:
 
     @pytest.mark.asyncio
     @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
+    @patch("app.services.pending_order_cancel.cancel_position_limit_close", new_callable=AsyncMock)
+    @patch("app.services.pending_order_cancel.cancel_pending_orders_on_exchange", new_callable=AsyncMock)
+    async def test_cancel_without_exchange_client_keeps_legacy_database_cancel_behavior(
+        self, mock_cancel_orders, mock_cancel_limit, mock_get_client, db_session,
+    ):
+        from app.models import PendingOrder
+        from app.position_routers.position_actions_router import cancel_position
+
+        user, account = await _create_user_with_account(db_session, email="cancel_missing_client@example.com")
+        bot = await _create_bot(db_session, user, account)
+        pos = await _create_position(db_session, account, bot=bot, status="open")
+        pending = PendingOrder(
+            position_id=pos.id, bot_id=bot.id, order_id="order-without-client", product_id=pos.product_id,
+            side="BUY", order_type="LIMIT", limit_price=1.0, quote_amount=1.0,
+            base_amount=1.0, trade_type="safety_order_1", status="pending",
+        )
+        db_session.add(pending)
+        await db_session.commit()
+        mock_get_client.return_value = None
+
+        result = await cancel_position(position_id=pos.id, db=db_session, current_user=user)
+
+        assert result == {
+            "outcome": "cancelled",
+            "message": f"Position {pos.id} cancelled successfully",
+        }
+        assert pos.status == "cancelled"
+        assert pending.status == "pending"
+        mock_cancel_orders.assert_not_awaited()
+        mock_cancel_limit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    @patch("app.position_routers.position_actions_router.get_exchange_client_for_account")
     async def test_cancel_position_cancels_exchange_orders(
         self, mock_get_client, db_session,
     ):

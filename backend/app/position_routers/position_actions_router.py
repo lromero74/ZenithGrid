@@ -67,41 +67,49 @@ async def cancel_position(
         original_limit_state = (position.closing_via_limit, position.limit_close_order_id)
         try:
             exchange = await get_exchange_client_for_account(db, position.account_id)
-            cancellation = await cancel_pending_orders_on_exchange(
-                db, exchange, position_ids=[position.id], mark_cancelled=True,
-            )
-            await db.refresh(position)  # ladder fills booked during cancel may have closed it
-            limit_cancelled = True
-            if had_limit_order:
-                try:
-                    limit_cancelled = await cancel_position_limit_close(exchange, position)
-                except Exception as exc:
-                    limit_cancelled = False
-                    logger.warning(
-                        "cancel_position: limit-close cancel failed for position %s: %s",
-                        position_id, exc,
+            if exchange is not None:
+                cancellation = await cancel_pending_orders_on_exchange(
+                    db, exchange, position_ids=[position.id], mark_cancelled=True,
+                )
+                await db.refresh(position)  # ladder fills booked during cancel may have closed it
+                limit_cancelled = True
+                if had_limit_order:
+                    try:
+                        limit_cancelled = await cancel_position_limit_close(exchange, position)
+                    except Exception as exc:
+                        limit_cancelled = False
+                        logger.warning(
+                            "cancel_position: limit-close cancel failed for position %s: %s",
+                            position_id, exc,
+                        )
+
+                failed_orders = cancellation.get("failed", 0)
+                if failed_orders or (had_limit_order and not limit_cancelled):
+                    if had_limit_order and not limit_cancelled:
+                        # Preserve the live limit-order reference on failure while committing
+                        # only helper-confirmed order statuses; rolling back would erase those.
+                        position.closing_via_limit, position.limit_close_order_id = original_limit_state
+                    await db.commit()
+                    reasons = []
+                    if failed_orders:
+                        reasons.append(f"{failed_orders} resting order(s)")
+                    if had_limit_order and not limit_cancelled:
+                        reasons.append(f"limit-close order {original_limit_state[1]}")
+                    if position.status == "open":
+                        prefix = "Position remains open, but"
+                    else:
+                        prefix = "Position was closed by filled orders, but"
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"{prefix} {', '.join(reasons)} could not be confirmed cancelled.",
                     )
 
-            failed_orders = cancellation.get("failed", 0)
-            if failed_orders or (had_limit_order and not limit_cancelled):
-                if had_limit_order and not limit_cancelled:
-                    # Preserve the live limit-order reference on failure while committing
-                    # only helper-confirmed order statuses; rolling back would erase those.
-                    position.closing_via_limit, position.limit_close_order_id = original_limit_state
-                await db.commit()
-                reasons = []
-                if failed_orders:
-                    reasons.append(f"{failed_orders} resting order(s)")
-                if had_limit_order and not limit_cancelled:
-                    reasons.append(f"limit-close order {original_limit_state[1]}")
-                if position.status == "open":
-                    prefix = "Position remains open, but"
-                else:
-                    prefix = "Position was closed by filled orders, but"
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"{prefix} {', '.join(reasons)} could not be confirmed cancelled.",
-                )
+                if position.status != "open":
+                    await db.commit()
+                    return {
+                        "outcome": "already_closed",
+                        "message": f"Position {position_id} was already closed by filled limit-ladder steps",
+                    }
         except HTTPException:
             raise
         except Exception as exc:
@@ -114,13 +122,6 @@ async def cancel_position(
                 status_code=502,
                 detail="Could not confirm cancellation of resting orders; position remains open.",
             ) from exc
-
-        if position.status != "open":
-            await db.commit()
-            return {
-                "outcome": "already_closed",
-                "message": f"Position {position_id} was already closed by filled limit-ladder steps",
-            }
 
         position.status = "cancelled"
         position.closed_at = utcnow()
