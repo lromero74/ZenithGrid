@@ -12,6 +12,17 @@
 
 set -euo pipefail
 
+# PURPOSE.md (coder contract scratch file) must never be committed. This
+# runs BEFORE the gitleaks check so it works without gitleaks installed.
+if git diff --cached --name-only -z | tr '\0' '\n' | grep -qi -E '(^|/)purpose\.md$'; then
+    cat <<'EOF' >&2
+✗ PURPOSE.md must never be committed; unstage it: git reset HEAD PURPOSE.md
+  (coder contract: PURPOSE.md lives at the worktree root, is git-ignored,
+  and is deleted with the branch when the work is merged)
+EOF
+    exit 1
+fi
+
 if ! command -v gitleaks >/dev/null 2>&1; then
     cat <<'EOF' >&2
 ✗ gitleaks is not installed but is required for the pre-commit
