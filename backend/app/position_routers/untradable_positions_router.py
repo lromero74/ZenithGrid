@@ -57,7 +57,7 @@ async def get_untradable_positions(
     ).where(
         Position.account_id.in_(account_ids),
         Position.status == "open",
-    )
+    ).order_by(Position.id)
     position_rows = (await db.execute(query)).all()
     if not position_rows:
         return []
@@ -97,18 +97,26 @@ async def get_untradable_positions(
 
     # Entry checks in restricted_pairs.check_pair_tradable fail open when a
     # product is absent from the cached catalog. This exit-awareness endpoint
-    # verifies only absent held products against Coinbase's uncached product
-    # endpoint, and flags them only when its shared dead-product classifier
-    # has proof; unknown answers stay fail-open. Alive and inconclusive results
-    # use a bounded process-wide cache because catalog data is public.
+    # verifies only absent held products against Coinbase's product endpoint,
+    # reusing its shared dead-product cache and classifier. It flags them only
+    # when the classifier proves they are dead; unknown answers fail open.
+    # Alive and inconclusive results use a bounded process-wide cache because
+    # catalog data is public.
     absent_ids = list(dict.fromkeys(
         str(position.product_id).strip()
         for position in coinbase_positions
         if str(position.product_id).strip().upper() not in catalog
     ))
     verified_dead = {}
-    for product_id in absent_ids[:_ABSENT_PRODUCT_VERIFY_LIMIT]:
+    new_verifications = 0
+    for product_id in absent_ids:
         cache_key = product_id.upper()
+        dead_kind = public_market_data.is_product_dead(product_id)
+        if dead_kind:
+            verified_dead[cache_key] = (
+                f"Coinbase confirmed {product_id} is no longer available ({dead_kind})."
+            )
+            continue
         now = monotonic()
         with _catalog_absent_cache_lock:
             for cached_key, (_, expires_at) in list(_catalog_absent_product_verdicts.items()):
@@ -118,6 +126,9 @@ async def get_untradable_positions(
             if cached_verdict is not None and cached_verdict[1] > now:
                 _catalog_absent_product_verdicts.move_to_end(cache_key)
                 continue
+        if new_verifications >= _ABSENT_PRODUCT_VERIFY_LIMIT:
+            continue
+        new_verifications += 1
         try:
             await public_market_data.get_product(product_id)
         except Exception:
