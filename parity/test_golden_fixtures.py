@@ -180,6 +180,29 @@ def test_signal_buy_fixture_is_current_and_hash_seed_independent():
         "parity/golden/signal_buy.json is stale: rerun gen_signal_buy.py")
 
 
+def test_entry_gates_fixture_is_current_and_hash_seed_independent():
+    """Named and seeded random entry-gate vectors must regenerate exactly."""
+    paths = [GOLDEN / "entry_gates.json", GOLDEN / "entry_gates_random.json"]
+    committed = [path.read_bytes() for path in paths]
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            result = subprocess.run(
+                [sys.executable, str(GOLDEN / "gen_entry_gates.py")],
+                check=True,
+                capture_output=True,
+                env=env,
+            )
+            assert result.stderr == b"", "gen_entry_gates.py must be stderr-quiet"
+            outputs.append([path.read_bytes() for path in paths])
+    finally:
+        for path, data in zip(paths, committed):
+            path.write_bytes(data)
+    assert outputs[0] == outputs[1], "gen_entry_gates.py output depends on PYTHONHASHSEED"
+    assert outputs[0] == committed, "entry-gate golden files are stale: rerun gen_entry_gates.py"
+
+
 def test_exit_guards_fixture_is_current_and_hash_seed_independent():
     """The generator must be byte-identical regardless of PYTHONHASHSEED.
 
