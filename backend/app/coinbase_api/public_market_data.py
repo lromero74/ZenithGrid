@@ -17,6 +17,7 @@ import contextlib
 import contextvars
 import json
 import logging
+import re
 import threading
 import time
 import weakref
@@ -192,6 +193,27 @@ _DEAD_PRODUCTS: Dict[str, Any] = {}
 _dead_product_lock = threading.Lock()
 
 
+def _matches_retired_product_phrasing(product_id: str, text: str) -> bool:
+    """Whether text states THIS product id is retired, in a known phrasing.
+
+    Only the two retired-product phrasings observed on prod match
+    (case-insensitive), with the product id bounded on both sides — i.e.
+    not preceded/followed by [A-Za-z0-9-] — so ETH-USD never matches inside
+    WETH-USD and vice versa:
+      (1) ProductID "<PID>" could not be found (quotes optional)
+      (2) Product <PID> not supported
+    """
+    if not product_id or not isinstance(text, str):
+        return False
+    pid = re.escape(product_id)
+    before, after = r"(?<![A-Za-z0-9-])", r"(?![A-Za-z0-9-])"
+    patterns = [
+        rf"productid\s+\"?{before}{pid}{after}\"?\s+could\s+not\s+be\s+found",
+        rf"product\s+{before}{pid}{after}\s+not\s+supported",
+    ]
+    return any(re.search(p, text, re.IGNORECASE) for p in patterns)
+
+
 def _is_dead_product_answer(status_code: int, body_text: str, product_id: str) -> bool:
     """Whether an HTTP answer proves THIS product itself is retired.
 
@@ -199,10 +221,12 @@ def _is_dead_product_answer(status_code: int, body_text: str, product_id: str) -
     (the real 400 body names no product, so the exact-text rule stands;
     any other 400 is a bad request on our side and must never park a pair).
     404 counts ONLY when the body parses as JSON with error == NOT_FOUND
-    AND the requested product_id appears in error_details or message
-    (case-insensitive) — a route/resource-specific NOT_FOUND on a healthy
-    pair must never park it. 429/5xx/timeouts/connection errors never
-    count — those are transient.
+    AND error_details or message matches a known retired-product phrasing
+    for the requested product id. Anything else — a coverage gap
+    ('Candles for BTC-USD not found'), a route 404, an unknown phrasing —
+    simply does NOT cache: the safe default, so a future Coinbase wording
+    change fails open (keeps polling) until this matcher is consciously
+    extended. 429/5xx/timeouts/connection errors never count.
     """
     if status_code == 400:
         return _DELISTED_PRODUCT_BODY in (body_text or "")
@@ -214,10 +238,9 @@ def _is_dead_product_answer(status_code: int, body_text: str, product_id: str) -
         return False
     if not isinstance(payload, dict) or payload.get("error") != "NOT_FOUND":
         return False
-    haystacks = [payload.get("error_details"), payload.get("message")]
-    needle = (product_id or "").lower()
-    return bool(needle) and any(
-        isinstance(hay, str) and needle in hay.lower() for hay in haystacks
+    return any(
+        _matches_retired_product_phrasing(product_id, payload.get(key))
+        for key in ("error_details", "message")
     )
 
 

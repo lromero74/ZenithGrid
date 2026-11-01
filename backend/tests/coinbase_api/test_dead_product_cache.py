@@ -157,10 +157,10 @@ async def test_candles_404_dead_second_call_skips_http():
     client = _error_client(404, TICKER_404_BODY, calls)
     with patch.object(pmd.httpx, "AsyncClient", return_value=client):
         with pytest.raises(CandleCoverageUnavailable) as first:
-            await get_candles_strict("IP-USD", 0, 1, "ONE_DAY")
+            await get_candles_strict("OMNI-USD", 0, 1, "ONE_DAY")
         assert first.value.not_found is True
         with pytest.raises(CandleCoverageUnavailable) as second:
-            await get_candles_strict("IP-USD", 0, 1, "ONE_DAY")
+            await get_candles_strict("OMNI-USD", 0, 1, "ONE_DAY")
         assert second.value.not_found is True
     assert len(calls) == 1
 
@@ -411,6 +411,46 @@ def test_404_rule_requires_this_product_named():
     # error_details carrying a DIFFERENT product never parks this one.
     other = '{"error":"NOT_FOUND","error_details":"ProductID \\"FOO-BAR\\" could not be found."}'
     assert _is_dead_product_answer(404, other, "OMNI-USD") is False
+
+
+def test_404_rule_requires_bounded_retired_phrasing():
+    from app.coinbase_api.public_market_data import _is_dead_product_answer
+
+    # Both verbatim prod bodies count for their own product only.
+    assert _is_dead_product_answer(404, TICKER_404_BODY, "OMNI-USD") is True
+    assert _is_dead_product_answer(404, TICKER_404_BODY, "IOTX-USD") is False
+    assert _is_dead_product_answer(404, PRODUCT_404_BODY, "TGBP-USD") is True
+    # 'Candles for BTC-USD not found' is a coverage gap, not a gone product.
+    candles_gap = '{"error":"NOT_FOUND","message":"Candles for BTC-USD not found"}'
+    assert _is_dead_product_answer(404, candles_gap, "BTC-USD") is False
+    assert _is_dead_product_answer(404, '{"error":"NOT_FOUND","message":"Route not found"}', "BTC-USD") is False
+    # Substring overlap across product ids must not park either direction.
+    weth_body = '{"error":"NOT_FOUND","error_details":"ProductID \\"WETH-USD\\" could not be found."}'
+    assert _is_dead_product_answer(404, weth_body, "ETH-USD") is False
+    eth_body = '{"error":"NOT_FOUND","error_details":"ProductID \\"ETH-USD\\" could not be found."}'
+    assert _is_dead_product_answer(404, eth_body, "WETH-USD") is False
+    # Non-JSON bodies never count, even naming the product.
+    assert _is_dead_product_answer(404, "ProductID OMNI-USD could not be found", "OMNI-USD") is False
+
+
+@pytest.mark.asyncio
+async def test_ticker_404_coverage_gap_never_parks():
+    from app.cache import api_cache
+
+    calls = []
+    body = '{"error":"NOT_FOUND","message":"Candles for BTC-USD not found"}'
+    client = _error_client(404, body, calls)
+    with patch.object(pmd.httpx, "AsyncClient", return_value=client):
+        with pytest.raises(httpx.HTTPStatusError):
+            await get_ticker("BTC-USD")
+        assert not pmd._DEAD_PRODUCTS
+        # Expire the pre-existing 5-min per-endpoint negative cache: the
+        # 1h global must still have nothing parked, so HTTP is hit again.
+        await api_cache.clear()
+        with pytest.raises(httpx.HTTPStatusError):
+            await get_ticker("BTC-USD")
+        assert not pmd._DEAD_PRODUCTS
+    assert len(calls) == 2, "coverage-gap NOT_FOUND must never park"
 
 
 @pytest.mark.asyncio
