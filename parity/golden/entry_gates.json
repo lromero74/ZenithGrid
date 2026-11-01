@@ -1,0 +1,1165 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 100.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 100
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "volume_above_threshold",
+        "now_epoch": 1800000000,
+        "product_id": "VOLUMEABOVETHRESHOLD-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 250
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "volume_at_threshold_passes",
+        "now_epoch": 1800000000,
+        "product_id": "VOLUMEATTHRESHOLDPASSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 300.0
+        },
+        "blocked": true,
+        "reason": "VOLUMEBELOWTHRESHOLD-USD 24h volume 250.00 below minimum 300.00; no new base order"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 300
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "volume_below_threshold",
+        "now_epoch": 1800000000,
+        "product_id": "VOLUMEBELOWTHRESHOLD-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": " 250 "
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "padded_threshold_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "PADDEDTHRESHOLDSTRINGPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 10.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "1_0"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "underscore_threshold_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "UNDERSCORETHRESHOLDSTRINGPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "\u0662\u0665\u0660"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "unicode_digit_threshold_parses",
+        "now_epoch": 1800000000,
+        "product_id": "UNICODEDIGITTHRESHOLDPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "\uff12\uff15\uff10"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "fullwidth_digit_threshold_parses",
+        "now_epoch": 1800000000,
+        "product_id": "FULLWIDTHDIGITTHRESHOLDPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "\ud835\udfda\ud835\udfdd\ud835\udfd8"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "mathematical_digit_threshold_parses",
+        "now_epoch": 1800000000,
+        "product_id": "MATHEMATICALDIGITTHRESHOLDPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 250.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "\u00a0250\u3000"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "non_ascii_whitespace_threshold_parses",
+        "now_epoch": 1800000000,
+        "product_id": "NONASCIIWHITESPACETHRESHOLDPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 100.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 100
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "padded_stat_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "PADDEDSTATSTRINGPARSES-USD",
+        "stats": {
+          "quote_volume_24h": " 250 "
+        }
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 10.0,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "underscore_stat_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "UNDERSCORESTATSTRINGPARSES-USD",
+        "stats": {
+          "quote_volume_24h": "1_0"
+        }
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": true,
+        "reason": "NULLSTATISMISSING-USD volume stats unavailable (quote_volume_24h missing from product stats); entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "null_stat_is_missing",
+        "now_epoch": 1800000000,
+        "product_id": "NULLSTATISMISSING-USD",
+        "stats": {
+          "quote_volume_24h": null
+        }
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": 100.0
+        },
+        "blocked": true,
+        "reason": "STATSFAILUREFAILSCLOSED-USD volume stats unavailable (offline); entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 100
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "name": "stats_failure_fails_closed",
+        "now_epoch": 1800000000,
+        "product_id": "STATSFAILUREFAILSCLOSED-USD",
+        "stats": {
+          "error": "offline"
+        }
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": null
+        },
+        "blocked": true,
+        "reason": "invalid min_daily_volume 'NaN'; entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "NaN"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "invalid_volume_threshold_fails_closed",
+        "now_epoch": 1800000000,
+        "product_id": "INVALIDVOLUMETHRESHOLDFAILSCLOSED-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": null
+        },
+        "blocked": true,
+        "reason": "invalid min_daily_volume 'Infinity'; entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "Infinity"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "infinity_threshold_repr",
+        "now_epoch": 1800000000,
+        "product_id": "INFINITYTHRESHOLDREPR-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": null
+        },
+        "blocked": true,
+        "reason": "invalid min_daily_volume \"can't\\\\say\\n\"; entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": "can't\\say\n"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "repr_string_quotes_and_escapes",
+        "now_epoch": 1800000000,
+        "product_id": "REPRSTRINGQUOTESANDESCAPES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": null
+        },
+        "blocked": true,
+        "reason": "invalid min_daily_volume [1, 'x']; entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": [
+            1,
+            "x"
+          ]
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "repr_list",
+        "now_epoch": 1800000000,
+        "product_id": "REPRLIST-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": null
+        },
+        "blocked": true,
+        "reason": "invalid min_daily_volume {'key': 'value', 'n': 2}; entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": {
+            "key": "value",
+            "n": 2
+          }
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "repr_dict",
+        "now_epoch": 1800000000,
+        "product_id": "REPRDICT-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": 100.0
+        },
+        "blocked": true,
+        "reason": "invalid max_entry_spread_pct 'bad'; entry blocked"
+      },
+      "input": {
+        "config": {
+          "max_entry_spread_pct": "bad",
+          "min_daily_volume": 100
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "invalid_spread_threshold_fails_closed",
+        "now_epoch": 1800000000,
+        "product_id": "INVALIDSPREADTHRESHOLDFAILSCLOSED-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": 0.0
+        },
+        "blocked": true,
+        "reason": "real-account bot has no min_daily_volume; set one or allow_unrestricted_volume"
+      },
+      "input": {
+        "config": {
+          "allow_unrestricted_volume": false
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": false,
+        "name": "real_account_blocked_without_threshold",
+        "now_epoch": 1800000000,
+        "product_id": "REALACCOUNTBLOCKEDWITHOUTTHRESHOLD-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": false,
+          "note": "not evaluated"
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {},
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "paper_account_unrestricted_counterpart",
+        "now_epoch": 1800000000,
+        "product_id": "PAPERACCOUNTUNRESTRICTEDCOUNTERPART-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": false,
+          "note": "not evaluated"
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {},
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "name": "unknown_paper_flag_skips_safeguard",
+        "now_epoch": 1800000000,
+        "product_id": "UNKNOWNPAPERFLAGSKIPSSAFEGUARD-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": false,
+          "note": "not evaluated"
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "allow_unrestricted_volume": true
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": false,
+        "name": "real_account_allow_unrestricted_counterpart",
+        "now_epoch": 1800000000,
+        "product_id": "REALACCOUNTALLOWUNRESTRICTEDCOUNTERPART-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": 0.0,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": true,
+        "reason": "SEVENDAYMEDIANCOUNTSZEROVOLUMEDAYS-USD robust volume 0.00 (24h 250.00, 7d median 0.00) below minimum 1.00; no new base order"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1,
+          "volume_gate_use_7d_median": true
+        },
+        "daily_candles": [
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799884800,
+            "volume": 0.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799798400,
+            "volume": 0.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799712000,
+            "volume": 0.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799625600,
+            "volume": 0.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799539200,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799452800,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799366400,
+            "volume": 20.0
+          }
+        ],
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "seven_day_median_counts_zero_volume_days",
+        "now_epoch": 1800000000,
+        "product_id": "SEVENDAYMEDIANCOUNTSZEROVOLUMEDAYS-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": true,
+        "reason": "MEDIANREQUIRESFIVEUSABLEDAYS-USD only 4 usable daily candles (need 5); entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1,
+          "volume_gate_use_7d_median": true
+        },
+        "daily_candles": [
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799884800,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799798400,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799712000,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799625600,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799539200,
+            "volume": -1.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799452800,
+            "volume": -1.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799366400,
+            "volume": -1.0
+          }
+        ],
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "median_requires_five_usable_days",
+        "now_epoch": 1800000000,
+        "product_id": "MEDIANREQUIRESFIVEUSABLEDAYS-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": true,
+        "reason": "MEDIANHISTORYFAILUREFAILSCLOSED-USD daily volume history unavailable (offline); entry blocked"
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1,
+          "volume_gate_use_7d_median": true
+        },
+        "daily_candles": {
+          "error": "offline"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "median_history_failure_fails_closed",
+        "now_epoch": 1800000000,
+        "product_id": "MEDIANHISTORYFAILUREFAILSCLOSED-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": 200.0,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 1.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 1,
+          "volume_gate_use_7d_median": true
+        },
+        "daily_candles": [
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799884800,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799798400,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799712000,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799625600,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799539200,
+            "volume": 20.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799452800,
+            "volume": -1.0
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799366400,
+            "volume": -1.0
+          }
+        ],
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "median_accepts_five_usable_days",
+        "now_epoch": 1800000000,
+        "product_id": "MEDIANACCEPTSFIVEUSABLEDAYS-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": 2.1999999999999886,
+          "threshold": 0.0
+        },
+        "blocked": true,
+        "reason": "SPREADABOVEMAXIMUMBLOCKS-USD spread 2.20% above maximum 2.00%; no new base order"
+      },
+      "input": {
+        "book": {
+          "asks": [
+            {
+              "price": 101.1
+            }
+          ],
+          "bids": [
+            {
+              "price": 98.9
+            }
+          ]
+        },
+        "config": {
+          "max_entry_spread_pct": 2.0
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "spread_above_maximum_blocks",
+        "now_epoch": 1800000000,
+        "product_id": "SPREADABOVEMAXIMUMBLOCKS-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": 2.0,
+          "threshold": 0.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "book": {
+          "asks": [
+            {
+              "price": 101.0
+            }
+          ],
+          "bids": [
+            {
+              "price": 99.0
+            }
+          ]
+        },
+        "config": {
+          "max_entry_spread_pct": 2.0
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "spread_at_maximum_passes",
+        "now_epoch": 1800000000,
+        "product_id": "SPREADATMAXIMUMPASSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": 2.0,
+          "threshold": 0.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "book": {
+          "asks": [
+            {
+              "price": 101.0
+            }
+          ],
+          "bids": [
+            {
+              "price": 99.0
+            }
+          ]
+        },
+        "config": {
+          "max_entry_spread_pct": " 2.0 "
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "padded_spread_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "PADDEDSPREADSTRINGPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": 2.0,
+          "threshold": 0.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "book": {
+          "asks": [
+            {
+              "price": 101.0
+            }
+          ],
+          "bids": [
+            {
+              "price": 99.0
+            }
+          ]
+        },
+        "config": {
+          "max_entry_spread_pct": "2_0"
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "underscore_spread_string_parses",
+        "now_epoch": 1800000000,
+        "product_id": "UNDERSCORESPREADSTRINGPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": 200.0,
+          "observed_quote_volume_24h": 250.0,
+          "spread_pct": null,
+          "threshold": 100.0
+        },
+        "blocked": false,
+        "reason": ""
+      },
+      "input": {
+        "config": {
+          "min_daily_volume": 100,
+          "volume_gate_use_7d_median": true
+        },
+        "daily_candles": [
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799884800,
+            "volume": " 2_0 "
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799798400,
+            "volume": "20"
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799712000,
+            "volume": "20"
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799625600,
+            "volume": "20"
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799539200,
+            "volume": "20"
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799452800,
+            "volume": "20"
+          },
+          {
+            "close": 10.0,
+            "high": 10.0,
+            "low": 10.0,
+            "start": 1799366400,
+            "volume": "20"
+          }
+        ],
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "padded_candle_volume_parses",
+        "now_epoch": 1800000000,
+        "product_id": "PADDEDCANDLEVOLUMEPARSES-USD"
+      }
+    },
+    {
+      "expected": {
+        "audit": {
+          "enabled": true,
+          "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+          "median_7d_quote_volume": null,
+          "observed_quote_volume_24h": null,
+          "spread_pct": null,
+          "threshold": 0.0
+        },
+        "blocked": true,
+        "reason": "SPREADBOOKFAILUREFAILSCLOSED-USD order book unavailable (unavailable); entry blocked"
+      },
+      "input": {
+        "book": {
+          "error": "unavailable"
+        },
+        "config": {
+          "max_entry_spread_pct": 2.0
+        },
+        "evaluated_at_utc": "2027-01-15T12:00:00+00:00",
+        "is_paper": true,
+        "name": "spread_book_failure_fails_closed",
+        "now_epoch": 1800000000,
+        "product_id": "SPREADBOOKFAILUREFAILSCLOSED-USD"
+      }
+    }
+  ],
+  "repr_cases": [
+    {
+      "expected": "None",
+      "value": null
+    },
+    {
+      "expected": "True",
+      "value": true
+    },
+    {
+      "expected": "False",
+      "value": false
+    },
+    {
+      "expected": "0",
+      "value": 0
+    },
+    {
+      "expected": "-12",
+      "value": -12
+    },
+    {
+      "expected": "1.0",
+      "value": 1.0
+    },
+    {
+      "expected": "1e-09",
+      "value": 1e-09
+    },
+    {
+      "expected": "1e-05",
+      "value": 1e-05
+    },
+    {
+      "expected": "0.0001",
+      "value": 0.0001
+    },
+    {
+      "expected": "1000000000000000.0",
+      "value": 1000000000000000.0
+    },
+    {
+      "expected": "1e+16",
+      "value": 1e+16
+    },
+    {
+      "expected": "'plain'",
+      "value": "plain"
+    },
+    {
+      "expected": "\"can't\"",
+      "value": "can't"
+    },
+    {
+      "expected": "'a\"b'",
+      "value": "a\"b"
+    },
+    {
+      "expected": "'both\\'\"quotes'",
+      "value": "both'\"quotes"
+    },
+    {
+      "expected": "'slash\\\\line\\n\\t\\r\\x01'",
+      "value": "slash\\line\n\t\r\u0001"
+    },
+    {
+      "expected": "[]",
+      "value": []
+    },
+    {
+      "expected": "{}",
+      "value": {}
+    },
+    {
+      "expected": "[None, True, 'x']",
+      "value": [
+        null,
+        true,
+        "x"
+      ]
+    },
+    {
+      "expected": "{'a': 1, 'b': \"it's\"}",
+      "value": {
+        "a": 1,
+        "b": "it's"
+      }
+    },
+    {
+      "expected": "inf",
+      "float_text": "inf"
+    },
+    {
+      "expected": "-inf",
+      "float_text": "-inf"
+    },
+    {
+      "expected": "nan",
+      "float_text": "nan"
+    },
+    {
+      "expected": "nan",
+      "float_text": "-nan"
+    }
+  ]
+}

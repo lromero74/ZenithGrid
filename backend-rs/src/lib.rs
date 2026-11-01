@@ -13,6 +13,7 @@ pub mod db;
 pub mod dotenv;
 pub mod email;
 pub mod engine;
+pub mod entry_gate;
 pub mod error;
 pub mod exchange;
 pub mod friend_limiter;
