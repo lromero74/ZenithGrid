@@ -53,6 +53,7 @@ def reset_rate_limiter():
     mod._public_rate_limit_cooldown_until = 0.0
     mod._priority_request_waiters = 0
     mod._PUBLIC_HTTP_CLIENTS.clear()
+    mod._DEAD_PRODUCTS.clear()
 
 
 # ---------------------------------------------------------------------------
