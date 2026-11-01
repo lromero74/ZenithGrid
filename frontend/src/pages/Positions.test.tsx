@@ -33,7 +33,8 @@ vi.mock('../hooks/usePermission', () => ({
   usePermission: vi.fn(() => true),
 }))
 
-vi.mock('./positions/hooks/usePositionsData', () => ({
+vi.mock('./positions/hooks/usePositionsData', async (importOriginal) => ({
+  ...(await importOriginal()),
   usePositionsData: vi.fn(() => ({
     allPositions: [],
     positionsWithPnL: [],
@@ -154,6 +155,7 @@ vi.mock('../components/positions/PanicSellModal', () => ({
 
 vi.mock('../services/api', () => ({
   positionsApi: {
+    getUntradablePositions: vi.fn().mockResolvedValue([]),
     getPageSummary: vi.fn().mockResolvedValue({
       completed_stats: {}, realized_pnl: {}, balances: {},
     }),
