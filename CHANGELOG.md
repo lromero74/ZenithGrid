@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Aligned the BTC and USD zero lines on the PnL-by-pair chart while keeping tick labels in their currency units.
+
 ## [v3.63.46] - 2026-10-31
 
 ### Added
