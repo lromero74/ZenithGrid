@@ -24,6 +24,16 @@ suites = { backend = "all" }
 globs = ["backend/.env.example"]
 suites = {}
 
+# PURPOSE.md contract tooling lives partly under scripts/ (not reached by any suite): point them at backend tests.
+# Listed before any broader glob; first match wins.
+[[rule]]
+globs = ["scripts/check_purpose.py", "backend/tests/test_check_purpose.py"]
+suites = { backend = ["tests/test_check_purpose.py"] }
+
+[[rule]]
+globs = [".githooks/pre-commit", "scripts/test_pre_commit_hook.sh", "backend/tests/test_purpose_hook.py"]
+suites = { backend = ["tests/test_check_purpose.py", "tests/test_purpose_hook.py"] }
+
 [[rule]]
 globs = ["backend/migrations/**", "backend/update.py"]
 suites = { backend = "referencing" }
@@ -125,3 +135,9 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 "tests/deployment/test_ship_lightsail.py" = "iterdir only over its own tmp_path fixture; exercises deployment/ship-lightsail.sh, selected by the deployment/** rule"
 "tests/test_check_release_lineage.py" = "loads scripts/check_release_lineage.py by name; already covered by the scripts/** referencing rule"
 "tests/test_prune_parity_clusters.py" = "loads scripts/prune_parity_clusters.py by name; already covered by the scripts/** referencing rule"
+
+[[aggregate]]
+# backend/tests/test_check_purpose.py loads scripts/check_purpose.py by path (it walks the scripts/ tree), so the
+# discovery guard requires it declared here; this also keeps the checker's tests on every change to the checker.
+globs = ["scripts/check_purpose.py"]
+tests = ["tests/test_check_purpose.py"]
