@@ -24,8 +24,9 @@
 - On a position card, the old "Cancel" button, which only expanded the details panel, is now
   labelled "Show/Hide details". Cancelling a position is its own clearly labelled action.
 - Cancelling a position now checks its pending and limit-close orders with the exchange and only
-  reports success when the exchange confirms; if a cancel cannot be confirmed you get an error and
-  the position stays open.
+  reports success when the exchange confirms; if a cancel cannot be confirmed you get an error, and
+  the position stays open unless one of its orders filled in the meantime, in which case the error
+  says the position was closed by the filled orders.
 - The shared market-data rate limiter now releases the slot of a queued request that is cancelled,
   so later requests are not delayed by it. It stays bounded, and one disappearing waiter can no
   longer block the others.
