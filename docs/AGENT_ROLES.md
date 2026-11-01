@@ -155,7 +155,12 @@ The orchestrator must:
     (`docs/PURPOSE_TEMPLATE.md` is the format; `python3
     scripts/check_purpose.py` is the test):
     - **At assignment:** every coder brief says "first file: PURPOSE.md in the
-      canonical format"; briefs longer than a few lines live in a file.
+      canonical format" and "work in your own worktree (`git worktree add`),
+      not just a branch"; briefs longer than a few lines live in a file.
+    - **Branch without a worktree is a violation:** compare `git branch` (the
+      `+` marker means checked out in a worktree) with `git worktree list`
+      every cycle; a coder branch with no worktree, or work found in the main
+      checkout or an integration worktree, is sent back before anything else.
     - **Within one cycle of any CLAIM that creates a branch/worktree:** verify
       PURPOSE.md exists at the worktree root and passes the validator; if
       missing or invalid, ask the owner (seat-send) and re-check next cycle —
@@ -451,7 +456,12 @@ The coder must:
    validator before reviewing and the orchestrator runs it before merging.
 2. **Claim before code**, with a clear title, and work only in its own
    worktree and branch named in the brief. Touch only the files the brief
-   names.
+   names. **Every branch lives in its own git worktree** (Louis, 2026-11-01:
+   "they must work from worktrees, not just branches; worktrees provide a
+   cleaner, untangled workspace"): create both together with `git worktree add
+   .claude/worktrees/<name> -b <branch> origin/<base>` (state the base). Never
+   `git checkout -b`, switch branches, edit or commit in the main checkout or
+   an integration worktree, and never leave a coder branch without a worktree.
 3. **Test first**, then minimal code; keep one authoritative implementation
    (check the symbol registry before adding a function); respect per-account
    scoping rules (`account_id`, never just `user_id`).
