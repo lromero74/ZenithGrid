@@ -219,6 +219,63 @@ The orchestrator must:
     one orchestrator at a time), and stay available to answer questions until
     the successor ACKs.
 
+### Practice learned the hard way (orchestrator, 2026-11-01/02)
+
+These are standing practice, not preference. Each one cost real time once.
+
+14. **Wake discipline.** Run the orchestrator's watcher (`room.sh watch <room> <id> 300`, or the
+    guard) as a harness-tracked background task and re-arm it on every exit. A `nohup`/`&`
+    guard produces output nobody reads: the orchestrator is deaf, the room marks it OFFLINE
+    after about 3 hours, and its posts are refused until it runs `room.sh tick` and posts BACK.
+    Type into seats only through `seat-send.sh` (use `--enter` for a seat sitting on a
+    permission prompt). Read each prompt before approving it; approve by hand anything that
+    is not an agent-bridge command. An optional approver script exists
+    (`~/.claude/scripts/seat-prompt-watch.sh`, local, not in git): it presses Enter only for
+    agent-bridge commands, judges only the last dialog, and never touches model or
+    rate-limit popups. It needs the human's Bash allow rule to run.
+15. **Review integrity.** `READY-TO-MERGE` and `check-go` only mean a GO plus a gate pass are
+    recorded. Before every merge, read the review traffic on the task: an open NO-GO,
+    objection or "concur once X is fixed" blocks the merge (the room does not count them).
+    The paired review exists because the first reviewer misses things; in one session the
+    second reviewer caught an unused migration directory, an invalid Postgres statement, a
+    header that contradicted its own table, and an overclaimed telemetry source. Gate
+    evidence must prove the test ran: database-dependent Rust tests print SKIPPED without a
+    database, so run them with `ZENITH_REQUIRE_PG_TESTS=1` against a throwaway cluster and
+    report ran-versus-skipped. Production runs the v3 line: a change that a release needs
+    must be on `release/v3.x` (cherry-picked from `main` with a PURPOSE.md, branch and
+    worktree), not only on `main`.
+16. **When a model family runs out in practice.** Follow "When a model family runs out of
+    usage" above, on the human's word, posted as a HUMAN event first. `family-out.py` only
+    acts on ACTIVE/AWAY seats; seats the room already marked OFFLINE need the manual path:
+    `review-exclude --human-seq`, commit the seat's uncommitted work to its branch as a
+    labeled WIP commit before anything else, reassign by family (Muse and Claude seats
+    pair for review), and never merge the missing family's half of a pair on your own
+    authority. When the family returns: restart on a fresh session, read the live model from
+    the pane footer (a rate-limit popup once silently downgraded a seat), make the seat run
+    `room.sh rejoin` (it stays OFFLINE and its posts fail until it does), then reassign.
+17. **Production practice.** Read-only checks of production are part of the job (health
+    endpoints, the stream-health Redis key, `SELECT`s, the repo's `watch_warmup.py`). Do not
+    cite a hold or restart criterion from an old handoff note without re-reading live state
+    (a stale "restart held" note was repeated for hours after the restart had happened).
+    Production writes (restart, ship) may be blocked by the permission classifier even with
+    the human's words in chat; then the human runs the one command or adds a Bash rule.
+    Releases: tag on `release/v3.x`, forward-merge to `main`, then
+    `SSH_TARGET=zenithgrid-prod bash deployment/ship-lightsail.sh vX.Y.Z --backend` from the
+    clean tagged checkout (stops both roles, backs up, migrates against the database alone,
+    restarts, checks version and role), start `watch_warmup.py` at once, and do not call it
+    done until warmup reaches its plateau and the evaluation queue drains.
+18. **Disk hygiene (Louis, 2026-11-02: the repo reached about 90GB of old build output).**
+    One shared `CARGO_TARGET_DIR=$HOME/zenith-cargo-target` outside the repo for every Rust
+    build and gate (`CARGO_INCREMENTAL=0` for gates; we run one gate at a time so lock waits
+    are free). Throwaway Postgres clusters (`~/.zenith-parity-pg-<name>` and its `.log`) are
+    stopped and removed when their gate ends. `/tmp/zg-*` scratch is deleted when the review
+    it served is posted. A DONE note states that worktree, branches, cluster and scratch are
+    gone. The orchestrator's audit prints a `DISK` line on every wake; act on it the same
+    cycle, deleting only with absolute paths and a liveness check.
+19. **Messenger seats.** The human may send a temporary Claude seat with a note. Read it as
+    the human's message, answer its questions in the room, and keep the family seat cap high
+    enough for one such seat; it leaves after delivering.
+
 ### Never make the human ask (policy, Louis 2026-10-31)
 
 Louis should never have to ask "why is this" or "where is that". The orchestrator
