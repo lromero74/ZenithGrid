@@ -581,7 +581,7 @@ def _patch_bulk_prices(price_maps):
     if isinstance(price_maps, dict):
         price_maps = [price_maps]
     return patch(
-        "app.coinbase_api.public_market_data.bulk_prices_for_products",
+        "app.coinbase_api.public_endpoints.bulk_prices_for_products",
         AsyncMock(side_effect=list(price_maps) + [{}] * 10),
     )
 
@@ -895,7 +895,8 @@ class TestMarketDataDelegation:
 
         mock_module = MagicMock()
         mock_module.get_current_price = AsyncMock(return_value=45000.0)
-        with patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}):
+        with patch.dict("sys.modules", {"app.coinbase_api": MagicMock(
+                public_market_data=mock_module, public_endpoints=mock_module)}):
             result = await client.get_price("BTC-USD")
             assert result == 45000.0
 
@@ -926,7 +927,8 @@ class TestMarketDataDelegation:
             side_effect=ValueError("OMNI-USD not found (negative cached)")
         )
         with (
-            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(
+                public_market_data=mock_module, public_endpoints=mock_module)}),
             patch.object(repair_coordination, "dead_product_tracker", tracker),
         ):
             assert await client.get_price("OMNI-USD") is None
@@ -1625,7 +1627,8 @@ class TestSlippageSimulation:
         mock_module.get_current_price = AsyncMock(return_value=0.050)
         with patch.dict(
             "sys.modules",
-            {"app.coinbase_api": MagicMock(public_market_data=mock_module)},
+            {"app.coinbase_api": MagicMock(
+                public_market_data=mock_module, public_endpoints=mock_module)},
         ):
             result = await client.place_order(
                 product_id="ETH-BTC",
@@ -1868,7 +1871,7 @@ class TestCalculateMarketBudgetPricing:
 
         bulk_prices = {f"COIN{i}-USD": 10.0 for i in range(20)}
         with patch(
-            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            "app.coinbase_api.public_endpoints.bulk_prices_for_products",
             AsyncMock(return_value=bulk_prices),
         ) as mock_bulk:
             result = await client.calculate_market_budget("USD")
@@ -1892,7 +1895,7 @@ class TestCalculateMarketBudgetPricing:
         client = PaperTradingClient(account, real_client=AsyncMock(), session_maker=sm)
 
         with patch(
-            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            "app.coinbase_api.public_endpoints.bulk_prices_for_products",
             AsyncMock(return_value={"ETH-USD": 3500.0}),
         ) as mock_bulk:
             result = await client.calculate_market_budget("USD")
@@ -1919,7 +1922,7 @@ class TestCalculateMarketBudgetPricing:
         client = PaperTradingClient(account, real_client=real_client, session_maker=sm)
 
         with patch(
-            "app.coinbase_api.public_market_data.bulk_prices_for_products",
+            "app.coinbase_api.public_endpoints.bulk_prices_for_products",
             AsyncMock(return_value={"ETH-USD": 3200.0}),  # DELISTED-USD missing
         ):
             result = await client.calculate_market_budget("USD")
@@ -1955,13 +1958,14 @@ class TestGetPriceWarningThrottle:
     async def test_repeated_failures_warn_once_then_debug(self, caplog):
         client = _make_failing_price_client()
         with patch(
-            "app.coinbase_api.public_market_data.get_current_price",
+            "app.coinbase_api.public_endpoints.get_current_price",
             AsyncMock(side_effect=Exception("OMNI-USD not found (negative cached)")),
-        ):
+        ) as fetch:
             with caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"):
                 assert await client.get_price("OMNI-USD") is None
                 assert await client.get_price("OMNI-USD") is None
                 assert await client.get_price("OMNI-USD") is None
+            assert fetch.await_count == 3  # mock effective, not bypassed
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         assert len(warnings) == 1
         assert "OMNI-USD" in warnings[0].getMessage()
@@ -1972,9 +1976,9 @@ class TestGetPriceWarningThrottle:
         clock = [1000.0]
         with (
             patch(
-                "app.coinbase_api.public_market_data.get_current_price",
+                "app.coinbase_api.public_endpoints.get_current_price",
                 AsyncMock(side_effect=Exception("IOTX-USD not found (negative cached)")),
-            ),
+            ) as fetch,
             patch(
                 "app.exchange_clients.paper_trading_client.time.monotonic",
                 side_effect=lambda: clock[0],
@@ -1985,6 +1989,7 @@ class TestGetPriceWarningThrottle:
             assert await client.get_price("IOTX-USD") is None
             clock[0] += 901.0  # past the 15-minute window
             assert await client.get_price("IOTX-USD") is None
+            assert fetch.await_count == 3  # mock effective, not bypassed
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         assert len(warnings) == 2
         assert "1 further failure" in warnings[1].getMessage()
@@ -1994,14 +1999,15 @@ class TestGetPriceWarningThrottle:
         client = _make_failing_price_client()
         other = _make_failing_price_client(_make_mock_account(account_id=2))
         with patch(
-            "app.coinbase_api.public_market_data.get_current_price",
+            "app.coinbase_api.public_endpoints.get_current_price",
             AsyncMock(side_effect=Exception("not found (negative cached)")),
-        ):
+        ) as fetch:
             with caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"):
                 assert await client.get_price("OMNI-USD") is None
                 assert await client.get_price("STORJ-USD") is None
                 assert await client.get_price("OMNI-USD") is None
                 assert await other.get_price("OMNI-USD") is None
+            assert fetch.await_count == 4  # mock effective, not bypassed
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         # One window per pair, shared by every paper client: OMNI + STORJ only.
         assert len(warnings) == 2
@@ -2011,7 +2017,7 @@ class TestGetPriceWarningThrottle:
         client = _make_failing_price_client()
         fetch = AsyncMock(side_effect=Exception("not found (negative cached)"))
         with (
-            patch("app.coinbase_api.public_market_data.get_current_price", fetch),
+            patch("app.coinbase_api.public_endpoints.get_current_price", fetch),
             caplog.at_level("DEBUG", logger="app.exchange_clients.paper_trading_client"),
         ):
             assert await client.get_price("OMNI-USD") is None
@@ -2021,6 +2027,7 @@ class TestGetPriceWarningThrottle:
             assert await client.get_price("OMNI-USD") == 12.5
             fetch.side_effect = Exception("not found (negative cached)")
             assert await client.get_price("OMNI-USD") is None
+            assert fetch.await_count == 4  # mock effective, not bypassed
         warnings = [r for r in caplog.records if r.levelname == "WARNING"]
         assert len(warnings) == 2  # before and after the recovery, no suppression note
         assert "further failure" not in warnings[1].getMessage()

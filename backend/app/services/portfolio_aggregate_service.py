@@ -71,7 +71,7 @@ async def get_account_balances(
         usdc_balance = balances.get("USDC", 0.0)
         usdt_balance = balances.get("USDT", 0.0)
 
-        from app.coinbase_api.public_market_data import (
+        from app.coinbase_api.public_endpoints import (
             get_btc_usd_price as get_public_btc_price,
             get_current_price as get_public_price,
         )
