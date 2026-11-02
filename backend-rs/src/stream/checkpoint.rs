@@ -526,6 +526,13 @@ pub struct CheckpointFlushSummary {
     /// Per-EVAL client-observed microseconds, batch-attributed (whole-batch
     /// usec / batch size); feeds the health p95 ring.
     pub eval_usecs: Vec<u64>,
+    /// Same amortized samples as `eval_usecs`, split by write path for the
+    /// linear-merge measure-first gate: incremental EVALs here, full +
+    /// diverted + forced (the fallback path) in `fallback_eval_usecs`.
+    /// Same caveat as `eval_usecs` (batch-attributed, not isolated EVALs).
+    pub incremental_eval_usecs: Vec<u64>,
+    /// Fallback-path counterpart of `incremental_eval_usecs`.
+    pub fallback_eval_usecs: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1736,9 +1743,15 @@ impl<C: ConnectionLike + Send> CandleCheckpointStore<C> {
         }
         summary.evals += 1;
         summary.eval_bytes += bytes;
-        summary
-            .eval_usecs
-            .push(batch_usec / batch_len.max(1) as u64);
+        let sample = batch_usec / batch_len.max(1) as u64;
+        summary.eval_usecs.push(sample);
+        // Labeled per-path copy of the same amortized sample (additive:
+        // the unlabeled vector above is untouched).
+        if kind == SeriesWriteKind::Incremental {
+            summary.incremental_eval_usecs.push(sample);
+        } else {
+            summary.fallback_eval_usecs.push(sample);
+        }
     }
 
     /// save_checkpoints_isolated: per-series fault isolation for the flush path.
@@ -2867,6 +2880,52 @@ mod tests {
             ]
         );
         assert_eq!(&args[8..], &["h0", "h1", "h2"]);
+    }
+
+    #[test]
+    fn record_eval_labels_per_path_vectors() {
+        // Labeled per-path timers (T-checkpoint-instrumentation): the legacy
+        // unlabeled vector is untouched, and each amortized sample also lands
+        // in exactly one kind-labeled vector (Set: neither).
+        let mut summary = CheckpointFlushSummary::default();
+        CandleCheckpointStore::<NullConnection>::record_eval(
+            &mut summary,
+            SeriesWriteKind::Incremental,
+            10,
+            100,
+            2,
+        );
+        CandleCheckpointStore::<NullConnection>::record_eval(
+            &mut summary,
+            SeriesWriteKind::Diverted,
+            10,
+            100,
+            2,
+        );
+        CandleCheckpointStore::<NullConnection>::record_eval(
+            &mut summary,
+            SeriesWriteKind::Forced,
+            10,
+            60,
+            2,
+        );
+        CandleCheckpointStore::<NullConnection>::record_eval(
+            &mut summary,
+            SeriesWriteKind::Full,
+            10,
+            60,
+            2,
+        );
+        CandleCheckpointStore::<NullConnection>::record_eval(
+            &mut summary,
+            SeriesWriteKind::Set,
+            10,
+            999,
+            1,
+        );
+        assert_eq!(summary.eval_usecs, vec![50, 50, 30, 30]);
+        assert_eq!(summary.incremental_eval_usecs, vec![50]);
+        assert_eq!(summary.fallback_eval_usecs, vec![50, 30, 30]);
     }
 
     #[test]

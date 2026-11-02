@@ -646,6 +646,13 @@ class CandleCheckpointStore(CheckpointWriteMixin):
             "incremental": 0, "diverted": 0, "forced": 0, "healed": 0,
             "full": 0, "set": 0, "eval_bytes": 0, "eval_batches": 0,
             "eval_usec_total": 0, "full_deferred": 0, "full_deferred_bytes": 0,
+            # Labeled per-path timers (T-checkpoint-instrumentation): same
+            # amortized batch attribution as the Rust summary vectors —
+            # each non-SET op takes batch_usec // batch_len into its path
+            # total ("incr" vs "full" = fallback path). Means are exact;
+            # tails need SLOWLOG (see CHECKPOINT_LINEAR_MERGE_DESIGN.md).
+            "eval_usec_incr_total": 0, "eval_usec_incr_count": 0,
+            "eval_usec_full_total": 0, "eval_usec_full_count": 0,
         }
         # Per-reason divert counters (C-107): every diverted op lands in
         # exactly one bucket. no_history_key observes fast-path flushes
@@ -697,6 +704,19 @@ class CandleCheckpointStore(CheckpointWriteMixin):
             "divert_reasons": dict(self._divert_reasons),
             "prior_none_by_shape": dict(self._prior_none_by_shape),
         }
+
+    def _record_path_usec(self, kinds: list[str], batch_usec: int) -> None:
+        """Attribute one executed batch's microseconds to the per-path
+        timer totals. Each non-SET op takes ``batch_usec // len`` into its
+        path total ("incr" vs "full"), mirroring the Rust summary vectors'
+        amortized samples; SET ops carry no EVAL and are skipped."""
+        per_op = batch_usec // max(1, len(kinds))
+        for kind in kinds:
+            if kind == "set":
+                continue
+            path = "incr" if kind == "incr" else "full"
+            self._incr[f"eval_usec_{path}_total"] += per_op
+            self._incr[f"eval_usec_{path}_count"] += 1
 
     def _forced_due(self, series: tuple[str, str], now: float) -> bool:
         """Jittered forced-heal cadence, twin of the Rust forced_due: first
@@ -790,7 +810,9 @@ class CandleCheckpointStore(CheckpointWriteMixin):
             else:
                 results = await asyncio.wait_for(operation, timeout=remaining)
             self._incr["eval_batches"] += 1
-            self._incr["eval_usec_total"] += int((time.monotonic() - start) * 1_000_000)
+            batch_usec = int((time.monotonic() - start) * 1_000_000)
+            self._incr["eval_usec_total"] += batch_usec
+            self._record_path_usec([op["kind"] for op in batch], batch_usec)
         except Exception as exc:
             raise CheckpointBatchError(
                 f"checkpoint pipeline failed with {remaining_count} candles remaining",
@@ -838,7 +860,9 @@ class CandleCheckpointStore(CheckpointWriteMixin):
                 else:
                     await asyncio.wait_for(operation, timeout=remaining)
                 self._incr["eval_batches"] += 1
-                self._incr["eval_usec_total"] += int((time.monotonic() - start) * 1_000_000)
+                batch_usec = int((time.monotonic() - start) * 1_000_000)
+                self._incr["eval_usec_total"] += batch_usec
+                self._record_path_usec(["full"] * len(declining), batch_usec)
             except Exception as exc:
                 raise CheckpointBatchError(
                     f"checkpoint heal failed with {remaining_count} candles remaining",
