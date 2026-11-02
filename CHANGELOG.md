@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [v3.64.1] - 2026-11-02
+
+### Fixed
+
+- A deal that closes in a single sale now records its own profit percentage directly. Before, the
+  lifetime percentage was rebuilt by subtraction, which could round to zero or the wrong value for
+  very large or very small amounts. Deals closed in several steps are calculated exactly as before.
+
+### Changed
+
+- Order and trade lookups that confirm an earlier fill (used to avoid placing the same order twice)
+  are now served by a database index instead of scanning the whole trades table, so they stay fast
+  as trade history grows. The index is created by the standard migration step during the update.
+
 ## [v3.64.0] - 2026-11-01
 
 ### Added
