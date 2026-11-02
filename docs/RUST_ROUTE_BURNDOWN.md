@@ -327,3 +327,37 @@ No pinned route has an unpin plan in this doc yet. Each needs one before unpinni
 - Two-level callee traces were not done. The (i) candidates above are not proof of purity.
 - Liquidation and blacklist-driven exit behavior were not traced to the order-placing services.
 - The `transfers_router.py` handlers were located by decorator; their bodies were not read.
+
+## Two-level trace of the 14 UNVERIFIED routes (2026-11-02, base origin/main 219729cd3)
+
+Method: from each handler, callees were followed to depth 4 under backend/app (handler, then 3 more levels) using a name regex
+for live-client markers: get_exchange_client_for_account, get_coinbase_for_account, CoinbaseClient, httpx/requests, ws_manager,
+Valkey/redis, place_order, cancel_order, execute_buy/sell, get_current_price, sell_slippage, PublicMarketDataClient, send_email.
+Limits: names defined outside backend/app are not followed. Background tasks are followed only where the task function is
+called by name in the same chain. A route with no marker found within depth 4 is an (i)/(ii-d) candidate, not proof of purity.
+
+### Reclassified
+
+- **`POST /api/positions/panic-sell` (panic_sell_router.py:152): moves from UNVERIFIED to ii-b, LIVE-MUTATING, pinned, not in iii.**
+  The handler only starts `_run_panic_sell` (background task). That task runs `_execute_panic_sell` -> `_phase_close_positions`
+  -> `_close_positions_by_sell`, which calls `get_exchange_client_for_account`, `cancel_pending_orders_on_exchange`, and
+  `exchange.get_current_price` before market-selling. Verified by reading the file, not by the automated walk, which did not follow
+  the background-task launch. Pin reason: TRADING_PATH owner rule.
+- **`POST /api/bots/{bot_id}/start` and `.../force-run`: ii-d (engine counterpart), pinned, not in iii.** No live-client marker within depth 4.
+  `force_run_bot` only sets a flag for the next monitor cycle (bot_control_router.py:127, "Will execute on next monitor cycle").
+  Live trading happens in the monitor, so these need the monitor counterpart before any unpin. Pin reason: TRADING_PATH owner rule.
+- **`POST /api/positions/resize-all-budgets` and `.../resize-budget`: (i)-candidate with no marker within depth 4, pinned, not in iii.** Pin reason: TRADING_PATH owner rule. Whether the budget change affects live sizing was not traced beyond the handler's callees.
+- **`PUT /api/bots/rebalancer`: ii-d, pinned, not in iii.** No marker within depth 4, but the ledger comment says the config drives live trading. That is stateful config, so it needs the engine counterpart before unpin.
+- **`POST /api/bots/so-condition-preview`, `PUT /api/positions/soft-block-config`, `GET /api/untradable-positions`, `GET /api/blacklist/collapse-risk`, `GET /api/positions/blacklisted/by-account`, `GET /api/positions/exit-progress/by-account`:** no marker within depth 4. Stay (i)-candidates. soft-block-config still gates trading as a config write.
+- **`GET`/`PUT /api/accounts/{account_id}/blacklist-liquidation-settings`:** no marker within depth 4. The pair stays together under the settings rule (ii-d precedent). The PUT may affect liquidation behavior, which was not traced beyond depth 4.
+
+### Transfers bodies (read, not walked)
+
+- **`POST /api/transfers`** (transfers_router.py:145): verifies the account belongs to the user, then inserts an `AccountTransfer` row (source="manual") and commits. No exchange or external call in the body.
+- **`DELETE /api/transfers/{transfer_id}`** (transfers_router.py:180): selects the user's transfer, then deletes the row and commits. No exchange or external call in the body.
+- Both are DB-only record writes. Their pin reason is the v3.60.0 comment that transfers move money. The record writes do not move money themselves.
+
+### Gaps
+
+- The depth-4 walk does not follow names defined outside backend/app, and it does not follow background-task launches except by name in the same chain (panic-sell was found by reading the file).
+- Liquidation behavior behind the blacklist settings PUT and the resize-budget path were not fully traced.
