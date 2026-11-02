@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 
 from app.coinbase_api import public_endpoints
 from app.coinbase_api import public_market_data
+from app.coinbase_api.public_request_health import CALLER_DELIST_RISK, with_caller
 from app.services.delist_risk.coingecko_supply import SupplyInfo, usable_ratio
 from app.services.delist_risk.collapse_signals import CollapseSignals, compute_collapse_signals
 
@@ -202,6 +203,7 @@ def is_metric_candidate(
     return flagged, reasons
 
 
+@with_caller(CALLER_DELIST_RISK)
 async def compute_coin_metrics(
     product_id: str, book_ctx: Optional[BookContext] = None,
     supply: Optional[SupplyInfo] = None,

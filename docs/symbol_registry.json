@@ -678,12 +678,16 @@
     "classes": {},
     "functions": [
       "_endpoint_class",
+      "_format_caller_breakdown",
       "_record_endpoint_request",
+      "_snapshot_caller_minute",
       "_snapshot_endpoint_minute",
+      "caller_scope",
       "log_public_request_health",
       "public_request_health_probe",
       "set_pool_stats_provider",
-      "set_queue_depth_provider"
+      "set_queue_depth_provider",
+      "with_caller"
     ]
   },
   "backend/app/coinbase_api/transaction_api.py": {
