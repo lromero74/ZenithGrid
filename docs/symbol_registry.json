@@ -613,11 +613,8 @@
       "list_perps_positions"
     ]
   },
-  "backend/app/coinbase_api/public_market_data.py": {
+  "backend/app/coinbase_api/public_endpoints.py": {
     "classes": {
-      "CandleCoverageUnavailable": [
-        "__init__"
-      ],
       "PublicMarketDataClient": [
         "get_btc_usd_price",
         "get_candles",
@@ -628,6 +625,20 @@
       ]
     },
     "functions": [
+      "get_candles",
+      "get_candles_strict",
+      "get_product_book",
+      "get_product_stats"
+    ]
+  },
+  "backend/app/coinbase_api/public_market_data.py": {
+    "classes": {
+      "CandleCoverageUnavailable": [
+        "__init__"
+      ]
+    },
+    "functions": [
+      "_drain_and_close_old_client",
       "_get_public_market_data_client",
       "_is_dead_product_answer",
       "_live_ordinary_reservation_head_locked",
@@ -636,21 +647,22 @@
       "_notify_ordinary_reservation",
       "_notify_public_rate_limit",
       "_ordinary_reservation_queue_depth",
+      "_public_pool_stats",
       "_public_request",
       "_raise_dead_product",
+      "_recycle_public_market_data_client",
       "_release_cancelled_ordinary_reservation",
+      "_release_physical_ticket",
+      "_settle_physical_task",
       "_wait_for_ordinary_reservation",
+      "_wait_for_physical_turn",
       "bulk_prices_for_products",
       "clear_product_dead",
       "close_public_market_data_clients",
       "get_btc_usd_price",
-      "get_candles",
-      "get_candles_strict",
       "get_current_price",
       "get_eth_usd_price",
       "get_product",
-      "get_product_book",
-      "get_product_stats",
       "get_ticker",
       "held_position_requests",
       "is_product_dead",
@@ -669,6 +681,7 @@
       "_snapshot_endpoint_minute",
       "log_public_request_health",
       "public_request_health_probe",
+      "set_pool_stats_provider",
       "set_queue_depth_provider"
     ]
   },

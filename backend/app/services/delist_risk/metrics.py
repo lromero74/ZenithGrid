@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from app.coinbase_api import public_endpoints
 from app.coinbase_api import public_market_data
 from app.services.delist_risk.coingecko_supply import SupplyInfo, usable_ratio
 from app.services.delist_risk.collapse_signals import CollapseSignals, compute_collapse_signals
@@ -222,7 +223,7 @@ async def compute_coin_metrics(
         if book_ctx.absent_from_catalog:
             m.has_data = True
     try:
-        stats = await public_market_data.get_product_stats(product_id)
+        stats = await public_endpoints.get_product_stats(product_id)
         price = await public_market_data.get_current_price(product_id)
         vol_base_24h = float(stats.get("volume_24h") or 0)
         if price and vol_base_24h > 0:
@@ -235,7 +236,7 @@ async def compute_coin_metrics(
     # Secondary: ~90d of daily candles for trailing volume + price/volume trend.
     try:
         now = int(time.time())
-        candles = await public_market_data.get_candles(
+        candles = await public_endpoints.get_candles(
             product_id, now - _CANDLE_HISTORY_DAYS * _SECONDS_PER_DAY, now, granularity="ONE_DAY"
         )
         # candle: {start, low, high, open, close, volume}. Order oldest→newest.
