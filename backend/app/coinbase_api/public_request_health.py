@@ -33,6 +33,7 @@ _queue_depth_provider: Callable[[], int] = lambda: 0
 _pool_stats_provider: Callable[[], dict] = lambda: {
     "pool_in_use": 0,
     "pool_idle": 0,
+    "pool_loops": 0,
     "active_tickets": 0,
     "client_recycles": 0,
 }
@@ -107,7 +108,7 @@ async def log_public_request_health(
     line = (
         "Public request health: loop-lag %.2fs, minute counts "
         "ticker=%d candles=%d products=%d other=%d, ordinary_queue_depth=%d, "
-        "pool_in_use=%d pool_idle=%d, active_tickets=%d, client_recycles=%d"
+        "pool_in_use=%d pool_idle=%d loops=%d, active_tickets=%d, client_recycles=%d"
         % (
             lag,
             counts["ticker"],
@@ -117,6 +118,7 @@ async def log_public_request_health(
             queue_depth,
             pool["pool_in_use"],
             pool["pool_idle"],
+            pool["pool_loops"],
             pool["active_tickets"],
             pool["client_recycles"],
         )
