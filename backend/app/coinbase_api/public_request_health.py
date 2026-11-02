@@ -30,12 +30,24 @@ _endpoint_minute_counts: dict[str, int] = {
 }
 
 _queue_depth_provider: Callable[[], int] = lambda: 0
+_pool_stats_provider: Callable[[], dict] = lambda: {
+    "pool_in_use": 0,
+    "pool_idle": 0,
+    "active_tickets": 0,
+    "client_recycles": 0,
+}
 
 
 def set_queue_depth_provider(fn: Callable[[], int]) -> None:
     """Register the ordinary-reservation queue-depth source."""
     global _queue_depth_provider
     _queue_depth_provider = fn
+
+
+def set_pool_stats_provider(fn: Callable[[], dict]) -> None:
+    """Register the pooled-connection stats source (T-prod-pool-leak-v3643)."""
+    global _pool_stats_provider
+    _pool_stats_provider = fn
 
 
 def _endpoint_class(endpoint: str) -> str:
@@ -68,13 +80,16 @@ async def log_public_request_health(
     sample_delay: float = 1.0,
     lag_warning_threshold: float = 2.0,
 ) -> str:
-    """Log one health line: loop-lag sample, per-class minute counts, and
-    the ordinary-reservation queue depth. Returns the minute line.
+    """Log one health line: loop-lag sample, per-class minute counts, the
+    ordinary-reservation queue depth, and pooled-connection stats. Returns
+    the minute line.
 
-    The lag sample sleeps ``sample_delay`` and reports overshoot; an
-    overshoot beyond ``lag_warning_threshold`` warns immediately (a blocked
-    loop). Intended to run once a minute (see
-    :func:`public_request_health_probe`); tests drive it with tiny delays.
+    Emitted at WARNING: prod leaves LOG_LEVEL unset, where the root level
+    stays WARNING and an INFO line would be dropped. The lag sample sleeps
+    ``sample_delay`` and reports overshoot; an overshoot beyond
+    ``lag_warning_threshold`` warns immediately (a blocked loop). Intended
+    to run once a minute (see :func:`public_request_health_probe`); tests
+    drive it with tiny delays.
     """
     start = time.monotonic()
     await _asyncio.sleep(sample_delay)
@@ -88,9 +103,11 @@ async def log_public_request_health(
         )
     queue_depth = _queue_depth_provider()
     counts = _snapshot_endpoint_minute()
+    pool = _pool_stats_provider()
     line = (
         "Public request health: loop-lag %.2fs, minute counts "
-        "ticker=%d candles=%d products=%d other=%d, ordinary_queue_depth=%d"
+        "ticker=%d candles=%d products=%d other=%d, ordinary_queue_depth=%d, "
+        "pool_in_use=%d pool_idle=%d, active_tickets=%d, client_recycles=%d"
         % (
             lag,
             counts["ticker"],
@@ -98,9 +115,13 @@ async def log_public_request_health(
             counts["products"],
             counts["other"],
             queue_depth,
+            pool["pool_in_use"],
+            pool["pool_idle"],
+            pool["active_tickets"],
+            pool["client_recycles"],
         )
     )
-    logger.info(line)
+    logger.warning(line)
     return line
 
 

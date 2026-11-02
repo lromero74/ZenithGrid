@@ -721,7 +721,6 @@ class TestRateLimitFunctionality:
 
         async def physical_get(url, params=None):
             name = url.rsplit("/", 1)[-1]
-            starts.append((name, clock_ns / 1_000_000_000))
             if name.startswith("blocker-"):
                 await release_blockers.wait()
             response = mock.MagicMock(status_code=200)
@@ -732,6 +731,19 @@ class TestRateLimitFunctionality:
         client.__aenter__.return_value = client
         client.__aexit__.return_value = False
         client.get.side_effect = physical_get
+        raw_get = client.get
+
+        def recording_get(url, params=None):
+            # Emission probe: client.get is CALLED inline at ticket
+            # activation; the transport coroutine itself runs later as its
+            # own task (ticket lifetime == connection lifetime), so recording
+            # at coroutine-run time would bunch same-tick starts and hide the
+            # paced emission order this test verifies. (A sync side_effect
+            # returning a coroutine does NOT work: AsyncMock returns it raw.)
+            starts.append((url.rsplit("/", 1)[-1], clock_ns / 1_000_000_000))
+            return raw_get(url, params=params)
+
+        client.get = recording_get
 
         async def run_test():
             # Keep the real event loop; only the limiter uses the controlled

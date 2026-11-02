@@ -74,7 +74,7 @@ def test_uses_external_namespace_when_configured():
 
 def test_no_http_client_is_constructed():
     with patch("httpx.AsyncClient") as httpx_client, patch("aiohttp.ClientSession") as aio, \
-            patch("app.coinbase_api.public_market_data.get_candles") as pub:
+            patch("app.coinbase_api.public_endpoints.get_candles") as pub:
         _run(_redis_with(30), [("ETH-USD", TF)])
     httpx_client.assert_not_called()
     aio.assert_not_called()

@@ -10,6 +10,20 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.3] - 2026-11-02
+
+### Fixed
+
+- Market data stopped refreshing a few hours after each restart: the shared connection pool to
+  Coinbase slowly filled with stuck connections, so more and more bots waited on data and fell
+  behind. A request that is cancelled or times out now keeps its slot until its connection is
+  actually finished, and a sick pool is replaced with a fresh one (in-flight requests get 15
+  seconds to finish first, and at most one replacement every 5 seconds). A pool timeout is no
+  longer retried immediately, which only made a jam worse.
+- The once-a-minute market-data health line is now visible in the production log (it was being
+  dropped) and also reports pool use: connections in use and idle, active slots and how many
+  times the pool was replaced.
+
 ## [v3.64.2] - 2026-11-02
 
 ### Fixed

@@ -13,18 +13,20 @@ import httpx
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.coinbase_api.public_endpoints import (
+    PublicMarketDataClient,
+    get_candles,
+    get_candles_strict,
+    get_product_stats,
+)
 from app.coinbase_api.public_market_data import (
     CandleCoverageUnavailable,
-    PublicMarketDataClient,
     _public_request,
     bulk_prices_for_products,
     get_btc_usd_price,
-    get_candles,
-    get_candles_strict,
     get_current_price,
     get_eth_usd_price,
     get_product,
-    get_product_stats,
     get_ticker,
     list_products,
     subscribe_public_rate_limits,
@@ -950,7 +952,7 @@ class TestPublicMarketDataClient:
         client = PublicMarketDataClient()
         book = {"pricebook": {"bids": [{"price": "1", "size": "2"}], "asks": []}}
         with patch(
-            "app.coinbase_api.public_market_data.get_product_book",
+            "app.coinbase_api.public_endpoints.get_product_book",
             new_callable=AsyncMock,
             return_value=book,
         ) as mock:
@@ -1039,7 +1041,7 @@ class TestGetProductBook:
     @pytest.mark.asyncio
     async def test_returns_pricebook(self):
         """Happy path: returns bids/asks from the public book endpoint."""
-        from app.coinbase_api.public_market_data import get_product_book
+        from app.coinbase_api.public_endpoints import get_product_book
 
         book = {"pricebook": {"bids": [{"price": "1", "size": "2"}], "asks": []}}
         with patch(
@@ -1056,7 +1058,7 @@ class TestGetProductBook:
     @pytest.mark.asyncio
     async def test_caches_book_briefly(self):
         """Edge case: repeat calls share one upstream fetch."""
-        from app.coinbase_api.public_market_data import get_product_book
+        from app.coinbase_api.public_endpoints import get_product_book
 
         book = {"pricebook": {"bids": [], "asks": []}}
         mock = AsyncMock(return_value=book)
