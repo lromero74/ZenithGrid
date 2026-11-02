@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.coinbase_api.public_request_health import CALLER_REBALANCE, with_caller
 from app.models import Account
 from app.models.trading import Position
 from app.services.rebalance.rebalance_planning import sum_locked_base_amounts
@@ -20,6 +21,7 @@ from app.services.rebalance.rebalance_planning import sum_locked_base_amounts
 logger = logging.getLogger(__name__)
 
 
+@with_caller(CALLER_REBALANCE)
 async def get_public_prices() -> dict:
     """Fetch current prices from public Coinbase API (no auth needed)."""
     from app.coinbase_api import public_market_data
