@@ -28,7 +28,6 @@ _endpoint_minute_counts: dict[str, int] = {
     "products": 0,
     "other": 0,
 }
-_endpoint_minute_started: float = 0.0
 
 _queue_depth_provider: Callable[[], int] = lambda: 0
 
@@ -53,21 +52,15 @@ def _endpoint_class(endpoint: str) -> str:
 def _record_endpoint_request(endpoint: str) -> None:
     """Count one public request into the current minute bucket."""
     with _endpoint_telemetry_lock:
-        global _endpoint_minute_started
-        now = time.monotonic()
-        if _endpoint_minute_started == 0.0:
-            _endpoint_minute_started = now
         _endpoint_minute_counts[_endpoint_class(endpoint)] += 1
 
 
 def _snapshot_endpoint_minute() -> dict[str, int]:
     """Snapshot and reset the current minute bucket (one line per minute)."""
     with _endpoint_telemetry_lock:
-        global _endpoint_minute_started
         snapshot = dict(_endpoint_minute_counts)
         for key in _endpoint_minute_counts:
             _endpoint_minute_counts[key] = 0
-        _endpoint_minute_started = time.monotonic()
         return snapshot
 
 

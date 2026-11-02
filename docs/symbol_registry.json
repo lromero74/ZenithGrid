@@ -1682,12 +1682,15 @@
     "functions": [
       "_cancel_task",
       "_lifespan",
+      "_start_health_probes",
       "app_error_handler",
       "override_get_price_monitor",
       "parse_cli_args",
       "register_multi_user_only_routers",
       "shutdown_event",
+      "start_public_request_health_probe",
       "startup_event",
+      "stop_public_request_health_probe",
       "unhandled_exception_handler",
       "websocket_endpoint"
     ]
