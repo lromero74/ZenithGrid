@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -16,6 +17,8 @@ def reset_public_rate_limiter():
     public_market_data._consecutive_priority_requests = 0
     public_market_data._public_rate_limit_cooldown_until = 0.0
     public_market_data._priority_request_waiters = 0
+    public_market_data._consecutive_held_requests = 0
+    public_market_data._client_recycle_count = 0
 
 
 @pytest.mark.asyncio
@@ -194,3 +197,154 @@ async def test_loop_lag_overshoot_warns(caplog):
             sample_delay=0.0, lag_warning_threshold=-1.0
         )
     assert any("loop-lag" in record.getMessage() for record in caplog.records)
+
+
+# ---------------------------------------------------------------------------
+# T-prod-pool-leak-v3643: ticket lifetime == connection lifetime
+# ---------------------------------------------------------------------------
+
+
+def _ok_response():
+    response = MagicMock()
+    response.status_code = 200
+    response.raise_for_status = MagicMock()
+    response.json = MagicMock(return_value={})
+    return response
+
+
+@pytest.mark.asyncio
+async def test_cancelled_caller_holds_ticket_until_transport_completes():
+    """Blocking transport + mid-get cancel: the ticket stays held until the
+    transport completes, then releases. RED pre-fix: the finally releases
+    the ticket on caller cancel while the connection is still stuck."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocking_get(url, params=None):
+        entered.set()
+        await release.wait()
+        return _ok_response()
+
+    client = AsyncMock()
+    client.get.side_effect = blocking_get
+    with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
+        task = asyncio.create_task(public_market_data._public_request("/test"))
+        assert await asyncio.wait_for(entered.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # Caller gone, transport still blocked: ticket must still be held.
+        assert len(public_market_data._active_physical_tickets) == 1
+        release.set()
+        for _ in range(200):
+            if not public_market_data._active_physical_tickets:
+                break
+            await asyncio.sleep(0.01)
+        assert not public_market_data._active_physical_tickets
+
+
+@pytest.mark.asyncio
+async def test_eleven_cancels_leave_no_tickets_and_bounded_transports():
+    """11 concurrent priority requests cancelled mid-flight: no stranded
+    tickets, at most 4 concurrent transports, and every admitted transport
+    runs to completion instead of being aborted by the caller cancel.
+    RED pre-fix: caller cancel aborts the transport (completed == 0)."""
+    current = 0
+    max_seen = 0
+    completed = 0
+    release = asyncio.Event()
+
+    async def gated_get(url, params=None):
+        nonlocal current, max_seen, completed
+        current += 1
+        max_seen = max(max_seen, current)
+        try:
+            await release.wait()
+            completed += 1
+        finally:
+            current -= 1
+        return _ok_response()
+
+    client = AsyncMock()
+    client.get.side_effect = gated_get
+    with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
+        tasks = [
+            asyncio.create_task(public_market_data._public_request("/test", priority=True))
+            for _ in range(11)
+        ]
+        for _ in range(500):
+            if current >= 4:
+                break
+            await asyncio.sleep(0.01)
+        assert current == 4  # pool saturated before cancelling
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        release.set()
+        for _ in range(500):
+            if not public_market_data._active_physical_tickets and completed == 4:
+                break
+            await asyncio.sleep(0.01)
+        assert not public_market_data._active_physical_tickets
+        assert max_seen <= 4
+        assert completed == 4
+
+
+@pytest.mark.asyncio
+async def test_pool_timeout_recycles_client_and_does_not_retry():
+    """PoolTimeout on a pooled loop: replace the loop client (bounded
+    background aclose of the old one), count the recycle, and fail to the
+    caller — no immediate retry on a sick pool. RED pre-fix: retried once
+    on the same client, no recycle."""
+    public_market_data.register_public_market_data_loop()
+    try:
+        loop = asyncio.get_running_loop()
+        old = public_market_data._get_public_market_data_client()
+        old.get = AsyncMock(side_effect=httpx.PoolTimeout("pool exhausted"))
+        with pytest.raises(httpx.PoolTimeout):
+            await public_market_data._public_request("/test", retry_on_failure=True)
+        assert old.get.await_count == 1
+        assert public_market_data._client_recycle_count == 1
+        new = public_market_data._PUBLIC_HTTP_CLIENTS.get(loop)
+        assert new is not None and new is not old
+    finally:
+        public_market_data.unregister_public_market_data_loop()
+        try:
+            await public_market_data.close_public_market_data_clients()
+        except RuntimeError:
+            pass
+
+
+@pytest.mark.asyncio
+async def test_pool_timeout_on_own_client_raises_without_recycle():
+    """PoolTimeout on a short-lived (unregistered-loop) client: raise to the
+    caller with no retry and no recycle accounting."""
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=httpx.PoolTimeout("pool exhausted"))
+    with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
+        with pytest.raises(httpx.PoolTimeout):
+            await public_market_data._public_request("/test", retry_on_failure=True)
+    assert client.get.await_count == 1
+    assert public_market_data._client_recycle_count == 0
+
+
+@pytest.mark.asyncio
+async def test_minute_line_logged_at_warning_with_pool_stats(caplog):
+    """The minute health line must survive prod's default WARNING root level
+    and carry pool stats. RED pre-fix: emitted at INFO (dropped when
+    LOG_LEVEL is unset) with no pool fields."""
+    import logging
+
+    public_market_data._active_physical_tickets.add(999)
+    try:
+        with caplog.at_level(logging.WARNING):
+            line = await public_request_health.log_public_request_health(sample_delay=0.0)
+    finally:
+        public_market_data._active_physical_tickets.discard(999)
+    assert "active_tickets=1" in line
+    assert "pool_in_use=" in line and "pool_idle=" in line
+    assert "client_recycles=" in line
+    assert any(
+        record.levelno == logging.WARNING and "Public request health" in record.getMessage()
+        for record in caplog.records
+    )

@@ -27,11 +27,18 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from app.cache import api_cache
-from app.coinbase_api.public_request_health import _record_endpoint_request, set_queue_depth_provider
+from app.coinbase_api.public_endpoints import get_candles
+from app.coinbase_api.public_endpoints import get_candles_strict  # noqa: F401 (re-export)
+from app.coinbase_api.public_endpoints import get_product_book
+from app.coinbase_api.public_endpoints import get_product_stats  # noqa: F401 (re-export)
+from app.coinbase_api.public_request_health import (
+    _record_endpoint_request,
+    set_pool_stats_provider,
+    set_queue_depth_provider,
+)
 from app.constants import (
     NEGATIVE_CACHE_TTL,
     PRICE_CACHE_TTL,
-    PRODUCT_STATS_CACHE_TTL,
     get_usd_equivalent_pair_price,
 )
 
@@ -85,6 +92,10 @@ _consecutive_priority_requests = 0
 _consecutive_held_requests = 0
 _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
+# Pooled-client recycles (pool-exhaustion path, T-prod-pool-leak-v3643).
+_client_recycle_count = 0
+# Background aclose tasks for replaced clients (strong refs; discard on done).
+_closing_old_clients: set = set()
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
@@ -99,6 +110,75 @@ def _ordinary_reservation_queue_depth() -> int:
 
 
 set_queue_depth_provider(_ordinary_reservation_queue_depth)
+
+
+def _release_physical_ticket(ticket: int) -> None:
+    """Release a physical ticket (transport done-callback).
+
+    Runs when the TRANSPORT completes — even if the awaiting caller was
+    cancelled first — so ticket lifetime == connection lifetime
+    (T-prod-pool-leak-v3643). Idempotent.
+    """
+    with _rate_lock:
+        _active_physical_tickets.discard(ticket)
+
+
+def _recycle_public_market_data_client() -> None:
+    """Replace this loop's pooled client after pool exhaustion.
+
+    The old client is aclosed in the background (strong-ref'd in
+    _closing_old_clients until done); the recycle count feeds the minute
+    health line. Additive: pacing and limits untouched.
+    """
+    global _client_recycle_count
+    loop = get_running_loop()
+    with _public_http_client_lock:
+        old = _PUBLIC_HTTP_CLIENTS.pop(loop, None)
+        _PUBLIC_HTTP_CLIENTS[loop] = _new_public_market_data_client()
+        _client_recycle_count += 1
+    if old is not None and not old.is_closed:
+
+        async def _aclose_old() -> None:
+            try:
+                await old.aclose()
+            except Exception:
+                logger.debug("recycled public client aclose failed", exc_info=True)
+
+        task = asyncio.ensure_future(_aclose_old())
+        _closing_old_clients.add(task)
+        task.add_done_callback(_closing_old_clients.discard)
+
+
+def _public_pool_stats() -> dict[str, int]:
+    """Best-effort pooled-connection stats for the minute health line."""
+    in_use = idle = 0
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    client = None
+    if loop is not None:
+        with _public_http_client_lock:
+            client = _PUBLIC_HTTP_CLIENTS.get(loop)
+    if client is not None:
+        try:
+            connections = client._transport.pool.connections
+            idle = sum(1 for c in connections if getattr(c, "is_idle", lambda: False)())
+            in_use = len(connections) - idle
+        except Exception:
+            in_use = idle = 0
+    with _rate_lock:
+        tickets = len(_active_physical_tickets)
+        recycles = _client_recycle_count
+    return {
+        "pool_in_use": in_use,
+        "pool_idle": idle,
+        "active_tickets": tickets,
+        "client_recycles": recycles,
+    }
+
+
+set_pool_stats_provider(_public_pool_stats)
 
 
 def _new_public_market_data_client() -> httpx.AsyncClient:
@@ -511,6 +591,95 @@ def _release_cancelled_ordinary_reservation(ticket_id: int) -> Optional[dict[str
         )
 
 
+async def _wait_for_physical_turn(
+    physical_ticket: int,
+    tier: int,
+    held: bool,
+    priority: bool,
+    priority_registered: bool,
+) -> bool:
+    """Wait until our physical ticket activates; return priority_registered.
+
+    Keep a bounded pool of physical response turns active. Emissions stay
+    paced >=0.2s apart (per-host pacing preserved), so concurrent turns only
+    overlap while a response is actually in flight. Priority requests may
+    pass queued normal callers for a bounded burst, but never beyond the
+    pool size.
+
+    Cancelled before activation, the caller is withdrawn from the queue so
+    no slot is stranded. Once activated, the ticket is owned by the
+    transport task (released in its done-callback), not by this caller.
+    """
+    global _last_physical_request_time, _consecutive_held_requests
+    global _consecutive_priority_requests, _priority_request_waiters
+    try:
+        while True:
+            with _rate_lock:
+                now = time.monotonic()
+                held_ticket = min(
+                    (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
+                    default=None,
+                )
+                others = {
+                    t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
+                }
+                ordinary_ticket = min(
+                    (t for t, q in others.items() if q == TIER_ORDINARY),
+                    default=None,
+                )
+                if held_ticket is not None and (
+                    not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
+                ):
+                    next_ticket = held_ticket
+                elif (
+                    ordinary_ticket is not None
+                    and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
+                ):
+                    next_ticket = ordinary_ticket
+                else:
+                    next_ticket = min(
+                        others,
+                        key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
+                    )
+                if (
+                    len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
+                    or physical_ticket != next_ticket
+                ):
+                    emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
+                else:
+                    emission_wait = max(
+                        0.0,
+                        PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
+                    )
+                emission_wait = max(
+                    emission_wait,
+                    _public_rate_limit_cooldown_until - now,
+                )
+                if emission_wait == 0.0:
+                    _last_physical_request_time = now
+                    _active_physical_tickets.add(physical_ticket)
+                    if held:
+                        _consecutive_held_requests += 1
+                    else:
+                        _consecutive_held_requests = 0
+                        _consecutive_priority_requests = (
+                            min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
+                                _consecutive_priority_requests + 1)
+                            if priority else 0
+                        )
+                    _pending_physical_requests.pop(physical_ticket, None)
+                    if priority_registered:
+                        _priority_request_waiters -= 1
+                        priority_registered = False
+                    break
+            await asyncio.sleep(emission_wait)
+    except BaseException:
+        with _rate_lock:
+            _pending_physical_requests.pop(physical_ticket, None)
+        raise
+    return priority_registered
+
+
 async def _public_request(
     endpoint: str,
     params: Optional[Dict[str, str]] = None,
@@ -525,8 +694,8 @@ async def _public_request(
     By default, retries once after a 429 or transport failure. Coordinated stream
     callers disable retries so every physical request consumes a fresh permit.
     """
-    global _last_request_time, _last_physical_request_time, _priority_request_waiters
-    global _next_physical_ticket, _consecutive_priority_requests, _consecutive_held_requests
+    global _last_request_time, _priority_request_waiters
+    global _next_physical_ticket
     global _next_ordinary_reservation_id
     global _public_rate_limit_cooldown_until
 
@@ -595,78 +764,23 @@ async def _public_request(
                         physical_ticket = _next_physical_ticket
                         _next_physical_ticket += 1
                         _pending_physical_requests[physical_ticket] = tier
+                    # Wait for our turn; the activated ticket is released by
+                    # the transport task's done-callback (ticket lifetime ==
+                    # connection lifetime), never by a cancelled caller.
+                    priority_registered = await _wait_for_physical_turn(
+                        physical_ticket, tier, held, priority, priority_registered
+                    )
+                    # Activated: run the transport as its own task awaited via
+                    # shield, and release the ticket in its done-callback.
                     try:
-                        # Keep a bounded pool of physical response turns active.
-                        # Emissions stay paced >=0.2s apart (per-host pacing
-                        # preserved), so concurrent turns only overlap while a
-                        # response is actually in flight. Priority requests may
-                        # pass queued normal callers for a bounded burst, but
-                        # never beyond the pool size.
-                        while True:
-                            with _rate_lock:
-                                now = time.monotonic()
-                                held_ticket = min(
-                                    (t for t, q in _pending_physical_requests.items() if q == TIER_HELD),
-                                    default=None,
-                                )
-                                others = {
-                                    t: q for t, q in _pending_physical_requests.items() if q != TIER_HELD
-                                }
-                                ordinary_ticket = min(
-                                    (t for t, q in others.items() if q == TIER_ORDINARY),
-                                    default=None,
-                                )
-                                if held_ticket is not None and (
-                                    not others or _consecutive_held_requests < PUBLIC_REQUEST_MAX_HELD_BURST
-                                ):
-                                    next_ticket = held_ticket
-                                elif (
-                                    ordinary_ticket is not None
-                                    and _consecutive_priority_requests >= PUBLIC_REQUEST_MAX_PRIORITY_BURST
-                                ):
-                                    next_ticket = ordinary_ticket
-                                else:
-                                    next_ticket = min(
-                                        others,
-                                        key=lambda ticket: (others[ticket] != TIER_PRIORITY, ticket),
-                                    )
-                                if (
-                                    len(_active_physical_tickets) >= PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT
-                                    or physical_ticket != next_ticket
-                                ):
-                                    emission_wait = PUBLIC_REQUEST_MIN_INTERVAL_SECONDS
-                                else:
-                                    emission_wait = max(
-                                        0.0,
-                                        PUBLIC_REQUEST_MIN_INTERVAL_SECONDS - (now - _last_physical_request_time),
-                                    )
-                                emission_wait = max(
-                                    emission_wait,
-                                    _public_rate_limit_cooldown_until - now,
-                                )
-                                if emission_wait == 0.0:
-                                    _last_physical_request_time = now
-                                    _active_physical_tickets.add(physical_ticket)
-                                    if held:
-                                        _consecutive_held_requests += 1
-                                    else:
-                                        _consecutive_held_requests = 0
-                                        _consecutive_priority_requests = (
-                                            min(PUBLIC_REQUEST_MAX_PRIORITY_BURST,
-                                                _consecutive_priority_requests + 1)
-                                            if priority else 0
-                                        )
-                                    _pending_physical_requests.pop(physical_ticket, None)
-                                    if priority_registered:
-                                        _priority_request_waiters -= 1
-                                        priority_registered = False
-                                    break
-                            await asyncio.sleep(emission_wait)
-                        resp = await client.get(url, params=params)
-                    finally:
-                        with _rate_lock:
-                            _active_physical_tickets.discard(physical_ticket)
-                            _pending_physical_requests.pop(physical_ticket, None)
+                        get_task = asyncio.ensure_future(client.get(url, params=params))
+                    except BaseException:
+                        _release_physical_ticket(physical_ticket)
+                        raise
+                    get_task.add_done_callback(
+                        lambda done, _ticket=physical_ticket: _release_physical_ticket(_ticket)
+                    )
+                    resp = await asyncio.shield(get_task)
 
                     if resp.status_code == 429:
                         logger.warning("Public API rate-limited (429) for %s", endpoint)
@@ -703,6 +817,21 @@ async def _public_request(
                             request=exc.request,
                             response=exc.response,
                         ) from exc
+                    raise
+                except httpx.PoolTimeout as exc:
+                    # Sick pool: replace the pooled client and fail to the
+                    # caller's fail-open path. Never retry immediately — a hot
+                    # retry on an exhausted pool amplifies the stall.
+                    pooled = own_client is None
+                    if pooled:
+                        _recycle_public_market_data_client()
+                    logger.warning(
+                        "Public API pool exhausted for %s (%s, client %s): %r",
+                        endpoint,
+                        type(exc).__name__,
+                        "recycled" if pooled else "short-lived",
+                        exc,
+                    )
                     raise
                 except Exception as exc:
                     if retry_on_failure and attempt == 0:
@@ -930,164 +1059,6 @@ async def get_btc_usd_price() -> float:
 async def get_eth_usd_price() -> float:
     """Convenience: ETH-USD mid-price."""
     return await get_current_price("ETH-USD")
-
-
-# ---------------------------------------------------------------------------
-# Product stats (24h data, cached)
-# ---------------------------------------------------------------------------
-
-async def get_product_stats(product_id: str) -> Dict[str, Any]:
-    """
-    24-hour stats extracted from the product endpoint (cached 10 min).
-    """
-    cache_key = f"stats_{product_id}"
-    cached = await api_cache.get(cache_key)
-    if cached is not None:
-        return cached
-
-    result = await get_product(product_id)
-
-    # volume_24h is BASE units; thresholds (min_daily_volume) are QUOTE
-    # currency per the UI. Prefer the exchange's quote estimate, falling
-    # back to base volume * last price when the estimate is absent.
-    base_volume = float(result.get("volume_24h", 0) or 0)
-    quote_volume = result.get("approximate_quote_24h_volume")
-    try:
-        quote_volume = float(quote_volume) if quote_volume is not None else None
-    except (TypeError, ValueError):
-        quote_volume = None
-    if quote_volume is None:
-        try:
-            quote_volume = base_volume * float(result.get("price", 0) or 0)
-        except (TypeError, ValueError):
-            quote_volume = 0.0
-
-    stats = {
-        "volume_24h": base_volume,
-        "quote_volume_24h": quote_volume,
-        "volume_percentage_change_24h": float(
-            result.get("volume_percentage_change_24h", 0)
-        ),
-        "price_percentage_change_24h": float(
-            result.get("price_percentage_change_24h", 0)
-        ),
-    }
-
-    await api_cache.set(cache_key, stats, PRODUCT_STATS_CACHE_TTL)
-    return stats
-
-
-# ---------------------------------------------------------------------------
-# Candles (OHLCV)
-# ---------------------------------------------------------------------------
-
-async def get_candles(
-    product_id: str,
-    start: int,
-    end: int,
-    granularity: str = "FIVE_MINUTE",
-) -> List[Dict[str, Any]]:
-    """Fetch candles, preserving the legacy not-found-to-empty behavior."""
-    try:
-        return await get_candles_strict(product_id, start, end, granularity)
-    except CandleCoverageUnavailable as exc:
-        if exc.not_found:
-            return []
-        raise
-
-
-async def get_candles_strict(
-    product_id: str,
-    start: int,
-    end: int,
-    granularity: str = "FIVE_MINUTE",
-    *,
-    retry_on_failure: bool = True,
-    notify_rate_limit: bool = True,
-    priority: bool = False,
-) -> List[Dict[str, Any]]:
-    """Fetch candles only when Coinbase authoritatively describes the window."""
-    cache_key = f"candles_{product_id}_{granularity}"
-
-    if await api_cache.is_not_found(cache_key):
-        raise CandleCoverageUnavailable(
-            f"Public candles unavailable for {product_id}/{granularity} (negative cached)",
-            not_found=True,
-        )
-
-    dead_kind = is_product_dead(product_id)
-    if dead_kind is not None:
-        _raise_dead_product(product_id, "candles", dead_kind, granularity=granularity)
-
-    try:
-        params = {
-            "start": str(start),
-            "end": str(end),
-            "granularity": granularity,
-        }
-        request_kwargs = {
-            "retry_on_failure": retry_on_failure,
-            "notify_rate_limit": notify_rate_limit,
-        }
-        if priority:
-            request_kwargs["priority"] = True
-        result = await _public_request(
-            f"/api/v3/brokerage/market/products/{product_id}/candles",
-            params=params,
-            **request_kwargs,
-        )
-        # A successful upstream answer means the pair is (re-)listed.
-        clear_product_dead(product_id)
-        if not isinstance(result, dict) or not isinstance(result.get("candles"), list):
-            raise CandleCoverageUnavailable(
-                f"Public candles response for {product_id}/{granularity} did not contain a candles list"
-            )
-        candles = result["candles"]
-        if not candles:
-            logger.warning(
-                "Public empty candles response (200 no candles) for %s/%s window %s-%s",
-                product_id, granularity, start, end,
-            )
-        return candles
-    except httpx.HTTPStatusError as exc:
-        if _is_dead_product_answer(exc.response.status_code, exc.response.text, product_id):
-            note_product_dead(
-                product_id,
-                "invalid_argument" if exc.response.status_code == 400 else "not_found",
-            )
-        if exc.response.status_code == 404:
-            await api_cache.mark_not_found(cache_key, NEGATIVE_CACHE_TTL)
-            logger.warning(
-                "Public candles 404 for %s/%s (unsupported or delisted) — negative cached",
-                product_id, granularity,
-            )
-            raise CandleCoverageUnavailable(
-                f"Public candles 404 for {product_id}/{granularity}",
-                not_found=True,
-            ) from exc
-        raise
-
-
-# ---------------------------------------------------------------------------
-# Order book (Level 2)
-# ---------------------------------------------------------------------------
-
-
-async def get_product_book(product_id: str, limit: int = 50) -> Dict[str, Any]:
-    """Fetch the Level 2 order book (ported from the retired authed module).
-
-    Returns a dict with 'pricebook' containing bids and asks arrays.
-    Cached briefly — the book changes rapidly.
-    """
-    cache_key = f"orderbook_{product_id}_{limit}"
-
-    async def _fetch() -> Dict[str, Any]:
-        return await _public_request(
-            "/api/v3/brokerage/market/product_book",
-            params={"product_id": product_id, "limit": str(limit)},
-        )
-
-    return await api_cache.get_or_fetch(cache_key, _fetch, 2)
 
 
 # ---------------------------------------------------------------------------
