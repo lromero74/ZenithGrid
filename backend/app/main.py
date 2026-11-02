@@ -258,6 +258,32 @@ limit_order_monitor_task = None
 order_reconciliation_monitor_task = None
 missing_order_detector_task = None
 loop_lag_sampler_task = None
+# Once-a-minute public-request health line (T-prod-stall-fix-v3, additive
+# logging only). Managed via start/stop helpers below so tests can drive
+# the lifecycle without booting the app.
+public_request_health_task = None
+
+
+def start_public_request_health_probe() -> "asyncio.Task":
+    """Start the minute health line on this loop; idempotent while running."""
+    global public_request_health_task
+    from app.coinbase_api.public_request_health import public_request_health_probe
+
+    if public_request_health_task is None or public_request_health_task.done():
+        public_request_health_task = asyncio.create_task(public_request_health_probe())
+    return public_request_health_task
+
+
+def _start_health_probes() -> None:
+    """Start the loop-health samplers on the main loop (Tier 1).
+
+    Extracted from startup_event to honor the function-size cap. The
+    public-request probe is additive logging only (T-prod-stall-fix-v3).
+    """
+    global loop_lag_sampler_task
+    from app.services.loop_health import lag_sampler
+    loop_lag_sampler_task = asyncio.create_task(lag_sampler.run())
+    start_public_request_health_probe()
 
 
 def override_get_price_monitor():
@@ -342,7 +368,7 @@ app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 # (@app.on_event is deprecated in FastAPI)
 async def startup_event():
     global limit_order_monitor_task, order_reconciliation_monitor_task
-    global missing_order_detector_task, loop_lag_sampler_task
+    global missing_order_detector_task
 
     logger.info("========================================")
     logger.info("FastAPI startup event triggered")
@@ -504,8 +530,7 @@ async def startup_event():
     await price_monitor.start_async()
     logger.info("Multi-bot monitor started - bot monitoring active")
 
-    from app.services.loop_health import lag_sampler
-    loop_lag_sampler_task = asyncio.create_task(lag_sampler.run())
+    _start_health_probes()
 
     logger.info("Starting limit order monitor...")
     limit_order_monitor_task = asyncio.create_task(run_limit_order_monitor())
@@ -587,6 +612,13 @@ async def _cancel_task(task: Optional[asyncio.Task]) -> None:
         )
 
 
+async def stop_public_request_health_probe() -> None:
+    """Cancel the minute health line task (shutdown path) and clear it."""
+    global public_request_health_task
+    await _cancel_task(public_request_health_task)
+    public_request_health_task = None
+
+
 async def shutdown_event():
     logger.info("🛑 Shutting down - waiting for in-flight orders...")
 
@@ -631,6 +663,9 @@ async def shutdown_event():
             missing_order_detector_task, loop_lag_sampler_task,
         ]:
             await _cancel_task(task)
+
+        # Stop the once-a-minute public-request health line (additive logging).
+        await stop_public_request_health_probe()
 
     # Close all cached exchange clients (releases httpx connections etc.)
     from app.services.exchange_service import clear_exchange_client_cache
