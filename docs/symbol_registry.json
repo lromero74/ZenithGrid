@@ -1937,6 +1937,7 @@
         "_op_bytes",
         "_prepare_shape5_candidate",
         "_prime_side_key",
+        "_record_path_usec",
         "_side_key",
         "_validate_checkpoint_history",
         "checkpoint_key",

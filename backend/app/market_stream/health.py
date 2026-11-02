@@ -334,6 +334,8 @@ class StreamHealthTracker:
         counters = {
             "incremental", "diverted", "forced", "healed", "full", "set",
             "eval_bytes", "eval_batches", "eval_usec_total", "full_deferred", "full_deferred_bytes",
+            "eval_usec_incr_total", "eval_usec_incr_count",
+            "eval_usec_full_total", "eval_usec_full_count",
         }
         reasons = {
             "no_history_key", "short_history", "tail_mismatch",
