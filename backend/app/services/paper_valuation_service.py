@@ -10,7 +10,7 @@ import json
 import logging
 from typing import Any
 
-from app.coinbase_api.public_market_data import (
+from app.coinbase_api.public_endpoints import (
     bulk_prices_for_products,
     get_btc_usd_price as get_public_btc_usd_price,
 )

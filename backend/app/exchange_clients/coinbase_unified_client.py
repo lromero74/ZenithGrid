@@ -304,7 +304,7 @@ class CoinbaseClient:
         """
         if self.auth_type == "hmac":
             return await self._hmac_current_price(product_id)
-        return await public_market_data.get_current_price(product_id)
+        return await public_endpoints.get_current_price(product_id)
 
     async def _hmac_current_price(self, product_id: str) -> float:
         """Legacy HMAC price read: last-trade price field, never 0.0."""
