@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.coinbase_api.public_request_health import CALLER_SELL_EXECUTOR, with_caller
 from app.exchange_clients.base import ExchangeClient
 from app.trading_engine.execution_mode import mid_price, passive_limit_price
 from app.models import Bot, PendingOrder, Position
@@ -24,6 +25,7 @@ from app.exchange_clients.trading_client import TradingClient
 logger = logging.getLogger(__name__)
 
 
+@with_caller(CALLER_SELL_EXECUTOR)
 async def _try_limit_sell(
     db: AsyncSession,
     exchange: ExchangeClient,
