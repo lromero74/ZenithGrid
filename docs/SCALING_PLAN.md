@@ -27,10 +27,10 @@ overrun the 25 s budget.
 | Scenario | Demand (candles req/min) | vs ~240/min pacer | Verdict |
 |---|---|---|---|
 | Today: 29 bots, ~2300 series | 147–236 (prod minute line) | 0.6–1.0× | saturated |
-| 10× bots (≈290), same pairs/bot, per-cycle REST | ≈1500–2400 | 6–10× | impossible |
+| 10× bots (≈290), same pairs/bot, per-cycle REST — UPPER BOUND (unique (product, granularity) series grow slower than bots × subscriptions per §1, so real demand lands below this) | ≈1500–2400 | 6–10× | impossible |
 | + (e) ticker batching only | candles unchanged | 6–10× | still impossible |
-| + (g) pacer raise to ~2× (see §2) | cap ≈480–600 | 3–5× over | still impossible |
-| + (a) ingest-once (REST only gaps + canonical) | ≈12–60 (gap/finalizer volume) | ~0.1–0.25× | fits |
+| + (g) pacer raise to ~2× (see §2) | cap ≈480–600 | 2.5–5× over | still impossible |
+| + (a) ingest-once (REST only gaps + canonical: live-gap 12 + recovery-exercise 12 + restart-canonical 1 + Rust finalizer ≤ 48 ≈ 12–60/min) | ≈12–60 | 0.05–0.25× | fits |
 | + (d) tiering on top | warm/cold share falls further | headroom | fits with margin |
 
 Reading: no ceiling-tuning ((b), (g)) closes a 6–10× gap. Only removing
@@ -78,8 +78,10 @@ what increment 0 adds.
   (`PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0`, line 75). Fail-open broadly.
 - Coinbase limit (ASSUMPTION — step 0.5 verifies): secondary sources converge
   on **10 req/s per IP for public endpoints** (Advanced Trade docs mirror;
-  Exchange `api.coinbase.com`, which is our `BASE_URL` at
-  `public_market_data.py:58`, is documented the same). Our pacer totals ~5
+  our `BASE_URL` is `https://api.coinbase.com` (`public_market_data.py:58`),
+  the Advanced Trade host — the Exchange API lives at
+  `api.exchange.coinbase.com`, a different host with its own limits, so the
+  figure must be verified against the right docs in step 0.5). Our pacer totals ~5
   rps, so the Coinbase ceiling is likely ~2× above our self-imposed cap —
   but this is NOT verified against official docs, so no plan step may assume
   it until step 0.5 confirms the real figure. If confirmed, (g) raising the
@@ -162,5 +164,73 @@ side or a dedicated reader process with its own budget. Benefit: isolates
 trading from analysis load. Cost: large — architecture change; last resort.
 
 (g) **Raise the pacer toward the per-IP ceiling in measured steps**
-(NEW, gated on step 0.5 verification). If the offi
-...[truncated] 3229 chars]
+(NEW, gated on step 0.5 verification). If the official docs confirm ~10 rps
+per IP against our ~5 rps pacer total, raise `PUBLIC_REQUEST_MIN_INTERVAL_SECONDS`
+in measured steps (e.g. 0.2 → 0.15 → 0.1 s) with sustained-429 as the stop
+signal. Benefit: up to ~2× headroom for almost no code. Cost: small — but it
+provokes bursts, so pair it with (b). Per §0.5 this buys time, not a solution.
+
+### Recommended sequence (each independently shippable + reversible)
+
+0. **(0) Per-caller observability** (no behaviour change). Proof: minute line
+   shows per-caller counts + queue depth. Stop if the label plumbing adds
+   measurable hot-path latency.
+0.5. **Verify the per-IP limit** against official Coinbase docs; record the
+   real public-endpoint rps figure in this doc. Gates (g).
+1. **(b) Enable the Redis shared budget** as the multi-process SAFETY ceiling
+   (flag-only first), then extend to pair-evaluation candle/ticker paths.
+   Proof: 429-cooldown lines at 0, no new `client_recycles`. Do NOT expect
+   overrun reduction — that is not what a gate delivers. Stop if Redis
+   latency degrades the hot path.
+2. **(e) Batch the per-pair ticker reads** behind the budget from (1).
+   Proof: `ticker=` per-minute count drops while decisions/min holds.
+3. **(c) Route sell-execution reads through the held tier.**
+   Proof under induced load: exit latency p95 flat while analysis slows.
+4. **(a) Serve evaluations from the candle store**, REST only for
+   gap-repair + canonical finalization (start: 1-minute series).
+   Proof: `candles=` per-minute collapses toward gap-repair volume;
+   canonical-finalizer agreement rate unchanged.
+5. **(d) Tier refresh cadence** once (a) gives a single choke point to tier.
+   Proof: warm/cold series REST share falls; signal staleness alerts silent.
+6. **(g) Pacer raise** (only if 0.5 verified headroom) to absorb residual
+   peaks. Proof: overruns fall with zero 429 lines; revert on first
+   sustained 429.
+7. **(f) Only if 1–6 plateau** below the bot target with the per-IP ceiling
+   still distant.
+
+## 4. RISKS
+
+- **Cross-account scoping** (repo rule `CLAUDE.md:41` §12): any shared
+  candle/price store MUST key purely by (product, granularity, window) —
+  never by account — and any per-account aggregate built on top must filter
+  by `account_id` with a two-account regression test. Shared market data is
+  account-neutral; budgets/P&L built from it are not.
+- **Trading path stays wired**: order placement (`buy_executor.py`,
+  `sell_executor_limit.py`) must never block on analysis budgets; exits keep
+  the held tier even when analysis is throttled.
+- **Single trader across hosts**: per-IP limits are shared fate for every
+  process on the host (Python + Rust shadow); the central budget (b) is what
+  makes multi-process safe.
+- **Warmup behaviour**: cold-start backfills are the biggest burst source;
+  every increment must keep restart-recovery (floor 120/min category) working
+  or restarts will wedge.
+- **Provisional closes**: stream-built candles are provisional until the REST
+  canonical finalizer replaces them; evaluations served from the store must
+  know which closes are final.
+
+## 5. FIRST INCREMENT ready to brief
+
+**Increment 0: per-caller observability + limit verification (0 + 0.5).**
+Files: `backend/app/coinbase_api/public_market_data.py` (`_public_request`,
+pacer), `backend/app/coinbase_api/public_endpoints.py` (endpoint functions),
+minute health-line emitter.
+Tests-first list:
+- unit: caller label defaults correctly when absent (back-compat), counts
+  aggregate per (caller, class) without cardinality explosion;
+- integration: a pair_processor fetch and a gap_repair fetch land in
+  distinct buckets on the minute line; queue depth reflects a forced burst;
+- gate: `select_tests.py --base origin/release/v3.x --run` zero warnings.
+Acceptance numbers: every `candles=`/`ticker=` request attributable to a
+caller; the §0.5 table re-computed from measured (not brief) numbers; the
+verified per-IP figure recorded in §2. Revert: drop the label kwarg default
+(no behaviour change to revert).
