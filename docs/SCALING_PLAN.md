@@ -30,7 +30,7 @@ overrun the 25 s budget.
 | 10× bots (≈290), same pairs/bot, per-cycle REST — UPPER BOUND (unique (product, granularity) series grow slower than bots × subscriptions per §1, so real demand lands below this) | ≈1500–2400 | 6–10× | impossible |
 | + (e) ticker batching only | candles unchanged | 6–10× | still impossible |
 | + (g) pacer raise to ~2× (see §2) | cap ≈480–600 | 2.5–5× over | still impossible |
-| + (a) ingest-once (REST only gaps + canonical: live-gap 12 + recovery-exercise 12 + restart-canonical 1 = 25 fixed, plus Rust finalizer 0–48 = ≈25–73/min) | ≈25–73 | 0.10–0.30× | fits |
+| + (a) ingest-once (REST only gaps + canonical: live-gap 12 + recovery-exercise 12 + restart-canonical 1 = 25 fixed, plus Rust finalizer 0–48 = ≈25–73/min) | ≈25–73 | 0.08–0.30× (25/300 to 73/240) | fits |
 | + (d) tiering on top | warm/cold share falls further | headroom | fits with margin |
 
 Reading: no ceiling-tuning ((b), (g)) closes a 6–10× gap. Only removing
@@ -87,7 +87,8 @@ what increment 0 adds.
   same public endpoint more than once a second buys nothing (refresh floor 1 s). Our
   `BASE_URL` is `https://api.coinbase.com` (`public_market_data.py:58`). Our pacer totals ~5
   rps. Option (g), raising the pacer, stays gated on a measured step test on the real host
-  with 429 as the stop signal, never on docs alone. It buys at most ~2x and does not change
+  with 429 as the stop signal, never on docs alone. Only if measured capacity confirms
+  headroom does it buy at most ~2x, and it does not change
   the §0.5 conclusion.
 - WebSocket (`market_stream/connection.py:13`): channels are `market_trades`,
   `ticker`, `status`, `heartbeats` — there is **no candles channel**
