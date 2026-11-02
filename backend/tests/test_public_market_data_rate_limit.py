@@ -19,6 +19,7 @@ def reset_public_rate_limiter():
     public_market_data._priority_request_waiters = 0
     public_market_data._consecutive_held_requests = 0
     public_market_data._client_recycle_count = 0
+    public_market_data._client_recycle_cooldown_until.clear()
 
 
 @pytest.mark.asyncio
@@ -288,6 +289,150 @@ async def test_eleven_cancels_leave_no_tickets_and_bounded_transports():
         assert not public_market_data._active_physical_tickets
         assert max_seen <= 4
         assert completed == 4
+
+
+@pytest.mark.asyncio
+async def test_orphaned_failed_transport_retrieves_exception_and_releases_ticket():
+    """Caller cancelled (or 25s budget fired) then the shielded transport
+    FAILS: the done-callback must retrieve the exception (no 'Task exception
+    was never retrieved' noise / lost error) and still release the ticket.
+    RED pre-fix: callback only releases; GC logs 'never retrieved'."""
+    import gc
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def doomed_get(url, params=None):
+        entered.set()
+        await release.wait()
+        raise httpx.ReadTimeout("server went quiet")
+
+    client = AsyncMock()
+    client.get.side_effect = doomed_get
+    errors = []
+    loop = asyncio.get_running_loop()
+    old_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, ctx: errors.append(ctx))
+    try:
+        with patch.object(public_market_data.httpx, "AsyncClient", return_value=client):
+            task = asyncio.create_task(public_market_data._public_request("/test"))
+            assert await asyncio.wait_for(entered.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            release.set()
+            for _ in range(200):
+                if not public_market_data._active_physical_tickets:
+                    break
+                await asyncio.sleep(0.01)
+            assert not public_market_data._active_physical_tickets
+            gc.collect()
+            await asyncio.sleep(0.1)
+            gc.collect()
+            await asyncio.sleep(0.1)
+    finally:
+        loop.set_exception_handler(old_handler)
+    never_retrieved = [ctx for ctx in errors if "never retrieved" in ctx.get("message", "")]
+    assert not never_retrieved, never_retrieved
+
+
+@pytest.mark.asyncio
+async def test_pool_timeout_recycle_rate_limited_per_loop(monkeypatch):
+    """A storm of simultaneous PoolTimeouts must recycle at most once per
+    ~5s per loop — not one new client per failure. RED pre-fix: every
+    PoolTimeout recycles unconditionally."""
+    public_market_data.register_public_market_data_loop()
+    try:
+        loop = asyncio.get_running_loop()
+        first = public_market_data._get_public_market_data_client()
+        first.get = AsyncMock(side_effect=httpx.PoolTimeout("pool exhausted"))
+        with pytest.raises(httpx.PoolTimeout):
+            await public_market_data._public_request("/test", retry_on_failure=True)
+        second = public_market_data._PUBLIC_HTTP_CLIENTS.get(loop)
+        assert public_market_data._client_recycle_count == 1
+        second.get = AsyncMock(side_effect=httpx.PoolTimeout("pool exhausted"))
+        with pytest.raises(httpx.PoolTimeout):
+            await public_market_data._public_request("/test", retry_on_failure=True)
+        assert public_market_data._client_recycle_count == 1
+        assert public_market_data._PUBLIC_HTTP_CLIENTS.get(loop) is second
+    finally:
+        public_market_data.unregister_public_market_data_loop()
+        try:
+            await public_market_data.close_public_market_data_clients()
+        except RuntimeError:
+            pass
+
+
+@pytest.mark.asyncio
+async def test_recycled_client_closed_after_bounded_drain(monkeypatch):
+    """The replaced client stays open through a bounded drain (in-flight
+    neighbours on it survive) and is aclosed after. RED pre-fix: aclosed
+    immediately, killing neighbours' requests."""
+    monkeypatch.setattr(public_market_data, "RECYCLED_CLIENT_DRAIN_SECONDS", 0.05)
+
+    class FakeClient:
+        def __init__(self):
+            self.is_closed = False
+            self.aclosed = asyncio.Event()
+
+        async def aclose(self):
+            self.is_closed = True
+            self.aclosed.set()
+
+    public_market_data.register_public_market_data_loop()
+    try:
+        loop = asyncio.get_running_loop()
+        old = FakeClient()
+        with public_market_data._public_http_client_lock:
+            public_market_data._PUBLIC_HTTP_CLIENTS[loop] = old
+        monkeypatch.setattr(
+            public_market_data, "_new_public_market_data_client", FakeClient
+        )
+        assert public_market_data._recycle_public_market_data_client() is True
+        assert old.is_closed is False  # drain window: neighbours survive
+        assert await asyncio.wait_for(old.aclosed.wait(), timeout=5)
+        assert old.is_closed is True
+    finally:
+        public_market_data.unregister_public_market_data_loop()
+        try:
+            await public_market_data.close_public_market_data_clients()
+        except RuntimeError:
+            pass
+
+
+@pytest.mark.asyncio
+async def test_shutdown_closes_pending_recycle_drain(monkeypatch):
+    """Shutdown must not wait out the drain: closing cancels pending drain
+    tasks and still closes the old client. RED pre-fix: no shutdown hook."""
+    monkeypatch.setattr(public_market_data, "RECYCLED_CLIENT_DRAIN_SECONDS", 3600.0)
+
+    class FakeClient:
+        def __init__(self):
+            self.is_closed = False
+            self.aclosed = asyncio.Event()
+
+        async def aclose(self):
+            self.is_closed = True
+            self.aclosed.set()
+
+    public_market_data.register_public_market_data_loop()
+    try:
+        loop = asyncio.get_running_loop()
+        old = FakeClient()
+        with public_market_data._public_http_client_lock:
+            public_market_data._PUBLIC_HTTP_CLIENTS[loop] = old
+        monkeypatch.setattr(
+            public_market_data, "_new_public_market_data_client", FakeClient
+        )
+        assert public_market_data._recycle_public_market_data_client() is True
+        assert old.is_closed is False
+        await asyncio.wait_for(
+            public_market_data.close_public_market_data_clients(), timeout=5
+        )
+        assert await asyncio.wait_for(old.aclosed.wait(), timeout=5)
+        assert old.is_closed is True
+    finally:
+        public_market_data.unregister_public_market_data_loop()
 
 
 @pytest.mark.asyncio

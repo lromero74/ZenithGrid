@@ -96,7 +96,7 @@ async def get_coinbase(db: AsyncSession = Depends(get_db)) -> CoinbaseClient:
         )
 
     # 2. Fall back to public (no-auth) API
-    from app.coinbase_api.public_market_data import PublicMarketDataClient
+    from app.coinbase_api.public_endpoints import PublicMarketDataClient
     return PublicMarketDataClient()
 
 
