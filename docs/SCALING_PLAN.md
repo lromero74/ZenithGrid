@@ -87,9 +87,10 @@ what increment 0 adds.
   same public endpoint more than once a second buys nothing (refresh floor 1 s). Our
   `BASE_URL` is `https://api.coinbase.com` (`public_market_data.py:58`). Our pacer totals ~5
   rps. Option (g), raising the pacer, stays gated on a measured step test on the real host
-  with 429 as the stop signal, never on docs alone. Only if measured capacity confirms
-  headroom does it buy at most ~2x, and it does not change
-  the §0.5 conclusion.
+  with 429 as the stop signal, never on docs alone. If the Advanced Trade limit turns
+  out to equal the Exchange figure (10 rps per IP), (g) could buy at most ~2x over our
+  ~5 rps pacer; the real headroom is unknown until the measured step test, and in no
+  case does it change the §0.5 conclusion.
 - WebSocket (`market_stream/connection.py:13`): channels are `market_trades`,
   `ticker`, `status`, `heartbeats` — there is **no candles channel**
   subscription today. `candle_builder.py:1` already builds deterministic
