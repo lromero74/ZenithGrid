@@ -597,7 +597,13 @@ class TestGetCurrentPrice:
         ) as ticker:
             first = asyncio.create_task(get_current_price("CACHE-USD"))
             second = asyncio.create_task(get_current_price("CACHE-USD"))
-            await asyncio.sleep(0)
+            # Wait until the shared fetch starts: the shielded single-flight
+            # fetch runs on a loop-owned task, so one bare yield no longer
+            # observes it. Bounded poll; the single-flight assertion stands.
+            for _ in range(100):
+                if ticker.await_count:
+                    break
+                await asyncio.sleep(0.01)
             ticker.assert_awaited_once_with("CACHE-USD")
             release.set()
             assert await asyncio.gather(first, second) == [pytest.approx(51.0), pytest.approx(51.0)]

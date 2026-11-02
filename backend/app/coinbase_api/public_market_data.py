@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from app.cache import api_cache
+from app.coinbase_api.public_request_health import _record_endpoint_request, set_queue_depth_provider
 from app.constants import (
     NEGATIVE_CACHE_TTL,
     PRICE_CACHE_TTL,
@@ -86,6 +87,18 @@ _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
+
+# Minute-line queue depth feeds public_request_health (kept separate so this
+# module stays under the file-size cap). Additive only, no pacing changes.
+
+
+def _ordinary_reservation_queue_depth() -> int:
+    """Current ordinary-reservation queue depth for the minute health line."""
+    with _rate_lock:
+        return len(_pending_ordinary_reservations)
+
+
+set_queue_depth_provider(_ordinary_reservation_queue_depth)
 
 
 def _new_public_market_data_client() -> httpx.AsyncClient:
@@ -518,6 +531,7 @@ async def _public_request(
     global _public_rate_limit_cooldown_until
 
     url = f"{BASE_URL}{endpoint}"
+    _record_endpoint_request(endpoint)  # minute telemetry bucket (additive)
     tier = TIER_PRIORITY if priority else public_request_tier.get()
     held = tier == TIER_HELD
 
@@ -679,10 +693,9 @@ async def _public_request(
                     raise
                 except httpx.HTTPStatusError as exc:
                     logger.error(
-                        "Public API HTTP %s for %s: %s",
-                        exc.response.status_code,
-                        endpoint,
-                        exc.response.text[:200],
+                        "Public API HTTP %s for %s (%s): %s",
+                        exc.response.status_code, endpoint,
+                        type(exc).__name__, exc.response.text[:200],
                     )
                     if exc.response.status_code == 400 and _DELISTED_PRODUCT_BODY in str(exc.response.text):
                         raise PublicProductNotFoundError(
@@ -693,7 +706,12 @@ async def _public_request(
                     raise
                 except Exception as exc:
                     if retry_on_failure and attempt == 0:
-                        logger.warning("Public API request failed (%s), retrying: %s", endpoint, exc)
+                        logger.warning(
+                            "Public API request failed (%s %s), retrying: %r",
+                            endpoint,
+                            type(exc).__name__,
+                            exc,
+                        )
                         await asyncio.sleep(0.5)
                         continue
                     raise

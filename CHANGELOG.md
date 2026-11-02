@@ -10,6 +10,24 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.2] - 2026-11-02
+
+### Fixed
+
+- When many pairs asked for the same market data at once (for example the full product list), the
+  first request giving up after its time budget also cancelled the shared fetch for everyone else,
+  so the data was never stored and the next request started over. The shared fetch now keeps
+  running when the first requester gives up, later requests join it instead of starting a second
+  one, and everyone who was waiting gets the result.
+
+### Changed
+
+- Market-data retry and timeout messages in the log now say what kind of failure it was (for
+  example a read timeout) instead of printing an empty message.
+- The trader now logs one health line a minute with how long the event loop was blocked, how many
+  public market-data requests of each kind were made, and how many are waiting in the queue, to
+  help find the cause of slow data refreshes. It changes nothing about how requests are paced.
+
 ## [v3.64.1] - 2026-11-02
 
 ### Fixed

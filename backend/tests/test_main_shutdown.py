@@ -61,3 +61,38 @@ async def test_cancel_task_propagates_unexpected_error():
     await asyncio.sleep(0)
     with pytest.raises(ValueError, match="boom"):
         await _cancel_task(task)
+
+
+@pytest.mark.asyncio
+async def test_probe_start_starts_task_and_stop_cancels_it():
+    """The minute health line must actually run in prod: start helper puts
+    a live probe task on the loop registry, stop helper cancels it and
+    clears the registry. (RED pre-fix: no helpers, probe never started.)"""
+    import app.main as main_module
+    from app.main import start_public_request_health_probe, stop_public_request_health_probe
+
+    assert main_module.public_request_health_task is None
+    task = start_public_request_health_probe()
+    try:
+        assert isinstance(task, asyncio.Task)
+        assert main_module.public_request_health_task is task
+        await asyncio.sleep(0)  # let it start (first tick is a 60s sleep)
+        assert not task.done()
+    finally:
+        await stop_public_request_health_probe()
+    assert task.done()
+    assert main_module.public_request_health_task is None
+
+
+@pytest.mark.asyncio
+async def test_probe_start_is_idempotent_while_running():
+    """Starting twice without stopping must not leak a second probe task."""
+    import app.main as main_module
+    from app.main import start_public_request_health_probe, stop_public_request_health_probe
+
+    first = start_public_request_health_probe()
+    try:
+        assert start_public_request_health_probe() is first
+    finally:
+        await stop_public_request_health_probe()
+    assert main_module.public_request_health_task is None

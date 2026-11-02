@@ -14,7 +14,7 @@ import os
 import threading
 import time
 from datetime import timedelta
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,10 @@ class SimpleCache:
         # Keyed by (id(loop), key) so Futures from different event loops never
         # share a slot — awaiting a Future from the wrong loop raises RuntimeError.
         self._in_flight: Dict[tuple, asyncio.Future] = {}
+        # Fire-and-forget background tasks (cache.set bridges): asyncio holds
+        # tasks weakly, so an unreferenced task can be GC'd before it runs.
+        # Discarded via done-callback when each task finishes.
+        self._background_tasks: Set[asyncio.Task] = set()
         # Negative cache: key -> monotonic expiry time
         self._not_found: Dict[str, float] = {}
 
@@ -153,40 +157,100 @@ class SimpleCache:
         if loop_key in self._in_flight:
             return await self._in_flight[loop_key]
 
-        # We're the first on this loop — create a future and fetch
+        # We're the first on this loop — create a future and fetch.
+        # The fetch runs as a loop-owned task awaited through a shield, so a
+        # leader killed by a wait_for budget does NOT kill the shared fetch:
+        # followers stay parked on the future until the task completes and
+        # still get the value (previously they got TimeoutError and the next
+        # caller restarted the whole fetch).
         future: asyncio.Future = loop.create_future()
         # Prevent "Future exception was never retrieved" when no concurrent
         # waiters exist — the caller handles the error via re-raise below.
         future.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
         self._in_flight[loop_key] = future
+        # ensure_future (not create_task) so any awaitable fetch_fn keeps
+        # working, not just coroutine functions.
+        fetch_task = asyncio.ensure_future(fetch_fn())
+
+        def _bridge(done_task: asyncio.Task) -> None:
+            if future.done():
+                # Leader already settled the future; consume the outcome so
+                # a failed task never warns about an unretrieved exception.
+                if not done_task.cancelled():
+                    done_task.exception()
+                return
+            try:
+                result = done_task.result()
+            except asyncio.CancelledError:
+                # The shared fetch itself died: followers must get a catchable
+                # error, not CancelledError (which looks like their own
+                # cancellation and slips past `except Exception` handlers at
+                # call sites) — the old single-flight contract.
+                future.set_exception(
+                    asyncio.TimeoutError(
+                        f"single-flight fetch for {key!r} cancelled; retry"
+                    )
+                )
+                return
+            except Exception as exc:
+                future.set_exception(exc)
+                return
+            # Leader is gone (cancelled) but the shared fetch succeeded: warm
+            # the cache for the next caller (scheduled before the follower
+            # wakeups below, so it lands first), then serve the followers.
+            # The set task is strongly referenced until done (see __init__).
+            if not loop.is_closed():
+                bg_task = loop.create_task(self.set(key, result, ttl_seconds))
+                self._background_tasks.add(bg_task)
+                bg_task.add_done_callback(self._background_tasks.discard)
+            future.set_result(result)
+
+        def _release_slot() -> None:
+            # Evict only our own generation: never drop a newer slot.
+            if self._in_flight.get(loop_key) is future:
+                self._in_flight.pop(loop_key, None)
+
+        _orig_bridge = _bridge
+
+        def _bridge_and_release(done_task: asyncio.Task) -> None:
+            try:
+                _orig_bridge(done_task)
+            finally:
+                _release_slot()
+
+        fetch_task.add_done_callback(_bridge_and_release)
 
         try:
-            result = await fetch_fn()
-            await self.set(key, result, ttl_seconds)
+            result = await asyncio.shield(fetch_task)
         except BaseException as exc:
             # The shared future must ALWAYS complete: a bare `except
             # Exception` misses CancelledError (BaseException), so a leader
             # killed by a wait_for budget left followers hanging on a
-            # never-completing future until their own budgets fired. Followers
-            # get a catchable error; the leader still propagates cancellation.
+            # never-completing future until their own budgets fired.
+            if isinstance(exc, asyncio.CancelledError):
+                # Leader cancelled: the shared task runs on; _bridge settles
+                # the future when it finishes. Re-raise for the leader.
+                raise
             if not future.done():
-                if isinstance(exc, asyncio.CancelledError):
-                    future.set_exception(
-                        asyncio.TimeoutError(
-                            f"single-flight fetch for {key!r} cancelled; retry"
-                        )
-                    )
-                elif isinstance(exc, Exception):
+                if isinstance(exc, Exception):
                     future.set_exception(exc)
                 else:
                     future.cancel()
             raise
         else:
             if not future.done():
+                # _bridge has not run yet (slow callback scheduling): settle
+                # here so the cache is warm before any follower resumes.
+                await self.set(key, result, ttl_seconds)
                 future.set_result(result)
             return result
         finally:
-            self._in_flight.pop(loop_key, None)
+            # Preserve single-flight for late arrivals: while the shared
+            # fetch is still running, keep the slot so a newcomer attaches
+            # to it instead of starting a second fetch. _bridge_and_release
+            # pops the slot (identity-checked) once the fetch settles.
+            if fetch_task.done():
+                self._in_flight.pop(loop_key, None)
 
 
 # Global cache instance
