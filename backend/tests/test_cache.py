@@ -332,6 +332,41 @@ class TestSimpleCacheGetOrFetch:
         assert await cache.get("key1") is None
         assert not cache._in_flight  # no stranded single-flight slots
 
+    @pytest.mark.asyncio
+    async def test_get_or_fetch_late_arrival_shares_running_fetch(self):
+        """A caller arriving after the leader was cancelled, while the
+        shared fetch still runs, must attach to it: exactly one fetch
+        call, late arrival served, cache warm. (RED pre-fix: the leader's
+        finally pops the slot, so the late arrival starts a 2nd fetch.)"""
+        cache = SimpleCache()
+        calls = 0
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_fetch():
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await release.wait()
+            return "v"
+
+        leader = asyncio.create_task(
+            cache.get_or_fetch("key1", slow_fetch, ttl_seconds=60)
+        )
+        await entered.wait()
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        late = asyncio.create_task(
+            cache.get_or_fetch("key1", slow_fetch, ttl_seconds=60)
+        )
+        await asyncio.sleep(0.05)  # let the late arrival attach
+        release.set()
+        assert await asyncio.wait_for(late, timeout=5) == "v"
+        assert calls == 1, f"single-flight broken: fetch ran {calls}x"
+        assert await cache.get("key1") == "v"
+        assert not cache._in_flight  # slot released once the fetch settled
+
 
 # ---------------------------------------------------------------------------
 # PersistentPortfolioCache

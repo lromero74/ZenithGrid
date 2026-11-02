@@ -190,7 +190,20 @@ class SimpleCache:
                 loop.create_task(self.set(key, result, ttl_seconds))
             future.set_result(result)
 
-        fetch_task.add_done_callback(_bridge)
+        def _release_slot() -> None:
+            # Evict only our own generation: never drop a newer slot.
+            if self._in_flight.get(loop_key) is future:
+                self._in_flight.pop(loop_key, None)
+
+        _orig_bridge = _bridge
+
+        def _bridge_and_release(done_task: asyncio.Task) -> None:
+            try:
+                _orig_bridge(done_task)
+            finally:
+                _release_slot()
+
+        fetch_task.add_done_callback(_bridge_and_release)
 
         try:
             result = await asyncio.shield(fetch_task)
@@ -217,7 +230,12 @@ class SimpleCache:
                 future.set_result(result)
             return result
         finally:
-            self._in_flight.pop(loop_key, None)
+            # Preserve single-flight for late arrivals: while the shared
+            # fetch is still running, keep the slot so a newcomer attaches
+            # to it instead of starting a second fetch. _bridge_and_release
+            # pops the slot (identity-checked) once the fetch settles.
+            if fetch_task.done():
+                self._in_flight.pop(loop_key, None)
 
 
 # Global cache instance
