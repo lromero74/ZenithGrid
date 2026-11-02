@@ -8,10 +8,13 @@ module never imports pacer state (no import cycles).
 """
 
 import asyncio
+import contextlib
+import contextvars
+import functools
 import logging
 import threading
 import time
-from typing import Callable
+from typing import Callable, Iterator
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +31,87 @@ _endpoint_minute_counts: dict[str, int] = {
     "products": 0,
     "other": 0,
 }
+
+# FIXED caller enum (T-incr0-caller-counters): bounded cardinality — no
+# product ids, no account ids, no user input in labels. Anything unknown or
+# oversized folds into CALLER_OTHER. Labels carry no account data (rule 12).
+CALLER_PAIR_PROCESSOR = "pair_processor"
+CALLER_STREAM_WARMUP = "stream_warmup"
+CALLER_STREAM_REPAIR = "stream_repair"
+CALLER_STREAM_CANONICAL = "stream_canonical"
+CALLER_GAP_REPAIR = "gap_repair"
+CALLER_DELIST_RISK = "delist_risk"
+CALLER_PAPER = "paper"
+CALLER_REBALANCE = "rebalance"
+CALLER_BUY_EXECUTOR = "buy_executor"
+CALLER_SELL_EXECUTOR = "sell_executor"
+CALLER_STREAM_PARITY = "stream_parity"
+CALLER_SIGNAL_PROCESSOR = "signal_processor"
+CALLER_ROUTER = "router"
+CALLER_OTHER = "other"
+CALLER_LABELS = frozenset(
+    {
+        CALLER_PAIR_PROCESSOR,
+        CALLER_STREAM_WARMUP,
+        CALLER_STREAM_REPAIR,
+        CALLER_STREAM_CANONICAL,
+        CALLER_GAP_REPAIR,
+        CALLER_DELIST_RISK,
+        CALLER_PAPER,
+        CALLER_REBALANCE,
+        CALLER_BUY_EXECUTOR,
+        CALLER_SELL_EXECUTOR,
+        CALLER_STREAM_PARITY,
+        CALLER_SIGNAL_PROCESSOR,
+        CALLER_ROUTER,
+        CALLER_OTHER,
+    }
+)
+_MAX_CALLER_LABEL_LEN = 32
+
+# Same pattern as public_request_tier in public_market_data: unlabelled => other.
+public_request_caller: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "public_request_caller", default=CALLER_OTHER
+)
+
+_caller_minute_counts: dict[tuple[str, str], int] = {}
+
+
+@contextlib.contextmanager
+def caller_scope(name: str) -> Iterator[None]:
+    """Label public requests made inside the block with a fixed caller name."""
+    label = (
+        name
+        if isinstance(name, str)
+        and len(name) <= _MAX_CALLER_LABEL_LEN
+        and name in CALLER_LABELS
+        else CALLER_OTHER
+    )
+    token = public_request_caller.set(label)
+    try:
+        yield
+    finally:
+        public_request_caller.reset(token)
+
+
+def with_caller(name: str) -> Callable:
+    """Decorate an async entry point so its public requests carry a label.
+
+    Same ContextVar as :func:`caller_scope` (one-line use on large entry
+    functions where wrapping the body would reindent everything); nested
+    scopes still win and restore correctly.
+    """
+
+    def decorate(fn: Callable) -> Callable:
+        @functools.wraps(fn)
+        async def wrapper(*args: object, **kwargs: object) -> object:
+            with caller_scope(name):
+                return await fn(*args, **kwargs)
+
+        return wrapper
+
+    return decorate
+
 
 _queue_depth_provider: Callable[[], int] = lambda: 0
 _pool_stats_provider: Callable[[], dict] = lambda: {
@@ -64,8 +148,11 @@ def _endpoint_class(endpoint: str) -> str:
 
 def _record_endpoint_request(endpoint: str) -> None:
     """Count one public request into the current minute bucket."""
+    cls = _endpoint_class(endpoint)
     with _endpoint_telemetry_lock:
-        _endpoint_minute_counts[_endpoint_class(endpoint)] += 1
+        _endpoint_minute_counts[cls] += 1
+        key = (public_request_caller.get(), cls)
+        _caller_minute_counts[key] = _caller_minute_counts.get(key, 0) + 1
 
 
 def _snapshot_endpoint_minute() -> dict[str, int]:
@@ -77,13 +164,54 @@ def _snapshot_endpoint_minute() -> dict[str, int]:
         return snapshot
 
 
+def _snapshot_caller_minute() -> dict[tuple[str, str], int]:
+    """Snapshot and reset the per-(caller, class) minute bucket."""
+    with _endpoint_telemetry_lock:
+        snapshot = dict(_caller_minute_counts)
+        _caller_minute_counts.clear()
+        return snapshot
+
+
+class HealthLine(str):
+    """Minute line plus the exact per-(caller, class) dict for tests."""
+
+    callers: dict[tuple[str, str], int]
+
+
+_TOP_CALLERS_ON_LINE = 5
+
+
+def _format_caller_breakdown(
+    snapshot: dict[tuple[str, str], int],
+) -> str:
+    """Compact per-caller totals; tail callers fold into 'other'."""
+    totals: dict[str, int] = {}
+    for (caller, _cls), count in snapshot.items():
+        totals[caller] = totals.get(caller, 0) + count
+    ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+    head, tail = ranked[:_TOP_CALLERS_ON_LINE], ranked[_TOP_CALLERS_ON_LINE:]
+    parts = [f"{caller}:{count}" for caller, count in head]
+    rest = sum(count for _, count in tail)
+    if rest:
+        merged = next(
+            (i for i, part in enumerate(parts) if part.startswith("other:")), None
+        )
+        if merged is None:
+            parts.append(f"other:{rest}")
+        else:
+            caller, count = head[merged]
+            parts[merged] = f"other:{count + rest}"
+    return ",".join(parts)
+
+
 async def log_public_request_health(
     sample_delay: float = 1.0,
     lag_warning_threshold: float = 2.0,
 ) -> str:
     """Log one health line: loop-lag sample, per-class minute counts, the
-    ordinary-reservation queue depth, and pooled-connection stats. Returns
-    the minute line.
+    per-caller breakdown, the ordinary-reservation queue depth, and
+    pooled-connection stats. Returns the minute line (a HealthLine: str
+    with the exact per-(caller, class) dict on .callers).
 
     Emitted at WARNING: prod leaves LOG_LEVEL unset, where the root level
     stays WARNING and an INFO line would be dropped. The lag sample sleeps
@@ -104,10 +232,12 @@ async def log_public_request_health(
         )
     queue_depth = _queue_depth_provider()
     counts = _snapshot_endpoint_minute()
+    callers = _snapshot_caller_minute()
     pool = _pool_stats_provider()
-    line = (
+    line = HealthLine(
         "Public request health: loop-lag %.2fs, minute counts "
-        "ticker=%d candles=%d products=%d other=%d, ordinary_queue_depth=%d, "
+        "ticker=%d candles=%d products=%d other=%d, callers=%s, "
+        "ordinary_queue_depth=%d, "
         "pool_in_use=%d pool_idle=%d loops=%d, active_tickets=%d, client_recycles=%d"
         % (
             lag,
@@ -115,6 +245,7 @@ async def log_public_request_health(
             counts["candles"],
             counts["products"],
             counts["other"],
+            _format_caller_breakdown(callers),
             queue_depth,
             pool["pool_in_use"],
             pool["pool_idle"],
@@ -123,6 +254,7 @@ async def log_public_request_health(
             pool["client_recycles"],
         )
     )
+    line.callers = callers
     logger.warning(line)
     return line
 

@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.coinbase_api.public_request_health import CALLER_PAIR_PROCESSOR, with_caller
 from app.constants import compute_pair_processing_delay
 from app.models import Bot
 from app.services.candle_requirements import BATCH_CANDLE_REQUIREMENTS
@@ -479,6 +480,7 @@ def _update_position_errors(open_positions: list, failed_pairs: dict, successful
             logger.info(f"  🧹 Cleared {cleared_count} stale error(s) from positions")
 
 
+@with_caller(CALLER_PAIR_PROCESSOR)
 async def process_bot_batch(
     monitor, db: AsyncSession, bot: Bot, trading_pairs: List[str], strategy: Any, skip_ai_analysis: bool = False,
     account_eligible: bool | None = None,

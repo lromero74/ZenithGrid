@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import api_cache
 from app.coinbase_api.public_market_data import held_position_requests
+from app.coinbase_api.public_request_health import CALLER_PAIR_PROCESSOR, with_caller
 from app.config import settings
 from app.constants import KNOWN_DEAD_HELD_REPROBE_SECONDS, KNOWN_DEAD_PAIR_COOLDOWN_SECONDS
 from app.models import Bot, Position
@@ -785,6 +786,7 @@ async def _resolve_account_eligibility(db: AsyncSession, bot: Bot, account_eligi
     return eligible
 
 
+@with_caller(CALLER_PAIR_PROCESSOR)
 async def process_bot_pair(
     monitor, db: AsyncSession, bot: Bot, product_id: str,
     pre_analyzed_signal=None, pair_data=None, commit=True,

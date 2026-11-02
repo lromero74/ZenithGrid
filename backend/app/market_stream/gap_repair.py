@@ -10,10 +10,24 @@ from typing import Any
 
 from app.coinbase_api.public_endpoints import get_candles_strict
 from app.coinbase_api.public_market_data import PublicRateLimitError
+from app.coinbase_api.public_request_health import (
+    CALLER_STREAM_CANONICAL,
+    CALLER_STREAM_PARITY,
+    CALLER_STREAM_REPAIR,
+    caller_scope,
+)
 from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles
 from app.utils.candle_utils import MAX_COINBASE_CANDLES_PER_REQUEST, SYNTHETIC_TIMEFRAMES, TIMEFRAME_MAP
+
+# Budget owner -> caller label: every backfill fetch is attributed at the
+# single permit choke point (_fetch_with_permit).
+_BACKFILL_OWNER_CALLERS = {
+    "repair": CALLER_STREAM_REPAIR,
+    "canonical": CALLER_STREAM_CANONICAL,
+    "parity": CALLER_STREAM_PARITY,
+}
 
 MAX_LEARNED_COARSE_SEEDS = 5_000
 
@@ -172,7 +186,12 @@ class BoundedCandleBackfill:
             if self.request_permit is not None:
                 await self.request_permit(self.request_owner)
             try:
-                return await self.fetch_candles(product_id, start, end, timeframe)
+                with caller_scope(
+                    _BACKFILL_OWNER_CALLERS.get(
+                        self.request_owner, CALLER_STREAM_REPAIR
+                    )
+                ):
+                    return await self.fetch_candles(product_id, start, end, timeframe)
             except PublicRateLimitError:
                 if self.rate_limit_observer is not None:
                     self.rate_limit_observer()
