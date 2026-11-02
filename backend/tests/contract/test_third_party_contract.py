@@ -217,7 +217,7 @@ async def test_coinbase_public_products():
 
 
 async def test_coinbase_public_price():
-    from app.coinbase_api import public_market_data as pmd
+    from app.coinbase_api import public_endpoints as pmd
 
     prices = await _call(COINBASE, pmd.bulk_prices_for_products(["BTC-USD", "ETH-USD"]))
 
@@ -229,7 +229,7 @@ async def test_coinbase_public_price():
 
 
 async def test_coinbase_public_candles():
-    from app.coinbase_api import public_market_data as pmd
+    from app.coinbase_api import public_endpoints as pmd
 
     now = int(time.time())
     start = now - 2 * 3600
@@ -254,7 +254,7 @@ async def test_coinbase_public_candles():
 
 
 async def test_coinbase_public_orderbook():
-    from app.coinbase_api import public_market_data as pmd
+    from app.coinbase_api import public_endpoints as pmd
 
     book = await _call(COINBASE, pmd.get_product_book("BTC-USD", limit=10))
 

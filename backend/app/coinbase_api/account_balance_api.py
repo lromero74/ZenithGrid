@@ -746,7 +746,7 @@ async def calculate_market_budget(
             # on cold cache. Bulk fetch is ~1 call, independent of N.
             # Fall back to per-product on empty bulk result (e.g. if
             # the public endpoint fails and returns {}).
-            from app.coinbase_api.public_market_data import (
+            from app.coinbase_api.public_endpoints import (
                 bulk_prices_for_products,
             )
             price_map = await bulk_prices_for_products(unique_products)

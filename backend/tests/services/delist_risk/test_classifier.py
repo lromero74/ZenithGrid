@@ -303,13 +303,13 @@ async def test_book_context_passed_through_to_metrics(db_session):
 async def test_absent_from_catalog_coin_gets_flagged(db_session):
     """A coin gone from the catalog is flagged even with no volume data —
     catalog absence IS data (fail-closed the other way would hide delists)."""
-    from app.coinbase_api import public_endpoints, public_market_data
+    from app.coinbase_api import public_endpoints
     from app.services.delist_risk.metrics import (
         BookContext, compute_coin_metrics, is_metric_candidate,
     )
     with patch.object(public_endpoints, "get_product_stats",
                       AsyncMock(side_effect=RuntimeError("404"))), \
-         patch.object(public_market_data, "get_current_price",
+         patch.object(public_endpoints, "get_current_price",
                       AsyncMock(side_effect=RuntimeError("404"))):
         m = await compute_coin_metrics(
             "GONE-USD", book_ctx=BookContext(symbol="GONE", absent_from_catalog=True), supply=None)

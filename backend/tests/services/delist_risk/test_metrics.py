@@ -158,11 +158,13 @@ async def test_book_context_empty_symbols_skips_fetch():
 async def test_compute_sets_has_data_from_24h_volume():
     with patch.object(mod.public_endpoints, "get_product_stats",
                       AsyncMock(return_value={"volume_24h": 100.0})), \
-         patch.object(mod.public_market_data, "get_current_price", AsyncMock(return_value=200.0)), \
+         patch.object(mod.public_endpoints, "get_current_price",
+                      AsyncMock(return_value=200.0)) as mock_price, \
          patch.object(mod.public_endpoints, "get_candles", AsyncMock(return_value=[])), \
          patch.object(mod.public_market_data, "get_ticker",
                       AsyncMock(return_value={"best_bid": "199", "best_ask": "201"})):
         m = await mod.compute_coin_metrics("FOO-USD")
+        mock_price.assert_awaited_once()  # mock effective, not bypassed
     assert m.has_data is True
     assert m.volume_24h_usd == pytest.approx(20_000.0)   # 100 base * $200
     assert m.spread_pct == pytest.approx(1.0, abs=0.05)
@@ -186,11 +188,13 @@ async def test_compute_attaches_collapse_signals_without_changing_candidate_scre
                 "volume": 1_000_000.0} for i in range(150)]
     with patch.object(mod.public_endpoints, "get_product_stats",
                       AsyncMock(return_value={"volume_24h": 1_000_000.0})), \
-         patch.object(mod.public_market_data, "get_current_price", AsyncMock(return_value=1.0)), \
+         patch.object(mod.public_endpoints, "get_current_price",
+                      AsyncMock(return_value=1.0)) as mock_price, \
          patch.object(mod.public_endpoints, "get_candles", AsyncMock(return_value=candles)), \
          patch.object(mod.public_market_data, "get_ticker",
                       AsyncMock(return_value={"best_bid": "0.999", "best_ask": "1.001"})):
         m = await mod.compute_coin_metrics("FALL-USD")
+        mock_price.assert_awaited_once()  # mock effective, not bypassed
     assert m.collapse is not None and "ath_drawdown" in m.collapse.signals
     import dataclasses
     assert is_metric_candidate(m) == is_metric_candidate(dataclasses.replace(m, collapse=None))
