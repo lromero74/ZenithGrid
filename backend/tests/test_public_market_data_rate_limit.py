@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.coinbase_api import public_market_data
+from app.coinbase_api import public_market_data, public_request_health
 
 
 @pytest.fixture(autouse=True)
@@ -153,7 +153,7 @@ async def test_http_status_error_log_names_exception_class(caplog):
 
 def test_endpoint_class_mapping():
     """Endpoint -> telemetry class mapping for the per-minute line."""
-    classify = public_market_data._endpoint_class
+    classify = public_request_health._endpoint_class
     assert classify("/api/v3/brokerage/market/products/ETH-USD/ticker") == "ticker"
     assert classify("/api/v3/brokerage/market/products/ETH-USD/candles") == "candles"
     assert classify("/api/v3/brokerage/market/products") == "products"
@@ -167,17 +167,20 @@ async def test_minute_line_logs_counts_and_queue_depth(caplog):
     reservation queue depth, then resets the buckets."""
     import logging
 
-    public_market_data._record_endpoint_request(
+    # Reset first: other tests in the same process also record requests into
+    # the shared minute bucket (seen as ticker=2 in the full suite).
+    public_request_health._snapshot_endpoint_minute()
+    public_request_health._record_endpoint_request(
         "/api/v3/brokerage/market/products/ETH-USD/ticker"
     )
-    public_market_data._record_endpoint_request(
+    public_request_health._record_endpoint_request(
         "/api/v3/brokerage/market/products/ETH-USD/candles"
     )
-    with caplog.at_level(logging.INFO, logger="app.coinbase_api.public_market_data"):
-        line = await public_market_data.log_public_request_health(sample_delay=0.0)
+    with caplog.at_level(logging.INFO, logger="app.coinbase_api.public_request_health"):
+        line = await public_request_health.log_public_request_health(sample_delay=0.0)
     assert "ticker=1" in line and "candles=1" in line
     assert "ordinary_queue_depth=" in line
-    after = public_market_data._snapshot_endpoint_minute()
+    after = public_request_health._snapshot_endpoint_minute()
     assert sum(after.values()) == 0, "buckets must reset after the minute line"
 
 
@@ -186,8 +189,8 @@ async def test_loop_lag_overshoot_warns(caplog):
     """A loop-lag sample overshooting the threshold warns immediately."""
     import logging
 
-    with caplog.at_level(logging.WARNING, logger="app.coinbase_api.public_market_data"):
-        await public_market_data.log_public_request_health(
+    with caplog.at_level(logging.WARNING, logger="app.coinbase_api.public_request_health"):
+        await public_request_health.log_public_request_health(
             sample_delay=0.0, lag_warning_threshold=-1.0
         )
     assert any("loop-lag" in record.getMessage() for record in caplog.records)
