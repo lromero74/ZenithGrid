@@ -338,16 +338,16 @@ called by name in the same chain. A route with no marker found within depth 4 is
 
 ### Reclassified
 
-- **`POST /api/positions/panic-sell` (panic_sell_router.py:152): moves from UNVERIFIED to ii-b, LIVE-MUTATING, pinned (iii).**
+- **`POST /api/positions/panic-sell` (panic_sell_router.py:152): moves from UNVERIFIED to ii-b, LIVE-MUTATING, pinned, not in iii.**
   The handler only starts `_run_panic_sell` (background task). That task runs `_execute_panic_sell` -> `_phase_close_positions`
   -> `_close_positions_by_sell`, which calls `get_exchange_client_for_account`, `cancel_pending_orders_on_exchange`, and
   `exchange.get_current_price` before market-selling. Verified by reading the file, not by the automated walk, which did not follow
   the background-task launch. Pin reason: TRADING_PATH owner rule.
-- **`POST /api/bots/{bot_id}/start` and `.../force-run`: ii-d (engine counterpart), pinned (iii).** No live-client marker within depth 4.
+- **`POST /api/bots/{bot_id}/start` and `.../force-run`: ii-d (engine counterpart), pinned, not in iii.** No live-client marker within depth 4.
   `force_run_bot` only sets a flag for the next monitor cycle (bot_control_router.py:127, "Will execute on next monitor cycle").
   Live trading happens in the monitor, so these need the monitor counterpart before any unpin. Pin reason: TRADING_PATH owner rule.
-- **`POST /api/positions/resize-all-budgets` and `.../resize-budget`: (i)-candidate with no marker within depth 4, pinned (iii).** Pin reason: TRADING_PATH owner rule. Whether the budget change affects live sizing was not traced beyond the handler's callees.
-- **`PUT /api/bots/rebalancer`: ii-d, pinned (iii).** No marker within depth 4, but the ledger comment says the config drives live trading. That is stateful config, so it needs the engine counterpart before unpin.
+- **`POST /api/positions/resize-all-budgets` and `.../resize-budget`: (i)-candidate with no marker within depth 4, pinned, not in iii.** Pin reason: TRADING_PATH owner rule. Whether the budget change affects live sizing was not traced beyond the handler's callees.
+- **`PUT /api/bots/rebalancer`: ii-d, pinned, not in iii.** No marker within depth 4, but the ledger comment says the config drives live trading. That is stateful config, so it needs the engine counterpart before unpin.
 - **`POST /api/bots/so-condition-preview`, `PUT /api/positions/soft-block-config`, `GET /api/untradable-positions`, `GET /api/blacklist/collapse-risk`, `GET /api/positions/blacklisted/by-account`, `GET /api/positions/exit-progress/by-account`:** no marker within depth 4. Stay (i)-candidates. soft-block-config still gates trading as a config write.
 - **`GET`/`PUT /api/accounts/{account_id}/blacklist-liquidation-settings`:** no marker within depth 4. The pair stays together under the settings rule (ii-d precedent). The PUT may affect liquidation behavior, which was not traced beyond depth 4.
 
