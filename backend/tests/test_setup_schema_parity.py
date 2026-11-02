@@ -36,6 +36,11 @@ def test_create_all_on_sqlite_creates_every_model_table():
         missing = model_tables - created
         assert not missing, f"create_all did not create model tables: {sorted(missing)}"
         assert len(created) >= 60, f"expected the full schema, only {len(created)} tables created"
+        indexes = {
+            index["name"]: tuple(index["column_names"])
+            for index in inspect(engine).get_indexes("trades")
+        }
+        assert indexes.get("ix_trades_order_id_position_id") == ("order_id", "position_id")
     finally:
         engine.dispose()
 
