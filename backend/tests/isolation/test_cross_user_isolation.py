@@ -360,9 +360,9 @@ class TestBalancesIsolation:
     async def test_paper_balances_are_own_only(self, db_session, two_user_world):
         from app.services.portfolio_aggregate_service import get_account_balances
         w = two_user_world
-        with patch("app.coinbase_api.public_market_data.get_current_price",
+        with patch("app.coinbase_api.public_endpoints.get_current_price",
                    new_callable=AsyncMock, return_value=0.05), \
-             patch("app.coinbase_api.public_market_data.get_btc_usd_price",
+             patch("app.coinbase_api.public_endpoints.get_btc_usd_price",
                    new_callable=AsyncMock, return_value=100000.0):
             result = await get_account_balances(
                 db_session, w["b"], account_id=w["b_paper"].id)

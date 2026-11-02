@@ -314,8 +314,8 @@ class PaperTradingClient(ExchangeClient):
             return price
 
         try:
-            from app.coinbase_api import public_market_data
-            price = await public_market_data.get_current_price(product_id)
+            from app.coinbase_api import public_endpoints
+            price = await public_endpoints.get_current_price(product_id)
         except Exception as e:
             self._warn_throttled(product_id, f"Public API price fetch failed for {product_id}: {e}")
             _note_price_outcome(product_id, error=e)
@@ -564,8 +564,8 @@ class PaperTradingClient(ExchangeClient):
             return await self.real_client.get_btc_usd_price()
 
         try:
-            from app.coinbase_api import public_market_data
-            return await public_market_data.get_btc_usd_price()
+            from app.coinbase_api import public_endpoints
+            return await public_endpoints.get_btc_usd_price()
         except Exception as e:
             logger.warning(f"Public API BTC-USD price fetch failed: {e}")
             return 0.0
@@ -576,8 +576,8 @@ class PaperTradingClient(ExchangeClient):
             return await self.real_client.get_eth_usd_price()
 
         try:
-            from app.coinbase_api import public_market_data
-            return await public_market_data.get_eth_usd_price()
+            from app.coinbase_api import public_endpoints
+            return await public_endpoints.get_eth_usd_price()
         except Exception as e:
             logger.warning(f"Public API ETH-USD price fetch failed: {e}")
             return 0.0
@@ -713,7 +713,7 @@ class PaperTradingClient(ExchangeClient):
         if not priceable:
             return 0.0
 
-        from app.coinbase_api.public_market_data import bulk_prices_for_products
+        from app.coinbase_api.public_endpoints import bulk_prices_for_products
 
         total = 0.0
         primary_map = await bulk_prices_for_products(
@@ -862,7 +862,7 @@ class PaperTradingClient(ExchangeClient):
             # accumulate these fast) the serial version turned a bots-page
             # load into 10+ seconds. Mirrors the real-Coinbase path's
             # calculate_market_budget in app.coinbase_api.account_balance_api.
-            from app.coinbase_api.public_market_data import bulk_prices_for_products
+            from app.coinbase_api.public_endpoints import bulk_prices_for_products
 
             unique_products = list({pos.product_id for pos in priced_positions if pos.product_id})
             price_map = await bulk_prices_for_products(unique_products)

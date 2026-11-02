@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.cache import SimpleCache
 from app.utils.candle_utils import fill_candle_gaps
-from app.coinbase_api.public_market_data import bulk_prices_for_products
+from app.coinbase_api.public_endpoints import bulk_prices_for_products
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.constants import CANDLE_CACHE_TTL, CANDLE_CACHE_DEFAULT_TTL
