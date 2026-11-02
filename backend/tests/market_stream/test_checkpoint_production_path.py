@@ -646,3 +646,68 @@ async def test_shape5_shared_interior_order_vectors_divert_and_heal(redis_server
         )
     finally:
         await client.aclose()
+
+
+async def test_per_path_timers_split_incremental_and_full(redis_server, monkeypatch):
+    """Labeled per-path timers (T-checkpoint-instrumentation): steady
+    incremental closes record only incr time; a cold full-send records
+    only full time. Additive keys; legacy eval_usec_total untouched."""
+    import redis.asyncio as redis_async
+
+    import app.market_stream.checkpoint as checkpoint_module
+    from app.market_stream.checkpoint import CandleCheckpointStore
+    from app.market_stream.pipeline import StreamCandlePipeline
+
+    monkeypatch.setenv("ZENITH_PY_INCREMENTAL_CHECKPOINT", "1")
+    monkeypatch.setattr(checkpoint_module, "forced_heal_offset", lambda *args: 10**9)
+    client = redis_async.Redis(host="127.0.0.1", port=redis_server, decode_responses=True)
+    try:
+        await client.flushall()
+        store = CandleCheckpointStore(redis=client)
+        pipeline = StreamCandlePipeline(redis=client, checkpoint_store=store)
+        series = ("PROD-USD", "ONE_MINUTE")
+        pipeline.store.set_requirement(*series, 1460)
+        capacity = pipeline.store.capacity(*series)
+        store.set_history_capacities({series: capacity})
+        seed = tuple(_candle(BASE + tick * 60, "100.0") for tick in range(5))
+        await store.save_checkpoints((seed[-1],), histories={series: seed})
+        cold = store.incremental_telemetry()
+        assert cold["eval_usec_full_count"] > 0, cold
+        assert cold["eval_usec_incr_count"] == 0, cold
+        for tick in range(5, 35):
+            candle = _candle(BASE + tick * 60, "100.0")
+            assert pipeline.store.append(candle) is not None
+            pipeline._queue_checkpoints([candle])
+            await pipeline.flush_checkpoints()
+        steady = store.incremental_telemetry()
+        assert steady["eval_usec_incr_count"] > cold["eval_usec_incr_count"], steady
+        assert steady["eval_usec_incr_total"] >= steady["eval_usec_incr_count"], steady
+        # Steady closes may divert (fallback path) without healing; both
+        # paths must stay self-consistent and sum within the legacy total.
+        assert steady["eval_usec_full_total"] >= steady["eval_usec_full_count"], steady
+        assert (
+            steady["eval_usec_incr_total"] + steady["eval_usec_full_total"]
+            <= steady["eval_usec_total"]
+        ), steady
+    finally:
+        await client.aclose()
+
+
+def test_record_path_usec_attributes_and_skips_sets():
+    """Pure unit test for the attribution helper: per-op amortized split,
+    SET ops excluded, empty batch safe."""
+    from app.market_stream.checkpoint import CandleCheckpointStore
+
+    store = CandleCheckpointStore.__new__(CandleCheckpointStore)
+    store._incr = {
+        "eval_usec_incr_total": 0, "eval_usec_incr_count": 0,
+        "eval_usec_full_total": 0, "eval_usec_full_count": 0,
+    }
+    store._record_path_usec(["incr", "incr", "full", "set"], 100)
+    assert store._incr["eval_usec_incr_total"] == 50
+    assert store._incr["eval_usec_incr_count"] == 2
+    assert store._incr["eval_usec_full_total"] == 25
+    assert store._incr["eval_usec_full_count"] == 1
+    store._record_path_usec([], 100)
+    assert store._incr["eval_usec_incr_count"] == 2
+    assert store._incr["eval_usec_full_count"] == 1
