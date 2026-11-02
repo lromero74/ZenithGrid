@@ -954,13 +954,15 @@ class TestMarketDataDelegation:
         mock_module.PublicProductNotFoundError = PublicProductNotFoundError
         mock_module.get_candles = AsyncMock(side_effect=err)
         with (
-            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(
+                public_market_data=mock_module, public_endpoints=mock_module)}),
             patch.object(repair_coordination, "dead_product_tracker", tracker),
         ):
             # Re-raised, not swallowed to []: an empty result reads as "quiet but
             # alive" to the repair loop, which would clear the strike every cycle.
             with pytest.raises(PublicProductNotFoundError):
                 await client.get_candles("GRT-BTC", 1000, 2000, "ONE_MINUTE")
+            mock_module.get_candles.assert_awaited_once()
         assert tracker.confirmed("GRT-BTC")
 
     @pytest.mark.asyncio
@@ -976,10 +978,13 @@ class TestMarketDataDelegation:
         mock_module.PublicProductNotFoundError = PublicProductNotFoundError
         mock_module.get_candles = AsyncMock(side_effect=TimeoutError("timed out"))
         with (
-            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(public_market_data=mock_module)}),
+            patch.dict("sys.modules", {"app.coinbase_api": MagicMock(
+                public_market_data=mock_module, public_endpoints=mock_module)}),
             patch.object(repair_coordination, "dead_product_tracker", tracker),
         ):
             assert await client.get_candles("BTC-USD", 1000, 2000, "ONE_MINUTE") == []
+            # Non-vacuous: the mock (not a real call path) produced the [].
+            mock_module.get_candles.assert_awaited_once()
         assert not tracker.confirmed("BTC-USD")
 
     @pytest.mark.asyncio
