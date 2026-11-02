@@ -413,7 +413,7 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_product_delegates(self):
-        """get_product delegates to public_market_data.get_product."""
+        """get_product delegates to public_endpoints.get_product."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
         with patch("app.coinbase_api.public_market_data.get_product", new_callable=AsyncMock) as mock:
@@ -436,7 +436,7 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_ticker_delegates(self):
-        """get_ticker delegates to public_market_data.get_ticker."""
+        """get_ticker delegates to public_endpoints.get_ticker."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
         with patch("app.coinbase_api.public_market_data.get_ticker", new_callable=AsyncMock) as mock:
@@ -448,7 +448,7 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_current_price_delegates(self):
-        """get_current_price delegates to public_market_data.get_current_price."""
+        """get_current_price delegates to public_endpoints.get_current_price."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
         with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
@@ -506,10 +506,10 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_product_stats_delegates(self):
-        """get_product_stats delegates to public_market_data.get_product_stats."""
+        """get_product_stats delegates to public_endpoints.get_product_stats."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_product_stats", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_product_stats", new_callable=AsyncMock) as mock:
             mock.return_value = {"volume_24h": "1234.5", "high_24h": "51000"}
             result = await client.get_product_stats("BTC-USD")
 
@@ -518,10 +518,10 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_candles_delegates(self):
-        """get_candles delegates to public_market_data.get_candles."""
+        """get_candles delegates to public_endpoints.get_candles."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_candles", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_candles", new_callable=AsyncMock) as mock:
             mock.return_value = [{"open": "50000", "close": "51000"}]
             result = await client.get_candles("BTC-USD", 1000, 2000, "ONE_HOUR")
 
@@ -533,7 +533,7 @@ class TestMarketDataDelegation:
         """get_candles defaults to FIVE_MINUTE granularity."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_candles", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_candles", new_callable=AsyncMock) as mock:
             mock.return_value = []
             await client.get_candles("ETH-USD", 100, 200)
 
@@ -541,10 +541,10 @@ class TestMarketDataDelegation:
 
     @pytest.mark.asyncio
     async def test_get_product_book_delegates(self):
-        """get_product_book delegates to public_market_data.get_product_book."""
+        """get_product_book delegates to public_endpoints.get_product_book."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_product_book", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_product_book", new_callable=AsyncMock) as mock:
             mock.return_value = {"bids": [], "asks": []}
             result = await client.get_product_book("BTC-USD", limit=25)
 

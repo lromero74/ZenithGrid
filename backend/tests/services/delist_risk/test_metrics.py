@@ -156,10 +156,10 @@ async def test_book_context_empty_symbols_skips_fetch():
 
 @pytest.mark.asyncio
 async def test_compute_sets_has_data_from_24h_volume():
-    with patch.object(mod.public_market_data, "get_product_stats",
+    with patch.object(mod.public_endpoints, "get_product_stats",
                       AsyncMock(return_value={"volume_24h": 100.0})), \
          patch.object(mod.public_market_data, "get_current_price", AsyncMock(return_value=200.0)), \
-         patch.object(mod.public_market_data, "get_candles", AsyncMock(return_value=[])), \
+         patch.object(mod.public_endpoints, "get_candles", AsyncMock(return_value=[])), \
          patch.object(mod.public_market_data, "get_ticker",
                       AsyncMock(return_value={"best_bid": "199", "best_ask": "201"})):
         m = await mod.compute_coin_metrics("FOO-USD")
@@ -171,7 +171,7 @@ async def test_compute_sets_has_data_from_24h_volume():
 @pytest.mark.asyncio
 async def test_compute_no_stats_leaves_has_data_false():
     """Failure: stats endpoint down → has_data False (no false flag downstream)."""
-    with patch.object(mod.public_market_data, "get_product_stats",
+    with patch.object(mod.public_endpoints, "get_product_stats",
                       AsyncMock(side_effect=RuntimeError("api down"))):
         m = await mod.compute_coin_metrics("BAR-USD")
     assert m.has_data is False
@@ -184,10 +184,10 @@ async def test_compute_attaches_collapse_signals_without_changing_candidate_scre
     day = 86_400
     candles = [{"start": i * day, "close": 10.0 - 9.0 * i / 119 if i < 120 else 1.0,
                 "volume": 1_000_000.0} for i in range(150)]
-    with patch.object(mod.public_market_data, "get_product_stats",
+    with patch.object(mod.public_endpoints, "get_product_stats",
                       AsyncMock(return_value={"volume_24h": 1_000_000.0})), \
          patch.object(mod.public_market_data, "get_current_price", AsyncMock(return_value=1.0)), \
-         patch.object(mod.public_market_data, "get_candles", AsyncMock(return_value=candles)), \
+         patch.object(mod.public_endpoints, "get_candles", AsyncMock(return_value=candles)), \
          patch.object(mod.public_market_data, "get_ticker",
                       AsyncMock(return_value={"best_bid": "0.999", "best_ask": "1.001"})):
         m = await mod.compute_coin_metrics("FALL-USD")

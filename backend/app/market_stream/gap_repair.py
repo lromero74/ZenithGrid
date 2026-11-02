@@ -8,7 +8,8 @@ from decimal import Decimal, InvalidOperation
 from functools import partial
 from typing import Any
 
-from app.coinbase_api.public_market_data import PublicRateLimitError, get_candles_strict
+from app.coinbase_api.public_endpoints import get_candles_strict
+from app.coinbase_api.public_market_data import PublicRateLimitError
 from app.market_stream.models import ClosedCandle, is_valid_product_id
 from app.market_stream.candle_store import CandleStore
 from app.market_stream.rollups import rollup_closed_candles

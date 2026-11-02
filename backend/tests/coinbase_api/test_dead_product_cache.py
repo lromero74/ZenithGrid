@@ -18,10 +18,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
 from app.coinbase_api import public_market_data as pmd
+from app.coinbase_api.public_endpoints import get_candles, get_candles_strict
 from app.coinbase_api.public_market_data import (
     CandleCoverageUnavailable,
-    get_candles,
-    get_candles_strict,
     get_product,
     get_ticker,
 )
