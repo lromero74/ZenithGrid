@@ -89,8 +89,9 @@ what increment 0 adds.
   rps. Option (g), raising the pacer, stays gated on a measured step test on the real host
   with 429 as the stop signal, never on docs alone. If the Advanced Trade limit turns
   out to equal the Exchange figure (10 rps per IP), (g) could buy at most ~2x over our
-  ~5 rps pacer; the real headroom is unknown until the measured step test, and in no
-  case does it change the §0.5 conclusion.
+  ~5 rps pacer; the real headroom is unknown until the measured step test. Under the
+  10 rps assumption (g) cannot close the §0.5 gap, so the §0.5 conclusion holds; without a
+  verified or measured ceiling, that conclusion is conditional on the assumption.
 - WebSocket (`market_stream/connection.py:13`): channels are `market_trades`,
   `ticker`, `status`, `heartbeats` — there is **no candles channel**
   subscription today. `candle_builder.py:1` already builds deterministic
