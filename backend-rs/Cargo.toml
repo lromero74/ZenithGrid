@@ -66,6 +66,14 @@ http-body-util = "0.1"
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
+
 [profile.release]
 lto = "thin"
 codegen-units = 4
