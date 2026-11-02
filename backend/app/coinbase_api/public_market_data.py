@@ -185,30 +185,33 @@ def _recycle_public_market_data_client() -> bool:
     return True
 
 
-def _public_pool_stats() -> dict[str, int]:
-    """Best-effort pooled-connection stats for the minute health line."""
-    in_use = idle = 0
+def _client_pool_counts(client) -> tuple[int, int]:
+    """(in_use, idle) connections for one pooled client; zeros if unknown."""
     try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    client = None
-    if loop is not None:
-        with _public_http_client_lock:
-            client = _PUBLIC_HTTP_CLIENTS.get(loop)
-    if client is not None:
-        try:
-            connections = client._transport.pool.connections
-            idle = sum(1 for c in connections if getattr(c, "is_idle", lambda: False)())
-            in_use = len(connections) - idle
-        except Exception:
-            in_use = idle = 0
+        connections = client._transport.pool.connections
+        idle = sum(1 for c in connections if getattr(c, "is_idle", lambda: False)())
+        return len(connections) - idle, idle
+    except Exception:
+        return 0, 0
+
+
+def _public_pool_stats() -> dict[str, int]:
+    """Pool stats for the minute line, aggregated across ALL registered loops
+    (candle traffic runs on a different loop than the probe)."""
+    with _public_http_client_lock:
+        clients = list(_PUBLIC_HTTP_CLIENTS.values())
+    in_use = idle = 0
+    for client in clients:
+        client_in_use, client_idle = _client_pool_counts(client)
+        in_use += client_in_use
+        idle += client_idle
     with _rate_lock:
         tickets = len(_active_physical_tickets)
         recycles = _client_recycle_count
     return {
         "pool_in_use": in_use,
         "pool_idle": idle,
+        "pool_loops": len(clients),
         "active_tickets": tickets,
         "client_recycles": recycles,
     }
