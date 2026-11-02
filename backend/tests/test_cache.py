@@ -367,6 +367,67 @@ class TestSimpleCacheGetOrFetch:
         assert await cache.get("key1") == "v"
         assert not cache._in_flight  # slot released once the fetch settled
 
+    @pytest.mark.asyncio
+    async def test_get_or_fetch_cancelled_fetch_gives_followers_timeout_error(self):
+        """If the SHARED fetch task itself is cancelled (not just the
+        leader), parked followers must get a catchable TimeoutError — not
+        CancelledError, which looks like their own cancellation and slips
+        past `except Exception` handlers. (RED pre-fix: future.cancel().)"""
+        cache = SimpleCache()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        fetch_tasks = []
+
+        async def doomed_fetch():
+            fetch_tasks.append(asyncio.current_task())
+            entered.set()
+            await release.wait()
+            return "v"
+
+        leader = asyncio.create_task(
+            cache.get_or_fetch("key1", doomed_fetch, ttl_seconds=60)
+        )
+        await entered.wait()
+        follower = asyncio.create_task(
+            cache.get_or_fetch("key1", doomed_fetch, ttl_seconds=60)
+        )
+        await asyncio.sleep(0.05)  # let the follower attach
+        assert len(fetch_tasks) == 1
+        fetch_tasks[0].cancel()  # kill the shared fetch itself
+        with pytest.raises(asyncio.TimeoutError, match="single-flight"):
+            await asyncio.wait_for(follower, timeout=5)
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        assert await cache.get("key1") is None  # failure warms nothing
+        assert not cache._in_flight
+
+    @pytest.mark.asyncio
+    async def test_bridge_cache_set_task_tracked_and_released(self):
+        """The fire-and-forget cache.set task scheduled by _bridge must be
+        strongly referenced until done (asyncio holds tasks weakly; an
+        unreferenced task can be GC'd before it runs), then discarded.
+        (RED pre-fix: no tracking set.)"""
+        cache = SimpleCache()
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow_fetch():
+            entered.set()
+            await release.wait()
+            return "v"
+
+        leader = asyncio.create_task(
+            cache.get_or_fetch("key1", slow_fetch, ttl_seconds=60)
+        )
+        await entered.wait()
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        release.set()
+        await asyncio.sleep(0.2)  # flush the bg set task + discard callback
+        assert await cache.get("key1") == "v"  # bg set ran, not GC'd
+        assert cache._background_tasks == set()  # discard wired
+
 
 # ---------------------------------------------------------------------------
 # PersistentPortfolioCache
