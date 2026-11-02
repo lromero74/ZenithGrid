@@ -612,6 +612,8 @@ struct Stats {
     checkpoint_eval_usec: u64,
     checkpoint_eval_max_usec: u64,
     checkpoint_eval_usecs: VecDeque<u64>,
+    checkpoint_fallback_eval_usecs: VecDeque<u64>,
+    checkpoint_incremental_eval_usecs: VecDeque<u64>,
     restored_series: usize,
     dropped_after_gap: u64,
     /// Coverage-guard actions applied, by kind.
@@ -1236,6 +1238,18 @@ impl Actor {
             }
             self.stats.checkpoint_eval_usecs.push_back(usec);
         }
+        for usec in summary.fallback_eval_usecs {
+            if self.stats.checkpoint_fallback_eval_usecs.len() == CHECKPOINT_EVAL_RING {
+                self.stats.checkpoint_fallback_eval_usecs.pop_front();
+            }
+            self.stats.checkpoint_fallback_eval_usecs.push_back(usec);
+        }
+        for usec in summary.incremental_eval_usecs {
+            if self.stats.checkpoint_incremental_eval_usecs.len() == CHECKPOINT_EVAL_RING {
+                self.stats.checkpoint_incremental_eval_usecs.pop_front();
+            }
+            self.stats.checkpoint_incremental_eval_usecs.push_back(usec);
+        }
         tracing::debug!(
             "stream: checkpoint flush mode={mode:?} written={} incremental={} fallback={} \
              deferred={} evals={} bytes={} usec_total={}",
@@ -1262,11 +1276,15 @@ impl Actor {
     /// sample is one EVAL's share of its pipeline batch, so this is the p95
     /// of batch-attributed EVAL cost, not of isolated EVALs).
     fn checkpoint_eval_p95(&self) -> u64 {
-        let n = self.stats.checkpoint_eval_usecs.len();
+        Self::eval_p95(&self.stats.checkpoint_eval_usecs)
+    }
+
+    fn eval_p95(ring: &VecDeque<u64>) -> u64 {
+        let n = ring.len();
         if n == 0 {
             return 0;
         }
-        let mut sorted: Vec<u64> = self.stats.checkpoint_eval_usecs.iter().copied().collect();
+        let mut sorted: Vec<u64> = ring.iter().copied().collect();
         sorted.sort_unstable();
         sorted[(n * 95).div_ceil(100).max(1).min(n) - 1]
     }
@@ -1328,6 +1346,8 @@ impl Actor {
             "checkpoint_eval_bytes_avg": avg(self.stats.checkpoint_eval_bytes, self.stats.checkpoint_evals),
             "checkpoint_eval_usec_avg": avg(self.stats.checkpoint_eval_usec, self.stats.checkpoint_evals),
             "checkpoint_eval_usec_p95": self.checkpoint_eval_p95(),
+            "checkpoint_fallback_eval_usec_p95": Self::eval_p95(&self.stats.checkpoint_fallback_eval_usecs),
+            "checkpoint_incremental_eval_usec_p95": Self::eval_p95(&self.stats.checkpoint_incremental_eval_usecs),
             "checkpoint_eval_max_usec": self.stats.checkpoint_eval_max_usec,
             "restored_series": self.stats.restored_series,
             "restore_failures": self.pipeline.restore_failures,
