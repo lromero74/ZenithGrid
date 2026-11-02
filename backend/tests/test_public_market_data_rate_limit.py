@@ -474,6 +474,39 @@ async def test_pool_timeout_on_own_client_raises_without_recycle():
 
 
 @pytest.mark.asyncio
+async def test_pool_stats_aggregate_across_all_registered_loops():
+    """The minute line must see every loop's pool: candle traffic runs on a
+    different registered loop than the probe, so sampling only the calling
+    loop reads 0. RED pre-fix: only the calling loop's client is sampled."""
+    from types import SimpleNamespace
+
+    def fake_client(n_idle, n_busy):
+        conns = (
+            [SimpleNamespace(is_idle=lambda: True) for _ in range(n_idle)]
+            + [SimpleNamespace(is_idle=lambda: False) for _ in range(n_busy)]
+        )
+        return SimpleNamespace(
+            _transport=SimpleNamespace(pool=SimpleNamespace(connections=conns))
+        )
+
+    running = asyncio.get_running_loop()
+    other = asyncio.new_event_loop()
+    try:
+        with public_market_data._public_http_client_lock:
+            public_market_data._PUBLIC_HTTP_CLIENTS[running] = fake_client(1, 2)
+            public_market_data._PUBLIC_HTTP_CLIENTS[other] = fake_client(3, 0)
+        stats = public_market_data._public_pool_stats()
+        assert stats["pool_in_use"] == 2
+        assert stats["pool_idle"] == 4
+        assert stats["pool_loops"] == 2
+    finally:
+        with public_market_data._public_http_client_lock:
+            public_market_data._PUBLIC_HTTP_CLIENTS.pop(running, None)
+            public_market_data._PUBLIC_HTTP_CLIENTS.pop(other, None)
+        other.close()
+
+
+@pytest.mark.asyncio
 async def test_minute_line_logged_at_warning_with_pool_stats(caplog):
     """The minute health line must survive prod's default WARNING root level
     and carry pool stats. RED pre-fix: emitted at INFO (dropped when
