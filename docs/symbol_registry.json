@@ -628,6 +628,7 @@
       ]
     },
     "functions": [
+      "_endpoint_class",
       "_get_public_market_data_client",
       "_is_dead_product_answer",
       "_live_ordinary_reservation_head_locked",
@@ -637,7 +638,9 @@
       "_notify_public_rate_limit",
       "_public_request",
       "_raise_dead_product",
+      "_record_endpoint_request",
       "_release_cancelled_ordinary_reservation",
+      "_snapshot_endpoint_minute",
       "_wait_for_ordinary_reservation",
       "bulk_prices_for_products",
       "clear_product_dead",
@@ -654,7 +657,9 @@
       "held_position_requests",
       "is_product_dead",
       "list_products",
+      "log_public_request_health",
       "note_product_dead",
+      "public_request_health_probe",
       "register_public_market_data_loop",
       "subscribe_public_rate_limits",
       "unregister_public_market_data_loop"
