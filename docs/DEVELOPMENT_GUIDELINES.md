@@ -190,3 +190,9 @@ SELECT * FROM pending_orders WHERE status='pending';
 ---
 
 *Last Updated: 2026-02-15*
+
+## Rust build artifacts (backend-rs)
+
+- Dev and test profiles use `debug = "line-tables-only"` and `incremental = false` (see `backend-rs/Cargo.toml`), which cut a cold `cargo test --no-run` target from about 5.1G to 3.1G. The release profile is unchanged.
+- For gates and worktrees, point the target at one shared directory so each worktree does not build its own copy: `export CARGO_TARGET_DIR=$HOME/zenith-cargo-target`. Use `CARGO_INCREMENTAL=0` for gate runs.
+- Run one cargo build at a time on this machine (RAM).
