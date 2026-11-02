@@ -226,7 +226,8 @@ These are standing practice, not preference. Each one cost real time once.
 14. **Wake discipline.** Run the orchestrator's watcher (`room.sh watch <room> <id> 300`, or the
     guard) as a harness-tracked background task and re-arm it on every exit. A `nohup`/`&`
     guard produces output nobody reads: the orchestrator is deaf, the room marks it OFFLINE
-    after about 3 hours, and its posts are refused until it runs `room.sh tick` and posts BACK.
+    after about 70 minutes of silence plus an unanswered PING (OFFLINE-MARK events in the
+    room log), and its posts are refused until it runs `room.sh tick` and posts BACK.
     Type into seats only through `seat-send.sh` (use `--enter` for a seat sitting on a
     permission prompt). Read each prompt before approving it; approve by hand anything that
     is not an agent-bridge command. An optional approver script exists
@@ -236,9 +237,16 @@ These are standing practice, not preference. Each one cost real time once.
 15. **Review integrity.** `READY-TO-MERGE` and `check-go` only mean a GO plus a gate pass are
     recorded. Before every merge, read the review traffic on the task: an open NO-GO,
     objection or "concur once X is fixed" blocks the merge (the room does not count them).
-    The paired review exists because the first reviewer misses things; in one session the
-    second reviewer caught an unused migration directory, an invalid Postgres statement, a
-    header that contradicted its own table, and an overclaimed telemetry source. Gate
+    The paired review exists because one reviewer (or the orchestrator) misses things. In one
+    session: codex caught that the trades-index migration sat in an Alembic directory that
+    `update.py` never runs (T-trades-order-id-index, #10657); the orchestrator's own
+    throwaway-Postgres run caught that its first SQL statement was a syntax error (#10664);
+    muse-code caught a bucket header that contradicted its own table
+    (T-route-ledger-bucket36, #10770); and codex and muse-code both caught an overclaimed
+    telemetry source in the checkpoint design (T-checkpoint-linear-merge, #10682/#10687).
+    A reviewer can only record a formal GO or NO-GO if a REVIEW-ASSIGN row names it: the
+    room refuses the post otherwise, so ask for the assignment (or accept the verdict as a
+    message and let the assigned reviewer record it). Gate
     evidence must prove the test ran: database-dependent Rust tests print SKIPPED without a
     database, so run them with `ZENITH_REQUIRE_PG_TESTS=1` against a throwaway cluster and
     report ran-versus-skipped. Production runs the v3 line: a change that a release needs

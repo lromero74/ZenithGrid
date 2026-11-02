@@ -6,7 +6,8 @@ Louis's standing goal: complete the migration of the backend to Rust, safely, st
 performantly. Read `docs/RUST_MIGRATION_PLAN.md` "Open ToDos" and
 `docs/RUST_TRADER_DISPATCH_WIRING.md` (the six shadow-first increments) first.
 
-- **Production (Lightsail):** v3.64.1 (`5d2132f86`) shipped 2026-11-02 02:01Z with
+- **Production (Lightsail; the figures below are the orchestrator's own live read-only checks,
+  01:11Z to 02:21Z, and were not independently reviewed):** v3.64.1 (`5d2132f86`) shipped 2026-11-02 02:01Z with
   `ship-lightsail.sh --backend` (migration 113, the `trades (order_id, position_id)` index,
   applied). Web and trader report v3.64.1. Before the restart the trader was degraded for
   about 6 hours (warmup 41% ready, shadow-evaluation queue pinned at 49,999, workers exiting;
