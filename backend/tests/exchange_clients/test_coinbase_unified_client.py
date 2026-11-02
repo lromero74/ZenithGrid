@@ -451,7 +451,7 @@ class TestMarketDataDelegation:
         """get_current_price delegates to public_endpoints.get_current_price."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 50000.0
             result = await client.get_current_price("BTC-USD")
 
@@ -485,7 +485,7 @@ class TestMarketDataDelegation:
         """get_btc_usd_price resolves via get_current_price for BTC-USD."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 65000.0
             result = await client.get_btc_usd_price()
 
@@ -497,7 +497,7 @@ class TestMarketDataDelegation:
         """get_eth_usd_price resolves via get_current_price for ETH-USD."""
         client = CoinbaseClient(key_name="k", private_key="p")
 
-        with patch("app.coinbase_api.public_market_data.get_current_price", new_callable=AsyncMock) as mock:
+        with patch("app.coinbase_api.public_endpoints.get_current_price", new_callable=AsyncMock) as mock:
             mock.return_value = 3500.0
             result = await client.get_eth_usd_price()
 

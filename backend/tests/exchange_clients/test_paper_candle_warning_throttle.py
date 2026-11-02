@@ -74,10 +74,11 @@ async def test_candle_and_price_warnings_keep_separate_windows(caplog):
     client = _paper_client()
     failing = AsyncMock(side_effect=RuntimeError("404 NOT_FOUND"))
     with patch("app.coinbase_api.public_endpoints.get_candles", failing), \
-         patch("app.coinbase_api.public_market_data.get_current_price", failing), \
+         patch("app.coinbase_api.public_endpoints.get_current_price", failing), \
          caplog.at_level(logging.DEBUG):
         await client.get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")
         await client.get_price("OMNI-USD")
+        assert failing.await_count == 2  # both mocks effective, not bypassed
 
     assert len(_candle_warnings(caplog)) == 1
     price_warnings = [

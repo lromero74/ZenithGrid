@@ -56,7 +56,7 @@ async def fetch_position_prices(
     if not unique_products:
         return {}
 
-    from app.coinbase_api.public_market_data import bulk_prices_for_products
+    from app.coinbase_api.public_endpoints import bulk_prices_for_products
     position_prices: Dict[str, float] = await bulk_prices_for_products(unique_products)
 
     missing = [pid for pid in unique_products if pid not in position_prices]

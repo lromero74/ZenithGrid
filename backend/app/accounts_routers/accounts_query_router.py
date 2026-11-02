@@ -533,7 +533,7 @@ async def get_speculative_bucket_route(
         )
 
     try:
-        from app.coinbase_api.public_market_data import get_eth_usd_price
+        from app.coinbase_api.public_endpoints import get_eth_usd_price
         eth_usd_price = float(await get_eth_usd_price() or 0.0)
     except Exception as e:
         logger.debug("speculative-bucket: failed to load eth_usd_price for %s: %s", account_id, e)

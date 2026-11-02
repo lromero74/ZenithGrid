@@ -191,7 +191,7 @@ class TestGetPortfolioForAccountAccess:
         acct = await _make_paper_account(db_session, owner)
         await db_session.commit()
 
-        _price_module = "app.coinbase_api.public_market_data"
+        _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
              patch(_bulk_prices, new=AsyncMock(return_value={})):
@@ -211,7 +211,7 @@ class TestGetPortfolioForAccountAccess:
         await _make_membership(db_session, acct, member, "observer")
         await db_session.commit()
 
-        _price_module = "app.coinbase_api.public_market_data"
+        _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
              patch(_bulk_prices, new=AsyncMock(return_value={})):
@@ -251,7 +251,7 @@ class TestGetAccountBalancesAccess:
         acct = await _make_paper_account(db_session, owner)
         await db_session.commit()
 
-        _price_module = "app.coinbase_api.public_market_data"
+        _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)):
             result = await get_account_balances(db_session, owner, acct.id)
@@ -270,7 +270,7 @@ class TestGetAccountBalancesAccess:
         await _make_membership(db_session, acct, member, "observer")
         await db_session.commit()
 
-        _price_module = "app.coinbase_api.public_market_data"
+        _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)):
             result = await get_account_balances(db_session, member, acct.id)
