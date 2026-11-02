@@ -638,6 +638,7 @@
       ]
     },
     "functions": [
+      "_client_pool_counts",
       "_drain_and_close_old_client",
       "_get_public_market_data_client",
       "_is_dead_product_answer",
