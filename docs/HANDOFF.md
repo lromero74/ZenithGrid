@@ -1,5 +1,52 @@
 # HANDOFF — plan, state, next steps
 
+## Orchestration handoff (2026-11-02, claude)
+
+Louis's standing goal: complete the migration of the backend to Rust, safely, stably and
+performantly. Read `docs/RUST_MIGRATION_PLAN.md` "Open ToDos" and
+`docs/RUST_TRADER_DISPATCH_WIRING.md` (the six shadow-first increments) first.
+
+- **Production (Lightsail; the figures below are the orchestrator's own live read-only checks,
+  01:11Z to 02:21Z, and were not independently reviewed):** v3.64.1 (`5d2132f86`) shipped 2026-11-02 02:01Z with
+  `ship-lightsail.sh --backend` (migration 113, the `trades (order_id, position_id)` index,
+  applied). Web and trader report v3.64.1. Before the restart the trader was degraded for
+  about 6 hours (warmup 41% ready, shadow-evaluation queue pinned at 49,999, workers exiting;
+  cause not found; Coinbase's public API was healthy afterwards). After the restart the
+  evaluation queue drained, gaps fell 241 to 50, no 429s, series ready was about 39% and
+  rising at 02:18Z. NOT declared successful: confirm warmup plateau (98% ready, no gaps, no
+  alerts) with `python3 scripts/watch_warmup.py --host zenithgrid-prod`, then confirm the
+  trader is evaluating and managing exits. Last trade in the database was 2026-11-01 01:07Z
+  with 314 open positions; that predates the release and is not by itself a fault.
+- **Merged this session:** canonical close percentage in Python (release `881d06b62`) and
+  Rust (main `0c2c16613`); route burn-down refresh (402 routes, 306 Rust, 96 Python-only,
+  33 pinned) and bucket classification of 36 routes; checkpoint linear-merge design with a
+  measure-first gate (`fd3d4ceee`); `trades` index migration 113 on both lines; Rust trader
+  dispatch-wiring design (`857d64606`).
+- **In flight:** `T-rust-shadow-cycle-snapshot` (codex-4, increment 1 of the wiring design,
+  WIP saved at `origin/feat/rust-shadow-cycle-snapshot`); `T-checkpoint-instrumentation`
+  (muse-3, additive labeled counters, no Lua change); `T-route-trace-2level` (claude-2, 14
+  routes still unverified); this docs change. Queued: agent-bridge v4.30 (auto-reap
+  fallback, messenger seat exemption), `T-cargo-target-slim` (dev profile `debug`,
+  incremental), wiring increments 2 to 6, shadow parity, stream gates, paper then live canary.
+- **Seats:** claude (orchestrator), claude-2 (Haiku coder), claude-sonnet-reviewer,
+  muse-3 (coder), muse-code (reviewer and gate runner), codex (Terra reviewer), codex-4
+  (Luna coder). Codex was out of usage until the human redeemed a reset on 2026-11-02;
+  HUMAN events #10797 (out) and #10822 (back) record it.
+- **Local, NOT in git (a successor on another machine will not have these):**
+  `~/agent-bridge/rooms/zenithgrid/{STANDING_RULES,ORCHESTRATOR_HANDOFF,CHARTER}.md`,
+  agent-bridge 4.29.0 edits in `~/.claude/skills/agent-bridge` (guard no longer re-fires a
+  NO-GO the seat already answered; `DISK` line in `orchestrator-seatcheck.sh`), and
+  `~/.claude/scripts/{ram-watch,seat-prompt-watch}.sh`. The practice is written up in
+  `docs/AGENT_ROLES.md` items 14 to 19.
+- **Decisions to keep:** stale SQLite files `backend/trading.db.*` (about 1.7GB) were left in
+  place (`trading.db.prod` from Dec 2025 may be the only copy of something); the permanent
+  integration worktree `release-v3-integration-20261030` stays; remote branches `archive/*`
+  hold rejected snapshots (the linear-merge one is a design reference only, never merge it).
+- **Traps:** muse-bin can balloon to 5 to 6GB (the Mac ran out of memory once; the cause was a
+  stray Python at about 180GB, not iTerm); the auto-mode classifier can block production
+  writes and remote branch deletes even with the human's words in chat; a codex review needs
+  the codex seat to have run `room.sh rejoin`.
+
 ## Orchestration handoff (2026-10-31)
 
 - v3.63.44 SHIPPED (web-only). Candidate branch `release/v36344-pnl-prep`
