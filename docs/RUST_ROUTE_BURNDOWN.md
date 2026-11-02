@@ -261,3 +261,69 @@ Order-placing or order-cancelling names (panic-sell, force-close, sell-all-posit
 - Bucket for the 36 unbucketed routes above.
 - Reasons for the 28 pins not in iii. Each needs a reason in `parity/ledger.py` before it is bucketed.
 - Whether the ledger counts `WS /ws` and `GET /{full_path:path}` as API routes. The summary says 401 api_routes and 1 nginx_served, and this doc does not reconcile that with 402 rows.
+
+## Bucket-36 classification (2026-11-01, base origin/main 0c2c16613)
+
+Method: each handler found by its router decorator (grep, router prefix checked for the transfers router only).
+Handler body and one callee level (functions it calls that are defined under backend/app) were grepped for
+live-client markers: get_exchange_client_for_account, get_coinbase_for_account, CoinbaseClient, httpx/requests,
+ws_manager, Valkey/redis, cancel_order, execute_buy/sell, send_email / send_mfa_verification_email, and similar. A route with no marker found is
+an (i) candidate, not proof of purity. The marker list is a regex, not a type check, and two levels deep was not checked.
+Pin reasons come from `parity/ledger.py` `PYTHON_ROUTED` comments and `UNWIRED_SIDE_EFFECTS` / `TRADING_PATH`.
+
+### Pinned (28): classified below, none yet in iii, with live-marker class noted
+
+No pinned route has an unpin plan in this doc yet. Each needs one before unpinning.
+
+- Live-mutating (ii-b class; markers found; pin reason = TRADING_PATH owner rule, v3.60.0):
+  - `POST /api/bots/{bot_id}/cancel-all-positions`: get_exchange_client_for_account (bot_control_router.py:144)
+  - `POST /api/bots/{bot_id}/sell-all-positions`: execute_sell + get_exchange_client_for_account (bot_control_router.py:222)
+  - `POST /api/bots/{bot_id}/stop`: cancel_order via deactivate_bot (bot_control_router.py:74)
+  - `POST /api/positions/{position_id}/add-funds`: execute_buy + get_exchange_client_for_account (position_manual_ops_router.py:27)
+  - `POST /api/positions/{position_id}/cancel`: get_exchange_client_for_account (position_actions_router.py:35)
+  - `POST /api/positions/{position_id}/cancel-limit-close`: cancel_order (position_limit_orders_router.py:228)
+  - `POST /api/positions/{position_id}/execution-mode`: cancel_order (position_limit_orders_router.py:269)
+  - `POST /api/positions/{position_id}/force-close`: get_exchange_client_for_account + sell_slippage (position_actions_router.py:139)
+  - `POST /api/positions/{position_id}/limit-close`: _exchange_for_position (get_coinbase / get_exchange_client_for_account) (position_limit_orders_router.py:72)
+  - `POST /api/positions/{position_id}/update-limit-close`: _exchange_for_position (position_limit_orders_router.py:324)
+- Pinned, no live marker at one callee level (bucket UNVERIFIED for live behavior; pin reason is owner rule):
+  - `POST /api/bots/{bot_id}/start` (bot_control_router.py:32): no marker at one level.
+  - `POST /api/bots/{bot_id}/force-run` (bot_control_router.py:106): no marker at one level.
+  - `POST /api/positions/resize-all-budgets` (position_actions_router.py:458): no marker at one level.
+  - `POST /api/positions/{position_id}/resize-budget` (position_actions_router.py:390): no marker at one level.
+  - `POST /api/positions/panic-sell` (panic_sell_router.py:152): no marker at one level; the handler name suggests a sell, not traced further.
+  - `PUT /api/bots/rebalancer` (bot_rebalancer_router.py:126): no marker at one level; ledger comment says config drives live trading.
+- Pinned, email side effect (UNWIRED_SIDE_EFFECTS, reason recorded in ledger.py): send_email or send_verification/invitation email helpers, no exchange marker:
+  - `POST /api/accounts/{account_id}/sharing/invite` (account_sharing_router.py:53)
+  - `POST /api/auth/signup` (auth_core_router.py:528)
+  - `POST /api/auth/forgot-password` (password_router.py:36)
+  - `POST /api/auth/resend-verification` (email_verify_router.py:98)
+  - `POST /api/auth/mfa/resend-email` (mfa_email_router.py:260)
+  - `POST /api/reports/generate` (reports_generation_router.py:577): Rust only inserts the pending row; Python runs generation.
+- Pinned, panic-sell MFA step (v3.60.0 comment): `POST /api/positions/panic-sell-send-mfa` (panic_sell_router.py:93), send_mfa_verification_email; the ledger says it is a panic-sell flow step.
+- Pinned, v3.60.0 comment, no marker found at one level:
+  - `POST /api/propguard/{account_id}/reset` (prop_guard_router.py:122): re-arms a killed account.
+  - `POST /api/sessions/terminate` (sessions_router.py:97)
+  - `POST /api/sessions/terminate-others` (sessions_router.py:133)
+- Pinned, transfers (v3.60.0 comment says transfers move money):
+  - `POST /api/transfers` and `DELETE /api/transfers/{transfer_id}` (transfers_router.py:145 and :180, prefix `/api/transfers`): no live-client marker in transfers_router.py. Not traced into the transfer code. UNVERIFIED.
+- Pin reason: none recorded on any of the 28 beyond the comments above. The ledger's `pinned` flag is `PYTHON_ROUTED`, and each entry is covered by a comment or rule.
+
+### Unpinned (8)
+
+- (i) candidate, no live marker at one callee level (UNVERIFIED depth):
+  - `GET /api/blacklist/collapse-risk` (blacklist_router.py:121)
+  - `GET /api/positions/blacklisted/by-account` (position_blacklisted_router.py:37): mentions liquidation_eligible; no marker at one level.
+  - `GET /api/positions/exit-progress/by-account` (position_exit_progress_router.py:25)
+  - `POST /api/bots/so-condition-preview` (bot_validation_router.py:256)
+  - `PUT /api/positions/soft-block-config` (position_query_router.py:822): writes config that gates trading. Read-only status is not the same as harmless; re-check the gate before treating it as (i).
+  - `GET /api/untradable-positions` (untradable_positions_router.py:37): 136-line handler, no marker at one level. Not fully read. UNVERIFIED.
+- Settings pair, no marker at one level, but the pair rule from the Doubt resolutions section applies. The GET and PUT must be bucketed together:
+  - `GET /api/accounts/{account_id}/blacklist-liquidation-settings` (blacklist_liquidation_router.py:28)
+  - `PUT /api/accounts/{account_id}/blacklist-liquidation-settings` (blacklist_liquidation_router.py:44): PUT alters liquidation behavior, which may place orders. Not traced beyond one level.
+
+### Gaps
+
+- Two-level callee traces were not done. The (i) candidates above are not proof of purity.
+- Liquidation and blacklist-driven exit behavior were not traced to the order-placing services.
+- The `transfers_router.py` handlers were located by decorator; their bodies were not read.
