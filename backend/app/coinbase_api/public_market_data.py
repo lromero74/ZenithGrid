@@ -27,10 +27,6 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 
 from app.cache import api_cache
-from app.coinbase_api.public_endpoints import get_candles
-from app.coinbase_api.public_endpoints import get_candles_strict  # noqa: F401 (re-export)
-from app.coinbase_api.public_endpoints import get_product_book
-from app.coinbase_api.public_endpoints import get_product_stats  # noqa: F401 (re-export)
 from app.coinbase_api.public_request_health import (
     _record_endpoint_request,
     set_pool_stats_provider,
@@ -47,6 +43,12 @@ logger = logging.getLogger(__name__)
 # Keep stable access to task primitives: a few compatibility callers replace
 # the module's ``asyncio.sleep`` for deterministic clocks.
 _asyncio = asyncio
+# Structural primitives must stay REAL even when the module attribute above
+# is stubbed with a sleep-only namespace (deterministic-clock tests): task
+# creation and shielding are correctness, not clocks. (Loop lookup uses the
+# from-imported get_running_loop below, bound at import for the same reason.)
+_real_ensure_future = asyncio.ensure_future
+_real_shield = asyncio.shield
 
 BASE_URL = "https://api.coinbase.com"
 PUBLIC_REQUEST_MIN_INTERVAL_SECONDS = 0.2
@@ -94,8 +96,16 @@ _public_rate_limit_cooldown_until = 0.0
 _priority_request_waiters = 0
 # Pooled-client recycles (pool-exhaustion path, T-prod-pool-leak-v3643).
 _client_recycle_count = 0
-# Background aclose tasks for replaced clients (strong refs; discard on done).
-_closing_old_clients: set = set()
+# At most one recycle per loop per interval: a storm of simultaneous
+# PoolTimeouts must not create N clients.
+RECYCLE_MIN_INTERVAL_SECONDS = 5.0
+_client_recycle_cooldown_until: dict = {}
+# Bounded drain before a replaced client is aclosed, so in-flight neighbours
+# on it survive (15s > the 10s httpx timeout).
+RECYCLED_CLIENT_DRAIN_SECONDS = 15.0
+# Background drain+aclose tasks for replaced clients: task -> old client
+# (strong refs; entries discarded when each task finishes).
+_closing_old_clients: dict = {}
 _rate_limit_observer_lock = threading.Lock()
 _rate_limit_observers: dict[object, Callable[[], None]] = {}
 
@@ -123,30 +133,56 @@ def _release_physical_ticket(ticket: int) -> None:
         _active_physical_tickets.discard(ticket)
 
 
-def _recycle_public_market_data_client() -> None:
+def _settle_physical_task(done_task: asyncio.Task, ticket: int) -> None:
+    """Transport done-callback: release the ticket, retrieve the outcome.
+
+    Retrieval avoids 'Task exception was never retrieved' noise (and a lost
+    error) when the awaiting caller was cancelled first and nobody else
+    awaits the task. Retrieving here is idempotent: a live caller awaiting
+    via shield observes the same outcome regardless.
+    """
+    _release_physical_ticket(ticket)
+    if not done_task.cancelled():
+        done_task.exception()
+
+
+async def _drain_and_close_old_client(old_client) -> None:
+    """Aclose a replaced client after a bounded drain (or immediately when
+    cancelled by shutdown): in-flight neighbours on it survive the drain."""
+    try:
+        await _asyncio.sleep(RECYCLED_CLIENT_DRAIN_SECONDS)
+    except _asyncio.CancelledError:
+        pass  # shutdown fast-path: fall through and close now
+    try:
+        await old_client.aclose()
+    except Exception:
+        logger.debug("recycled public client aclose failed", exc_info=True)
+
+
+def _recycle_public_market_data_client() -> bool:
     """Replace this loop's pooled client after pool exhaustion.
 
-    The old client is aclosed in the background (strong-ref'd in
+    Rate-limited to one recycle per RECYCLE_MIN_INTERVAL_SECONDS per loop.
+    The old client is aclosed after a bounded drain (strong-ref'd in
     _closing_old_clients until done); the recycle count feeds the minute
-    health line. Additive: pacing and limits untouched.
+    health line. Returns True when a recycle happened. Additive: pacing
+    and limits untouched.
     """
     global _client_recycle_count
     loop = get_running_loop()
+    now = time.monotonic()
     with _public_http_client_lock:
+        if _client_recycle_cooldown_until.get(loop, 0.0) > now:
+            return False
+        _client_recycle_cooldown_until[loop] = now + RECYCLE_MIN_INTERVAL_SECONDS
         old = _PUBLIC_HTTP_CLIENTS.pop(loop, None)
         _PUBLIC_HTTP_CLIENTS[loop] = _new_public_market_data_client()
         _client_recycle_count += 1
     if old is not None and not old.is_closed:
-
-        async def _aclose_old() -> None:
-            try:
-                await old.aclose()
-            except Exception:
-                logger.debug("recycled public client aclose failed", exc_info=True)
-
-        task = asyncio.ensure_future(_aclose_old())
-        _closing_old_clients.add(task)
-        task.add_done_callback(_closing_old_clients.discard)
+        task = _real_ensure_future(_drain_and_close_old_client(old))
+        _closing_old_clients[task] = old
+        task.add_done_callback(lambda done: _closing_old_clients.pop(done, None))
+    return True
 
 
 def _public_pool_stats() -> dict[str, int]:
@@ -239,11 +275,33 @@ def _get_public_market_data_client() -> httpx.AsyncClient:
 
 
 async def close_public_market_data_clients() -> None:
-    """Close this event loop's public HTTP pool during application shutdown."""
+    """Close this event loop's public HTTP pool during application shutdown.
+
+    Pending recycle-drain tasks for this loop are cancelled first (they
+    close their old client immediately instead of waiting out the drain),
+    so shutdown never waits RECYCLED_CLIENT_DRAIN_SECONDS.
+    """
     loop = get_running_loop()
     with _public_http_client_lock:
         client = _PUBLIC_HTTP_CLIENTS.pop(loop, None)
         _REGISTERED_POOL_LOOPS.discard(loop)
+        _client_recycle_cooldown_until.pop(loop, None)
+        drains = [
+            (task, old) for task, old in _closing_old_clients.items()
+            if task.get_loop() is loop
+        ]
+    for task, _old in drains:
+        task.cancel()
+    if drains:
+        await _asyncio.gather(*(task for task, _old in drains), return_exceptions=True)
+    # A cancelled-before-it-ran drain never executes its body, so close any
+    # old client the (now dead) drain task was holding, idempotently.
+    for _task, old in drains:
+        if not old.is_closed:
+            try:
+                await old.aclose()
+            except Exception:
+                logger.debug("shutdown old-client aclose failed", exc_info=True)
     if client is not None and not client.is_closed:
         await client.aclose()
 
@@ -773,14 +831,14 @@ async def _public_request(
                     # Activated: run the transport as its own task awaited via
                     # shield, and release the ticket in its done-callback.
                     try:
-                        get_task = asyncio.ensure_future(client.get(url, params=params))
+                        get_task = _real_ensure_future(client.get(url, params=params))
                     except BaseException:
                         _release_physical_ticket(physical_ticket)
                         raise
                     get_task.add_done_callback(
-                        lambda done, _ticket=physical_ticket: _release_physical_ticket(_ticket)
+                        lambda done, _ticket=physical_ticket: _settle_physical_task(done, _ticket)
                     )
-                    resp = await asyncio.shield(get_task)
+                    resp = await _real_shield(get_task)
 
                     if resp.status_code == 429:
                         logger.warning("Public API rate-limited (429) for %s", endpoint)
@@ -1061,40 +1119,8 @@ async def get_eth_usd_price() -> float:
     return await get_current_price("ETH-USD")
 
 
-# ---------------------------------------------------------------------------
-# PublicMarketDataClient — duck-types CoinbaseClient for market_data_router
-# ---------------------------------------------------------------------------
-
-class PublicMarketDataClient:
-    """
-    Drop-in replacement for CoinbaseClient that uses only public endpoints.
-
-    Implements the subset of methods used by market_data_router.py so that
-    ``get_coinbase()`` can return this when no credentials are available.
-    """
-
-    async def list_products(self, bypass_cache: bool = False) -> List[Dict[str, Any]]:
-        return await list_products(bypass_cache=bypass_cache)
-
-    async def get_current_price(self, product_id: str = "ETH-BTC") -> float:
-        return await get_current_price(product_id)
-
-    async def get_btc_usd_price(self) -> float:
-        return await get_btc_usd_price()
-
-    async def get_eth_usd_price(self) -> float:
-        return await get_eth_usd_price()
-
-    async def get_candles(
-        self,
-        product_id: str,
-        start: int,
-        end: int,
-        granularity: str = "FIVE_MINUTE",
-    ) -> List[Dict[str, Any]]:
-        return await get_candles(product_id, start, end, granularity)
-
-    async def get_product_book(
-        self, product_id: str, limit: int = 50
-    ) -> Dict[str, Any]:
-        return await get_product_book(product_id, limit=limit)
+# NOTE: endpoint wrappers (get_candles, get_candles_strict, get_product_stats,
+# get_product_book) and PublicMarketDataClient live in public_endpoints.py —
+# import them from there, never via this module (no re-export shim: this
+# module must keep zero edges to public_endpoints, which lazily imports this
+# module — any edge back would form a deferred import cycle).

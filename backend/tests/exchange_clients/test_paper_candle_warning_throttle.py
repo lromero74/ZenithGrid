@@ -40,7 +40,7 @@ def _fresh_throttle_state():
 async def test_candle_failures_for_one_pair_warn_once_per_window(caplog):
     client = _paper_client()
     failing = AsyncMock(side_effect=RuntimeError("404 NOT_FOUND"))
-    with patch("app.coinbase_api.public_market_data.get_candles", failing), caplog.at_level(logging.DEBUG):
+    with patch("app.coinbase_api.public_endpoints.get_candles", failing), caplog.at_level(logging.DEBUG):
         for _ in range(5):
             await client.get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")
 
@@ -52,7 +52,7 @@ async def test_candle_failures_for_one_pair_warn_once_per_window(caplog):
 async def test_candle_warning_is_per_pair(caplog):
     client = _paper_client()
     failing = AsyncMock(side_effect=RuntimeError("404 NOT_FOUND"))
-    with patch("app.coinbase_api.public_market_data.get_candles", failing), caplog.at_level(logging.DEBUG):
+    with patch("app.coinbase_api.public_endpoints.get_candles", failing), caplog.at_level(logging.DEBUG):
         await client.get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")
         await client.get_candles("IOTX-USD", 0, 60, "ONE_MINUTE")
 
@@ -62,7 +62,7 @@ async def test_candle_warning_is_per_pair(caplog):
 @pytest.mark.asyncio
 async def test_candle_window_is_shared_across_paper_clients(caplog):
     failing = AsyncMock(side_effect=RuntimeError("404 NOT_FOUND"))
-    with patch("app.coinbase_api.public_market_data.get_candles", failing), caplog.at_level(logging.DEBUG):
+    with patch("app.coinbase_api.public_endpoints.get_candles", failing), caplog.at_level(logging.DEBUG):
         await _paper_client().get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")
         await _paper_client().get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")
 
@@ -73,7 +73,7 @@ async def test_candle_window_is_shared_across_paper_clients(caplog):
 async def test_candle_and_price_warnings_keep_separate_windows(caplog):
     client = _paper_client()
     failing = AsyncMock(side_effect=RuntimeError("404 NOT_FOUND"))
-    with patch("app.coinbase_api.public_market_data.get_candles", failing), \
+    with patch("app.coinbase_api.public_endpoints.get_candles", failing), \
          patch("app.coinbase_api.public_market_data.get_current_price", failing), \
          caplog.at_level(logging.DEBUG):
         await client.get_candles("OMNI-USD", 0, 60, "ONE_MINUTE")

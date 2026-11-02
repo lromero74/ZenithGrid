@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from app.coinbase_api import auth
 from app.coinbase_api import account_balance_api
+from app.coinbase_api import public_endpoints
 from app.coinbase_api import public_market_data
 from app.coinbase_api import order_api
 from app.coinbase_api import perpetuals_api
@@ -334,17 +335,17 @@ class CoinbaseClient:
 
     async def get_product_stats(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get 24-hour stats for a product"""
-        return await public_market_data.get_product_stats(product_id)
+        return await public_endpoints.get_product_stats(product_id)
 
     async def get_candles(
         self, product_id: str, start: int, end: int, granularity: str = "FIVE_MINUTE"
     ) -> List[Dict[str, Any]]:
         """Get historical candles/OHLCV data"""
-        return await public_market_data.get_candles(product_id, start, end, granularity)
+        return await public_endpoints.get_candles(product_id, start, end, granularity)
 
     async def get_product_book(self, product_id: str, limit: int = 50) -> Dict[str, Any]:
         """Get order book (Level 2) for a product"""
-        return await public_market_data.get_product_book(product_id, limit=limit)
+        return await public_endpoints.get_product_book(product_id, limit=limit)
 
     # ===== Order Methods =====
 

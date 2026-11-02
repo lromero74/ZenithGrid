@@ -178,3 +178,53 @@ async def get_product_book(product_id: str, limit: int = 50) -> Dict[str, Any]:
         )
 
     return await api_cache.get_or_fetch(cache_key, _fetch, 2)
+
+
+# ---------------------------------------------------------------------------
+# PublicMarketDataClient — duck-types CoinbaseClient for market_data_router
+# ---------------------------------------------------------------------------
+
+
+class PublicMarketDataClient:
+    """
+    Drop-in replacement for CoinbaseClient that uses only public endpoints.
+
+    Implements the subset of methods used by market_data_router.py so that
+    ``get_coinbase()`` can return this when no credentials are available.
+    (Moved here from public_market_data with the endpoint wrappers so that
+    module keeps zero references to this module — see module docstring.)
+    """
+
+    async def list_products(self, bypass_cache: bool = False) -> List[Dict[str, Any]]:
+        from app.coinbase_api import public_market_data as _pmd
+
+        return await _pmd.list_products(bypass_cache=bypass_cache)
+
+    async def get_current_price(self, product_id: str = "ETH-BTC") -> float:
+        from app.coinbase_api import public_market_data as _pmd
+
+        return await _pmd.get_current_price(product_id)
+
+    async def get_btc_usd_price(self) -> float:
+        from app.coinbase_api import public_market_data as _pmd
+
+        return await _pmd.get_btc_usd_price()
+
+    async def get_eth_usd_price(self) -> float:
+        from app.coinbase_api import public_market_data as _pmd
+
+        return await _pmd.get_eth_usd_price()
+
+    async def get_candles(
+        self,
+        product_id: str,
+        start: int,
+        end: int,
+        granularity: str = "FIVE_MINUTE",
+    ) -> List[Dict[str, Any]]:
+        return await get_candles(product_id, start, end, granularity)
+
+    async def get_product_book(
+        self, product_id: str, limit: int = 50
+    ) -> Dict[str, Any]:
+        return await get_product_book(product_id, limit=limit)
