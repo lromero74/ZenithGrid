@@ -924,8 +924,8 @@ class PaperTradingClient(ExchangeClient):
             return await self.real_client.get_product_stats(product_id)
 
         try:
-            from app.coinbase_api import public_market_data
-            return await public_market_data.get_product_stats(product_id)
+            from app.coinbase_api import public_endpoints
+            return await public_endpoints.get_product_stats(product_id)
         except Exception as e:
             logger.warning(f"Public API stats fetch failed for {product_id}: {e}")
             return {}
@@ -942,8 +942,8 @@ class PaperTradingClient(ExchangeClient):
             return await self.real_client.get_candles(product_id, start, end, granularity)
 
         try:
-            from app.coinbase_api import public_market_data
-            candles = await public_market_data.get_candles(product_id, start, end, granularity)
+            from app.coinbase_api import public_endpoints, public_market_data
+            candles = await public_endpoints.get_candles(product_id, start, end, granularity)
             # Coinbase returns newest-first; reverse to chronological (oldest-first)
             # to match CoinbaseAdapter.get_candles() behavior
             candles.reverse()

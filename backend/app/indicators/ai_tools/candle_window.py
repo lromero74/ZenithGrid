@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from app.coinbase_api.public_market_data import get_candles as fetch_candles
+from app.coinbase_api.public_endpoints import get_candles as fetch_candles
 from app.indicators.ai_tools.base import Tool, ToolContext, register
 
 
