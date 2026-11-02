@@ -14,7 +14,7 @@ import os
 import threading
 import time
 from datetime import timedelta
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,10 @@ class SimpleCache:
         # Keyed by (id(loop), key) so Futures from different event loops never
         # share a slot — awaiting a Future from the wrong loop raises RuntimeError.
         self._in_flight: Dict[tuple, asyncio.Future] = {}
+        # Fire-and-forget background tasks (cache.set bridges): asyncio holds
+        # tasks weakly, so an unreferenced task can be GC'd before it runs.
+        # Discarded via done-callback when each task finishes.
+        self._background_tasks: Set[asyncio.Task] = set()
         # Negative cache: key -> monotonic expiry time
         self._not_found: Dict[str, float] = {}
 
@@ -178,7 +182,15 @@ class SimpleCache:
             try:
                 result = done_task.result()
             except asyncio.CancelledError:
-                future.cancel()
+                # The shared fetch itself died: followers must get a catchable
+                # error, not CancelledError (which looks like their own
+                # cancellation and slips past `except Exception` handlers at
+                # call sites) — the old single-flight contract.
+                future.set_exception(
+                    asyncio.TimeoutError(
+                        f"single-flight fetch for {key!r} cancelled; retry"
+                    )
+                )
                 return
             except Exception as exc:
                 future.set_exception(exc)
@@ -186,8 +198,11 @@ class SimpleCache:
             # Leader is gone (cancelled) but the shared fetch succeeded: warm
             # the cache for the next caller (scheduled before the follower
             # wakeups below, so it lands first), then serve the followers.
+            # The set task is strongly referenced until done (see __init__).
             if not loop.is_closed():
-                loop.create_task(self.set(key, result, ttl_seconds))
+                bg_task = loop.create_task(self.set(key, result, ttl_seconds))
+                self._background_tasks.add(bg_task)
+                bg_task.add_done_callback(self._background_tasks.discard)
             future.set_result(result)
 
         def _release_slot() -> None:
