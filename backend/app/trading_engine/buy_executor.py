@@ -10,6 +10,7 @@ from typing import Any, Dict, Optional, Tuple
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.coinbase_api.public_request_health import CALLER_BUY_EXECUTOR, with_caller
 from app.currency_utils import get_quote_currency
 from app.exchange_clients.base import ExchangeClient
 from app.trading_engine.execution_mode import (
@@ -599,6 +600,7 @@ async def _find_existing_paper_buy_replay(
     return existing_trade
 
 
+@with_caller(CALLER_BUY_EXECUTOR)
 async def execute_buy(
     db: AsyncSession,
     exchange: ExchangeClient,

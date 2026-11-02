@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.cache import SimpleCache
 from app.utils.candle_utils import fill_candle_gaps
 from app.coinbase_api.public_endpoints import bulk_prices_for_products
+from app.coinbase_api.public_request_health import CALLER_ROUTER, with_caller
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
 from app.config import settings
 from app.constants import CANDLE_CACHE_TTL, CANDLE_CACHE_DEFAULT_TTL
@@ -101,6 +102,7 @@ async def get_coinbase(db: AsyncSession = Depends(get_db)) -> CoinbaseClient:
 
 
 @router.get("/ticker/{product_id}")
+@with_caller(CALLER_ROUTER)
 async def get_ticker(product_id: str, coinbase: CoinbaseClient = Depends(get_coinbase)):
     """Get current ticker/price for a product"""
     if not is_valid_product_id(product_id):
@@ -120,6 +122,7 @@ async def get_ticker(product_id: str, coinbase: CoinbaseClient = Depends(get_coi
 
 
 @router.get("/prices/batch")
+@with_caller(CALLER_ROUTER)
 async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get_coinbase)):
     """
     Get current prices for multiple products in a single request
@@ -175,6 +178,7 @@ async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get
 
 
 @router.get("/candles")
+@with_caller(CALLER_ROUTER)
 async def get_candles(
     product_id: str = "ETH-BTC",
     granularity: Optional[str] = None,
@@ -495,6 +499,7 @@ async def get_product_precision(product_id: str):
 
 
 @router.get("/orderbook/{product_id}")
+@with_caller(CALLER_ROUTER)
 async def get_orderbook(
     product_id: str,
     limit: int = Query(25, ge=1, le=500),
@@ -598,6 +603,7 @@ async def get_orderbook(
 
 
 @router.get("/market/btc-usd-price")
+@with_caller(CALLER_ROUTER)
 async def get_btc_usd_price(coinbase: CoinbaseClient = Depends(get_coinbase)):
     """
     Get current BTC/USD price.
@@ -616,6 +622,7 @@ async def get_btc_usd_price(coinbase: CoinbaseClient = Depends(get_coinbase)):
 
 
 @router.get("/market/eth-usd-price")
+@with_caller(CALLER_ROUTER)
 async def get_eth_usd_price(coinbase: CoinbaseClient = Depends(get_coinbase)):
     """
     Get current ETH/USD price.

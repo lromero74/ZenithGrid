@@ -39,6 +39,7 @@ from app.exchange_clients.paper_balance_locking import (
     reload_balances,
 )
 
+from app.coinbase_api.public_request_health import CALLER_PAPER, with_caller
 from app.exchange_clients.base import ExchangeClient
 from app.exchange_clients.order_identity import validate_client_order_id
 from app.models import Account
@@ -332,6 +333,7 @@ class PaperTradingClient(ExchangeClient):
         await self._read_balances()
         return self.balances.copy()
 
+    @with_caller(CALLER_PAPER)
     async def place_order(
         self,
         product_id: str,
@@ -521,6 +523,7 @@ class PaperTradingClient(ExchangeClient):
             "paper_trading": True,
         }
 
+    @with_caller(CALLER_PAPER)
     async def get_products(self, bypass_cache: bool = False) -> List[Dict[str, Any]]:
         """Get available trading pairs from real exchange."""
         if self.real_client:
@@ -533,6 +536,7 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Public API product list fetch failed: {e}")
             return []
 
+    @with_caller(CALLER_PAPER)
     async def get_product_book(self, product_id: str, limit: int = 25) -> Dict[str, Any]:
         """Get product book (Level 2 depth) — delegates to real_client if available."""
         if self.real_client:
@@ -558,6 +562,7 @@ class PaperTradingClient(ExchangeClient):
 
         return []
 
+    @with_caller(CALLER_PAPER)
     async def get_btc_usd_price(self) -> float:
         """Get BTC/USD price from real exchange."""
         if self.real_client:
@@ -570,6 +575,7 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Public API BTC-USD price fetch failed: {e}")
             return 0.0
 
+    @with_caller(CALLER_PAPER)
     async def get_eth_usd_price(self) -> float:
         """Get ETH/USD price from real exchange."""
         if self.real_client:
@@ -692,6 +698,7 @@ class PaperTradingClient(ExchangeClient):
             and not self._is_known_unresolvable(currency)
         }
 
+    @with_caller(CALLER_PAPER)
     async def _bulk_price_total(
         self,
         priceable: Dict[str, float],
@@ -890,6 +897,7 @@ class PaperTradingClient(ExchangeClient):
         """List available trading pairs from real exchange."""
         return await self.get_products(bypass_cache=bypass_cache)
 
+    @with_caller(CALLER_PAPER)
     async def get_product(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get product details from real exchange."""
         if self.real_client:
@@ -902,6 +910,7 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Public API product fetch failed for {product_id}: {e}")
             return {}
 
+    @with_caller(CALLER_PAPER)
     async def get_ticker(self, product_id: str = "ETH-BTC") -> Dict[str, Any]:
         """Get ticker data from real exchange."""
         if self.real_client:
@@ -930,6 +939,7 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Public API stats fetch failed for {product_id}: {e}")
             return {}
 
+    @with_caller(CALLER_PAPER)
     async def get_candles(
         self,
         product_id: str,

@@ -8,6 +8,7 @@ code-quality Phase 5.1.
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.coinbase_api.public_request_health import CALLER_SIGNAL_PROCESSOR, caller_scope
 from app.models import Position
 from app.services.pnl_service import fee_adjusted_tp_floor
 from app.trading_engine.execution_mode import (
@@ -150,7 +151,8 @@ async def _verify_mark_profit_allows_sell(
     tp_pct = config.get("take_profit_percentage", 3.0)
 
     try:
-        ticker = await exchange.get_ticker(product_id)
+        with caller_scope(CALLER_SIGNAL_PROCESSOR):
+            ticker = await exchange.get_ticker(product_id)
         mark_price = mid_price(ticker) or current_price
 
         # Direction-aware mark profit: a short's basis is the quote it sold

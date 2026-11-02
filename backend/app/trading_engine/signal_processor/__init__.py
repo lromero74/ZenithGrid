@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.coinbase_api.public_request_health import CALLER_SIGNAL_PROCESSOR, caller_scope
 from app.currency_utils import get_quote_currency
 from app.trading_engine.execution_mode import strategy_needs_live_spread, ticker_spread_pct
 from app.exchange_clients.base import ExchangeClient
@@ -134,7 +135,8 @@ async def process_signal(
         spread_pct = None
         if strategy_needs_live_spread(bot.strategy_type, bot.strategy_config):
             try:
-                spread_pct = ticker_spread_pct(await exchange.get_ticker(product_id))
+                with caller_scope(CALLER_SIGNAL_PROCESSOR):
+                    spread_pct = ticker_spread_pct(await exchange.get_ticker(product_id))
             except Exception:
                 logger.debug(f"Spread calc failed for {product_id} (enrichment skipped)", exc_info=True)
 
