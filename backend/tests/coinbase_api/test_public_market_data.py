@@ -19,13 +19,15 @@ from app.coinbase_api.public_endpoints import (
     get_candles_strict,
     get_product_stats,
 )
-from app.coinbase_api.public_market_data import (
-    CandleCoverageUnavailable,
-    _public_request,
+from app.coinbase_api.public_endpoints import (
     bulk_prices_for_products,
     get_btc_usd_price,
     get_current_price,
     get_eth_usd_price,
+)
+from app.coinbase_api.public_market_data import (
+    CandleCoverageUnavailable,
+    _public_request,
     get_product,
     get_ticker,
     list_products,

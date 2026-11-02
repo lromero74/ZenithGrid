@@ -267,7 +267,7 @@ async def get_speculative_bucket_info(
     # If quote prices were not provided by caller, attempt best-effort lookup
     if "BTC-USD" not in prices and "BTC" in active_quotes:
         try:
-            from app.coinbase_api.public_market_data import get_btc_usd_price
+            from app.coinbase_api.public_endpoints import get_btc_usd_price
             p = await get_btc_usd_price()
             if p and p > 0:
                 prices["BTC-USD"] = float(p)
@@ -276,7 +276,7 @@ async def get_speculative_bucket_info(
 
     if "ETH-USD" not in prices and "ETH" in active_quotes:
         try:
-            from app.coinbase_api.public_market_data import get_eth_usd_price
+            from app.coinbase_api.public_endpoints import get_eth_usd_price
             p = await get_eth_usd_price()
             if p and p > 0:
                 prices["ETH-USD"] = float(p)

@@ -234,10 +234,10 @@ class TestGetBalances:
 
         # Patch the deferred imports used inside portfolio_aggregate_service.get_account_balances
         with patch(
-            "app.coinbase_api.public_market_data.get_current_price",
+            "app.coinbase_api.public_endpoints.get_current_price",
             new_callable=AsyncMock, return_value=0.035
         ), patch(
-            "app.coinbase_api.public_market_data.get_btc_usd_price",
+            "app.coinbase_api.public_endpoints.get_btc_usd_price",
             new_callable=AsyncMock, return_value=60000.0
         ):
             result = await get_balances(

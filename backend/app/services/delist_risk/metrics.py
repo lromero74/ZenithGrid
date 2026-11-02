@@ -224,7 +224,7 @@ async def compute_coin_metrics(
             m.has_data = True
     try:
         stats = await public_endpoints.get_product_stats(product_id)
-        price = await public_market_data.get_current_price(product_id)
+        price = await public_endpoints.get_current_price(product_id)
         vol_base_24h = float(stats.get("volume_24h") or 0)
         if price and vol_base_24h > 0:
             m.volume_24h_usd = vol_base_24h * float(price)
