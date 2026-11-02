@@ -1,6 +1,6 @@
 # Scaling Plan — hundreds of bots on the v3 line (T-scaling-plan-2026-11)
 
-Status: DRAFT rev 2 for review (docs only, no code). Base: origin/main @ 652e1a5c6.
+Status: DRAFT rev 3 for review (docs only, no code). Base: origin/main @ 9405f55f1.
 Prod evidence cited from the brief (v3.64.3, 2026-11-02 16:00Z); all
 mechanism claims cite `backend/…:line` measured from code, not guesses.
 Rev 2 addresses the orchestrator's 6 points plus 2 citation corrections
@@ -30,7 +30,7 @@ overrun the 25 s budget.
 | 10× bots (≈290), same pairs/bot, per-cycle REST — UPPER BOUND (unique (product, granularity) series grow slower than bots × subscriptions per §1, so real demand lands below this) | ≈1500–2400 | 6–10× | impossible |
 | + (e) ticker batching only | candles unchanged | 6–10× | still impossible |
 | + (g) pacer raise to ~2× (see §2) | cap ≈480–600 | 2.5–5× over | still impossible |
-| + (a) ingest-once (REST only gaps + canonical: live-gap 12 + recovery-exercise 12 + restart-canonical 1 + Rust finalizer ≤ 48 ≈ 12–60/min) | ≈12–60 | 0.05–0.25× | fits |
+| + (a) ingest-once (REST only gaps + canonical: live-gap 12 + recovery-exercise 12 + restart-canonical 1 = 25 fixed, plus Rust finalizer 0–48 = ≈25–73/min) | ≈25–73 | 0.08–0.30× (25/300 to 73/240) | fits |
 | + (d) tiering on top | warm/cold share falls further | headroom | fits with margin |
 
 Reading: no ceiling-tuning ((b), (g)) closes a 6–10× gap. Only removing
@@ -76,17 +76,22 @@ what increment 0 adds.
 - Pacer (`public_market_data.py`): ≥ 0.2 s emission spacing, 4 physical in
   flight, priority burst 4 / held burst 8, 429 → 60 s cooldown
   (`PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS = 60.0`, line 75). Fail-open broadly.
-- Coinbase limit (ASSUMPTION — step 0.5 verifies): secondary sources converge
-  on **10 req/s per IP for public endpoints** (Advanced Trade docs mirror;
-  our `BASE_URL` is `https://api.coinbase.com` (`public_market_data.py:58`),
-  the Advanced Trade host — the Exchange API lives at
-  `api.exchange.coinbase.com`, a different host with its own limits, so the
-  figure must be verified against the right docs in step 0.5). Our pacer totals ~5
-  rps, so the Coinbase ceiling is likely ~2× above our self-imposed cap —
-  but this is NOT verified against official docs, so no plan step may assume
-  it until step 0.5 confirms the real figure. If confirmed, (g) raising the
-  pacer in measured steps (429 as the stop signal) is a legitimate cheap
-  lever — it buys at most ~2×, so it does not change the §0.5 conclusion.
+- Coinbase limit (PARTIALLY VERIFIED, step 0.5; retrieved 2026-11-02, official docs):
+  the **10 req/s per IP public limit (burst up to 15) and HTTP 429** are CONFIRMED on the
+  EXCHANGE REST page https://docs.cdp.coinbase.com/exchange/rest-api/rate-limits, which is
+  a different host (api.exchange.coinbase.com). For our host, api.coinbase.com Advanced
+  Trade /api/v3/brokerage/market/*, the 10 rps per IP figure is UNVERIFIED (second-hand
+  search summary only). No rate-limit headers are documented anywhere. Advanced Trade docs
+  state "Public responses are cached for 1 second"
+  (https://docs.cdp.coinbase.com/coinbase-app/advanced-trade-apis/rest-api), so polling the
+  same public endpoint more than once a second buys nothing (refresh floor 1 s). Our
+  `BASE_URL` is `https://api.coinbase.com` (`public_market_data.py:58`). Our pacer totals ~5
+  rps. Option (g), raising the pacer, stays gated on a measured step test on the real host
+  with 429 as the stop signal, never on docs alone. If the Advanced Trade limit turns
+  out to equal the Exchange figure (10 rps per IP), (g) could buy at most ~2x over our
+  ~5 rps pacer; the real headroom is unknown until the measured step test. Under the
+  10 rps assumption (g) cannot close the §0.5 gap, so the §0.5 conclusion holds; without a
+  verified or measured ceiling, that conclusion is conditional on the assumption.
 - WebSocket (`market_stream/connection.py:13`): channels are `market_trades`,
   `ticker`, `status`, `heartbeats` — there is **no candles channel**
   subscription today. `candle_builder.py:1` already builds deterministic
