@@ -13,9 +13,11 @@ Attribution rules for the per-caller breakdown (T-incr0-caller-counters):
   fetches made from inside ``process_bot_pair`` therefore count as
   ``paper``, not ``pair_processor`` — read the line with account mode in
   mind.
-- Counting happens at ``_public_request`` entry, so every requester counts
-  — including followers that coalesce onto an in-flight single-flight
-  shared fetch. The line measures demand (who asked), not transports.
+- Counting happens at ``_public_request`` entry, which runs only AFTER
+  ``api_cache`` hits and cache single-flight coalescing. Cache hits and
+  coalesced followers never reach ``_public_request`` and are NOT counted;
+  the label on a shared fetch is the caller who started the physical fetch
+  (the leader). The line measures REST load on the pacer, not demand.
 - ContextVars propagate into tasks created inside the scope
   (``asyncio.gather`` / ``create_task`` children inherit the label);
   set the scope at the entry point, not around each fetch.
