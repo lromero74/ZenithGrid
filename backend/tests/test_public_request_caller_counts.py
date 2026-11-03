@@ -127,6 +127,45 @@ def test_decorated_fastapi_route_serves_200_and_counts_label():
 
 
 @pytest.mark.asyncio
+async def test_concurrent_same_key_fetch_counts_once_with_leader_label():
+    """Single-flight followers and cache hits are NOT counted.
+
+    N concurrent same-key list_products collapse in get_or_fetch before
+    _public_request: one physical fetch, one count, the leader's label.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import httpx
+
+    from app.cache import api_cache
+    from app.coinbase_api import public_market_data
+
+    await api_cache.delete("public_all_products")
+    try:
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"products": []}
+        with (
+            public_request_health.caller_scope("pair_processor"),
+            patch.object(
+                httpx.AsyncClient, "get", new=AsyncMock(return_value=response)
+            ),
+        ):
+            results = await asyncio.gather(
+                *[
+                    public_market_data.list_products()
+                    for _ in range(5)
+                ]
+            )
+        assert results == [[], [], [], [], []]
+        snapshot = public_request_health._snapshot_caller_minute()
+        assert snapshot == {("pair_processor", "products"): 1}
+    finally:
+        await api_cache.delete("public_all_products")
+
+
+@pytest.mark.asyncio
 async def test_minute_line_carries_caller_breakdown_at_warning(caplog):
     """The minute line contains the per-caller breakdown at WARNING."""
     with public_request_health.caller_scope("pair_processor"):
