@@ -5,6 +5,26 @@ reservation queue depth, one log line per minute. Additive only: nothing
 here paces, limits, or otherwise touches request flow. The queue depth is
 supplied by the pacer owner via :func:`set_queue_depth_provider`, so this
 module never imports pacer state (no import cycles).
+
+Attribution rules for the per-caller breakdown (T-incr0-caller-counters):
+
+- Innermost label wins: nested :func:`caller_scope` / :func:`with_caller`
+  scopes override outer ones and restore them on exit. A paper account's
+  fetches made from inside ``process_bot_pair`` therefore count as
+  ``paper``, not ``pair_processor`` — read the line with account mode in
+  mind.
+- Counting happens at ``_public_request`` entry, which runs only AFTER
+  ``api_cache`` hits and cache single-flight coalescing. Cache hits and
+  coalesced followers never reach ``_public_request`` and are NOT counted;
+  the label on a shared fetch is the caller who started the physical fetch
+  (the leader). The line measures REST load on the pacer, not demand.
+- ContextVars propagate into tasks created inside the scope
+  (``asyncio.gather`` / ``create_task`` children inherit the label);
+  set the scope at the entry point, not around each fetch.
+- The line shows the top 5 callers by total; the tail folds into the
+  ``other`` bucket and can merge with the genuine ``other`` label, so
+  parsers must treat ``other`` as approximate while ``.callers`` on the
+  returned :class:`HealthLine` is exact.
 """
 
 import asyncio
@@ -36,7 +56,6 @@ _endpoint_minute_counts: dict[str, int] = {
 # product ids, no account ids, no user input in labels. Anything unknown or
 # oversized folds into CALLER_OTHER. Labels carry no account data (rule 12).
 CALLER_PAIR_PROCESSOR = "pair_processor"
-CALLER_STREAM_WARMUP = "stream_warmup"
 CALLER_STREAM_REPAIR = "stream_repair"
 CALLER_STREAM_CANONICAL = "stream_canonical"
 CALLER_GAP_REPAIR = "gap_repair"
@@ -52,7 +71,6 @@ CALLER_OTHER = "other"
 CALLER_LABELS = frozenset(
     {
         CALLER_PAIR_PROCESSOR,
-        CALLER_STREAM_WARMUP,
         CALLER_STREAM_REPAIR,
         CALLER_STREAM_CANONICAL,
         CALLER_GAP_REPAIR,
