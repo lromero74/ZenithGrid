@@ -33,6 +33,17 @@ def test_unlabelled_request_defaults_to_other():
     assert snapshot == {("other", "candles"): 1}
 
 
+def test_every_enum_label_has_an_assignment_point():
+    """No dead labels: every enum member must be assignable somewhere.
+
+    stream_warmup was declared but never assigned (warmup.py is pure
+    telemetry/math with no fetch entry point), so a zero could be misread
+    as 'no warmup traffic'. Removed; warmup traffic flows through the
+    backfills and counts as stream_repair.
+    """
+    assert "stream_warmup" not in public_request_health.CALLER_LABELS
+
+
 def test_unknown_and_oversized_labels_fold_to_other():
     """Unknown or oversized labels never create new buckets (rule 12)."""
     with public_request_health.caller_scope("not-a-caller"):
@@ -78,6 +89,80 @@ def test_counts_aggregate_per_caller_and_class_and_reset():
     }
     second = public_request_health._snapshot_caller_minute()
     assert second == {}
+
+
+def test_decorated_fastapi_route_serves_200_and_counts_label():
+    """A @with_caller route through TestClient serves 200 and attributes.
+
+    The mocked transport calls the real _record_endpoint_request (what
+    _public_request does on the real path), so this proves the decorator
+    preserves the FastAPI route AND the label flows to the minute bucket.
+    """
+    from unittest.mock import MagicMock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.routers import market_data_router
+
+    async def fake_price(product_id: str) -> float:
+        public_request_health._record_endpoint_request(
+            f"/api/v3/brokerage/market/products/{product_id}/ticker"
+        )
+        return 50000.0
+
+    mock_coinbase = MagicMock()
+    mock_coinbase.get_current_price.side_effect = fake_price
+
+    app = FastAPI()
+    app.include_router(market_data_router.router)
+    app.dependency_overrides[market_data_router.get_coinbase] = (
+        lambda: mock_coinbase
+    )
+    response = TestClient(app).get("/api/ticker/BTC-USD")
+    assert response.status_code == 200
+    assert response.json()["price"] == 50000.0
+    snapshot = public_request_health._snapshot_caller_minute()
+    assert snapshot == {("router", "ticker"): 1}
+
+
+@pytest.mark.asyncio
+async def test_concurrent_same_key_fetch_counts_once_with_leader_label():
+    """Single-flight followers and cache hits are NOT counted.
+
+    N concurrent same-key list_products collapse in get_or_fetch before
+    _public_request: one physical fetch, one count, the leader's label.
+    """
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    import httpx
+
+    from app.cache import api_cache
+    from app.coinbase_api import public_market_data
+
+    await api_cache.delete("public_all_products")
+    try:
+        response = MagicMock()
+        response.status_code = 200
+        response.json.return_value = {"products": []}
+        with (
+            public_request_health.caller_scope("pair_processor"),
+            patch.object(
+                httpx.AsyncClient, "get", new=AsyncMock(return_value=response)
+            ),
+        ):
+            results = await asyncio.gather(
+                *[
+                    public_market_data.list_products()
+                    for _ in range(5)
+                ]
+            )
+        assert results == [[], [], [], [], []]
+        snapshot = public_request_health._snapshot_caller_minute()
+        assert snapshot == {("pair_processor", "products"): 1}
+    finally:
+        await api_cache.delete("public_all_products")
 
 
 @pytest.mark.asyncio
