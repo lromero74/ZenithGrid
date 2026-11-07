@@ -10,6 +10,20 @@
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.4] - 2026-11-07
+
+### Added
+
+- The once-a-minute market-data health line now also shows which part of the app made the Coinbase
+  requests (bot evaluations, repairs, executors, routers and so on), and its connection counts now
+  cover every event loop. This makes the next speed-up measurable. Nothing about how requests are
+  sent or paced changed.
+
+### Changed
+
+- Internal tidy-up: the price and candle helper functions moved out of the large market-data module
+  into their own module, with every caller updated. No behaviour change.
+
 ## [v3.64.3] - 2026-11-02
 
 ### Fixed
