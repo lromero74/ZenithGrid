@@ -21,6 +21,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # -vv nets +1 over the selector's -q so the last line names the running test; unbuffered so it reaches the log.
+      PYTHONUNBUFFERED: "1"
+      PYTEST_ADDOPTS: "-vv -o faulthandler_timeout=120"
     steps:
       - name: Checkout (full history for select_tests)
         uses: actions/checkout@v4
@@ -130,25 +134,36 @@ jobs:
           "$pgbin/initdb" --version
 
       - name: Select and run the affected suites
+        if: steps.base.outputs.mode != 'full'
         env:
           EVENT: ${{ github.event_name }}
           MODE: ${{ steps.base.outputs.mode }}
           BASE_REF: ${{ steps.base.outputs.ref }}
           FRONTEND: ${{ steps.frontend.outputs.changed }}
-          # Diagnostics (full-mode pytest was cancelled ~38s in with no output): -vv nets +1 over the
-          # selector's -q so the last line names the running test; unbuffered so it reaches the log.
-          PYTHONUNBUFFERED: "1"
-          PYTEST_ADDOPTS: "-vv -o faulthandler_timeout=120"
         run: |
-          if [ "$MODE" = "full" ]; then
-            python3 scripts/select_tests.py --full --run
-          elif [ "$FRONTEND" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+          if [ "$FRONTEND" = "true" ] && [ "$EVENT" = "pull_request" ]; then
             files=$(git diff --name-only "$BASE_REF"...HEAD | grep -v '^frontend/' || true)
             if [ -z "$files" ]; then echo "only frontend changed on this PR: nothing to run here"; exit 0; fi
             python3 scripts/select_tests.py --base "$BASE_REF" --files $files --run
           else
             python3 scripts/select_tests.py --base "$BASE_REF" --run
           fi
+
+      - name: Full suite - backend
+        if: steps.base.outputs.mode == 'full' && !cancelled()
+        run: python3 scripts/select_tests.py --full --run --only backend
+
+      - name: Full suite - frontend
+        if: steps.base.outputs.mode == 'full' && !cancelled()
+        run: python3 scripts/select_tests.py --full --run --only frontend
+
+      - name: Full suite - rust
+        if: steps.base.outputs.mode == 'full' && !cancelled()
+        run: python3 scripts/select_tests.py --full --run --only rust
+
+      - name: Full suite - parity
+        if: steps.base.outputs.mode == 'full' && !cancelled()
+        run: python3 scripts/select_tests.py --full --run --only parity
 
       - name: Runner resources after a failed test step (diagnostic)
         if: failure()
