@@ -12,6 +12,7 @@ python3 scripts/select_tests.py --run            # run it
 python3 scripts/select_tests.py --base v3.57.2   # everything changed since a release
 python3 scripts/select_tests.py --files a.py b.ts
 python3 scripts/select_tests.py --full --run     # every suite (backend, frontend, Rust, parity)
+python3 scripts/select_tests.py --full --run --only rust   # one suite at a time (CI runs each full-mode suite as its own step; per-suite timing goes to the job summary)
 python3 scripts/select_tests.py --verify         # run the full backend suite once and report
                                                   # any failure the selection would have missed
 ```
