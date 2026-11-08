@@ -20,7 +20,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - name: Checkout (full history for select_tests)
         uses: actions/checkout@v4
@@ -122,6 +122,12 @@ jobs:
         if: steps.frontend.outputs.changed == 'true' && steps.trust.outputs.trusted != 'true'
         run: |
           echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
+
+      - name: Put the preinstalled PostgreSQL on PATH (Rust and parity suites run initdb/pg_ctl)
+        run: |
+          pgbin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          echo "$pgbin" >> "$GITHUB_PATH"
+          "$pgbin/initdb" --version
 
       - name: Select and run the affected suites
         env:
