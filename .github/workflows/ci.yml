@@ -77,13 +77,22 @@ jobs:
           fi
           echo "::add-mask::$TOKEN"
           # package-lock.json uses git+ssh://git@github.com/...; package.json may use ssh://. Rewrite both to HTTPS with the token.
+          # --add: two values under one key (a plain set would replace the first).
           git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "git+ssh://git@github.com/"
-          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
           echo "configured"
 
       - name: Install frontend dependencies (frontend changed only)
         if: steps.frontend.outputs.changed == 'true'
         run: npm ci --prefix frontend
+
+      - name: Remove the SharedGames token rewrite (before tests run)
+        if: always() && steps.frontend.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
+        run: |
+          git config --global --remove-section "url.https://x-access-token:${TOKEN}@github.com/" 2>/dev/null || true
+          echo "token rewrite removed"
 
       - name: Select and run the affected suites
         env:
