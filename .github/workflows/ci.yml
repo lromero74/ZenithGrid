@@ -125,7 +125,6 @@ jobs:
 
       - name: Package-pin bisect of the collection blow-up (temporary diagnostic, full mode only)
         if: steps.base.outputs.mode == 'full'
-        continue-on-error: true
         working-directory: backend
         run: |
           ls -d tests/*/ | sed -n 1,11p | tr '\n' ' ' > /tmp/base_dirs.txt
@@ -142,6 +141,7 @@ jobs:
             ./venv/bin/python3 -m pip install -q "$cur" 2>&1 | tail -1
           done
           echo "pin bisect done"
+          exit 1
 
       - name: Select and run the affected suites
         env:
