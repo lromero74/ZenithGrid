@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.5] - 2026-11-08
+
 ### Fixed
 
+- The connection counts on the once-a-minute market-data health line always read zero, because they
+  looked in the wrong place inside the HTTP client. They now show real in-use and idle connections,
+  and a warning is logged once if they ever become unreadable again.
 - **Phase 3 now judges canonical REST candles against their authoritative REST finalization.** Raw websocket-versus-REST differences remain visible for operations, but can no longer quarantine the canonical transport cohort or block promotion when the candle dispatched to strategies is authoritative.
 - **The corrected canonical parity boundary starts a fresh Phase 3 evidence cohort.** Earlier samples that treated observational raw-feed differences as canonical failures are not reused.
 - Complete the bounded restart-recovery proof from the authoritative canonical close without
