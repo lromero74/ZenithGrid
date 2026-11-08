@@ -41,7 +41,9 @@ without a room GATEPASS for the exact sha.
 
 `frontend/package.json` depends on the private repo `lromero74/SharedGames`.
 CI installs frontend dependencies only when a diff touches `frontend/` and only on
-trusted events (push to main/release/v3.x, manual dispatch). Pull requests never get
+trusted runs: a push to main or release/v3.x, or a manual dispatch on main or
+release/v3.x. A dispatch from any other ref is refused up front, so the token is never
+exposed to another branch. Pull requests never get
 the token: a PR that touches `frontend/` gets a warning, and its frontend suites
 are skipped by design (they run on the push after merge). Then it rewrites the `git+ssh://`
 and `ssh://` URLs for that repo to HTTPS using the repo secret
