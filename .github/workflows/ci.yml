@@ -123,6 +123,19 @@ jobs:
         run: |
           echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
 
+      - name: Bisect pytest collection per directory (diagnostic, full mode only)
+        if: steps.base.outputs.mode == 'full'
+        continue-on-error: true
+        working-directory: backend
+        run: |
+          free -m
+          for d in tests/*/ ; do
+            echo "== collecting $d"; free -m | sed -n 2p
+            timeout 120 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider "$d" 2>&1 | tail -2
+          done
+          echo "== collecting top-level files"
+          timeout 120 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider --ignore-glob='tests/*/' tests 2>&1 | tail -2
+
       - name: Select and run the affected suites
         env:
           EVENT: ${{ github.event_name }}
