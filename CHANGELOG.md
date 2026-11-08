@@ -1,6 +1,30 @@
 # Changelog
 
+All notable changes to BTC-Bot will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
 ## [Unreleased]
+
+### Fixed
+
+- **Phase 3 now judges canonical REST candles against their authoritative REST finalization.** Raw websocket-versus-REST differences remain visible for operations, but can no longer quarantine the canonical transport cohort or block promotion when the candle dispatched to strategies is authoritative.
+- **The corrected canonical parity boundary starts a fresh Phase 3 evidence cohort.** Earlier samples that treated observational raw-feed differences as canonical failures are not reused.
+- Complete the bounded restart-recovery proof from the authoritative canonical close without
+  crediting normal acceptance evidence before that evidence is ready.
+- **The bounded stream-reconnect exercise no longer waits for unrelated strategy-history warm-up.** It still requires a clean canonical transport baseline, zero repair-SLA breaches, drained shadow capture, full redundant coverage, dedup headroom, and a connected target shard.
+- **Startup parity now quarantines a delayed first live trade in its actual candle minute.** A socket message delivered after the minute rolls over can no longer seed an incomplete canonical candle.
+- **The delayed-first-trade parity cohort is discarded before Phase 3 evidence resumes.** Corrected startup coverage begins a fresh clean evidence generation.
+- **Phase 3 promotion no longer treats unavailable strategy history as a canonical-stream failure.** The checker still reports strategy-history readiness, while the canonical two-close cohort remains the advancement requirement and strategy evaluation/trading stay fail-closed.
+- **Canonical parity now excludes a source's first partial live minute after startup.** Evidence begins only after full-minute trade coverage, while an already-live alternate source can still cover the bucket.
+- **The startup-parity-contaminated cohort is discarded before Phase 3 evidence resumes.** The corrected startup boundary starts a fresh clean evidence generation.
+- **Delayed startup subscriptions now retain restart recovery identity after the first close sweep.** Initial backfill delays cannot turn earlier startup minutes into ordinary repair-SLA gaps after their temporary quarantine expires.
+- **The invalid startup-gap cohort is discarded before Phase 3 evidence resumes.** The corrected lifecycle starts a fresh clean evidence generation.
+- **Delayed initial stream subscriptions now keep every missed startup minute in restart recovery.** A long initial repair no longer turns the intervening startup buckets into ordinary live gaps, while genuine later gaps remain subject to the repair SLA.
+- **The breached startup cohort is discarded before Phase 3 evidence resumes.** The corrected startup attribution begins a fresh clean evidence generation.
+- **Restart recovery can now confirm a quiet exact one-minute gap without waiting for unavailable older REST history.** It uses only the immediately preceding restored live candle, while synthetic, noncontiguous, non-restart, and higher-timeframe history remain ineligible.
+- **Phase 3 evidence now starts a new clean generation after the restart-repair correction.** The prior v6 cohort had fail-closed repair-SLA breaches and cannot be used for promotion.
 
 ## [v3.64.4] - 2026-11-07
 
@@ -3294,32 +3318,6 @@
 - **The cross-source startup-quarantine correction begins a fresh Phase 3 evidence generation.** Counters from the preceding duplicate-source cohort are not reused.
 - **Alternate-covered first live trades now end startup classification immediately.** A later source reconnect can no longer relabel an already-covered product minute as a new startup repair gap.
 - **The alternate-covered startup correction begins a fresh Phase 3 evidence generation.** Existing counters and recovery attribution from the repeated-boundary cohort are rejected automatically.
-
-All notable changes to BTC-Bot will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-## [Unreleased]
-
-### Fixed
-
-- **Phase 3 now judges canonical REST candles against their authoritative REST finalization.** Raw websocket-versus-REST differences remain visible for operations, but can no longer quarantine the canonical transport cohort or block promotion when the candle dispatched to strategies is authoritative.
-- **The corrected canonical parity boundary starts a fresh Phase 3 evidence cohort.** Earlier samples that treated observational raw-feed differences as canonical failures are not reused.
-- Complete the bounded restart-recovery proof from the authoritative canonical close without
-  crediting normal acceptance evidence before that evidence is ready.
-- **The bounded stream-reconnect exercise no longer waits for unrelated strategy-history warm-up.** It still requires a clean canonical transport baseline, zero repair-SLA breaches, drained shadow capture, full redundant coverage, dedup headroom, and a connected target shard.
-- **Startup parity now quarantines a delayed first live trade in its actual candle minute.** A socket message delivered after the minute rolls over can no longer seed an incomplete canonical candle.
-- **The delayed-first-trade parity cohort is discarded before Phase 3 evidence resumes.** Corrected startup coverage begins a fresh clean evidence generation.
-- **Phase 3 promotion no longer treats unavailable strategy history as a canonical-stream failure.** The checker still reports strategy-history readiness, while the canonical two-close cohort remains the advancement requirement and strategy evaluation/trading stay fail-closed.
-- **Canonical parity now excludes a source's first partial live minute after startup.** Evidence begins only after full-minute trade coverage, while an already-live alternate source can still cover the bucket.
-- **The startup-parity-contaminated cohort is discarded before Phase 3 evidence resumes.** The corrected startup boundary starts a fresh clean evidence generation.
-- **Delayed startup subscriptions now retain restart recovery identity after the first close sweep.** Initial backfill delays cannot turn earlier startup minutes into ordinary repair-SLA gaps after their temporary quarantine expires.
-- **The invalid startup-gap cohort is discarded before Phase 3 evidence resumes.** The corrected lifecycle starts a fresh clean evidence generation.
-- **Delayed initial stream subscriptions now keep every missed startup minute in restart recovery.** A long initial repair no longer turns the intervening startup buckets into ordinary live gaps, while genuine later gaps remain subject to the repair SLA.
-- **The breached startup cohort is discarded before Phase 3 evidence resumes.** The corrected startup attribution begins a fresh clean evidence generation.
-- **Restart recovery can now confirm a quiet exact one-minute gap without waiting for unavailable older REST history.** It uses only the immediately preceding restored live candle, while synthetic, noncontiguous, non-restart, and higher-timeframe history remain ineligible.
-- **Phase 3 evidence now starts a new clean generation after the restart-repair correction.** The prior v6 cohort had fail-closed repair-SLA breaches and cannot be used for promotion.
 
 ## [v3.39.137] - 2026-08-12
 
