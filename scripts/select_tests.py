@@ -26,9 +26,11 @@ from __future__ import annotations
 import argparse
 import ast
 import fnmatch
+import os
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -229,12 +231,13 @@ def full_plan() -> Plan:
     return Plan(suites={suite: ALL for suite in SUITE_DIRS})
 
 
-def commands(plan: Plan) -> list[tuple[str, list[str]]]:
-    """(suite, argv) pairs; each argv runs from REPO_ROOT / SUITE_DIRS[suite]."""
+def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]:
+    """(suite, argv) pairs; each argv runs from REPO_ROOT / SUITE_DIRS[suite].
+    `only` narrows to one suite (CI runs each suite as its own step)."""
     out = []
     for suite in SUITE_DIRS:
         target = plan.suites.get(suite)
-        if target is None:
+        if target is None or (only and suite != only):
             continue
         if suite == "backend":
             out.append((suite, ["./venv/bin/python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
@@ -317,12 +320,25 @@ def changed_files(base: str, root: Path = REPO_ROOT) -> list[str]:
     ))
 
 
+def _report_timing(suite: str, returncode: int, seconds: float) -> None:
+    """One result line per suite, also appended to the Actions job summary when running there,
+    so a suite that turns into a bottleneck shows up run over run."""
+    line = f"{suite}: {'ok' if returncode == 0 else f'FAILED (exit {returncode})'} in {seconds / 60:.1f} min"
+    print(f"== {line}", flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write(f"- {line}\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", default="origin/release/v3.x", help="git ref the change is measured from")
     parser.add_argument("--files", nargs="+", help="changed files (instead of asking git)")
     parser.add_argument("--full", action="store_true", help="every suite, for assurance")
     parser.add_argument("--run", action="store_true", help="run the selected suites")
+    parser.add_argument("--only", choices=list(SUITE_DIRS), help="with --run, run just this suite "
+                        "(CI gives each suite its own step for per-suite status and timing)")
     parser.add_argument("--allow-uncovered", action="store_true", help="do not fail on untested changes")
     parser.add_argument("--verify", action="store_true",
                         help="run the full backend suite once and report any failure the "
@@ -369,9 +385,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.run:
         return 0
     failed = False
-    for suite, argv_ in commands(plan):
+    for suite, argv_ in commands(plan, only=args.only):
         print(f"== {suite}: {' '.join(argv_[:8])}{' ...' if len(argv_) > 8 else ''}", flush=True)
-        failed |= subprocess.run(argv_, cwd=REPO_ROOT / SUITE_DIRS[suite]).returncode != 0
+        started = time.monotonic()
+        rc = subprocess.run(argv_, cwd=REPO_ROOT / SUITE_DIRS[suite]).returncode
+        _report_timing(suite, rc, time.monotonic() - started)
+        failed |= rc != 0
     return 1 if failed else 0
 
 
