@@ -36,3 +36,17 @@ without a room GATEPASS for the exact sha.
 - The workflow has been validated as YAML only. It has not run on GitHub
   Actions, because Actions cannot be run locally.
 - The first real run is the proof. Check its result before relying on it.
+
+## Private dependency and the SharedGames secret
+
+`frontend/package.json` depends on the private repo `lromero74/SharedGames`.
+CI installs frontend dependencies only when a diff touches `frontend/` (or on
+a manual dispatch, which runs everything). Then it rewrites the `git+ssh://`
+and `ssh://` URLs for that repo to HTTPS using the repo secret
+`SHAREDGAMES_TOKEN`, masked in logs. The token must be a fine-grained PAT with
+read-only Contents access to `lromero74/SharedGames`; the repo owner creates it.
+If the secret is missing for a frontend or dispatch run, CI fails with a clear
+message naming it; it never skips frontend tests silently.
+
+Base resolution lives in `scripts/ci_resolve_base.py` and is unit-tested for
+pull_request, push with a before sha, push of a new branch, and workflow_dispatch.

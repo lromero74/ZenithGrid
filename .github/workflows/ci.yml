@@ -38,9 +38,6 @@ jobs:
           backend/venv/bin/python -m pip install --upgrade pip
           backend/venv/bin/pip install -r backend/requirements.txt flake8
 
-      - name: Install frontend dependencies (the selector runs vitest)
-        run: npm ci --prefix frontend
-
       - name: Resolve the diff base
         id: base
         env:
@@ -48,33 +45,66 @@ jobs:
           PR_BASE: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            base="$PR_BASE"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            base="$BEFORE"
-          else
-            base="release/v3.x"
+          out="$RUNNER_TEMP/base.env"
+          python3 scripts/ci_resolve_base.py --event "$EVENT" --base-ref "$PR_BASE" --before "$BEFORE" > "$out"
+          cat "$out" >> "$GITHUB_OUTPUT"
+          f=$(grep '^fetch=' "$out" | cut -d= -f2-)
+          git cat-file -e "$f^{commit}" 2>/dev/null || git fetch --no-tags origin "$f:refs/remotes/origin/$f" 2>/dev/null || git fetch --no-tags origin "$f" || true
+
+      - name: Detect frontend changes
+        id: frontend
+        env:
+          MODE: ${{ steps.base.outputs.mode }}
+          BASE_REF: ${{ steps.base.outputs.ref }}
+        run: |
+          if [ "$MODE" = "full" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; echo "dispatch: full suite, frontend included"; exit 0
           fi
-          if [ "$EVENT" = "pull_request" ]; then
-            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
-            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
-          elif [ "$base" = "release/v3.x" ]; then
-            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
-            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
+          if git diff --name-only "$BASE_REF"...HEAD | grep -q '^frontend/'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
-            echo "ref=$base" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "frontend unchanged: skipped"
           fi
+
+      - name: Configure private SharedGames access (frontend changed only)
+        if: steps.frontend.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::SHAREDGAMES_TOKEN secret is missing. frontend/package.json depends on the private lromero74/SharedGames repo, so the frontend suites cannot be installed. Add a read-only fine-grained PAT (Contents: read on lromero74/SharedGames) as the repo secret SHAREDGAMES_TOKEN."
+            exit 1
+          fi
+          echo "::add-mask::$TOKEN"
+          # package-lock.json uses git+ssh://git@github.com/...; package.json may use ssh://. Rewrite both to HTTPS with the token.
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "git+ssh://git@github.com/"
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          echo "configured"
+
+      - name: Install frontend dependencies (frontend changed only)
+        if: steps.frontend.outputs.changed == 'true'
+        run: npm ci --prefix frontend
 
       - name: Select and run the affected suites
         env:
-          BASE_REF: ${{ steps.base.outputs.ref }}
-        run: python3 scripts/select_tests.py --base "$BASE_REF" --run
-
-      - name: Lint changed Python files
-        env:
+          MODE: ${{ steps.base.outputs.mode }}
           BASE_REF: ${{ steps.base.outputs.ref }}
         run: |
+          if [ "$MODE" = "full" ]; then
+            python3 scripts/select_tests.py --full --run
+          else
+            python3 scripts/select_tests.py --base "$BASE_REF" --run
+          fi
+
+      - name: Lint Python (all backend on dispatch, changed files on diffs)
+        env:
+          MODE: ${{ steps.base.outputs.mode }}
+          BASE_REF: ${{ steps.base.outputs.ref }}
+        run: |
+          if [ "$MODE" = "full" ]; then
+            backend/venv/bin/flake8 --max-line-length=120 backend/app backend/tests
+            exit 0
+          fi
           files=$(git diff --name-only --diff-filter=ACMR "$BASE_REF"...HEAD -- '*.py')
           if [ -z "$files" ]; then echo "no changed Python files"; exit 0; fi
           echo "$files" | xargs backend/venv/bin/flake8 --max-line-length=120

@@ -31,6 +31,10 @@ globs = ["scripts/check_purpose.py", "backend/tests/test_check_purpose.py"]
 suites = { backend = ["tests/test_check_purpose.py"] }
 
 [[rule]]
+globs = ["scripts/ci_resolve_base.py", "backend/tests/test_ci_resolve_base.py"]
+suites = { backend = ["tests/test_ci_resolve_base.py"] }
+
+[[rule]]
 globs = [".githooks/pre-commit", "scripts/test_pre_commit_hook.sh", "backend/tests/test_purpose_hook.py"]
 suites = { backend = ["tests/test_check_purpose.py", "tests/test_purpose_hook.py"] }
 
