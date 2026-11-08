@@ -1,0 +1,80 @@
+name: ci
+
+on:
+  push:
+    branches: [main, release/v3.x]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Pull requests: one run per PR, superseded runs cancelled.
+# Pushes: a unique group per run, so no push run is ever replaced or cancelled
+# (GitHub replaces a pending run that shares a group), and every pushed range
+# gets tested.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-push-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout (full history for select_tests)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Create backend/venv (the selector runs ./venv/bin/python3)
+        run: |
+          python3 -m venv backend/venv
+          backend/venv/bin/python -m pip install --upgrade pip
+          backend/venv/bin/pip install -r backend/requirements.txt flake8
+
+      - name: Install frontend dependencies (the selector runs vitest)
+        run: npm ci --prefix frontend
+
+      - name: Resolve the diff base
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            base="$PR_BASE"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$BEFORE"
+          else
+            base="release/v3.x"
+          fi
+          if [ "$EVENT" = "pull_request" ]; then
+            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
+            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
+          elif [ "$base" = "release/v3.x" ]; then
+            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
+            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
+          else
+            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
+            echo "ref=$base" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Select and run the affected suites
+        env:
+          BASE_REF: ${{ steps.base.outputs.ref }}
+        run: python3 scripts/select_tests.py --base "$BASE_REF" --run
+
+      - name: Lint changed Python files
+        env:
+          BASE_REF: ${{ steps.base.outputs.ref }}
+        run: |
+          files=$(git diff --name-only --diff-filter=ACMR "$BASE_REF"...HEAD -- '*.py')
+          if [ -z "$files" ]; then echo "no changed Python files"; exit 0; fi
+          echo "$files" | xargs backend/venv/bin/flake8 --max-line-length=120
