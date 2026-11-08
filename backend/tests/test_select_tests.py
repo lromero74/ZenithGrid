@@ -127,9 +127,32 @@ class TestCommands:
         assert commands[0][1][-2:] == ["tests/test_leaf.py", "tests/test_mid.py"]
         assert commands[1] == ("frontend", ["npx", "vitest", "related", "--run", "src/a.ts"])
 
+    def test_only_narrows_to_one_suite(self, sel):
+        plan = sel.full_plan()
+        assert [name for name, _cmd in sel.commands(plan, only="rust")] == ["rust"]
+
+    def test_only_a_suite_the_plan_skips_yields_nothing(self, sel, repo):
+        plan = sel.plan_for(["frontend/src/a.ts"], root=repo, aggregates=[])
+        assert sel.commands(plan, only="backend") == []
+
     def test_full_flag_runs_everything(self, sel, repo):
         plan = sel.full_plan()
         assert {name for name, _cmd in sel.commands(plan)} == {"backend", "frontend", "rust", "parity"}
+
+
+class TestTimingReport:
+    def test_line_goes_to_the_job_summary_when_running_in_actions(self, sel, tmp_path, monkeypatch, capsys):
+        summary = tmp_path / "summary.md"
+        monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+        sel._report_timing("rust", 0, 125.0)
+        sel._report_timing("parity", 1, 30.0)
+        assert summary.read_text() == "- rust: ok in 2.1 min\n- parity: FAILED (exit 1) in 0.5 min\n"
+        assert "== rust: ok in 2.1 min" in capsys.readouterr().out
+
+    def test_no_summary_file_outside_actions(self, sel, monkeypatch, capsys):
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        sel._report_timing("backend", 0, 60.0)
+        assert "== backend: ok in 1.0 min" in capsys.readouterr().out
 
 
 def test_changed_files_ignores_untracked_symlinks(sel, tmp_path):
