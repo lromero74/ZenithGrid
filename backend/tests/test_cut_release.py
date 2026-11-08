@@ -45,6 +45,10 @@ def commit(repo, name, msg):
 @pytest.fixture
 def repo(tmp_path):
     git(tmp_path, "init", "-q", "-b", "release/v3.x")
+    # cut_release.py runs its own `git merge` here; a repo-local identity keeps that working on a
+    # machine with no global one (the CI runner), instead of relying on auto-detection.
+    git(tmp_path, "config", "user.name", "t")
+    git(tmp_path, "config", "user.email", "t@t")
     commit(tmp_path, "base.txt", "base")
     (tmp_path / "CHANGELOG.md").write_text(
         "# Changelog\n\n## [Unreleased]\n\n### Changed\n\n- something\n\n"
