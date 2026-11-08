@@ -486,7 +486,7 @@ async def test_pool_stats_aggregate_across_all_registered_loops():
             + [SimpleNamespace(is_idle=lambda: False) for _ in range(n_busy)]
         )
         return SimpleNamespace(
-            _transport=SimpleNamespace(pool=SimpleNamespace(connections=conns))
+            _transport=SimpleNamespace(_pool=SimpleNamespace(connections=conns))
         )
 
     running = asyncio.get_running_loop()
@@ -526,3 +526,40 @@ async def test_minute_line_logged_at_warning_with_pool_stats(caplog):
         record.levelno == logging.WARNING and "Public request health" in record.getMessage()
         for record in caplog.records
     )
+
+
+def test_client_pool_counts_reads_a_real_httpx_client(caplog):
+    """No fake: the real httpx attribute path must exist and be read (no WARNING)."""
+    import logging as _logging
+    import httpx
+    from app.coinbase_api import public_market_data as pmd
+
+    from types import SimpleNamespace
+    # No request is sent, so the client needs no close. Inject two connection
+    # stubs into the REAL pool: one idle, one busy. A wrong attribute path
+    # would read (0, 0) silently; the real path must report (1, 1).
+    client = httpx.AsyncClient()
+    pool = client._transport._pool
+    pool._connections.extend([
+        SimpleNamespace(is_idle=lambda: True),
+        SimpleNamespace(is_idle=lambda: False),
+    ])
+    with caplog.at_level(_logging.WARNING, logger=pmd.logger.name):
+        in_use, idle = pmd._client_pool_counts(client)
+    assert (in_use, idle) == (1, 1)
+    assert not [r for r in caplog.records if "pool stats unreadable" in r.getMessage()]
+
+
+def test_client_pool_counts_warns_once_when_unreadable(caplog):
+    import logging as _logging
+    from types import SimpleNamespace
+    from app.coinbase_api import public_market_data as pmd
+
+    pmd._pool_read_warned = False
+    broken = SimpleNamespace(_transport=SimpleNamespace(pool=SimpleNamespace()))
+    with caplog.at_level(_logging.WARNING, logger=pmd.logger.name):
+        assert pmd._client_pool_counts(broken) == (0, 0)
+        assert pmd._client_pool_counts(broken) == (0, 0)
+    warnings = [r for r in caplog.records if "pool stats unreadable" in r.getMessage()]
+    assert len(warnings) == 1
+    pmd._pool_read_warned = False
