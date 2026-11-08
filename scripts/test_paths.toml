@@ -140,6 +140,7 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 "tests/deployment/test_reconcile_stream_history.py" = "loads scripts/reconcile_stream_history.py by name; selected by the scripts/** referencing rule"
 "tests/deployment/test_restore_stream_history_archive.py" = "loads scripts/restore_stream_history_archive.py by name; selected by the scripts/** referencing rule"
 "tests/test_check_release_lineage.py" = "loads scripts/check_release_lineage.py by name; already covered by the scripts/** referencing rule"
+"tests/test_cut_release.py" = "loads scripts/cut_release.py by name; already covered by the scripts/** referencing rule"
 "tests/test_prune_parity_clusters.py" = "loads scripts/prune_parity_clusters.py by name; already covered by the scripts/** referencing rule"
 
 [[aggregate]]
