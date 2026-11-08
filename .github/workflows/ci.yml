@@ -123,18 +123,15 @@ jobs:
         run: |
           echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
 
-      - name: Bisect pytest collection per directory (diagnostic, full mode only)
+      - name: Whole-tree collection with memory sampling (diagnostic, full mode only)
         if: steps.base.outputs.mode == 'full'
         continue-on-error: true
         working-directory: backend
         run: |
-          free -m
-          for d in tests/*/ ; do
-            echo "== collecting $d"; free -m | sed -n 2p
-            timeout 120 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider "$d" 2>&1 | tail -2
-          done
-          echo "== collecting top-level files"
-          timeout 120 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider --ignore-glob='tests/*/' tests 2>&1 | tail -2
+          nproc; free -m
+          ( while true; do echo "mem $(date +%T) $(free -m | awk 'NR==2{print "used="$3" avail="$7}') pytestRSS_MB=$(ps -C python3 -o rss= | sort -n | tail -1 | awk '{print int($1/1024)}')"; sleep 3; done ) &
+          timeout 300 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider tests 2>&1 | tail -3
+          echo "collect exit=${PIPESTATUS[0]}"
 
       - name: Select and run the affected suites
         env:
