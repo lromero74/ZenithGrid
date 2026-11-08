@@ -130,8 +130,10 @@ jobs:
         run: |
           nproc; free -m
           ( while true; do echo "mem $(date +%T) $(free -m | awk 'NR==2{print "used="$3" avail="$7}') pytestRSS_MB=$(ps -C python3 -o rss= | sort -n | tail -1 | awk '{print int($1/1024)}')"; sleep 3; done ) &
+          SAMPLER=$!
           timeout 300 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider tests 2>&1 | tail -3
           echo "collect exit=${PIPESTATUS[0]}"
+          kill $SAMPLER 2>/dev/null || true
 
       - name: Select and run the affected suites
         env:
