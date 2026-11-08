@@ -190,13 +190,25 @@ def _recycle_public_market_data_client() -> bool:
     return True
 
 
+_pool_read_warned = False
+
+
 def _client_pool_counts(client) -> tuple[int, int]:
-    """(in_use, idle) connections for one pooled client; zeros if unknown."""
+    """(in_use, idle) connections for one pooled client; zeros if unreadable.
+
+    httpx keeps the pool at client._transport._pool (AsyncConnectionPool). A
+    failed read is logged once at WARNING so a layout change cannot make the
+    pool stats silently read 0 again.
+    """
+    global _pool_read_warned
     try:
-        connections = client._transport.pool.connections
+        connections = client._transport._pool.connections
         idle = sum(1 for c in connections if getattr(c, "is_idle", lambda: False)())
         return len(connections) - idle, idle
-    except Exception:
+    except Exception as exc:
+        if not _pool_read_warned:
+            _pool_read_warned = True
+            logger.warning("pool stats unreadable (httpx layout changed?): %s", exc)
         return 0, 0
 
 
