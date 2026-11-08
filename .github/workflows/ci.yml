@@ -123,24 +123,6 @@ jobs:
         run: |
           echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
 
-      - name: Collection peak memory per directory (diagnostic, full mode only)
-        if: steps.base.outputs.mode == 'full'
-        continue-on-error: true
-        working-directory: backend
-        run: |
-          python3 --version; ./venv/bin/python3 --version
-          for d in tests/*/ ; do
-            /usr/bin/time -f "RSS_MB=%M_KB $d" -o /tmp/rss.txt timeout 120 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider "$d" >/dev/null 2>&1
-            awk -v d="$d" '{printf "%d MB %s\n", $1/1024, d}' <(sed 's/RSS_MB=\([0-9]*\)_KB.*/\1/' /tmp/rss.txt)
-          done
-          # first half / second half of directories together (is the growth cumulative?)
-          ls -d tests/*/ > /tmp/dirs.txt; n=$(wc -l < /tmp/dirs.txt)
-          for part in "1,$((n/2))" "$((n/2+1)),$n"; do
-            dirs=$(sed -n "${part}p" /tmp/dirs.txt | tr '\n' ' ')
-            /usr/bin/time -f "%M" -o /tmp/rss.txt timeout 150 ./venv/bin/python3 -u -m pytest --collect-only -q -p no:cacheprovider $dirs >/dev/null 2>&1
-            echo "part $part: $(( $(tail -1 /tmp/rss.txt) / 1024 )) MB"
-          done
-
       - name: Select and run the affected suites
         env:
           EVENT: ${{ github.event_name }}
