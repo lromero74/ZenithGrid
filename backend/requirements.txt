@@ -33,7 +33,7 @@ Pillow==13.0.0
 # Development & testing tools
 alembic>=1.17.0
 flake8>=7.0.0
-pytest>=9.0.0,<9.2  # 9.2.0 balloons collection of the full tree to ~7GB (CI runner OOM); 9.1.1 peaks ~170MB. See docs/TECH_DEBT.md
+pytest>=9.0.0,<9.2  # pytest-dev/pytest#15281: 9.2.0 collection of a module importing unittest.mock.call uses GBs when a library raised the recursion limit (CI OOM). Lift the cap once a fixed release exists. See docs/TECH_DEBT.md
 httpx2>=2.3.0  # starlette 1.x testclient prefers httpx2 (httpx use is deprecated there)
 pytest-asyncio>=1.4.0  # 1.4.0 fixes an internal unclosed-event-loop leak (ResourceWarning under -W error)
 pytest-cov>=7.0.0
