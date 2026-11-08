@@ -1,0 +1,38 @@
+# CI / CD
+
+## What runs where
+
+- **CI (GitHub Actions, `.github/workflows/ci.yml`)**: on every push and pull
+  request. Python 3.12 (matches the local `backend/venv`), installs
+  `backend/requirements.txt`, then runs `scripts/select_tests.py --base
+  origin/<target> --run`, where target is the PR base; on push it is the previous
+  tip (`github.event.before`), or `release/v3.x` for a new branch. It then runs flake8 (max line length 120) on the changed Python files.
+  Full-history checkout (`fetch-depth: 0`). No secrets, no deploy step.
+  Triggers are limited to pushes to `main` and `release/v3.x`, pull requests, and manual dispatch, to keep Actions minutes within the private-repo free allowance. Agent feature branches are gated locally by `select_tests` and room reviews, and get CI when a PR exists.
+  Timeout 60 minutes. Only superseded PR runs are cancelled; push runs are never
+  cancelled, and each push run has its own concurrency group, so a pending push run
+  is never replaced either. Every pushed range gets tested. Frontend deps are installed with
+  `npm ci` because the selector runs vitest.
+- **Deploy (not in CI)**: production is the Lightsail host `zenithgrid-xl`
+  (see `docs/DEPLOYMENT.md`). CI never deploys. Deploys are run by hand by the
+  orchestrator.
+
+## How a release is cut today
+
+1. Prep branch: CHANGELOG entry and version bump.
+2. Check release lineage (`scripts/check_release_lineage.py`).
+3. `--no-ff` merge into `release/v3.x`, then tag `vX.Y.Z`.
+4. Push release and tag.
+5. Forward-merge into `main`, resolving the CHANGELOG conflict.
+6. Ship with `ship-lightsail.sh` (production is the Lightsail host `zenithgrid-xl`), then check health and warmup.
+7. Remove the branch and worktree.
+
+Steps 2–5 are the mechanical part. Work on automating them is in progress
+(`scripts/cut_release.py`, T-cd-cut-release), and it will refuse to run
+without a room GATEPASS for the exact sha.
+
+## What is not yet verified
+
+- The workflow has been validated as YAML only. It has not run on GitHub
+  Actions, because Actions cannot be run locally.
+- The first real run is the proof. Check its result before relying on it.
