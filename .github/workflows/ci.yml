@@ -93,6 +93,10 @@ jobs:
             exit 1
           fi
           echo "::add-mask::$TOKEN"
+          # actions/checkout leaves an Authorization extraheader (the job GITHUB_TOKEN) in the repo config.
+          # It overrides the URL credentials below and GITHUB_TOKEN cannot see SharedGames, so git answers
+          # "Repository not found". Drop it for this job; every step that needs it (the base fetch) ran already.
+          git config --local --unset-all http.https://github.com/.extraheader || true
           # --add: two values under one key (a plain set would replace the first).
           git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "git+ssh://git@github.com/"
           git config --global --add url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
