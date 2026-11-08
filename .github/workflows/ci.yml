@@ -38,9 +38,6 @@ jobs:
           backend/venv/bin/python -m pip install --upgrade pip
           backend/venv/bin/pip install -r backend/requirements.txt flake8
 
-      - name: Install frontend dependencies (the selector runs vitest)
-        run: npm ci --prefix frontend
-
       - name: Resolve the diff base
         id: base
         env:
@@ -48,33 +45,106 @@ jobs:
           PR_BASE: ${{ github.base_ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          if [ "$EVENT" = "pull_request" ]; then
-            base="$PR_BASE"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
-            base="$BEFORE"
-          else
-            base="release/v3.x"
+          out="$RUNNER_TEMP/base.env"
+          python3 scripts/ci_resolve_base.py --event "$EVENT" --base-ref "$PR_BASE" --before "$BEFORE" > "$out"
+          cat "$out" >> "$GITHUB_OUTPUT"
+          f=$(grep '^fetch=' "$out" | cut -d= -f2-)
+          git cat-file -e "$f^{commit}" 2>/dev/null || git fetch --no-tags origin "$f:refs/remotes/origin/$f" 2>/dev/null || git fetch --no-tags origin "$f" || true
+
+      - name: Detect frontend changes
+        id: frontend
+        env:
+          MODE: ${{ steps.base.outputs.mode }}
+          BASE_REF: ${{ steps.base.outputs.ref }}
+        run: |
+          if [ "$MODE" = "full" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; echo "dispatch: full suite, frontend included"; exit 0
           fi
-          if [ "$EVENT" = "pull_request" ]; then
-            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
-            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
-          elif [ "$base" = "release/v3.x" ]; then
-            git fetch --no-tags origin "$base:refs/remotes/origin/$base"
-            echo "ref=origin/$base" >> "$GITHUB_OUTPUT"
+          if git diff --name-only "$BASE_REF"...HEAD | grep -q '^frontend/'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           else
-            git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags origin "$base" || true
-            echo "ref=$base" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "frontend unchanged: skipped"
           fi
+
+      - name: Decide trust (token only for push/dispatch on main or release/v3.x)
+        id: trust
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          t=false
+          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "workflow_dispatch" ]; } && { [ "$REF" = "refs/heads/main" ] || [ "$REF" = "refs/heads/release/v3.x" ]; }; then t=true; fi
+          echo "trusted=$t" >> "$GITHUB_OUTPUT"
+          echo "trusted=$t (event=$EVENT ref=$REF)"
+
+      - name: Refuse dispatch from an untrusted ref
+        if: github.event_name == 'workflow_dispatch' && steps.trust.outputs.trusted != 'true'
+        run: |
+          echo "::error::manual dispatch is allowed only on main or release/v3.x (the token is never given to other refs)."
+          exit 1
+
+      - name: Configure private SharedGames access (trusted events, frontend changed)
+        if: steps.frontend.outputs.changed == 'true' && steps.trust.outputs.trusted == 'true'
+        env:
+          TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::SHAREDGAMES_TOKEN secret is missing. frontend/package.json depends on the private lromero74/SharedGames repo, so the frontend suites cannot be installed. Add a read-only fine-grained PAT (Contents: read on lromero74/SharedGames) as the repo secret SHAREDGAMES_TOKEN."
+            exit 1
+          fi
+          echo "::add-mask::$TOKEN"
+          # --add: two values under one key (a plain set would replace the first).
+          git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "git+ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          # Verify both URL forms are rewritten, without echoing the token.
+          for u in ssh://git@github.com/lromero74/SharedGames.git git+ssh://git@github.com/lromero74/SharedGames.git; do
+            got=$(git ls-remote --get-url "$u" | sed "s#${TOKEN}#***#g")
+            case "$got" in https://*) echo "rewrite ok: $u" ;; *) echo "::error::rewrite failed for $u"; exit 1 ;; esac
+          done
+
+      - name: Install frontend dependencies (trusted events, frontend changed)
+        if: steps.frontend.outputs.changed == 'true' && steps.trust.outputs.trusted == 'true'
+        run: npm ci --prefix frontend
+
+      - name: Remove the SharedGames token rewrite (before tests run)
+        if: always() && steps.frontend.outputs.changed == 'true' && steps.trust.outputs.trusted == 'true'
+        env:
+          TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
+        run: |
+          git config --global --remove-section "url.https://x-access-token:${TOKEN}@github.com/" 2>/dev/null || true
+          echo "token rewrite removed"
+
+      - name: Frontend skipped on pull requests (by design)
+        if: steps.frontend.outputs.changed == 'true' && steps.trust.outputs.trusted != 'true'
+        run: |
+          echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
 
       - name: Select and run the affected suites
         env:
+          EVENT: ${{ github.event_name }}
+          MODE: ${{ steps.base.outputs.mode }}
           BASE_REF: ${{ steps.base.outputs.ref }}
-        run: python3 scripts/select_tests.py --base "$BASE_REF" --run
+          FRONTEND: ${{ steps.frontend.outputs.changed }}
+        run: |
+          if [ "$MODE" = "full" ]; then
+            python3 scripts/select_tests.py --full --run
+          elif [ "$FRONTEND" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+            files=$(git diff --name-only "$BASE_REF"...HEAD | grep -v '^frontend/' || true)
+            if [ -z "$files" ]; then echo "only frontend changed on this PR: nothing to run here"; exit 0; fi
+            python3 scripts/select_tests.py --base "$BASE_REF" --files $files --run
+          else
+            python3 scripts/select_tests.py --base "$BASE_REF" --run
+          fi
 
-      - name: Lint changed Python files
+      - name: Lint Python (all backend on dispatch, changed files on diffs)
         env:
+          MODE: ${{ steps.base.outputs.mode }}
           BASE_REF: ${{ steps.base.outputs.ref }}
         run: |
+          if [ "$MODE" = "full" ]; then
+            backend/venv/bin/flake8 --max-line-length=120 backend/app backend/tests
+            exit 0
+          fi
           files=$(git diff --name-only --diff-filter=ACMR "$BASE_REF"...HEAD -- '*.py')
           if [ -z "$files" ]; then echo "no changed Python files"; exit 0; fi
           echo "$files" | xargs backend/venv/bin/flake8 --max-line-length=120
