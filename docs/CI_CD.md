@@ -33,15 +33,17 @@ without a room GATEPASS for the exact sha.
 
 ## What is not yet verified
 
-- The workflow has been validated as YAML only. It has not run on GitHub
+- The workflow has been validated as YAML and by a clean-HOME rewrite test; the first green run is the real proof. It has not run on GitHub
   Actions, because Actions cannot be run locally.
 - The first real run is the proof. Check its result before relying on it.
 
 ## Private dependency and the SharedGames secret
 
 `frontend/package.json` depends on the private repo `lromero74/SharedGames`.
-CI installs frontend dependencies only when a diff touches `frontend/` (or on
-a manual dispatch, which runs everything). Then it rewrites the `git+ssh://`
+CI installs frontend dependencies only when a diff touches `frontend/` and only on
+trusted events (push to main/release/v3.x, manual dispatch). Pull requests never get
+the token: a PR that touches `frontend/` gets a warning, and its frontend suites
+are skipped by design (they run on the push after merge). Then it rewrites the `git+ssh://`
 and `ssh://` URLs for that repo to HTTPS using the repo secret
 `SHAREDGAMES_TOKEN`, masked in logs. The token must be a fine-grained PAT with
 read-only Contents access to `lromero74/SharedGames`; the repo owner creates it.

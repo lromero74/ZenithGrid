@@ -66,8 +66,8 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"; echo "frontend unchanged: skipped"
           fi
 
-      - name: Configure private SharedGames access (frontend changed only)
-        if: steps.frontend.outputs.changed == 'true'
+      - name: Configure private SharedGames access (trusted events, frontend changed)
+        if: steps.frontend.outputs.changed == 'true' && github.event_name != 'pull_request'
         env:
           TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
         run: |
@@ -76,31 +76,45 @@ jobs:
             exit 1
           fi
           echo "::add-mask::$TOKEN"
-          # package-lock.json uses git+ssh://git@github.com/...; package.json may use ssh://. Rewrite both to HTTPS with the token.
           # --add: two values under one key (a plain set would replace the first).
           git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "git+ssh://git@github.com/"
           git config --global --add url."https://x-access-token:${TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
-          echo "configured"
+          # Verify both URL forms are rewritten, without echoing the token.
+          for u in ssh://git@github.com/lromero74/SharedGames.git git+ssh://git@github.com/lromero74/SharedGames.git; do
+            got=$(git ls-remote --get-url "$u" | sed "s#${TOKEN}#***#g")
+            case "$got" in https://*) echo "rewrite ok: $u" ;; *) echo "::error::rewrite failed for $u"; exit 1 ;; esac
+          done
 
-      - name: Install frontend dependencies (frontend changed only)
-        if: steps.frontend.outputs.changed == 'true'
+      - name: Install frontend dependencies (trusted events, frontend changed)
+        if: steps.frontend.outputs.changed == 'true' && github.event_name != 'pull_request'
         run: npm ci --prefix frontend
 
       - name: Remove the SharedGames token rewrite (before tests run)
-        if: always() && steps.frontend.outputs.changed == 'true'
+        if: always() && steps.frontend.outputs.changed == 'true' && github.event_name != 'pull_request'
         env:
           TOKEN: ${{ secrets.SHAREDGAMES_TOKEN }}
         run: |
           git config --global --remove-section "url.https://x-access-token:${TOKEN}@github.com/" 2>/dev/null || true
           echo "token rewrite removed"
 
+      - name: Frontend skipped on pull requests (by design)
+        if: steps.frontend.outputs.changed == 'true' && github.event_name == 'pull_request'
+        run: |
+          echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
+
       - name: Select and run the affected suites
         env:
+          EVENT: ${{ github.event_name }}
           MODE: ${{ steps.base.outputs.mode }}
           BASE_REF: ${{ steps.base.outputs.ref }}
+          FRONTEND: ${{ steps.frontend.outputs.changed }}
         run: |
           if [ "$MODE" = "full" ]; then
             python3 scripts/select_tests.py --full --run
+          elif [ "$FRONTEND" = "true" ] && [ "$EVENT" = "pull_request" ]; then
+            files=$(git diff --name-only "$BASE_REF"...HEAD | grep -v '^frontend/' || true)
+            if [ -z "$files" ]; then echo "only frontend changed on this PR: nothing to run here"; exit 0; fi
+            python3 scripts/select_tests.py --base "$BASE_REF" --files $files --run
           else
             python3 scripts/select_tests.py --base "$BASE_REF" --run
           fi
