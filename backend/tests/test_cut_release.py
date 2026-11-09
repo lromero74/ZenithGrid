@@ -378,6 +378,18 @@ class TestRemoteSync:
         assert git(repo, "rev-parse", "main") == git(repo, "rev-parse", "origin/main") != old_main
         assert "fast-forwarded" in capsys.readouterr().out
 
+    def test_behind_main_checked_out_in_another_worktree_gets_an_actionable_error(
+            self, repo, remote, tmp_path, capsys):
+        mod = load()
+        self._advance_remote(remote, tmp_path)
+        elsewhere = tmp_path.parent / (tmp_path.name + "-main-wt")
+        git(repo, "worktree", "add", "-q", str(elsewhere), "main")
+        rc = mod.cli(base_args(repo, tmp_path) + ["--execute"], check_go=deny_all)
+        message = capsys.readouterr().err
+        assert rc != 0
+        assert "main is checked out at" in message and elsewhere.name in message
+        assert "merge --ff-only origin/main" in message
+
     def test_behind_only_reported_in_dry_run(self, repo, remote, tmp_path, capsys):
         mod = load()
         self._advance_remote(remote, tmp_path)
