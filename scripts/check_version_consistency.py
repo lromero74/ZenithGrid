@@ -20,6 +20,7 @@ VERSION_RE = re.compile(r"^## \[(v\d+\.\d+\.\d+)\]", re.MULTILINE)
 
 
 def read_changelog_version() -> str:
+    """Return the top version heading of CHANGELOG.md."""
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     match = VERSION_RE.search(text)
     if not match:
@@ -28,11 +29,13 @@ def read_changelog_version() -> str:
 
 
 def read_architecture_version() -> str:
+    """Return the version from docs/architecture/index.json."""
     with (ROOT / "docs/architecture/index.json").open(encoding="utf-8") as fh:
         return json.load(fh)["version"]
 
 
 def read_latest_tag() -> str:
+    """Return the highest vX.Y.Z release tag (rust-* and other tag namespaces are ignored)."""
     result = subprocess.run(
         ["git", "tag", "--sort=-version:refname"],
         cwd=ROOT,
