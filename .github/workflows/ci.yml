@@ -127,8 +127,10 @@ jobs:
         run: |
           echo "::warning::frontend tests not run on PRs (no secret access by design); they run on the push to main/release/v3.x."
 
-      - name: Put the preinstalled PostgreSQL on PATH (Rust and parity suites run initdb/pg_ctl)
+      - name: Database tooling for the Rust and parity suites (Postgres on PATH, redis-server)
         run: |
+          sudo apt-get install -y --no-install-recommends redis-server >/dev/null
+          redis-server --version
           pgbin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
           echo "$pgbin" >> "$GITHUB_PATH"
           "$pgbin/initdb" --version
