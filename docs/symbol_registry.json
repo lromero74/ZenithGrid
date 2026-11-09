@@ -4958,6 +4958,21 @@
         "snapshot",
         "unregister"
       ],
+      "LoopCpuSampler": [
+        "__init__",
+        "_bucket",
+        "_maybe_log",
+        "_merge",
+        "_recent_locked",
+        "_run_thread",
+        "_view",
+        "record",
+        "run",
+        "sample",
+        "snapshot",
+        "start",
+        "stop"
+      ],
       "LoopLagSampler": [
         "__init__",
         "record",
@@ -4983,8 +4998,13 @@
     },
     "functions": [
       "_attribution_frame",
+      "_bump",
       "_fmt_frame",
+      "_fraction_list",
+      "_is_idle_stack",
+      "_new_bucket",
       "_short_path",
+      "_subsystem",
       "capture_stack",
       "health_snapshot"
     ]
