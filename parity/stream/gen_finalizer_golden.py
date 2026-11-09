@@ -33,6 +33,15 @@ from app.market_stream.close_finalizer import CanonicalCloseFinalizer  # noqa: E
 from app.market_stream.gap_repair import BoundedCandleBackfill  # noqa: E402
 from app.market_stream.models import ClosedCandle  # noqa: E402
 
+
+# Shared counters only. The pass-cost fields (passes, plan_calls_total, requirements_max,
+# pass_seconds_*, plan_seconds_total; v3.64.6+) are Python-only observability: wall-clock seconds
+# are not deterministic and the Rust finalizer does not mirror them, so they are not golden.
+GOLDEN_TELEMETRY_KEYS = frozenset((
+    "pending", "ready", "attempted", "finalized", "deferred",
+    "capacity_deferred", "rest_errors", "exact_candle_missing", "requests",
+))
+
 T0 = datetime(2026, 9, 26, 12, 0, 0, tzinfo=timezone.utc)
 POOL = ["ETH-USD", "BTC-USD", "SOL-USD", "THIN-USD", "EMPTY-USD", "RATE-USD", "ERR-USD"]
 assert all(p in _FAILURE_PRODUCTS for p in POOL)
@@ -106,7 +115,10 @@ async def run_case(rng, wide: bool = False):
                 "comparisons": [[enc(a), enc(b)] for a, b in result.comparisons],
                 "deferred": [list(k) for k in result.deferred],
                 "skipped": [list(k) for k in result.skipped],
-                "telemetry": finalizer.finalization_telemetry(now=now),
+                "telemetry": {
+                    k: v for k, v in finalizer.finalization_telemetry(now=now).items()
+                    if k in GOLDEN_TELEMETRY_KEYS
+                },
                 "pending_series": sorted(list(k) for k in finalizer.pending_series),
                 "ready_at": finalizer.ready_at.isoformat() if finalizer.ready_at else None,
             })
