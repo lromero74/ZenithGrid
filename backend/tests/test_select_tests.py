@@ -347,3 +347,99 @@ class TestPurposeMdRefusal:
 
     def test_main_unaffected_for_normal_files(self, sel):
         assert sel.main(["--files", "scripts/test_paths.toml"]) == 0
+
+
+GOLDEN_TEST = '''
+import subprocess, sys
+from pathlib import Path
+
+def test_alpha_fixture_is_current():
+    subprocess.run([sys.executable, str(Path("golden") / "gen_alpha.py")])
+
+def _assert_gz(name, generator):
+    pass
+
+def test_beta_fixture_is_current():
+    _assert_gz("beta.json.gz", "gen_beta.py")
+
+def test_unrelated_is_not_golden():
+    assert True
+'''
+
+
+@pytest.fixture
+def golden_repo(repo):
+    """`repo` plus parity generators: gen_alpha imports app.mid (-> app.leaf) and
+    app.pkg.rel; gen_beta imports app.other and the sibling generator gen_alpha."""
+    files = {
+        "parity/golden/gen_alpha.py": "import sys\nsys.path.insert(0, 'backend')\n"
+                                      "from app.mid import X\nimport app.pkg.rel\nimport app.goldenonly\n",
+        "parity/golden/gen_beta.py": "from gen_alpha import X\nfrom app import other\n",
+        "backend/app/goldenonly.py": "",
+        "parity/golden/gen_orphan.py": "from app import uncovered\n",
+        "parity/test_golden_fixtures.py": GOLDEN_TEST,
+    }
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    return repo
+
+
+def parity_tests(plan):
+    return sorted(plan.suites.get("parity", ()))
+
+
+class TestGoldenFreshnessSelection:
+    ALPHA = "test_golden_fixtures.py::test_alpha_fixture_is_current"
+    BETA = "test_golden_fixtures.py::test_beta_fixture_is_current"
+
+    def test_module_imported_only_by_a_generator_selects_its_golden_test(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/pkg/rel.py"], root=golden_repo, aggregates=[])
+        assert parity_tests(plan) == [self.ALPHA, self.BETA]  # beta imports gen_alpha
+
+    def test_transitive_import_of_a_generator_is_found(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/leaf.py"], root=golden_repo, aggregates=[])
+        assert self.ALPHA in parity_tests(plan)
+
+    def test_unrelated_generator_test_is_not_selected(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/other.py"], root=golden_repo, aggregates=[])
+        assert parity_tests(plan) == [self.BETA]
+
+    def test_module_in_no_generator_closure_selects_no_parity(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/patched.py"], root=golden_repo, aggregates=[])
+        assert "parity" not in plan.suites
+
+    def test_module_reached_only_by_a_golden_test_is_not_uncovered(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/goldenonly.py"], root=golden_repo, aggregates=[])
+        assert plan.uncovered == []
+        assert parity_tests(plan) == [self.ALPHA, self.BETA]
+
+    def test_module_reached_only_by_an_untested_generator_stays_uncovered(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/uncovered.py"], root=golden_repo, aggregates=[])
+        assert plan.uncovered == ["backend/app/uncovered.py"]
+
+    def test_changed_generator_keeps_the_run_everything_rule(self, sel, golden_repo):
+        rules = [{"globs": ["parity/**"], "suites": {"parity": "all"}}]
+        plan = sel.plan_for(["parity/golden/gen_alpha.py"], root=golden_repo, rules=rules, aggregates=[])
+        assert plan.suites["parity"] == "all"
+
+    def test_parity_subset_command_uses_node_ids_relative_to_parity(self, sel, golden_repo):
+        plan = sel.plan_for(["backend/app/other.py"], root=golden_repo, aggregates=[])
+        argv = dict(sel.commands(plan))["parity"]
+        assert argv[-1] == self.BETA
+        assert argv[:4] == ["../backend/venv/bin/python3", "-m", "pytest", "-q"]
+        assert (golden_repo / "parity" / argv[-1].split("::")[0]).is_file()
+
+
+def test_real_repo_finalizer_change_selects_the_stream_finalizer_golden(sel):
+    """Regression for the v3.64.6 incident: close_finalizer.py changed, the
+    finalizer fixture went stale and no gate selected its freshness test."""
+    plan = sel.plan_for(["backend/app/market_stream/close_finalizer.py"], root=REPO_ROOT)
+    assert "test_golden_fixtures.py::test_stream_finalizer_fixture_is_current" in plan.suites["parity"]
+
+
+def test_real_repo_every_generator_has_a_freshness_test(sel):
+    goldens = sel.GoldenFreshness(REPO_ROOT)
+    tested = {g for gens in goldens.generators_by_test.values() for g in gens}
+    missing = sorted(set(goldens.closures) - tested)
+    assert missing == [], f"generators with no freshness test: {missing}"
