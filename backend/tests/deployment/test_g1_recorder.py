@@ -302,6 +302,106 @@ class TestCoverage:
         assert ev(s)["verdict"] == "pass"
 
 
+class TestLag:
+    def _tail(self, r, py_n, rs_n, n=120, end=NOW):
+        starts = [end - (n - i) * 60 for i in range(n)]
+        require(r, [("A-USD", "ONE_MINUTE")])
+        seed(r, "A-USD", "ONE_MINUTE", starts[:py_n], starts[:rs_n])
+
+    def test_stalled_rust_fails_instead_of_100pct(self, r, tmp_path):
+        self._tail(r, 120, 60)
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lagging"], t["lag_candles"], t["matches"], t["union"]) == (1, 60, 60, 120)
+        rep = ev(series(matches=t["matches"], union=t["union"], series_expected=1, series_lagging=1))
+        assert rep["verdict"] == "fail"
+        reasons = " ".join(rep["per_timeframe"]["ONE_MINUTE"]["fail_reasons"])
+        assert "pooled" in reasons and "coverage" in reasons
+
+    def test_rust_trailing_one_interval_is_healthy(self, r, tmp_path):
+        self._tail(r, 120, 119)
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lagging"], t["lag_candles"], t["matches"], t["union"]) == (0, 0, 119, 119)
+
+    def test_both_streams_stale_vs_now_is_lagging(self, r, tmp_path):
+        self._tail(r, 50, 50, n=50, end=NOW - 600 * 60)
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lagging"], t["lag_candles"], t["matches"], t["union"]) == (1, 0, 50, 50)
+
+    def test_max_lag_flag_is_honored(self, r, tmp_path):
+        self._tail(r, 120, 117)
+        t, _ = sample(r, tmp_path, tail=0, max_lag_intervals=2)
+        assert t["series_lagging"] == 1 and t["lag_candles"] == 3
+
+    def test_lagging_series_counts_in_coverage(self):
+        rep = ev(series(series_expected=1000, series_lagging=10))
+        assert rep["per_timeframe"]["ONE_MINUTE"]["coverage"] == pytest.approx(0.99)
+        assert rep["verdict"] == "fail"
+
+
+class TestRecordingGaps:
+    def test_23h_hole_in_middle_is_insufficient(self):
+        early = [rec(NOW - 86400 + i * 30, 1000, 1000) for i in range(100)]
+        late = [rec(NOW - 3000 + i * 30, 1000, 1000) for i in range(100)]
+        rep = ev(early + late)
+        assert rep["verdict"] == "insufficient"
+        assert any(x.startswith("recording gap of") for x in rep["reasons"])
+
+    def test_hour_bucket_without_samples_is_insufficient(self):
+        early = [rec(NOW - 86400 + i * 30, 1000, 1000) for i in range(100)]
+        late = [rec(NOW - 3000 + i * 30, 1000, 1000) for i in range(100)]
+        rep = ev(early + late, max_gap_seconds=10**9)
+        assert any(x.startswith("no samples in hour") for x in rep["reasons"])
+
+    def test_single_dropped_sample_is_fine(self):
+        s = series()
+        del s[40]
+        assert ev(s)["verdict"] == "pass"
+
+    def test_clean_run_passes(self):
+        assert ev(series(n=288))["verdict"] == "pass"
+
+
+class TestChunking:
+    def test_identical_output_for_any_chunk_size(self, r, tmp_path):
+        pairs = [(f"P{i}-USD", tf) for i in range(20) for tf in ("ONE_MINUTE", "FIVE_MINUTE")]
+        require(r, pairs)
+        for i, (p, tf) in enumerate(pairs):
+            sec = 60 if tf == "ONE_MINUTE" else 300
+            starts = [NOW - (30 - k) * sec for k in range(30)]
+            seed(r, p, tf, starts, starts[: 30 - (i % 4 == 0) * 20], rs_over={starts[3]: candle(starts[3], "77")}
+                 if i % 3 == 0 else None)
+        out = {}
+        for chunk in (1, 7, 100000):
+            out[chunk] = g1.take_sample(r, str(tmp_path / f"c{chunk}.jsonl"), now=NOW, chunk=chunk, examples=5)
+        assert out[1] == out[7] == out[100000]
+        assert out[1]["per_timeframe"]["ONE_MINUTE"]["union"] > 0
+
+    def test_chunks_issue_bounded_pipelines(self, r):
+        pairs = [(f"P{i}-USD", "ONE_MINUTE") for i in range(10)]
+        sizes = [len(sub) for sub, _ in cs.iter_histories(r, pairs, 0, 4)]
+        assert sizes == [4, 4, 2]
+
+
+class TestSingleRecorderLock:
+    def test_second_run_refuses_to_start(self, r, redis_url, tmp_path):
+        import signal
+        require(r, [("A-USD", "ONE_MINUTE")])
+        seed(r, "A-USD", "ONE_MINUTE", range(0, 300, 60), range(0, 300, 60))
+        out = tmp_path / "lock.jsonl"
+        cmd = [sys.executable, str(SCRIPT), "run", "--out", str(out), "--redis-url", redis_url, "--interval", "300"]
+        first = subprocess.Popen(cmd, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline and not (out.exists() and out.read_text().strip()):
+                time.sleep(0.1)
+            second = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            assert second.returncode == 2 and "already running" in second.stderr
+        finally:
+            first.send_signal(signal.SIGTERM)
+            first.wait(timeout=20)
+        assert len(out.read_text().splitlines()) == 1
+
+
 class TestCli:
     def _run(self, *args, env=None):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=60,
