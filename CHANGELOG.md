@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.6] - 2026-11-08
+
+### Changed
+
+- The server does less repeated work when it finalizes market-data candle closes, leaving more
+  room for bots to run on time. Candle-close planning is cheaper per series, and one check that
+  compared every series against every candidate on each pass now runs once per pass.
+- The market-data health report shows how often candle-close finalizing runs and how much time it
+  takes, so slowdowns can be traced to their cause.
+
 ## [v3.64.5] - 2026-11-08
 
 ### Fixed
