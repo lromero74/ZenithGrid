@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.8] - 2026-11-09
+
+### Changed
+
+- The trading engine's stall report now names the application code responsible for each pause
+  of the main loop (not just the library underneath), and keeps a separate list of the
+  innermost library calls, so slow database work can be traced to the feature that triggers it.
+
 ## [v3.64.7] - 2026-11-08
 
 ### Changed
