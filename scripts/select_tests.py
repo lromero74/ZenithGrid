@@ -246,7 +246,7 @@ def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]
             out.append((suite, ["npx", "vitest", "run"] if target == ALL
                         else ["npx", "vitest", "related", "--run", *target]))
         elif suite == "rust":
-            out.append((suite, ["cargo", "test", "--quiet"]))
+            out.append((suite, ["cargo", "test", "--quiet", "--no-fail-fast"]))
         elif suite == "parity":
             out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q"]))
     return out

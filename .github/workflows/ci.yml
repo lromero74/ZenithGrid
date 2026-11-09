@@ -133,6 +133,7 @@ jobs:
           redis-server --version
           pgbin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
           echo "$pgbin" >> "$GITHUB_PATH"
+          echo "ZENITH_PG_BIN=$pgbin" >> "$GITHUB_ENV"  # the Rust pg test helper reads this, not PATH
           "$pgbin/initdb" --version
 
       - name: Select and run the affected suites
