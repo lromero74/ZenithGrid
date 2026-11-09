@@ -123,6 +123,11 @@ class CoinbaseStreamSupervisor(
         execution_components_ready = execution_evaluation_factory is not None and route_ownership_controller is not None
         if config.execution_enabled != execution_components_ready:
             raise ValueError("stream execution flag, coordinator, and ownership controller must match")
+        if (
+            getattr(config, "shared_rest_budget_enabled", False) is True
+            and (rest_budget is None or rest_budget.shared_coordinator is None)
+        ):
+            raise ValueError("shared stream REST budgeting requires the Redis coordinator")
         self.config = config
         self.redis = redis
         self.product_loader = product_loader
@@ -295,6 +300,8 @@ class CoinbaseStreamSupervisor(
             raise RuntimeError("Coinbase stream supervisor requires shadow or exact-canary execution mode")
         if self._task is not None and not self._task.done():
             return True
+        if self.rest_budget is not None and self.rest_budget.shared_coordinator is not None:
+            await self.rest_budget.shared_coordinator.reserve_request()
         self._product_plan = build_product_subscription_plan(await self.product_loader())
         self._pinned_product_transports = dict(self._product_plan.logical_to_transport)
         self._configure_product_transports()
