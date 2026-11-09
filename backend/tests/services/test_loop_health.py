@@ -218,7 +218,7 @@ class TestLoopStallWatchdog:
         assert 1.0 <= snap["max_seconds"] <= 1.6
         assert any("_blocking_function_for_stall_test" in f["frame"] for f in snap["top_frames"])
         assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames",
-                             "gc_overlap_seconds", "gc"}
+                             "gc_overlap_seconds", "gc", "gc_tuning"}
         msgs = [r.getMessage() for r in caplog.records if "stalled" in r.getMessage()]
         assert len(msgs) == 1 and "_blocking_function_for_stall_test" in msgs[0]
 
@@ -271,7 +271,7 @@ class TestLoopStallWatchdog:
         assert {"samples", "last_s", "max_s", "sustained", "stalls"} <= set(snap["event_loop_lag"])
         assert set(snap["event_loop_lag"]["stalls"]) == {
             "count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames",
-            "gc_overlap_seconds", "gc"}
+            "gc_overlap_seconds", "gc", "gc_tuning"}
 
 
 class TestStallAttributionDeepStacks:

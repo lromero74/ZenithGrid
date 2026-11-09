@@ -40,6 +40,7 @@ from app.constants import (
     LOOP_STALL_THRESHOLD_SECONDS,
     LOOP_STALL_TOP_FRAMES,
 )
+from app.services.gc_tuning import gc_tuner
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +370,7 @@ class LoopStallWatchdog:
                 "top_leaf_frames": self._top(self._leaf_seconds),
                 "gc_overlap_seconds": round(self.gc_overlap_seconds, 3),
                 "gc": self.gc.snapshot(),
+                "gc_tuning": gc_tuner.snapshot(),
             }
 
     @staticmethod

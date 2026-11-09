@@ -113,6 +113,15 @@ class Settings(BaseSettings):
     # Loop stall watchdog (stack attribution of event-loop stalls); disable with LOOP_STALL_WATCHDOG_ENABLED=false.
     loop_stall_watchdog_enabled: bool = True
 
+    # GC tuning (app/services/gc_tuning.py): raise gen0/1/2 thresholds and periodically freeze the long-lived
+    # heap so full collections stop scanning it. Disable with GC_TUNING_ENABLED=false.
+    gc_tuning_enabled: bool = True
+    gc_threshold0: int = Field(default=20000, ge=1)
+    gc_threshold1: int = Field(default=20, ge=1)
+    gc_threshold2: int = Field(default=20, ge=1)
+    gc_freeze_initial_delay_seconds: int = Field(default=300, ge=1)
+    gc_freeze_interval_seconds: int = Field(default=1200, ge=1)
+
     # Coinbase streaming market data is shadow-only and disabled until the
     # phased acceptance gates in docs/PRPs/coinbase-streaming-market-data.md pass.
     stream_market_data_enabled: bool = False
