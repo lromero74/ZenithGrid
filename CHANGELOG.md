@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.9] - 2026-11-09
+
+### Changed
+
+- The trading engine's stall report now also shows how much time its memory cleanup takes
+  (per generation, with a log line when a single cleanup is slow) and how much of each pause
+  overlapped with it, so we can tell whether the periodic pauses come from garbage collection.
+
 ## [v3.64.8] - 2026-11-09
 
 ### Changed
