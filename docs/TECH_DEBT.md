@@ -21,6 +21,16 @@ matching `RATCHETED` entry.
 |---|---|---|
 | 2027-10-03 | Move the backend to Python 3.13 (dev venv, `zenith-box` on fedora.local, the Lightsail standby) | `google.api_core` (pulled in by `google-generativeai`) emits a `FutureWarning` for Python 3.12 starting 365 days before its 2028-10-02 end-of-life. From that date the backend suite stops being warning-free and production logs the warning. Found by running the suite under a clock shifted to 2028-02-29; the suite itself has no date-dependent failures at 2026-12-31, 2027-09-24 or 2028-02-29. |
 
+## Tooling
+
+Scripts that import `backend/app` are now covered for import integrity only (`backend/tests/test_script_app_imports.py`, selected by any app or script change). These four have no behavioral tests, so a logic regression in them would not be caught.
+
+| Item | Why / how found | Next step |
+|---|---|---|
+| `scripts/purge_account.py` (dry-run vs `--yes`, FK-safe delete order) | Found by the 2026-11-09 selector audit: no test references it. It deletes financial history. | Test dry-run changes nothing, `--yes` calls `purge_account_history` for exactly one account_id, refuses a missing/unknown id. |
+| `scripts/backfill_spot_trade_fees.py` | Same audit: fee backfill logic is untested. | Characterization test on a seeded DB: only rows with missing fees change, idempotent second run. |
+| `scripts/check_stream_acceptance.py` / `scripts/check_stream_resources.py` | Same audit: the deploy-success gate thresholds are untested. | Table-driven tests feeding synthetic health payloads: each threshold passes/fails at its boundary. |
+
 ## CI
 
 | Item | Why / how found | Next step |
