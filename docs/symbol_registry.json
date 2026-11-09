@@ -4937,9 +4937,26 @@
         "record",
         "run",
         "snapshot"
+      ],
+      "LoopStallWatchdog": [
+        "__init__",
+        "_finish_stall",
+        "_log_stall",
+        "_run_thread",
+        "_sample",
+        "check",
+        "run",
+        "snapshot",
+        "start",
+        "stop",
+        "touch"
       ]
     },
     "functions": [
+      "_attribution_frame",
+      "_fmt_frame",
+      "_short_path",
+      "capture_stack",
       "health_snapshot"
     ]
   },
