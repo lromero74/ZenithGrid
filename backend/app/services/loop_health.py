@@ -26,10 +26,13 @@ from app.constants import (
     LOOP_LAG_WARN_SECONDS,
     LOOP_STALL_CHECK_INTERVAL_SECONDS,
     LOOP_STALL_HEARTBEAT_INTERVAL_SECONDS,
-    LOOP_STALL_LOG_FRAMES,
+    LOOP_STALL_LOG_APP_FRAMES,
+    LOOP_STALL_LOG_LEAF_FRAMES,
     LOOP_STALL_LOG_MIN_INTERVAL_SECONDS,
     LOOP_STALL_LOG_ONGOING_AFTER_SECONDS,
     LOOP_STALL_MAX_DISTINCT_FRAMES,
+    LOOP_STALL_MAX_DISTINCT_STACKS,
+    LOOP_STALL_MAX_STACK_FRAMES,
     LOOP_STALL_THRESHOLD_SECONDS,
     LOOP_STALL_TOP_FRAMES,
 )
@@ -100,7 +103,7 @@ def capture_stack(thread_id: int) -> List[Frame]:
     """Innermost-first frames of ``thread_id`` (filename, lineno, function only)."""
     frame = sys._current_frames().get(thread_id)
     out: List[Frame] = []
-    while frame is not None and len(out) < 64:
+    while frame is not None and len(out) < LOOP_STALL_MAX_STACK_FRAMES:
         out.append((_short_path(frame.f_code.co_filename), frame.f_lineno, frame.f_code.co_name))
         frame = frame.f_back
     return out
@@ -141,7 +144,8 @@ class LoopStallWatchdog:
         self.count = 0
         self.total_seconds = 0.0
         self.max_seconds = 0.0
-        self._frame_seconds: Dict[str, float] = {}
+        self._frame_seconds: Dict[str, float] = {}  # app attribution
+        self._leaf_seconds: Dict[str, float] = {}   # innermost frame
         self._heartbeat = time.monotonic()
         self._loop_thread_id: Optional[int] = None
         self._thread: Optional[threading.Thread] = None
@@ -214,15 +218,21 @@ class LoopStallWatchdog:
         stack = capture_stack(self._loop_thread_id)
         if not stack:
             return
-        self._stall_stacks[tuple(stack)] += 1
+        st = tuple(stack)
+        if st in self._stall_stacks or len(self._stall_stacks) < LOOP_STALL_MAX_DISTINCT_STACKS:
+            self._stall_stacks[st] += 1
         attr = _attribution_frame(stack)
-        key = _fmt_frame(attr)
         dt = max(0.0, now - self._last_sample)
         self._last_sample = now
         with self._lock:
-            if key not in self._frame_seconds and len(self._frame_seconds) >= LOOP_STALL_MAX_DISTINCT_FRAMES:
-                del self._frame_seconds[min(self._frame_seconds, key=self._frame_seconds.get)]
-            self._frame_seconds[key] = self._frame_seconds.get(key, 0.0) + dt
+            self._add_seconds(self._frame_seconds, _fmt_frame(attr), dt)
+            self._add_seconds(self._leaf_seconds, _fmt_frame(stack[0]), dt)
+
+    @staticmethod
+    def _add_seconds(bucket: Dict[str, float], key: str, dt: float) -> None:
+        if key not in bucket and len(bucket) >= LOOP_STALL_MAX_DISTINCT_FRAMES:
+            del bucket[min(bucket, key=bucket.get)]
+        bucket[key] = bucket.get(key, 0.0) + dt
 
     def _finish_stall(self, new_hb: float) -> None:
         duration = max(0.0, new_hb - (self._stall_hb or new_hb))
@@ -243,18 +253,25 @@ class LoopStallWatchdog:
             return
         self._last_log = now
         stack = self._stall_stacks.most_common(1)[0][0]
-        frames = " <- ".join(_fmt_frame(f) for f in stack[:LOOP_STALL_LOG_FRAMES])
-        logger.warning("Event loop stalled %.2fs; most frequent stack (innermost first): %s", duration, frames)
+        app_frames = [f for f in stack if f[0].startswith("app/")][:LOOP_STALL_LOG_APP_FRAMES]
+        app_txt = " <- ".join(_fmt_frame(f) for f in app_frames) or "none"
+        leaf_txt = " <- ".join(_fmt_frame(f) for f in stack[:LOOP_STALL_LOG_LEAF_FRAMES])
+        logger.warning("Event loop stalled %.2fs; app: %s; leaf: %s", duration, app_txt, leaf_txt)
 
     def snapshot(self) -> Dict[str, Any]:
         with self._lock:
-            top = sorted(self._frame_seconds.items(), key=lambda kv: kv[1], reverse=True)[:LOOP_STALL_TOP_FRAMES]
             return {
                 "count": self.count,
                 "total_seconds": round(self.total_seconds, 3),
                 "max_seconds": round(self.max_seconds, 3),
-                "top_frames": [{"frame": k, "seconds": round(v, 3)} for k, v in top],
+                "top_frames": self._top(self._frame_seconds),
+                "top_leaf_frames": self._top(self._leaf_seconds),
             }
+
+    @staticmethod
+    def _top(bucket: Dict[str, float]) -> List[Dict[str, Any]]:
+        top = sorted(bucket.items(), key=lambda kv: kv[1], reverse=True)[:LOOP_STALL_TOP_FRAMES]
+        return [{"frame": k, "seconds": round(v, 3)} for k, v in top]
 
 
 class BotCycleTracker:

@@ -221,7 +221,10 @@ LOOP_STALL_HEARTBEAT_INTERVAL_SECONDS = 0.1  # loop-side heartbeat tick
 LOOP_STALL_THRESHOLD_SECONDS = 0.75          # heartbeat older than this == stalled loop
 LOOP_STALL_LOG_MIN_INTERVAL_SECONDS = 10.0   # at most one stall WARNING per this window
 LOOP_STALL_LOG_ONGOING_AFTER_SECONDS = 5.0   # log a still-running stall after this long
-LOOP_STALL_LOG_FRAMES = 12                   # innermost frames in the WARNING line
+LOOP_STALL_LOG_APP_FRAMES = 4                # app/ frames in the WARNING line (leaf-most + 3 callers)
+LOOP_STALL_LOG_LEAF_FRAMES = 4               # innermost (library) frames in the WARNING line
+LOOP_STALL_MAX_STACK_FRAMES = 250            # frames captured per sample, innermost first
+LOOP_STALL_MAX_DISTINCT_STACKS = 50          # distinct stacks kept per stall (bounded memory)
 LOOP_STALL_MAX_DISTINCT_FRAMES = 200         # cap on aggregated frame keys (bounded memory)
 LOOP_STALL_TOP_FRAMES = 10                   # frames reported in /api/health
 BOT_CYCLE_STALE_INTERVAL_MULTIPLIER = 5   # stale when last cycle older than N x check interval
