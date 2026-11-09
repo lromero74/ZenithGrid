@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 
 from app.market_stream.candle_history_store import (  # noqa: E402
     DEFAULT_HISTORY_EXCHANGE,
-    _to_record,
+    _to_row,
 )
 from app.models.trading import StreamCandleHistory  # noqa: E402
 from reconcile_stream_history import (  # noqa: E402
@@ -108,7 +108,7 @@ def _archive_complete(archive_dir: Path) -> bool:
 def iter_restore_rows(archive_dir: Path, counts: dict[str, int] | None = None):
     """Yield insertable row dicts for supported venues; count venue rejects.
 
-    Mapping goes through the canonical ``_to_record`` so restored fields match
+    Mapping goes through the canonical ``_to_row`` so restored fields match
     the live store's own write path. Callers must verify the archive first.
     """
     tally = counts if counts is not None else {}
@@ -118,8 +118,8 @@ def iter_restore_rows(archive_dir: Path, counts: dict[str, int] | None = None):
         if exchange not in SUPPORTED_EXCHANGES:
             tally["rejected"] += 1
             continue
-        record = _to_record(candle, exchange)
-        yield {field: getattr(record, field) for field in ROW_FIELDS}
+        row = _to_row(candle, exchange)
+        yield {field: row[field] for field in ROW_FIELDS}
 
 
 def plan_restore(archive_dir: Path) -> RestorePlan:
