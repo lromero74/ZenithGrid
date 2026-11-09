@@ -35,7 +35,11 @@ used to say “UNWIRED”; it was stale and was corrected with increment 1.)
 Keep each increment independently reviewable. First increments remain
 development/shadow-only: no canonical production lease and no order writes.
 
-1. **Reuse one scoped state snapshot per shadow cycle. (Implemented: `load_cycle_snapshot`, per-cycle state queries are now 4 regardless of pair count, down from 3 + 4N; candle reads remain per pair.)** Extract a core that
+1. **Reuse one scoped state snapshot per shadow cycle.** *(Implemented:
+   `load_cycle_snapshot`. Per-cycle state queries are now 4 regardless of
+   pair count, down from 3 + 4N; candle reads remain per pair. The
+   isolation/hook test seams live behind the `test-hooks` cargo feature,
+   enabled for tests through a self dev-dependency.)* Extract a core that
    accepts already-loaded bot/position rows; stop re-querying state per pair.
    Load the cycle snapshot in an explicit PostgreSQL `REPEATABLE READ READ ONLY`
    transaction: `READ COMMITTED READ ONLY` takes a fresh snapshot per statement

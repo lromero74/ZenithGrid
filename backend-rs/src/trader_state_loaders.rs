@@ -37,8 +37,12 @@
 
 use chrono::NaiveDateTime;
 use serde_json::Value;
-use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
+#[cfg(feature = "test-hooks")]
+use sqlx::PgConnection;
+use sqlx::{Connection, PgExecutor, PgPool};
+#[cfg(feature = "test-hooks")]
 use std::future::Future;
+#[cfg(feature = "test-hooks")]
 use std::pin::Pin;
 
 /// One `trading.bots` row (secret columns such as `wallet_private_key` are
@@ -272,8 +276,8 @@ async fn load_unscoped_open_positions<'e>(
 
 /// Transaction isolation used by the snapshot loader. Production uses
 /// `RepeatableRead`; `ReadCommitted` exists only so a test can prove the
-/// difference.
-#[doc(hidden)]
+/// difference. Compiled only with the `test-hooks` feature.
+#[cfg(feature = "test-hooks")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotIsolation {
     RepeatableRead,
@@ -281,7 +285,8 @@ pub enum SnapshotIsolation {
 }
 
 /// Test hook run between the bots statement and the positions statement.
-#[doc(hidden)]
+/// Compiled only with the `test-hooks` feature.
+#[cfg(feature = "test-hooks")]
 pub type BetweenStatements<'a> = Box<
     dyn for<'c> FnOnce(&'c mut PgConnection) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>>
         + Send
@@ -291,12 +296,20 @@ pub type BetweenStatements<'a> = Box<
 /// Load one account-scoped cycle snapshot in a single explicit PostgreSQL
 /// `REPEATABLE READ READ ONLY` transaction, so every statement (and so every
 /// pair evaluated from the snapshot) sees the same database state.
+#[cfg(not(feature = "test-hooks"))]
+pub async fn load_cycle_snapshot(db: &PgPool, account_id: i32) -> sqlx::Result<CycleSnapshot> {
+    load_cycle_snapshot_inner(db, account_id).await
+}
+
+/// Production loader (see the non-`test-hooks` build): the same inner path
+/// with the production isolation and a no-op hook.
+#[cfg(feature = "test-hooks")]
 pub async fn load_cycle_snapshot(db: &PgPool, account_id: i32) -> sqlx::Result<CycleSnapshot> {
     load_cycle_snapshot_with(db, account_id, Box::new(|_| Box::pin(async {}))).await
 }
 
 /// [`load_cycle_snapshot`] with a hook between statements (tests only).
-#[doc(hidden)]
+#[cfg(feature = "test-hooks")]
 pub async fn load_cycle_snapshot_with(
     db: &PgPool,
     account_id: i32,
@@ -306,29 +319,44 @@ pub async fn load_cycle_snapshot_with(
         .await
 }
 
-#[doc(hidden)]
+/// [`load_cycle_snapshot_with`] with a chosen isolation (tests only).
+#[cfg(feature = "test-hooks")]
 pub async fn load_cycle_snapshot_with_isolation(
     db: &PgPool,
     account_id: i32,
     isolation: SnapshotIsolation,
     between: BetweenStatements<'_>,
 ) -> sqlx::Result<CycleSnapshot> {
+    load_cycle_snapshot_inner(db, account_id, isolation, between).await
+}
+
+/// The one loader implementation. The `test-hooks` build adds an isolation
+/// choice and a between-statements hook; the production build has neither.
+async fn load_cycle_snapshot_inner(
+    db: &PgPool,
+    account_id: i32,
+    #[cfg(feature = "test-hooks")] isolation: SnapshotIsolation,
+    #[cfg(feature = "test-hooks")] between: BetweenStatements<'_>,
+) -> sqlx::Result<CycleSnapshot> {
     let mut conn = db.acquire().await?;
     let mut tx = conn.begin().await?;
     // First statement of the transaction: it fixes the isolation level before
     // any snapshot is taken.
-    sqlx::query(match isolation {
+    #[cfg(not(feature = "test-hooks"))]
+    let isolation_sql = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
+    #[cfg(feature = "test-hooks")]
+    let isolation_sql = match isolation {
         SnapshotIsolation::RepeatableRead => {
             "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
         }
         SnapshotIsolation::ReadCommitted => {
             "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY"
         }
-    })
-    .execute(&mut *tx)
-    .await?;
+    };
+    sqlx::query(isolation_sql).execute(&mut *tx).await?;
     let is_paper = load_paper_flag(&mut *tx, account_id).await?;
     let bots = load_bots(&mut *tx, account_id).await?;
+    #[cfg(feature = "test-hooks")]
     between(&mut tx).await;
     let open_positions = load_open_positions(&mut *tx, account_id).await?;
     let unscoped_open_positions = load_unscoped_open_positions(&mut *tx, account_id).await?;

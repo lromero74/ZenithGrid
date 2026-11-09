@@ -116,8 +116,13 @@ pub fn evaluate_account_bot_product(
         ));
     }
 
-    let is_blank =
-        |product: &Option<String>| product.as_deref().is_none_or(|p| p.trim().is_empty());
+    // Exactly the old SQL predicate `product_id IS NULL OR btrim(product_id) = ''`:
+    // btrim strips ASCII spaces only, not tabs, newlines or other Unicode whitespace.
+    let is_blank = |product: &Option<String>| {
+        product
+            .as_deref()
+            .is_none_or(|p| p.trim_matches(' ').is_empty())
+    };
     if cycle.unscoped_open_positions.iter().any(|row| {
         row.bot_id == bot_id
             && (row.product_id.as_deref() == Some(product_id) || is_blank(&row.product_id))
