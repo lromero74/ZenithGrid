@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Compare the Rust shadow stream's candle histories with the Python stream's.
 
-Run on the prod host inside zenith-box with the backend venv (it needs the
-`redis` package):
+Run on the prod host with the backend venv (it needs the `redis` package):
 
-    distrobox enter zenith-box -- ~/ZenithGrid/backend/venv/bin/python3 \\
-        ~/ZenithGrid-rs/current/compare_stream.py [--redis-url URL] [--examples N]
+    backend/venv/bin/python3 \\
+        deployment/rust/compare_stream.py [--redis-url URL] [--examples N]
 
 Read-only: it only GETs/LRANGEs both namespaces. For every series the trader
 publishes in zenith:market-stream:requirements it compares candles whose
@@ -243,6 +242,17 @@ def ground_truth(lists: dict, n: int, seed: int, interval: float, max_requests: 
     return out
 
 
+def load_histories(r, ordered: list, tail: int = 0) -> list:
+    """Both namespaces' raw candle lists, [py0, rs0, py1, rs1, ...] in `ordered`
+    order. Read-only LRANGE; `tail` > 0 keeps only the newest `tail` entries."""
+    start = -tail if tail > 0 else 0
+    pipe = r.pipeline(transaction=False)
+    for p, t in ordered:
+        pipe.lrange(f"{PY_HISTORY}:{p}:{t}", start, -1)
+        pipe.lrange(f"{RS_HISTORY}:{p}:{t}", start, -1)
+    return pipe.execute()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--redis-url", default="redis://127.0.0.1:6379/0")
@@ -265,12 +275,8 @@ def main(argv=None) -> int:
         print(f"{REQUIREMENTS_KEY} is missing", file=sys.stderr)
         return 2
     series = {(p, t) for p, t, _n in json.loads(raw)["requirements"]}
-    pipe = r.pipeline(transaction=False)
     ordered = sorted(series)
-    for p, t in ordered:
-        pipe.lrange(f"{PY_HISTORY}:{p}:{t}", 0, -1)
-        pipe.lrange(f"{RS_HISTORY}:{p}:{t}", 0, -1)
-    lists = pipe.execute()
+    lists = load_histories(r, ordered)
     per_series = {
         key: compare_series(lists[2 * i], lists[2 * i + 1], args.canonical_only)
         for i, key in enumerate(ordered)
