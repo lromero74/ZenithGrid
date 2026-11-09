@@ -16,6 +16,15 @@ from app.market_stream.models import ClosedCandle
 
 
 BASE_TIME = datetime(2026, 8, 9, 17, 20, tzinfo=timezone.utc)
+_LEGACY_TELEMETRY_KEYS = (
+    "pending", "ready", "attempted", "finalized", "deferred", "capacity_deferred", "rest_errors",
+    "exact_candle_missing", "requests",
+)
+
+
+def _legacy(telemetry):
+    """The pre-pass-cost counters; timing/cost fields are covered in test_finalizer_pass_cost_telemetry."""
+    return {key: telemetry[key] for key in _LEGACY_TELEMETRY_KEYS}
 
 
 @pytest.mark.asyncio
@@ -220,7 +229,7 @@ async def test_finalizer_returns_canonical_candle_and_raw_comparison_pair():
     assert result.deferred == ()
     assert result.skipped == ()
     assert finalizer.pending_series == set()
-    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+    assert _legacy(finalizer.finalization_telemetry(now=BASE_TIME)) == {
         "pending": 0,
         "ready": 0,
         "attempted": 1,
@@ -278,7 +287,7 @@ async def test_finalizer_defers_unavailable_reference_without_dispatching_raw_ca
     assert result.deferred == (("BTC-USD", "ONE_MINUTE", raw.start),)
     assert result.skipped == ()
     assert finalizer.ready_at == BASE_TIME + timedelta(seconds=5)
-    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+    assert _legacy(finalizer.finalization_telemetry(now=BASE_TIME)) == {
         "pending": 1,
         "ready": 0,
         "attempted": 1,
@@ -602,7 +611,7 @@ async def test_finalizer_tracks_capacity_and_exact_candle_deferrals_separately()
 
     await finalizer.finalize_ready_candles(now=BASE_TIME)
 
-    assert finalizer.finalization_telemetry(now=BASE_TIME) == {
+    assert _legacy(finalizer.finalization_telemetry(now=BASE_TIME)) == {
         "pending": 2,
         "ready": 0,
         "attempted": 2,

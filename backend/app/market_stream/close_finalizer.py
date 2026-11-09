@@ -1,5 +1,6 @@
 """Bounded canonical REST finalization for stream-triggered candle closes."""
 
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -122,6 +123,13 @@ class CanonicalCloseFinalizer:
         self._rest_error_closes = 0
         self._exact_candle_missing_closes = 0
         self._request_count = 0
+        # Pass-cost telemetry (cumulative since process start, like the counters above).
+        self._cost_passes = 0
+        self._cost_plan_calls = 0
+        self._cost_requirements_max = 0
+        self._cost_pass_seconds = 0.0
+        self._cost_pass_seconds_max = 0.0
+        self._cost_plan_seconds = 0.0
 
     @property
     def pending_series(self) -> set[tuple[str, str]]:
@@ -133,7 +141,7 @@ class CanonicalCloseFinalizer:
             return None
         return min(pending.ready_at for pending in self._pending.values())
 
-    def finalization_telemetry(self, *, now: datetime) -> dict[str, int]:
+    def finalization_telemetry(self, *, now: datetime) -> dict[str, int | float]:
         """Return canonical-close queue and outcome counters for stream health."""
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("canonical close telemetry time must be timezone-aware")
@@ -147,7 +155,23 @@ class CanonicalCloseFinalizer:
             "rest_errors": self._rest_error_closes,
             "exact_candle_missing": self._exact_candle_missing_closes,
             "requests": self._request_count,
+            "passes": self._cost_passes,
+            "plan_calls_total": self._cost_plan_calls,
+            "requirements_max": self._cost_requirements_max,
+            "pass_seconds_total": self._cost_pass_seconds,
+            "pass_seconds_max": self._cost_pass_seconds_max,
+            "plan_seconds_total": self._cost_plan_seconds,
         }
+
+    def _record_pass_cost(self, requirement_count: int, elapsed: float) -> None:
+        self._cost_passes += 1
+        self._cost_plan_calls += requirement_count
+        self._cost_requirements_max = max(self._cost_requirements_max, requirement_count)
+        self._cost_pass_seconds += elapsed
+        self._cost_pass_seconds_max = max(self._cost_pass_seconds_max, elapsed)
+        plan_seconds = getattr(self.backfill, "last_plan_seconds", 0.0)
+        if isinstance(plan_seconds, float):
+            self._cost_plan_seconds += plan_seconds
 
     def seed_canonical_priors(self, candles: Iterable[ClosedCandle]) -> int:
         """Restore verified prior closes so quiet windows can resume after restart."""
@@ -378,6 +402,10 @@ class CanonicalCloseFinalizer:
                 (end - candle.start) // TIMEFRAME_MAP[candle.timeframe],
             )
         prior_candles: dict[tuple[str, str], ClosedCandle] = {}
+        # Hoisted: scanning every candidate per series was O(series x candidates) per pass.
+        reference_only_products = {
+            candidate.candle.product_id for candidate in candidates if candidate.reference_only
+        }
         for key, count in tuple(requirements.items()):
             if self._native_canonical_enabled and key[1] != "ONE_MINUTE":
                 # Native continuity is window-anchored, not 1m-anchored.
@@ -389,10 +417,7 @@ class CanonicalCloseFinalizer:
                 requirements[key] = count
                 if end - count * 60 == prior.start + 60:
                     prior_candles[key] = prior
-            if key not in prior_candles and any(
-                candidate.reference_only and candidate.candle.product_id == key[0]
-                for candidate in candidates
-            ):
+            if key not in prior_candles and key[0] in reference_only_products:
                 requirements[key] = max(requirements[key], CANONICAL_CLOSE_LOOKBACK)
         return requirements, prior_candles
 
@@ -483,6 +508,7 @@ class CanonicalCloseFinalizer:
                     end_limit = min(available, backfill_limit)
                 else:
                     end_limit = min(available, backfill_limit, one_minute_cap - one_minute_spent)
+                pass_started = time.monotonic()
                 result = await self.backfill.backfill_requirements(
                     requirements,
                     end=end,
@@ -490,6 +516,7 @@ class CanonicalCloseFinalizer:
                     **({"prior_candles": prior_candles} if prior_candles else {}),
                     **({"priority_keys": hole_keys} if hole_keys else {}),
                 )
+                self._record_pass_cost(len(requirements), time.monotonic() - pass_started)
                 self._window_requests += result.request_count
                 self._request_count += result.request_count
                 available = max(0, available - result.request_count)

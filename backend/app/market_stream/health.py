@@ -197,17 +197,22 @@ class StreamHealthTracker:
             "requests_by_owner": dict(telemetry["requests_by_owner"]),
         }
 
-    def record_canonical_finalizer(self, telemetry: dict[str, int]) -> None:
+    def record_canonical_finalizer(self, telemetry: dict[str, int | float]) -> None:
         """Record canonical close queue and result counters for stream health."""
         required = {
             "pending", "ready", "attempted", "finalized", "deferred",
             "capacity_deferred", "rest_errors", "exact_candle_missing", "requests",
         }
+        # Optional pass-cost fields (additive); absent in older producers.
+        cost_ints = {"passes", "plan_calls_total", "requirements_max"}
+        cost_floats = {"pass_seconds_total", "pass_seconds_max", "plan_seconds_total"}
         if (
             not isinstance(telemetry, dict)
-            or set(telemetry) != required
+            or not required <= set(telemetry) <= required | cost_ints | cost_floats
             or any(not isinstance(value, int) or isinstance(value, bool) or value < 0
-                   for value in telemetry.values())
+                   for key, value in telemetry.items() if key not in cost_floats)
+            or any(not isinstance(value, (int, float)) or isinstance(value, bool) or not value >= 0
+                   for key, value in telemetry.items() if key in cost_floats)
             or telemetry["ready"] > telemetry["pending"]
             or telemetry["finalized"] > telemetry["attempted"]
             or telemetry["deferred"] > telemetry["attempted"]
