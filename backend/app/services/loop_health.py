@@ -25,6 +25,13 @@ from app.constants import (
     GC_PAUSE_WARN_SECONDS,
     BOT_CYCLE_STALE_INTERVAL_MULTIPLIER,
     BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS,
+    LOOP_CPU_BUCKET_SECONDS,
+    LOOP_CPU_LOG_INTERVAL_SECONDS,
+    LOOP_CPU_LOG_TOP_N,
+    LOOP_CPU_MAX_DISTINCT_KEYS,
+    LOOP_CPU_SAMPLE_HZ,
+    LOOP_CPU_TOP_N,
+    LOOP_CPU_WINDOW_BUCKETS,
     LOOP_LAG_SAMPLE_INTERVAL_SECONDS,
     LOOP_LAG_SUSTAINED_SAMPLES,
     LOOP_LAG_WARN_SECONDS,
@@ -379,6 +386,201 @@ class LoopStallWatchdog:
         return [{"frame": k, "seconds": round(v, 3)} for k, v in top]
 
 
+_LIBRARY_ONLY = "library only (no app frame)"
+_TABLES = ("subsystem", "self", "inclusive", "leaf")
+
+
+def _is_idle_stack(stack: List[Frame]) -> bool:
+    """True when the loop thread is parked in asyncio's selector wait (nothing to run)."""
+    if not stack:
+        return True
+    path, _lineno, func = stack[0]
+    return path.endswith("selectors.py") and func == "select"
+
+
+def _subsystem(path: str) -> str:
+    parts = path.split("/")
+    return parts[1] if len(parts) > 1 else path
+
+
+def _new_bucket() -> Dict[str, Any]:
+    return {"samples": 0, "busy": 0, **{t: {} for t in _TABLES}}
+
+
+def _bump(table: Dict[str, int], key: str, n: int = 1) -> None:
+    if key not in table and len(table) >= LOOP_CPU_MAX_DISTINCT_KEYS:
+        del table[min(table, key=table.get)]
+    table[key] = table.get(key, 0) + n
+
+
+def _fraction_list(table: Dict[str, int], busy: int, key_name: str) -> List[Dict[str, Any]]:
+    top = sorted(table.items(), key=lambda kv: kv[1], reverse=True)[:LOOP_CPU_TOP_N]
+    return [{key_name: k, "fraction_of_busy": round(v / busy, 4) if busy else 0.0} for k, v in top]
+
+
+class LoopCpuSampler:
+    """Always-on low-rate sampler attributing the loop thread's BUSY time to app code.
+
+    Reads the loop thread's frames only (file, line, function; never locals or args) at
+    ``hz``. A sample is IDLE when the innermost frame is the selector wait, otherwise BUSY.
+    Busy samples are aggregated by self frame, inclusive app function, app subsystem and
+    (for samples with no app frame) the innermost library frame. Kept both since start and
+    in a ring of 1-minute buckets (last 15 minutes).
+    """
+
+    def __init__(self, hz: float = LOOP_CPU_SAMPLE_HZ, clock=time.monotonic) -> None:
+        self.hz = hz
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._total = _new_bucket()
+        self._ring: deque = deque()  # (bucket_index, bucket), oldest first
+        self._started_at = clock()
+        self._loop_thread_id: Optional[int] = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._last_log = clock()
+
+    def start(self, loop_thread_id: Optional[int] = None) -> None:
+        """Call from the loop thread (or pass its id): starts the daemon sampler thread."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._loop_thread_id = loop_thread_id if loop_thread_id is not None else threading.get_ident()
+        self._started_at = self._last_log = self._clock()
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_thread, name="loop-cpu-sampler", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._thread = None
+
+    async def run(self) -> None:
+        """Starts the sampler thread from the loop thread; stops it on cancellation."""
+        self.start()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.stop()
+
+    def _run_thread(self) -> None:
+        period = 1.0 / self.hz
+        nxt = time.monotonic() + period
+        while not self._stop.wait(max(0.0, nxt - time.monotonic())):
+            try:
+                self.sample()
+                self._maybe_log()
+            except Exception:  # the sampler must never take anything down
+                logger.exception("loop cpu sampler tick failed")
+            now = time.monotonic()
+            nxt += period
+            if nxt < now:  # delayed: skip missed ticks instead of bursting
+                nxt += period * (int((now - nxt) / period) + 1)
+
+    def sample(self) -> None:
+        """Take one sample of the loop thread (public for tests)."""
+        if self._loop_thread_id is None:
+            return
+        self.record(capture_stack(self._loop_thread_id))
+
+    def _bucket(self, now: float) -> Dict[str, Any]:
+        idx = int(now // LOOP_CPU_BUCKET_SECONDS)
+        if not self._ring or self._ring[-1][0] != idx:
+            self._ring.append((idx, _new_bucket()))
+        while self._ring[0][0] <= idx - LOOP_CPU_WINDOW_BUCKETS:
+            self._ring.popleft()
+        return self._ring[-1][1]
+
+    def record(self, stack: List[Frame]) -> None:
+        """Account one innermost-first stack sample."""
+        busy = not _is_idle_stack(stack)
+        keys: Optional[Dict[str, Any]] = None
+        if busy:
+            app = [f for f in stack if f[0].startswith("app/")]
+            incl = {f"{f[0]} {f[2]}" for f in app}
+            keys = {"inclusive": incl}
+            if app:
+                keys["self"] = f"{app[0][0]} {app[0][2]}"
+                keys["subsystem"] = _subsystem(app[0][0])
+            else:
+                keys["subsystem"] = _LIBRARY_ONLY
+                keys["leaf"] = f"{stack[0][0]} {stack[0][2]}"
+        with self._lock:
+            for b in (self._total, self._bucket(self._clock())):
+                b["samples"] += 1
+                if not busy:
+                    continue
+                b["busy"] += 1
+                for k in keys["inclusive"]:
+                    _bump(b["inclusive"], k)
+                for t in ("self", "subsystem", "leaf"):
+                    if t in keys:
+                        _bump(b[t], keys[t])
+
+    @staticmethod
+    def _merge(buckets: List[Dict[str, Any]]) -> Dict[str, Any]:
+        out = _new_bucket()
+        for b in buckets:
+            out["samples"] += b["samples"]
+            out["busy"] += b["busy"]
+            for t in _TABLES:
+                for k, v in b[t].items():
+                    out[t][k] = out[t].get(k, 0) + v
+        return out
+
+    def _view(self, b: Dict[str, Any], window: float) -> Dict[str, Any]:
+        busy = b["busy"]
+        return {
+            "samples": b["samples"],
+            "busy_samples": busy,
+            "busy_fraction": round(busy / b["samples"], 4) if b["samples"] else 0.0,
+            "window_seconds": round(window, 1),
+            "by_subsystem": _fraction_list(b["subsystem"], busy, "name"),
+            "top_self": _fraction_list(b["self"], busy, "frame"),
+            "top_inclusive": _fraction_list(b["inclusive"], busy, "frame"),
+            "top_library_leaf": _fraction_list(b["leaf"], busy, "frame"),
+        }
+
+    def _recent_locked(self, now: float) -> Tuple[Dict[str, Any], List[float]]:
+        idx = int(now // LOOP_CPU_BUCKET_SECONDS)
+        live = {i: b for i, b in self._ring if i > idx - LOOP_CPU_WINDOW_BUCKETS}
+        per_min = [
+            round(live[i]["busy"] / live[i]["samples"], 4) if i in live and live[i]["samples"] else 0.0
+            for i in range(idx - LOOP_CPU_WINDOW_BUCKETS + 1, idx + 1)
+        ]
+        return self._merge(list(live.values())), per_min
+
+    def snapshot(self) -> Dict[str, Any]:
+        now = self._clock()
+        with self._lock:
+            recent, per_min = self._recent_locked(now)
+            total = self._merge([self._total])
+        up = max(0.0, now - self._started_at)
+        return {
+            "enabled": self._thread is not None and self._thread.is_alive(),
+            "hz": self.hz,
+            "recent": self._view(recent, min(up, LOOP_CPU_WINDOW_BUCKETS * LOOP_CPU_BUCKET_SECONDS)),
+            "since_start": self._view(total, up),
+            "busy_fraction_per_minute": per_min,
+        }
+
+    def _maybe_log(self) -> None:
+        now = self._clock()
+        if now - self._last_log < LOOP_CPU_LOG_INTERVAL_SECONDS:
+            return
+        self._last_log = now
+        with self._lock:
+            recent, _ = self._recent_locked(now)
+        if not recent["samples"]:
+            return
+        top = sorted(recent["inclusive"].items(), key=lambda kv: kv[1], reverse=True)[:LOOP_CPU_LOG_TOP_N]
+        txt = ", ".join(f"{k} {v / recent['busy']:.0%}" for k, v in top) or "none"
+        logger.info("Loop CPU profile (last %d min): busy %.0f%%; top inclusive: %s",
+                    LOOP_CPU_WINDOW_BUCKETS, 100.0 * recent["busy"] / recent["samples"], txt)
+
+
 class BotCycleTracker:
     """Per-bot last-completed-cycle bookkeeping and staleness detection."""
 
@@ -503,10 +705,12 @@ class BotCycleTracker:
 bot_cycles = BotCycleTracker()
 lag_sampler = LoopLagSampler()
 stall_watchdog = LoopStallWatchdog()
+cpu_sampler = LoopCpuSampler()
 
 
 def health_snapshot() -> Dict[str, Any]:
     """Payload fragment for the trader /api/health response."""
     lag = lag_sampler.snapshot()
     lag["stalls"] = stall_watchdog.snapshot()
+    lag["profile"] = cpu_sampler.snapshot()
     return {"event_loop_lag": lag, "bot_cycles": bot_cycles.snapshot()}
