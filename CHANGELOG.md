@@ -690,8 +690,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [v3.63.4] - 2026-10-17
 
-## [v3.63.4] - 2026-10-17
-
 ### Fixed
 
 - Restarts no longer lose warmed candle history when two restore sources
