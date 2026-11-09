@@ -1875,6 +1875,8 @@
         "restore_closed"
       ],
       "_OpenBucket": [
+        "_build",
+        "add",
         "close"
       ]
     },
