@@ -232,7 +232,8 @@ GC_PAUSE_MAX_INTERVALS = 256                 # bounded history of long collectio
 GC_FREEZE_COLLECT_WARN_SECONDS = 3.0         # a freeze-cycle full collect slower than this logs a WARNING
 LOOP_STALL_TOP_FRAMES = 10                   # frames reported in /api/health
 # Always-on low-rate CPU sampler of the loop thread (busy-time attribution, not just stalls).
-LOOP_CPU_SAMPLE_HZ = 10                      # stack samples per second (negligible overhead)
+LOOP_CPU_SAMPLE_HZ = 100                     # stack samples per second of process USER CPU time
+LOOP_CPU_TICK_SECONDS = 1.0                  # loop-side thread-CPU-clock tick cadence
 LOOP_CPU_MAX_DISTINCT_KEYS = 300             # cap per attribution table (min-eviction)
 LOOP_CPU_TOP_N = 12                          # entries per top list in /api/health
 LOOP_CPU_BUCKET_SECONDS = 60.0               # rolling window bucket width

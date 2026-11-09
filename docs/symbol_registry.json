@@ -4961,17 +4961,17 @@
       "LoopCpuSampler": [
         "__init__",
         "_bucket",
+        "_handler",
         "_maybe_log",
         "_merge",
-        "_recent_locked",
-        "_run_thread",
         "_view",
         "record",
         "run",
-        "sample",
         "snapshot",
+        "snapshot_at",
         "start",
-        "stop"
+        "stop",
+        "tick"
       ],
       "LoopLagSampler": [
         "__init__",
@@ -5001,7 +5001,6 @@
       "_bump",
       "_fmt_frame",
       "_fraction_list",
-      "_is_idle_stack",
       "_new_bucket",
       "_short_path",
       "_subsystem",
