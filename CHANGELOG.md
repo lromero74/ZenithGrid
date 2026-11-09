@@ -234,6 +234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including when per-order overrides are present, preventing oversized
   configurations from consuming excessive resources during validation.
 
+## [rust-0.9.46] - 2026-10-29
+
+### Fixed
+
+- Rust web startup retries temporary branding-storage failures and falls back
+  promptly if the storage service does not respond.
+
 ## [v3.63.43] - 2026-10-27
 
 ### Fixed
@@ -390,6 +397,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Make the configured login background photo visible while keeping the login
   form readable.
+
+## [rust-0.9.45] - 2026-10-24
+
+### Fixed
+
+- The Rust web backend now reads brand settings and login background images
+  from the configured private S3 bucket, matching the Python backend while
+  keeping the bucket private and serving images through the application.
 
 ## [v3.63.31] - 2026-10-24
 
@@ -13198,18 +13213,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add comprehensive documentation
 - Fix lightweight-charts v5 API compatibility
 - Initial commit: ETH/BTC trading bot with TradingView-style charts
-
-## [rust-0.9.46] - 2026-10-29
-
-### Fixed
-
-- Rust web startup retries temporary branding-storage failures and falls back
-  promptly if the storage service does not respond.
-
-## [rust-0.9.45] - 2026-10-24
-
-### Fixed
-
-- The Rust web backend now reads brand settings and login background images
-  from the configured private S3 bucket, matching the Python backend while
-  keeping the bucket private and serving images through the application.
