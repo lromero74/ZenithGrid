@@ -65,9 +65,12 @@ MAX_LINE_BYTES = 256 * 1024
 MIN_WINDOW_FRACTION = 0.95
 MAX_STALENESS_SECONDS = 1800
 CAUSES = ("missing-in-rust", "missing-in-python", "price-differs", "volume-differs")
-TF_SECONDS = {"ONE_MINUTE": 60, "THREE_MINUTE": 180, "FIVE_MINUTE": 300, "FIFTEEN_MINUTE": 900,
-              "THIRTY_MINUTE": 1800, "ONE_HOUR": 3600, "TWO_HOUR": 7200, "FOUR_HOUR": 14400,
-              "SIX_HOUR": 21600, "ONE_DAY": 86400}
+# Copied from app.utils.candle_utils.TIMEFRAME_MAP (this file ships stdlib-only); a test
+# asserts it stays identical. ONE_MONTH is the app's 30-day approximation.
+TF_SECONDS = {"ONE_MINUTE": 60, "THREE_MINUTE": 180, "FIVE_MINUTE": 300, "TEN_MINUTE": 600,
+              "FIFTEEN_MINUTE": 900, "THIRTY_MINUTE": 1800, "ONE_HOUR": 3600, "TWO_HOUR": 7200,
+              "FOUR_HOUR": 14400, "SIX_HOUR": 21600, "ONE_DAY": 86400, "TWO_DAY": 172800,
+              "THREE_DAY": 259200, "ONE_WEEK": 604800, "TWO_WEEK": 1209600, "ONE_MONTH": 2592000}
 
 
 def _canonical(c: dict) -> bool:
@@ -128,8 +131,8 @@ def lag_state(py: dict, rs: dict, secs: int | None, now: float, max_lag: int) ->
     more than `max_lag` intervals (then the leading stream's candles beyond the other's
     newest start are stalled-tail mismatches) or either newest start is over
     max_lag + 1 intervals behind `now`."""
-    if not secs:
-        return False, 0
+    if not secs:  # unknown timeframe: fail closed (caller marks it)
+        return True, 0
     py_new, rs_new = max(py), max(rs)
     if abs(py_new - rs_new) > max_lag * secs:
         lead, trail = (py, rs_new) if py_new > rs_new else (rs, py_new)
@@ -152,6 +155,8 @@ def _accumulate(per_tf: dict, ordered: list, lists: list, now: float, max_lag: i
         compared += 1
         t["series"] += 1
         lagging, lag_candles = lag_state(py, rs, TF_SECONDS.get(tf), now, max_lag)
+        if tf not in TF_SECONDS:
+            t["unknown_timeframe"] = True
         t["series_lagging"] += lagging
         t["lag_candles"] += lag_candles
         t["matches"] += res["matches"]
@@ -284,6 +289,10 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int, mi
             reasons.append(f"newest sample is {now - win[-1]['ts']:.0f}s old")
     if win:
         reasons.extend(recording_gap_reasons(win, cutoff, hours, max_gap_seconds))
+    legacy = sum(1 for s in win if s.get("v", 1) < 3)
+    if legacy:
+        reasons.append(f"{legacy} samples predate lag detection (recorded by an older recorder); "
+                       "start the 24h run on a fresh file")
     if win and not any("series_expected" in t for s in win for t in s["per_timeframe"].values()):
         reasons.append("samples lack coverage fields")
     if reasons:
@@ -316,6 +325,8 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int, mi
                     + r.get("series_no_overlap", 0) + r.get("series_lagging", 0) for r in rows)
         coverage = 1 - holes / expected if expected else None
         why = []
+        if any(r.get("unknown_timeframe") for r in rows):
+            why.append(f"unknown timeframe {tf}")
         if not u:
             why.append("never compared")
         else:

@@ -173,12 +173,12 @@ class TestAgreement:
         assert json.loads(line)["examples_dropped"] is True
 
 
-def rec(ts, matches, union, cov=True, **extra):
+def rec(ts, matches, union, cov=True, version=None, **extra):
     row = {"matches": matches, "union": union, **extra}
     if cov:
         row = {"series_expected": 10, "series_missing_rust": 0, "series_missing_python": 0,
-               "series_no_overlap": 0, "series_both_empty": 0, **row}
-    return {"v": 2 if cov else 1, "ts": ts, "per_timeframe": {"ONE_MINUTE": row}}
+               "series_no_overlap": 0, "series_both_empty": 0, "series_lagging": 0, "lag_candles": 0, **row}
+    return {"v": version if version is not None else (3 if cov else 1), "ts": ts, "per_timeframe": {"ONE_MINUTE": row}}
 
 
 def series(n=100, hours=24, matches=1000, union=1000, **kw):
@@ -296,10 +296,25 @@ class TestCoverage:
         rep = ev([rec(s["ts"], 1000, 1000, cov=False) for s in series()])
         assert rep["verdict"] == "insufficient" and "samples lack coverage fields" in rep["reasons"]
 
-    def test_mixed_v1_v2_window_is_evaluated(self):
+    def test_mixed_v1_window_is_insufficient(self):
         s = series()
         s[0] = rec(s[0]["ts"], 1000, 1000, cov=False)
-        assert ev(s)["verdict"] == "pass"
+        rep = ev(s)
+        assert rep["verdict"] == "insufficient"
+        assert any("1 samples predate lag detection" in x for x in rep["reasons"])
+
+    def test_288_v2_samples_are_insufficient_not_pass(self):
+        rep = ev([rec(s["ts"], 1000, 1000, version=2) for s in series(n=288)])
+        assert rep["verdict"] == "insufficient"
+        assert any("288 samples predate lag detection" in x and "fresh file" in x for x in rep["reasons"])
+
+    def test_mixed_v2_and_v3_is_insufficient(self):
+        s = series(n=288)
+        s[5] = rec(s[5]["ts"], 1000, 1000, version=2)
+        assert ev(s)["verdict"] == "insufficient"
+
+    def test_all_v3_is_evaluated(self):
+        assert ev(series(n=288))["verdict"] == "pass"
 
 
 class TestLag:
@@ -336,6 +351,32 @@ class TestLag:
         rep = ev(series(series_expected=1000, series_lagging=10))
         assert rep["per_timeframe"]["ONE_MINUTE"]["coverage"] == pytest.approx(0.99)
         assert rep["verdict"] == "fail"
+
+
+class TestUnknownTimeframe:
+    def test_unknown_timeframe_is_a_lagging_hole(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_FORTNIGHT")])
+        starts = [NOW - (10 - i) * 60 for i in range(10)]
+        seed(r, "A-USD", "ONE_FORTNIGHT", starts, starts)
+        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)
+        t = rec_["per_timeframe"]["ONE_FORTNIGHT"]
+        assert t["series_lagging"] == 1 and t["unknown_timeframe"] is True
+        samples = [{**x, "per_timeframe": {"ONE_FORTNIGHT": {**t, "series_expected": 1}}} for x in series()]
+        rep = ev(samples)
+        assert rep["verdict"] == "fail"
+        assert "unknown timeframe ONE_FORTNIGHT" in rep["per_timeframe"]["ONE_FORTNIGHT"]["fail_reasons"]
+
+    def test_known_timeframes_not_marked_unknown(self, r, tmp_path):
+        require(r, [("A-USD", "TEN_MINUTE")])
+        starts = [NOW - (10 - i) * 600 for i in range(10)]
+        seed(r, "A-USD", "TEN_MINUTE", starts, starts)
+        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)["per_timeframe"]["TEN_MINUTE"]
+        assert t["series_lagging"] == 0 and not t.get("unknown_timeframe")
+
+    def test_tf_seconds_matches_app_timeframe_map(self):
+        sys.path.insert(0, str(ROOT / "backend"))
+        from app.utils.candle_utils import TIMEFRAME_MAP
+        assert g1.TF_SECONDS == dict(TIMEFRAME_MAP)
 
 
 class TestRecordingGaps:
