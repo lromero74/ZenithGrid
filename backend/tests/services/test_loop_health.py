@@ -216,7 +216,7 @@ class TestLoopStallWatchdog:
         assert snap["count"] == 1
         assert 1.0 <= snap["max_seconds"] <= 1.6
         assert any("_blocking_function_for_stall_test" in f["frame"] for f in snap["top_frames"])
-        assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames"}
+        assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames"}
         msgs = [r.getMessage() for r in caplog.records if "stalled" in r.getMessage()]
         assert len(msgs) == 1 and "_blocking_function_for_stall_test" in msgs[0]
 
@@ -267,4 +267,38 @@ class TestLoopStallWatchdog:
         from app.services.loop_health import health_snapshot
         snap = health_snapshot()
         assert {"samples", "last_s", "max_s", "sustained", "stalls"} <= set(snap["event_loop_lag"])
-        assert set(snap["event_loop_lag"]["stalls"]) == {"count", "total_seconds", "max_seconds", "top_frames"}
+        assert set(snap["event_loop_lag"]["stalls"]) == {
+            "count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames"}
+
+
+class TestStallAttributionDeepStacks:
+    @pytest.mark.asyncio
+    async def test_app_frame_found_beneath_70_library_frames(self, caplog, tmp_path):
+        import importlib.util
+        import time as _time
+        lib = tmp_path / "libish.py"  # path has no /app/ component
+        lib.write_text("def deep(n, f):\n    return f() if n == 0 else deep(n - 1, f)\n")
+        spec = importlib.util.spec_from_file_location("libish", lib)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        app_dir = tmp_path / "app"
+        app_dir.mkdir()
+        src = app_dir / "svc.py"
+        src.write_text("def app_caller(deep, n, f):\n    return deep(n, f)\n")
+        spec = importlib.util.spec_from_file_location("svc_mod", src)
+        svc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(svc)
+
+        wd = TestLoopStallWatchdog._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.2)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            svc.app_caller(mod.deep, 80, lambda: _time.sleep(1.0))
+            await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        snap = wd.snapshot()
+        assert "app/svc.py" in snap["top_frames"][0]["frame"] and "app_caller" in snap["top_frames"][0]["frame"]
+        assert "<lambda>" in snap["top_leaf_frames"][0]["frame"]
+        msg = next(r.getMessage() for r in caplog.records if "stalled" in r.getMessage())
+        assert msg.index("app: app/svc.py") < msg.index("leaf:") and "app_caller" in msg

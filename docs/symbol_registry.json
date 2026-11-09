@@ -4940,10 +4940,12 @@
       ],
       "LoopStallWatchdog": [
         "__init__",
+        "_add_seconds",
         "_finish_stall",
         "_log_stall",
         "_run_thread",
         "_sample",
+        "_top",
         "check",
         "run",
         "snapshot",
