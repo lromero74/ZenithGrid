@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.12] - 2026-11-09
+
+### Added
+
+- An optional shared request budget (off by default) lets the trading engine and the upcoming
+  streaming service share one exchange request limit, so neither can starve the other. Nothing
+  changes until it is switched on with `ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED=true`.
+
 ## [v3.64.11] - 2026-11-09
 
 ### Changed
