@@ -518,3 +518,45 @@ async fn every_pair_of_one_cycle_evaluates_from_the_same_loaded_snapshot() {
         .expect_err("deactivated bot refused in a fresh snapshot");
     assert!(matches!(error, RuntimeDecisionError::Scope(_)), "{error:?}");
 }
+
+/// The old per-pair SQL treated a product as blank only when it was NULL or
+/// `btrim(product_id) = ''`; `btrim` strips ASCII spaces only. Tabs, newlines
+/// and NBSP are NOT blank and must not be refused as "no product scope".
+#[tokio::test]
+async fn blank_product_scope_matches_btrim_space_only_semantics() {
+    let pg = seeded_database().await;
+    for (product, refused) in [
+        ("", true),
+        ("   ", true),
+        ("\t", false),
+        ("\n", false),
+        ("\u{a0}", false),
+    ] {
+        for account_scope in ["7", "NULL"] {
+            sqlx::query(&format!(
+                "INSERT INTO trading.positions
+                    (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type, opened_at)
+                 VALUES (7100, 71, {account_scope}, 1, $1, 'open', 'long', 'coinbase', '2026-10-26 06:00:00')"
+            ))
+            .bind(product)
+            .execute(&pg.pool)
+            .await
+            .expect("insert");
+            let result =
+                evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD")).await;
+            sqlx::query("DELETE FROM trading.positions WHERE id = 7100")
+                .execute(&pg.pool)
+                .await
+                .expect("cleanup");
+            let case = format!("product {product:?}, account_id {account_scope}");
+            if refused {
+                assert!(
+                    matches!(result, Err(RuntimeDecisionError::Scope(_))),
+                    "{case} must be refused: {result:?}"
+                );
+            } else {
+                assert!(result.is_ok(), "{case} must not count as blank: {result:?}");
+            }
+        }
+    }
+}

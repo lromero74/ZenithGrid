@@ -60,7 +60,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.26.1", features = ["v4"] }
 webpki-roots = "1.0.9"
 
+[features]
+# Test-only seams (isolation choice and a between-statements hook on the cycle
+# snapshot loader). Never enabled in a production build; integration tests get
+# it through the self dev-dependency below.
+test-hooks = []
+
 [dev-dependencies]
+zenith = { path = ".", features = ["test-hooks"] }
 flate2 = "1.1.10"
 http-body-util = "0.1"
 tempfile = "3"
