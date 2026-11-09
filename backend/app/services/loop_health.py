@@ -11,14 +11,18 @@ loop lag is sustained or a bot's last completed cycle is older than
 ``BOT_CYCLE_STALE_INTERVAL_MULTIPLIER`` x its check interval.
 """
 import asyncio
+import gc
 import logging
 import sys
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.constants import (
+    GC_PAUSE_INTERVAL_MIN_SECONDS,
+    GC_PAUSE_MAX_INTERVALS,
+    GC_PAUSE_WARN_SECONDS,
     BOT_CYCLE_STALE_INTERVAL_MULTIPLIER,
     BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS,
     LOOP_LAG_SAMPLE_INTERVAL_SECONDS,
@@ -121,6 +125,85 @@ def _attribution_frame(stack: List[Frame]) -> Optional[Frame]:
     return stack[0] if stack else None
 
 
+class GcPauseTracker:
+    """Measures cyclic-GC pauses per generation via ``gc.callbacks``.
+
+    The callback does only a few arithmetic ops (it runs on every gen0 collection) and never
+    logs; slow collections are flagged and logged by the watchdog thread.
+    """
+
+    def __init__(self, warn_seconds: float = GC_PAUSE_WARN_SECONDS) -> None:
+        self.warn_seconds = warn_seconds
+        self.count = [0, 0, 0]
+        self.total = [0.0, 0.0, 0.0]
+        self.max = [0.0, 0.0, 0.0]
+        self.collected = [0, 0, 0]
+        self.uncollectable = [0, 0, 0]
+        self.in_gc = False
+        self._t0 = 0.0
+        self._long: deque = deque(maxlen=GC_PAUSE_MAX_INTERVALS)  # (start, end) of long collections
+        self.pending_warn: Optional[Tuple[int, float, int]] = None
+        self._registered = False
+
+    def register(self) -> None:
+        if not self._registered:
+            gc.callbacks.append(self._callback)
+            self._registered = True
+
+    def unregister(self) -> None:
+        if self._registered:
+            try:
+                gc.callbacks.remove(self._callback)
+            except ValueError:
+                pass
+            self._registered = False
+
+    def _callback(self, phase: str, info: Dict[str, int]) -> None:
+        if phase == "start":
+            self.in_gc = True
+            self._t0 = time.monotonic()
+            return
+        end = time.monotonic()
+        dur = end - self._t0
+        self.in_gc = False
+        g = info.get("generation", 0)
+        if not 0 <= g <= 2:
+            return
+        self.count[g] += 1
+        self.total[g] += dur
+        if dur > self.max[g]:
+            self.max[g] = dur
+        self.collected[g] += info.get("collected", 0)
+        self.uncollectable[g] += info.get("uncollectable", 0)
+        if dur >= GC_PAUSE_INTERVAL_MIN_SECONDS:
+            self._long.append((self._t0, end))
+        if dur > self.warn_seconds:
+            self.pending_warn = (g, dur, info.get("collected", 0))
+
+    def overlap(self, start: float, end: float) -> float:
+        """Seconds of ``[start, end]`` (time.monotonic) covered by long collections."""
+        total = 0.0
+        for s, e in list(self._long):
+            total += max(0.0, min(e, end) - max(s, start))
+        return total
+
+    def snapshot(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {
+            f"gen{g}": {
+                "count": self.count[g],
+                "total_seconds": round(self.total[g], 4),
+                "max_seconds": round(self.max[g], 4),
+                "collected": self.collected[g],
+                "uncollectable": self.uncollectable[g],
+            }
+            for g in range(3)
+        }
+        out["threshold"] = list(gc.get_threshold())
+        out["count_now"] = list(gc.get_count())
+        out["stats"] = gc.get_stats()
+        return out
+
+
 class LoopStallWatchdog:
     """Attributes event-loop stalls to the code that blocks the loop.
 
@@ -152,6 +235,9 @@ class LoopStallWatchdog:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._last_log = float("-inf")
+        self._last_gc_log = float("-inf")
+        self.gc = GcPauseTracker()
+        self.gc_overlap_seconds = 0.0
         # per-stall state (watchdog thread only)
         self._stall_hb: Optional[float] = None
         self._stall_stacks: Counter = Counter()
@@ -168,11 +254,13 @@ class LoopStallWatchdog:
         self._loop_thread_id = threading.get_ident()
         self.touch()
         self._stop.clear()
+        self.gc.register()
         self._thread = threading.Thread(target=self._run_thread, name="loop-stall-watchdog", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
+        self.gc.unregister()
         thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=2.0)
@@ -198,6 +286,7 @@ class LoopStallWatchdog:
     def check(self, now: Optional[float] = None) -> None:
         """One watchdog wake-up (called from the watchdog thread; public for tests)."""
         now = time.monotonic() if now is None else now
+        self._log_gc_pause()
         hb = self._heartbeat
         stalled = now - hb > self.threshold
         if stalled:
@@ -240,11 +329,23 @@ class LoopStallWatchdog:
             self.count += 1
             self.total_seconds += duration
             self.max_seconds = max(self.max_seconds, duration)
+            self.gc_overlap_seconds += min(duration, self.gc.overlap(self._stall_hb or new_hb, new_hb))
         if not self._stall_logged:
             self._log_stall(duration)
         self._stall_hb = None
         self._stall_stacks = Counter()
         self._stall_logged = False
+
+    def _log_gc_pause(self) -> None:
+        pending = self.gc.pending_warn
+        if pending is None:
+            return
+        self.gc.pending_warn = None
+        now = time.monotonic()
+        if now - self._last_gc_log < self.log_min_interval:
+            return
+        self._last_gc_log = now
+        logger.warning("Slow GC collection: generation %d took %.2fs (collected %d objects)", *pending)
 
     def _log_stall(self, duration: float) -> None:
         self._stall_logged = True
@@ -266,6 +367,8 @@ class LoopStallWatchdog:
                 "max_seconds": round(self.max_seconds, 3),
                 "top_frames": self._top(self._frame_seconds),
                 "top_leaf_frames": self._top(self._leaf_seconds),
+                "gc_overlap_seconds": round(self.gc_overlap_seconds, 3),
+                "gc": self.gc.snapshot(),
             }
 
     @staticmethod
