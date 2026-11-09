@@ -1,7 +1,9 @@
 //! Account-scoped state loaders for the Rust trader runtime
 //! (T-rust-state-loaders; docs/RUST_MIGRATION_PLAN.md "Open ToDos" →
-//! "Build a database-backed Rust trader runtime"). UNWIRED: no caller yet,
-//! so merging changes no runtime behaviour — wiring is a separate step.
+//! "Build a database-backed Rust trader runtime"). `trader_runtime.rs` and
+//! `shadow_runner.rs` call these loaders; the shadow cycle loads them once
+//! through [`load_cycle_snapshot`] in one `REPEATABLE READ READ ONLY`
+//! transaction (docs/RUST_TRADER_DISPATCH_WIRING.md increment 1).
 //!
 //! HARD RULE (AGENTS.md, cross-account contamination): **every** query in this
 //! module filters `account_id`, so a load can never bleed rows across
@@ -35,7 +37,9 @@
 
 use chrono::NaiveDateTime;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{Connection, PgConnection, PgExecutor, PgPool};
+use std::future::Future;
+use std::pin::Pin;
 
 /// One `trading.bots` row (secret columns such as `wallet_private_key` are
 /// never selected).
@@ -126,7 +130,7 @@ pub struct OrderRow {
 /// order (`last_signal_check` ASC NULLS FIRST, then id). Rows with a NULL
 /// `account_id` never load: `NULL = $1` is not true, so an unknown or NULL
 /// scope yields an empty vec rather than someone else's bots.
-pub async fn load_bots(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<BotRow>> {
+pub async fn load_bots<'e>(db: impl PgExecutor<'e>, account_id: i32) -> sqlx::Result<Vec<BotRow>> {
     sqlx::query_as::<_, BotRow>(
         "SELECT b.id, b.user_id, b.account_id, b.name, b.is_active, b.exchange_type, \
                 b.market_type, b.strategy_type, b.strategy_config, b.product_id, \
@@ -142,7 +146,10 @@ pub async fn load_bots(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<BotRow>
 
 /// The account's open positions (`status = 'open'`), newest opened first,
 /// matching Python's active-position selection order.
-pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<PositionRow>> {
+pub async fn load_open_positions<'e>(
+    db: impl PgExecutor<'e>,
+    account_id: i32,
+) -> sqlx::Result<Vec<PositionRow>> {
     sqlx::query_as::<_, PositionRow>(
         "SELECT p.id, p.bot_id, p.account_id, p.user_id, p.product_id, p.status, \
                 p.direction, p.exchange_type, p.opened_at, p.entry_price, \
@@ -185,7 +192,10 @@ pub async fn load_open_positions(db: &PgPool, account_id: i32) -> sqlx::Result<V
 /// another user's account — is dropped rather than leaked into either scope.
 /// Open-status orders on CLOSED positions still load as long as both ends
 /// agree (Python's cancel/reconciliation paths need them).
-pub async fn load_open_orders(db: &PgPool, account_id: i32) -> sqlx::Result<Vec<OrderRow>> {
+pub async fn load_open_orders<'e>(
+    db: impl PgExecutor<'e>,
+    account_id: i32,
+) -> sqlx::Result<Vec<OrderRow>> {
     sqlx::query_as::<_, OrderRow>(
         "SELECT o.id, o.position_id, o.bot_id, o.order_id, o.product_id, o.side, \
                 o.order_type, o.limit_price, o.quote_amount, o.base_amount, \
@@ -215,10 +225,119 @@ pub const PAPER_FLAG_QUERY: &str =
 /// Whether `account_id` is flagged paper trading. Unknown or missing accounts
 /// read as non-paper (fail closed: the runner refuses anything it cannot
 /// prove is a paper account).
-pub async fn load_paper_flag(db: &PgPool, account_id: i32) -> sqlx::Result<bool> {
+pub async fn load_paper_flag<'e>(db: impl PgExecutor<'e>, account_id: i32) -> sqlx::Result<bool> {
     let row: Option<(i32, Option<bool>)> = sqlx::query_as(PAPER_FLAG_QUERY)
         .bind(account_id)
         .fetch_optional(db)
         .await?;
     Ok(row.is_some_and(|(_, flag)| flag.unwrap_or(false)))
+}
+
+/// An open position of one of the account's bots whose own `account_id` is
+/// NULL. It never loads as a position (fail closed); the core only needs its
+/// bot and product to refuse a decision it could shadow.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct UnscopedOpenPosition {
+    pub bot_id: i32,
+    pub product_id: Option<String>,
+}
+
+/// Everything one shadow cycle reads, taken from one database snapshot and
+/// scoped to `account_id`.
+#[derive(Debug, Clone)]
+pub struct CycleSnapshot {
+    pub account_id: i32,
+    pub is_paper: bool,
+    pub bots: Vec<BotRow>,
+    pub open_positions: Vec<PositionRow>,
+    pub unscoped_open_positions: Vec<UnscopedOpenPosition>,
+}
+
+/// Open positions with a NULL `account_id` whose bot belongs to `account_id`.
+async fn load_unscoped_open_positions<'e>(
+    db: impl PgExecutor<'e>,
+    account_id: i32,
+) -> sqlx::Result<Vec<UnscopedOpenPosition>> {
+    sqlx::query_as::<_, UnscopedOpenPosition>(
+        "SELECT p.bot_id, p.product_id \
+         FROM trading.positions AS p \
+         JOIN trading.bots AS b ON b.id = p.bot_id \
+         WHERE b.account_id = $1 AND p.account_id IS NULL AND p.status = 'open' \
+         ORDER BY p.id ASC",
+    )
+    .bind(account_id)
+    .fetch_all(db)
+    .await
+}
+
+/// Transaction isolation used by the snapshot loader. Production uses
+/// `RepeatableRead`; `ReadCommitted` exists only so a test can prove the
+/// difference.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotIsolation {
+    RepeatableRead,
+    ReadCommitted,
+}
+
+/// Test hook run between the bots statement and the positions statement.
+#[doc(hidden)]
+pub type BetweenStatements<'a> = Box<
+    dyn for<'c> FnOnce(&'c mut PgConnection) -> Pin<Box<dyn Future<Output = ()> + Send + 'c>>
+        + Send
+        + 'a,
+>;
+
+/// Load one account-scoped cycle snapshot in a single explicit PostgreSQL
+/// `REPEATABLE READ READ ONLY` transaction, so every statement (and so every
+/// pair evaluated from the snapshot) sees the same database state.
+pub async fn load_cycle_snapshot(db: &PgPool, account_id: i32) -> sqlx::Result<CycleSnapshot> {
+    load_cycle_snapshot_with(db, account_id, Box::new(|_| Box::pin(async {}))).await
+}
+
+/// [`load_cycle_snapshot`] with a hook between statements (tests only).
+#[doc(hidden)]
+pub async fn load_cycle_snapshot_with(
+    db: &PgPool,
+    account_id: i32,
+    between: BetweenStatements<'_>,
+) -> sqlx::Result<CycleSnapshot> {
+    load_cycle_snapshot_with_isolation(db, account_id, SnapshotIsolation::RepeatableRead, between)
+        .await
+}
+
+#[doc(hidden)]
+pub async fn load_cycle_snapshot_with_isolation(
+    db: &PgPool,
+    account_id: i32,
+    isolation: SnapshotIsolation,
+    between: BetweenStatements<'_>,
+) -> sqlx::Result<CycleSnapshot> {
+    let mut conn = db.acquire().await?;
+    let mut tx = conn.begin().await?;
+    // First statement of the transaction: it fixes the isolation level before
+    // any snapshot is taken.
+    sqlx::query(match isolation {
+        SnapshotIsolation::RepeatableRead => {
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        }
+        SnapshotIsolation::ReadCommitted => {
+            "SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY"
+        }
+    })
+    .execute(&mut *tx)
+    .await?;
+    let is_paper = load_paper_flag(&mut *tx, account_id).await?;
+    let bots = load_bots(&mut *tx, account_id).await?;
+    between(&mut tx).await;
+    let open_positions = load_open_positions(&mut *tx, account_id).await?;
+    let unscoped_open_positions = load_unscoped_open_positions(&mut *tx, account_id).await?;
+    tx.commit().await?;
+    Ok(CycleSnapshot {
+        account_id,
+        is_paper,
+        bots,
+        open_positions,
+        unscoped_open_positions,
+    })
 }

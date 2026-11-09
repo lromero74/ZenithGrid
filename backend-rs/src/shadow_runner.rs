@@ -252,9 +252,11 @@ fn build_shadow_indicator_signal_frame(
 
 /// One read-only shadow cycle for `account_id`.
 ///
-/// Order is the contract: environment fence, account allowlist, paper-flag
-/// proof, and only then state reads. Nothing is connected, read, or written
-/// before the guards pass. Each unique scoped open-position pair is evaluated
+/// Order is the contract: environment fence, account allowlist, then one
+/// `REPEATABLE READ READ ONLY` cycle snapshot (paper-flag proof, bots, open
+/// positions) that every pair reuses; candle history still reads per pair on
+/// the pool, outside the snapshot (next increment). Nothing is connected, read,
+/// or written before the guards pass. Each unique scoped open-position pair is evaluated
 /// by the canonical runtime core and becomes one `Signal` record appended to
 /// `journal_path`; positions without a bot or product are skipped (a
 /// `DecisionRecord` names both). For each attributed pair, the newest fresh
@@ -271,20 +273,16 @@ pub async fn run_shadow_snapshot(
 ) -> Result<usize, ShadowRunError> {
     require_development().map_err(ShadowRunError::Refused)?;
     validate_account_scope(account_id).map_err(ShadowRunError::Refused)?;
-    if !crate::trader_state_loaders::load_paper_flag(db, account_id)
+    // One REPEATABLE READ READ ONLY snapshot serves every pair of this cycle
+    // (paper flag, bots, open positions): no per-pair state re-query.
+    let cycle = crate::trader_state_loaders::load_cycle_snapshot(db, account_id)
         .await
-        .map_err(ShadowRunError::Db)?
-    {
+        .map_err(ShadowRunError::Db)?;
+    if !cycle.is_paper {
         return Err(ShadowRunError::Refused(RunnerRefusal::NotPaperAccount(
             account_id,
         )));
     }
-    let positions = crate::trader_state_loaders::load_open_positions(db, account_id)
-        .await
-        .map_err(ShadowRunError::Db)?;
-    let bots = crate::trader_state_loaders::load_bots(db, account_id)
-        .await
-        .map_err(ShadowRunError::Db)?;
     let now = chrono::Utc::now();
     let now_ts = now.timestamp();
     let minute_seconds = crate::stream::timeframes::seconds("ONE_MINUTE").ok_or_else(|| {
@@ -294,7 +292,7 @@ pub async fn run_shadow_snapshot(
     })?;
     let now_naive = now.naive_utc();
     let mut records = Vec::new();
-    for position in &positions {
+    for position in &cycle.open_positions {
         let (Some(bot_id), Some(product_id)) = (position.bot_id, position.product_id.as_deref())
         else {
             continue;
@@ -339,7 +337,7 @@ pub async fn run_shadow_snapshot(
                     )),
                 )
             })?;
-        let bot = bots.iter().find(|bot| bot.id == bot_id);
+        let bot = cycle.bots.iter().find(|bot| bot.id == bot_id);
         let config_value = position
             .strategy_config_snapshot
             .as_ref()
@@ -530,13 +528,11 @@ pub async fn run_shadow_snapshot(
             now_epoch: now_ts as f64,
         };
         let intent = crate::trader_runtime::evaluate_account_bot_product(
-            db,
-            account_id,
+            &cycle,
             bot_id,
             product_id,
             &mut snapshot,
         )
-        .await
         .map_err(ShadowRunError::Decision)?;
         let decision = match intent {
             crate::engine::strategy::intent::TraderIntent::Buy { amount, reason } => {
