@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.10] - 2026-11-09
+
+### Changed
+
+- The trading engine pauses far less often. Its periodic memory cleanup used to scan the whole
+  in-memory market history every half minute or so, freezing the main loop for about 0.8 seconds
+  each time and delaying bot cycles. Cleanup now runs on a calmer schedule, with one full pass
+  every 20 minutes. It can be switched off with `GC_TUNING_ENABLED=false`.
+- Saving candle history no longer creates a temporary database object for every candle, which
+  cuts memory churn during warmup.
+
 ## [v3.64.9] - 2026-11-09
 
 ### Changed

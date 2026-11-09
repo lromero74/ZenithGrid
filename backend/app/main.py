@@ -259,6 +259,7 @@ order_reconciliation_monitor_task = None
 missing_order_detector_task = None
 loop_lag_sampler_task = None
 loop_stall_watchdog_task = None
+gc_tuning_task = None
 # Once-a-minute public-request health line (T-prod-stall-fix-v3, additive
 # logging only). Managed via start/stop helpers below so tests can drive
 # the lifecycle without booting the app.
@@ -281,12 +282,15 @@ def _start_health_probes() -> None:
     Extracted from startup_event to honor the function-size cap. The
     public-request probe is additive logging only (T-prod-stall-fix-v3).
     """
-    global loop_lag_sampler_task, loop_stall_watchdog_task
+    global loop_lag_sampler_task, loop_stall_watchdog_task, gc_tuning_task
     from app.services.loop_health import lag_sampler
     loop_lag_sampler_task = asyncio.create_task(lag_sampler.run())
     if settings.loop_stall_watchdog_enabled:
         from app.services.loop_health import stall_watchdog
         loop_stall_watchdog_task = asyncio.create_task(stall_watchdog.run())
+    if settings.gc_tuning_enabled:
+        from app.services.gc_tuning import gc_tuner
+        gc_tuning_task = asyncio.create_task(gc_tuner.run())
     start_public_request_health_probe()
 
 
@@ -665,7 +669,7 @@ async def shutdown_event():
         for task in [
             limit_order_monitor_task, order_reconciliation_monitor_task,
             missing_order_detector_task, loop_lag_sampler_task,
-            loop_stall_watchdog_task,
+            loop_stall_watchdog_task, gc_tuning_task,
         ]:
             await _cancel_task(task)
 

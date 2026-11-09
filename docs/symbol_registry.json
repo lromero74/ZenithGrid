@@ -1902,7 +1902,7 @@
       "_as_aware_utc",
       "_decimal",
       "_to_candle",
-      "_to_record",
+      "_to_row",
       "_trim_series",
       "_trim_statement",
       "_upsert_statement",
@@ -4863,6 +4863,23 @@
       "reset",
       "tracked_attempts",
       "tracked_users"
+    ]
+  },
+  "backend/app/services/gc_tuning.py": {
+    "classes": {
+      "GcTuner": [
+        "__init__",
+        "apply_thresholds",
+        "freeze_cycle",
+        "from_settings",
+        "restore",
+        "run",
+        "snapshot"
+      ]
+    },
+    "functions": [
+      "_rss_mb",
+      "build_gc_tuner"
     ]
   },
   "backend/app/services/goal_snapshot_service.py": {
