@@ -58,6 +58,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/accounts/{account_id}/bots", get(get_account_bots))
         .route(
+            "/api/accounts/{account_id}/blacklist-liquidation-settings",
+            get(get_blacklist_liquidation_settings),
+        )
+        .route(
             "/api/accounts/{account_id}/fee-summary",
             get(get_fee_summary),
         )
@@ -566,6 +570,36 @@ async fn get_account(
         is_owner,
         &state.settings.encryption_key,
     )?))
+}
+
+/// GET /api/accounts/{account_id}/blacklist-liquidation-settings ->
+/// `blacklist_liquidation_router.get_blacklist_liquidation_settings`: the
+/// account toggle (owner or active member), 404 when not accessible.
+async fn get_blacklist_liquidation_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let sql = format!(
+        "SELECT a.auto_liquidate_blacklisted FROM trading.accounts a \
+         WHERE a.id = $1 AND {}",
+        accessible_filter("$2")
+    );
+    let row: Option<(Option<bool>,)> = sqlx::query_as(&sql)
+        .bind(account_id)
+        .bind(user.user.id)
+        .fetch_optional(&state.db)
+        .await?;
+    let (toggle,) =
+        row.ok_or_else(|| ApiError::not_found(format!("Account {account_id} not found")))?;
+    Ok(Json(
+        json!({"auto_liquidate_blacklisted": toggle.unwrap_or(false)}),
+    ))
 }
 
 /// GET /api/accounts/{account_id}/fee-summary -> get_account_fee_summary.

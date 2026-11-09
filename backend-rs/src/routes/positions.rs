@@ -38,10 +38,85 @@ use crate::stream::models::ClosedCandle;
 
 pub const POSITIONS_WRITE: &str = "positions:write";
 
+/// GET /api/positions/blacklisted/by-account ->
+/// `position_blacklisted_router.get_blacklisted_positions_by_account`: ids of
+/// the account's open non-short positions whose effective blacklist row (for
+/// the account OWNER, account exchange) is a true blacklist. Strictly scoped
+/// by `positions.account_id`.
+async fn get_blacklisted_by_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    p.finish()?;
+    let account_id = i32::try_from(account_id.expect("validated"))
+        .map_err(|_| ApiError::not_found("Account not found"))?;
+    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
+    if !accessible.contains(&account_id) {
+        return Err(ApiError::not_found("Account not found"));
+    }
+    let account: (Option<i32>, Option<String>) =
+        sqlx::query_as("SELECT user_id, exchange FROM trading.accounts WHERE id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| ApiError::not_found("Account not found"))?;
+    let rows: Vec<(i32, Option<String>)> = sqlx::query_as(
+        "SELECT id, product_id FROM trading.positions \
+         WHERE account_id = $1 AND status = 'open' AND direction <> 'short' ORDER BY id",
+    )
+    .bind(account_id)
+    .fetch_all(&state.db)
+    .await?;
+    let base = |pid: &Option<String>| {
+        pid.as_deref()
+            .unwrap_or_default()
+            .split('-')
+            .next()
+            .unwrap_or_default()
+            .to_uppercase()
+    };
+    if rows.is_empty() {
+        return Ok(Json(json!({"position_ids": []})));
+    }
+    let symbols: Vec<String> = rows
+        .iter()
+        .map(|(_, pid)| base(pid))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let blacklist_rows: Vec<BlacklistRow> = sqlx::query_as(
+        "SELECT id, user_id, symbol, reason, exchange FROM trading.blacklisted_coins \
+         WHERE symbol = ANY($1) AND (user_id IS NULL OR user_id = $2)",
+    )
+    .bind(&symbols)
+    .bind(account.0)
+    .fetch_all(&state.db)
+    .await?;
+    let exchange = normalize_exchange(account.1.as_deref());
+    let resolved = resolve(&blacklist_rows, &exchange);
+    let ids: Vec<i32> = rows
+        .iter()
+        .filter(|(_, pid)| {
+            resolved
+                .get(base(pid).as_str())
+                .is_some_and(|r| category_from_reason(r.reason.as_deref()) == "BLACKLISTED")
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    Ok(Json(json!({"position_ids": ids})))
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/positions/", get(get_positions))
         .route("/api/positions/ai-opinions", get(get_ai_opinions))
+        .route(
+            "/api/positions/blacklisted/by-account",
+            get(get_blacklisted_by_account),
+        )
         .route("/api/positions/completed/stats", get(get_completed_stats))
         .route("/api/positions/panic-sell", post(panic_sell))
         .route(

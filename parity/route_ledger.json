@@ -1,8 +1,8 @@
 {
  "summary": {
   "routes": 402,
-  "rust": 306,
-  "verified": 306,
+  "rust": 308,
+  "verified": 308,
   "api_routes": 401,
   "nginx_served": 1
  },
@@ -211,8 +211,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2763,8 +2763,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
