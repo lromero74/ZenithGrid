@@ -1,13 +1,25 @@
-"""LoopCpuSampler: always-on low-rate busy-time attribution of the loop thread."""
+"""LoopCpuSampler: CPU-time driven (ITIMER_VIRTUAL) attribution of the main/loop thread."""
+import asyncio
 import importlib.util
 import logging
+import signal
 import threading
 import time
 
+import pytest
 
 from app.constants import LOOP_CPU_MAX_DISTINCT_KEYS
 from app.services import loop_health
 from app.services.loop_health import LoopCpuSampler, health_snapshot
+
+BURN = """
+import time
+def {fn}(seconds, secret_token='unused'):
+    secret_value = 'SECRET-LOCAL-12345'
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        pass
+"""
 
 
 def _load(tmp_path, subdir, name, body):
@@ -21,96 +33,150 @@ def _load(tmp_path, subdir, name, body):
     return mod
 
 
-BURN = """
-import time
-def {fn}(seconds, secret_token='unused'):
-    secret_value = 'SECRET-LOCAL-12345'
-    end = time.perf_counter() + seconds
-    while time.perf_counter() < end:
-        pass
-"""
+@pytest.fixture
+def sampler():
+    s = LoopCpuSampler()
+    yield s
+    s.stop()
+    assert signal.getitimer(signal.ITIMER_VIRTUAL) == (0.0, 0.0)  # pytest never keeps a timer running
 
 
-class _LoopThread:
-    """A thread that alternates: burn for `burn` s via fn, then idle in a selector wait."""
-
-    def __init__(self, fn, burn, idle):
-        self.fn, self.burn, self.idle = fn, burn, idle
-        self.done = threading.Event()
-        self.ready = threading.Event()
-        self.tid = None
-        self.t = threading.Thread(target=self._run, daemon=True)
-
-    def _run(self):
-        import asyncio
-        self.tid = threading.get_ident()
-
-        async def main():
-            self.ready.set()
-            t0 = time.monotonic()
-            while time.monotonic() - t0 < self.burn + self.idle:
-                if self.fn and time.monotonic() - t0 < self.burn:
-                    self.fn(self.burn)
-                else:
-                    await asyncio.sleep(0.05)
-        asyncio.run(main())
-        self.done.set()
+def _run_loop(sampler, body, duration):
+    """Run `body()` (a coroutine step) repeatedly on the main-thread loop for `duration` s."""
+    async def main():
+        sampler.start()
+        end = time.monotonic() + duration
+        while time.monotonic() < end:
+            await body()
+    asyncio.run(main())
+    return sampler.snapshot()
 
 
-def _drive(sampler, lt, duration):
-    lt.t.start()
-    lt.ready.wait(2)
-    sampler._loop_thread_id = lt.tid
-    end = time.monotonic() + duration
-    while time.monotonic() < end:
-        sampler.sample()
-        time.sleep(0.01)
-    lt.done.wait(5)
-
-
-class TestAttribution:
-    def test_busy_in_app_function(self, tmp_path):
+class TestAcceptance:
+    def test_bursts_with_awaits(self, tmp_path, sampler):
         mod = _load(tmp_path, "app/market_stream", "burner", BURN.format(fn="burn_cpu"))
-        s = LoopCpuSampler()
-        _drive(s, _LoopThread(mod.burn_cpu, 1.0, 1.0), 2.0)
-        p = s.snapshot()["since_start"]
-        assert 0.25 < p["busy_fraction"] < 0.8
-        assert p["top_self"][0]["frame"].endswith("burner.py burn_cpu")
+
+        async def body():
+            mod.burn_cpu(0.001)
+            await asyncio.sleep(0.001)
+        p = _run_loop(sampler, body, 2.5)
+        assert 0.35 < p["since_start"]["busy_fraction"] < 0.65
+        assert p["since_start"]["top_self"][0]["frame"].endswith("burner.py burn_cpu")
+        assert p["since_start"]["top_inclusive"][0]["frame"].endswith("burner.py burn_cpu")
+        assert p["since_start"]["by_subsystem"][0]["name"] == "market_stream"
+
+    def test_spin_with_sleep_zero(self, tmp_path, sampler):
+        mod = _load(tmp_path, "app/services", "burner5", BURN.format(fn="spin5"))
+
+        async def body():
+            mod.spin5(0.005)
+            await asyncio.sleep(0)
+        p = _run_loop(sampler, body, 2.5)["since_start"]
+        assert p["busy_fraction"] >= 0.9
+        assert p["top_self"][0]["frame"].endswith("burner5.py spin5")
         assert p["top_self"][0]["fraction_of_busy"] > 0.8
-        assert p["by_subsystem"][0]["name"] == "market_stream"
-        assert p["top_inclusive"][0]["frame"].endswith("burn_cpu")
 
-    def test_idle_loop_is_not_busy(self):
-        s = LoopCpuSampler()
-        _drive(s, _LoopThread(None, 0.0, 0.6), 0.5)
-        p = s.snapshot()["since_start"]
-        assert p["samples"] > 10
-        assert p["busy_fraction"] < 0.1
+    def test_idle_loop(self, sampler):
+        async def body():
+            await asyncio.sleep(0.01)
+        p = _run_loop(sampler, body, 2.5)["since_start"]
+        assert p["busy_fraction"] < 0.05
+        assert p["samples"] < 25
 
-    def test_library_only_busy(self, tmp_path):
+    def test_library_only_burn(self, tmp_path, sampler):
         mod = _load(tmp_path, "", "libburner", BURN.format(fn="lib_burn"))
-        s = LoopCpuSampler()
-        _drive(s, _LoopThread(mod.lib_burn, 0.6, 0.0), 0.5)
-        p = s.snapshot()["since_start"]
+
+        async def body():
+            mod.lib_burn(0.005)
+            await asyncio.sleep(0)
+        p = _run_loop(sampler, body, 2.5)["since_start"]
         assert p["by_subsystem"][0]["name"] == "library only (no app frame)"
         assert p["top_library_leaf"][0]["frame"].endswith("libburner.py lib_burn")
         assert p["top_self"] == []
 
-    def test_recursive_function_counts_once_inclusive(self):
-        s = LoopCpuSampler()
-        stack = [("app/services/x.py", 3, "f"), ("app/services/x.py", 5, "f"), ("app/main.py", 9, "g")]
-        s.record(stack)
-        p = s.snapshot()["since_start"]
-        incl = {e["frame"]: e["fraction_of_busy"] for e in p["top_inclusive"]}
-        assert incl == {"app/services/x.py f": 1.0, "app/main.py g": 1.0}
-        assert p["top_self"][0]["fraction_of_busy"] == 1.0
+    def test_three_to_one_attribution(self, tmp_path, sampler):
+        mod = _load(tmp_path, "app/services", "two", BURN.format(fn="big") + BURN.format(fn="small").replace(
+            "import time", ""))
 
-    def test_no_locals_leak(self, tmp_path, caplog):
+        async def body():
+            mod.big(0.003)
+            mod.small(0.001)
+            await asyncio.sleep(0)
+        p = _run_loop(sampler, body, 3.0)["since_start"]
+        incl = {e["frame"].split()[-1]: e["fraction_of_busy"] for e in p["top_inclusive"]}
+        assert 0.55 < incl["big"] < 0.9
+        assert 0.1 < incl["small"] < 0.45
+
+    def test_no_locals_leak(self, tmp_path, sampler, caplog):
         mod = _load(tmp_path, "app/services", "leaky", BURN.format(fn="leak_burn"))
-        s = LoopCpuSampler()
-        _drive(s, _LoopThread(mod.leak_burn, 0.5, 0.0), 0.4)
-        assert "SECRET-LOCAL-12345" not in repr(s.snapshot())
+
+        async def body():
+            mod.leak_burn(0.005)
+            await asyncio.sleep(0)
+        p = _run_loop(sampler, body, 1.0)
+        assert p["since_start"]["samples"] > 0
+        assert "SECRET-LOCAL-12345" not in repr(p)
         assert "SECRET-LOCAL-12345" not in caplog.text
+
+    def test_snapshot_during_signals_does_not_hang_or_raise(self, tmp_path, sampler):
+        mod = _load(tmp_path, "app/services", "snapburn", BURN.format(fn="sb"))
+
+        async def body():
+            mod.sb(0.002)
+            for _ in range(20):
+                sampler.snapshot()
+            await asyncio.sleep(0)
+        p = _run_loop(sampler, body, 2.0)
+        assert p["since_start"]["samples"] > 0
+
+    def test_snapshot_blocks_sigvtalrm(self, sampler, monkeypatch):
+        seen = []
+        real = LoopCpuSampler._view
+
+        def spy(self, *a, **k):
+            seen.append(signal.SIGVTALRM in signal.pthread_sigmask(signal.SIG_BLOCK, []))
+            return real(self, *a, **k)
+        monkeypatch.setattr(LoopCpuSampler, "_view", spy)
+        sampler.snapshot()
+        assert seen and all(seen)
+        assert signal.SIGVTALRM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+
+class TestLifecycle:
+    def test_start_stop_idempotent_restores_handler(self, sampler):
+        prev = signal.getsignal(signal.SIGVTALRM)
+
+        async def go():
+            sampler.start()
+            sampler.start()
+            assert sampler.snapshot()["enabled"] is True
+            assert signal.getitimer(signal.ITIMER_VIRTUAL)[1] > 0
+            sampler.stop()
+            sampler.stop()
+        asyncio.run(go())
+        assert signal.getsignal(signal.SIGVTALRM) == prev
+        assert sampler.snapshot()["enabled"] is False
+
+    def test_not_main_thread_disables_cleanly(self, sampler, caplog):
+        def go():
+            sampler.start()
+        with caplog.at_level(logging.WARNING, logger=loop_health.logger.name):
+            t = threading.Thread(target=go)
+            t.start()
+            t.join()
+        snap = sampler.snapshot()
+        assert snap["enabled"] is False and "main thread" in snap["reason"]
+        assert signal.getitimer(signal.ITIMER_VIRTUAL) == (0.0, 0.0)
+        assert "main thread" in caplog.text
+
+    def test_never_started_is_noop(self, sampler):
+        snap = sampler.snapshot()
+        assert snap["enabled"] is False
+        assert snap["since_start"]["samples"] == 0
+
+    def test_settings_flag_default(self):
+        from app.config import settings
+        assert settings.loop_cpu_sampler_enabled is True
 
 
 class TestRolling:
@@ -125,17 +191,6 @@ class TestRolling:
         assert snap["recent"]["top_self"][0]["frame"] == "app/a.py new"
         assert snap["since_start"]["samples"] == 2
         assert len(snap["busy_fraction_per_minute"]) == 15
-        assert snap["busy_fraction_per_minute"][-1] == 1.0
-
-    def test_per_minute_shape(self):
-        now = [60.0]
-        s = LoopCpuSampler(clock=lambda: now[0])
-        s.record([("app/a.py", 1, "f")])
-        s.record([("selectors.py", 1, "select")])
-        now[0] += 60
-        s.record([("app/a.py", 1, "f")])
-        per = s.snapshot()["busy_fraction_per_minute"]
-        assert per[-2:] == [0.5, 1.0] and sum(per[:-2]) == 0
 
     def test_memory_cap(self):
         s = LoopCpuSampler()
@@ -145,38 +200,31 @@ class TestRolling:
         assert len(s._total["inclusive"]) <= LOOP_CPU_MAX_DISTINCT_KEYS
         assert len(s.snapshot()["since_start"]["top_self"]) == 12
 
+    def test_recursive_function_counts_once_inclusive(self):
+        s = LoopCpuSampler()
+        s.record([("app/services/x.py", 3, "f"), ("app/services/x.py", 5, "f"), ("app/main.py", 9, "g")])
+        p = s.snapshot()["since_start"]
+        incl = {e["frame"]: e["fraction_of_busy"] for e in p["top_inclusive"]}
+        assert incl == {"app/services/x.py f": 1.0, "app/main.py g": 1.0}
+
+    def test_thread_cpu_fields(self):
+        now = [0.0]
+        s = LoopCpuSampler(clock=lambda: now[0])
+        s.tick(wall=now[0], thread_cpu=0.0, proc_cpu=0.0)
+        now[0] += 10
+        s.tick(wall=now[0], thread_cpu=4.0, proc_cpu=5.0)
+        p = s.snapshot_at(now[0])
+        assert p["recent"]["busy_fraction"] == 0.4
+        assert p["recent"]["thread_cpu_vs_process_cpu"] == 0.8
+        assert p["busy_fraction_per_minute"][-1] == 0.4
+
 
 class TestWiring:
     def test_payload_keys_and_existing_unchanged(self):
         lag = health_snapshot()["event_loop_lag"]
-        assert {"stalls"} <= set(lag)
         assert {"count", "top_frames", "top_leaf_frames", "gc"} <= set(lag["stalls"])
         prof = lag["profile"]
         assert {"enabled", "hz", "recent", "since_start", "busy_fraction_per_minute"} <= set(prof)
-        for k in ("samples", "busy_samples", "busy_fraction", "window_seconds", "by_subsystem",
+        for k in ("samples", "busy_fraction", "window_seconds", "thread_cpu_vs_process_cpu", "by_subsystem",
                   "top_self", "top_inclusive", "top_library_leaf"):
             assert k in prof["recent"] and k in prof["since_start"]
-
-    def test_start_stop_and_disabled_noop(self):
-        s = LoopCpuSampler(hz=50)
-        assert s.snapshot()["enabled"] is False
-        s.sample()  # no loop thread id: no-op
-        assert s.snapshot()["since_start"]["samples"] == 0
-        s.start()
-        time.sleep(0.2)
-        assert s.snapshot()["enabled"] is True
-        s.stop()
-        assert s.snapshot()["enabled"] is False
-
-    def test_info_log_line(self, caplog):
-        now = [0.0]
-        s = LoopCpuSampler(clock=lambda: now[0])
-        s.record([("app/a.py", 1, "f")])
-        now[0] = 601.0
-        with caplog.at_level(logging.INFO, logger=loop_health.logger.name):
-            s._maybe_log()
-        assert "Loop CPU profile" in caplog.text and "app/a.py f" in caplog.text
-
-    def test_settings_flag_default(self):
-        from app.config import settings
-        assert settings.loop_cpu_sampler_enabled is True
