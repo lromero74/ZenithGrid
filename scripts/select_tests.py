@@ -4,7 +4,8 @@
 The selection is a code decision, not a judgment call: the modified files come
 from git, backend Python is mapped to tests through the live import graph
 (static imports plus mock.patch("app....") strings, including parent
-packages), and every other path through scripts/test_paths.toml. See
+packages) and, for the parity golden freshness tests, through the import
+closure of each parity gen_*.py generator, and every other path through scripts/test_paths.toml. See
 docs/CRITICAL_PATH_TESTING.md.
 
     python3 scripts/select_tests.py                  # vs origin/release/v3.x, plus uncommitted work
@@ -80,8 +81,10 @@ class ImportGraph:
             for path in (backend / base).rglob("*.py"):
                 self.paths[self.module_for(path)] = path
         self.reverse: dict[str, set[str]] = defaultdict(set)
+        self.forward: dict[str, set[str]] = {}
         for module, path in self.paths.items():
-            for dependency in self._dependencies(module, path):
+            self.forward[module] = self._dependencies(module, path)
+            for dependency in self.forward[module]:
                 self.reverse[dependency].add(module)
 
     def module_for(self, path: Path) -> str:
@@ -144,6 +147,91 @@ class ImportGraph:
         )
 
 
+_GENERATOR_REF = re.compile(r"\bgen_\w+\.py\b")
+
+
+class GoldenFreshness:
+    """Parity golden freshness tests, linked to backend/app by code.
+
+    A parity/**/gen_*.py generator imports backend/app modules and a
+    `test_*fixture*_current` test runs it through subprocess, so the backend
+    import graph never links the two. Here each generator gets the transitive
+    backend/app module closure (its own imports, imports of sibling generators
+    it uses, and everything those pull in), and each parity test function that
+    names a generator file ("gen_x.py" string) is tied to it."""
+
+    def __init__(self, root: Path, graph: ImportGraph | None = None):
+        graph = graph or ImportGraph(root / "backend")
+        self.parity = root / "parity"
+        paths = {p.stem: p for p in sorted(self.parity.rglob("gen_*.py"))}
+        direct: dict[str, set[str]] = {}
+        siblings: dict[str, set[str]] = {}
+        for stem, path in paths.items():
+            direct[stem] = graph._dependencies("", path)
+            siblings[stem] = {n for n in self._imported_names(path) if n in paths and n != stem}
+        self.closures: dict[str, set[str]] = {}
+        for stem in paths:
+            seen, stack, modules = {stem}, [stem], set()
+            while stack:
+                current = stack.pop()
+                modules |= direct[current]
+                stack.extend(sorted(siblings[current] - seen))
+                seen |= siblings[current]
+            closure = set(modules)
+            for module in modules:
+                closure |= self._forward(graph, module)
+            self.closures[f"{stem}.py"] = closure
+        self.generators_by_test = self._tests_by_generator()
+
+    @staticmethod
+    def _imported_names(path: Path) -> set[str]:
+        try:
+            tree = ast.parse(path.read_text())
+        except (SyntaxError, UnicodeDecodeError):
+            return set()
+        names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names.update(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names.add(node.module)
+        return names
+
+    @staticmethod
+    def _forward(graph: ImportGraph, module: str) -> set[str]:
+        seen, stack = set(), [module]
+        while stack:
+            for dependency in graph.forward.get(stack.pop(), ()):
+                if dependency not in seen:
+                    seen.add(dependency)
+                    stack.append(dependency)
+        return seen
+
+    def _tests_by_generator(self) -> dict[str, set[str]]:
+        """pytest node id (relative to parity/) -> generator files it runs."""
+        out: dict[str, set[str]] = {}
+        for path in sorted(self.parity.rglob("test_*.py")):
+            try:
+                tree = ast.parse(path.read_text())
+            except (SyntaxError, UnicodeDecodeError):
+                continue
+            rel = path.relative_to(self.parity).as_posix()
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                    refs = {m for c in ast.walk(node) if isinstance(c, ast.Constant) and isinstance(c.value, str)
+                            for m in _GENERATOR_REF.findall(c.value)}
+                    if refs:
+                        out[f"{rel}::{node.name}"] = refs
+        return out
+
+    def tests_for(self, module: str) -> list[str]:
+        """Freshness tests whose generator's closure contains `module`."""
+        return sorted(
+            node_id for node_id, generators in self.generators_by_test.items()
+            if any(module in self.closures.get(g, ()) for g in generators)
+        )
+
+
 def _load_toml(path: Path = RULES_PATH) -> dict:
     with path.open("rb") as handle:
         return tomllib.load(handle)
@@ -191,6 +279,7 @@ def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | 
     rules = rules if rules is not None else _load_rules()
     aggregates = aggregates if aggregates is not None else _load_aggregates()
     graph: ImportGraph | None = None
+    goldens: GoldenFreshness | None = None
     for path in sorted(set(changed)):
         for aggregate in aggregates:
             if any(fnmatch.fnmatchcase(path, glob) for glob in aggregate["globs"]):
@@ -204,9 +293,15 @@ def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | 
                 continue
             module = graph.module_for(file)
             tests = graph.test_files(graph.dependents(module) | {module})
+            golden_tests: list[str] = []
+            if path.startswith("backend/app/") and (root / "parity").is_dir():
+                goldens = goldens or GoldenFreshness(root, graph)
+                golden_tests = goldens.tests_for(module)
             if tests:
                 plan.add("backend", tests)
-            elif path.startswith("backend/app/"):
+            if golden_tests:
+                plan.add("parity", golden_tests)
+            if not tests and not golden_tests and path.startswith("backend/app/"):
                 plan.uncovered.append(path)
             continue
         rule = next((r for r in rules if any(fnmatch.fnmatchcase(path, g) for g in r["globs"])), None)
@@ -248,7 +343,8 @@ def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]
         elif suite == "rust":
             out.append((suite, ["cargo", "test", "--quiet", "--no-fail-fast"]))
         elif suite == "parity":
-            out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q"]))
+            out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q",
+                                *([] if target == ALL else target)]))
     return out
 
 
