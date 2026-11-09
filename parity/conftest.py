@@ -38,6 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import bytes_diff  # noqa: E402
 import pgcluster  # noqa: E402
 import safety  # noqa: E402
 
@@ -233,24 +234,8 @@ def pair(py_app, rust_server):
     p.close()
 
 
-def bytes_mismatch_summary(left: bytes, right: bytes) -> list[str]:
-    """Short report for two unequal byte strings. pytest's default assertion diff runs difflib over
-    the whole blob, which is quadratic and ran for over an hour on a mismatched golden fixture in CI."""
-    first = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), min(len(left), len(right)))
-    return [
-        f"bytes differ: {len(left)} vs {len(right)} bytes, first difference at offset {first}",
-        f"  left : ...{left[max(0, first - 40):first + 40]!r}",
-        f"  right: ...{right[max(0, first - 40):first + 40]!r}",
-    ]
-
-
-def pytest_assertrepr_compare(op, left, right):
-    if op == "==" and isinstance(left, bytes) and isinstance(right, bytes):
-        return bytes_mismatch_summary(left, right)
-    return None
-
-
 def pytest_configure(config):
+    bytes_diff.install()
     config.addinivalue_line(
         "markers", "covers(*routes): 'METHOD /path' routes this parity scenario verifies",
     )
