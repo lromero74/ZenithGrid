@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from golden_compare import first_json_mismatch
+
 GOLDEN = Path(__file__).with_name("golden")
 
 
@@ -35,7 +37,10 @@ def test_indicators_fixture_is_current_and_hash_seed_independent():
     finally:
         path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
     assert outputs[0] == outputs[1], "gen_indicators.py output depends on PYTHONHASHSEED"
-    assert outputs[0] == committed, "parity/golden/indicators.json is stale: rerun gen_indicators.py"
+    # Float values come from numpy/libm, which rounds the last digit differently on Mac vs Linux CI,
+    # so the freshness check is float-tolerant (the hash-seed check above stays byte-exact).
+    mismatch = first_json_mismatch(outputs[0], committed)
+    assert mismatch is None, f"parity/golden/indicators.json is stale: rerun gen_indicators.py ({mismatch})"
 
 
 def test_conditions_fixture_is_current_and_hash_seed_independent():
@@ -80,8 +85,9 @@ def test_strategy_helpers_fixture_is_current_and_hash_seed_independent():
     finally:
         path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
     assert outputs[0] == outputs[1], "gen_strategy_helpers.py output depends on PYTHONHASHSEED"
-    assert outputs[0] == committed, (
-        "parity/golden/strategy_helpers.json is stale: rerun gen_strategy_helpers.py")
+    mismatch = first_json_mismatch(outputs[0], committed)  # float-tolerant: see the indicators test
+    assert mismatch is None, (
+        f"parity/golden/strategy_helpers.json is stale: rerun gen_strategy_helpers.py ({mismatch})")
 
 
 def test_strategy_decisions_fixture_is_current_and_hash_seed_independent():
