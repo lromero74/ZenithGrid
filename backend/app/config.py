@@ -110,10 +110,11 @@ class Settings(BaseSettings):
     # trading loops; "trader" runs them behind the Redis leader lease.
     process_role: str = "combined"
 
-    # Coinbase streaming market data is shadow-only and disabled until the
-    # phased acceptance gates in docs/PRPs/coinbase-streaming-market-data.md pass.
     # Loop stall watchdog (stack attribution of event-loop stalls); disable with LOOP_STALL_WATCHDOG_ENABLED=false.
     loop_stall_watchdog_enabled: bool = True
+
+    # Coinbase streaming market data is shadow-only and disabled until the
+    # phased acceptance gates in docs/PRPs/coinbase-streaming-market-data.md pass.
     stream_market_data_enabled: bool = False
     stream_shadow_mode: bool = True
     stream_shadow_evaluation_enabled: bool = False
