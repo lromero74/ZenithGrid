@@ -182,7 +182,7 @@ def test_real_repo_repair_coordination_selects_a_narrow_critical_path(sel):
     # ~150 tests (~1% of the suite). It was already 142 before the v3.61
     # forward-merge; hub-aware precision (excluding pure import fan-out) is
     # follow-up work, not a reason to keep a stale pin red.
-    assert 0 < len(selected) < 200
+    assert 0 < len(selected) < 220  # +4 script-loading tests (ScriptReferences)
 
 
 def test_real_repo_backend_change_selects_the_declared_aggregates(sel):
@@ -443,3 +443,113 @@ def test_real_repo_every_generator_has_a_freshness_test(sel):
     tested = {g for gens in goldens.generators_by_test.values() for g in gens}
     missing = sorted(set(goldens.closures) - tested)
     assert missing == [], f"generators with no freshness test: {missing}"
+
+
+RESTORE_TEST = '''
+import importlib.util
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts" / "restore_tool.py"
+
+def test_restore_loads():
+    spec = importlib.util.spec_from_file_location("restore_tool", SCRIPT)
+    assert spec
+'''
+
+SUBPROCESS_TEST = '''
+import subprocess, sys
+
+def test_runs_by_name():
+    subprocess.run([sys.executable, "scripts/other_tool.py"])
+'''
+
+PARITY_SCRIPT_TEST = '''
+def test_names_script():
+    assert "deployment/deploy_tool.py"
+'''
+
+
+@pytest.fixture
+def script_repo(repo):
+    """`repo` plus tooling scripts that import backend/app and tests that load
+    them by path: restore_tool -> app.mid (-> app.leaf) and app.pkg.rel, via a
+    helper script; other_tool -> app.other; deploy_tool -> app.patched."""
+    files = {
+        "scripts/restore_tool.py": "import sys\nsys.path.insert(0, 'backend')\n"
+                                   "from app.mid import X\nimport helper_tool\n",
+        "scripts/helper_tool.py": "from app.pkg import rel\nimport app.scriptonly\n",
+        "backend/app/scriptonly.py": "",
+        "scripts/other_tool.py": "from app import other\n",
+        "deployment/deploy_tool.py": "from app.patched import thing\n",
+        "scripts/untested_tool.py": "from app import uncovered\n",
+        "backend/tests/deployment/test_restore_tool.py": RESTORE_TEST,
+        "backend/tests/test_other_tool.py": SUBPROCESS_TEST,
+        "parity/test_deploy_tool.py": PARITY_SCRIPT_TEST,
+    }
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    return repo
+
+
+class TestScriptReferenceSelection:
+    RESTORE = "tests/deployment/test_restore_tool.py"
+
+    def test_module_imported_only_by_a_script_selects_the_test_loading_it_by_path(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/scriptonly.py"], root=script_repo, aggregates=[])
+        assert backend_tests(plan) == [self.RESTORE]  # reached through helper_tool, not directly
+        assert plan.uncovered == []
+
+    def test_transitive_import_of_a_script_is_found(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/leaf.py"], root=script_repo, aggregates=[])
+        assert self.RESTORE in backend_tests(plan)
+
+    def test_unrelated_script_test_is_not_selected(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/leaf.py"], root=script_repo, aggregates=[])
+        assert "tests/test_other_tool.py" not in backend_tests(plan)
+
+    def test_module_in_no_script_closure_selects_nothing_extra(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/patched.py"], root=script_repo, aggregates=[])
+        assert backend_tests(plan) == ["tests/test_patch.py"]
+
+    def test_filename_string_and_spec_from_file_location_patterns_both_detected(self, sel, script_repo):
+        refs = sel.ScriptReferences(script_repo).references
+        assert refs["scripts/restore_tool.py"] == {("backend", self.RESTORE)}  # ROOT / "scripts" / "x.py"
+        assert refs["scripts/other_tool.py"] == {("backend", "tests/test_other_tool.py")}  # "scripts/x.py"
+
+    def test_script_in_parity_suite_selects_a_parity_path(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/patched.py"], root=script_repo, aggregates=[])
+        assert parity_tests(plan) == ["test_deploy_tool.py"]
+
+    def test_filename_match_requires_a_whole_name(self, sel, script_repo):
+        (script_repo / "backend/tests/test_lookalike.py").write_text('X = "my_other_tool.py"\n')
+        refs = sel.ScriptReferences(script_repo).references
+        assert ("backend", "tests/test_lookalike.py") not in refs["scripts/other_tool.py"]
+
+    def test_script_with_no_test_stays_uncovered(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/uncovered.py"], root=script_repo, aggregates=[])
+        assert plan.uncovered == ["backend/app/uncovered.py"]
+
+    def test_commands_are_valid_for_script_selected_tests(self, sel, script_repo):
+        plan = sel.plan_for(["backend/app/scriptonly.py"], root=script_repo, aggregates=[])
+        argv = dict(sel.commands(plan))["backend"]
+        assert argv[-1] == self.RESTORE
+        assert (script_repo / "backend" / argv[-1]).is_file()
+
+
+def test_real_repo_script_closure_change_selects_the_test_loading_that_script(sel):
+    """scripts/exercise_stream_recovery.py imports app.market_stream.recovery_exercise
+    and tests/deployment/test_stream_recovery_exercise.py loads the script by path."""
+    refs = sel.ScriptReferences(REPO_ROOT)
+    pair = ("backend", "tests/deployment/test_stream_recovery_exercise.py")
+    assert pair in refs.references["scripts/exercise_stream_recovery.py"]
+    assert pair in refs.tests_for("app.market_stream.recovery_exercise")
+    plan = sel.plan_for(["backend/app/market_stream/recovery_exercise.py"], root=REPO_ROOT)
+    assert pair[1] in backend_tests(plan)
+
+
+def test_real_repo_app_change_selects_the_tooling_import_integrity_test(sel):
+    for changed in ("backend/app/market_stream/candle_history_store.py", "scripts/purge_account.py"):
+        plan = sel.plan_for([changed], root=REPO_ROOT)
+        assert "tests/test_script_app_imports.py" in backend_tests(plan), changed
