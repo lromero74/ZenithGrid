@@ -2,6 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.asyncio import Redis
 
 from app.market_stream.rest_budget import StreamRestRequestBudget
 
@@ -64,6 +66,101 @@ def test_default_stream_budget_leaves_headroom_below_prior_production_cap():
 
     assert budget.max_requests_per_minute == 15
     assert budget.snapshot()["owner_limits"] == {"repair": 8, "canonical": 0, "parity": 7, "replay": 0}
+
+
+@pytest.mark.asyncio
+async def test_independent_stream_budgets_share_atomic_redis_cap_and_spacing(real_market_stream_redis):
+    from app.market_stream.rest_budget import SharedRedisRestRequestCoordinator
+
+    # The fixture uses a Unix socket, so create a separate client with the same socket settings.
+    connection_kwargs = real_market_stream_redis.connection_pool.connection_kwargs
+    second_connection = Redis(
+        unix_socket_path=connection_kwargs["path"],
+        decode_responses=True,
+    )
+    first = SharedRedisRestRequestCoordinator(
+        real_market_stream_redis, max_requests_per_minute=2, min_interval_seconds=0.05,
+        key_prefix="test:cross-process-rest-budget",
+    )
+    second = SharedRedisRestRequestCoordinator(
+        second_connection, max_requests_per_minute=2, min_interval_seconds=0.05,
+        key_prefix="test:cross-process-rest-budget",
+    )
+    first_budget = StreamRestRequestBudget(
+        max_requests_per_minute=10,
+        min_interval_seconds=0.001,
+        repair_requests_per_minute=10,
+        canonical_requests_per_minute=0,
+        parity_requests_per_minute=0,
+        shared_coordinator=first,
+    )
+    second_budget = StreamRestRequestBudget(
+        max_requests_per_minute=10,
+        min_interval_seconds=0.001,
+        repair_requests_per_minute=10,
+        canonical_requests_per_minute=0,
+        parity_requests_per_minute=0,
+        shared_coordinator=second,
+    )
+
+    try:
+        await asyncio.gather(first_budget.reserve_request("repair"), second_budget.reserve_request("repair"))
+        assert first_budget.snapshot()["owner_limits"]["repair"] == 10
+        assert second_budget.snapshot()["owner_limits"]["repair"] == 10
+        records = await real_market_stream_redis.zrange(
+            "test:cross-process-rest-budget:requests", 0, -1, withscores=True
+        )
+        assert len(records) == 2
+        assert records[1][1] - records[0][1] >= 50
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(first_budget.reserve_request("repair"), timeout=0.02)
+        assert await real_market_stream_redis.zcard("test:cross-process-rest-budget:requests") == 2
+    finally:
+        await second_connection.aclose()
+
+
+@pytest.mark.asyncio
+async def test_shared_redis_coordinator_fails_closed_when_redis_is_unavailable():
+    from app.market_stream.rest_budget import SharedRedisRestRequestCoordinator
+
+    class FailedRedis:
+        async def eval(self, *_args, **_kwargs):
+            raise RedisConnectionError("redis unavailable")
+
+    coordinator = SharedRedisRestRequestCoordinator(
+        FailedRedis(), max_requests_per_minute=48, min_interval_seconds=1.25,
+    )
+    budget = StreamRestRequestBudget(shared_coordinator=coordinator)
+
+    with pytest.raises(RedisConnectionError, match="unavailable"):
+        await budget.reserve_request("repair")
+
+
+@pytest.mark.asyncio
+async def test_shared_redis_429_cooldown_blocks_the_other_consumer(real_market_stream_redis):
+    from app.market_stream.rest_budget import SharedRedisRestRequestCoordinator
+
+    first = SharedRedisRestRequestCoordinator(
+        real_market_stream_redis,
+        max_requests_per_minute=48,
+        min_interval_seconds=0.001,
+        rate_limit_cooldown_seconds=0.2,
+        key_prefix="test:shared-rest-cooldown",
+    )
+    second = SharedRedisRestRequestCoordinator(
+        real_market_stream_redis,
+        max_requests_per_minute=48,
+        min_interval_seconds=0.001,
+        rate_limit_cooldown_seconds=0.2,
+        key_prefix="test:shared-rest-cooldown",
+    )
+    budget = StreamRestRequestBudget(shared_coordinator=first)
+
+    budget.record_rate_limit()
+    await asyncio.sleep(0.01)
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(second.reserve_request(), timeout=0.03)
+    assert await real_market_stream_redis.zcard("test:shared-rest-cooldown:requests") == 0
 
 
 @pytest.mark.asyncio
