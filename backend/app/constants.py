@@ -215,6 +215,15 @@ PREV_CANDLE_CACHE_MAX_ENTRIES = 4096
 LOOP_LAG_SAMPLE_INTERVAL_SECONDS = 1.0
 LOOP_LAG_WARN_SECONDS = 1.0            # lag above this counts as an "over" sample
 LOOP_LAG_SUSTAINED_SAMPLES = 5         # consecutive over samples before WARNING / sustained=true
+# Loop stall watchdog: a daemon thread samples the loop thread's stack while it is blocked.
+LOOP_STALL_CHECK_INTERVAL_SECONDS = 0.25     # watchdog thread wake / re-sample cadence
+LOOP_STALL_HEARTBEAT_INTERVAL_SECONDS = 0.1  # loop-side heartbeat tick
+LOOP_STALL_THRESHOLD_SECONDS = 0.75          # heartbeat older than this == stalled loop
+LOOP_STALL_LOG_MIN_INTERVAL_SECONDS = 10.0   # at most one stall WARNING per this window
+LOOP_STALL_LOG_ONGOING_AFTER_SECONDS = 5.0   # log a still-running stall after this long
+LOOP_STALL_LOG_FRAMES = 12                   # innermost frames in the WARNING line
+LOOP_STALL_MAX_DISTINCT_FRAMES = 200         # cap on aggregated frame keys (bounded memory)
+LOOP_STALL_TOP_FRAMES = 10                   # frames reported in /api/health
 BOT_CYCLE_STALE_INTERVAL_MULTIPLIER = 5   # stale when last cycle older than N x check interval
 BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS = 300
 NEW_PAIR_SCAN_TIMEOUT_SECONDS = 600
