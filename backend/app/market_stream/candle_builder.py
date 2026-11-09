@@ -37,8 +37,25 @@ class _OpenBucket:
     product_id: str
     start: int
     trades: dict[str, TradeEvent] = field(default_factory=dict)
+    # Cache invariant: `_version` is bumped by every mutation of `trades`
+    # (only `add`); `_cached` holds the candle computed at that version, so
+    # an unchanged bucket is never re-sorted or rebuilt.
+    _version: int = 0
+    _cached: tuple[int, ClosedCandle] | None = None
+
+    def add(self, trade: TradeEvent) -> None:
+        self.trades[trade.trade_id] = trade
+        self._version += 1
 
     def close(self) -> ClosedCandle:
+        cached = self._cached
+        if cached is not None and cached[0] == self._version:
+            return cached[1]
+        candle = self._build()
+        self._cached = (self._version, candle)
+        return candle
+
+    def _build(self) -> ClosedCandle:
         ordered = sorted(self.trades.values(), key=_trade_sort_key)
         return ClosedCandle(
             product_id=self.product_id,
@@ -185,7 +202,7 @@ class OneMinuteCandleBuilder:
             deadline = bucket_start + ONE_MINUTE_SECONDS + self.allowed_lateness_seconds
             if self._min_preview_deadline is None or deadline < self._min_preview_deadline:
                 self._min_preview_deadline = deadline
-        bucket.trades[trade.trade_id] = trade
+        bucket.add(trade)
         return TradeIngestResult(True, False, False, False, bucket_start)
 
     def close_ready(
