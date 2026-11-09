@@ -94,6 +94,14 @@ declaring it in one of those two places in the same commit.
   rule is complete — it's the ground-truth check the discovery guard exists to
   make unnecessary in the common case.
 
+## Full-suite runs in CI
+
+- A manual dispatch of the ci workflow on main runs the full suite (select_tests.py --full).
+- Each suite (backend, frontend, rust, parity) is its own workflow step named "Full suite - <name>", so the run page shows progress per suite.
+- A later suite still runs if an earlier one failed.
+- After each suite the selector prints a line like "rust: ok in 2.1 min" and appends it to the GitHub job summary, so a suite that becomes slow shows up run over run.
+- The Rust and parity suites need initdb/pg_ctl (the runner's preinstalled PostgreSQL, put on PATH by a setup step) and redis-server (installed by that same step).
+
 ## What "success" means for a deploy
 
 Green selected tests are necessary, not sufficient. A deploy succeeds when, on
