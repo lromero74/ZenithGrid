@@ -882,7 +882,7 @@ class TestDeterministicSeriesOrder:
         trimmed: list[tuple[str, str]] = []
 
         def _recording(dialect_name, records):
-            seen.extend(record.product_id for record in records)
+            seen.extend(record["product_id"] for record in records)
             return real_upsert(dialect_name, records)
 
         async def _recording_trim(session, product_id, timeframe, lookback, exchange):
