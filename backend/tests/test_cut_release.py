@@ -162,6 +162,62 @@ class TestPureHelpers:
         assert out.count("## [v3.64.3]") == 1
         assert out == mod.resolve_changelog_forward_merge(main, release, base)
 
+    @staticmethod
+    def _cl(*names):
+        return "# C\n\n" + "".join(f"## [{n}]\n\n- {n}\n\n" for n in names)
+
+    @staticmethod
+    def _order(text):
+        import re
+        return re.findall(r"^## \[([^\]]+)\]", text, re.MULTILINE)
+
+    def _merge(self, main, release, base=()):
+        mod = load()
+        return mod.resolve_changelog_forward_merge(
+            self._cl(*main), self._cl(*release), self._cl(*base))
+
+    def test_changelog_order_real_case_regression(self):
+        main = ["Unreleased", "rust-0.9.46", "v3.64.5", "v3.64.4", "rust-0.9.45", "v3.64.3"]
+        release = ["Unreleased", "v3.64.6", "v3.64.5", "v3.64.4", "v3.64.3"]
+        out = self._merge(main, release, ["Unreleased", "v3.64.5", "v3.64.4", "v3.64.3"])
+        assert self._order(out) == ["Unreleased", "rust-0.9.46", "v3.64.6", "v3.64.5",
+                                    "v3.64.4", "rust-0.9.45", "v3.64.3"]
+
+    def test_changelog_main_only_middle_sections_stay_put(self):
+        main = ["Unreleased", "v2", "rust-a", "rust-b", "v1"]
+        out = self._merge(main, ["Unreleased", "v2", "v1"])
+        assert self._order(out) == main
+
+    def test_changelog_two_new_release_sections_keep_relative_order(self):
+        main = ["Unreleased", "rust-a", "v1"]
+        release = ["Unreleased", "v3", "v2", "v1"]
+        assert self._order(self._merge(main, release)) == ["Unreleased", "rust-a", "v3", "v2", "v1"]
+
+    def test_changelog_release_only_between_main_only_neighbors(self):
+        main = ["Unreleased", "rust-a", "rust-b", "v1"]
+        release = ["Unreleased", "rust-a", "vnew", "rust-b", "v1"]
+        # rust-a/rust-b exist in the (fake) release too, so vnew sits between them.
+        assert self._order(self._merge(main, release)) == [
+            "Unreleased", "rust-a", "vnew", "rust-b", "v1"]
+
+    def test_changelog_release_only_falls_back_to_previous_neighbor(self):
+        main = ["Unreleased", "v1", "rust-z"]
+        release = ["Unreleased", "v1", "v0"]
+        assert self._order(self._merge(main, release)) == ["Unreleased", "v1", "v0", "rust-z"]
+
+    def test_changelog_release_only_with_no_neighbors_goes_after_unreleased(self):
+        out = self._merge(["Unreleased", "rust-a"], ["Unreleased", "vnew"])
+        assert self._order(out) == ["Unreleased", "vnew", "rust-a"]
+
+    def test_changelog_merge_idempotent_and_unreleased_first(self):
+        mod = load()
+        main = self._cl("rust-a", "Unreleased", "v1")
+        release = self._cl("Unreleased", "v2", "v1")
+        once = mod.resolve_changelog_forward_merge(main, release, release)
+        assert self._order(once)[0] == "Unreleased"
+        assert once == mod.resolve_changelog_forward_merge(main, release, release)
+        assert mod.resolve_changelog_forward_merge(once, release, release) == once
+
     def test_ship_command_never_deploys(self):
         mod = load()
         cmd = mod.ship_command("v3.65.0")
