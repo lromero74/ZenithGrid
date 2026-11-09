@@ -29,6 +29,7 @@ from app.market_stream.rest_budget import (
     STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE,
     STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE,
     STREAM_REPLAY_REQUESTS_PER_MINUTE,
+    SharedRedisRestRequestCoordinator,
     StreamRestRequestBudget,
 )
 from app.market_stream.shadow_evaluator import ShadowStrategyEvaluator
@@ -87,6 +88,15 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
     parity_capacity = min(STREAM_PARITY_DIAGNOSTIC_REQUESTS_PER_MINUTE, available_capacity - 1)
     repair_capacity = min(STREAM_HISTORY_REPAIR_REQUESTS_PER_MINUTE, available_capacity - parity_capacity - 1)
     canonical_owner_capacity = available_capacity - parity_capacity - repair_capacity
+    shared_coordinator = (
+        SharedRedisRestRequestCoordinator(
+            redis,
+            max_requests_per_minute=canonical_capacity,
+            min_interval_seconds=60 / canonical_capacity,
+        )
+        if getattr(config, "shared_rest_budget_enabled", False) is True
+        else None
+    )
     rest_budget = StreamRestRequestBudget(
         max_requests_per_minute=canonical_capacity,
         min_interval_seconds=60 / canonical_capacity,
@@ -94,6 +104,7 @@ async def start_market_stream(app: Any, settings: Any, redis: Any, *, rest_monit
         canonical_requests_per_minute=canonical_owner_capacity,
         parity_requests_per_minute=parity_capacity,
         replay_requests_per_minute=replay_capacity,
+        shared_coordinator=shared_coordinator,
     )
     acceptance_tracker = StreamAcceptanceTracker(
         allowed_lateness_seconds=config.allowed_lateness_seconds,

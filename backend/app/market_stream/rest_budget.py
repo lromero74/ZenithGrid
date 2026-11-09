@@ -1,7 +1,9 @@
 """Shared low-rate budget for background streaming REST consumers."""
 
 import asyncio
+import logging
 import time
+from uuid import uuid4
 from collections import deque
 from collections.abc import Awaitable, Callable
 
@@ -13,6 +15,96 @@ STREAM_LIVE_GAP_REPAIR_REQUESTS_PER_MINUTE = 12
 STREAM_RECOVERY_EXERCISE_REPAIR_REQUESTS_PER_MINUTE = 12
 STREAM_RESTART_RECOVERY_CANONICAL_REQUESTS_PER_MINUTE = 1
 STREAM_RESTART_RECOVERY_CANONICAL_FLOOR_REQUESTS_PER_MINUTE = 120
+logger = logging.getLogger(__name__)
+
+
+_SHARED_REST_RESERVE_SCRIPT = """
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local requested_cap = tonumber(ARGV[1])
+local cap = tonumber(redis.call('GET', KEYS[4])) or requested_cap
+cap = math.min(cap, requested_cap)
+redis.call('SET', KEYS[4], cap, 'PX', 120000)
+local requested_spacing = tonumber(ARGV[2])
+local spacing = tonumber(redis.call('GET', KEYS[5])) or requested_spacing
+spacing = math.max(spacing, requested_spacing)
+redis.call('SET', KEYS[5], spacing, 'PX', 120000)
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - 60000)
+local count = redis.call('ZCARD', KEYS[1])
+local last = tonumber(redis.call('GET', KEYS[2])) or 0
+local cooldown_until = tonumber(redis.call('GET', KEYS[3])) or 0
+local wait_ms = math.max(0, cooldown_until - now, last + spacing - now)
+if count >= cap then
+    local oldest = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+    wait_ms = math.max(wait_ms, tonumber(oldest[2]) + 60000 - now)
+end
+if wait_ms > 0 then return math.max(1, math.ceil(wait_ms)) end
+redis.call('ZADD', KEYS[1], now, ARGV[3])
+redis.call('SET', KEYS[2], now, 'PX', 120000)
+redis.call('PEXPIRE', KEYS[1], 120000)
+return 0
+"""
+
+_SHARED_REST_RATE_LIMIT_SCRIPT = """
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local requested_until = now + tonumber(ARGV[1])
+local current_until = tonumber(redis.call('GET', KEYS[1])) or 0
+local until_ms = math.max(current_until, requested_until)
+redis.call('SET', KEYS[1], until_ms, 'PX', until_ms - now + 60000)
+return until_ms
+"""
+
+
+class SharedRedisRestRequestCoordinator:
+    """Atomic Redis rolling-window cap and request spacing shared by stream processes."""
+
+    def __init__(
+        self,
+        redis: object,
+        *,
+        max_requests_per_minute: int,
+        min_interval_seconds: float,
+        rate_limit_cooldown_seconds: float = 60,
+        key_prefix: str = "zenith:market-stream:shared-rest-budget",
+    ) -> None:
+        if max_requests_per_minute <= 0 or min_interval_seconds <= 0 or rate_limit_cooldown_seconds <= 0:
+            raise ValueError("shared stream REST limits must be positive")
+        self.redis = redis
+        self.max_requests_per_minute = max_requests_per_minute
+        self.min_interval_ms = max(1, int(min_interval_seconds * 1000 + 0.999))
+        self.rate_limit_cooldown_ms = max(1, int(rate_limit_cooldown_seconds * 1000 + 0.999))
+        self.keys = (
+            f"{key_prefix}:requests",
+            f"{key_prefix}:last-request-ms",
+            f"{key_prefix}:cooldown-until-ms",
+            f"{key_prefix}:max-requests-per-minute",
+            f"{key_prefix}:min-interval-ms",
+        )
+
+    async def reserve_request(self) -> None:
+        """Wait for a globally coordinated slot; Redis errors deliberately propagate."""
+        while True:
+            wait_ms = await self.redis.eval(
+                _SHARED_REST_RESERVE_SCRIPT,
+                len(self.keys),
+                *self.keys,
+                self.max_requests_per_minute,
+                self.min_interval_ms,
+                uuid4().hex,
+            )
+            if int(wait_ms) <= 0:
+                return
+            await asyncio.sleep(int(wait_ms) / 1000)
+
+    async def record_rate_limit(self) -> None:
+        """Extend the shared 429 cooldown using Redis server time."""
+        await self.redis.eval(
+            _SHARED_REST_RATE_LIMIT_SCRIPT,
+            1,
+            f"{self.keys[2]}",
+            self.rate_limit_cooldown_ms,
+        )
 
 
 class StreamRestRequestBudget:
@@ -30,6 +122,7 @@ class StreamRestRequestBudget:
         replay_requests_per_minute: int = 0,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        shared_coordinator: SharedRedisRestRequestCoordinator | None = None,
     ) -> None:
         minimum_limit = min(5, max_requests_per_minute) if min_requests_per_minute is None else min_requests_per_minute
         if (
@@ -82,6 +175,7 @@ class StreamRestRequestBudget:
         }
         self.clock = clock
         self.sleep = sleep
+        self.shared_coordinator = shared_coordinator
         self._lock = asyncio.Lock()
         self._last_request_at: float | None = None
         self._total_requests = 0
@@ -101,6 +195,17 @@ class StreamRestRequestBudget:
         self._throttled_limit = max(self.min_requests_per_minute, int(current_limit * 0.8))
         self._last_rate_limit_at = now
         self._rate_limit_events += 1
+        if self.shared_coordinator is not None:
+            try:
+                asyncio.get_running_loop().create_task(self._record_shared_rate_limit())
+            except RuntimeError:
+                logger.exception("shared stream REST cooldown could not be scheduled")
+
+    async def _record_shared_rate_limit(self) -> None:
+        try:
+            await self.shared_coordinator.record_rate_limit()
+        except Exception:
+            logger.exception("shared stream REST cooldown update failed; requests remain Redis-gated")
 
     def _effective_limit(self, now: float) -> int:
         if self._last_rate_limit_at is None:
@@ -160,8 +265,10 @@ class StreamRestRequestBudget:
                         self._last_request_at = now
                         self._total_requests += 1
                         self._requests_by_owner[owner] += 1
-                        return
+                        break
             await self.sleep(wait)
+        if self.shared_coordinator is not None:
+            await self.shared_coordinator.reserve_request()
 
     def snapshot(self) -> dict[str, object]:
         now = self.clock()
