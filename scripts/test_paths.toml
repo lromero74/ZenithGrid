@@ -146,3 +146,10 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 # discovery guard requires it declared here; this also keeps the checker's tests on every change to the checker.
 globs = ["scripts/check_purpose.py"]
 tests = ["tests/test_check_purpose.py"]
+
+[[aggregate]]
+# Scans every python file under scripts/, deployment/ and parity/ for
+# `from app.x import name` and asserts each still resolves, so a rename in
+# backend/app (or a new/edited script) can never leave tooling silently broken.
+globs = ["backend/app/**", "scripts/**", "deployment/**", "parity/**"]
+tests = ["tests/test_script_app_imports.py"]

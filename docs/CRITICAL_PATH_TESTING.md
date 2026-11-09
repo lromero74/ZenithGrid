@@ -88,6 +88,16 @@ names that `gen_*.py` file is selected, as a specific node id, when a module
 in the closure changes. A module reached only this way is not "uncovered". A
 changed file under `parity/` still runs the whole parity suite.
 
+The same gap exists for tooling scripts that tests load by path
+(`spec_from_file_location(..., ROOT / "scripts" / "x.py")`, a subprocess run, or
+reading the file). Each non-test `*.py` under `scripts/`, `deployment/` and
+`parity/` (except `gen_*`, handled above) gets the same transitive
+`backend/app` closure, computed by the one shared `script_closures` helper, and
+every backend or parity test file with a string constant naming that file
+(whole-filename match) is selected when a module in the closure changes (v3.64.10:
+a `_to_record` rename broke a recovery script and its path-loading test, and no
+gate selected it). A module reached only this way is not "uncovered".
+
 ## Guards that keep it honest
 
 - **Uncovered:** a changed backend module that no test reaches (or a script or

@@ -147,6 +147,59 @@ class ImportGraph:
         )
 
 
+def _imported_names(path: Path) -> set[str]:
+    try:
+        tree = ast.parse(path.read_text())
+    except (SyntaxError, UnicodeDecodeError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module)
+    return names
+
+
+def _forward(graph: ImportGraph, module: str) -> set[str]:
+    seen, stack = set(), [module]
+    while stack:
+        for dependency in graph.forward.get(stack.pop(), ()):
+            if dependency not in seen:
+                seen.add(dependency)
+                stack.append(dependency)
+    return seen
+
+
+def script_closures(graph: ImportGraph, paths: dict[str, Path]) -> dict[str, set[str]]:
+    """key -> transitive backend/app (and tests) module closure of that script:
+    its own imports, imports of sibling scripts it imports (matched by stem),
+    and everything those pull in. The one implementation shared by
+    GoldenFreshness (parity generators) and ScriptReferences (tooling)."""
+    by_stem = {path.stem: key for key, path in paths.items()}
+    direct = {key: graph._dependencies("", path) for key, path in paths.items()}
+    siblings = {
+        key: {by_stem[n] for n in _imported_names(path) if n in by_stem and by_stem[n] != key}
+        for key, path in paths.items()
+    }
+    closures: dict[str, set[str]] = {}
+    forward_cache: dict[str, set[str]] = {}
+    for key in paths:
+        seen, stack, modules = {key}, [key], set()
+        while stack:
+            current = stack.pop()
+            modules |= direct[current]
+            stack.extend(sorted(siblings[current] - seen))
+            seen |= siblings[current]
+        closure = set(modules)
+        for module in modules:
+            if module not in forward_cache:
+                forward_cache[module] = _forward(graph, module)
+            closure |= forward_cache[module]
+        closures[key] = closure
+    return closures
+
+
 _GENERATOR_REF = re.compile(r"\bgen_\w+\.py\b")
 
 
@@ -163,49 +216,9 @@ class GoldenFreshness:
     def __init__(self, root: Path, graph: ImportGraph | None = None):
         graph = graph or ImportGraph(root / "backend")
         self.parity = root / "parity"
-        paths = {p.stem: p for p in sorted(self.parity.rglob("gen_*.py"))}
-        direct: dict[str, set[str]] = {}
-        siblings: dict[str, set[str]] = {}
-        for stem, path in paths.items():
-            direct[stem] = graph._dependencies("", path)
-            siblings[stem] = {n for n in self._imported_names(path) if n in paths and n != stem}
-        self.closures: dict[str, set[str]] = {}
-        for stem in paths:
-            seen, stack, modules = {stem}, [stem], set()
-            while stack:
-                current = stack.pop()
-                modules |= direct[current]
-                stack.extend(sorted(siblings[current] - seen))
-                seen |= siblings[current]
-            closure = set(modules)
-            for module in modules:
-                closure |= self._forward(graph, module)
-            self.closures[f"{stem}.py"] = closure
+        paths = {f"{p.stem}.py": p for p in sorted(self.parity.rglob("gen_*.py"))}
+        self.closures = script_closures(graph, paths)
         self.generators_by_test = self._tests_by_generator()
-
-    @staticmethod
-    def _imported_names(path: Path) -> set[str]:
-        try:
-            tree = ast.parse(path.read_text())
-        except (SyntaxError, UnicodeDecodeError):
-            return set()
-        names: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                names.update(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names.add(node.module)
-        return names
-
-    @staticmethod
-    def _forward(graph: ImportGraph, module: str) -> set[str]:
-        seen, stack = set(), [module]
-        while stack:
-            for dependency in graph.forward.get(stack.pop(), ()):
-                if dependency not in seen:
-                    seen.add(dependency)
-                    stack.append(dependency)
-        return seen
 
     def _tests_by_generator(self) -> dict[str, set[str]]:
         """pytest node id (relative to parity/) -> generator files it runs."""
@@ -230,6 +243,63 @@ class GoldenFreshness:
             node_id for node_id, generators in self.generators_by_test.items()
             if any(module in self.closures.get(g, ()) for g in generators)
         )
+
+
+class ScriptReferences:
+    """Tests that load a tooling script by path, linked to backend/app by code.
+
+    A test that execs scripts/x.py (spec_from_file_location, subprocess, reading
+    its text) has no import edge to the backend/app modules the script imports,
+    so renaming one breaks the script and its test unseen. Each python file
+    under scripts/, deployment/ and parity/ (not tests, conftests or gen_*
+    generators, which GoldenFreshness owns) gets its transitive backend/app
+    closure; every backend/parity test file with a string constant naming that
+    file is tied to it."""
+
+    TOOL_DIRS = ("scripts", "deployment", "parity")
+
+    def __init__(self, root: Path, graph: ImportGraph | None = None):
+        graph = graph or ImportGraph(root / "backend")
+        paths: dict[str, Path] = {}
+        for tool_dir in self.TOOL_DIRS:
+            for path in sorted((root / tool_dir).rglob("*.py")):
+                if path.name.startswith(("test_", "gen_")) or path.name == "conftest.py":
+                    continue
+                paths[path.relative_to(root).as_posix()] = path
+        self.all_scripts = paths
+        self.closures = {k: v for k, v in script_closures(graph, paths).items() if v}
+        self.references = self._references(root, set(self.closures))
+
+    @staticmethod
+    def _references(root: Path, scripts: set[str]) -> dict[str, set[tuple[str, str]]]:
+        """script -> {(suite, test path relative to that suite's dir)}."""
+        patterns = {s: re.compile(rf"(?<![\w-]){re.escape(Path(s).name)}(?!\w)") for s in scripts}
+        out: dict[str, set[tuple[str, str]]] = defaultdict(set)
+        for suite in ("backend", "parity"):
+            base = root / suite
+            tests = (base / "tests") if suite == "backend" else base
+            for path in sorted(tests.rglob("test_*.py")) if tests.is_dir() else ():
+                try:
+                    text = path.read_text()
+                    # Cheap pre-filter: only AST-parse files naming some script at all.
+                    named = [sc for sc in patterns if Path(sc).name in text]
+                    if not named:
+                        continue
+                    tree = ast.parse(text)
+                except (SyntaxError, UnicodeDecodeError):
+                    continue
+                strings = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+                for script in named:
+                    if any(patterns[script].search(v) for v in strings):
+                        out[script].add((suite, path.relative_to(base).as_posix()))
+        return out
+
+    def tests_for(self, module: str) -> list[tuple[str, str]]:
+        """(suite, test path) pairs for scripts whose closure contains `module`."""
+        return sorted({
+            ref for script, closure in self.closures.items() if module in closure
+            for ref in self.references.get(script, ())
+        })
 
 
 def _load_toml(path: Path = RULES_PATH) -> dict:
@@ -280,6 +350,7 @@ def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | 
     aggregates = aggregates if aggregates is not None else _load_aggregates()
     graph: ImportGraph | None = None
     goldens: GoldenFreshness | None = None
+    scripts: ScriptReferences | None = None
     for path in sorted(set(changed)):
         for aggregate in aggregates:
             if any(fnmatch.fnmatchcase(path, glob) for glob in aggregate["globs"]):
@@ -294,9 +365,16 @@ def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | 
             module = graph.module_for(file)
             tests = graph.test_files(graph.dependents(module) | {module})
             golden_tests: list[str] = []
-            if path.startswith("backend/app/") and (root / "parity").is_dir():
-                goldens = goldens or GoldenFreshness(root, graph)
-                golden_tests = goldens.tests_for(module)
+            if path.startswith("backend/app/"):
+                if (root / "parity").is_dir():
+                    goldens = goldens or GoldenFreshness(root, graph)
+                    golden_tests = goldens.tests_for(module)
+                scripts = scripts or ScriptReferences(root, graph)
+                for suite, test in scripts.tests_for(module):
+                    if suite == "backend":
+                        tests = sorted(set(tests) | {test})
+                    else:
+                        golden_tests = sorted(set(golden_tests) | {test})
             if tests:
                 plan.add("backend", tests)
             if golden_tests:
