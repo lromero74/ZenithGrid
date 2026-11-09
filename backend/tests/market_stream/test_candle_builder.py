@@ -564,3 +564,87 @@ def test_readiness_scans_track_minimum_deadline_and_skip_early_calls():
     assert [c.product_id for c in builder.preview_ready(now=now)] == ["BTC-USD"]
     assert [c.product_id for c in builder.close_ready(now=now)] == ["BTC-USD"]
     assert builder._min_preview_deadline is None
+
+
+# --- preview_ready cache: unchanged buckets must not be re-sorted per call ---
+
+def _pt(product: str, trade_id: str, seconds: float, price: str) -> TradeEvent:
+    return TradeEvent(
+        product_id=product, trade_id=trade_id, price=Decimal(price), size=Decimal("1"),
+        side="BUY", event_time=BASE_TIME + timedelta(seconds=seconds), sequence_num=None,
+    )
+
+
+def _ingest(builder, trade):
+    return builder.ingest_trade(trade, received_at=trade.event_time + timedelta(seconds=1))
+
+
+PREVIEW_NOW = BASE_TIME + timedelta(seconds=63)
+
+
+def test_preview_ready_repeated_calls_return_equal_candles():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, close_settle_delay_seconds=5)
+    for product in ("ETH-USD", "BTC-USD"):
+        _ingest(builder, _pt(product, "2", 20, "101"))
+        _ingest(builder, _pt(product, "1", 10, "99"))
+    first = builder.preview_ready(now=PREVIEW_NOW)
+    assert [c.product_id for c in first] == ["BTC-USD", "ETH-USD"]
+    assert builder.preview_ready(now=PREVIEW_NOW) == first
+    only = builder.preview_ready(now=PREVIEW_NOW, product_ids=["ETH-USD"])
+    assert only == (first[1],)
+
+
+def test_preview_ready_deadline_not_reached_is_empty():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2)
+    _ingest(builder, _pt("BTC-USD", "1", 10, "99"))
+    assert builder.preview_ready(now=BASE_TIME + timedelta(seconds=61)) == ()
+
+
+def test_preview_ready_reflects_trade_added_after_preview():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, close_settle_delay_seconds=5)
+    _ingest(builder, _pt("BTC-USD", "1", 10, "99"))
+    before = builder.preview_ready(now=PREVIEW_NOW)[0]
+    assert before.trade_count == 1 and before.close == Decimal("99")
+    _ingest(builder, _pt("BTC-USD", "2", 30, "120"))
+    after = builder.preview_ready(now=PREVIEW_NOW)[0]
+    assert after.trade_count == 2
+    assert after.close == Decimal("120") and after.high == Decimal("120")
+    assert builder.close_ready(now=BASE_TIME + timedelta(seconds=70))[0] == after
+
+
+def test_preview_ready_duplicate_trade_id_does_not_change_candle():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, close_settle_delay_seconds=5)
+    _ingest(builder, _pt("BTC-USD", "1", 10, "99"))
+    before = builder.preview_ready(now=PREVIEW_NOW)
+    result = _ingest(builder, _pt("BTC-USD", "1", 12, "500"))
+    assert result.duplicate
+    assert builder.preview_ready(now=PREVIEW_NOW) == before
+
+
+def test_preview_ready_non_numeric_trade_ids_sort_after_numeric():
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, close_settle_delay_seconds=5)
+    _ingest(builder, _pt("BTC-USD", "abc", 10, "50"))
+    _ingest(builder, _pt("BTC-USD", "7", 10, "60"))
+    candle = builder.preview_ready(now=PREVIEW_NOW)[0]
+    assert candle.open == Decimal("60") and candle.close == Decimal("50")
+
+
+def test_preview_ready_does_not_resort_unchanged_buckets(monkeypatch):
+    from app.market_stream import candle_builder
+
+    builder = OneMinuteCandleBuilder(allowed_lateness_seconds=2, close_settle_delay_seconds=5)
+    for product in ("BTC-USD", "ETH-USD"):
+        for i in range(5):
+            _ingest(builder, _pt(product, str(i + 1), 10 + i, "100"))
+    calls = []
+    real = candle_builder._trade_sort_key
+    monkeypatch.setattr(candle_builder, "_trade_sort_key", lambda t: calls.append(1) or real(t))
+    builder.preview_ready(now=PREVIEW_NOW)
+    first_calls = len(calls)
+    assert first_calls == 10
+    for _ in range(5):
+        builder.preview_ready(now=PREVIEW_NOW)
+    assert len(calls) == first_calls
+    _ingest(builder, _pt("BTC-USD", "9", 40, "130"))
+    builder.preview_ready(now=PREVIEW_NOW)
+    assert len(calls) == first_calls + 6
