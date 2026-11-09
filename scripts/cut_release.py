@@ -129,6 +129,31 @@ def _pick_side(name: str, main: str, release: str, base: str,
         f"CHANGELOG section [{name}] changed on both sides; aborting:\n{diff}")
 
 
+def _merged_section_order(main_order: list, release_order: list) -> list:
+    """Main's section order is the backbone; Unreleased is always first.
+
+    Release-only sections are inserted, in release order, immediately above
+    the next release section already placed, else immediately below the
+    previous one, else right after Unreleased.
+    """
+    merged = ["Unreleased"] + [n for n in main_order if n != "Unreleased"]
+    if "Unreleased" not in main_order and "Unreleased" not in release_order:
+        merged.pop(0)
+    in_main = set(main_order)
+    for i, name in enumerate(release_order):
+        if name in in_main or name == "Unreleased":
+            continue
+        after = next((n for n in release_order[i + 1:] if n in merged), None)
+        before = next((n for n in reversed(release_order[:i]) if n in merged), None)
+        if after is not None:
+            merged.insert(merged.index(after), name)
+        elif before is not None:
+            merged.insert(merged.index(before) + 1, name)
+        else:
+            merged.insert(1 if "Unreleased" in merged else 0, name)
+    return merged
+
+
 def resolve_changelog_forward_merge(
     main_text: str,
     release_text: str,
@@ -148,19 +173,13 @@ def resolve_changelog_forward_merge(
         header = _rheader
     _, base_sections, _ = _split_sections(base_text)
     out = [header.rstrip() + "\n"]
-    for name in ["Unreleased"] + [n for n in release_order if n != "Unreleased"]:
-        if name not in release_sections and name not in main_sections:
-            continue
+    for name in _merged_section_order(main_order, release_order):
         out.append(_pick_side(
             name,
             main_sections.get(name, ""),
             release_sections.get(name, ""),
             base_sections.get(name, ""),
             keep_release).rstrip() + "\n")
-    for name in main_order:
-        if name in ("Unreleased",) or name in release_sections:
-            continue
-        out.append(main_sections[name].rstrip() + "\n")
     return "\n".join(out)
 
 
