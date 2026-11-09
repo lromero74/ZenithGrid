@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.11] - 2026-11-09
+
+### Changed
+
+- Busy trading minutes no longer freeze the trading engine for several seconds. When many
+  candles were waiting to be finalized, every incoming trade batch re-sorted and rebuilt all of
+  them; each candle is now rebuilt only when it actually received new trades.
+
 ## [v3.64.10] - 2026-11-09
 
 ### Changed
