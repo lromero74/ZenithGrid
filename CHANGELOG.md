@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.7] - 2026-11-08
+
+### Changed
+
+- When the trading engine's main loop stalls, the server now records exactly which code was
+  running and for how long, and reports it on the trader health page and in a single log line
+  per stall. This makes the delays that make some bot cycles run late traceable to their cause.
+
 ## [v3.64.6] - 2026-11-08
 
 ### Changed
