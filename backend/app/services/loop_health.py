@@ -12,8 +12,11 @@ loop lag is sustained or a bot's last completed cycle is older than
 """
 import asyncio
 import logging
+import sys
+import threading
 import time
-from typing import Any, Dict
+from collections import Counter
+from typing import Any, Dict, List, Optional, Tuple
 
 from app.constants import (
     BOT_CYCLE_STALE_INTERVAL_MULTIPLIER,
@@ -21,6 +24,14 @@ from app.constants import (
     LOOP_LAG_SAMPLE_INTERVAL_SECONDS,
     LOOP_LAG_SUSTAINED_SAMPLES,
     LOOP_LAG_WARN_SECONDS,
+    LOOP_STALL_CHECK_INTERVAL_SECONDS,
+    LOOP_STALL_HEARTBEAT_INTERVAL_SECONDS,
+    LOOP_STALL_LOG_FRAMES,
+    LOOP_STALL_LOG_MIN_INTERVAL_SECONDS,
+    LOOP_STALL_LOG_ONGOING_AFTER_SECONDS,
+    LOOP_STALL_MAX_DISTINCT_FRAMES,
+    LOOP_STALL_THRESHOLD_SECONDS,
+    LOOP_STALL_TOP_FRAMES,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,6 +86,175 @@ class LoopLagSampler:
             "max_s": round(self.max_lag, 3),
             "sustained": self._over_streak >= LOOP_LAG_SUSTAINED_SAMPLES,
         }
+
+
+Frame = Tuple[str, int, str]  # (shortened filename, lineno, function) -- never locals or args
+
+
+def _short_path(path: str) -> str:
+    idx = path.rfind("/app/")
+    return path[idx + 1:] if idx >= 0 else path.rsplit("/", 1)[-1]
+
+
+def capture_stack(thread_id: int) -> List[Frame]:
+    """Innermost-first frames of ``thread_id`` (filename, lineno, function only)."""
+    frame = sys._current_frames().get(thread_id)
+    out: List[Frame] = []
+    while frame is not None and len(out) < 64:
+        out.append((_short_path(frame.f_code.co_filename), frame.f_lineno, frame.f_code.co_name))
+        frame = frame.f_back
+    return out
+
+
+def _fmt_frame(f: Frame) -> str:
+    return f"{f[0]}:{f[1]} {f[2]}"
+
+
+def _attribution_frame(stack: List[Frame]) -> Optional[Frame]:
+    """Innermost frame under app/, else the innermost frame."""
+    for f in stack:
+        if f[0].startswith("app/"):
+            return f
+    return stack[0] if stack else None
+
+
+class LoopStallWatchdog:
+    """Attributes event-loop stalls to the code that blocks the loop.
+
+    A loop-side task touches a heartbeat; a daemon thread watches its age. While the heartbeat
+    is older than the threshold the watchdog samples the loop thread's stack (frames only).
+    """
+
+    def __init__(
+        self,
+        check_interval: float = LOOP_STALL_CHECK_INTERVAL_SECONDS,
+        threshold: float = LOOP_STALL_THRESHOLD_SECONDS,
+        heartbeat_interval: float = LOOP_STALL_HEARTBEAT_INTERVAL_SECONDS,
+        log_min_interval: float = LOOP_STALL_LOG_MIN_INTERVAL_SECONDS,
+        log_ongoing_after: float = LOOP_STALL_LOG_ONGOING_AFTER_SECONDS,
+    ) -> None:
+        self.check_interval = check_interval
+        self.threshold = threshold
+        self.heartbeat_interval = heartbeat_interval
+        self.log_min_interval = log_min_interval
+        self.log_ongoing_after = log_ongoing_after
+        self.count = 0
+        self.total_seconds = 0.0
+        self.max_seconds = 0.0
+        self._frame_seconds: Dict[str, float] = {}
+        self._heartbeat = time.monotonic()
+        self._loop_thread_id: Optional[int] = None
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._last_log = float("-inf")
+        # per-stall state (watchdog thread only)
+        self._stall_hb: Optional[float] = None
+        self._stall_stacks: Counter = Counter()
+        self._stall_logged = False
+        self._last_sample = 0.0
+
+    def touch(self) -> None:
+        self._heartbeat = time.monotonic()
+
+    def start(self) -> None:
+        """Call from the loop thread: records its id and starts the daemon watcher."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._loop_thread_id = threading.get_ident()
+        self.touch()
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_thread, name="loop-stall-watchdog", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._thread = None
+
+    async def run(self) -> None:
+        """Loop-side heartbeat; starts the watcher thread and stops it on cancellation."""
+        self.start()
+        try:
+            while True:
+                self.touch()
+                await asyncio.sleep(self.heartbeat_interval)
+        finally:
+            self.stop()
+
+    def _run_thread(self) -> None:
+        while not self._stop.wait(self.check_interval):
+            try:
+                self.check()
+            except Exception:  # the watchdog must never take anything down
+                logger.exception("loop stall watchdog check failed")
+
+    def check(self, now: Optional[float] = None) -> None:
+        """One watchdog wake-up (called from the watchdog thread; public for tests)."""
+        now = time.monotonic() if now is None else now
+        hb = self._heartbeat
+        stalled = now - hb > self.threshold
+        if stalled:
+            if self._stall_hb is not None and hb != self._stall_hb:
+                self._finish_stall(hb)  # a stall ended and another began between wakes
+            if self._stall_hb is None:
+                self._stall_hb = hb
+                self._last_sample = hb + self.threshold
+            self._sample(now)
+            if not self._stall_logged and now - self._stall_hb >= self.log_ongoing_after:
+                self._log_stall(now - self._stall_hb)
+        elif self._stall_hb is not None:
+            self._finish_stall(hb)
+
+    def _sample(self, now: float) -> None:
+        if self._loop_thread_id is None:
+            return
+        stack = capture_stack(self._loop_thread_id)
+        if not stack:
+            return
+        self._stall_stacks[tuple(stack)] += 1
+        attr = _attribution_frame(stack)
+        key = _fmt_frame(attr)
+        dt = max(0.0, now - self._last_sample)
+        self._last_sample = now
+        with self._lock:
+            if key not in self._frame_seconds and len(self._frame_seconds) >= LOOP_STALL_MAX_DISTINCT_FRAMES:
+                del self._frame_seconds[min(self._frame_seconds, key=self._frame_seconds.get)]
+            self._frame_seconds[key] = self._frame_seconds.get(key, 0.0) + dt
+
+    def _finish_stall(self, new_hb: float) -> None:
+        duration = max(0.0, new_hb - (self._stall_hb or new_hb))
+        with self._lock:
+            self.count += 1
+            self.total_seconds += duration
+            self.max_seconds = max(self.max_seconds, duration)
+        if not self._stall_logged:
+            self._log_stall(duration)
+        self._stall_hb = None
+        self._stall_stacks = Counter()
+        self._stall_logged = False
+
+    def _log_stall(self, duration: float) -> None:
+        self._stall_logged = True
+        now = time.monotonic()
+        if now - self._last_log < self.log_min_interval or not self._stall_stacks:
+            return
+        self._last_log = now
+        stack = self._stall_stacks.most_common(1)[0][0]
+        frames = " <- ".join(_fmt_frame(f) for f in stack[:LOOP_STALL_LOG_FRAMES])
+        logger.warning("Event loop stalled %.2fs; most frequent stack (innermost first): %s", duration, frames)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            top = sorted(self._frame_seconds.items(), key=lambda kv: kv[1], reverse=True)[:LOOP_STALL_TOP_FRAMES]
+            return {
+                "count": self.count,
+                "total_seconds": round(self.total_seconds, 3),
+                "max_seconds": round(self.max_seconds, 3),
+                "top_frames": [{"frame": k, "seconds": round(v, 3)} for k, v in top],
+            }
 
 
 class BotCycleTracker:
@@ -200,8 +380,11 @@ class BotCycleTracker:
 
 bot_cycles = BotCycleTracker()
 lag_sampler = LoopLagSampler()
+stall_watchdog = LoopStallWatchdog()
 
 
 def health_snapshot() -> Dict[str, Any]:
     """Payload fragment for the trader /api/health response."""
-    return {"event_loop_lag": lag_sampler.snapshot(), "bot_cycles": bot_cycles.snapshot()}
+    lag = lag_sampler.snapshot()
+    lag["stalls"] = stall_watchdog.snapshot()
+    return {"event_loop_lag": lag, "bot_cycles": bot_cycles.snapshot()}

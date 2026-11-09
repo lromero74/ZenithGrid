@@ -188,3 +188,83 @@ class TestNeverCompletedStaleness:
         with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
             t.check_stale(now=310.0)
         assert any("stale" in r.message.lower() or "never completed" in r.message.lower() for r in caplog.records)
+
+
+def _blocking_function_for_stall_test(seconds):
+    import time
+    time.sleep(seconds)
+
+
+class TestLoopStallWatchdog:
+    @staticmethod
+    def _make():
+        from app.services.loop_health import LoopStallWatchdog
+        return LoopStallWatchdog(check_interval=0.05, threshold=0.3, heartbeat_interval=0.02,
+                                 log_min_interval=0.0, log_ongoing_after=100)
+
+    @pytest.mark.asyncio
+    async def test_blocked_loop_is_attributed_to_blocking_function(self, caplog):
+        wd = self._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.3)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            _blocking_function_for_stall_test(1.2)
+            await asyncio.sleep(0.4)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        snap = wd.snapshot()
+        assert snap["count"] == 1
+        assert 1.0 <= snap["max_seconds"] <= 1.6
+        assert any("_blocking_function_for_stall_test" in f["frame"] for f in snap["top_frames"])
+        assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames"}
+        msgs = [r.getMessage() for r in caplog.records if "stalled" in r.getMessage()]
+        assert len(msgs) == 1 and "_blocking_function_for_stall_test" in msgs[0]
+
+    @pytest.mark.asyncio
+    async def test_no_stall_for_normal_ticks_and_two_stalls_aggregate(self):
+        wd = self._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.5)
+        assert wd.snapshot()["count"] == 0
+        for _ in range(2):
+            _blocking_function_for_stall_test(0.8)
+            await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        snap = wd.snapshot()
+        assert snap["count"] == 2
+        assert snap["total_seconds"] >= 1.4
+
+    @pytest.mark.asyncio
+    async def test_thread_is_daemon_and_stops(self):
+        wd = self._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.1)
+        thread = wd._thread
+        assert thread.daemon and thread.is_alive()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert not thread.is_alive()
+
+    @pytest.mark.asyncio
+    async def test_log_has_no_argument_values(self, caplog):
+        wd = self._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.2)
+
+        def leaky(secret_token):
+            _blocking_function_for_stall_test(0.8)
+
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            leaky("SUPER-SECRET-VALUE-123")
+            await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        text = " ".join(r.getMessage() for r in caplog.records)
+        assert "stalled" in text and "SUPER-SECRET-VALUE-123" not in text
+
+    def test_health_snapshot_adds_stalls_and_keeps_existing_keys(self):
+        from app.services.loop_health import health_snapshot
+        snap = health_snapshot()
+        assert {"samples", "last_s", "max_s", "sustained", "stalls"} <= set(snap["event_loop_lag"])
+        assert set(snap["event_loop_lag"]["stalls"]) == {"count", "total_seconds", "max_seconds", "top_frames"}
