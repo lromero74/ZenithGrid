@@ -43,6 +43,31 @@ def test_indicators_fixture_is_current_and_hash_seed_independent():
     assert mismatch is None, f"parity/golden/indicators.json is stale: rerun gen_indicators.py ({mismatch})"
 
 
+def test_shadow_indicator_signal_fixture_is_current_and_hash_seed_independent():
+    """The Rust shadow runner's single-pair indicator/signal oracle must match what Python computes now.
+
+    parity/golden/shadow_indicator_signal.json is consumed by
+    backend-rs/tests/test_shadow_runner_paper_flag.rs. Regenerate under two hash seeds, restore the committed
+    bytes, require the seeds to agree exactly and the result to match the committed file (float-tolerant, as
+    for indicators.json: numpy/libm round the last digit differently on Mac and Linux).
+    """
+    path = GOLDEN / "shadow_indicator_signal.json"
+    committed = path.read_bytes()
+    outputs = []
+    try:
+        for seed in ("1", "2"):
+            env = {**os.environ, "PYTHONHASHSEED": seed}
+            subprocess.run([sys.executable, str(GOLDEN / "gen_shadow_indicator_signal.py")],
+                           check=True, capture_output=True, env=env)
+            outputs.append(path.read_bytes())
+    finally:
+        path.write_bytes(committed)  # byte-exact: never leave the fixture dirty
+    assert outputs[0] == outputs[1], "gen_shadow_indicator_signal.py output depends on PYTHONHASHSEED"
+    mismatch = first_json_mismatch(outputs[0], committed)
+    assert mismatch is None, (
+        f"parity/golden/shadow_indicator_signal.json is stale: rerun gen_shadow_indicator_signal.py ({mismatch})")
+
+
 def test_conditions_fixture_is_current_and_hash_seed_independent():
     """The generator must be byte-identical regardless of PYTHONHASHSEED.
 
