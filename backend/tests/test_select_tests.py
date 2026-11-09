@@ -127,6 +127,10 @@ class TestCommands:
         assert commands[0][1][-2:] == ["tests/test_leaf.py", "tests/test_mid.py"]
         assert commands[1] == ("frontend", ["npx", "vitest", "related", "--run", "src/a.ts"])
 
+    def test_rust_runs_every_test_binary_even_after_a_failure(self, sel):
+        argv = dict(sel.commands(sel.full_plan()))["rust"]
+        assert "--no-fail-fast" in argv
+
     def test_only_narrows_to_one_suite(self, sel):
         plan = sel.full_plan()
         assert [name for name, _cmd in sel.commands(plan, only="rust")] == ["rust"]
