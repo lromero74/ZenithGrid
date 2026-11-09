@@ -142,6 +142,43 @@ class TestAcceptance:
         assert signal.SIGVTALRM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
 
 
+class TestHardening:
+    def test_handler_exception_never_reaches_app_code(self, sampler, monkeypatch):
+        def boom(_stack):
+            raise RuntimeError("bug in record")
+        monkeypatch.setattr(sampler, "record", boom)
+
+        async def go():
+            sampler.start()
+            total = 0
+            for i in range(1000):  # app-like code running when the signal lands
+                total += i
+                if i == 500:
+                    signal.raise_signal(signal.SIGVTALRM)
+            return total
+        assert asyncio.run(go()) == sum(range(1000))
+        snap = sampler.snapshot()
+        assert snap["handler_errors"] == 1
+
+    def test_worker_thread_snapshot_does_not_touch_tables(self, sampler, monkeypatch):
+        async def go():
+            sampler.start()
+            sampler.snapshot()  # caches a main-thread snapshot
+        asyncio.run(go())
+        sampler.record([("app/a.py", 1, "f")])
+        out = {}
+
+        def worker():
+            monkeypatch.setattr(sampler, "_merge", lambda *_: pytest.fail("worker touched live tables"))
+            out["snap"] = sampler.snapshot()
+            sampler.tick(wall=1e9, thread_cpu=1.0, proc_cpu=1.0)  # must be ignored too
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join()
+        assert out["snap"]["reason"] == "snapshot only on main thread"
+        assert sampler._total["wall"] == 0.0 or sampler._total["wall"] < 1e8
+
+
 class TestLifecycle:
     def test_start_stop_idempotent_restores_handler(self, sampler):
         prev = signal.getsignal(signal.SIGVTALRM)

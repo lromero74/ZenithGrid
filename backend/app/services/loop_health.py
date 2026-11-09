@@ -452,6 +452,8 @@ class LoopCpuSampler:
         self._prev_handler: Any = None
         self._active = False
         self.reason: Optional[str] = None
+        self.handler_errors = 0
+        self._cached: Optional[Dict[str, Any]] = None
 
     # -- lifecycle -------------------------------------------------------------------------------
     def start(self) -> None:
@@ -495,11 +497,14 @@ class LoopCpuSampler:
     def _handler(self, _signum, frame) -> None:
         if frame is None:
             return
-        stack: List[Frame] = []
-        while frame is not None and len(stack) < LOOP_STALL_MAX_STACK_FRAMES:
-            stack.append((_short_path(frame.f_code.co_filename), frame.f_lineno, frame.f_code.co_name))
-            frame = frame.f_back
-        self.record(stack)
+        try:  # an error here would raise INTO the interrupted application code: count it, never re-raise
+            stack: List[Frame] = []
+            while frame is not None and len(stack) < LOOP_STALL_MAX_STACK_FRAMES:
+                stack.append((_short_path(frame.f_code.co_filename), frame.f_lineno, frame.f_code.co_name))
+                frame = frame.f_back
+            self.record(stack)
+        except Exception:
+            self.handler_errors += 1
 
     def _bucket(self, now: float) -> Dict[str, Any]:
         idx = int(now // LOOP_CPU_BUCKET_SECONDS)
@@ -533,6 +538,8 @@ class LoopCpuSampler:
     def tick(self, wall: Optional[float] = None, thread_cpu: Optional[float] = None,
              proc_cpu: Optional[float] = None) -> None:
         """Loop-side: add wall / loop-thread CPU / process CPU deltas since the last tick."""
+        if threading.current_thread() is not threading.main_thread():
+            return  # pthread_sigmask only shields the tables from the handler on the main thread
         wall = self._clock() if wall is None else wall
         if thread_cpu is None:
             if threading.get_ident() != self._loop_thread_id:
@@ -581,6 +588,14 @@ class LoopCpuSampler:
         return self.snapshot_at(self._clock())
 
     def snapshot_at(self, now: float) -> Dict[str, Any]:
+        if threading.current_thread() is not threading.main_thread():
+            # the live tables are only safe to read on the main thread (where the handler runs)
+            base = self._cached or {
+                "enabled": self._active, "hz": self.hz, "handler_errors": self.handler_errors,
+                "recent": self._view(_new_bucket()), "since_start": self._view(_new_bucket()),
+                "busy_fraction_per_minute": [0.0] * LOOP_CPU_WINDOW_BUCKETS,
+            }
+            return {**base, "reason": "snapshot only on main thread"}
         if self._active:
             self.tick()
         signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGVTALRM])
@@ -595,14 +610,16 @@ class LoopCpuSampler:
             since = self._view(self._merge([self._total]))
         finally:
             signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGVTALRM])
-        return {
+        self._cached = {
             "enabled": self._active,
             "reason": self.reason,
             "hz": self.hz,
+            "handler_errors": self.handler_errors,
             "recent": recent,
             "since_start": since,
             "busy_fraction_per_minute": per_min,
         }
+        return self._cached
 
     def _maybe_log(self) -> None:
         now = self._clock()
