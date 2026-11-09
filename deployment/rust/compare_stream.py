@@ -242,15 +242,27 @@ def ground_truth(lists: dict, n: int, seed: int, interval: float, max_requests: 
     return out
 
 
-def load_histories(r, ordered: list, tail: int = 0) -> list:
-    """Both namespaces' raw candle lists, [py0, rs0, py1, rs1, ...] in `ordered`
-    order. Read-only LRANGE; `tail` > 0 keeps only the newest `tail` entries."""
+def iter_histories(r, ordered: list, tail: int = 0, chunk: int = 0):
+    """Yield (sub_ordered, lists) with at most `chunk` series per pipeline execute
+    (0 = all at once), so a caller can aggregate and free each chunk. Read-only
+    LRANGE; `tail` > 0 keeps only the newest `tail` entries per list."""
     start = -tail if tail > 0 else 0
-    pipe = r.pipeline(transaction=False)
-    for p, t in ordered:
-        pipe.lrange(f"{PY_HISTORY}:{p}:{t}", start, -1)
-        pipe.lrange(f"{RS_HISTORY}:{p}:{t}", start, -1)
-    return pipe.execute()
+    step = chunk if chunk > 0 else max(len(ordered), 1)
+    for i in range(0, len(ordered), step):
+        sub = ordered[i:i + step]
+        pipe = r.pipeline(transaction=False)
+        for p, t in sub:
+            pipe.lrange(f"{PY_HISTORY}:{p}:{t}", start, -1)
+            pipe.lrange(f"{RS_HISTORY}:{p}:{t}", start, -1)
+        yield sub, pipe.execute()
+
+
+def load_histories(r, ordered: list, tail: int = 0) -> list:
+    """Both namespaces' raw candle lists, [py0, rs0, py1, rs1, ...] in `ordered` order."""
+    out: list = []
+    for _sub, lists in iter_histories(r, ordered, tail):
+        out.extend(lists)
+    return out
 
 
 def main(argv=None) -> int:

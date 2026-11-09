@@ -119,6 +119,24 @@ the candle agreement figure. A required timeframe with no comparable candle in t
 fails with reason `never compared`. Old v1 sample lines (no coverage fields) are still
 read; if no sample in the window has them the verdict is `insufficient`.
 
+**Stalls and recording gaps (fail closed).** Per series, a stalled stream cannot hide
+behind the common window: if the two newest candle starts differ by more than
+`--max-lag-intervals` (default 3) timeframe intervals, or either newest start trails the
+sample time by more than that plus one interval, the series is `series_lagging` (a
+coverage hole) and the leading stream's candles beyond the other's newest start are added
+to the union as mismatches (`lag_candles`). Rust trailing by one interval (normal close
+lateness) is healthy. The verdict is `insufficient` if two consecutive samples are more
+than `--max-gap-seconds` apart (default max(3 x median gap, 1800 s); reason `recording gap
+of Xh at <ts>`) or any hour bucket of the window has no sample (`no samples in hour N`).
+Series with data on neither side are excluded from "expected" by design (reported as
+`series_both_empty`). Two recorders appending to one file are not supported (the gap check
+does not dedupe); `run` takes an `flock` on `--out` and a second recorder exits 2.
+Samples are v3 (v1/v2 lines stay readable). Each sample loads and aggregates `--chunk`
+(default 250) series per Redis pipeline and frees the raw lists before the next chunk;
+estimated peak is about 30 MB (about 6 MB raw strings plus decoded candles for 250 series
+x 2 x 120 candles) instead of about 0.5 GB for the all-at-once load, with no single
+multi-second Redis pipeline. The recorded output is identical for any chunk size.
+
 **Known property of "pooled".** Each sample reads the newest `--tail` candles (default 120),
 and samples are 300 s apart, so pooled agreement is not a count of unique candles. A 1m
 candle stays in the tail for 2h and is counted in about 24 samples; a 5m candle in about
