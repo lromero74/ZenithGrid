@@ -84,6 +84,48 @@ changes do not make Rust stream cutover ready.
 | G4 Rollback drill | On paper, switch external to internal and back; measure warmup cost and prove no double-writer interval | **Not started** |
 | G5 Live | Live-account cutover after prior gates; keep Python stream available for one release as rollback | **Not started** |
 
+### G1 recorder and verdict
+
+`deployment/rust/g1_recorder.py` (stdlib + redis-py, read-only: LRANGE/GET only, no
+Coinbase calls) turns G1 into a measurable 24h verdict. It reuses the loaders in
+`compare_stream.py`.
+
+```bash
+python3 g1_recorder.py run --out /var/lib/zenithgrid/g1.jsonl --interval 300   # SIGTERM-safe loop
+python3 g1_recorder.py sample --out g1.jsonl                                    # one sample
+python3 g1_recorder.py verdict --in g1.jsonl --hours 24                         # exit 0 pass / 1 fail / 2 insufficient
+```
+
+Redis URL: `--redis-url` or `REDIS_URL` (default `redis://127.0.0.1:6379/0`).
+Agreement per (product, timeframe): matching OHLCV candles / union of candle starts in
+either stream, inside the common window `[max(first starts), min(last starts)]`, so a
+candle present in only one stream counts as a mismatch but warmup-depth tails do not.
+Non-canonical candles are included; canonical-only pooled figures are reported too.
+Pass = every timeframe has pooled agreement >= 99.5% (`--min-pooled`) AND no single
+sample below 97% (`--min-sample`). Exit 2 (fail closed) when there are fewer than
+`--min-samples` (default 200), the sampled span is under 95% of `--hours`, or the
+newest sample is over 30 minutes old. The report lists per-timeframe cause counts
+(`missing-in-rust`, `missing-in-python`, `price-differs`, `volume-differs`) and the top
+`--top` (default 20) recurring (product, start) mismatches with both candles. These
+definitions are pending Louis's confirmation; every threshold is a flag or constant.
+Each sample reads only the newest `--tail` (default 120) candles per series.
+
+**Coverage rule.** Every sample also records, per timeframe over all required series,
+`series_expected`, `series_missing_rust`, `series_missing_python`, `series_no_overlap` and
+`series_both_empty` (reported only). Coverage = 1 - (missing_rust + missing_python +
+no_overlap) / (series with data on at least one side); it must be >= 99.5%
+(`--min-coverage`) per timeframe, so a product Rust never subscribes to cannot hide behind
+the candle agreement figure. A required timeframe with no comparable candle in the window
+fails with reason `never compared`. Old v1 sample lines (no coverage fields) are still
+read; if no sample in the window has them the verdict is `insufficient`.
+
+**Known property of "pooled".** Each sample reads the newest `--tail` candles (default 120),
+and samples are 300 s apart, so pooled agreement is not a count of unique candles. A 1m
+candle stays in the tail for 2h and is counted in about 24 samples; a 5m candle in about
+120; 15m and longer timeframes hold their 120 candles across essentially every sample
+(about 288 per 24h), so the same recent candles are re-counted each time. Persistent
+mismatches are therefore weighted by how long they remain in the tail.
+
 ## Next steps
 
 1. Resolve the shared cross-process physical REST budget and restore fresh Rust
