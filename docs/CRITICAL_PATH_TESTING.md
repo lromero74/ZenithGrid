@@ -77,6 +77,17 @@ listing the offender, if it's neither declared under an `[[aggregate]]` nor
 present in `[exempt]` with a non-empty reason. Add a new tree-walking test by
 declaring it in one of those two places in the same commit.
 
+## Parity golden freshness tests
+
+`parity/**/test_*.py` tests that run a `parity/**/gen_*.py` generator through
+a subprocess (the `test_*_fixture_is_current` family) have no import edge to
+`backend/app`, so the selector links them by code: each generator's transitive
+`backend/app` import closure (including sibling generators it imports) is
+computed from the same live import graph, and every parity test function that
+names that `gen_*.py` file is selected, as a specific node id, when a module
+in the closure changes. A module reached only this way is not "uncovered". A
+changed file under `parity/` still runs the whole parity suite.
+
 ## Guards that keep it honest
 
 - **Uncovered:** a changed backend module that no test reaches (or a script or
