@@ -243,6 +243,17 @@ def _unpublished_refusal(root: Path, branch: str, remote_ref: str, relation: str
         f"&& git checkout -B {branch} {remote_ref}")
 
 
+def _checked_out_at(root: Path, branch: str) -> str | None:
+    """Path of the worktree that has `branch` checked out, if any."""
+    path = None
+    for line in _git_ok(root, "worktree", "list", "--porcelain").splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line == f"branch refs/heads/{branch}":
+            return path
+    return None
+
+
 def sync_with_remote(args, root: Path, current: str, execute: bool) -> None:
     """Fetch, then make local release/main agree with the remote (never reset).
 
@@ -261,6 +272,8 @@ def sync_with_remote(args, root: Path, current: str, execute: bool) -> None:
             continue
         count = _git_ok(root, "rev-list", "--count", f"{branch}..{remote_ref}")
         if args.resume:
+            # --resume publishes the tool's own local build; a merely-behind branch is left alone here and the
+            # resume checks (HEAD subject, tag, version sources) fail naturally if that build is not present.
             continue
         if not execute:
             print(f"dry-run: would fast-forward {branch} {count} commits")
@@ -268,6 +281,11 @@ def sync_with_remote(args, root: Path, current: str, execute: bool) -> None:
         if branch == current:
             _git_ok(root, "merge", "--ff-only", remote_ref)
         else:
+            elsewhere = _checked_out_at(root, branch)
+            if elsewhere:
+                raise ReleaseError(
+                    f"{branch} is checked out at {elsewhere} and is behind {remote_ref}; fast-forward it there: "
+                    f"git -C {elsewhere} merge --ff-only {remote_ref}")
             _git_ok(root, "branch", "-f", branch, remote_ref)
         print(f"fast-forwarded {branch} {count} commits to {remote_ref}")
 
