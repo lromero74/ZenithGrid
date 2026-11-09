@@ -4932,6 +4932,14 @@
         "record_timeout",
         "snapshot"
       ],
+      "GcPauseTracker": [
+        "__init__",
+        "_callback",
+        "overlap",
+        "register",
+        "snapshot",
+        "unregister"
+      ],
       "LoopLagSampler": [
         "__init__",
         "record",
@@ -4942,6 +4950,7 @@
         "__init__",
         "_add_seconds",
         "_finish_stall",
+        "_log_gc_pause",
         "_log_stall",
         "_run_thread",
         "_sample",
