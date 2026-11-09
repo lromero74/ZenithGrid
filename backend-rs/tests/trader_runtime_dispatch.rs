@@ -8,6 +8,21 @@ use zenith::engine::strategy::intent::TraderIntent;
 use zenith::trader_runtime::{
     CapturedDecisionSnapshot, RuntimeDecisionError, evaluate_account_bot_product,
 };
+use zenith::trader_state_loaders::load_cycle_snapshot;
+
+/// Load one cycle snapshot for `account_id`, then evaluate one pair from it.
+async fn evaluate(
+    pool: &sqlx::PgPool,
+    account_id: i32,
+    bot_id: i32,
+    product_id: &str,
+    snapshot: &mut CapturedDecisionSnapshot,
+) -> Result<TraderIntent, RuntimeDecisionError> {
+    let cycle = load_cycle_snapshot(pool, account_id)
+        .await
+        .expect("cycle snapshot loads from the test database");
+    evaluate_account_bot_product(&cycle, bot_id, product_id, snapshot)
+}
 
 const SEED: &[&str] = &[
     "INSERT INTO auth.users (id, email, hashed_password) VALUES
@@ -70,17 +85,16 @@ fn snapshot(account_id: i32, bot_id: i32, product_id: &str) -> CapturedDecisionS
 async fn one_shot_dispatch_uses_only_the_requested_account_bot_and_product() {
     let pg = seeded_database().await;
 
-    let decision =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect("scoped paper decision");
+    let decision = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect("scoped paper decision");
     assert!(
         matches!(decision, TraderIntent::NoAction { .. }),
         "empty strategy conditions should yield no entry intent: {decision:?}"
     );
 
     for (foreign_account, foreign_bot) in [(7, 80), (7, 90)] {
-        let error = evaluate_account_bot_product(
+        let error = evaluate(
             &pg.pool,
             foreign_account,
             foreign_bot,
@@ -108,10 +122,9 @@ async fn one_shot_dispatch_fails_closed_for_ambiguous_open_position_rows() {
     .await
     .expect("seed ambiguous open position");
 
-    let error =
-        evaluate_account_bot_product(&pg.pool, 7, 70, "ETH-USD", &mut snapshot(7, 70, "ETH-USD"))
-            .await
-            .expect_err("ambiguous position scope must refuse this runtime decision");
+    let error = evaluate(&pg.pool, 7, 70, "ETH-USD", &mut snapshot(7, 70, "ETH-USD"))
+        .await
+        .expect_err("ambiguous position scope must refuse this runtime decision");
     assert!(
         matches!(error, RuntimeDecisionError::Scope(_)),
         "ambiguous position scope must be explicit: {error:?}"
@@ -133,7 +146,7 @@ async fn one_shot_dispatch_refuses_duplicate_complete_positions_for_the_scope() 
 
     let mut captured = snapshot(7, 70, "ETH-USD");
     captured.current_price = 90.0;
-    let error = evaluate_account_bot_product(&pg.pool, 7, 70, "ETH-USD", &mut captured)
+    let error = evaluate(&pg.pool, 7, 70, "ETH-USD", &mut captured)
         .await
         .expect_err("two complete matching open positions must fail closed");
     assert!(
@@ -151,7 +164,7 @@ async fn one_shot_dispatch_uses_persisted_trade_fields_for_dca_decisions() {
     above_target
         .signal_data
         .insert("price".into(), serde_json::json!(68.0));
-    let decision = evaluate_account_bot_product(&pg.pool, 7, 72, "ETH-USD", &mut above_target)
+    let decision = evaluate(&pg.pool, 7, 72, "ETH-USD", &mut above_target)
         .await
         .expect("decision from timestamp-ordered DCA history");
     assert!(
@@ -165,7 +178,7 @@ async fn one_shot_dispatch_uses_persisted_trade_fields_for_dca_decisions() {
     at_target
         .signal_data
         .insert("price".into(), serde_json::json!(60.0));
-    let decision = evaluate_account_bot_product(&pg.pool, 7, 72, "ETH-USD", &mut at_target)
+    let decision = evaluate(&pg.pool, 7, 72, "ETH-USD", &mut at_target)
         .await
         .expect("safety order uses the persisted base-trade quote amount");
     match decision {
@@ -193,7 +206,7 @@ async fn one_shot_dispatch_preserves_persisted_exit_state() {
     let mut captured = snapshot(7, 70, "ETH-USD");
     captured.current_price = 90.0;
 
-    let decision = evaluate_account_bot_product(&pg.pool, 7, 70, "ETH-USD", &mut captured)
+    let decision = evaluate(&pg.pool, 7, 70, "ETH-USD", &mut captured)
         .await
         .expect("scoped position exit evaluation");
     assert!(
@@ -206,10 +219,9 @@ async fn one_shot_dispatch_preserves_persisted_exit_state() {
 async fn one_shot_dispatch_rejects_a_captured_snapshot_from_another_scope() {
     let pg = seeded_database().await;
 
-    let error =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(8, 80, "ETH-USD"))
-            .await
-            .expect_err("captured snapshot identity must match explicit request scope");
+    let error = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(8, 80, "ETH-USD"))
+        .await
+        .expect_err("captured snapshot identity must match explicit request scope");
     assert!(matches!(error, RuntimeDecisionError::Scope(_)));
 }
 
@@ -254,7 +266,7 @@ async fn one_shot_dispatch_uses_the_open_positions_frozen_strategy_config() {
     captured
         .signal_data
         .insert("price".into(), serde_json::json!(97.0));
-    let decision = evaluate_account_bot_product(&pg.pool, 7, 73, "ETH-USD", &mut captured)
+    let decision = evaluate(&pg.pool, 7, 73, "ETH-USD", &mut captured)
         .await
         .expect("frozen-config decision");
     match decision {
@@ -277,15 +289,9 @@ async fn one_shot_dispatch_refuses_unsupported_strategy_types() {
             .execute(&pg.pool)
             .await
             .expect("set unsupported strategy type");
-        let error = evaluate_account_bot_product(
-            &pg.pool,
-            7,
-            71,
-            "ETH-USD",
-            &mut snapshot(7, 71, "ETH-USD"),
-        )
-        .await
-        .expect_err("unsupported strategy must fail closed");
+        let error = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+            .await
+            .expect_err("unsupported strategy must fail closed");
         assert!(
             matches!(error, RuntimeDecisionError::Configuration(_)),
             "{strategy_type} must not reach indicator dispatch: {error:?}"
@@ -306,10 +312,9 @@ async fn one_shot_dispatch_refuses_matching_open_positions_with_null_account_sco
     .await
     .expect("seed null-account positions");
 
-    let error =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect_err("matching null-account position must not look flat");
+    let error = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect_err("matching null-account position must not look flat");
     assert!(
         matches!(error, RuntimeDecisionError::Scope(_)),
         "uncertain matching position scope must fail closed: {error:?}"
@@ -319,10 +324,9 @@ async fn one_shot_dispatch_refuses_matching_open_positions_with_null_account_sco
         .execute(&pg.pool)
         .await
         .expect("remove matching null-account position for foreign-scope control");
-    let foreign =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect("another account's null-account position must not contaminate this account");
+    let foreign = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect("another account's null-account position must not contaminate this account");
     assert!(matches!(foreign, TraderIntent::NoAction { .. }));
 }
 
@@ -356,10 +360,9 @@ async fn one_shot_dispatch_refuses_same_bot_open_positions_without_product_scope
     .await
     .expect("seed open position with unknown product");
 
-    let error =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect_err("same-bot open position without a product must fail closed");
+    let error = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect_err("same-bot open position without a product must fail closed");
     assert!(
         matches!(error, RuntimeDecisionError::Scope(_)),
         "missing position product scope must be explicit: {error:?}"
@@ -378,10 +381,9 @@ async fn one_shot_dispatch_ignores_other_bot_open_position_without_product_scope
     .await
     .expect("seed same-account other-bot open position with unknown product");
 
-    let decision =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect("another bot's uncertain position must not refuse this decision");
+    let decision = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect("another bot's uncertain position must not refuse this decision");
     assert!(matches!(decision, TraderIntent::NoAction { .. }));
 }
 
@@ -397,10 +399,9 @@ async fn one_shot_dispatch_ignores_null_account_position_for_another_accounts_bo
     .await
     .expect("seed another account bot's null-account position");
 
-    let decision =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect("another account's orphan must not contaminate this decision");
+    let decision = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect("another account's orphan must not contaminate this decision");
     assert!(matches!(decision, TraderIntent::NoAction { .. }));
 }
 
@@ -416,10 +417,9 @@ async fn one_shot_dispatch_ignores_null_account_position_for_another_bot_in_same
     .await
     .expect("seed same account's other bot null-account position");
 
-    let decision =
-        evaluate_account_bot_product(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
-            .await
-            .expect("another bot's orphan must not contaminate this decision");
+    let decision = evaluate(&pg.pool, 7, 71, "ETH-USD", &mut snapshot(7, 71, "ETH-USD"))
+        .await
+        .expect("another bot's orphan must not contaminate this decision");
     assert!(matches!(decision, TraderIntent::NoAction { .. }));
 }
 
@@ -463,7 +463,7 @@ async fn one_shot_dispatch_treats_empty_position_config_snapshot_as_frozen() {
     captured
         .signal_data
         .insert("price".into(), serde_json::json!(95.0));
-    let decision = evaluate_account_bot_product(&pg.pool, 7, 74, "ETH-USD", &mut captured)
+    let decision = evaluate(&pg.pool, 7, 74, "ETH-USD", &mut captured)
         .await
         .expect("empty frozen snapshot decision");
     match decision {
@@ -475,4 +475,46 @@ async fn one_shot_dispatch_treats_empty_position_config_snapshot_as_frozen() {
             "empty frozen snapshot's 2% default must trigger at 95; current 10% bot config would hold: {other:?}"
         ),
     }
+}
+
+#[tokio::test]
+async fn every_pair_of_one_cycle_evaluates_from_the_same_loaded_snapshot() {
+    let pg = seeded_database().await;
+    let cycle = load_cycle_snapshot(&pg.pool, 7)
+        .await
+        .expect("cycle snapshot");
+
+    let mut first = snapshot(7, 70, "ETH-USD");
+    first.current_price = 90.0;
+    let before =
+        evaluate_account_bot_product(&cycle, 70, "ETH-USD", &mut first).expect("first pair");
+    assert!(matches!(before, TraderIntent::Sell { .. }), "{before:?}");
+
+    // The database changes after the snapshot was taken: bot 72 is deactivated
+    // and position 700 is closed. The loaded snapshot must not notice.
+    for statement in [
+        "UPDATE trading.bots SET is_active = false WHERE id = 72",
+        "UPDATE trading.positions SET status = 'closed' WHERE id = 700",
+    ] {
+        sqlx::query(statement)
+            .execute(&pg.pool)
+            .await
+            .expect("mutate");
+    }
+    let mut again = snapshot(7, 70, "ETH-USD");
+    again.current_price = 90.0;
+    let repeat = evaluate_account_bot_product(&cycle, 70, "ETH-USD", &mut again)
+        .expect("same pair from the same snapshot");
+    assert_eq!(format!("{before:?}"), format!("{repeat:?}"));
+    let mut second = snapshot(7, 72, "ETH-USD");
+    second.balance = 45.0;
+    evaluate_account_bot_product(&cycle, 72, "ETH-USD", &mut second)
+        .expect("bot 72 is still active in the loaded snapshot");
+
+    // A fresh snapshot sees the new state.
+    let fresh = load_cycle_snapshot(&pg.pool, 7).await.expect("fresh");
+    let mut stale = snapshot(7, 72, "ETH-USD");
+    let error = evaluate_account_bot_product(&fresh, 72, "ETH-USD", &mut stale)
+        .expect_err("deactivated bot refused in a fresh snapshot");
+    assert!(matches!(error, RuntimeDecisionError::Scope(_)), "{error:?}");
 }

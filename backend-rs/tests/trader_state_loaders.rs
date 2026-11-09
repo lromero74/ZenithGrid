@@ -18,8 +18,11 @@
 mod pg;
 
 use pg::{PgCluster, start_postgres};
+use std::sync::{Arc, Mutex};
 use zenith::trader_state_loaders::{
-    BotRow, OrderRow, PositionRow, load_bots, load_open_orders, load_open_positions,
+    BotRow, CycleSnapshot, OrderRow, PositionRow, SnapshotIsolation, UnscopedOpenPosition,
+    load_bots, load_cycle_snapshot, load_cycle_snapshot_with, load_cycle_snapshot_with_isolation,
+    load_open_orders, load_open_positions,
 };
 
 /// Seed data (one statement per sqlx prepared query):
@@ -392,4 +395,213 @@ async fn open_orders_fail_closed_when_the_orders_bot_account_conflicts() {
     assert!(loaded(10, &pg).await.contains(&3004));
     assert_eq!(loaded(11, &pg).await, vec![3010]);
     assert_eq!(loaded(20, &pg).await, vec![3020]);
+}
+
+// ── cycle snapshot (one REPEATABLE READ READ ONLY transaction) ───────────────
+
+fn snapshot_bot_ids(s: &CycleSnapshot) -> Vec<i32> {
+    s.bots.iter().map(|b| b.id).collect()
+}
+
+fn snapshot_position_ids(s: &CycleSnapshot) -> Vec<i32> {
+    s.open_positions.iter().map(|p| p.id).collect()
+}
+
+#[tokio::test]
+async fn cycle_snapshot_is_scoped_by_account_across_same_user_and_other_user() {
+    let pg = seeded_cluster().await;
+
+    let a10 = load_cycle_snapshot(&pg.pool, 10)
+        .await
+        .expect("snapshot 10");
+    assert_eq!(a10.account_id, 10);
+    assert_eq!(snapshot_bot_ids(&a10), vec![100, 103, 105, 102]);
+    assert_eq!(snapshot_position_ids(&a10), vec![1000]);
+    assert!(!a10.is_paper, "NULL paper flag must read as non-paper");
+
+    // Same user, second account: only its own rows.
+    let a11 = load_cycle_snapshot(&pg.pool, 11)
+        .await
+        .expect("snapshot 11");
+    assert_eq!(snapshot_bot_ids(&a11), vec![101]);
+    assert_eq!(snapshot_position_ids(&a11), vec![1010]);
+
+    // Different user: only its own rows.
+    let a20 = load_cycle_snapshot(&pg.pool, 20)
+        .await
+        .expect("snapshot 20");
+    assert_eq!(snapshot_bot_ids(&a20), vec![200]);
+    assert_eq!(snapshot_position_ids(&a20), vec![2000]);
+
+    // NULL-account bot/position never load; unknown account is empty.
+    for snap in [&a10, &a11, &a20] {
+        assert!(!snapshot_bot_ids(snap).contains(&150));
+        assert!(!snapshot_position_ids(snap).contains(&1500));
+    }
+    let none = load_cycle_snapshot(&pg.pool, 999)
+        .await
+        .expect("snapshot 999");
+    assert!(none.bots.is_empty() && none.open_positions.is_empty());
+    assert!(none.unscoped_open_positions.is_empty() && !none.is_paper);
+}
+
+#[tokio::test]
+async fn cycle_snapshot_reports_null_account_positions_only_as_unscoped_markers() {
+    let pg = seeded_cluster().await;
+    exec(
+        &pg.pool,
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type, opened_at)
+         VALUES (1600, 100, NULL, 1, 'SOL-USD', 'open', 'long', 'coinbase', '2026-10-26 06:30:00'),
+                (1601, 100, NULL, 1, 'SOL-USD', 'closed', 'long', 'coinbase', '2026-10-26 06:30:00')",
+    )
+    .await;
+
+    let a10 = load_cycle_snapshot(&pg.pool, 10)
+        .await
+        .expect("snapshot 10");
+    assert!(!snapshot_position_ids(&a10).contains(&1600));
+    assert_eq!(
+        a10.unscoped_open_positions,
+        vec![UnscopedOpenPosition {
+            bot_id: 100,
+            product_id: Some("SOL-USD".into())
+        }]
+    );
+    // Bot 100 belongs to account 10: another account (same user or not) sees nothing.
+    for other in [11, 20] {
+        let snap = load_cycle_snapshot(&pg.pool, other)
+            .await
+            .expect("snapshot");
+        assert!(
+            snap.unscoped_open_positions.is_empty(),
+            "bleed into {other}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn cycle_snapshot_transaction_is_repeatable_read_and_read_only() {
+    let pg = seeded_cluster().await;
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = seen.clone();
+    load_cycle_snapshot_with(
+        &pg.pool,
+        10,
+        Box::new(move |conn| {
+            Box::pin(async move {
+                for setting in ["transaction_isolation", "transaction_read_only"] {
+                    let value: String = sqlx::query_scalar(&format!("SHOW {setting}"))
+                        .fetch_one(&mut *conn)
+                        .await
+                        .expect("SHOW");
+                    sink.lock().unwrap().push(value);
+                }
+            })
+        }),
+    )
+    .await
+    .expect("snapshot");
+    assert_eq!(*seen.lock().unwrap(), vec!["repeatable read", "on"]);
+}
+
+#[tokio::test]
+async fn cycle_snapshot_transaction_rejects_writes() {
+    let pg = seeded_cluster().await;
+    let code = Arc::new(Mutex::new(None::<String>));
+    let sink = code.clone();
+    let result = load_cycle_snapshot_with(
+        &pg.pool,
+        10,
+        Box::new(move |conn| {
+            Box::pin(async move {
+                let error = sqlx::query("UPDATE trading.bots SET name = 'x' WHERE id = 100")
+                    .execute(&mut *conn)
+                    .await
+                    .expect_err("write inside the loader transaction must fail");
+                *sink.lock().unwrap() = error
+                    .as_database_error()
+                    .and_then(|e| e.code().map(|c| c.to_string()));
+            })
+        }),
+    )
+    .await;
+    // 25006 = read_only_sql_transaction; the aborted transaction then fails the load.
+    assert_eq!(code.lock().unwrap().as_deref(), Some("25006"));
+    assert!(result.is_err());
+    let name: Option<String> = sqlx::query_scalar("SELECT name FROM trading.bots WHERE id = 100")
+        .fetch_one(&pg.pool)
+        .await
+        .expect("name");
+    assert_eq!(name.as_deref(), Some("alice-main-bot"));
+}
+
+/// Commit, from a second connection, a NEW bot and an open position of that
+/// bot (account 10) after the loader's bots statement ran.
+fn commit_new_bot_and_position(pool: sqlx::PgPool) -> BetweenFn {
+    Box::new(move |_conn| {
+        Box::pin(async move {
+            exec(
+                &pool,
+                "INSERT INTO trading.bots
+                    (id, user_id, account_id, name, exchange_type, is_active, strategy_type, product_id)
+                 VALUES (106, 1, 10, 'late-bot', 'coinbase', true, 'rsi', 'ETH-USD')",
+            )
+            .await;
+            exec(
+                &pool,
+                "INSERT INTO trading.positions
+                    (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type, opened_at)
+                 VALUES (1700, 106, 10, 1, 'ETH-USD', 'open', 'long', 'coinbase', '2026-10-26 07:00:00')",
+            )
+            .await;
+        })
+    })
+}
+
+type BetweenFn = zenith::trader_state_loaders::BetweenStatements<'static>;
+
+/// A snapshot is coherent when every open position's bot is in the bot set.
+fn orphan_positions(snap: &CycleSnapshot) -> Vec<i32> {
+    let bots = snapshot_bot_ids(snap);
+    snap.open_positions
+        .iter()
+        .filter(|p| p.bot_id.is_none_or(|b| !bots.contains(&b)))
+        .map(|p| p.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn cycle_snapshot_is_stable_while_another_connection_commits_between_statements() {
+    let pg = seeded_cluster().await;
+    let snap = load_cycle_snapshot_with(&pg.pool, 10, commit_new_bot_and_position(pg.pool.clone()))
+        .await
+        .expect("snapshot");
+    // The commit really happened...
+    let fresh = load_cycle_snapshot(&pg.pool, 10).await.expect("fresh");
+    assert!(snapshot_bot_ids(&fresh).contains(&106));
+    assert!(snapshot_position_ids(&fresh).contains(&1700));
+    // ...but the in-flight snapshot saw neither half of it.
+    assert_eq!(snapshot_bot_ids(&snap), vec![100, 103, 105, 102]);
+    assert_eq!(snapshot_position_ids(&snap), vec![1000]);
+    assert!(orphan_positions(&snap).is_empty());
+}
+
+/// Negative control: the identical sequence through a READ COMMITTED loader
+/// mixes database states (position 1700 without its bot), which is exactly
+/// what the stable-snapshot test above would catch in a naive implementation.
+#[tokio::test]
+async fn read_committed_loader_mixes_states_so_the_stability_test_is_meaningful() {
+    let pg = seeded_cluster().await;
+    let snap = load_cycle_snapshot_with_isolation(
+        &pg.pool,
+        10,
+        SnapshotIsolation::ReadCommitted,
+        commit_new_bot_and_position(pg.pool.clone()),
+    )
+    .await
+    .expect("snapshot");
+    assert_eq!(snapshot_bot_ids(&snap), vec![100, 103, 105, 102]);
+    assert!(snapshot_position_ids(&snap).contains(&1700));
+    assert_eq!(orphan_positions(&snap), vec![1700]);
 }

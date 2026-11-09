@@ -15,7 +15,7 @@ use crate::engine::strategy::intent::{
 };
 use crate::engine::strategy::types::{DecisionConfig, Position, Trade};
 use crate::trader_leader_lease::{LeaseConfig, TRADING_LEADER_KEY};
-use crate::trader_state_loaders::{load_bots, load_open_positions};
+use crate::trader_state_loaders::CycleSnapshot;
 
 const DEVELOPMENT_LEASE_PREFIX: &str = "zenith:trading-leader:dev:";
 const TEST_LEASE_PREFIX: &str = "zenith:trading-leader:test:";
@@ -38,7 +38,6 @@ pub struct CapturedDecisionSnapshot {
 /// Fail-closed errors from loading scoped state and evaluating one strategy.
 #[derive(Debug)]
 pub enum RuntimeDecisionError {
-    Database(sqlx::Error),
     Scope(String),
     Configuration(String),
     Dispatch(TypeError),
@@ -47,7 +46,6 @@ pub enum RuntimeDecisionError {
 impl std::fmt::Display for RuntimeDecisionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Database(error) => write!(f, "runtime decision database read failed: {error}"),
             Self::Scope(reason) => write!(f, "runtime decision scope refused: {reason}"),
             Self::Configuration(reason) => write!(f, "runtime decision config refused: {reason}"),
             Self::Dispatch(error) => write!(f, "runtime decision evaluation failed: {}", error.0),
@@ -58,22 +56,22 @@ impl std::fmt::Display for RuntimeDecisionError {
 impl std::error::Error for RuntimeDecisionError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Database(error) => Some(error),
             Self::Scope(_) | Self::Configuration(_) | Self::Dispatch(_) => None,
         }
     }
 }
 
-/// Load one bot and its account-scoped open positions, then route the supplied
-/// captured input through the canonical pure intent dispatcher. This function
-/// reads only; it never schedules work, writes state, or submits an order.
-pub async fn evaluate_account_bot_product(
-    db: &sqlx::PgPool,
-    account_id: i32,
+/// Route the supplied captured input through the canonical pure intent
+/// dispatcher using an already-loaded, account-scoped cycle snapshot. This
+/// function does no I/O: it never reads the database, schedules work, writes
+/// state, or submits an order. The snapshot is shared by every pair of a cycle.
+pub fn evaluate_account_bot_product(
+    cycle: &CycleSnapshot,
     bot_id: i32,
     product_id: &str,
     snapshot: &mut CapturedDecisionSnapshot,
 ) -> Result<TraderIntent, RuntimeDecisionError> {
+    let account_id = cycle.account_id;
     if account_id <= 0 || bot_id <= 0 || product_id.trim().is_empty() {
         return Err(RuntimeDecisionError::Scope(
             "account, bot, and product are required".into(),
@@ -89,12 +87,10 @@ pub async fn evaluate_account_bot_product(
         ));
     }
 
-    let bots = load_bots(db, account_id)
-        .await
-        .map_err(RuntimeDecisionError::Database)?;
-    let bot = bots
-        .into_iter()
-        .find(|row| row.id == bot_id)
+    let bot = cycle
+        .bots
+        .iter()
+        .find(|row| row.id == bot_id && row.account_id == Some(account_id))
         .ok_or_else(|| RuntimeDecisionError::Scope("bot is not owned by this account".into()))?;
     if bot.is_active != Some(true) {
         return Err(RuntimeDecisionError::Scope(
@@ -114,58 +110,33 @@ pub async fn evaluate_account_bot_product(
             ));
         }
     }
-    if !bot_targets_product(&bot, product_id) {
+    if !bot_targets_product(bot, product_id) {
         return Err(RuntimeDecisionError::Scope(
             "product is not configured on this bot".into(),
         ));
     }
 
-    let has_unscoped_matching_position: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1
-            FROM trading.positions AS p
-            JOIN trading.bots AS b ON b.id = p.bot_id
-            WHERE b.account_id = $1
-              AND p.bot_id = $2
-              AND p.account_id IS NULL
-              AND p.status = 'open'
-              AND (p.product_id = $3 OR p.product_id IS NULL OR btrim(p.product_id) = '')
-        )",
-    )
-    .bind(account_id)
-    .bind(bot_id)
-    .bind(product_id)
-    .fetch_one(db)
-    .await
-    .map_err(RuntimeDecisionError::Database)?;
-    if has_unscoped_matching_position {
+    let is_blank =
+        |product: &Option<String>| product.as_deref().is_none_or(|p| p.trim().is_empty());
+    if cycle.unscoped_open_positions.iter().any(|row| {
+        row.bot_id == bot_id
+            && (row.product_id.as_deref() == Some(product_id) || is_blank(&row.product_id))
+    }) {
         return Err(RuntimeDecisionError::Scope(
             "open position has no account scope".into(),
         ));
     }
-    let has_matching_position_without_product: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1
-            FROM trading.positions AS p
-            WHERE p.account_id = $1
-              AND p.bot_id = $2
-              AND p.status = 'open'
-              AND (p.product_id IS NULL OR btrim(p.product_id) = '')
-        )",
-    )
-    .bind(account_id)
-    .bind(bot_id)
-    .fetch_one(db)
-    .await
-    .map_err(RuntimeDecisionError::Database)?;
-    if has_matching_position_without_product {
+    let rows = &cycle.open_positions;
+    if rows.iter().any(|row| {
+        row.account_id == Some(account_id)
+            && row.bot_id == Some(bot_id)
+            && row.status.as_deref() == Some("open")
+            && is_blank(&row.product_id)
+    }) {
         return Err(RuntimeDecisionError::Scope(
             "open position has no product scope".into(),
         ));
     }
-    let rows = load_open_positions(db, account_id)
-        .await
-        .map_err(RuntimeDecisionError::Database)?;
     let matching_open_positions = rows
         .iter()
         .filter(|row| {
@@ -210,7 +181,11 @@ pub async fn evaluate_account_bot_product(
     let config = DecisionConfig::from_config(&config)
         .map_err(|error| RuntimeDecisionError::Configuration(error.0))?;
 
-    let mut positions = rows.into_iter().map(scoped_position).collect::<Vec<_>>();
+    let mut positions = rows
+        .iter()
+        .cloned()
+        .map(scoped_position)
+        .collect::<Vec<_>>();
     evaluate_scoped_intent(
         &config,
         &mut snapshot.signal_data,
