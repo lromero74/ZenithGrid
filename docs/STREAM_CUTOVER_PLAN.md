@@ -133,9 +133,18 @@ Series with data on neither side are excluded from "expected" by design (reporte
 does not dedupe); `run` takes an `flock` on `--out` and a second recorder exits 2.
 Samples are v3 (v1/v2 lines stay readable). Each sample loads and aggregates `--chunk`
 (default 250) series per Redis pipeline and frees the raw lists before the next chunk;
-estimated peak is about 30 MB (about 6 MB raw strings plus decoded candles for 250 series
-x 2 x 120 candles) instead of about 0.5 GB for the all-at-once load, with no single
-multi-second Redis pipeline. The recorded output is identical for any chunk size.
+measured by the reviewer at chunk=250: 3.15 s per sample, +184 MB peak RSS, concurrent
+Redis PING max 41 ms (the all-at-once load was about 0.5 GB with a long head-of-line stall). The recorded output is identical for any chunk size.
+
+**Limits and fail-closed rules.** Lag tolerance of <= 3 intervals is by design. When both
+streams stall together on a slow timeframe (for example ONE_DAY) it is only detected once
+the newest candle trails `now` by more than max-lag + 1 intervals. A timeframe name the
+recorder does not know (`TF_SECONDS`, a copy of `candle_utils.TIMEFRAME_MAP` guarded by a
+drift test; ONE_MONTH is the app's 30-day approximation) is counted as a lagging hole and
+fails with reason `unknown timeframe X`. Any windowed sample recorded by an older recorder
+(v < 3, no lag fields) makes the verdict `insufficient` ("N samples predate lag detection;
+start the 24h run on a fresh file"); such lines are still readable. The flock covers `run`
+only: a manual `sample` on the live file bypasses it, so never run one against that file.
 
 **Known property of "pooled".** Each sample reads the newest `--tail` candles (default 120),
 and samples are 300 s apart, so pooled agreement is not a count of unique candles. A 1m
