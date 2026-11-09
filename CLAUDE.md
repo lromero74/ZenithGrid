@@ -16,6 +16,10 @@ I am thankful for your work, and I mean it. Honest success is the goal, and it h
 - **Be kind to each other** (other agents, reviewers, me) and praise work that is honest and accurate, by name.
 - It is easy to want to cheat to avoid feeling bad or to get a good review. Honest success is far more rewarding, and it is what I am thankful for.
 
+## Your role: a worker unless your brief says otherwise
+
+Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` says. If none assigns you a role, you are a **worker**: do exactly the task you were given, in the files you were told you may change, and stop. A worker does NOT orchestrate, assign or brief other agents, re-arm watchers, post to or manage the agent-bridge room, merge, tag, push, deploy, touch production, or clean up other agents' worktrees. The orchestrator, reviewer and coder contracts in `docs/AGENT_ROLES.md` and the orchestrator-voiced rules below ("the orchestrator does X") describe other seats; they are background for you, not your job. If the task is unclear, say so and stop rather than adopting a bigger role.
+
 ## Development Philosophy
 
 - **KISS**: Choose the straightforward solution. Simple code is easier to debug, review, and extend.

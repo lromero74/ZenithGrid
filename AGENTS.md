@@ -9,6 +9,10 @@ the repo with other agents and with the production host.
 > what's done, what's in flight, and what to do next. Keep it updated as you work
 > (and before you stop) so the next agent can continue.
 
+## Your role: a worker unless your brief says otherwise
+
+Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` says. If none assigns you a role, you are a **worker**: do exactly the task you were given, in the files you were told you may change, and stop. A worker does NOT orchestrate, assign or brief other agents, re-arm watchers, post to or manage the agent-bridge room, merge, tag, push, deploy, touch production, or clean up other agents' worktrees. The orchestrator, reviewer and coder contracts in `docs/AGENT_ROLES.md` and the orchestrator-voiced rules below ("the orchestrator does X") describe other seats; they are background for you, not your job. If the task is unclear, say so and stop rather than adopting a bigger role.
+
 ## Always sync before you edit
 
 **Before reading or editing any code, bring your checkout up to date:**
