@@ -353,3 +353,74 @@ class TestFailClosedGuards:
         rc = mod.cli(base_args(repo, tmp_path) + ["--resume"], check_go=approve_all)
         assert rc != 0
         assert git(repo, "tag", "--list") == ""
+
+
+class TestRemoteSync:
+    """Local release/main must agree with the remote before any guard reads them."""
+
+    def _advance_remote(self, remote, tmp_path, branches=("release/v3.x", "main")):
+        clone = tmp_path.parent / (tmp_path.name + "-clone")
+        git(tmp_path, "clone", "-q", str(remote), str(clone))
+        git(clone, "config", "user.name", "t")
+        git(clone, "config", "user.email", "t@t")
+        for b in branches:
+            git(clone, "checkout", "-q", "-B", b, f"origin/{b}")
+            commit(clone, f"up-{b.replace('/', '-')}.txt", f"remote {b}")
+            git(clone, "push", "-q", "origin", b)
+
+    def test_behind_fast_forwarded_in_execute_mode(self, repo, remote, tmp_path, capsys):
+        mod = load()
+        self._advance_remote(remote, tmp_path)
+        old_main = git(repo, "rev-parse", "main")
+        # Fails later (room gate denied); the sync step runs first and is what we check.
+        mod.cli(base_args(repo, tmp_path) + ["--execute"], check_go=deny_all)
+        assert git(repo, "rev-parse", "release/v3.x") == git(repo, "rev-parse", "origin/release/v3.x")
+        assert git(repo, "rev-parse", "main") == git(repo, "rev-parse", "origin/main") != old_main
+        assert "fast-forwarded" in capsys.readouterr().out
+
+    def test_behind_only_reported_in_dry_run(self, repo, remote, tmp_path, capsys):
+        mod = load()
+        self._advance_remote(remote, tmp_path)
+        before = (git(repo, "rev-parse", "release/v3.x"), git(repo, "rev-parse", "main"))
+        mod.cli(base_args(repo, tmp_path), check_go=approve_all)
+        assert (git(repo, "rev-parse", "release/v3.x"), git(repo, "rev-parse", "main")) == before
+        out = capsys.readouterr().out
+        assert "dry-run: would fast-forward release/v3.x 1 commits" in out
+        assert "dry-run: would fast-forward main 1 commits" in out
+
+    def test_equal_is_noop(self, repo, tmp_path, capsys):
+        mod = load()
+        assert mod.cli(base_args(repo, tmp_path), check_go=approve_all) == 0
+        assert "fast-forward" not in capsys.readouterr().out
+
+    def test_ahead_main_refused_and_untouched(self, repo, tmp_path, capsys):
+        mod = load()
+        git(repo, "checkout", "-q", "main")
+        commit(repo, "local-only.txt", "local only")
+        git(repo, "checkout", "-q", "release/v3.x")
+        before = git(repo, "rev-parse", "main")
+        rc = mod.cli(base_args(repo, tmp_path), check_go=approve_all)
+        err = capsys.readouterr().err
+        assert rc != 0
+        assert "local only" in err and "--resume" in err and "backup/main" in err
+        assert git(repo, "rev-parse", "main") == before
+
+    def test_diverged_refused_and_untouched(self, repo, remote, tmp_path, capsys):
+        mod = load()
+        self._advance_remote(remote, tmp_path, branches=("release/v3.x",))
+        commit(repo, "local-only.txt", "local only")
+        before = git(repo, "rev-parse", "HEAD")
+        for extra in ([], ["--execute"], ["--resume"]):
+            rc = mod.cli(base_args(repo, tmp_path) + extra, check_go=approve_all)
+            assert rc != 0
+        assert "diverged" in capsys.readouterr().err
+        assert git(repo, "rev-parse", "HEAD") == before
+
+    def test_resume_tolerates_ahead_local_build(self, repo, tmp_path, capsys):
+        mod = load()
+        commit(repo, "local-only.txt", "local build")
+        rc = mod.cli(base_args(repo, tmp_path) + ["--resume"], check_go=approve_all)
+        # Passes the sync step; refused later because HEAD is not a release build.
+        err = capsys.readouterr().err
+        assert rc != 0
+        assert "not the reviewed build" in err

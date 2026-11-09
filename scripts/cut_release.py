@@ -222,6 +222,56 @@ def cli(argv=None, repo: Path | None = None, check_go=run_check_go) -> int:
         return 1
 
 
+def _remote_relation(root: Path, local: str, remote: str) -> str:
+    """equal | behind | ahead | diverged, comparing two refs."""
+    if _git_ok(root, "rev-parse", local) == _git_ok(root, "rev-parse", remote):
+        return "equal"
+    if _git(root, "merge-base", "--is-ancestor", local, remote).returncode == 0:
+        return "behind"
+    if _git(root, "merge-base", "--is-ancestor", remote, local).returncode == 0:
+        return "ahead"
+    return "diverged"
+
+
+def _unpublished_refusal(root: Path, branch: str, remote_ref: str, relation: str) -> ReleaseError:
+    listing = _git_ok(root, "log", "--oneline", "-5", f"{remote_ref}..{branch}")
+    safe = branch.replace("/", "-")
+    return ReleaseError(
+        f"local {branch} is {relation} {remote_ref}; unpublished commits:\n{listing}\n"
+        "If these are this tool's own unpublished release build, re-run with --resume. "
+        f"Otherwise move them aside deliberately: git branch backup/{safe} {branch} "
+        f"&& git checkout -B {branch} {remote_ref}")
+
+
+def sync_with_remote(args, root: Path, current: str, execute: bool) -> None:
+    """Fetch, then make local release/main agree with the remote (never reset).
+
+    behind -> fast-forward (dry-run only reports); ahead/diverged -> refuse
+    (except --resume tolerates ahead, which is its own unpublished build).
+    """
+    _git_ok(root, "fetch", args.remote, "--tags")
+    for branch in (args.release, args.main):
+        remote_ref = f"{args.remote}/{branch}"
+        relation = _remote_relation(root, branch, remote_ref)
+        if relation == "equal":
+            continue
+        if relation == "diverged" or (relation == "ahead" and not args.resume):
+            raise _unpublished_refusal(root, branch, remote_ref, relation)
+        if relation == "ahead":
+            continue
+        count = _git_ok(root, "rev-list", "--count", f"{branch}..{remote_ref}")
+        if args.resume:
+            continue
+        if not execute:
+            print(f"dry-run: would fast-forward {branch} {count} commits")
+            continue
+        if branch == current:
+            _git_ok(root, "merge", "--ff-only", remote_ref)
+        else:
+            _git_ok(root, "branch", "-f", branch, remote_ref)
+        print(f"fast-forwarded {branch} {count} commits to {remote_ref}")
+
+
 def _room_gate(args, check_go, sha: str, what: str) -> None:
     require_check_go(check_go, args.room, args.task, sha, what)
 
@@ -235,7 +285,7 @@ def _run(args, root: Path, check_go) -> int:
         raise ReleaseError(f"must run on {args.release}, currently on {current!r}")
     if _git(root, "status", "--porcelain").stdout.strip():
         raise ReleaseError("worktree is dirty")
-    _git_ok(root, "fetch", args.remote)
+    sync_with_remote(args, root, current, args.execute)
 
     if args.resume:
         return _resume(args, root, version, check_go)
