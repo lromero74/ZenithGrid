@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [v3.64.6] - 2026-11-08
+
+### Changed
+
+- The server does less repeated work when it finalizes market-data candle closes, leaving more
+  room for bots to run on time. Candle-close planning is cheaper per series, and one check that
+  compared every series against every candidate on each pass now runs once per pass.
+- The market-data health report shows how often candle-close finalizing runs and how much time it
+  takes, so slowdowns can be traced to their cause.
+
 ## [v3.64.5] - 2026-11-08
 
 ### Fixed
@@ -200,13 +210,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including when per-order overrides are present, preventing oversized
   configurations from consuming excessive resources during validation.
 
-## [rust-0.9.46] - 2026-10-29
-
-### Fixed
-
-- Rust web startup retries temporary branding-storage failures and falls back
-  promptly if the storage service does not respond.
-
 ## [v3.63.43] - 2026-10-27
 
 ### Fixed
@@ -363,14 +366,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Make the configured login background photo visible while keeping the login
   form readable.
-
-## [rust-0.9.45] - 2026-10-24
-
-### Fixed
-
-- The Rust web backend now reads brand settings and login background images
-  from the configured private S3 bucket, matching the Python backend while
-  keeping the bucket private and serving images through the application.
 
 ## [v3.63.31] - 2026-10-24
 
@@ -1715,6 +1710,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The trading engine now publishes the list of price series it keeps warm,
   so the upcoming standalone market-data service can prepare exactly the
   same history. No change to trading behavior.
+
 ## [v3.54.11] - 2026-09-26
 
 ### Fixed
@@ -1723,6 +1719,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A cache inside the streaming engine could swap in the formatting of an
   earlier, equal-valued candle (for example "100.50" for "100.5"). Values
   were never affected.
+
 ## [v3.54.10] - 2026-09-25
 
 ### Fixed
@@ -1740,6 +1737,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Checking a single coin's category (`/api/blacklist/check/...`) now knows
   about the Meme and Delist-risk categories, and reports hand-blacklisted
   coins as Blacklisted.
+
 ## [v3.54.9] - 2026-09-25
 
 ### Fixed
@@ -1747,12 +1745,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The trading engine spends far less time checking whether price history is
   warmed up. Each check rebuilt a copy of a series' recent history just to
   measure it, for every series on every pass; it now reads a running value.
+
 ## [v3.54.8] - 2026-09-25
 
 ### Fixed
 
 - Paging bot logs or the changelog with a negative offset now returns a
   clear validation error instead of a server error.
+
 ## [v3.54.7] - 2026-09-25
 
 ### Fixed
@@ -1762,6 +1762,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error; the time is converted to UTC.
 - Creating or editing a report goal with a target or start date that
   includes a timezone (what browsers send by default) no longer fails.
+
 ## [v3.54.6] - 2026-09-25
 
 ### Fixed
@@ -1770,6 +1771,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stack could leave its database process running, and the next start then
   failed repeatedly until someone stopped it by hand. Restarts now stop the
   database cleanly, and a start clears any leftover database process first.
+
 ## [v3.54.5] - 2026-09-25
 
 ### Fixed
@@ -1779,6 +1781,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and scanning the whole history, so the work grew quadratically as warmup
   progressed and pushed the engine back to full CPU. Window lookups are now
   direct.
+
 ## [v3.54.4] - 2026-09-25
 
 ### Fixed
@@ -1789,6 +1792,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fell behind on the live feeds (reconnects, stale prices), and never
   finished warming up price history. The step now costs the same no matter
   how large the backlog is.
+
 ## [v3.54.3] - 2026-09-25
 
 ### Fixed
@@ -1796,6 +1800,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The changelog in the About window shows past versions again. A release
   tag from a different series was being treated as the oldest version,
   which left the history empty.
+
 ## [v3.54.2] - 2026-09-25
 
 ### Fixed
@@ -1811,6 +1816,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The daily delist-risk review now retries at most once a day when its AI
   step fails (for example when the AI provider has no credits), instead of
   re-scanning every coin against Coinbase every hour.
+
 ## [v3.54.1] - 2026-09-24
 
 ### Fixed
@@ -1827,6 +1833,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   having the loan taken back every other pass.
 - Lenders' spare budget is now measured against their target, so a bot that
   has already lent does not lend a different amount on the next pass.
+
 ## [v3.54.0] - 2026-09-24
 
 ### Added
@@ -2690,6 +2697,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recovery exercise is still refused while real candle gaps exist (pipeline-level gap check), even though warmup
   history alone no longer blocks it.
 - Removed obsolete open-source-project claims across the UI; ZenithGrid is presented as a Romero Tech Solutions product.
+
 ## [v3.43.0] - 2026-09-18
 
 ### Added
@@ -2988,7 +2996,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Stream evaluation no longer journals closes that are still warming.** Those incomplete snapshots were filling the 5,000-work durable queue, spamming `ShadowCaptureCapacityError`, and starving real evaluations. Capacity delays also no longer dump a full traceback on every retry.
-
 
 ## [v3.41.15] - 2026-08-27
 
@@ -13167,3 +13174,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add comprehensive documentation
 - Fix lightweight-charts v5 API compatibility
 - Initial commit: ETH/BTC trading bot with TradingView-style charts
+
+## [rust-0.9.46] - 2026-10-29
+
+### Fixed
+
+- Rust web startup retries temporary branding-storage failures and falls back
+  promptly if the storage service does not respond.
+
+## [rust-0.9.45] - 2026-10-24
+
+### Fixed
+
+- The Rust web backend now reads brand settings and login background images
+  from the configured private S3 bucket, matching the Python backend while
+  keeping the bucket private and serving images through the application.
