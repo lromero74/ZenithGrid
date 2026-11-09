@@ -2,6 +2,7 @@
 import asyncio
 import gc
 import logging
+import time
 import weakref
 
 import pytest
@@ -79,7 +80,11 @@ class TestGcTuner:
         task = asyncio.create_task(t.run())
         await asyncio.sleep(0.02)
         assert gc.get_threshold() == (11111, 11, 11) and t.freezes == 0
-        await asyncio.sleep(0.3)
+        # Each cycle does a real full gc.collect(), which takes as long as the process heap needs
+        # (seconds inside a big test run): wait for the condition, not a fixed time.
+        deadline = time.monotonic() + 30
+        while t.freezes < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
         assert t.freezes >= 2
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
