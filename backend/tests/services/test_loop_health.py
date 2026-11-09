@@ -1,6 +1,7 @@
 """Guards for the event-loop starvation alarm (loop lag sampler + per-bot cycle staleness)."""
 import asyncio
 import logging
+import time
 
 import pytest
 
@@ -216,7 +217,8 @@ class TestLoopStallWatchdog:
         assert snap["count"] == 1
         assert 1.0 <= snap["max_seconds"] <= 1.6
         assert any("_blocking_function_for_stall_test" in f["frame"] for f in snap["top_frames"])
-        assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames"}
+        assert set(snap) == {"count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames",
+                             "gc_overlap_seconds", "gc"}
         msgs = [r.getMessage() for r in caplog.records if "stalled" in r.getMessage()]
         assert len(msgs) == 1 and "_blocking_function_for_stall_test" in msgs[0]
 
@@ -268,7 +270,8 @@ class TestLoopStallWatchdog:
         snap = health_snapshot()
         assert {"samples", "last_s", "max_s", "sustained", "stalls"} <= set(snap["event_loop_lag"])
         assert set(snap["event_loop_lag"]["stalls"]) == {
-            "count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames"}
+            "count", "total_seconds", "max_seconds", "top_frames", "top_leaf_frames",
+            "gc_overlap_seconds", "gc"}
 
 
 class TestStallAttributionDeepStacks:
@@ -302,3 +305,68 @@ class TestStallAttributionDeepStacks:
         assert "<lambda>" in snap["top_leaf_frames"][0]["frame"]
         msg = next(r.getMessage() for r in caplog.records if "stalled" in r.getMessage())
         assert msg.index("app: app/svc.py") < msg.index("leaf:") and "app_caller" in msg
+
+
+class TestGcPauseTelemetry:
+    def test_forced_collect_records_gen2_and_register_is_idempotent(self):
+        import gc
+        from app.services.loop_health import GcPauseTracker
+        t = GcPauseTracker()
+        n = gc.callbacks.count(t._callback)
+        t.register()
+        t.register()
+        assert gc.callbacks.count(t._callback) == n + 1
+        try:
+            gc.collect()
+        finally:
+            t.unregister()
+        assert gc.callbacks.count(t._callback) == n
+        snap = t.snapshot()
+        assert snap["gen2"]["count"] == 1 and snap["gen2"]["total_seconds"] > 0
+        assert snap["gen2"]["max_seconds"] > 0
+        assert {"gen0", "gen1", "gen2", "threshold", "count_now", "stats"} <= set(snap)
+        assert t.in_gc is False
+
+    def test_slow_collection_sets_pending_warning_not_logged_in_callback(self, caplog):
+        import gc
+        from app.services.loop_health import GcPauseTracker
+        t = GcPauseTracker(warn_seconds=0.0)
+        t.register()
+        try:
+            with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+                gc.collect()
+        finally:
+            t.unregister()
+        assert t.pending_warn is not None and t.pending_warn[0] == 2
+        assert not [r for r in caplog.records if "Slow GC" in r.getMessage()]
+
+    def test_watchdog_logs_slow_gc_once_and_overlap_is_measured(self, caplog):
+        wd = TestLoopStallWatchdog._make()
+        wd.log_min_interval = 10.0
+        wd.gc.pending_warn = (2, 0.5, 7)
+        with caplog.at_level(logging.WARNING, logger="app.services.loop_health"):
+            wd.check()
+            wd.gc.pending_warn = (2, 0.5, 7)
+            wd.check()  # rate limited
+        msgs = [r.getMessage() for r in caplog.records if "Slow GC" in r.getMessage()]
+        assert len(msgs) == 1 and "generation 2" in msgs[0] and "0.50s" in msgs[0]
+        wd.gc._long.append((10.0, 11.0))
+        assert wd.gc.overlap(10.5, 12.0) == pytest.approx(0.5)
+        assert wd.gc.overlap(20.0, 21.0) == 0.0
+
+    @pytest.mark.asyncio
+    async def test_stall_during_gc_counts_overlap_and_stop_unregisters(self):
+        import gc
+        wd = TestLoopStallWatchdog._make()
+        task = asyncio.create_task(wd.run())
+        await asyncio.sleep(0.2)
+        assert wd.gc._callback in gc.callbacks
+        start = time.monotonic()
+        _blocking_function_for_stall_test(0.8)
+        wd.gc._long.append((start, start + 0.8))  # simulate a collection that filled the stall
+        await asyncio.sleep(0.3)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert wd.gc._callback not in gc.callbacks
+        snap = wd.snapshot()
+        assert snap["count"] == 1 and snap["gc_overlap_seconds"] >= 0.6
