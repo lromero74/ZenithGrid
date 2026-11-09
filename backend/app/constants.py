@@ -229,6 +229,7 @@ LOOP_STALL_MAX_DISTINCT_FRAMES = 200         # cap on aggregated frame keys (bou
 GC_PAUSE_WARN_SECONDS = 0.3                  # a single gc collection slower than this is logged (rate limited)
 GC_PAUSE_INTERVAL_MIN_SECONDS = 0.05         # collections at least this long are kept to measure stall overlap
 GC_PAUSE_MAX_INTERVALS = 256                 # bounded history of long collections
+GC_FREEZE_COLLECT_WARN_SECONDS = 3.0         # a freeze-cycle full collect slower than this logs a WARNING
 LOOP_STALL_TOP_FRAMES = 10                   # frames reported in /api/health
 BOT_CYCLE_STALE_INTERVAL_MULTIPLIER = 5   # stale when last cycle older than N x check interval
 BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS = 300

@@ -103,24 +103,25 @@ def _decimal(value: Any) -> Decimal:
     return value if isinstance(value, Decimal) else Decimal(str(value))
 
 
-def _to_record(candle: ClosedCandle, exchange: str = DEFAULT_HISTORY_EXCHANGE) -> StreamCandleHistory:
+def _to_row(candle: ClosedCandle, exchange: str = DEFAULT_HISTORY_EXCHANGE) -> dict[str, Any]:
+    """Plain column dict for one candle: no ORM instance (hot path, thousands per flush)."""
     if not exchange or not isinstance(exchange, str):
         raise ValueError("candle history exchange must be a non-empty string")
-    return StreamCandleHistory(
-        exchange=exchange,
-        product_id=candle.product_id,
-        timeframe=candle.timeframe,
-        start=candle.start,
-        open=candle.open,
-        high=candle.high,
-        low=candle.low,
-        close=candle.close,
-        volume=candle.volume,
-        trade_count=candle.trade_count,
-        is_synthetic=candle._synthetic,
-        synthetic_count=candle._synthetic_count,
-        synthetic_total=candle._synthetic_total,
-    )
+    return {
+        "exchange": exchange,
+        "product_id": candle.product_id,
+        "timeframe": candle.timeframe,
+        "start": candle.start,
+        "open": candle.open,
+        "high": candle.high,
+        "low": candle.low,
+        "close": candle.close,
+        "volume": candle.volume,
+        "trade_count": candle.trade_count,
+        "is_synthetic": candle._synthetic,
+        "synthetic_count": candle._synthetic_count,
+        "synthetic_total": candle._synthetic_total,
+    }
 
 
 def _to_candle(row: Mapping[str, Any]) -> ClosedCandle:
@@ -207,7 +208,7 @@ def is_resume_window_stale(
     return ordered[-1].start < newest_possible - lookback * interval
 
 
-def _upsert_statement(dialect_name: str, records: Iterable[StreamCandleHistory]) -> Any:
+def _upsert_statement(dialect_name: str, rows: Iterable[Mapping[str, Any]]) -> Any:
     """Bounded multi-row upsert, atomic against concurrent close and repair writers.
 
     The live close writer and the repair backfill can persist the same
@@ -217,15 +218,7 @@ def _upsert_statement(dialect_name: str, records: Iterable[StreamCandleHistory])
     the migrated primary key, so a target that no longer matches a unique index
     fails loudly here instead of silently duplicating rows.
     """
-    table = StreamCandleHistory.__table__
-    values = [
-        {
-            column.name: getattr(record, column.name)
-            for column in table.columns
-            if column.name != "updated_at"
-        }
-        for record in records
-    ]
+    values = [dict(row) for row in rows]
     if not values:
         raise ValueError("candle upsert batch must not be empty")
     if dialect_name == "sqlite":
@@ -271,20 +264,20 @@ async def persist_series_batch(
             raise ValueError(f"candle history lookback is missing for {series!r}")
         history_window_limit(lookbacks[series])
 
-    records: list[StreamCandleHistory] = []
+    records: list[dict[str, Any]] = []
     written_by_series: dict[tuple[str, str], int] = {}
     for series in ordered_series:
-        records_by_start: dict[int, StreamCandleHistory] = {}
+        records_by_start: dict[int, dict[str, Any]] = {}
         written = 0
         for candle in series_candles[series]:
             # Preserve last-input-wins for duplicate starts without an
             # intermediate sort. The global PK sort below handles lock order.
-            records_by_start[candle.start] = _to_record(candle, exchange)
+            records_by_start[candle.start] = _to_row(candle, exchange)
             written += 1
         records.extend(records_by_start.values())
         written_by_series[series] = written
-    records.sort(key=lambda record: (
-        record.exchange, record.product_id, record.timeframe, record.start
+    records.sort(key=lambda row: (
+        row["exchange"], row["product_id"], row["timeframe"], row["start"]
     ))
 
     async with session_factory() as session:
