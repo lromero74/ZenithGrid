@@ -2052,6 +2052,7 @@
         "_close_reference_requirements",
         "_ordered_close_ends",
         "_ready_close_batches",
+        "_record_pass_cost",
         "finalization_telemetry",
         "finalize_ready_candles",
         "pending_series",

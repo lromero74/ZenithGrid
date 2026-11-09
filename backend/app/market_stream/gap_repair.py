@@ -1,12 +1,13 @@
 """Coordinator-bounded public REST backfill for streaming candle repair."""
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.coinbase_api.public_endpoints import get_candles_strict
 from app.coinbase_api.public_market_data import PublicRateLimitError
@@ -63,8 +64,8 @@ class RequirementBackfillResult:
     quiet_windows: dict[tuple[str, str], tuple[int, int]] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class _BackfillPlan:
+class _BackfillPlan(NamedTuple):
+    # NamedTuple: immutable like the former frozen dataclass, but ~4x cheaper to build (hot per-series path).
     product_id: str
     transport_product_id: str
     timeframe: str
@@ -113,6 +114,8 @@ class BoundedCandleBackfill:
             priority=priority,
         )
         self.max_concurrency = max_concurrency
+        # Wall time of the last backfill_requirements planning step (read by finalizer telemetry).
+        self.last_plan_seconds = 0.0
         self.max_requests_per_run = max_requests_per_run
         self.max_requests_per_batch = max_requests_per_batch
         self.request_permit = request_permit
@@ -259,6 +262,7 @@ class BoundedCandleBackfill:
         gap_anchors = gap_anchors or {}
         gap_windows = gap_windows or {}
         prior_candles = prior_candles or {}
+        plan_started = time.perf_counter()
         plans = tuple(
             self._plan_source(
                 product_id,
@@ -270,6 +274,7 @@ class BoundedCandleBackfill:
             )
             for (product_id, timeframe), lookback in sorted(requirements.items())
         )
+        self.last_plan_seconds = time.perf_counter() - plan_started
         if not plans:
             return RequirementBackfillResult({}, (), {}, 0)
         selected, deferred, errors = self._select_backfill_plans(
