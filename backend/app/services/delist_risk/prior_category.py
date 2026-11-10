@@ -10,11 +10,20 @@ _WAS_RE = re.compile(r"\(was ([A-Z_]+)\)")
 REASON_MAX_LEN = 500
 
 
-def parse_prior_category(reason: Optional[str]) -> Optional[str]:
-    """Extract the '(was X)' prior category stored when we flagged the coin."""
+def _trailing_prior_match(reason: Optional[str]) -> Optional["re.Match[str]"]:
+    """The last '(was X)' match, only if it ends the string (the classifier
+    appends it last; an earlier one can come from AI text)."""
     if not reason:
         return None
-    m = _WAS_RE.search(reason)
+    matches = list(_WAS_RE.finditer(reason))
+    if not matches or matches[-1].end() != len(reason):
+        return None
+    return matches[-1]
+
+
+def parse_prior_category(reason: Optional[str]) -> Optional[str]:
+    """Extract the trailing '(was X)' prior category stored when we flagged the coin."""
+    m = _trailing_prior_match(reason)
     return m.group(1) if m else None
 
 
@@ -25,11 +34,8 @@ def replace_trailing_prior(reason: Optional[str], new_prior: str) -> Optional[st
     to refresh) or the result would exceed REASON_MAX_LEN; everything before
     the suffix is preserved byte-for-byte.
     """
-    if not reason:
+    last = _trailing_prior_match(reason)
+    if last is None:
         return None
-    matches = list(_WAS_RE.finditer(reason))
-    if not matches or matches[-1].end() != len(reason):
-        return None
-    last = matches[-1]
     new = f"{reason[:last.start()]}(was {new_prior})"
     return new if len(new) <= REASON_MAX_LEN else None

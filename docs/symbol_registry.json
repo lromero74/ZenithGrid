@@ -4711,6 +4711,7 @@
   "backend/app/services/delist_risk/prior_category.py": {
     "classes": {},
     "functions": [
+      "_trailing_prior_match",
       "parse_prior_category",
       "replace_trailing_prior"
     ]
