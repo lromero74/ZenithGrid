@@ -1,7 +1,8 @@
 # Agent roles and contracts
 
 Every seat in a room has exactly one role: `orchestrator`, `coder`,
-`reviewer` or `standby`. **A room has exactly one orchestrator, ever.** The
+`reviewer` or `standby`. The advisor is deliberately not a seat or role (see
+Advisor below). **A room has exactly one orchestrator, ever.** The
 role map lives in the room's `ROLES` file
 (`~/agent-bridge/rooms/<room>/ROLES`), maintained by the orchestrator with
 the agent-bridge skill's seats script:
@@ -586,6 +587,58 @@ The reviewer must:
    never sit on a pending review. Post findings and the verdict addressed to the
    author, naming the exact sha.
 
+## Advisor (on-demand consult, not a seat)
+
+Purpose: a strong model for the few judgments where being wrong is expensive,
+and never running idle. It is invoked per question with the agent-bridge
+skill's `advise.sh` and exits when done: nothing to watch, no guard, no
+check-in, no `ROLES` entry.
+
+Who: only the orchestrator calls it, and records every consult (task,
+question, advice file, decision, followed or not) in the room log/handoff.
+
+Call it when:
+
+1. Before defining a gate, acceptance test or pass criterion for a
+   long-running or irreversible run: read real first data before starting;
+   the advisor sees the definition and the first sample.
+2. A diagnosis survived one failed attempt, or contradicts the evidence.
+3. A pre-mortem on a risky or irreversible prod change (cutover, flip,
+   migration, restart sequence).
+4. A hunt for fail-open paths in safety-critical gate or trading code before
+   a release.
+5. The human asks.
+
+Do NOT call it for health checks, gates, release mechanics, anything
+scriptable or with a known answer, routine code review (the reviewer's job),
+or a "second opinion" on ordinary work. Never keep one open or warm.
+
+```bash
+advise.sh --room ROOM --task TASK --brief FILE [--model fable] [--max-usd 3]
+advise.sh --report [--room ROOM]     # consult log and counts per day/week
+```
+
+Brief discipline: compact (at most 12000 bytes, enforced): the question, the
+decision at stake, evidence with paths/shas/numbers, what was tried,
+constraints. No transcripts.
+
+Output contract: a five-part answer (recommendation, confidence, what could
+be wrong, what evidence would change the answer, not verified), written to
+`<room>/advice/` and logged in `<room>/advice.log`. It is advisory: the
+orchestrator decides and says so. It is never a GO/NO-GO.
+
+Guards: read-only tools only (Read, Grep, Glob), no prod access, one consult
+at a time per room, default 2 per UTC day (`ADVISOR_MAX_PER_DAY`) and $3 per
+consult (`--max-usd`). Raising either is the human's word. `advise.sh
+--report` shows usage; the orchestrator mentions each consult's cost and
+outcome in its next human status line.
+Consults run in a deliberately lean context (no CLAUDE.md, memory, skills or
+MCP: measured ~6k instead of ~88k tokens), so the brief must be
+self-contained. Actual cost is logged per consult and totalled by `--report`.
+
+Cost note: the advisor model costs a multiple of Sonnet (the model picker
+showed Opus at roughly 2x Sonnet; Fable's multiplier is not documented here).
+
 ## Standby
 
 Owns: nothing. A standby seat holds no duties and owns no work — typically
@@ -621,6 +674,7 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
 | Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) | yes |
 | Audit everyone's contract compliance and cleanup | yes | no | no | no |
 | Release another seat's claims | only with the human's word | no | no | no |
+| Request an advisor consult | yes | no | no | no |
 
 ## Standard room seat model (Louis, 2026-10-31)
 
