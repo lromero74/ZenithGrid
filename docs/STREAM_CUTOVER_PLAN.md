@@ -78,80 +78,109 @@ changes do not make Rust stream cutover ready.
 | Gate | Evidence required | Current status |
 |---|---|---|
 | G0 Shared request ownership and live feed | One cross-process physical Coinbase REST budget for Rust and Python repair/finalization; fresh producer health and advancing close-feed entries; no 429s or duplicate ownership | **Blocked**: Rust health key missing and feed's latest entry was about 9.5h old; shared physical budget not established. Stream-execution ownership is also degraded (1,650 target / 255 active routes, renewal losses, unresolved bot 42 durable-state/lease-TTL mismatch); diagnose without presuming root cause. |
-| G1 Candle agreement | `compare_stream` OHLCV agreement >=99.5% on every timeframe over 24h steady state; explain each remaining mismatch | **Blocked**: sampled histories disagree; parity not proven |
+| G1 Candle agreement (G1a correctness vs Coinbase; G1b decision equivalence is a placeholder) | `g1_recorder verdict` PASS over 24h steady state on the frozen bars below; explain each remaining mismatch | **Blocked**: sampled histories disagree; parity not proven |
 | G2 Feed correctness | Existing producer/consumer tests cover close/amend equivalence, restore, sequence and generation recovery, and stale-feed blocking; verify the exact configurations and test evidence for the release | Implementations and tests exist; gate evidence still must be reviewed on the candidate configuration |
 | G3 Paper canary | External mode on a paper-only trader for 48h: same signals/orders as internal mode within tolerance and zero stale evaluations | **Not started** |
 | G4 Rollback drill | On paper, switch external to internal and back; measure warmup cost and prove no double-writer interval | **Not started** |
 | G5 Live | Live-account cutover after prior gates; keep Python stream available for one release as rollback | **Not started** |
 
-### G1 recorder and verdict
+### G1 recorder and verdict (G1a, schema v4)
 
-`deployment/rust/g1_recorder.py` (stdlib + redis-py, read-only: LRANGE/GET only, no
-Coinbase calls) turns G1 into a measurable 24h verdict. It reuses the loaders in
-`compare_stream.py`.
+**Definition.** G1 is split. **G1a (this section) = candle correctness against Coinbase**,
+measured by `deployment/rust/g1_recorder.py` (stdlib + redis-py; reads Redis with LRANGE/GET
+only; its only network use is the PUBLIC Coinbase candles endpoint inside `run`, never the
+authenticated shared REST budget). **G1b = decision equivalence** (do Rust-built and
+Python-built candles produce the same strategy signals): NOT implemented; the extension
+point is `g1b_decision_equivalence` in the module (TODO). G1b does not gate anything yet.
 
 ```bash
-python3 g1_recorder.py run --out /var/lib/zenithgrid/g1.jsonl --interval 300   # SIGTERM-safe loop
-python3 g1_recorder.py sample --out g1.jsonl                                    # one sample
-python3 g1_recorder.py verdict --in g1.jsonl --hours 24                         # exit 0 pass / 1 fail / 2 insufficient
+python3 g1_recorder.py run     --out /var/lib/zenithgrid/g1.jsonl --interval 300 --truth-interval 3600
+python3 g1_recorder.py sample  --out g1.jsonl [--with-truth]       # one sample
+python3 g1_recorder.py verdict --in g1.jsonl --hours 24            # exit 0 pass / 1 fail / 2 insufficient,
+                                                                   # refused or EXPERIMENTAL
 ```
 
-Redis URL: `--redis-url` or `REDIS_URL` (default `redis://127.0.0.1:6379/0`).
-Agreement per (product, timeframe): matching OHLCV candles / union of candle starts in
-either stream, inside the common window `[max(first starts), min(last starts)]`, so a
-candle present in only one stream counts as a mismatch but warmup-depth tails do not.
-Non-canonical candles are included; canonical-only pooled figures are reported too.
-Pass = every timeframe has pooled agreement >= 99.5% (`--min-pooled`) AND no single
-sample below 97% (`--min-sample`). Exit 2 (fail closed) when there are fewer than
-`--min-samples` (default 200), the sampled span is under 95% of `--hours`, or the
-newest sample is over 30 minutes old. The report lists per-timeframe cause counts
-(`missing-in-rust`, `missing-in-python`, `price-differs`, `volume-differs`) and the top
-`--top` (default 20) recurring (product, start) mismatches with both candles. These
-definitions are pending Louis's confirmation; every threshold is a flag or constant.
-Each sample reads only the newest `--tail` (default 120) candles per series.
+**Why the original 24 h G1 was invalid (verified facts).** (1) Both builders build only 1m
+from ticks and roll 3m/5m/15m/1h/6h/1d up from 1m (Coinbase-native slow candles only behind
+`STREAM_NATIVE_CANONICAL`, off in prod). (2) Candles compared shortly after close were caught
+mid-finalization: an AVAX 15m volume read 8,972 in Rust at sample time and 7,240.74 later,
+equal to Python and to Coinbase's native 15m. (3) Coinbase's own 1m candles sum to about
+26-28% MORE volume than its native 15m, so the oracle must be Coinbase's candle of the same
+native timeframe, never a roll-up of Coinbase 1m. (4) The expected series set changed
+mid-run (466 -> 252) when bots were stopped, mixing populations. (5) The examples were the 20
+newest-start mismatches per timeframe (alphabetical tie-break), so age and concentration
+were unmeasurable. (6) `x` = synthetic (no-trade fill), `xn`/`xt` = synthetic/total child
+counts, `e` = exchange-native; the old `n == 0` canonical test cannot tell native from
+REST-rolled candles.
 
-**Coverage rule.** Every sample also records, per timeframe over all required series,
-`series_expected`, `series_missing_rust`, `series_missing_python`, `series_no_overlap` and
-`series_both_empty` (reported only). Coverage = 1 - (missing_rust + missing_python +
-no_overlap) / (series with data on at least one side); it must be >= 99.5%
-(`--min-coverage`) per timeframe, so a product Rust never subscribes to cannot hide behind
-the candle agreement figure. A required timeframe with no comparable candle in the window
-fails with reason `never compared`. Old v1 sample lines (no coverage fields) are still
-read; if no sample in the window has them the verdict is `insufficient`.
+**DELIBERATE REDEFINITION (advisor consult, 2026-11-10).** The Python incumbent is not a
+valid oracle: ground truth showed it is often wrong against Coinbase (1m volume TRUMP py 66.1 vs
+Coinbase 6.45 with Rust exact; 1d Python off 0.2-1.6% with Rust exact), so a correct Rust can
+never pass an exact-equality-to-Python gate. Rust-vs-Python agreement and the clock-hour rule
+are therefore INFORMATIONAL: reported per timeframe as `incumbent_divergence` (pooled
+agreement, divergence, worst hour, causes, by age bucket and provenance) and never add a fail
+reason or change the exit code. **G1a pass is NECESSARY, NOT SUFFICIENT for the flip:** the
+incumbent divergence figure is the input to G1b (decision/signal equivalence, still a stub),
+because the Python trader would see candles that differ from today's by that amount.
+**Expect G1a to FAIL on 5m, 15m, 1h and 6h** until native-canonical slow candles are wired in
+Rust (and enabled in Python): both builders roll those timeframes up from 1m
+(`STREAM_NATIVE_CANONICAL` is off) and they measured 0.1-0.9% away from Coinbase's native
+candles. That failure is real, not a recorder defect.
 
-**Stalls and recording gaps (fail closed).** Per series, a stalled stream cannot hide
-behind the common window: if the two newest candle starts differ by more than
-`--max-lag-intervals` (default 3) timeframe intervals, or either newest start trails the
-sample time by more than that plus one interval, the series is `series_lagging` (a
-coverage hole) and the leading stream's candles beyond the other's newest start are added
-to the union as mismatches (`lag_candles`). Rust trailing by one interval (normal close
-lateness) is healthy. The verdict is `insufficient` if two consecutive samples are more
-than `--max-gap-seconds` apart (default max(3 x median gap, 1800 s); reason `recording gap
-of Xh at <ts>`) or any hour bucket of the window has no sample (`no samples in hour N`).
-Series with data on neither side are excluded from "expected" by design (reported as
-`series_both_empty`). Two recorders appending to one file are not supported (the gap check
-does not dedupe); `run` takes an `flock` on `--out` and a second recorder exits 2.
-Samples are v3 (v1/v2 lines stay readable). Each sample loads and aggregates `--chunk`
-(default 250) series per Redis pipeline and frees the raw lists before the next chunk;
-measured by the reviewer at chunk=250: 3.15 s per sample, +184 MB peak RSS, concurrent
-Redis PING max 41 ms (the all-at-once load was about 0.5 GB with a long head-of-line stall). The recorded output is identical for any chunk size.
+**Pass bars (frozen in the module before any data; flags may only tighten them).** Relaxing
+one needs `--experimental`, and then the verdict prints EXPERIMENTAL and exits 2 whatever the
+result. Over the window (default 24 h; at least `MIN_SAMPLES` = 200 samples spanning >= 95%
+of it; no recording gap; series universe constant):
 
-**Limits and fail-closed rules.** Lag tolerance of <= 3 intervals is by design. When both
-streams stall together on a slow timeframe (for example ONE_DAY) it is only detected once
-the newest candle trails `now` by more than max-lag + 1 intervals. A timeframe name the
-recorder does not know (`TF_SECONDS`, a copy of `candle_utils.TIMEFRAME_MAP` guarded by a
-drift test; ONE_MONTH is the app's 30-day approximation) is counted as a lagging hole and
-fails with reason `unknown timeframe X`. Any windowed sample recorded by an older recorder
-(v < 3, no lag fields) makes the verdict `insufficient` ("N samples predate lag detection;
-start the 24h run on a fresh file"); such lines are still readable. The flock covers `run`
-only: a manual `sample` on the live file bypasses it, so never run one against that file.
+- Series coverage >= 0.995 (`MIN_COVERAGE`): Rust must have the series. (Rust-vs-Python exact
+  agreement is informational only, see above.)
+- Ground truth, for each timeframe Coinbase serves natively (1m, 5m, 15m, 1h, 6h, 1d; 3m, 10m
+  and 4h have no native candle and are skipped): at least 100 candles scored
+  (`MIN_TRUTH_COMPARED`, else insufficient); Rust within 1 price tick on o/h/l/c
+  (`TRUTH_PRICE_TICKS`) and 0.1% on volume (`TRUTH_VOLUME_REL`) of Coinbase's candle of the same
+  timeframe in >= 0.995 of them (`TRUTH_MIN_AGREE`); and Rust >= Python - 0.5 pp
+  (`RUST_VS_PY_MARGIN`) on the same candles.
+- Recorder parameters weaker than the constants (`--settle-*`, `--max-lag-intervals`) mark the
+  verdict EXPERIMENTAL.
 
-**Known property of "pooled".** Each sample reads the newest `--tail` candles (default 120),
-and samples are 300 s apart, so pooled agreement is not a count of unique candles. A 1m
-candle stays in the tail for 2h and is counted in about 24 samples; a 5m candle in about
-120; 15m and longer timeframes hold their 120 candles across essentially every sample
-(about 288 per 24h), so the same recent candles are re-counted each time. Persistent
-mismatches are therefore weighted by how long they remain in the tail.
+**Settled candles.** A candle counts only once it closed at least `SETTLE_1M_SECONDS` = 600
+(1m) or `SETTLE_PERIODS` = 2 candle periods (slower timeframes) ago; younger candles are
+excluded from pass/fail and only counted (`live`). The informational Rust-vs-Python agreement is over the common window of the
+two streams: matches / union of settled starts; a settled candle in only one stream counts as a
+mismatch there.
+
+**Recorded per sample (v4).** Counters by candle-age bucket (<10m, 10-30m, 30-60m, 1-6h, >6h)
+for matches / price_diff / volume_diff / missing; provenance per side (native `e`, synthetic
+`x`, partial `xn>0`, rest `n==0`, live) in counters and examples; price differences in ticks
+(tick = 10^-d, d = most decimals in the candles' o/h/l/c strings, a documented heuristic) with a
+0 / 1 / 2-5 / 6-20 / >20 histogram; a seeded RANDOM reservoir of mismatches (`--examples`,
+`--seed`) with age and both candles; convergence tracking of up to 200 candles that mismatched
+at first sight, re-compared each sample, time-to-agreement or still-open after
+`--convergence-hours` persisted in `<out>.convergence.json`; the two lag rules counted
+separately (`series_lag_stale`: newest candle trails now by > `--max-lag-intervals`;
+`series_lag_diverged`: the streams' newest candles differ by more than that); and
+`series_expected` plus a stable `universe_hash` of the expected series set.
+
+**Ground truth inside `run`.** Once per `--truth-interval` (3600 s): up to `--truth-per-tf`
+(20) random settled candles present in both streams per native timeframe, at most
+`--truth-max-requests` (80) public requests per round about 0.3 s apart; a 429 or any error
+ends the round and is recorded. Rust-vs-Coinbase and Python-vs-Coinbase agreement are reported
+on the same candles, per timeframe and per provenance class.
+
+**Verdict rules.** `verdict` refuses samples that are not schema v4 or that mix versions
+(exit 2, start a fresh file). It evaluates the longest window with a constant universe hash and
+is insufficient (exit 2) with a clear reason when that window is shorter than 95% of `--hours`;
+`--allow-universe-change` evaluates the whole window but marks it EXPERIMENTAL. It is also
+insufficient when the newest sample is over 30 minutes old, when consecutive samples are more
+than `--max-gap-seconds` apart (default max(3 x median gap, 1800 s)), or when an hour bucket has
+no sample. `run` takes an `flock` on `--out`: one recorder per file. Each sample loads and
+aggregates `--chunk` (default 250) series per Redis pipeline and reads only the newest `--tail`
+(default 120) candles per series.
+
+**Limits.** Truth candles are drawn from the newest `--tail` candles, so 6h/1d truth needs
+2+ candle periods of history; repeated rounds can re-pick the same candle (not independent).
+The tick size is inferred from price strings. Timeframes with no native Coinbase candle
+(3m, 10m, 4h) get stream agreement only.
 
 ## Next steps
 

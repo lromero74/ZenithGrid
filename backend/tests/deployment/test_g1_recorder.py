@@ -17,6 +17,7 @@ SCRIPT = SCRIPT_DIR / "g1_recorder.py"
 PY = "zenith:market-stream:candle-history"
 RS = "zenith:market-stream-rs:candle-history"
 NOW = 1_800_000_000.0
+NOSETTLE = {"settle_1m": 0, "settle_periods": 0}  # sample every candle, not only settled ones
 
 
 def _load(name):
@@ -97,7 +98,7 @@ def snapshot(r):
 
 def sample(r, tmp_path, **kw):
     out = tmp_path / "g1.jsonl"
-    rec = g1.take_sample(r, str(out), now=NOW, **kw)
+    rec = g1.take_sample(r, str(out), now=NOW, **{**NOSETTLE, **kw})
     return rec["per_timeframe"]["ONE_MINUTE"], out
 
 
@@ -150,7 +151,7 @@ class TestAgreement:
         before = snapshot(r)
         size = r.dbsize()
         _, out = sample(r, tmp_path)
-        g1.take_sample(r, str(out), now=NOW + 300)
+        g1.take_sample(r, str(out), now=NOW + 300, **NOSETTLE)
         assert snapshot(r) == before and r.dbsize() == size
         lines = out.read_text().splitlines()
         assert len(lines) == 2
@@ -173,12 +174,22 @@ class TestAgreement:
         assert json.loads(line)["examples_dropped"] is True
 
 
-def rec(ts, matches, union, cov=True, version=None, **extra):
+def rec(ts, matches, union, cov=True, version=None, truth=None, uhash="u1", **extra):
     row = {"matches": matches, "union": union, **extra}
     if cov:
         row = {"series_expected": 10, "series_missing_rust": 0, "series_missing_python": 0,
                "series_no_overlap": 0, "series_both_empty": 0, "series_lagging": 0, "lag_candles": 0, **row}
-    return {"v": version if version is not None else (3 if cov else 1), "ts": ts, "per_timeframe": {"ONE_MINUTE": row}}
+    out = {"v": version if version is not None else 4, "ts": ts, "universe_hash": uhash,
+           "per_timeframe": {"ONE_MINUTE": row}}
+    if truth is not None:
+        out["truth"] = {"by_timeframe": {"ONE_MINUTE": truth}}
+    return out
+
+
+def tr(compared=2, rust_ok=None, python_ok=None):
+    """One sample's ground-truth tally for ONE_MINUTE."""
+    return {"compared": compared, "rust_ok": compared if rust_ok is None else rust_ok,
+            "python_ok": compared if python_ok is None else python_ok}
 
 
 def series(n=100, hours=24, matches=1000, union=1000, **kw):
@@ -187,7 +198,7 @@ def series(n=100, hours=24, matches=1000, union=1000, **kw):
 
 
 def ev(samples, **kw):
-    args = dict(now=NOW, hours=24, min_samples=50, min_pooled=0.995, min_sample=0.97, top_n=20)
+    args = dict(now=NOW, hours=24, min_samples=50, top_n=20, require_truth=False)
     args.update(kw)
     return g1.evaluate(samples, **args)
 
@@ -199,17 +210,20 @@ class TestVerdict:
         rep = ev(s)
         assert rep["verdict"] == "pass" and rep["per_timeframe"]["ONE_MINUTE"]["pass"]
 
-    def test_fail_on_pooled_below(self):
-        rep = ev(series(matches=990))  # 99.0% everywhere, no sample below 97%
-        assert rep["verdict"] == "fail" and rep["failed_timeframes"] == ["ONE_MINUTE"]
+    def test_rust_python_agreement_is_informational_not_a_gate(self):
+        rep = ev(series(matches=700))  # Rust differs from the incumbent on 30% of candles
+        inc = rep["per_timeframe"]["ONE_MINUTE"]["incumbent_divergence"]
+        assert rep["verdict"] == "pass" and rep["failed_timeframes"] == []
+        assert inc["pooled_agreement"] == pytest.approx(0.7) and inc["divergence"] == pytest.approx(0.3)
 
-    def test_fail_on_one_bad_sample(self):
+    def test_bad_hour_is_reported_but_does_not_gate(self):
         s = series(n=1000, matches=10000, union=10000)
-        s[500] = rec(s[500]["ts"], 90, 100)  # 90% sample, pooled ~100%
-        rep = ev(s, min_samples=50)
-        assert rep["verdict"] == "fail"
-        assert rep["per_timeframe"]["ONE_MINUTE"]["pooled"] > 0.995
-        assert rep["per_timeframe"]["ONE_MINUTE"]["worst_sample"] == 0.9
+        bad_hour = int(s[500]["ts"] // 3600)
+        s = [rec(x["ts"], 9000, 10000) if int(x["ts"] // 3600) == bad_hour else x for x in s]
+        rep = ev(s)
+        inc = rep["per_timeframe"]["ONE_MINUTE"]["incumbent_divergence"]
+        assert rep["verdict"] == "pass"
+        assert inc["worst_hour"] == pytest.approx(0.9) and inc["worst_hour_ts"] == bad_hour * 3600
 
     def test_insufficient_too_few_samples(self):
         assert ev(series(n=10))["verdict"] == "insufficient"
@@ -239,7 +253,7 @@ class TestVerdict:
         samples, bad = g1.read_samples(str(f))
         assert len(samples) == 1 and bad == 3
         assert ev(samples, min_samples=1, hours=0.0001, now=1)["malformed_lines_skipped"] == 0
-        assert g1.evaluate(samples, 1, 1, 1, .995, .97, 20, bad)["malformed_lines_skipped"] == 3
+        assert g1.evaluate(samples, 1, 1, 1, 20, bad)["malformed_lines_skipped"] == 3
 
 
 class TestCoverage:
@@ -282,7 +296,7 @@ class TestCoverage:
         require(r, [("A-USD", "ONE_MINUTE"), ("A-USD", "FOUR_HOUR")])
         seed(r, "A-USD", "ONE_MINUTE", range(0, 600, 60), range(0, 600, 60))
         seed(r, "A-USD", "FOUR_HOUR", range(0, 14400 * 3, 14400), [])
-        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)
+        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, **NOSETTLE)
         assert rec_["per_timeframe"]["FOUR_HOUR"]["union"] == 0
         samples = []
         for s in series():
@@ -292,28 +306,20 @@ class TestCoverage:
         assert rep["verdict"] == "fail" and "FOUR_HOUR" in rep["failed_timeframes"]
         assert "never compared" in rep["per_timeframe"]["FOUR_HOUR"]["fail_reasons"]
 
-    def test_v1_lines_without_coverage_fields_are_insufficient(self):
-        rep = ev([rec(s["ts"], 1000, 1000, cov=False) for s in series()])
-        assert rep["verdict"] == "insufficient" and "samples lack coverage fields" in rep["reasons"]
+    def test_old_schema_samples_are_insufficient(self):
+        for v in (1, 2, 3):
+            rep = ev([rec(x["ts"], 1000, 1000, version=v) for x in series(n=288)])
+            assert rep["verdict"] == "insufficient"
+            assert any(f"schema v{v}" in x and "fresh file" in x for x in rep["reasons"])
 
-    def test_mixed_v1_window_is_insufficient(self):
-        s = series()
-        s[0] = rec(s[0]["ts"], 1000, 1000, cov=False)
+    def test_mixing_v3_and_v4_is_refused(self):
+        s = series(n=288)
+        s[5] = rec(s[5]["ts"], 1000, 1000, version=3)
         rep = ev(s)
         assert rep["verdict"] == "insufficient"
-        assert any("1 samples predate lag detection" in x for x in rep["reasons"])
+        assert any("mixed schema versions [3, 4]" in x for x in rep["reasons"])
 
-    def test_288_v2_samples_are_insufficient_not_pass(self):
-        rep = ev([rec(s["ts"], 1000, 1000, version=2) for s in series(n=288)])
-        assert rep["verdict"] == "insufficient"
-        assert any("288 samples predate lag detection" in x and "fresh file" in x for x in rep["reasons"])
-
-    def test_mixed_v2_and_v3_is_insufficient(self):
-        s = series(n=288)
-        s[5] = rec(s[5]["ts"], 1000, 1000, version=2)
-        assert ev(s)["verdict"] == "insufficient"
-
-    def test_all_v3_is_evaluated(self):
+    def test_all_v4_is_evaluated(self):
         assert ev(series(n=288))["verdict"] == "pass"
 
 
@@ -327,10 +333,11 @@ class TestLag:
         self._tail(r, 120, 60)
         t, _ = sample(r, tmp_path, tail=0)
         assert (t["series_lagging"], t["lag_candles"], t["matches"], t["union"]) == (1, 60, 60, 120)
+        assert (t["series_lag_diverged"], t["series_lag_stale"]) == (1, 0)
         rep = ev(series(matches=t["matches"], union=t["union"], series_expected=1, series_lagging=1))
         assert rep["verdict"] == "fail"
         reasons = " ".join(rep["per_timeframe"]["ONE_MINUTE"]["fail_reasons"])
-        assert "pooled" in reasons and "coverage" in reasons
+        assert "coverage" in reasons and "pooled" not in reasons
 
     def test_rust_trailing_one_interval_is_healthy(self, r, tmp_path):
         self._tail(r, 120, 119)
@@ -358,7 +365,7 @@ class TestUnknownTimeframe:
         require(r, [("A-USD", "ONE_FORTNIGHT")])
         starts = [NOW - (10 - i) * 60 for i in range(10)]
         seed(r, "A-USD", "ONE_FORTNIGHT", starts, starts)
-        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)
+        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, **NOSETTLE)
         t = rec_["per_timeframe"]["ONE_FORTNIGHT"]
         assert t["series_lagging"] == 1 and t["unknown_timeframe"] is True
         samples = [{**x, "per_timeframe": {"ONE_FORTNIGHT": {**t, "series_expected": 1}}} for x in series()]
@@ -370,7 +377,7 @@ class TestUnknownTimeframe:
         require(r, [("A-USD", "TEN_MINUTE")])
         starts = [NOW - (10 - i) * 600 for i in range(10)]
         seed(r, "A-USD", "TEN_MINUTE", starts, starts)
-        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)["per_timeframe"]["TEN_MINUTE"]
+        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, **NOSETTLE)["per_timeframe"]["TEN_MINUTE"]
         assert t["series_lagging"] == 0 and not t.get("unknown_timeframe")
 
     def test_tf_seconds_matches_app_timeframe_map(self):
@@ -413,7 +420,8 @@ class TestChunking:
                  if i % 3 == 0 else None)
         out = {}
         for chunk in (1, 7, 100000):
-            out[chunk] = g1.take_sample(r, str(tmp_path / f"c{chunk}.jsonl"), now=NOW, chunk=chunk, examples=5)
+            out[chunk] = g1.take_sample(r, str(tmp_path / f"c{chunk}.jsonl"), now=NOW, chunk=chunk, examples=5,
+                                        **NOSETTLE)
         assert out[1] == out[7] == out[100000]
         assert out[1]["per_timeframe"]["ONE_MINUTE"]["union"] > 0
 
@@ -462,11 +470,11 @@ class TestCli:
 
     def test_verdict_pass_and_fail_exit_codes(self, tmp_path):
         now = time.time()
-        for name, matches, code in (("ok", 1000, 0), ("bad", 900, 1)):
+        for name, truth, code in (("ok", tr(2), 0), ("bad", tr(2, rust_ok=1, python_ok=1), 1)):
             f = tmp_path / f"{name}.jsonl"
-            f.write_text("".join(json.dumps(rec(now - 3600 * 24 + i * 864, matches, 1000)) + "\n"
-                                 for i in range(101)))
-            p = self._run("verdict", "--in", str(f), "--hours", "24", "--min-samples", "50", "--now", str(now))
+            f.write_text("".join(json.dumps(rec(now - 3600 * 24 + i * 345.6, 1000, 1000, truth=truth)) + "\n"
+                                 for i in range(251)))
+            p = self._run("verdict", "--in", str(f), "--hours", "24", "--now", str(now))
             assert p.returncode == code, p.stderr
             assert "G1 verdict" in p.stderr
 
@@ -502,3 +510,482 @@ class TestCompareStreamUnchanged:
         seed(r, "A-USD", "ONE_MINUTE", range(0, 300, 60), range(0, 300, 60))
         lists = cs.load_histories(r, [("A-USD", "ONE_MINUTE")], tail=2)
         assert [len(lists[0]), len(lists[1])] == [2, 2]
+
+
+# ------------------------------------------------------------------ v4 (G1a)
+
+def cb_row(start, o="10", h="11", low="9", c="10", q="5"):
+    return {"start": str(start), "open": o, "high": h, "low": low, "close": c, "volume": q}
+
+
+def aligned(tf_secs, ks):
+    return [NOW - tf_secs * k for k in ks]
+
+
+class TestSettleAge:
+    def test_young_one_minute_candles_are_live_not_compared(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = aligned(60, range(1, 31))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts, rs_over={starts[0]: candle(starts[0], "99")})
+        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)["per_timeframe"]["ONE_MINUTE"]
+        # settled iff start + 60 + 600 <= NOW  ->  k >= 11 -> 20 settled, 10 live; the young mismatch is excluded
+        assert (t["union"], t["live"], t["matches"], t["price_diff"]) == (20, 10, 20, 0)
+
+    def test_slower_timeframes_settle_after_two_periods(self, r, tmp_path):
+        require(r, [("A-USD", "FIVE_MINUTE")])
+        starts = aligned(300, range(1, 11))
+        seed(r, "A-USD", "FIVE_MINUTE", starts, starts)
+        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)["per_timeframe"]["FIVE_MINUTE"]
+        assert (t["union"], t["live"]) == (8, 2)  # start + 300 + 600 <= NOW -> k >= 3
+
+    def test_flags_override_the_constants(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = aligned(60, range(1, 31))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts)
+        t = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, settle_1m=60)["per_timeframe"]["ONE_MINUTE"]
+        assert (t["union"], t["live"]) == (29, 1)
+
+    def test_constants_are_the_documented_ones(self):
+        assert (g1.SETTLE_1M_SECONDS, g1.SETTLE_PERIODS) == (600, 2)
+
+
+class TestAgeBuckets:
+    def test_bucket_edges(self):
+        assert [g1.age_bucket(a) for a in (0, 599, 600, 1799, 1800, 3599, 3600, 21599, 21600, 10 ** 6)] == [
+            "lt10m", "lt10m", "10-30m", "10-30m", "30-60m", "30-60m", "1-6h", "1-6h", "gt6h", "gt6h"]
+
+    def test_counters_per_age_bucket(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        ks = (1, 21, 41, 101, 500)  # candle age = 60 * (k - 1): 0s, 20m, 40m, 100m, ~8.3h
+        starts = sorted(aligned(60, ks))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts,
+             rs_over={s: candle(s, "99") for s in starts if s != starts[-1]})  # newest (k=1) matches
+        t, _ = sample(r, tmp_path)
+        age = t["age"]
+        assert age["lt10m"] == {"matches": 1, "price_diff": 0, "volume_diff": 0, "missing": 0}
+        for bucket in ("10-30m", "30-60m", "1-6h", "gt6h"):
+            assert age[bucket]["price_diff"] == 1 and age[bucket]["matches"] == 0
+
+    def test_missing_counted_in_its_bucket(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, (1, 21, 41)))
+        seed(r, "A-USD", "ONE_MINUTE", starts, [s for s in starts if s != starts[1]])
+        t, _ = sample(r, tmp_path)
+        assert t["age"]["10-30m"]["missing"] == 1  # the middle start is k=21: age 1200 s
+
+
+class TestProvenance:
+    def test_classes(self):
+        P = g1.provenance
+        assert P({"e": True, "x": False}) == "native"
+        assert P({"x": True}) == "synthetic"
+        assert P({"x": False, "xn": 2, "xt": 5, "n": 0}) == "partial"
+        assert P({"x": False, "xn": 0, "xt": 5, "n": 0}) == "rest"
+        assert P({"x": False, "xn": 0, "xt": 5, "n": 9}) == "live"
+
+    def test_counted_per_side_and_in_examples(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        s0, s1 = sorted(aligned(60, (50, 51)))
+        nat = json.dumps({"v": 2, "s": s0, "o": "10", "h": "11", "l": "9", "c": "10", "q": "5", "n": 0, "x": False,
+                          "xn": 0, "xt": 0, "e": True})
+        seed(r, "A-USD", "ONE_MINUTE", [s0, s1], [s0, s1], py_over={s0: nat}, rs_over={s1: candle(s1, "99")})
+        t, _ = sample(r, tmp_path)
+        assert t["prov"]["python"]["native"] == {"n": 1, "mismatch": 0}
+        assert t["prov"]["rust"]["live"] == {"n": 2, "mismatch": 1}
+        assert t["examples"][0]["prov"] == {"python": "live", "rust": "live"}
+
+
+class TestRandomExamples:
+    def _mismatching(self, r, n=100):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, range(20, 20 + n)))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts, rs_over={s: candle(s, "99") for s in starts})
+        return starts
+
+    def test_seeded_reproducible_and_not_newest_first(self, r, tmp_path):
+        starts = self._mismatching(r)
+        a = g1.take_sample(r, str(tmp_path / "a.jsonl"), now=NOW, examples=10, seed=1, **NOSETTLE)
+        b = g1.take_sample(r, str(tmp_path / "b.jsonl"), now=NOW, examples=10, seed=1, **NOSETTLE)
+        c = g1.take_sample(r, str(tmp_path / "c.jsonl"), now=NOW, examples=10, seed=2, **NOSETTLE)
+        ex = lambda rec_: [e["start"] for e in rec_["per_timeframe"]["ONE_MINUTE"]["examples"]]  # noqa: E731
+        assert ex(a) == ex(b) and ex(a) != ex(c)
+        assert len(ex(a)) == 10 and set(ex(a)) <= set(starts)
+        assert sorted(ex(a)) != sorted(starts, reverse=True)[:10]  # not the newest 10
+        assert sorted(ex(a)) != starts[:10]                          # not the alphabetical first 10
+        assert a["per_timeframe"]["ONE_MINUTE"]["mismatches_total"] == 100
+
+    def test_examples_carry_age_and_both_candles(self, r, tmp_path):
+        self._mismatching(r, 5)
+        e = g1.take_sample(r, str(tmp_path / "a.jsonl"), now=NOW, examples=3,
+                           **NOSETTLE)["per_timeframe"]["ONE_MINUTE"]["examples"][0]
+        assert e["age_s"] == NOW - (e["start"] + 60) and e["python"]["c"] == "10" and e["rust"]["c"] == "99"
+        assert e["ticks"] == 89
+
+
+class TestTicks:
+    def test_decimals_and_tick_size(self):
+        assert cs.decimals("31.5") == 1 and cs.decimals("7") == 0 and cs.decimals("0.00001234") == 8
+        assert cs.tick_size({"o": "10.123", "h": "10.5", "l": "9", "c": "10"}) == cs.tick_size(
+            {"o": "10.123", "h": "10.1", "l": "9", "c": "10"}) == cs.Decimal("0.001")
+
+    def test_three_decimal_prices(self):
+        a = {"o": "10.123", "h": "10.200", "l": "10.000", "c": "10.123"}
+        b = {**a, "c": "10.125"}
+        assert cs.price_diff_ticks(a, a) == 0 and cs.price_diff_ticks(a, b) == 2
+
+    def test_eight_decimal_prices(self):
+        a = {"o": "0.00001234", "h": "0.00001300", "l": "0.00001200", "c": "0.00001234"}
+        assert cs.price_diff_ticks(a, {**a, "c": "0.00001235"}) == 1
+        assert cs.price_diff_ticks(a, {**a, "h": "0.00001400"}) == 100
+
+    def test_unparsable_price_is_none(self):
+        bad, ok = {"o": "x", "h": "1", "l": "1", "c": "1"}, {"o": "1", "h": "1", "l": "1", "c": "1"}
+        assert cs.price_diff_ticks(bad, ok) is None
+
+    def test_histogram_buckets(self):
+        assert [g1.tick_bucket(n) for n in (0, 1, 2, 5, 6, 20, 21, None)] == [
+            "0", "1", "2-5", "2-5", "6-20", "6-20", ">20", ">20"]
+
+    def test_sample_histogram(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, range(20, 24)))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts, rs_over={
+            starts[1]: candle(starts[1], "99"), starts[2]: candle(starts[2], "10", o="10.5")})
+        t, _ = sample(r, tmp_path)
+        assert t["ticks"] == {"0": 2, "1": 0, "2-5": 1, "6-20": 0, ">20": 1}  # 10 vs 10.5 = 5 ticks
+        assert t["price_diff"] == 2
+
+    def test_ohlcv_close_tolerances(self):
+        a = {"o": "10.123", "h": "10.2", "l": "10.0", "c": "10.123", "q": "1000"}
+        assert cs.ohlcv_close(a, {**a, "c": "10.124"}) and not cs.ohlcv_close(a, {**a, "c": "10.125"})
+        assert cs.ohlcv_close(a, {**a, "q": "1000.9"}) and not cs.ohlcv_close(a, {**a, "q": "1002"})
+
+
+class TestConvergence:
+    def test_time_to_agreement_via_samples(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, range(30, 40)))
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts, rs_over={starts[3]: candle(starts[3], "99")})
+        out = str(tmp_path / "g.jsonl")
+        first = g1.take_sample(r, out, now=NOW, **NOSETTLE)
+        assert first["convergence"]["open"] == 1 and first["convergence"]["agreed"] == 0
+        r.lset(f"{RS}:A-USD:ONE_MINUTE", 3, candle(starts[3]))  # rust heals
+        second = g1.take_sample(r, out, now=NOW + 3600, **NOSETTLE)
+        conv = second["convergence"]
+        assert (conv["open"], conv["agreed"], conv["tta_median"], conv["tta_max"]) == (0, 1, 3600, 3600)
+
+    def test_still_open_after_horizon_and_bounded(self, tmp_path):
+        c = g1.Convergence(str(tmp_path / "c.json"), horizon_seconds=7200)
+        c.observe("A-USD", "ONE_MINUTE", {}, {}, list(range(0, 300 * 60, 60)), NOW)
+        assert c.summary()["open"] == 200  # bounded
+        c.observe("A-USD", "ONE_MINUTE", {}, {}, [], NOW + 7201)
+        s = c.summary()
+        assert (s["open"], s["still_open"]) == (0, 200)
+        assert len(c.state["closed"]) <= g1.CONVERGENCE_MAX_CLOSED
+
+    def test_state_persists(self, tmp_path):
+        path = str(tmp_path / "c.json")
+        a = g1.Convergence(path)
+        a.observe("A-USD", "ONE_MINUTE", {}, {}, [60], NOW)
+        a.save()
+        assert g1.Convergence(path).summary()["open"] == 1
+
+
+class TestSeparateLagRules:
+    def test_both_stale_only_stale_counts(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = [NOW - 600 * 60 - (50 - i) * 60 for i in range(50)]
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts)
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lag_stale"], t["series_lag_diverged"], t["series_lagging"]) == (1, 0, 1)
+
+    def test_streams_differ_only_diverged_counts(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = [NOW - (120 - i) * 60 for i in range(120)]
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts[:100])
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lag_stale"], t["series_lag_diverged"], t["series_lagging"]) == (0, 1, 1)
+
+    def test_healthy_counts_neither(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = [NOW - (120 - i) * 60 for i in range(120)]
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts[:119])
+        t, _ = sample(r, tmp_path, tail=0)
+        assert (t["series_lag_stale"], t["series_lag_diverged"], t["series_lagging"]) == (0, 0, 0)
+
+
+class TestUniverse:
+    def test_hash_is_order_independent_and_recorded(self, r, tmp_path):
+        assert g1.universe_hash([("B", "X"), ("A", "X")]) == g1.universe_hash([("A", "X"), ("B", "X")])
+        assert g1.universe_hash([("A", "X")]) != g1.universe_hash([("A", "X"), ("B", "X")])
+        require(r, [("A-USD", "ONE_MINUTE"), ("B-USD", "ONE_MINUTE")])
+        seed(r, "A-USD", "ONE_MINUTE", range(0, 300, 60), range(0, 300, 60))
+        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, **NOSETTLE)
+        assert rec_["v"] == 4 and rec_["series_expected"] == 2
+        assert rec_["universe_hash"] == g1.universe_hash([("A-USD", "ONE_MINUTE"), ("B-USD", "ONE_MINUTE")])
+
+    def _changing(self, change_at=0.5):
+        s = series(n=288)
+        cut = s[int(len(s) * change_at)]["ts"]
+        return [rec(x["ts"], 1000, 1000, uhash="u1" if x["ts"] < cut else "u2") for x in s]
+
+    def test_changed_universe_is_insufficient_exit2_semantics(self):
+        rep = ev(self._changing())
+        assert rep["verdict"] == "insufficient" and rep["universe_changes"] == 1
+        assert any("universe changed" in x and "longest constant-universe window" in x for x in rep["reasons"])
+
+    def test_allow_universe_change_marks_experimental(self):
+        rep = ev(self._changing(), allow_universe_change=True)
+        assert rep["verdict"] == "pass" and rep["experimental"] is True
+
+    def test_long_enough_constant_run_is_evaluated(self):
+        s = series(n=288)
+        s[0] = rec(s[0]["ts"], 1000, 1000, uhash="old")  # one stray sample at the very start
+        rep = ev(s)
+        assert rep["verdict"] == "pass" and rep["universe_changes"] == 1 and not rep["experimental"]
+
+
+def _stub(calls, behaviour=None):
+    def fetch(product, tf, start, end):
+        calls.append((product, tf, start, end))
+        if behaviour:
+            behaviour(len(calls))
+        return [cb_row(start)]
+    return fetch
+
+
+class TestGroundTruth:
+    def _setup(self, r):
+        pairs = [("A-USD", "ONE_MINUTE"), ("A-USD", "FIVE_MINUTE")]
+        require(r, pairs)
+        for _p, tf in pairs:
+            secs = cs.NATIVE_SECONDS[tf]
+            starts = sorted(aligned(secs, range(10, 60)))
+            seed(r, "A-USD", tf, starts, starts)
+        return pairs
+
+    def _truth(self, r, tmp_path, fetch, **cfg):
+        sleeps = []
+        conf = {"per_tf": 20, "max_requests": 80, "interval": 0.3, "fetch": fetch, "sleep": sleeps.append, **cfg}
+        rec_ = g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW, truth=conf)
+        return rec_["truth"], sleeps
+
+    def test_samples_per_timeframe_and_paces_requests(self, r, tmp_path):
+        self._setup(r)
+        calls = []
+        truth, sleeps = self._truth(r, tmp_path, _stub(calls), per_tf=5)
+        assert truth["requests"] == len(calls) == 10 and truth["error"] is None
+        assert {tf: v["compared"] for tf, v in truth["by_timeframe"].items()} == {"ONE_MINUTE": 5, "FIVE_MINUTE": 5}
+        assert sleeps == [0.3] * 9
+        for _p, tf, start, end in calls:  # NATIVE granularity of the SAME candle, one candle per request
+            assert end - start == cs.NATIVE_SECONDS[tf]
+
+    def test_max_requests_is_respected(self, r, tmp_path):
+        self._setup(r)
+        calls = []
+        truth, _ = self._truth(r, tmp_path, _stub(calls), max_requests=7)
+        assert truth["requests"] == len(calls) == 7
+
+    def test_429_stops_the_round_and_is_recorded(self, r, tmp_path):
+        self._setup(r)
+        calls = []
+
+        def boom(n):
+            if n == 3:
+                raise cs.RateLimited()
+        truth, _ = self._truth(r, tmp_path, _stub(calls, boom))
+        assert len(calls) == 3 and truth["rate_limited"] is True and truth["error"] == "http-429"
+
+    def test_any_error_stops_the_round_and_is_recorded(self, r, tmp_path):
+        self._setup(r)
+        calls = []
+
+        def boom(n):
+            if n == 2:
+                raise OSError("net down")
+        truth, _ = self._truth(r, tmp_path, _stub(calls, boom))
+        assert len(calls) == 2 and truth["errors"] == 1 and "net down" in truth["error"]
+
+    def test_scores_rust_and_python_on_the_same_candles_with_tolerance(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, range(20, 30)))
+        # python is wrong by 89 ticks on every candle; rust is within 1 tick of Coinbase's close
+        seed(r, "A-USD", "ONE_MINUTE", starts, starts, py_over={s: candle(s, "99") for s in starts},
+             rs_over={s: candle(s, "10") for s in starts})
+        truth, _ = self._truth(r, tmp_path, lambda p, tf, st, en: [cb_row(st, c="10")])
+        t = truth["by_timeframe"]["ONE_MINUTE"]
+        assert (t["compared"], t["rust_ok"], t["python_ok"], t["rust_only_ok"]) == (10, 10, 0, 10)
+        assert t["by_prov"]["rust"]["live"] == {"n": 10, "ok": 10}
+        assert t["by_prov"]["python"]["live"] == {"n": 10, "ok": 0}
+        assert t["examples"] and t["examples"][0]["coinbase"]["close"] == "10"
+
+    def test_candle_missing_at_coinbase_is_not_compared(self, r, tmp_path):
+        self._setup(r)
+        truth, _ = self._truth(r, tmp_path, lambda *a: [], per_tf=2)
+        assert all(v["compared"] == 0 and v["cb_missing"] == 2 for v in truth["by_timeframe"].values())
+
+    def test_non_native_timeframes_are_skipped_and_young_candles_excluded(self, r, tmp_path):
+        require(r, [("A-USD", "THREE_MINUTE"), ("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(180, range(10, 20)))
+        seed(r, "A-USD", "THREE_MINUTE", starts, starts)
+        young = sorted(aligned(60, range(1, 6)))
+        seed(r, "A-USD", "ONE_MINUTE", young, young)
+        calls = []
+        truth, _ = self._truth(r, tmp_path, _stub(calls))
+        assert calls == [] and truth["by_timeframe"] == {}
+
+    def test_no_truth_without_a_config(self, r, tmp_path):
+        self._setup(r)
+        assert "truth" not in g1.take_sample(r, str(tmp_path / "g.jsonl"), now=NOW)
+
+    def test_default_fetch_is_the_public_compare_stream_helper(self):
+        assert g1.DEFAULT_TRUTH_FETCH is cs.coinbase_fetch
+        assert g1.TRUTH_MAX_REQUESTS == 80 and g1.TRUTH_PER_TF == 20 and g1.TRUTH_INTERVAL_SECONDS == 3600
+
+
+class TestTruthVerdict:
+    def test_missing_truth_is_insufficient(self):
+        rep = ev(series(), require_truth=True)
+        assert rep["verdict"] == "insufficient"
+        assert any("ONE_MINUTE" in x and "ground-truth" in x for x in rep["reasons"])
+
+    def test_pass_with_enough_agreeing_truth(self):
+        rep = ev(series(truth=tr(2)), require_truth=True)
+        t = rep["per_timeframe"]["ONE_MINUTE"]
+        assert rep["verdict"] == "pass" and t["truth"]["rust_pct"] == 1.0 and t["truth"]["compared"] == 200
+
+    def test_rust_below_bar_fails(self):
+        rep = ev(series(truth=tr(2, rust_ok=1, python_ok=1)), require_truth=True)
+        assert rep["verdict"] == "fail"
+        assert any("rust vs coinbase" in x for x in rep["per_timeframe"]["ONE_MINUTE"]["fail_reasons"])
+
+    def test_rust_worse_than_python_fails_even_above_bar(self):
+        # rust 99.6% >= 99.5% but python 100%: rust < python - 0.5pp is false (0.4pp) -> pass; 99.4 -> fail
+        ok = ev(series(truth=tr(1000, rust_ok=997, python_ok=1000)), require_truth=True, min_truth_agree=0.99)
+        assert ok["verdict"] == "pass"
+        bad = ev(series(truth=tr(1000, rust_ok=993, python_ok=1000)), require_truth=True, min_truth_agree=0.99)
+        assert bad["verdict"] == "fail"
+        assert any("python" in x for x in bad["per_timeframe"]["ONE_MINUTE"]["fail_reasons"])
+
+    def test_no_native_granularity_needs_no_truth(self):
+        s = series()
+        for x in s:
+            x["per_timeframe"] = {"THREE_MINUTE": x["per_timeframe"]["ONE_MINUTE"]}
+        assert ev(s, require_truth=True)["verdict"] == "pass"
+
+
+class TestFailClosed:
+    def test_missing_settled_candle_is_a_mismatch_reported_as_divergence(self, r, tmp_path):
+        require(r, [("A-USD", "ONE_MINUTE")])
+        starts = sorted(aligned(60, range(20, 40)))
+        seed(r, "A-USD", "ONE_MINUTE", starts, [s for s in starts if s != starts[10]])
+        t, _ = sample(r, tmp_path)
+        assert (t["matches"], t["union"], t["python_only"]) == (19, 20, 1)
+        rep = ev(series(matches=t["matches"], union=t["union"]))
+        assert rep["verdict"] == "pass"  # informational; a whole missing SERIES is what gates (coverage)
+        assert rep["per_timeframe"]["ONE_MINUTE"]["incumbent_divergence"]["pooled_agreement"] == pytest.approx(0.95)
+
+
+class TestThresholds:
+    def test_documented_values(self):
+        assert (g1.MIN_COVERAGE, g1.MIN_SAMPLES) == (0.995, 200)
+        assert not hasattr(g1, "MIN_POOLED") and not hasattr(g1, "MIN_HOUR")
+        assert (g1.TRUTH_MIN_AGREE, g1.TRUTH_PRICE_TICKS, g1.TRUTH_VOLUME_REL, g1.RUST_VS_PY_MARGIN) == (
+            0.995, 1, 0.001, 0.005)
+
+    @staticmethod
+    def _args(**kw):
+        import argparse
+        base = dict(min_coverage=g1.MIN_COVERAGE,
+                    min_samples=g1.MIN_SAMPLES, min_truth_agree=g1.TRUTH_MIN_AGREE,
+                    min_truth_compared=g1.MIN_TRUTH_COMPARED, rust_margin=g1.RUST_VS_PY_MARGIN, experimental=False)
+        return argparse.Namespace(**{**base, **kw})
+
+    def test_defaults_are_not_experimental(self):
+        assert g1.resolve_thresholds(self._args()) is False
+
+    def test_stricter_flags_are_fine(self):
+        assert g1.resolve_thresholds(self._args(min_coverage=0.999, rust_margin=0.001, min_samples=250)) is False
+
+    @pytest.mark.parametrize("flag,value", [("min_coverage", 0.9),
+                                            ("min_samples", 10), ("min_truth_agree", 0.9),
+                                            ("min_truth_compared", 1), ("rust_margin", 0.05)])
+    def test_relaxing_without_experimental_is_refused(self, flag, value):
+        with pytest.raises(g1.ThresholdError, match=flag):
+            g1.resolve_thresholds(self._args(**{flag: value}))
+
+    def test_relaxing_with_experimental_is_allowed_and_flagged(self):
+        assert g1.resolve_thresholds(self._args(min_coverage=0.9, experimental=True)) is True
+
+    def test_relaxed_recorder_params_mark_the_verdict_experimental(self):
+        s = series()
+        for x in s:
+            x["params"] = {"settle_1m": 0, "settle_periods": 2, "max_lag": 3}
+        rep = ev(s)
+        assert rep["experimental"] is True and rep["relaxed_params"] == ["settle_1m"]
+
+    def test_g1b_extension_point_exists_and_is_unimplemented(self):
+        with pytest.raises(NotImplementedError, match="G1b"):
+            g1.g1b_decision_equivalence()
+
+
+class TestVerdictCliV4:
+    def _file(self, tmp_path, name, matches, now, truth=None, **kw):
+        f = tmp_path / name
+        f.write_text("".join(json.dumps(rec(now - 86400 + i * 345.6, matches, 1000,
+                                            truth=truth or tr(2), **kw)) + "\n"
+                             for i in range(251)))
+        return f
+
+    def _run(self, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), "verdict", *args], capture_output=True, text=True,
+                              timeout=60)
+
+    def test_exit_codes_pass_fail_insufficient(self, tmp_path):
+        now = time.time()
+        ok = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)), "--now", str(now))
+        bad = self._run("--in", str(self._file(tmp_path, "bad.jsonl", 1000, now,
+                                               truth=tr(2, rust_ok=1, python_ok=1))), "--now", str(now))
+        short = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)), "--now", str(now),
+                          "--hours", "48")
+        assert (ok.returncode, bad.returncode, short.returncode) == (0, 1, 2)
+
+    def test_relaxed_flag_without_experimental_exits_2_and_says_why(self, tmp_path):
+        now = time.time()
+        p = self._run("--in", str(self._file(tmp_path, "bad.jsonl", 900, now)), "--now", str(now),
+                      "--min-coverage", "0.5")
+        assert p.returncode == 2 and "--experimental" in p.stderr and p.stdout == ""
+
+    def test_experimental_prints_experimental_and_exits_2_even_on_pass(self, tmp_path):
+        now = time.time()
+        p = self._run("--in", str(self._file(tmp_path, "bad.jsonl", 900, now)), "--now", str(now),
+                      "--min-coverage", "0.5", "--experimental")
+        assert p.returncode == 2 and "EXPERIMENTAL" in p.stderr and json.loads(p.stdout)["experimental"] is True
+
+    def test_allow_universe_change_flag_is_experimental(self, tmp_path):
+        now = time.time()
+        f = tmp_path / "u.jsonl"
+        rows = (rec(now - 86400 + i * 345.6, 1000, 1000, truth=tr(2), uhash="a" if i < 125 else "b")
+                for i in range(251))
+        f.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        assert self._run("--in", str(f), "--now", str(now)).returncode == 2
+        p = self._run("--in", str(f), "--now", str(now), "--allow-universe-change")
+        assert p.returncode == 2 and "EXPERIMENTAL" in p.stderr
+
+    def test_rust_equals_coinbase_but_not_python_passes_and_reports_divergence(self, tmp_path):
+        now = time.time()
+        # Rust matches Coinbase on every candle; the incumbent is wrong on 20% and differs from Rust there
+        f = self._file(tmp_path, "a.jsonl", 800, now, truth=tr(10, rust_ok=10, python_ok=8))
+        p = self._run("--in", str(f), "--now", str(now))
+        assert p.returncode == 0, p.stderr
+        inc = json.loads(p.stdout)["per_timeframe"]["ONE_MINUTE"]["incumbent_divergence"]
+        assert inc["pooled_agreement"] == pytest.approx(0.8) and inc["divergence"] == pytest.approx(0.2)
+        assert "info only" in p.stderr
+
+    def test_rust_equals_python_but_both_off_coinbase_fails(self, tmp_path):
+        now = time.time()
+        f = self._file(tmp_path, "b.jsonl", 1000, now, truth=tr(10, rust_ok=0, python_ok=0))
+        p = self._run("--in", str(f), "--now", str(now))
+        assert p.returncode == 1
+        why = json.loads(p.stdout)["per_timeframe"]["ONE_MINUTE"]["fail_reasons"]
+        assert any("rust vs coinbase" in x for x in why)
