@@ -20,13 +20,13 @@ Precedence rules (critical — live trading + human overrides):
 import asyncio
 from datetime import datetime, timezone
 import logging
-import re
 from typing import Callable, Dict, List, Optional
 
 from sqlalchemy import or_, select
 
 from app.constants import DELIST_RISK_CATEGORY
 from app.services.coin_category_filter import category_of
+from app.services.delist_risk.prior_category import parse_prior_category
 from app.models import BlacklistedCoin, Settings
 from app.services.coin_review_service import ai_review_delist_candidates, get_tracked_coins
 from app.services.delist_risk.coingecko_supply import fetch_supply_table
@@ -40,20 +40,11 @@ from app.services.delist_risk.metrics import (
 
 logger = logging.getLogger(__name__)
 
-_WAS_RE = re.compile(r"\(was ([A-Z_]+)\)")
 DELIST_RISK_LAST_COMPLETED_KEY = "delist_risk_classifier_last_completed_at"
 # Stamped when a real run starts, success or not: a run that keeps failing
 # (e.g. AI provider out of credits) must not re-scan every hourly tick.
 DELIST_RISK_LAST_ATTEMPTED_KEY = "delist_risk_classifier_last_attempted_at"
 DELIST_RISK_MIN_INTERVAL_SECONDS = 23 * 60 * 60
-
-
-def parse_prior_category(reason: Optional[str]) -> Optional[str]:
-    """Extract the '(was X)' prior category stored when we flagged the coin."""
-    if not reason:
-        return None
-    m = _WAS_RE.search(reason)
-    return m.group(1) if m else None
 
 
 def build_delist_reason(metric_reasons: List[str], ai_reason: str, prior: Optional[str]) -> str:
