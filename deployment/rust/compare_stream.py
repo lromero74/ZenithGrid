@@ -22,6 +22,7 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from math import ceil
 
 REQUIREMENTS_KEY = "zenith:market-stream:requirements"
 PY_HISTORY = "zenith:market-stream:candle-history"
@@ -33,7 +34,7 @@ OHLCV = ("o", "h", "l", "c", "q")
 
 # Timeframes Coinbase serves natively (THREE_MINUTE / FOUR_HOUR are synthetic).
 NATIVE_SECONDS = {"ONE_MINUTE": 60, "FIVE_MINUTE": 300, "FIFTEEN_MINUTE": 900, "ONE_HOUR": 3600,
-                  "ONE_DAY": 86400}
+                  "SIX_HOUR": 21600, "ONE_DAY": 86400}
 CB_FIELDS = {"o": "open", "h": "high", "l": "low", "c": "close", "q": "volume"}
 CB_URL = "https://api.coinbase.com/api/v3/brokerage/market/products/{product}/candles"
 CB_MAX_CANDLES = 350
@@ -49,6 +50,60 @@ def ohlcv_equal(a: dict, b: dict, numeric: bool = False) -> bool:
         return all(Decimal(str(a.get(f))) == Decimal(str(b.get(f))) for f in OHLCV)
     except (InvalidOperation, ValueError):
         return False
+
+
+TICK_MAX_DECIMALS = 12
+PRICE_FIELDS = ("o", "h", "l", "c")
+
+
+def decimals(value) -> int:
+    """Decimal places of a price string ('0.00012' -> 5, '31.5' -> 1, '7' -> 0)."""
+    exp = Decimal(str(value)).as_tuple().exponent
+    return -exp if isinstance(exp, int) and exp < 0 else 0
+
+
+def tick_size(*candles: dict) -> Decimal:
+    """Heuristic price tick: 10^-d where d is the most decimals any o/h/l/c string of
+    the given candles carries (capped at TICK_MAX_DECIMALS). The encoding strips no
+    information we could use to learn the exchange's real increment, so a pair whose
+    prices all happen to end in zeros is measured on a coarser tick than the exchange's."""
+    places = 0
+    for c in candles:
+        for f in PRICE_FIELDS:
+            try:
+                places = max(places, decimals(c.get(f)))
+            except (InvalidOperation, ValueError):
+                continue
+    return Decimal(1).scaleb(-min(places, TICK_MAX_DECIMALS))
+
+
+def price_diff_ticks(a: dict, b: dict) -> int | None:
+    """Largest |o/h/l/c difference| in ticks (rounded up), or None if a price is unparsable."""
+    if all(a.get(f) == b.get(f) for f in PRICE_FIELDS):
+        return 0
+    tick = tick_size(a, b)
+    try:
+        worst = max(abs(Decimal(str(a.get(f))) - Decimal(str(b.get(f)))) for f in PRICE_FIELDS)
+    except (InvalidOperation, ValueError):
+        return None
+    return ceil(worst / tick)
+
+
+def ohlcv_close(a: dict, b: dict, price_ticks: int = 1, volume_rel: float = 0.001) -> bool:
+    """OHLC within `price_ticks` ticks and volume within `volume_rel` (relative)."""
+    ticks = price_diff_ticks(a, b)
+    if ticks is None or ticks > price_ticks:
+        return False
+    try:
+        qa, qb = Decimal(str(a.get("q"))), Decimal(str(b.get("q")))
+    except (InvalidOperation, ValueError):
+        return False
+    return abs(qa - qb) <= Decimal(str(volume_rel)) * max(abs(qa), abs(qb))
+
+
+def cb_as_candle(cb: dict) -> dict:
+    """A Coinbase REST candle in our o/h/l/c/q field names."""
+    return {f: cb.get(name) for f, name in CB_FIELDS.items()}
 
 
 def decode(entries) -> dict[int, dict]:
@@ -170,7 +225,7 @@ def request_span(starts: list[int], secs: int) -> tuple[int, int]:
 
 
 def score_candle(py: dict, rs: dict, cb: dict) -> str:
-    cbc = {f: cb.get(name) for f, name in CB_FIELDS.items()}
+    cbc = cb_as_candle(cb)
     p, r = ohlcv_equal(py, cbc, numeric=True), ohlcv_equal(rs, cbc, numeric=True)
     return "both_match_cb" if p and r else "py_only_matches_cb" if p else \
         "rs_only_matches_cb" if r else "neither_matches_cb"
