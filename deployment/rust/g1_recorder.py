@@ -32,14 +32,23 @@ and measured 0.1-0.9% away from Coinbase's native candles.
 
 THRESHOLDS (frozen here, before any data; flags may only make them STRICTER; relaxing one
 needs --experimental, which prints EXPERIMENTAL and exits 2 whatever the result). GATES:
-  series coverage >= MIN_COVERAGE (0.995: Rust must have the series); >= MIN_SAMPLES (200)
-  samples spanning >= 95% of --hours with no recording gap; the series universe (hash of the
+  series coverage >= MIN_COVERAGE (0.995: Rust must have the series); candles Python has in
+  the settled common window that Rust lacks <= MAX_RUST_MISSING (0.005) of that window per
+  timeframe (Rust-has/Python-lacks stays informational); >= MIN_SAMPLES (200) samples spanning
+  >= 95% of --hours with no recording gap; --hours >= MIN_HOURS (24); an ADEQUATE universe:
+  >= MIN_PRODUCTS (100) distinct products and >= MIN_SERIES_PER_TF (100) series per native
+  timeframe in every sample (prod had 466 series at start, ~251 products per timeframe),
+  else insufficient; the series universe (hash of the
   expected (product, timeframe) set) constant over that window;
   ground truth, for every timeframe Coinbase serves natively (1m 5m 15m 1h 6h 1d; 3m/10m/4h
   have none and are skipped): >= MIN_TRUTH_COMPARED (100) candles scored, Rust within
   TRUTH_PRICE_TICKS (1) tick on o/h/l/c and TRUTH_VOLUME_REL (0.1%) on volume of Coinbase's
   candle in >= TRUTH_MIN_AGREE (0.995) of them, and Rust >= Python - RUST_VS_PY_MARGIN (0.5 pp)
-  on the same candles. Recorder parameters weaker than SETTLE_*/MAX_LAG_INTERVALS also mark
+  on the same candles. On the CLI, --now and a --max-gap-seconds above 1800 also mark the
+  verdict EXPERIMENTAL (exit 2): they defeat the staleness and recording-gap checks. Timeframes
+  with no native Coinbase candle (3m 10m 4h) are NOT validated against the exchange; the verdict
+  output says so (`validated_against_exchange: false`, `not_exchange_validated`). Recorder
+  parameters weaker than SETTLE_*/MAX_LAG_INTERVALS also mark
   the verdict EXPERIMENTAL.
 
 Settled: a candle is compared only once it closed >= settle age ago (SETTLE_1M_SECONDS = 600
@@ -50,7 +59,8 @@ the COMMON window of the two streams: matches / |union of settled starts|; a set
 only one stream is a mismatch ("missing"). Counters are also kept per candle-age bucket, per
 provenance class (native 'e' / synthetic 'x' / partial xn>0 / rest n==0 / live) and per price
 difference in ticks (tick = 10^-d, d = most decimals among the candles' o/h/l/c strings,
-capped at 12: a heuristic, see compare_stream.tick_size). Mismatch examples are a seeded RANDOM
+capped at 12: a heuristic, see compare_stream.tick_size; it can be up to ~10x looser than the
+exchange's true tick when prices have trailing zeros). Mismatch examples are a seeded RANDOM
 reservoir (--seed, --examples) with age and both candles. A bounded set (200) of candles that
 mismatched at first sight is re-compared on later samples and its time-to-agreement (or
 still-open after --convergence-hours) persisted in <out>.convergence.json.
@@ -92,6 +102,10 @@ DEFAULT_REDIS_URL = "redis://127.0.0.1:6379/0"
 # ---- pass bars: frozen before data; flags may only tighten them (see resolve_thresholds) ----
 MIN_COVERAGE = 0.995
 MIN_SAMPLES = 200
+MIN_HOURS = 24             # --hours below this is a relaxation (EXPERIMENTAL); above is stricter
+MAX_RUST_MISSING = 0.005   # python's settled candles (common window) that Rust lacks, as a share of the window
+MIN_PRODUCTS = 100         # distinct products in the expected universe (prod: 466 series at start, ~251/timeframe)
+MIN_SERIES_PER_TF = 100    # expected series per native timeframe
 TRUTH_MIN_AGREE = 0.995
 TRUTH_PRICE_TICKS = 1
 TRUTH_VOLUME_REL = 0.001
@@ -103,6 +117,7 @@ MAX_LAG_INTERVALS = 3
 # ---- recorder defaults (not pass bars) ----
 DEFAULT_CHUNK = 250
 MIN_MAX_GAP_SECONDS = 1800
+MAX_GAP_CEILING = MIN_MAX_GAP_SECONDS  # a larger --max-gap-seconds is a relaxation (EXPERIMENTAL)
 TOP_N = 20
 SAMPLE_EXAMPLES = 20       # random mismatches kept per timeframe per sample line
 DEFAULT_TAIL = 120         # newest candles read per series (bounds Redis/memory cost)
@@ -537,18 +552,25 @@ class ThresholdError(ValueError):
 
 
 def resolve_thresholds(args) -> bool:
-    """True when the run is EXPERIMENTAL (--experimental). Looser-than-default bars without
-    --experimental raise ThresholdError: the bars can only be tightened by flag."""
-    floors = {"min_coverage": MIN_COVERAGE,
+    """True when the run is EXPERIMENTAL. Looser-than-default bars without --experimental raise
+    ThresholdError: the bars can only be tightened by flag. --now and a --max-gap-seconds above
+    MAX_GAP_CEILING defeat the staleness / recording-gap checks, so they mark the run
+    EXPERIMENTAL on their own."""
+    floors = {"hours": MIN_HOURS, "min_products": MIN_PRODUCTS, "min_series_per_tf": MIN_SERIES_PER_TF,
+              "min_coverage": MIN_COVERAGE,
               "min_samples": MIN_SAMPLES, "min_truth_agree": TRUTH_MIN_AGREE,
               "min_truth_compared": MIN_TRUTH_COMPARED}
     relaxed = [f"{k}={getattr(args, k)} is looser than {v}" for k, v in floors.items() if getattr(args, k) < v]
     if args.rust_margin > RUST_VS_PY_MARGIN:
         relaxed.append(f"rust_margin={args.rust_margin} is looser than {RUST_VS_PY_MARGIN}")
+    if args.max_rust_missing > MAX_RUST_MISSING:
+        relaxed.append(f"max_rust_missing={args.max_rust_missing} is looser than {MAX_RUST_MISSING}")
     if relaxed and not args.experimental:
         raise ThresholdError("; ".join(relaxed) + " (pass --experimental to run with relaxed bars; "
                              "the result is then EXPERIMENTAL and exits 2)")
-    return bool(args.experimental)
+    overrides = getattr(args, "now", None) is not None or (
+        getattr(args, "max_gap_seconds", None) or 0) > MAX_GAP_CEILING
+    return bool(args.experimental) or overrides
 
 
 def read_samples(path: str) -> tuple[list[dict], int]:
@@ -624,7 +646,8 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int,
              max_gap_seconds: float | None = None, *, min_truth_agree: float = TRUTH_MIN_AGREE,
              min_truth_compared: int = MIN_TRUTH_COMPARED, rust_margin: float = RUST_VS_PY_MARGIN,
              allow_universe_change: bool = False, experimental: bool = False,
-             require_truth: bool = True) -> dict:
+             require_truth: bool = True, max_rust_missing: float = MAX_RUST_MISSING,
+             min_products: int = MIN_PRODUCTS, min_series_per_tf: int = MIN_SERIES_PER_TF) -> dict:
     cutoff = now - hours * 3600
     win = sorted((s for s in samples if cutoff <= s["ts"] <= now), key=lambda s: s["ts"])
     report = {"schema": SCHEMA_VERSION, "hours": hours, "samples": len(win),
@@ -676,6 +699,10 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int,
     report["truth_error_rounds"] = sum(bool(s.get("truth", {}).get("error")) for s in win)
     tfs = sorted({tf for s in win for tf in s["per_timeframe"]})
     failures, short = [], []
+    products = min((s.get("products_compared", 0) for s in win), default=0)
+    report["min_products_seen"] = products
+    if products < min_products:
+        short.append(f"universe too small: {products} distinct products, need {min_products}")
     for tf in tfs:
         rows = [s["per_timeframe"][tf] for s in win if tf in s["per_timeframe"]]
         m, u = sum(r["matches"] for r in rows), sum(r["union"] for r in rows)
@@ -708,13 +735,21 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int,
                     + r.get("series_no_overlap", 0) + r.get("series_lagging", 0) for r in rows)
         coverage = 1 - holes / expected if expected else None
         truth = _truth_summary(win, tf) if tf in cs.NATIVE_SECONDS else None
+        rust_missing = causes["missing-in-rust"] / u if u else 0.0
+        series_min = min((r.get("series_expected", 0) for r in rows), default=0)
+        if tf in cs.NATIVE_SECONDS and series_min < min_series_per_tf:
+            short.append(f"{tf}: universe too small: {series_min} series, need {min_series_per_tf}")
         why = []
         if any(r.get("unknown_timeframe") for r in rows):
             why.append(f"unknown timeframe {tf}")
         if not u:
             why.append("never compared")
-        elif coverage is None or coverage < min_coverage:
-            why.append(f"coverage {coverage} < {min_coverage}")
+        else:
+            if coverage is None or coverage < min_coverage:
+                why.append(f"coverage {coverage} < {min_coverage}")
+            if rust_missing > max_rust_missing:
+                why.append(f"rust missing {100 * rust_missing:.2f}% of python's settled candles "
+                           f"(> {100 * max_rust_missing:.2f}%)")
         if truth is not None and require_truth:
             if truth["compared"] < min_truth_compared:
                 short.append(f"{tf}: only {truth['compared']} ground-truth candles, need {min_truth_compared}")
@@ -734,7 +769,8 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int,
             "lag_diverged_series": sum(r.get("series_lag_diverged", 0) for r in rows),
             "lag_candles": sum(r.get("lag_candles", 0) for r in rows), "series_expected": expected,
             "live_candles_excluded": sum(r.get("live", 0) for r in rows),
-            "fail_reasons": why, "pass": ok, "truth": truth,
+            "fail_reasons": why, "pass": ok, "truth": truth, "rust_missing_rate": rust_missing,
+            "validated_against_exchange": tf in cs.NATIVE_SECONDS and require_truth,
             # INFORMATIONAL ONLY (never gates): Rust vs the Python incumbent, exact OHLCV, settled.
             "incumbent_divergence": {
                 "pooled_agreement": pooled, "divergence": None if pooled is None else 1 - pooled,
@@ -744,6 +780,8 @@ def evaluate(samples: list[dict], now: float, hours: float, min_samples: int,
             "trade_count_diff_candles": sum(r.get("trade_count_diff", 0) for r in rows),
             "top_mismatches": top}
     report["failed_timeframes"] = failures
+    report["not_exchange_validated"] = [tf for tf, t in report["per_timeframe"].items()
+                                        if not t["validated_against_exchange"]]
     if failures or not tfs:
         report["verdict"] = "fail"
     elif short:
@@ -758,6 +796,9 @@ def human_summary(rep: dict) -> str:
             else f"G1 verdict: {rep['verdict'].upper()}")
     lines = [f"{head}  samples={rep['samples']} hours={rep['hours']} "
              f"malformed_skipped={rep['malformed_lines_skipped']}"]
+    unvalidated = rep.get("not_exchange_validated") or []
+    if unvalidated:
+        lines[0] += f"  [not exchange-validated: {', '.join(unvalidated)}]"
     for reason in rep.get("reasons", []):
         lines.append(f"  insufficient: {reason}")
     for tf, t in rep["per_timeframe"].items():
@@ -771,6 +812,8 @@ def human_summary(rep: dict) -> str:
         lines.append(f"  {tf:15s} coverage={cov}{truth} {'PASS' if t['pass'] else 'FAIL'} "
                      f"[info only: incumbent_divergence rust==python {pooled}, worst_hour={worst}, "
                      f"causes={inc['mismatch_causes']}]")
+        if not t["validated_against_exchange"]:
+            lines.append("      not validated against the exchange (no native Coinbase candle for this timeframe)")
         for why in t["fail_reasons"]:
             lines.append(f"      fail: {why}")
     return "\n".join(lines)
@@ -834,8 +877,12 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--with-truth", action="store_true", help="also run one ground-truth round")
     v = sub.add_parser("verdict")
     v.add_argument("--in", dest="infile", required=True)
-    v.add_argument("--hours", type=float, default=24.0)
+    v.add_argument("--hours", type=float, default=float(MIN_HOURS), help="window; below 24 is EXPERIMENTAL")
     v.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
+    v.add_argument("--min-products", type=int, default=MIN_PRODUCTS)
+    v.add_argument("--min-series-per-tf", type=int, default=MIN_SERIES_PER_TF)
+    v.add_argument("--max-rust-missing", type=float, default=MAX_RUST_MISSING,
+                   help="max share of python's settled candles that Rust may lack")
     v.add_argument("--min-coverage", type=float, default=MIN_COVERAGE)
     v.add_argument("--min-truth-agree", type=float, default=TRUTH_MIN_AGREE)
     v.add_argument("--min-truth-compared", type=int, default=MIN_TRUTH_COMPARED)
@@ -865,7 +912,9 @@ def main(argv=None) -> int:
         rep = evaluate(samples, time.time() if args.now is None else args.now, args.hours, args.min_samples,
                        args.top, bad, args.min_coverage, args.max_gap_seconds,
                        min_truth_agree=args.min_truth_agree, min_truth_compared=args.min_truth_compared,
-                       rust_margin=args.rust_margin, allow_universe_change=args.allow_universe_change,
+                       rust_margin=args.rust_margin, max_rust_missing=args.max_rust_missing,
+                       min_products=args.min_products, min_series_per_tf=args.min_series_per_tf,
+                       allow_universe_change=args.allow_universe_change,
                        experimental=experimental)
         print(json.dumps(rep, indent=1))
         print(human_summary(rep), file=sys.stderr)

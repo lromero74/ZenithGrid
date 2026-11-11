@@ -66,7 +66,8 @@ def tick_size(*candles: dict) -> Decimal:
     """Heuristic price tick: 10^-d where d is the most decimals any o/h/l/c string of
     the given candles carries (capped at TICK_MAX_DECIMALS). The encoding strips no
     information we could use to learn the exchange's real increment, so a pair whose
-    prices all happen to end in zeros is measured on a coarser tick than the exchange's."""
+    prices all happen to end in zeros is measured on a coarser tick than the exchange's (up to
+    ~10x looser than the true tick per trailing zero)."""
     places = 0
     for c in candles:
         for f in PRICE_FIELDS:

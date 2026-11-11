@@ -132,8 +132,16 @@ one needs `--experimental`, and then the verdict prints EXPERIMENTAL and exits 2
 result. Over the window (default 24 h; at least `MIN_SAMPLES` = 200 samples spanning >= 95%
 of it; no recording gap; series universe constant):
 
-- Series coverage >= 0.995 (`MIN_COVERAGE`): Rust must have the series. (Rust-vs-Python exact
-  agreement is informational only, see above.)
+- Series coverage >= 0.995 (`MIN_COVERAGE`): Rust must have the series. Candles Python has in
+  the settled common window that Rust lacks must be <= 0.5% of that window per timeframe
+  (`MAX_RUST_MISSING`; reason "rust missing X% of python's settled candles"); candles only Rust
+  has stay informational. (Rust-vs-Python exact agreement is informational only, see above.)
+- Adequate universe: >= 100 distinct products (`MIN_PRODUCTS`) and >= 100 series per native
+  timeframe (`MIN_SERIES_PER_TF`) in every sample, else insufficient (prod had 466 series at
+  start, ~251 products per timeframe). The universe must also be constant over the window.
+- Window `--hours` >= 24 (`MIN_HOURS`); shorter is EXPERIMENTAL. On the CLI, `--now` and a
+  `--max-gap-seconds` above 1800 also mark the result EXPERIMENTAL (exit 2) because they defeat
+  the staleness and recording-gap checks.
 - Ground truth, for each timeframe Coinbase serves natively (1m, 5m, 15m, 1h, 6h, 1d; 3m, 10m
   and 4h have no native candle and are skipped): at least 100 candles scored
   (`MIN_TRUTH_COMPARED`, else insufficient); Rust within 1 price tick on o/h/l/c
@@ -176,6 +184,11 @@ than `--max-gap-seconds` apart (default max(3 x median gap, 1800 s)), or when an
 no sample. `run` takes an `flock` on `--out`: one recorder per file. Each sample loads and
 aggregates `--chunk` (default 250) series per Redis pipeline and reads only the newest `--tail`
 (default 120) candles per series.
+
+**Not exchange-validated.** 3m, 10m and 4h have no native Coinbase candle; the verdict output
+says so (`validated_against_exchange: false`, `not_exchange_validated`, and a human-summary
+line), and a PASS lists them. The tick heuristic can be up to ~10x looser than the exchange's
+true tick when prices have trailing zeros.
 
 **Limits.** Truth candles are drawn from the newest `--tail` candles, so 6h/1d truth needs
 2+ candle periods of history; repeated rounds can re-pick the same candle (not independent).
