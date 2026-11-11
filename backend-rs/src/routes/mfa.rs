@@ -203,7 +203,52 @@ fn totp_verify(secret: &str, code: &str, now_secs: u64) -> Result<bool, ()> {
     Ok(false)
 }
 
-fn totp_now_secs() -> u64 {
+const MFA_VERIFY_BUCKET: &str = "mfa_verify";
+
+/// Python's `_MFA_MAX_FAILURES` / `_MFA_LOCKOUT_WINDOW` for `verify_mfa`.
+/// Records a failed code (the 5th within 900 s is a 429, not a 403).
+pub(crate) fn record_mfa_verify_failure(user_id: i32) -> ApiResult<()> {
+    crate::ratelimit::record_user_failure(
+        user_id,
+        MFA_VERIFY_BUCKET,
+        5,
+        900.0,
+        "Too many invalid MFA attempts. Please try again later.",
+    )
+}
+
+pub(crate) fn clear_mfa_verify_failures(user_id: i32) {
+    crate::ratelimit::clear_user_failures(user_id, MFA_VERIFY_BUCKET);
+}
+
+/// TOTP branch of `auth.mfa_verification.verify_mfa`: empty/missing code is
+/// 403 "MFA code required" (not counted as a failure); the stored (Fernet)
+/// secret is decrypted and the code checked with `valid_window=1`; a mismatch
+/// records a failure and is 403 "Invalid MFA code" (429 at the 5th); success
+/// clears the failure count.
+pub(crate) fn verify_totp_action_code(
+    user_id: i32,
+    stored_secret: &str,
+    code: Option<&str>,
+    encryption_key: &str,
+    now_secs: u64,
+) -> ApiResult<()> {
+    let Some(code) = code.filter(|c| !c.is_empty()) else {
+        return Err(ApiError::forbidden("MFA code required"));
+    };
+    let secret = decrypt_value(stored_secret, encryption_key)?;
+    let ok = totp_verify(&secret, code, now_secs)
+        .map_err(|()| ApiError::internal("invalid TOTP secret"))?;
+    if ok {
+        clear_mfa_verify_failures(user_id);
+        Ok(())
+    } else {
+        record_mfa_verify_failure(user_id)?;
+        Err(ApiError::forbidden("Invalid MFA code"))
+    }
+}
+
+pub(crate) fn totp_now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -1794,6 +1839,120 @@ mod tests {
         ] {
             assert_eq!(hotp(&key, counter), code, "counter {counter}");
         }
+    }
+
+    // A valid Fernet key (32 bytes, url-safe base64); test-only.
+    const ACTION_KEY: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+    const ACTION_SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+    fn forbidden_detail(r: ApiResult<()>) -> String {
+        match r {
+            Err(e) => format!("{e:?}"),
+            Ok(()) => "ok".to_string(),
+        }
+    }
+
+    #[test]
+    fn action_totp_valid_code_passes() {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        let now = 1_700_000_000_u64;
+        let code = hotp(&b32_decode(ACTION_SECRET).unwrap(), now / 30);
+        assert!(verify_totp_action_code(910_001, &stored, Some(&code), ACTION_KEY, now).is_ok());
+    }
+
+    #[test]
+    fn action_totp_wrong_code_is_invalid_mfa_code() {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        let d = forbidden_detail(verify_totp_action_code(
+            910_002,
+            &stored,
+            Some("000000"),
+            ACTION_KEY,
+            1_700_000_000,
+        ));
+        assert!(d.contains("Invalid MFA code"), "{d}");
+    }
+
+    #[test]
+    fn action_totp_missing_or_empty_code_is_required() {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        for code in [None, Some("")] {
+            let d = forbidden_detail(verify_totp_action_code(
+                910_003, &stored, code, ACTION_KEY, 1,
+            ));
+            assert!(d.contains("MFA code required"), "{d}");
+        }
+    }
+
+    fn wrong(uid: i32) -> ApiResult<()> {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        verify_totp_action_code(uid, &stored, Some("000000"), ACTION_KEY, 1_700_000_000)
+    }
+
+    #[test]
+    fn action_totp_fifth_wrong_code_is_429_with_retry_after() {
+        for _ in 0..4 {
+            let d = forbidden_detail(wrong(910_010));
+            assert!(d.contains("Invalid MFA code"), "{d}");
+        }
+        let err = wrong(910_010).unwrap_err();
+        assert_eq!(err.status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            err.detail,
+            "Too many invalid MFA attempts. Please try again later."
+        );
+        assert!(err.retry_after.is_some_and(|r| (1..=901).contains(&r)));
+    }
+
+    #[test]
+    fn action_totp_success_clears_failures() {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        let now = 1_700_000_000_u64;
+        let code = hotp(&b32_decode(ACTION_SECRET).unwrap(), now / 30);
+        for _ in 0..4 {
+            assert_eq!(
+                wrong(910_020).unwrap_err().status,
+                axum::http::StatusCode::FORBIDDEN
+            );
+        }
+        verify_totp_action_code(910_020, &stored, Some(&code), ACTION_KEY, now).unwrap();
+        // Counter reset: four more wrong codes are still plain 403s.
+        for _ in 0..4 {
+            assert_eq!(
+                wrong(910_020).unwrap_err().status,
+                axum::http::StatusCode::FORBIDDEN
+            );
+        }
+    }
+
+    #[test]
+    fn action_totp_missing_code_does_not_count() {
+        let stored = encrypt_totp_secret(ACTION_SECRET, ACTION_KEY).unwrap();
+        for _ in 0..10 {
+            let d = forbidden_detail(verify_totp_action_code(
+                910_030, &stored, None, ACTION_KEY, 1,
+            ));
+            assert!(d.contains("MFA code required"), "{d}");
+        }
+        assert_eq!(
+            wrong(910_030).unwrap_err().status,
+            axum::http::StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn action_totp_lockout_is_per_user() {
+        for _ in 0..5 {
+            let _ = wrong(910_040);
+        }
+        assert_eq!(
+            wrong(910_040).unwrap_err().status,
+            axum::http::StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            wrong(910_041).unwrap_err().status,
+            axum::http::StatusCode::FORBIDDEN
+        );
     }
 
     #[test]

@@ -43,6 +43,39 @@ pub fn check_user_rate_limit(
     Ok(())
 }
 
+/// `record_user_failure`: count a failed attempt under `fail:<bucket>` and
+/// raise 429 once `max_failures` is reached within `window_seconds`. Call only
+/// on failures; the failing attempt itself is the one that gets the 429.
+pub fn record_user_failure(
+    user_id: i32,
+    bucket: &str,
+    max_failures: usize,
+    window_seconds: f64,
+    message: &str,
+) -> Result<(), ApiError> {
+    let now = now_secs();
+    let cutoff = now - window_seconds;
+    let mut buckets = BUCKETS.lock().expect("rate-limit buckets");
+    let timestamps = buckets
+        .entry((user_id, format!("fail:{bucket}")))
+        .or_default();
+    timestamps.retain(|t| *t > cutoff);
+    timestamps.push(now);
+    if timestamps.len() >= max_failures {
+        let retry_after = (window_seconds - (now - timestamps[0])) as u64 + 1;
+        return Err(ApiError::rate_limited(message, retry_after.max(1)));
+    }
+    Ok(())
+}
+
+/// `clear_user_failures`: forget the failure count after a success.
+pub fn clear_user_failures(user_id: i32, bucket: &str) {
+    BUCKETS
+        .lock()
+        .expect("rate-limit buckets")
+        .remove(&(user_id, format!("fail:{bucket}")));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
