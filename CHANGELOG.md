@@ -261,6 +261,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including when per-order overrides are present, preventing oversized
   configurations from consuming excessive resources during validation.
 
+## [rust-0.9.47] - 2026-11-11
+
+### Fixed
+
+- Resetting an account's trade history (and any other action served by Rust that asks for an
+  authenticator code) no longer rejects correct codes for accounts that use an authenticator
+  app. Wrong codes now also count toward the same 5-failures-in-15-minutes lockout the Python
+  backend uses.
+
 ## [rust-0.9.46] - 2026-10-29
 
 ### Fixed
