@@ -1960,8 +1960,10 @@ async fn require_owner(
 }
 
 /// `auth.mfa_verification.verify_mfa`: no-op when the user has no MFA.
-/// TOTP/email branches are unreachable in parity (no seed user has MFA);
-/// a configured-but-unverifiable code surfaces as 403 like Python.
+/// TOTP users are verified against the decrypted stored secret
+/// (`mfa::verify_totp_action_code`); email-MFA users against a pending
+/// `action_mfa` token. Wrong codes count toward the per-user `mfa_verify`
+/// lockout (5 in 900 s -> 429); success clears it.
 async fn verify_mfa(state: &AppState, user: &CurrentUser, mfa_code: Option<&str>) -> ApiResult<()> {
     let row: Option<(Option<bool>, Option<String>, Option<bool>)> = sqlx::query_as(
         "SELECT mfa_enabled, totp_secret, mfa_email_enabled FROM auth.users WHERE id = $1",
@@ -1970,11 +1972,16 @@ async fn verify_mfa(state: &AppState, user: &CurrentUser, mfa_code: Option<&str>
     .fetch_optional(&state.db)
     .await?;
     let (enabled, totp, email) = row.unwrap_or((None, None, None));
-    if enabled.unwrap_or(false) && totp.as_deref().is_some_and(|s| !s.is_empty()) {
-        match mfa_code {
-            None => return Err(ApiError::forbidden("MFA code required")),
-            Some(_) => return Err(ApiError::forbidden("Invalid MFA code")),
-        }
+    if enabled.unwrap_or(false)
+        && let Some(stored) = totp.as_deref().filter(|s| !s.is_empty())
+    {
+        return super::mfa::verify_totp_action_code(
+            user.user.id,
+            stored,
+            mfa_code,
+            &state.settings.encryption_key,
+            super::mfa::totp_now_secs(),
+        );
     }
     if email.unwrap_or(false) {
         match mfa_code {
@@ -1990,7 +1997,10 @@ async fn verify_mfa(state: &AppState, user: &CurrentUser, mfa_code: Option<&str>
                 .fetch_optional(&state.db)
                 .await?;
                 match hit {
-                    None => return Err(ApiError::forbidden("Invalid or expired MFA code")),
+                    None => {
+                        super::mfa::record_mfa_verify_failure(user.user.id)?;
+                        return Err(ApiError::forbidden("Invalid or expired MFA code"));
+                    }
                     Some((id,)) => {
                         sqlx::query(
                             "UPDATE auth.email_verification_tokens SET used_at = \
@@ -1999,6 +2009,7 @@ async fn verify_mfa(state: &AppState, user: &CurrentUser, mfa_code: Option<&str>
                         .bind(id)
                         .execute(&state.db)
                         .await?;
+                        super::mfa::clear_mfa_verify_failures(user.user.id);
                     }
                 }
             }
