@@ -174,12 +174,12 @@ class TestAgreement:
         assert json.loads(line)["examples_dropped"] is True
 
 
-def rec(ts, matches, union, cov=True, version=None, truth=None, uhash="u1", **extra):
+def rec(ts, matches, union, cov=True, version=None, truth=None, uhash="u1", expected=100, products=100, **extra):
     row = {"matches": matches, "union": union, **extra}
     if cov:
-        row = {"series_expected": 10, "series_missing_rust": 0, "series_missing_python": 0,
+        row = {"series_expected": expected, "series_missing_rust": 0, "series_missing_python": 0,
                "series_no_overlap": 0, "series_both_empty": 0, "series_lagging": 0, "lag_candles": 0, **row}
-    out = {"v": version if version is not None else 4, "ts": ts, "universe_hash": uhash,
+    out = {"v": version if version is not None else 4, "ts": ts, "universe_hash": uhash, "products_compared": products,
            "per_timeframe": {"ONE_MINUTE": row}}
     if truth is not None:
         out["truth"] = {"by_timeframe": {"ONE_MINUTE": truth}}
@@ -198,7 +198,8 @@ def series(n=100, hours=24, matches=1000, union=1000, **kw):
 
 
 def ev(samples, **kw):
-    args = dict(now=NOW, hours=24, min_samples=50, top_n=20, require_truth=False)
+    args = dict(now=NOW, hours=24, min_samples=50, top_n=20, require_truth=False,
+                min_products=0, min_series_per_tf=0)
     args.update(kw)
     return g1.evaluate(samples, **args)
 
@@ -474,7 +475,7 @@ class TestCli:
             f = tmp_path / f"{name}.jsonl"
             f.write_text("".join(json.dumps(rec(now - 3600 * 24 + i * 345.6, 1000, 1000, truth=truth)) + "\n"
                                  for i in range(251)))
-            p = self._run("verdict", "--in", str(f), "--hours", "24", "--now", str(now))
+            p = self._run("verdict", "--in", str(f), "--hours", "24")
             assert p.returncode == code, p.stderr
             assert "G1 verdict" in p.stderr
 
@@ -896,7 +897,8 @@ class TestThresholds:
     @staticmethod
     def _args(**kw):
         import argparse
-        base = dict(min_coverage=g1.MIN_COVERAGE,
+        base = dict(hours=24.0, min_products=g1.MIN_PRODUCTS, min_series_per_tf=g1.MIN_SERIES_PER_TF,
+                    max_rust_missing=g1.MAX_RUST_MISSING, min_coverage=g1.MIN_COVERAGE,
                     min_samples=g1.MIN_SAMPLES, min_truth_agree=g1.TRUTH_MIN_AGREE,
                     min_truth_compared=g1.MIN_TRUTH_COMPARED, rust_margin=g1.RUST_VS_PY_MARGIN, experimental=False)
         return argparse.Namespace(**{**base, **kw})
@@ -907,7 +909,9 @@ class TestThresholds:
     def test_stricter_flags_are_fine(self):
         assert g1.resolve_thresholds(self._args(min_coverage=0.999, rust_margin=0.001, min_samples=250)) is False
 
-    @pytest.mark.parametrize("flag,value", [("min_coverage", 0.9),
+    @pytest.mark.parametrize("flag,value", [("min_coverage", 0.9), ("hours", 18.0), ("min_products", 10),
+                                            ("min_series_per_tf", 10),
+                                            ("max_rust_missing", 0.3),
                                             ("min_samples", 10), ("min_truth_agree", 0.9),
                                             ("min_truth_compared", 1), ("rust_margin", 0.05)])
     def test_relaxing_without_experimental_is_refused(self, flag, value):
@@ -943,11 +947,10 @@ class TestVerdictCliV4:
 
     def test_exit_codes_pass_fail_insufficient(self, tmp_path):
         now = time.time()
-        ok = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)), "--now", str(now))
+        ok = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)))
         bad = self._run("--in", str(self._file(tmp_path, "bad.jsonl", 1000, now,
-                                               truth=tr(2, rust_ok=1, python_ok=1))), "--now", str(now))
-        short = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)), "--now", str(now),
-                          "--hours", "48")
+                                               truth=tr(2, rust_ok=1, python_ok=1))))
+        short = self._run("--in", str(self._file(tmp_path, "ok.jsonl", 1000, now)), "--hours", "48")
         assert (ok.returncode, bad.returncode, short.returncode) == (0, 1, 2)
 
     def test_relaxed_flag_without_experimental_exits_2_and_says_why(self, tmp_path):
@@ -968,7 +971,7 @@ class TestVerdictCliV4:
         rows = (rec(now - 86400 + i * 345.6, 1000, 1000, truth=tr(2), uhash="a" if i < 125 else "b")
                 for i in range(251))
         f.write_text("".join(json.dumps(x) + "\n" for x in rows))
-        assert self._run("--in", str(f), "--now", str(now)).returncode == 2
+        assert self._run("--in", str(f)).returncode == 2
         p = self._run("--in", str(f), "--now", str(now), "--allow-universe-change")
         assert p.returncode == 2 and "EXPERIMENTAL" in p.stderr
 
@@ -976,7 +979,7 @@ class TestVerdictCliV4:
         now = time.time()
         # Rust matches Coinbase on every candle; the incumbent is wrong on 20% and differs from Rust there
         f = self._file(tmp_path, "a.jsonl", 800, now, truth=tr(10, rust_ok=10, python_ok=8))
-        p = self._run("--in", str(f), "--now", str(now))
+        p = self._run("--in", str(f))
         assert p.returncode == 0, p.stderr
         inc = json.loads(p.stdout)["per_timeframe"]["ONE_MINUTE"]["incumbent_divergence"]
         assert inc["pooled_agreement"] == pytest.approx(0.8) and inc["divergence"] == pytest.approx(0.2)
@@ -985,7 +988,102 @@ class TestVerdictCliV4:
     def test_rust_equals_python_but_both_off_coinbase_fails(self, tmp_path):
         now = time.time()
         f = self._file(tmp_path, "b.jsonl", 1000, now, truth=tr(10, rust_ok=0, python_ok=0))
-        p = self._run("--in", str(f), "--now", str(now))
+        p = self._run("--in", str(f))
         assert p.returncode == 1
         why = json.loads(p.stdout)["per_timeframe"]["ONE_MINUTE"]["fail_reasons"]
         assert any("rust vs coinbase" in x for x in why)
+
+
+class TestReviewerBlockers:
+    """Fail-open paths found by the reviewer of dbcf8b79b; each fixture must NOT pass."""
+
+    def _cli(self, *args):
+        return subprocess.run([sys.executable, str(SCRIPT), "verdict", *args], capture_output=True, text=True,
+                              timeout=60)
+
+    def _file(self, tmp_path, name, hours=24, n=251, end=None, **kw):
+        end = end if end is not None else time.time()
+        f = tmp_path / name
+        step = hours * 3600 / (n - 1)
+        rows = (rec(end - hours * 3600 + i * step, 1000, 1000, **{"truth": tr(2), **kw}) for i in range(n))
+        f.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        return f
+
+    # 1: Rust missing candles
+    def test_rust_missing_30pct_of_pythons_candles_fails(self):
+        rep = ev(series(matches=7000, union=10000, python_only=3000, truth=tr(2)), require_truth=True)
+        t = rep["per_timeframe"]["ONE_MINUTE"]
+        assert rep["verdict"] == "fail"
+        assert any("rust missing 30.00% of python's settled candles" in x for x in t["fail_reasons"])
+        assert t["rust_missing_rate"] == pytest.approx(0.3)
+
+    def test_rust_missing_under_the_bar_passes_and_rust_extra_is_informational(self):
+        ok = ev(series(matches=9960, union=10000, python_only=40, truth=tr(2)), require_truth=True)
+        assert ok["verdict"] == "pass"
+        extra = ev(series(matches=7000, union=10000, rust_only=3000, truth=tr(2)), require_truth=True)
+        assert extra["verdict"] == "pass"
+
+    # 2: tiny universe
+    def test_two_series_universe_is_insufficient(self):
+        rep = ev(series(n=289, expected=2, products=2, truth=tr(2)), require_truth=True,
+                 min_products=g1.MIN_PRODUCTS, min_series_per_tf=g1.MIN_SERIES_PER_TF)
+        assert rep["verdict"] == "insufficient"
+        assert any("products" in x for x in rep["reasons"])
+        assert any("ONE_MINUTE" in x and "series" in x for x in rep["reasons"])
+
+    def test_adequate_universe_is_fine(self):
+        rep = ev(series(n=289, truth=tr(2)), require_truth=True, min_products=g1.MIN_PRODUCTS,
+                 min_series_per_tf=g1.MIN_SERIES_PER_TF)
+        assert rep["verdict"] == "pass"
+
+    def test_tiny_universe_cli_exits_2(self, tmp_path):
+        f = tmp_path / "t.jsonl"
+        now = time.time()
+        rows = (rec(now - 86400 + i * 300, 1000, 1000, truth=tr(2), expected=2, products=2) for i in range(289))
+        f.write_text("".join(json.dumps(x) + "\n" for x in rows))
+        assert self._cli("--in", str(f)).returncode == 2
+
+    # 3: --hours
+    def test_hours_below_24_is_refused_and_experimental(self, tmp_path):
+        f = self._file(tmp_path, "h.jsonl", hours=18)
+        refused = self._cli("--in", str(f), "--hours", "18")
+        assert refused.returncode == 2 and "hours" in refused.stderr and refused.stdout == ""
+        exp = self._cli("--in", str(f), "--hours", "18", "--experimental", "--min-samples", "100")
+        assert exp.returncode == 2 and "EXPERIMENTAL" in exp.stderr
+
+    def test_hours_above_24_is_stricter_and_allowed(self):
+        assert g1.MIN_HOURS == 24
+        args = TestThresholds._args(hours=48.0)
+        assert g1.resolve_thresholds(args) is False
+
+    # 4: --now / --max-gap-seconds
+    def test_now_flag_marks_experimental(self, tmp_path):
+        f = self._file(tmp_path, "n.jsonl")
+        assert self._cli("--in", str(f)).returncode == 0
+        p = self._cli("--in", str(f), "--now", str(time.time()))
+        assert p.returncode == 2 and "EXPERIMENTAL" in p.stderr
+
+    def test_stale_recording_cannot_pass_with_now(self, tmp_path):
+        old = time.time() - 5 * 86400
+        f = self._file(tmp_path, "old.jsonl", end=old)
+        assert self._cli("--in", str(f)).returncode == 2
+        assert self._cli("--in", str(f), "--now", str(old + 60)).returncode == 2
+
+    def test_loose_max_gap_marks_experimental(self, tmp_path):
+        f = self._file(tmp_path, "g.jsonl")
+        p = self._cli("--in", str(f), "--max-gap-seconds", "999999")
+        assert p.returncode == 2 and "EXPERIMENTAL" in p.stderr
+        assert self._cli("--in", str(f), "--max-gap-seconds", "900").returncode == 0
+
+    # non-blocking: say which timeframes the exchange never validated
+    def test_non_native_timeframes_are_labelled_not_validated(self):
+        s = series(truth=tr(2))
+        for x in s:
+            x["per_timeframe"]["THREE_MINUTE"] = dict(x["per_timeframe"]["ONE_MINUTE"])
+        rep = ev(s, require_truth=True)
+        assert rep["verdict"] == "pass"
+        assert rep["per_timeframe"]["THREE_MINUTE"]["validated_against_exchange"] is False
+        assert rep["per_timeframe"]["ONE_MINUTE"]["validated_against_exchange"] is True
+        assert rep["not_exchange_validated"] == ["THREE_MINUTE"]
+        text = g1.human_summary(rep)
+        assert "not validated against the exchange" in text and "THREE_MINUTE" in text.splitlines()[0]
