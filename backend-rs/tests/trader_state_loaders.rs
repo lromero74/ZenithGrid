@@ -605,3 +605,76 @@ async fn read_committed_loader_mixes_states_so_the_stability_test_is_meaningful(
     assert!(snapshot_position_ids(&snap).contains(&1700));
     assert_eq!(orphan_positions(&snap), vec![1700]);
 }
+
+#[tokio::test]
+async fn shadow_cycle_transaction_keeps_one_read_only_snapshot_across_loader_queries() {
+    let pg = seeded_cluster().await;
+    let pool = pg.pool.clone();
+    // After the bots statement, another connection commits: it closes open
+    // position 1000 (read by the later positions statement) and adds a
+    // NULL-account open position on bot 100 (read by the last statement).
+    let snap = load_cycle_snapshot_with(
+        &pg.pool,
+        10,
+        Box::new(move |_conn| {
+            Box::pin(async move {
+                exec(
+                    &pool,
+                    "UPDATE trading.positions SET status = 'closed' WHERE id = 1000",
+                )
+                .await;
+                exec(
+                    &pool,
+                    "INSERT INTO trading.positions
+                        (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type)
+                     VALUES (1800, 100, NULL, 1, 'SOL-USD', 'open', 'long', 'coinbase')",
+                )
+                .await;
+            })
+        }),
+    )
+    .await
+    .expect("snapshot");
+    // The snapshot still shows the pre-commit state in every loader query.
+    assert_eq!(snapshot_position_ids(&snap), vec![1000]);
+    assert!(
+        snap.unscoped_open_positions.is_empty(),
+        "unscoped query must see the same point in time"
+    );
+    // The commits really happened.
+    let fresh = load_cycle_snapshot(&pg.pool, 10).await.expect("fresh");
+    assert!(snapshot_position_ids(&fresh).is_empty());
+    assert_eq!(fresh.unscoped_open_positions.len(), 1);
+}
+
+#[tokio::test]
+async fn unscoped_positions_loader_is_limited_to_the_owned_bot_account() {
+    let pg = seeded_cluster().await;
+    // NULL-account open positions on bots of account 10 (alice), account 11
+    // (same user, other account), account 20 (bob) and the NULL-account bot.
+    exec(
+        &pg.pool,
+        "INSERT INTO trading.positions
+            (id, bot_id, account_id, user_id, product_id, status, direction, exchange_type) VALUES
+            (1501, 100, NULL, 1, 'ETH-USD', 'open', 'long', 'coinbase'),
+            (1502, 101, NULL, 1, 'ETH-USD', 'open', 'long', 'coinbase'),
+            (1503, 200, NULL, 2, 'ETH-USD', 'open', 'long', 'coinbase')",
+    )
+    .await;
+    // Position 1500 (seed) sits on NULL-account bot 150: owned by no account.
+    for (account, bot) in [(10, 100), (11, 101), (20, 200)] {
+        let snap = load_cycle_snapshot(&pg.pool, account)
+            .await
+            .expect("snapshot");
+        assert_eq!(
+            snap.unscoped_open_positions,
+            vec![UnscopedOpenPosition {
+                bot_id: bot,
+                product_id: Some("ETH-USD".into())
+            }],
+            "account {account} must see only its own bot's unscoped rows"
+        );
+    }
+    let none = load_cycle_snapshot(&pg.pool, 999).await.expect("snapshot");
+    assert!(none.unscoped_open_positions.is_empty());
+}
