@@ -261,6 +261,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including when per-order overrides are present, preventing oversized
   configurations from consuming excessive resources during validation.
 
+## [rust-0.9.48] - 2026-11-12
+
+### Added
+
+- The Rust market-data stream can now take its 5-minute, 15-minute, 1-hour and 6-hour candles from
+  Coinbase's own candles instead of building them from 1-minute data, which differed from Coinbase
+  by up to about 1%. It is off by default (`ZENITH_STREAM_NATIVE_CANONICAL`) and is enabled
+  deliberately on the shadow stream first.
+
 ## [rust-0.9.47] - 2026-11-11
 
 ### Fixed
