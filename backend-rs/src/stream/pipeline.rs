@@ -151,6 +151,11 @@ impl StreamCandlePipeline {
         self.native_canonical_enabled = enabled;
     }
 
+    #[cfg(test)]
+    pub(crate) fn native_canonical_enabled(&self) -> bool {
+        self.native_canonical_enabled
+    }
+
     /// Whether the STORED candle at (product, timeframe, start) is the
     /// exchange's own (Python `stored._exchange_native`).
     pub fn is_exchange_native(&self, product_id: &str, timeframe: &str, start: i64) -> bool {

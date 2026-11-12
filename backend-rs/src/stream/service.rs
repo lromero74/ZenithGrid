@@ -125,6 +125,9 @@ pub struct StreamConfig {
     pub rest_requests_per_minute: i64,
     /// Opt-in aggregate REST gate shared with Python through Redis.
     pub shared_rest_budget_enabled: bool,
+    /// Twin of Python's STREAM_NATIVE_CANONICAL: take slow-timeframe
+    /// canonical candles from Coinbase's native candles instead of 1m rollups.
+    pub native_canonical_enabled: bool,
     pub finalize_interval: Duration,
     /// market_stream.config.StreamMarketDataConfig.repair_interval_seconds.
     pub repair_interval: Duration,
@@ -208,9 +211,8 @@ impl StreamConfig {
                 }
                 rpm as i64
             },
-            shared_rest_budget_enabled: env("ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED")
-                .as_deref()
-                .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true")),
+            shared_rest_budget_enabled: env_flag(env("ZENITH_STREAM_SHARED_REST_BUDGET_ENABLED")),
+            native_canonical_enabled: env_flag(env("ZENITH_STREAM_NATIVE_CANONICAL")),
             finalize_interval: Duration::from_secs_f64(num("ZENITH_STREAM_FINALIZE_SECONDS", 1.0)?),
             repair_interval: {
                 let secs = num("ZENITH_STREAM_REPAIR_INTERVAL_SECONDS", 60.0)?;
@@ -423,6 +425,21 @@ fn build_rest_hooks(
     (fetcher, permit, observer)
 }
 
+/// Truthy forms accepted by the boolean ZENITH_STREAM_* env vars.
+fn env_flag(value: Option<String>) -> bool {
+    value
+        .as_deref()
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+}
+
+/// The candle pipeline, with the native-canonical flag taken from config.
+fn build_pipeline(cfg: &StreamConfig) -> StreamCandlePipeline {
+    let mut pipeline =
+        StreamCandlePipeline::new(cfg.allowed_lateness_seconds, CLOSE_SETTLE_SECONDS);
+    pipeline.set_native_canonical_enabled(cfg.native_canonical_enabled);
+    pipeline
+}
+
 /// supervisor.CanonicalCloseFinalizer wiring: public REST candles behind the
 /// shared budget, settled after the publication grace.
 fn build_finalizer(
@@ -436,14 +453,16 @@ fn build_finalizer(
         .map_err(anyhow::Error::msg)?
         .with_permit(permit)
         .with_rate_limit_observer(observer);
-    CanonicalCloseFinalizer::new(
+    let mut finalizer = CanonicalCloseFinalizer::new(
         backfill,
         CANONICAL_CLOSE_PUBLICATION_GRACE_SECONDS as f64,
         5.0,
         rpm,
         3,
     )
-    .map_err(anyhow::Error::msg)
+    .map_err(anyhow::Error::msg)?;
+    finalizer.set_native_canonical_enabled(cfg.native_canonical_enabled);
+    Ok(finalizer)
 }
 
 /// supervisor's `self.backfill` (repair coordinator) wiring: the same shared
@@ -1508,7 +1527,7 @@ pub async fn run(
     let started_at = Utc::now();
     let mut actor = Actor {
         cfg: cfg.clone(),
-        pipeline: StreamCandlePipeline::new(cfg.allowed_lateness_seconds, CLOSE_SETTLE_SECONDS),
+        pipeline: build_pipeline(&cfg),
         checkpoints: {
             let mut store = CandleCheckpointStore::new(
                 redis.clone(),
@@ -1814,7 +1833,10 @@ fn parse_full_send_budget_bytes(v: f64) -> anyhow::Result<u64> {
 
 #[cfg(test)]
 mod full_send_budget_tests {
-    use super::{StreamConfig, parse_full_send_budget_bytes};
+    use super::{
+        SharedBudget, StreamConfig, StreamRestRequestBudget, build_finalizer, build_pipeline,
+        http_client, parse_full_send_budget_bytes, stream_budget_config,
+    };
 
     #[test]
     fn accepts_positive_integers() {
@@ -1853,5 +1875,42 @@ mod full_send_budget_tests {
                 _ => None,
             });
         assert!(disabled_capacity.is_err());
+    }
+
+    #[test]
+    fn native_canonical_env_parses_like_other_bool_flags() {
+        let parse = |v: Option<&str>| {
+            StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |key| {
+                (key == "ZENITH_STREAM_NATIVE_CANONICAL")
+                    .then(|| v.map(str::to_string))
+                    .flatten()
+            })
+            .unwrap()
+            .native_canonical_enabled
+        };
+        assert!(!parse(None));
+        assert!(parse(Some("1")));
+        assert!(parse(Some("TRUE")));
+        assert!(!parse(Some("garbage")));
+        assert!(!parse(Some("0")));
+    }
+
+    #[tokio::test]
+    async fn native_canonical_config_reaches_pipeline_and_finalizer() {
+        for want in [false, true] {
+            let cfg = StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |key| {
+                (key == "ZENITH_STREAM_NATIVE_CANONICAL" && want).then(|| "true".to_string())
+            })
+            .unwrap();
+            assert_eq!(build_pipeline(&cfg).native_canonical_enabled(), want);
+            let budget = SharedBudget::new(
+                StreamRestRequestBudget::new(
+                    &stream_budget_config(cfg.rest_requests_per_minute).unwrap(),
+                )
+                .unwrap(),
+            );
+            let finalizer = build_finalizer(&cfg, http_client().unwrap(), budget).unwrap();
+            assert_eq!(finalizer.native_canonical_enabled(), want);
+        }
     }
 }
