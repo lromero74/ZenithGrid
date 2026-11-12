@@ -234,6 +234,11 @@ impl CanonicalCloseFinalizer {
         self.native_canonical_enabled = enabled;
     }
 
+    #[cfg(test)]
+    pub(crate) fn native_canonical_enabled(&self) -> bool {
+        self.native_canonical_enabled
+    }
+
     /// Restore verified native slow closes so attested-empty checks resume
     /// after restart (Python seed_canonical_priors' native branch). Only
     /// exchange-native closes are restored; anything else is skipped.

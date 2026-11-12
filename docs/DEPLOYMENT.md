@@ -334,6 +334,10 @@ budget snapshot (should read ~200+ on `standard`, 1 on `conservative`), and
 `Public API rate-limited (429)` log lines — a 429 means Coinbase, not the
 profile, is now the meter, which is the intended ceiling.
 
+### Native canonical candles in Rust
+
+`ZENITH_STREAM_NATIVE_CANONICAL=true` (default off; `1`/`true` only) makes `zenith-stream` take the slow timeframes (5m/15m/1h/6h) from Coinbase's native candles instead of rolling them up from 1m, matching Coinbase's own values. It is the twin of Python's `STREAM_NATIVE_CANONICAL`; set both together. The unit file does not set it; prod flips it via the environment.
+
 ### Sharing the public REST cap with Rust
 
 The default keeps the Python and Rust market-stream budgets process-local.
