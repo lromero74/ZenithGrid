@@ -98,6 +98,29 @@ class TestBudget:
         assert budget.snapshot()["owner_limits"]["repair"] == 12
 
 
+class TestBoostAfterRateLimitRecovery:
+    def test_repair_boost_returns_once_the_throttled_budget_has_recovered(self):
+        now = [0.0]
+        budget = StreamRestRequestBudget(
+            max_requests_per_minute=300, min_interval_seconds=0.2, clock=lambda: now[0],
+        )
+        for _ in range(5):
+            budget.record_rate_limit()
+        assert budget.snapshot()["effective_max_requests_per_minute"] == 97
+
+        def repair_limit():
+            rebalance_rest_budget(
+                budget, _Pipeline(set(), WARMING), {}, at=NOW,
+                canonical_product_count=252, warmup_boost_enabled=True, warmup_canonical_reserve_per_minute=12,
+            )
+            return budget.snapshot()["owner_limits"]["repair"]
+
+        assert repair_limit() == 1  # throttled: nothing left beyond the history-repair floor
+        now[0] = 30 * 60  # 30 minutes of +10/min
+        assert budget.snapshot()["effective_max_requests_per_minute"] == 300
+        assert repair_limit() > 1
+
+
 @pytest.mark.asyncio
 async def test_repair_loop_backs_off_a_live_gap_repairs_cannot_heal():
     pipeline = MagicMock()
