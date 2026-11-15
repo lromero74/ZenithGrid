@@ -13,6 +13,7 @@ loop lag is sustained or a bot's last completed cycle is older than
 import asyncio
 import gc
 import logging
+import signal
 import sys
 import threading
 import time
@@ -25,6 +26,14 @@ from app.constants import (
     GC_PAUSE_WARN_SECONDS,
     BOT_CYCLE_STALE_INTERVAL_MULTIPLIER,
     BOT_CYCLE_STALE_WARN_THROTTLE_SECONDS,
+    LOOP_CPU_BUCKET_SECONDS,
+    LOOP_CPU_LOG_INTERVAL_SECONDS,
+    LOOP_CPU_LOG_TOP_N,
+    LOOP_CPU_MAX_DISTINCT_KEYS,
+    LOOP_CPU_SAMPLE_HZ,
+    LOOP_CPU_TICK_SECONDS,
+    LOOP_CPU_TOP_N,
+    LOOP_CPU_WINDOW_BUCKETS,
     LOOP_LAG_SAMPLE_INTERVAL_SECONDS,
     LOOP_LAG_SUSTAINED_SAMPLES,
     LOOP_LAG_WARN_SECONDS,
@@ -379,6 +388,253 @@ class LoopStallWatchdog:
         return [{"frame": k, "seconds": round(v, 3)} for k, v in top]
 
 
+_LIBRARY_ONLY = "library only (no app frame)"
+_TABLES = ("subsystem", "self", "inclusive", "leaf")
+
+
+def _subsystem(path: str) -> str:
+    parts = path.split("/")
+    return parts[1] if len(parts) > 1 else path
+
+
+def _new_bucket() -> Dict[str, Any]:
+    return {"samples": 0, "selector": 0, "wall": 0.0, "tcpu": 0.0, "pcpu": 0.0, **{t: {} for t in _TABLES}}
+
+
+def _bump(table: Dict[str, int], key: str, n: int = 1) -> None:
+    if key not in table and len(table) >= LOOP_CPU_MAX_DISTINCT_KEYS:
+        del table[min(table, key=table.get)]
+    table[key] = table.get(key, 0) + n
+
+
+def _fraction_list(table: Dict[str, int], total: int, key_name: str) -> List[Dict[str, Any]]:
+    top = sorted(table.items(), key=lambda kv: kv[1], reverse=True)[:LOOP_CPU_TOP_N]
+    return [{key_name: k, "fraction_of_busy": round(v / total, 4) if total else 0.0} for k, v in top]
+
+
+class LoopCpuSampler:
+    """CPU-time driven attribution of the main (event-loop) thread's busy time.
+
+    ``setitimer(ITIMER_VIRTUAL)`` raises SIGVTALRM every ``1/hz`` seconds of process USER CPU time;
+    the handler (run by Python on the main thread between bytecodes) walks the interrupted frame
+    chain (filename, lineno, function only; never locals or args). Idle time consumes no CPU so it
+    is never sampled: every sample is busy CPU, and attribution fractions are fractions of sampled
+    CPU. Aggregates: self (innermost app frame), inclusive (each distinct app function once per
+    sample), subsystem, and the innermost library frame for samples with no app frame; kept since
+    start and in a ring of 1-minute buckets (last 15 min).
+
+    The exact busy fraction comes from the loop thread's own CPU clock (``time.thread_time`` in
+    ``tick``), sampled on the loop side. Caveat: the process-wide timer also fires for CPU burned by OTHER
+    threads, and the
+    handler attributes that to the main thread's frame; ``thread_cpu_vs_process_cpu`` (loop-thread
+    CPU delta / process CPU delta) makes that error visible.
+
+    Concurrency: the handler runs on the SAME thread as ``snapshot()``, so no lock is used (a
+    Lock would deadlock if the signal fired while snapshot held it). ``snapshot()`` instead blocks
+    SIGVTALRM with ``pthread_sigmask`` while it reads the tables; a blocked signal is delivered
+    right after unblocking.
+
+    Delivery skew: on some kernels (macOS) the virtual timer is charged at kernel entry, so CPU burned
+    in Python code can be sampled at the next syscall, i.e. inside the selector wait. Real CPU spent in
+    ``select`` is microseconds, so samples whose innermost frame is the selector wait are counted
+    separately (``selector_samples``) and excluded from the attribution tables.
+    """
+
+    def __init__(self, hz: float = LOOP_CPU_SAMPLE_HZ, clock=time.monotonic) -> None:
+        self.hz = hz
+        self._clock = clock
+        self._total = _new_bucket()
+        self._ring: deque = deque()  # (bucket_index, bucket), oldest first
+        self._started_at = clock()
+        self._last_log = clock()
+        self._loop_thread_id: Optional[int] = None
+        self._last_tick: Optional[Tuple[float, float, float]] = None  # wall, thread cpu, process cpu
+        self._prev_handler: Any = None
+        self._active = False
+        self.reason: Optional[str] = None
+        self.handler_errors = 0
+        self._cached: Optional[Dict[str, Any]] = None
+
+    # -- lifecycle -------------------------------------------------------------------------------
+    def start(self) -> None:
+        """Call from the loop thread; installs the timer + handler (main thread only)."""
+        if self._active:
+            return
+        if threading.current_thread() is not threading.main_thread():
+            self.reason = "loop CPU sampler needs the main thread (signal handlers); disabled"
+            logger.warning(self.reason)
+            return
+        self._loop_thread_id = threading.get_ident()
+        self._started_at = self._last_log = self._clock()
+        self._last_tick = None
+        self.tick()
+        self._prev_handler = signal.signal(signal.SIGVTALRM, self._handler)
+        signal.setitimer(signal.ITIMER_VIRTUAL, 1.0 / self.hz, 1.0 / self.hz)
+        self._active = True
+        self.reason = None
+
+    def stop(self) -> None:
+        if not self._active:
+            return
+        self._active = False
+        signal.setitimer(signal.ITIMER_VIRTUAL, 0, 0)
+        signal.signal(signal.SIGVTALRM, self._prev_handler if self._prev_handler is not None else signal.SIG_DFL)
+        self._prev_handler = None
+
+    async def run(self) -> None:
+        """Loop-side task: starts sampling, ticks the thread CPU clock, logs; stops on cancellation."""
+        self.start()
+        try:
+            while self._active:
+                await asyncio.sleep(LOOP_CPU_TICK_SECONDS)
+                self.tick()
+                self._maybe_log()
+            await asyncio.Event().wait()  # disabled: stay a quiet task until cancelled
+        finally:
+            self.stop()
+
+    # -- sampling --------------------------------------------------------------------------------
+    def _handler(self, _signum, frame) -> None:
+        if frame is None:
+            return
+        try:  # an error here would raise INTO the interrupted application code: count it, never re-raise
+            stack: List[Frame] = []
+            while frame is not None and len(stack) < LOOP_STALL_MAX_STACK_FRAMES:
+                stack.append((_short_path(frame.f_code.co_filename), frame.f_lineno, frame.f_code.co_name))
+                frame = frame.f_back
+            self.record(stack)
+        except Exception:
+            self.handler_errors += 1
+
+    def _bucket(self, now: float) -> Dict[str, Any]:
+        idx = int(now // LOOP_CPU_BUCKET_SECONDS)
+        if not self._ring or self._ring[-1][0] != idx:
+            self._ring.append((idx, _new_bucket()))
+        while self._ring[0][0] <= idx - LOOP_CPU_WINDOW_BUCKETS:
+            self._ring.popleft()
+        return self._ring[-1][1]
+
+    def record(self, stack: List[Frame]) -> None:
+        """Account one innermost-first stack sample (always busy CPU)."""
+        if not stack:
+            return
+        if stack[0][0].endswith("selectors.py") and stack[0][2] == "select":
+            for b in (self._total, self._bucket(self._clock())):
+                b["selector"] += 1
+            return
+        app = [f for f in stack if f[0].startswith("app/")]
+        incl = {f"{f[0]} {f[2]}" for f in app}
+        for b in (self._total, self._bucket(self._clock())):
+            b["samples"] += 1
+            for k in incl:
+                _bump(b["inclusive"], k)
+            if app:
+                _bump(b["self"], f"{app[0][0]} {app[0][2]}")
+                _bump(b["subsystem"], _subsystem(app[0][0]))
+            else:
+                _bump(b["subsystem"], _LIBRARY_ONLY)
+                _bump(b["leaf"], f"{stack[0][0]} {stack[0][2]}")
+
+    def tick(self, wall: Optional[float] = None, thread_cpu: Optional[float] = None,
+             proc_cpu: Optional[float] = None) -> None:
+        """Loop-side: add wall / loop-thread CPU / process CPU deltas since the last tick."""
+        if threading.current_thread() is not threading.main_thread():
+            return  # pthread_sigmask only shields the tables from the handler on the main thread
+        wall = self._clock() if wall is None else wall
+        if thread_cpu is None:
+            if threading.get_ident() != self._loop_thread_id:
+                return  # time.thread_time() is per calling thread: only the loop thread may tick
+            thread_cpu = time.thread_time()
+        proc_cpu = time.process_time() if proc_cpu is None else proc_cpu
+        last, self._last_tick = self._last_tick, (wall, thread_cpu, proc_cpu)
+        if last is None:
+            return
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGVTALRM])
+        try:
+            for b in (self._total, self._bucket(wall)):
+                b["wall"] += max(0.0, wall - last[0])
+                b["tcpu"] += max(0.0, thread_cpu - last[1])
+                b["pcpu"] += max(0.0, proc_cpu - last[2])
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGVTALRM])
+
+    # -- reporting -------------------------------------------------------------------------------
+    @staticmethod
+    def _merge(buckets: List[Dict[str, Any]]) -> Dict[str, Any]:
+        out = _new_bucket()
+        for b in buckets:
+            for k in ("samples", "selector", "wall", "tcpu", "pcpu"):
+                out[k] += b[k]
+            for t in _TABLES:
+                for k, v in b[t].items():
+                    out[t][k] = out[t].get(k, 0) + v
+        return out
+
+    def _view(self, b: Dict[str, Any]) -> Dict[str, Any]:
+        n = b["samples"]
+        return {
+            "samples": n,
+            "selector_samples": b["selector"],
+            "busy_fraction": round(min(1.0, b["tcpu"] / b["wall"]), 4) if b["wall"] else 0.0,
+            "thread_cpu_vs_process_cpu": round(min(1.0, b["tcpu"] / b["pcpu"]), 4) if b["pcpu"] else None,
+            "window_seconds": round(b["wall"], 1),
+            "by_subsystem": _fraction_list(b["subsystem"], n, "name"),
+            "top_self": _fraction_list(b["self"], n, "frame"),
+            "top_inclusive": _fraction_list(b["inclusive"], n, "frame"),
+            "top_library_leaf": _fraction_list(b["leaf"], n, "frame"),
+        }
+
+    def snapshot(self) -> Dict[str, Any]:
+        return self.snapshot_at(self._clock())
+
+    def snapshot_at(self, now: float) -> Dict[str, Any]:
+        if threading.current_thread() is not threading.main_thread():
+            # the live tables are only safe to read on the main thread (where the handler runs)
+            base = self._cached or {
+                "enabled": self._active, "hz": self.hz, "handler_errors": self.handler_errors,
+                "recent": self._view(_new_bucket()), "since_start": self._view(_new_bucket()),
+                "busy_fraction_per_minute": [0.0] * LOOP_CPU_WINDOW_BUCKETS,
+            }
+            return {**base, "reason": "snapshot only on main thread"}
+        if self._active:
+            self.tick()
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGVTALRM])
+        try:
+            idx = int(now // LOOP_CPU_BUCKET_SECONDS)
+            live = {i: b for i, b in self._ring if i > idx - LOOP_CPU_WINDOW_BUCKETS}
+            per_min = [
+                round(min(1.0, live[i]["tcpu"] / live[i]["wall"]), 4) if i in live and live[i]["wall"] else 0.0
+                for i in range(idx - LOOP_CPU_WINDOW_BUCKETS + 1, idx + 1)
+            ]
+            recent = self._view(self._merge(list(live.values())))
+            since = self._view(self._merge([self._total]))
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGVTALRM])
+        self._cached = {
+            "enabled": self._active,
+            "reason": self.reason,
+            "hz": self.hz,
+            "handler_errors": self.handler_errors,
+            "recent": recent,
+            "since_start": since,
+            "busy_fraction_per_minute": per_min,
+        }
+        return self._cached
+
+    def _maybe_log(self) -> None:
+        now = self._clock()
+        if now - self._last_log < LOOP_CPU_LOG_INTERVAL_SECONDS:
+            return
+        self._last_log = now
+        recent = self.snapshot_at(now)["recent"]
+        if not recent["samples"]:
+            return
+        top = ", ".join(f"{e['frame']} {e['fraction_of_busy']:.0%}"
+                        for e in recent["top_inclusive"][:LOOP_CPU_LOG_TOP_N])
+        logger.info("Loop CPU profile (last %d min): busy %.0f%%; top inclusive: %s",
+                    LOOP_CPU_WINDOW_BUCKETS, 100.0 * recent["busy_fraction"], top or "none")
+
+
 class BotCycleTracker:
     """Per-bot last-completed-cycle bookkeeping and staleness detection."""
 
@@ -503,10 +759,12 @@ class BotCycleTracker:
 bot_cycles = BotCycleTracker()
 lag_sampler = LoopLagSampler()
 stall_watchdog = LoopStallWatchdog()
+cpu_sampler = LoopCpuSampler()
 
 
 def health_snapshot() -> Dict[str, Any]:
     """Payload fragment for the trader /api/health response."""
     lag = lag_sampler.snapshot()
     lag["stalls"] = stall_watchdog.snapshot()
+    lag["profile"] = cpu_sampler.snapshot()
     return {"event_loop_lag": lag, "bot_cycles": bot_cycles.snapshot()}
