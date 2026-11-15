@@ -7,9 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- A coin that recovers from the delist-risk watch now comes back with its most recently reviewed category instead of the one it had when it was flagged.
-
 ## [v3.64.12] - 2026-11-09
 
 ### Added
