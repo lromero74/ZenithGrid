@@ -86,6 +86,7 @@ pub struct BudgetConfig {
     pub min_interval_seconds: f64,
     pub rate_limit_cooldown_seconds: f64,
     pub recovery_interval_seconds: f64,
+    pub recovery_step: Option<i64>,
     pub repair_requests_per_minute: Option<i64>,
     pub canonical_requests_per_minute: i64,
     pub parity_requests_per_minute: Option<i64>,
@@ -99,7 +100,7 @@ impl BudgetConfig {
             max_requests_per_minute,
             min_interval_seconds: 1.0,
             rate_limit_cooldown_seconds: 60.0,
-            recovery_interval_seconds: 600.0,
+            recovery_interval_seconds: 60.0,
             ..Default::default()
         }
     }
@@ -132,6 +133,7 @@ pub struct StreamRestRequestBudget {
     pub min_interval_seconds: f64,
     pub rate_limit_cooldown_seconds: f64,
     pub recovery_interval_seconds: f64,
+    pub recovery_step: i64,
     owner_limits: [i64; 4],
     last_request_at: Option<f64>,
     total_requests: u64,
@@ -161,6 +163,10 @@ impl StreamRestRequestBudget {
                 "stream replay sub-budget must leave capacity for another stream owner".into(),
             );
         }
+        let step = c.recovery_step.unwrap_or((cap / 30).max(1));
+        if step <= 0 {
+            return Err("stream REST recovery step must be a positive integer".into());
+        }
         let remaining = cap - c.replay_requests_per_minute;
         let repair = c
             .repair_requests_per_minute
@@ -184,6 +190,7 @@ impl StreamRestRequestBudget {
             min_interval_seconds: c.min_interval_seconds,
             rate_limit_cooldown_seconds: c.rate_limit_cooldown_seconds,
             recovery_interval_seconds: c.recovery_interval_seconds,
+            recovery_step: step,
             owner_limits: [
                 repair,
                 c.canonical_requests_per_minute,
@@ -218,7 +225,7 @@ impl StreamRestRequestBudget {
         };
         let recovered = py_floordiv((now - last).max(0.0), self.recovery_interval_seconds) as i64;
         self.max_requests_per_minute
-            .min(self.throttled_limit + recovered)
+            .min(self.throttled_limit + recovered * self.recovery_step)
     }
 
     /// Reallocate the fixed global cap without permitting extra requests.
@@ -545,5 +552,44 @@ mod tests {
         b.set_owner_limits(4, 2, 4, 0).unwrap();
         assert_eq!(b.try_reserve("canonical", 1.0).unwrap(), Ok(()));
         assert!(b.try_reserve("nobody", 1.0).is_err());
+    }
+
+    fn budget(cap: i64) -> StreamRestRequestBudget {
+        StreamRestRequestBudget::new(&BudgetConfig::new(cap)).unwrap()
+    }
+
+    #[test]
+    fn default_recovery_step_is_cap_over_30_with_floor_one() {
+        assert_eq!(budget(300).recovery_step, 10);
+        assert_eq!(budget(59).recovery_step, 1);
+        assert_eq!(budget(60).recovery_step, 2);
+        assert_eq!(budget(300).recovery_interval_seconds, 60.0);
+    }
+
+    #[test]
+    fn rate_limit_at_cap_300_heals_additively_and_never_exceeds_cap() {
+        let mut b = budget(300);
+        b.record_rate_limit(1000.0);
+        assert_eq!(b.effective_limit(1000.0), 240);
+        assert_eq!(b.effective_limit(1000.0 + 120.0), 260);
+        assert_eq!(b.effective_limit(1000.0 + 360.0), 300);
+        assert_eq!(b.effective_limit(1000.0 + 100_000.0), 300);
+    }
+
+    #[test]
+    fn explicit_recovery_step_is_used_and_invalid_rejected() {
+        let mut cfg = BudgetConfig::new(300);
+        cfg.recovery_step = Some(3);
+        let mut b = StreamRestRequestBudget::new(&cfg).unwrap();
+        b.record_rate_limit(0.0);
+        assert_eq!(b.effective_limit(120.0), 246);
+        for bad in [0, -1] {
+            cfg.recovery_step = Some(bad);
+            assert!(
+                StreamRestRequestBudget::new(&cfg)
+                    .unwrap_err()
+                    .contains("recovery step must be a positive integer")
+            );
+        }
     }
 }
