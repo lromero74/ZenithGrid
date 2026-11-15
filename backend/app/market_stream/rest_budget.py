@@ -108,6 +108,15 @@ class SharedRedisRestRequestCoordinator:
 
 
 class StreamRestRequestBudget:
+    """Process-local rolling REST cap with per-owner sub-budgets and 429 feedback.
+
+    A Coinbase 429 starts a cooldown and cuts the effective cap to 80% of its
+    current value (never below ``min_requests_per_minute``). The cut heals
+    additively: every ``recovery_interval_seconds`` (default 60) the cap rises
+    by ``recovery_step`` (default ``max(1, max_requests_per_minute // 30)``,
+    i.e. 10 req/min at a 300 cap, 1 at <= 59) until it is back at the maximum.
+    """
+
     def __init__(
         self,
         *,
@@ -115,7 +124,8 @@ class StreamRestRequestBudget:
         min_requests_per_minute: int | None = None,
         min_interval_seconds: float = 1,
         rate_limit_cooldown_seconds: float = 60,
-        recovery_interval_seconds: float = 600,
+        recovery_interval_seconds: float = 60,
+        recovery_step: int | None = None,
         repair_requests_per_minute: int | None = None,
         canonical_requests_per_minute: int = 0,
         parity_requests_per_minute: int | None = None,
@@ -141,6 +151,9 @@ class StreamRestRequestBudget:
             or replay_requests_per_minute >= max_requests_per_minute
         ):
             raise ValueError("stream replay sub-budget must leave capacity for another stream owner")
+        step = max(1, max_requests_per_minute // 30) if recovery_step is None else recovery_step
+        if not isinstance(step, int) or isinstance(step, bool) or step <= 0:
+            raise ValueError("stream REST recovery step must be a positive integer")
         remaining_requests_per_minute = max_requests_per_minute - replay_requests_per_minute
         repair_limit = (
             max(1, (remaining_requests_per_minute + 1) // 2)
@@ -167,6 +180,7 @@ class StreamRestRequestBudget:
         self.min_interval_seconds = min_interval_seconds
         self.rate_limit_cooldown_seconds = rate_limit_cooldown_seconds
         self.recovery_interval_seconds = recovery_interval_seconds
+        self.recovery_step = step
         self.owner_limits = {
             "repair": repair_limit,
             "canonical": canonical_requests_per_minute,
@@ -211,7 +225,7 @@ class StreamRestRequestBudget:
         if self._last_rate_limit_at is None:
             return self.max_requests_per_minute
         recovered = int(max(0.0, now - self._last_rate_limit_at) // self.recovery_interval_seconds)
-        return min(self.max_requests_per_minute, self._throttled_limit + recovered)
+        return min(self.max_requests_per_minute, self._throttled_limit + recovered * self.recovery_step)
 
     def set_owner_limits(self, *, repair: int, canonical: int = 0, parity: int, replay: int = 0) -> None:
         """Reallocate the fixed global cap without permitting extra requests."""
