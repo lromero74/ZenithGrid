@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.13] - 2026-11-15
+
+### Fixed
+- After the exchange briefly rate-limits the market stream, its request allowance now recovers within minutes instead of hours, so candle history repair is no longer starved and thin-coin series come back sooner.
+- A coin that recovers from the delist-risk watch now comes back with its most recently reviewed category instead of the one it had when it was flagged.
+
+### Added
+- A low-overhead event-loop load sampler that records which application functions use the most CPU, so slow-cycle stalls can be traced to their cause.
+
 ## [v3.64.12] - 2026-11-09
 
 ### Added
