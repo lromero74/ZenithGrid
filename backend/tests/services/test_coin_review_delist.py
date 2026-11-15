@@ -111,3 +111,111 @@ async def test_ai_pass_parses_delisted_flag_with_safe_default():
         out = await svc.ai_review_delist_candidates({"GONE": ["gone from catalog"], "OMNI": ["low volume"]})
     assert out["GONE"]["delisted"] is True
     assert out["OMNI"]["delisted"] is False
+
+
+# --- Fresh review refreshes the stored prior of DELIST_RISK rows -------------
+
+def _sm_for(db_session):
+    def _sm():
+        class _Ctx:
+            async def __aenter__(self_):
+                return db_session
+
+            async def __aexit__(self_, *a):
+                return False
+        return _Ctx()
+    return _sm
+
+
+async def _review(db_session, rows, analysis):
+    """Seed rows [(symbol, reason, user_id)], run the review, return (stats, {symbol: row})."""
+    from sqlalchemy import select
+    from app.models import BlacklistedCoin
+    for sym, reason, uid in rows:
+        db_session.add(BlacklistedCoin(symbol=sym, user_id=uid, reason=reason))
+    await db_session.flush()
+    stats = await svc.update_coin_statuses(analysis, session_maker=_sm_for(db_session))
+    got = (await db_session.execute(select(BlacklistedCoin))).scalars().all()
+    return stats, {(r.symbol, r.user_id): r for r in got}
+
+
+_DR = "[DELIST_RISK] thin volume; low depth — slowing dev (was {})"
+
+
+@pytest.mark.asyncio
+async def test_delist_risk_prior_refreshed_prefix_and_metrics_preserved(db_session):
+    old = _DR.format("APPROVED")
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "QUESTIONABLE", "reason": "x"}})
+    new = rows[("OMNI", None)].reason
+    assert new == old[: -len("APPROVED)")] + "QUESTIONABLE)"
+    assert new.startswith("[DELIST_RISK] thin volume; low depth — slowing dev (was ")
+    assert stats["prior_refreshed"] == 1
+    assert stats["updated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_delist_risk_prior_equal_is_unchanged(db_session):
+    old = _DR.format("MEME")
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "MEME", "reason": "x"}})
+    assert rows[("OMNI", None)].reason == old
+    assert stats["unchanged"] == 1
+    assert stats["prior_refreshed"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old", [
+    "[DELIST_RISK] thin volume",                      # no suffix
+    "[DELIST_RISK] thin volume (was NONE)",           # NONE prior
+    "[DELIST_RISK] thin (was APPROVED) trailing",     # suffix not at the end
+    "[BLACKLISTED] scam (was APPROVED)",              # human blacklist
+    None,                                             # NULL reason
+])
+async def test_untouched_rows(db_session, old):
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "MEME", "reason": "x"}})
+    assert rows[("OMNI", None)].reason == old
+    assert stats["prior_refreshed"] == 0
+    assert stats["updated"] == 0
+
+
+@pytest.mark.asyncio
+async def test_blacklisted_fresh_category_not_written_to_prior(db_session):
+    old = _DR.format("APPROVED")
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "BLACKLISTED", "reason": "scam"}})
+    assert rows[("OMNI", None)].reason == old
+    assert stats["prior_refreshed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_user_owned_delist_risk_row_untouched(db_session):
+    old = _DR.format("APPROVED")
+    stats, rows = await _review(db_session, [("OMNI", old, 7)],
+                                {"OMNI": {"category": "MEME", "reason": "x"}})
+    assert rows[("OMNI", 7)].reason == old
+    assert stats["prior_refreshed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_prior_refresh_respects_500_char_cap(db_session):
+    # Body fills the cap exactly with a short prior; a longer category would overflow.
+    body = "[DELIST_RISK] " + "m" * (500 - len("[DELIST_RISK] ") - len(" (was MEME)"))
+    old = f"{body} (was MEME)"
+    assert len(old) == 500
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "QUESTIONABLE", "reason": "x"}})
+    assert len(rows[("OMNI", None)].reason) <= 500
+    assert rows[("OMNI", None)].reason == old
+    assert stats["prior_refreshed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_recovery_uses_refreshed_prior(db_session):
+    from app.services.delist_risk.classifier import build_delist_reason, parse_prior_category
+    old = build_delist_reason(["low volume", "thin book"], "slowing", "APPROVED")
+    stats, rows = await _review(db_session, [("OMNI", old, None)],
+                                {"OMNI": {"category": "BORDERLINE", "reason": "x"}})
+    assert parse_prior_category(rows[("OMNI", None)].reason) == "BORDERLINE"
+    assert stats["prior_refreshed"] == 1

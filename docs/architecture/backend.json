@@ -1496,6 +1496,11 @@
       "type": "analysis"
     },
     {
+      "file": "services/delist_risk/prior_category.py",
+      "purpose": "Parser for the (was X) prior-category suffix that the delist-risk classifier stores on [DELIST_RISK] reasons so a recovered coin can be restored; shared by the classifier (parse on recovery) and the weekly coin review (refresh the stored prior), and kept apart from the classifier because the classifier imports coin_review_service.",
+      "type": "analysis"
+    },
+    {
       "file": "services/monitors/delisted_pair_monitor.py",
       "purpose": "Daily sync of trading pairs; removes delisted pairs from bots (checks both product_ids list and legacy product_id field); detects unresolvable paper-account coin balances via _get_unresolvable_coins() and publishes the result to the module-level _unresolvable_paper_coins set so paper_trading_client can suppress repeated 404 pricing requests; v3.13.24 auto-add skips candidates when a bot requires ONE_DAY entry indicators but the candidate lacks enough daily candle history. v3.39.37 multi-pair maintenance starts from Bot.get_trading_pairs rather than independently preferring raw junction rows, then accepts exactly one supported terminal quote from BTC, ETH, USD, USDC, or USDT and derives that quote's candidates from the current available-product set. USDC is therefore distinct from USD, mixed/unknown quotes fail closed, and stale old-quote rows cannot steer delist removal or auto-add back toward the previous base group. When auto-add mutates a bot that has normalized rows, it inserts every missing canonical configured pair together with the new candidates, so an all-stale junction set is reseeded instead of receiving only the newly discovered pair. Delist removal clears product_id when no pair remains or deterministically repoints it to the first remaining canonical pair, preventing the legacy primary field from retaining a removed product. ONE_DAY entry-history eligibility is cached by public product for one check_and_sync_pairs run, including insufficient-history and fetch-failure results, then reset at the next run; multiple eligible bots therefore share one Coinbase candle check per candidate rather than multiplying requests per bot.",
       "type": "background"
@@ -1593,6 +1598,11 @@
       "file": "services/limit_close_service.py",
       "purpose": "Single source of truth for placing a limit SELL that closes a position. Shared by both the manual limit-close endpoint and the market-close auto-fallback that kicks in when a market is in Coinbase 'limit-only mode' (ahead of a delisting/suspension), where market orders are rejected.",
       "type": "trading"
+    },
+    {
+      "file": "services/loop_health.py",
+      "purpose": "Event-loop health and CPU attribution for the trader's single asyncio loop: LoopLagSampler measures loop lag from periodic sleep overshoot, GcPauseTracker times cyclic-GC pauses via gc.callbacks, LoopStallWatchdog samples the loop thread's stack from a daemon thread while the loop is stalled, LoopCpuSampler is an always-on low-rate SIGVTALRM/ITIMER_VIRTUAL sampler that attributes busy CPU to app functions and subsystems (its handler never raises into app code), and BotCycleTracker tracks per-bot cycle duration and staleness. health_snapshot() assembles all of them for the /api/health payload, and WARNING logs fire on sustained lag, stalls or stale bot cycles.",
+      "type": "infrastructure"
     },
     {
       "file": "services/monitors/limit_order_monitor.py",

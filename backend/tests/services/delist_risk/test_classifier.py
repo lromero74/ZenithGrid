@@ -444,3 +444,15 @@ async def test_failed_ai_attempt_throttles_retries_for_the_daily_window(db_sessi
         select(Settings).where(Settings.key == cl.DELIST_RISK_LAST_COMPLETED_KEY)
     )).scalars().one()
     assert completed.value == prior_at.isoformat()
+
+
+def test_parse_prior_category_reads_last_suffix_at_end():
+    from app.services.delist_risk.prior_category import replace_trailing_prior
+    r = "liquidity (was MEME) risk (was BORDERLINE)"
+    assert cl.parse_prior_category(r) == "BORDERLINE"
+    # recovery path agrees with refresh: the refreshed prior is the one parsed
+    assert cl.parse_prior_category(replace_trailing_prior(r, "APPROVED")) == "APPROVED"
+
+
+def test_parse_prior_category_ignores_was_not_at_end():
+    assert cl.parse_prior_category("[DELIST_RISK] x (was APPROVED) trailing") is None

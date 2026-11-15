@@ -1,4 +1,5 @@
 import asyncio
+import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -391,3 +392,86 @@ async def test_canonical_reservations_share_the_global_stream_cap():
     snapshot = budget.snapshot()
     assert snapshot["window_requests"] == 4
     assert snapshot["requests_by_owner"] == {"repair": 1, "canonical": 2, "parity": 0, "replay": 1}
+
+
+class TestProportionalRecovery:
+    """After a 429 the cut (x0.8) heals additively: step = max(1, cap // 30) per interval (60s)."""
+
+    @staticmethod
+    def _budget(clock, **kwargs):
+        kwargs.setdefault("max_requests_per_minute", 300)
+        return StreamRestRequestBudget(clock=clock, **kwargs)
+
+    @staticmethod
+    def _effective(budget):
+        return budget.snapshot()["effective_max_requests_per_minute"]
+
+    def test_one_429_at_300_is_fully_recovered_after_six_minutes(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0])
+        budget.record_rate_limit()
+        assert self._effective(budget) == 240
+        now[0] = 360
+        assert self._effective(budget) == 300
+
+    def test_mid_recovery_adds_ten_per_minute(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0])
+        budget.record_rate_limit()
+        now[0] = 120
+        assert self._effective(budget) == 260
+        now[0] = 119
+        assert self._effective(budget) == 250
+
+    def test_small_cap_steps_by_one(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0], max_requests_per_minute=48)
+        assert budget.recovery_step == 1
+        budget.record_rate_limit()
+        assert self._effective(budget) == 38
+        now[0] = 180
+        assert self._effective(budget) == 41
+
+    def test_default_step_is_proportional_to_the_cap(self):
+        assert self._budget(time.monotonic).recovery_step == 10
+        assert self._budget(time.monotonic, max_requests_per_minute=59).recovery_step == 1
+        assert self._budget(time.monotonic, max_requests_per_minute=60).recovery_step == 2
+        assert self._budget(time.monotonic).recovery_interval_seconds == 60
+
+    def test_repeated_429s_compound_from_the_current_limit_and_respect_the_floor(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0], min_requests_per_minute=90)
+        seen = []
+        for _ in range(8):
+            budget.record_rate_limit()
+            seen.append(self._effective(budget))
+        assert seen[:4] == [240, 192, 153, 122]
+        assert min(seen) == 90
+        assert seen[-1] == 90
+        # a hit mid-recovery cuts the recovered value, not the original throttle
+        now[0] = 600
+        budget2 = self._budget(lambda: now[0])
+        budget2.record_rate_limit()
+        now[0] = 720
+        assert self._effective(budget2) == 260
+        budget2.record_rate_limit()
+        assert self._effective(budget2) == 208
+
+    def test_recovery_never_exceeds_the_cap(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0])
+        budget.record_rate_limit()
+        now[0] = 1_000_000
+        assert self._effective(budget) == 300
+
+    def test_custom_recovery_step_and_interval(self):
+        now = [0.0]
+        budget = self._budget(lambda: now[0], recovery_step=25, recovery_interval_seconds=30)
+        budget.record_rate_limit()
+        now[0] = 60
+        assert self._effective(budget) == 290
+
+    @pytest.mark.parametrize("bad", [0, -1, True, 2.5])
+    def test_invalid_recovery_step_is_rejected(self, bad):
+        with pytest.raises(ValueError):
+            StreamRestRequestBudget(max_requests_per_minute=300, recovery_step=bad)

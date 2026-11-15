@@ -4663,7 +4663,6 @@
       "_record_delist_risk_run_timestamp",
       "build_delist_blacklist_reason",
       "build_delist_reason",
-      "parse_prior_category",
       "run_delist_risk_classifier_once"
     ]
   },
@@ -4707,6 +4706,14 @@
       "compute_coin_metrics",
       "fetch_book_context",
       "is_metric_candidate"
+    ]
+  },
+  "backend/app/services/delist_risk/prior_category.py": {
+    "classes": {},
+    "functions": [
+      "_trailing_prior_match",
+      "parse_prior_category",
+      "replace_trailing_prior"
     ]
   },
   "backend/app/services/dex_wallet_service.py": {
@@ -4958,6 +4965,21 @@
         "snapshot",
         "unregister"
       ],
+      "LoopCpuSampler": [
+        "__init__",
+        "_bucket",
+        "_handler",
+        "_maybe_log",
+        "_merge",
+        "_view",
+        "record",
+        "run",
+        "snapshot",
+        "snapshot_at",
+        "start",
+        "stop",
+        "tick"
+      ],
       "LoopLagSampler": [
         "__init__",
         "record",
@@ -4983,8 +5005,12 @@
     },
     "functions": [
       "_attribution_frame",
+      "_bump",
       "_fmt_frame",
+      "_fraction_list",
+      "_new_bucket",
       "_short_path",
+      "_subsystem",
       "capture_stack",
       "health_snapshot"
     ]
