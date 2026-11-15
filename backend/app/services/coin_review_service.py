@@ -17,6 +17,7 @@ from app.config import settings
 from app.database import async_session_maker as _default_session_maker, init_db
 from app.models import Account, BlacklistedCoin, Settings
 from app.exchange_clients.coinbase_unified_client import CoinbaseClient
+from app.services.delist_risk.prior_category import parse_prior_category, replace_trailing_prior
 from app.encryption import decrypt_value, is_encrypted
 from app.exchange_clients.factory import create_exchange_client, ExchangeClientConfig, CoinbaseCredentials
 
@@ -428,7 +429,7 @@ async def call_ai_for_review(coins: List[str], batch_size: int = 50) -> Dict[str
 async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_maker=None) -> Dict[str, int]:
     """Update blacklisted_coins table with Claude's analysis."""
     sm = session_maker or _default_session_maker
-    stats = {"added": 0, "updated": 0, "unchanged": 0}
+    stats = {"added": 0, "updated": 0, "unchanged": 0, "prior_refreshed": 0}
 
     category_prefix = {
         "APPROVED": "[APPROVED]",
@@ -476,6 +477,17 @@ async def update_coin_statuses(analysis: Dict[str, Dict[str, str]], session_make
             # manually blacklisted, then the weekly AI review re-categorized it
             # as APPROVED, overwriting the blacklist.)
             if existing and (existing.reason or "").startswith("[DELIST_RISK]"):
+                # Only the stored prior ('(was X)') is refreshed so a recovery
+                # restores the freshly reviewed label. Blacklisting stays a
+                # human/classifier decision, never a prior.
+                if category != "BLACKLISTED":
+                    refreshed = replace_trailing_prior(existing.reason, category)
+                    if (refreshed is not None and refreshed != existing.reason
+                            and parse_prior_category(existing.reason) != "NONE"):
+                        existing.reason = refreshed
+                        stats["prior_refreshed"] += 1
+                        logger.info(f"  Refreshed delist-risk prior for {symbol}: {category}")
+                        continue
                 stats["unchanged"] += 1
                 continue
 
