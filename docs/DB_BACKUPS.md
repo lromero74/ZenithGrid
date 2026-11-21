@@ -2,7 +2,8 @@
 
 Nightly full `pg_dump -Fc` to S3 plus continuous WAL archiving for
 point-in-time differentials. Host-agnostic: the same script and timer run
-wherever prod lives (Lightsail `:5432`, fedora zenith-box `:5433`).
+wherever prod lives. Production has been fedora.local (zenith-box `:5433`) since 2026-11-21; the Lightsail host (`:5432`) was deleted that day and its sections below are DORMANT, kept for a possible return.
+On Fedora the full backup is `zenithgrid-db-backup.service` (user unit; verify `zenithgrid-db-backup.timer` is enabled) and WAL `archive_mode=on` ships to `s3://zenithgrid-db-backups/zenithgrid/wal/` (verified 0 failures 2026-11-21; a manual full backup `daily/zenithgrid-2026-11-21.dump`, about 701 MB, succeeded that day).
 Typical cost is under $0.50/mo (see [Cost](#cost)).
 
 Host promotion/failback ordering, including WAL-writer isolation and backup
@@ -25,10 +26,10 @@ Restoring yesterday's full plus WAL gives any-minute PITR inside the window.
   `AbortMultipartUpload` on `arn:aws:s3:::zenithgrid-db-backups/zenithgrid/*`
   — no console, no other services, key rotation = delete + recreate in IAM.
 - Each host has its own key pair, stored only in mode-600 files, never in the
-  repo. On Lightsail, the backup script uses
+  repo. On Lightsail (DORMANT, deleted 2026-11-21), the backup script used
   `/home/ubuntu/.config/zenithgrid-backup/aws-creds` and Postgres WAL archiving
-  uses `/var/lib/postgresql/.aws-creds`.
-- Fedora uses `/home/louis/.config/zenithgrid-backup/aws-creds` for both the
+  used `/var/lib/postgresql/.aws-creds`.
+- Fedora (production) uses `/home/louis/.config/zenithgrid-backup/aws-creds` for both the
   full-backup script and the WAL `archive_command`. The Fedora PostgreSQL
   process runs as `louis` inside `zenith-box`, and the host home is mounted
   there; a second credential copy under `/var/lib/pgsql` is not needed.
@@ -45,7 +46,7 @@ Restoring yesterday's full plus WAL gives any-minute PITR inside the window.
   from `backend/.env` with grep (the file is never sourced — it holds a
   multi-line PEM that breaks sourcing and systemd `EnvironmentFile`).
 
-## Setup on Lightsail (done 2026-09-23)
+## Setup on Lightsail (DORMANT since 2026-11-21; done 2026-09-23, host deleted for cost)
 
 Each host gets its **own** access key on the `zenithgrid-db-backup` IAM user
 (create + install per host, never print or reuse keys across hosts). The
