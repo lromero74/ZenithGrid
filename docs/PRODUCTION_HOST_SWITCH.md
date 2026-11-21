@@ -1,12 +1,19 @@
 # Production Host Switch Checklist
 
 This is the canonical end-to-end checklist for moving ZenithGrid production
-between `fedora.local` and Lightsail, in either direction. Keep host-specific
+between `fedora.local` and Lightsail, in either direction (production is on fedora.local since 2026-11-21; Lightsail is deleted). Keep host-specific
 commands, service names, ports, backup paths, and ingress details in
 [`DEPLOYMENT.md`](DEPLOYMENT.md) and [`DB_BACKUPS.md`](DB_BACKUPS.md); update
 this checklist whenever a real cutover reveals a missing prerequisite.
 Migration orchestration should implement these stages as resumable states with
 explicit gates, not as one opaque command.
+
+> **As of 2026-11-21 production is on fedora.local.** Lightsail was deleted that
+> day (cost). The Lightsail-target sections below ("Promotion to Lightsail", the
+> `ship-*-lightsail.sh` tooling, the `zenithgrid-prod` alias and `98.82.198.202`
+> IP) are DORMANT: kept as a runbook for a possible future Lightsail return, not
+> a description of current state. The 2026-11-21 Lightsail-to-Fedora move is
+> recorded under "Failback to Fedora.local" below.
 
 ## Current production status
 
@@ -16,7 +23,7 @@ This document remains the durable host-switch checklist; record newly discovered
 switch prerequisites here, and keep time-sensitive execution notes out of the
 checklist.
 
-Historical execution observations follow for incident context.
+Historical execution observations follow for incident context (all of them predate the 2026-11-21 return to fedora.local).
 
 The earlier observations below are historical snapshots. The chronology is
 retained to explain the package reboot and warmup decisions.
@@ -156,7 +163,8 @@ this record as cutover state, then continue the reusable checklist below.
   collide. Stop and disable the source PostgreSQL service and backup timer
   after the final dump, before enabling target WAL archiving.
 - Use S3 as the host-to-host relay for database dumps. Do not route a
-  multi-gigabyte dump through the operator laptop.
+  multi-gigabyte dump through the operator laptop. The Mac is on a cell tether:
+  all large files go host to S3 to host, never through the operator laptop.
 - Take a Lightsail snapshot only after traders and app services are stopped
   and disabled. For promotion to Lightsail, take the new safety snapshot after
   the final DB restore and before enabling target app units. Retain the
@@ -198,10 +206,12 @@ this record as cutover state, then continue the reusable checklist below.
   v3 tags; Rust uses its `rust-X.Y.Z` tag. Lightsail has no GitHub credentials,
   so deploy a verified artifact or Git bundle rather than relying on remote
   `git fetch`.
-- [ ] Verify the operator SSH aliases before use. The Lightsail production
-  alias is `ssh zenithgrid-prod` and currently resolves to `98.82.198.202`;
-  keep SSH identity configuration on the operator workstation.
+- [ ] Verify the operator SSH aliases before use. The (former) Lightsail production
+  alias was `ssh zenithgrid-prod` (`98.82.198.202`; both gone since 2026-11-21).
+  The Fedora production alias is `ssh fedora.local` (Tailscale-backed); keep SSH
+  identity configuration on the operator workstation.
 - [ ] Inventory every app hostname and DNS record. Current production records
+  (since 2026-11-21 proxied CNAMEs to the Fedora tunnel; previously A records)
   are five proxied Cloudflare records: `bigtruckincrypto.com`,
   `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`,
   `www.bigtruckincryptobot.com`, and `tradebot.romerotechsolutions.com`.
@@ -212,7 +222,7 @@ this record as cutover state, then continue the reusable checklist below.
   stored in its host-specific mode-600 file, and validated without printing
   credentials. Never reuse the Fedora key on Lightsail or vice versa.
 
-## Promotion to Lightsail
+## Promotion to Lightsail (DORMANT since 2026-11-21; Lightsail deleted for cost)
 
 ### 1. Quiesce Fedora and make the final dump
 
@@ -370,10 +380,12 @@ database and start its trader.
 - [ ] Record Lightsail health/trading and row counts; stop/disable its Python
   web/trader and Rust web/stream system units.
 - [ ] Take a final Lightsail `pg_dump -Fc` after app stop and upload it from
-  Lightsail to a unique S3 cutover prefix. Verify size, ETag, and readability.
+  Lightsail to a unique S3 cutover prefix (use `aws s3 cp --only-show-errors`;
+  `-q` is not valid in this AWS CLI). Verify size (HeadObject), ETag, and readability.
 - [ ] Stop/disable Lightsail PostgreSQL, Redis, and its backup timer before
   Fedora PostgreSQL is allowed to archive WAL to the shared prefix. Preserve
   the stopped Lightsail instance and snapshots unless separately directed.
+  Note: a stopped Lightsail instance keeps billing until it is deleted.
 - [ ] Ensure Fedora's `zenith-box` Distrobox exists; start only its native
   Fedora user-unit wrappers for PostgreSQL and Valkey, then restore the S3
   dump on port `5433`. Fedora PostgreSQL runs as the mapped `louis` user, so
@@ -401,6 +413,43 @@ database and start its trader.
   disabled. Re-enable Fedora full-backup timer only after its manual backup
   and WAL checks pass.
 - [ ] Record final state and update the same architecture/runbook documents.
+
+### Observations: Lightsail to Fedora failback (2026-11-21)
+
+Production moved from Lightsail `zenithgrid-xl` back to fedora.local for cost
+(about $84/month plus a 160 GB snapshot). Sequence executed:
+
+1. Preflight, then compare secrets by hashing variable values and printing only
+   names. Only `DATABASE_URL` and the canonical-close setting differed, so no
+   secret rotation was needed.
+2. Non-disruptive Fedora prep (checkout, dependencies, frontend) while
+   Lightsail kept trading.
+3. Stop Lightsail apps; final `pg_dump -Fc`; upload to S3
+   (`s3://zenithgrid-db-backups/zenithgrid/cutover-20261121/zenithgrid-final.dump`,
+   723,329,686 bytes) with `aws s3 cp --only-show-errors` (`-q` is not valid in
+   this AWS CLI); HeadObject size check; download on Fedora and compare sha256.
+4. Rename the old Fedora DB (kept as `zenithgrid_stale_20261121`), create a fresh
+   DB owned by `zenithgrid_app`, `pg_restore -O --role=zenithgrid_app -j4`, and
+   an exact per-table row-count diff via `query_to_xml` (76 tables matched; 13
+   users, 15 accounts, 32 bots, 4,072 positions, 10,396 trades).
+5. Stop Lightsail PostgreSQL, Redis and the backup timer so only Fedora archives
+   WAL; start Fedora web, then trader; start the warmup watcher immediately;
+   force `pg_switch_wal` and verify the archive object.
+6. DNS: change all five names from proxied A records to proxied CNAMEs to the
+   Fedora tunnel via a Cloudflare PUT. The two `www` names showed 502 for a
+   minute or two while Cloudflare propagated. Verify public HTTPS on all five.
+7. Delete Lightsail: `delete-instance` auto-detaches the static IP, then
+   `release-static-ip` explicitly (`delete-static-ip` did not remove it), then
+   `delete-instance-snapshot`. A stopped instance keeps billing until deleted.
+
+Deviation: DNS was switched before warmup completed, because Lightsail was
+already stopped. Lessons: Distrobox commands with nested quotes fail; write the
+script to a file and run `distrobox enter zenith-box --no-tty -- bash file`.
+Lightsail-only files (paper-bot swap backup, G1 recorder scripts and recordings,
+old unit files) were saved to `~/salvage-lightsail-20261121` on Fedora and in S3
+as `.../cutover-20261121/lightsail-salvage-20261121.tgz`. The S3 cutover prefix
+and host temp dumps are temporary relays and are cleaned up once Fedora is
+stable.
 
 ## Automation design notes
 

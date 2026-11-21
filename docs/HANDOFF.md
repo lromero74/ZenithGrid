@@ -4,6 +4,51 @@
 Hermes, or anyone else). It says what we are trying to do, what is done, what
 is in flight, and what to do next.
 
+> Note (2026-11-21): production is on fedora.local again (Lightsail deleted).
+> Older sections below that describe Lightsail as production are historical.
+
+## Production move 2026-11-21 (Lightsail to Fedora)
+
+**Production is fedora.local as of 2026-11-21.** Everything below this section
+that says Lightsail is production (and every `zenithgrid-prod` / `98.82.198.202`
+mention) is history. This section is the current state.
+
+- Why: cost. Lightsail `zenithgrid-xl` (`c_xlarge_1_0`) was about $84/month plus
+  a 160 GB snapshot. All ZenithGrid Lightsail resources were deleted 2026-11-21
+  (us-east-1): instance, static IP `zenithgrid-ip` (released), snapshot
+  `zenithgrid-large-fedora-failback-20260924`. Lightsail deploy tooling in the
+  repo is DORMANT, kept for a possible future return. SSH alias:
+  `ssh fedora.local` (Tailscale-backed).
+- Topology: inside `zenith-box`, user units under `zenithgrid.target` (enabled,
+  linger on): `zenithgrid-postgres` (PostgreSQL 16 `:5433`), `zenithgrid-redis`
+  (Valkey `:6379`), `zenithgrid-web` (`:8100`), `zenithgrid-trader` (`:8101`).
+  Host nginx `:80` serves the frontend and proxies `/api` to Python, with
+  ledger-verified routes mapped to Rust `:8200` (fallback to Python).
+  `cloudflared` is the tunnel. DNS: the five names are proxied CNAMEs to
+  `de498114-1252-47af-be97-71ace4d340c3.cfargotunnel.com`.
+- Rust web is NOT running at the move (`zenithgrid-rs` disabled, installed
+  release `rust-0.9.44`); mapped routes fall back to Python. The Rust shadow
+  stream is disabled. Rust web (rust-0.9.48) is being redeployed; check
+  `systemctl --user`.
+- Database: restored from the final Lightsail dump (all 76 tables matched row
+  counts; 13 users, 15 accounts, 32 bots, 4,072 positions, 10,396 trades). The
+  old stale Fedora DB is kept as `zenithgrid_stale_20261121`. Code is tagged
+  v3.64.13; settings differ from the old Lightsail overlay
+  (`STREAM_REST_PROFILE=standard`, canonical close 300/min, 6 connection
+  shards, 4 evaluation workers, repair interval 5s). Details and the executed
+  sequence/lessons: DEPLOYMENT.md, DB_BACKUPS.md, PRODUCTION_HOST_SWITCH.md.
+- Backups: manual full backup succeeded 2026-11-21; WAL archiving verified (0
+  failures). Lightsail-only salvage is in `~/salvage-lightsail-20261121` on
+  Fedora and in S3 `.../cutover-20261121/lightsail-salvage-20261121.tgz`.
+- Follow-ups:
+  1. Enable `zenithgrid-db-backup.timer` on Fedora and verify it fires.
+  2. Redeploy Rust web rust-0.9.48 to Fedora with `deployment/rust/ship-rust.sh`.
+  3. After Fedora is stable: drop `zenithgrid_stale_20261121`, clean the S3
+     cutover prefix (`zenithgrid/cutover-20261121/`) and the host temp dumps
+     (these are temporary relays, not permanent).
+  4. Update monitoring aliases and scripts that still point at
+     `zenithgrid-prod` (use `--host fedora.local` for `scripts/watch_warmup.py`).
+
 ## 2026-10-26 v3.63.41 bundle (prep branch, pending merge and deploy)
 
 - Merged into the `release/v3.63.41-prep` branch (not yet `release/v3.x`) after
@@ -1975,7 +2020,7 @@ costs the ~2h quote warmup, so before deploying:
 ## Roadmap: hosting cost reduction (added 2026-10-05, Louis approved putting it on the plan)
 
 Goal: make a cheap cloud host realistic (today ~5-5.5 GB RAM, ~1.1-1.3 cores sustained; a non-burstable
-2 vCPU/8 GB AWS host is too expensive for now, so prod stays on fedora.local).
+2 vCPU/8 GB AWS host is too expensive for now, so prod stays on fedora.local; as of 2026-11-21 prod is on fedora.local again after the Lightsail period).
 Measured 2026-10-05 01:4xZ: trader ~1.6 GB / ~0.6 core (single-threaded), Valkey ~0.35 GB / ~0.35 core,
 Rust stream ~0.8 GB / 0.15 core, Postgres shared_buffers 2 GB + ~31 connections (DB 1.4 GB), web 0.2 GB.
 

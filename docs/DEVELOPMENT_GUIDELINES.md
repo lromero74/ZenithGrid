@@ -29,7 +29,7 @@ cd frontend && npx tsc --noEmit
 
 ### Testing Before Commits
 1. Restart services: `./bot.sh restart --dev --both`
-2. Check backend logs locally with `./bot.sh logs`; for production use `ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@98.82.198.202 'sudo journalctl -u zenithgrid-web.service -f'` (native units on Lightsail)
+2. Check backend logs locally with `./bot.sh logs`; for production use `ssh fedora.local 'journalctl --user -u zenithgrid-web -f'` (user units on fedora.local)
 3. Check frontend loads: http://localhost:5173
 4. Verify key features work:
    - Dashboard loads with stats
@@ -120,13 +120,13 @@ cd frontend && npx tsc --noEmit
 
 ### Backend Issues
 ```bash
-# View live production logs (Lightsail native units)
-ssh -i ~/.ssh/lightsail/zenithgrid-2026-09.pem ubuntu@98.82.198.202 'sudo journalctl -u zenithgrid-web.service -u zenithgrid-trader.service -f'
+# View live production logs (fedora.local user units)
+ssh fedora.local 'journalctl --user -u zenithgrid-web -u zenithgrid-trader -f'
 
 # View live logs (local / bot.sh)
 tail -f .pids/backend.log
 
-# Production database is native PostgreSQL 16 on Lightsail (db zenithgrid, role zenithgrid_app, 127.0.0.1:5432).
+# Production database is PostgreSQL 16 in zenith-box on fedora.local (db zenithgrid, role zenithgrid_app, 127.0.0.1:5433).
 # Local/dev database details depend on your .env.
 
 # Check API docs

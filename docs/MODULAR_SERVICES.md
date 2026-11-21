@@ -1,7 +1,7 @@
 # Modular services and targeted restarts
 
 Status: **stage A deployed; stage B in progress** (updated 2026-10-23).
-Fedora uses separate PostgreSQL, Valkey, Python web, and Python trader user
+Fedora (production since 2026-11-21) uses separate PostgreSQL, Valkey, Python web, and Python trader user
 units under `zenithgrid.target`. A checked-in service graph and `zgctl` drive
 minimal restarts. Rust web and shadow stream run as separate services. The
 remaining warmup limitation is that quote warmup still belongs to the Python
@@ -163,7 +163,7 @@ into its own (Rust) service rather than tuning the Python loop further.
 ## Delivery plan
 
 1. **Split the fedora unit (v3, small).** Replace `zenithgrid-local` with
-   postgres/valkey/web/trader units (the Lightsail topology already splits
+   postgres/valkey/web/trader units (the dormant Lightsail topology already split
    web and trader). No code change; restarts of web stop touching trader, DB,
    and cache. Keep `zenithgrid-local` as an alias target that starts all.
    History to respect: fedora *had* per-process units
