@@ -11,9 +11,12 @@ production versions are recorded in `docs/HANDOFF.md`. The first release served
 by the Rust backend is tagged **v4.0.0**.
 
 Latest production state and the Rust stream readiness gate are tracked in
-[`docs/HANDOFF.md`](HANDOFF.md). Its latest recorded sample has Lightsail
-running the Python `v3.63.37` web/trader and Rust web `rust-0.9.45`; Rust stream
-is inactive, and Fedora is stopped. The route ledger has 401 entries including
+[`docs/HANDOFF.md`](HANDOFF.md). As of 2026-11-21 production is on fedora.local
+(Lightsail deleted; Rust web is being redeployed there). The paragraph below is
+the 2026-10-24 Lightsail snapshot, kept as history: Lightsail ran Python `v3.63.36` and Rust web
+`rust-0.9.45`; the Python web/trader and Rust web are active, while Rust stream
+was inactive. At 21:34 all three health endpoints returned HTTP 200 and
+v3.63.36. Fedora was stopped. The route ledger has 401 entries including
 one non-API route: 306/400 API routes are Rust-served and parity-covered
 (76.5%), while 94 remain Python-only. This route percentage does not measure
 scheduled-job or trading-engine migration.
