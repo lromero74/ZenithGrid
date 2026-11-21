@@ -265,6 +265,28 @@ impl PortfolioCache {
         Ok(value)
     }
 
+    /// `get_or_fetch` where the fetch decides whether its value is cacheable
+    /// (mirrors Python reads that only `api_cache.set` on a successful find).
+    pub async fn get_or_fetch_cacheable<F, Fut, E>(
+        &self,
+        key: &str,
+        ttl: Duration,
+        fetch: F,
+    ) -> Result<f64, E>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(f64, bool), E>>,
+    {
+        if let Some(value) = self.get(key) {
+            return Ok(value);
+        }
+        let (value, cacheable) = fetch().await?;
+        if cacheable {
+            self.set(key.to_string(), value, ttl);
+        }
+        Ok(value)
+    }
+
     /// Cache-aside for one aggregate value (`aggregate_btc_`,
     /// `aggregate_usd_`, `aggregate_quote_*`) with Python's
     /// `AGGREGATE_VALUE_CACHE_TTL`. Fetch errors propagate and store nothing,
@@ -515,6 +537,25 @@ mod tests {
             .unwrap();
         assert_eq!((first, second), (3.0, 3.0));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn get_or_fetch_cacheable_skips_uncacheable_values() {
+        let cache = PortfolioCache::new();
+        let miss = cache
+            .get_or_fetch_cacheable("balance_eth_7", BALANCE_TTL, || async {
+                Ok::<_, ()>((0.0, false))
+            })
+            .await;
+        assert_eq!(miss, Ok(0.0));
+        assert_eq!(cache.get("balance_eth_7"), None);
+        let hit = cache
+            .get_or_fetch_cacheable("balance_eth_7", BALANCE_TTL, || async {
+                Ok::<_, ()>((1.5, true))
+            })
+            .await;
+        assert_eq!(hit, Ok(1.5));
+        assert_eq!(cache.get("balance_eth_7"), Some(1.5));
     }
 
     #[tokio::test]
