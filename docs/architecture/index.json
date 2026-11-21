@@ -29,18 +29,18 @@
       "routing": "react-router-dom"
     },
     "deployment": {
-      "platform": "AWS Lightsail instance zenithgrid-large (us-east-1a, Ubuntu 24.04, large_3_0: 2vCPU/8GB/160GB/$44mo, static IP REDACTED-IP). Moved back from fedora.local on 2026-09-23, upsized from medium_3_0 (burst exhaustion) same day; fedora stack is a stopped/disabled warm spare.",
-      "process_manager": "native systemd units zenithgrid-web.service + zenithgrid-trader.service + zenithgrid-rs.service; Rust shadow stream is separate and paused",
+      "platform": "fedora.local (production since 2026-11-21): user units under zenithgrid.target inside the zenith-box Distrobox (ssh fedora.local). History: Lightsail was production 2026-09-23 to 2026-11-21 (zenithgrid-large, resized to zenithgrid-xl) and was deleted on 2026-11-21 for cost (about $84/month plus a 160 GB snapshot); its deploy tooling in the repo is dormant.",
+      "process_manager": "systemd user units under zenithgrid.target in zenith-box: zenithgrid-postgres, zenithgrid-redis, zenithgrid-web, zenithgrid-trader; Rust web zenithgrid-rs is being redeployed (check systemctl --user); Rust shadow stream disabled",
       "services": [
-        "Python zenithgrid-web.service (:8100) and zenithgrid-trader.service (:8101)",
-        "Rust zenithgrid-rs.service (:8200); parity-verified API route map with Python fallback",
-        "native PostgreSQL 16 (:5432) and redis-server (:6379)",
-        "nginx serves frontend and routes mapped APIs to Rust"
+        "Python zenithgrid-web (:8100) and zenithgrid-trader (:8101) user units",
+        "Rust zenithgrid-rs (:8200); being redeployed; parity-verified API route map with Python fallback",
+        "PostgreSQL 16 (:5433) and Valkey (:6379) in zenith-box",
+        "host nginx :80 serves frontend and routes mapped APIs to Rust with Python fallback"
       ],
-      "reverse_proxy": "Cloudflare proxied A records -> host nginx :443 -> parity route map generated from each Rust tag ledger, installed/tested/reloaded atomically with Python :8100 fallback",
+      "reverse_proxy": "Cloudflare proxied CNAMEs -> Cloudflare Tunnel (cloudflared user unit) -> host nginx :80 -> parity route map generated from each Rust tag ledger, installed/tested/reloaded atomically with Python :8100 fallback",
       "public_url": "https://bigtruckincrypto.com + https://bigtruckincryptobot.com (each +www)",
       "frontend_serving": "Production frontend releases are built into frontend/releases and atomically activated for nginx; development uses Vite with HMR.",
-      "warm_standby": "fedora.local (retired): units disabled, zenith-box stopped, untouched .env + full dump. Failback runbook in docs/DEPLOYMENT.md. Production DB backups: nightly pg_dump + WAL to s3://REDACTED-BACKUP-BUCKET (docs/DB_BACKUPS.md)."
+      "warm_standby": "None: Lightsail was deleted on 2026-11-21 (dormant deploy tooling only). Production DB backups: full pg_dump (zenithgrid-db-backup.service; verify its timer is enabled) + WAL archive to s3://REDACTED-BACKUP-BUCKET (docs/DB_BACKUPS.md)."
     }
   },
   "data_flow": {

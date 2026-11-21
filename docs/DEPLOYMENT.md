@@ -4,6 +4,20 @@ For either host direction, use the [canonical production host switch
 checklist](PRODUCTION_HOST_SWITCH.md) as the end-to-end sequence. This file
 records host topology and deployment-specific details.
 
+> **Current production (2026-11-21): fedora.local.** Production moved back from
+> Lightsail to fedora.local on 2026-11-21 for cost (the `zenithgrid-xl` instance
+> was about $84/month plus a 160 GB snapshot). All ZenithGrid Lightsail resources
+> were deleted that day (instance, static IP `zenithgrid-ip`, snapshot
+> `zenithgrid-large-fedora-failback-20260924`); `ssh zenithgrid-prod` and
+> `REDACTED-IP` no longer exist. Everything below that mentions Lightsail as
+> "current production" is **history** (kept for chronology and as dormant
+> runbook text for a possible future Lightsail return); the Lightsail deploy
+> tooling in the repo (`deployment/ship-lightsail.sh`,
+> `deployment/rust/ship-rust-lightsail.sh`, `deployment/lightsail/`,
+> `nginx-zenithgrid-lightsail.conf`) is **DORMANT**. See
+> [Current host state](#current-host-state-fedoralocal-since-2026-11-21) and
+> [HANDOFF.md](HANDOFF.md) "Production move 2026-11-21".
+
 > **Historical production state (2026-10-24 10:19:41 UTC).** Lightsail was active
 > production; Fedora app, database, Redis, and backup units remain stopped for
 > failback. The app-only shipper deployed exact tag `v3.63.31` (release
@@ -33,10 +47,10 @@ records host topology and deployment-specific details.
 > **Read-only host recheck (2026-10-24 05:22 UTC; room update #3166).** Lightsail remains on Python `v3.63.28` and Rust `rust-0.9.44`; the 05:17 unit check found Python web/trader and Rust web active/enabled, PostgreSQL, Redis, nginx, and the backup timer active, and the Rust shadow stream inactive/disabled; kernel `7.0.0-1012-aws`. All three health endpoints returned HTTP 200. The account-scoped trade query found one trade in the preceding hour, latest at 04:28:51 UTC; no fresh trade was found on other accounts. Nine of 30 bot cycles were stale. Trader PID 76687 averaged 95% CPU over 2.5 hours; host load was 1.09, 4.7 GiB memory was available, and disk use was 6%. Redis reported 56 ops/s and 22 clients with zero blocked/evicted clients, but 9,966 error replies and a full 128-entry slowlog whose top entries were EVAL calls around 50 ms. Logs showed repeated telemetry publish timeouts, delayed candle checkpoint delivery, blocked snapshots, and missing ONE_MINUTE history. The cause is not established. Public `/api/brand` returned default branding in the 05:17 check. No restart, deploy, or reboot was initiated. HTTP 200 does not establish active trading; hold release/reboot until trading and warmup readiness are rechecked and understood.
 
 The approved move from Fedora to Lightsail and the 2026-10-24 upgrade/recovery timeline are recorded in the [canonical production host switch checklist](PRODUCTION_HOST_SWITCH.md). The source dump, retained snapshots, model files, password-free backup URL, and WAL configuration are also documented there and in [DB_BACKUPS.md](DB_BACKUPS.md).
-Lightsail is the current production host and uses a native Ubuntu deployment: systemd system
+Historical (to 2026-11-21): Lightsail was the production host and used a native Ubuntu deployment: systemd system
 services, PostgreSQL, Redis, and nginx run directly on Lightsail. The Fedora
-Distrobox topology is specific to `fedora.local` and does not carry over.
-Lightsail runs native Rust web and stream services beside the Python web and
+Distrobox topology is specific to `fedora.local` and did not carry over.
+Lightsail ran native Rust web and stream services beside the Python web and
 trader services. nginx routes the parity-verified Rust route map to Rust and
 retains Python as fallback. Rust stream remains in shadow mode until its parity and operational gates
 pass; it is temporarily paused during Python warmup because the independent
@@ -50,7 +64,7 @@ remaining warmup and fresh-trading gates.
 > Lightsail trader health timed out after 20 seconds. This was corrected by
 > the 15:00 UTC Fedora safe-state recorded below.
 
-> **Current host recheck (2026-10-24 15:01 UTC).** Lightsail remains production
+> **Historical host recheck (2026-10-24 15:01 UTC).** Lightsail remains production
 > on Python `v3.63.32` / Rust `rust-0.9.45`. Python web/trader, Rust web,
 > PostgreSQL, Redis, nginx, and the Lightsail backup timer are active. The
 > trader PID 260230 started at 14:51:17 UTC (`NRestarts=7`), used about 91%
@@ -70,7 +84,32 @@ remaining warmup and fresh-trading gates.
 > files are retained but stale. No DNS, snapshot, or Lightsail service change
 > was made during safe-stating.
 
-## Current host state
+## Current host state (fedora.local, since 2026-11-21)
+
+| Item | Value |
+|------|-------|
+| Host | `fedora.local` (also the operator's workstation), SSH `ssh fedora.local` (Tailscale-backed alias; checkout `~/ZenithGrid` has GitHub credentials). Production since 2026-11-21; Lightsail was deleted that day. |
+| Services | Inside the `zenith-box` Distrobox, user units under `zenithgrid.target` (enabled, linger on): `zenithgrid-postgres` (PostgreSQL 16 `:5433`), `zenithgrid-redis` (Valkey `:6379`), `zenithgrid-web` (Python web `:8100`, `PROCESS_ROLE=web`), `zenithgrid-trader` (Python trader `:8101`, `PROCESS_ROLE=trader`). |
+| Rust | Rust web (`zenithgrid-rs`, `:8200`) was disabled at the move (installed release `rust-0.9.44`) and is being redeployed (rust-0.9.48 planned, via `deployment/rust/ship-rust.sh`); until then mapped routes fall back to Python. Check `systemctl --user`. The Rust shadow stream (`zenithgrid-stream-rs`) is disabled/not running. |
+| Ingress / DNS | `cloudflared` user unit (Cloudflare Tunnel, no inbound ports) -> host nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`, `server_name` covers all five names). nginx serves the frontend from `/var/www/zenithgrid/current`, proxies `/api` to Python `:8100`, and maps ledger-verified routes to Rust `:8200` (`rust-routes.conf`), falling back to Python if Rust is down. The five names (`bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, `tradebot.romerotechsolutions.com`) are proxied Cloudflare CNAMEs to `REDACTED-TUNNEL-ID.cfargotunnel.com` (switched from A records to the old Lightsail IP on 2026-11-21 via the Cloudflare API). CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; mode 600, never committed). |
+| Database | PostgreSQL 16 on `127.0.0.1:5433`, db `zenithgrid`, role `zenithgrid_app` (per-host password in the host `.env`). Restored 2026-11-21 from the final Lightsail dump; all 76 tables matched row counts. The previous stale Fedora DB is kept as `zenithgrid_stale_20261121` on the same instance until dropped. |
+| Backups | `zenithgrid-db-backup.service` (user unit; verify `zenithgrid-db-backup.timer` is enabled) and WAL `archive_mode=on` to `s3://REDACTED-BACKUP-BUCKET/zenithgrid/wal/` using `/home/louis/.config/zenithgrid-backup/aws-creds`. See [DB_BACKUPS.md](DB_BACKUPS.md). |
+| Stream settings | `STREAM_REST_PROFILE=standard`, `STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=300` (the proven value), `STREAM_CONNECTION_SHARDS=6`, `STREAM_EVALUATION_WORKERS=4`, `STREAM_REPAIR_INTERVAL_SECONDS=5`. |
+| App config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600); Python 3.12 venv in `~/ZenithGrid/backend/venv` inside `zenith-box`. |
+| Code version | Tagged checkout (v3.64.13 at the move); frontend built off-host and activated with `deployment/activate-frontend-release.sh`. Read live from Git tags; each checkout must resolve to its deployed tag. |
+| Monitoring | `python3 scripts/watch_warmup.py --host fedora.local`; health key via `distrobox enter zenith-box --no-tty -- valkey-cli get zenith:market-stream:health`. |
+| Lightsail | Deleted 2026-11-21 (instance `zenithgrid-xl`, static IP, snapshot). Nothing remains; deploy tooling is DORMANT. (The `saltavidas` Lightsail instance in us-west-2 is another project.) |
+
+`PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
+loops; a `trader` process must own the Redis `zenith:trading-leader` lease.
+Never run a second trading role by bypassing that lease or changing its key,
+and never run traders on two hosts at once (each host has its own Redis, so
+each would acquire the lease and trade).
+
+## Lightsail host state (DORMANT since 2026-11-21; deleted for cost; last recorded 2026-10-24)
+
+Historical table: it describes the 2026-10 state (Lightsail production, Fedora stopped). It no longer matches reality.
+
 
 | Item | Value |
 |------|-------|
@@ -92,7 +131,7 @@ Never run a second trading role by bypassing that lease or changing its key —
 and never run traders on two hosts at once (each host has its own Redis, so
 each would acquire the lease and trade; see failback warning below).
 
-## Lightsail target (cutover in progress)
+## Lightsail target (DORMANT since 2026-11-21; host deleted; historical cutover record)
 
 | Item | Value |
 |------|-------|
@@ -103,11 +142,11 @@ each would acquire the lease and trade; see failback warning below).
 | Web / TLS | nginx site `zenithgrid` serves `/var/www/zenithgrid/current`. The release-verified Rust route map sends mapped `/api/` requests to `:8200` with Python `:8100` as fallback; unmapped APIs, `/ws`, and `/static/` use Python. Self-signed origin cert `/etc/ssl/zenithgrid/origin.crt`, Cloudflare SSL mode Full. Current DNS uses the five proxied CF A records → `REDACTED-IP`. |
 | App config / backups | App secrets: `/home/ubuntu/ZenithGrid/backend/.env` + `.env.banmonitor` (600). Full backup uses `/home/ubuntu/.config/zenithgrid-backup/backup-db.env` (password-free URL), `pgpass` (600), and the host-only `aws-creds`; WAL uses postgres-owned `/var/lib/postgresql/.aws-creds`. Target `zenithgrid_app` password is per-host and must not be copied from Fedora. |
 
-Fedora's DB copy goes stale while Lightsail is live. Failback means a fresh
-dump and restore (see the `switch_bigtruckincrypto_to` skill), never booting
-the stale snapshot's data into a live trader.
+(History) Fedora's DB copy went stale while Lightsail was live; the 2026-11-21
+failback used a fresh dump and restore (see PRODUCTION_HOST_SWITCH.md), never
+booting stale data into a live trader.
 
-## Tagged release procedure (fedora.local, failback target)
+## Tagged release procedure (fedora.local, current production)
 
 1. Merge the release branch into `release/v3.x` (the v3 line prod runs), tag,
    forward-merge `release/v3.x` into `main`, push both plus the tag, confirm clean. Bump
@@ -154,7 +193,9 @@ the stale snapshot's data into a live trader.
 9. Frontend rollback: `bash deployment/activate-frontend-release.sh --rollback`. Backend rollback: check out the previous tag
    and restart.
 
-## Tagged release procedure (Lightsail, current production)
+## Tagged release procedure (Lightsail, DORMANT since 2026-11-21)
+
+Kept for a possible future Lightsail return; there is no Lightsail host today.
 
 1. Merge the release branch into `release/v3.x` (the v3 line prod runs), tag,
    forward-merge `release/v3.x` into `main`, push both plus the tag, confirm clean. Bump the
@@ -237,7 +278,7 @@ the stale snapshot's data into a live trader.
 
 Production DB backups (nightly fulls + WAL differentials to S3) are documented
 in [docs/DB_BACKUPS.md](DB_BACKUPS.md). The timer, script, and bucket already
-exist — re-run that page's host setup if prod ever moves again.
+exist on Fedora (verify the backup timer is enabled) — re-run that page's host setup if prod ever moves again.
 
 ## Stream warmup tuning (do not "restore defaults")
 
@@ -262,8 +303,8 @@ fedora.local / EC2 recipe (fast warmup, still Coinbase-safe):
 
 ```bash
 STREAM_REST_PROFILE=standard
-# Leave the existing STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=360 in place
-# (6/s configured; the 5/s physical pacer + 429 backoff stay the real ceiling).
+# Fedora production uses STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=300 (the proven value;
+# earlier text said 360). The 5/s physical pacer + 429 backoff stay the real ceiling.
 STREAM_REPAIR_INTERVAL_SECONDS=5                # default 60; shards/workers stay at defaults 12/8
 ```
 
@@ -288,12 +329,15 @@ profile, is now the meter, which is the intended ceiling.
 
 ## Operational commands
 
-fedora.local (warm failback, disabled during Lightsail production):
+fedora.local (current production since 2026-11-21):
 
-- Logs (web + trader + DB): `journalctl --user -u zenithgrid-local -f`
-- Leader lease (read-only): `distrobox enter zenith-box -- valkey-cli get zenith:trading-leader`
+- Logs: `journalctl --user -u zenithgrid-web -f` and `journalctl --user -u zenithgrid-trader -f`
+- Leader lease (read-only): `distrobox enter zenith-box --no-tty -- valkey-cli get zenith:trading-leader`
+- Stream health: `distrobox enter zenith-box --no-tty -- valkey-cli get zenith:market-stream:health`
+- Unit state: `systemctl --user status zenithgrid.target` and `systemctl --user list-units 'zenithgrid*'`
+- Distrobox commands with nested quotes fail: write the script to a file and run `distrobox enter zenith-box --no-tty -- bash file`.
 
-Lightsail (current production):
+Lightsail (DORMANT since 2026-11-21, host deleted; kept for a possible return):
 
 - Web logs: `sudo journalctl -u zenithgrid-web.service -f`
 - Trader logs: `sudo journalctl -u zenithgrid-trader.service -f`
@@ -304,10 +348,11 @@ Lightsail (current production):
 
 ## Failback to fedora.local
 
-**Historical record (2026-09-24).** The steps below record the earlier return
-to fedora.local. Lightsail is production again as of 2026-10-23; use these
-steps in reverse for failback, preferably through the
-`switch_bigtruckincrypto_to` skill.
+**Historical record (2026-09-24; repeated 2026-11-21).** The steps below record
+the earlier return to fedora.local. Production is on fedora.local again as of
+2026-11-21 (see [PRODUCTION_HOST_SWITCH.md](PRODUCTION_HOST_SWITCH.md) for the
+2026-11-21 sequence and lessons); use these steps in reverse for any future
+move, preferably through the `switch_bigtruckincrypto_to` skill.
 
 > **Split-brain warning:** each host has its own Redis, so the trading-leader
 > lease does NOT protect across hosts. **Stop the Lightsail trader (and web)
@@ -316,11 +361,11 @@ steps in reverse for failback, preferably through the
 
 Delta to translate between the hosts:
 
-| Setting | Lightsail (current production) | fedora.local (warm failback) |
+| Setting | Lightsail (DORMANT, deleted 2026-11-21) | fedora.local (current production) |
 |---------|--------------------|----------------------|
 | `DATABASE_URL` host/port | `127.0.0.1:5432` | `127.0.0.1:5433` (zenith-box port; role password is per-host, keep each host's `.env` matched to its own role) |
 | `.env.banmonitor` | Identical file, works on both | Untouched original in place |
-| Services | System units `zenithgrid-web` / `zenithgrid-trader` | User unit `zenithgrid-local.service` manager (owns Postgres, Valkey, web, trader), enabled and active |
+| Services | System units `zenithgrid-web` / `zenithgrid-trader` | User units under `zenithgrid.target` (`zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web`, `zenithgrid-trader`; the 2026-09 `zenithgrid-local` manager is legacy) |
 | Cache | redis-server :6379 | Valkey :6379 (same protocol/port) |
 | nginx/TLS | :443 origin cert, CF Full | plain :80 behind Cloudflare Tunnel |
 | DNS | CF A records → `REDACTED-IP` (proxied) | CF CNAMEs → `REDACTED-TUNNEL-ID.cfargotunnel.com` (proxied) for `@`+`www` on both domains |
@@ -397,7 +442,7 @@ running code is identical to the new tag's.
 ### Candle-history recovery before the v3.63.39 trader restart
 
 Follow the [host-switch checklist](PRODUCTION_HOST_SWITCH.md) for any host move;
-this release stays on Lightsail. Keep financial database backups/WAL healthy.
+this release stayed on Lightsail (historical; production is fedora.local since 2026-11-21). Keep financial database backups/WAL healthy.
 Archive retained Redis histories read-only with the reviewed reconciliation tool
 into a private directory, validate checksums offline and copy the archive
 off-host. A bounded/partial archive does not prove the volatile queue is covered.
