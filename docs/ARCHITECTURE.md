@@ -13,16 +13,22 @@
 | Auth | JWT (python-jose) + bcrypt + TOTP MFA (pyotp) + Email MFA (AWS SES) |
 | Encryption | MultiFernet (AES-128-CBC + HMAC-SHA256) with key rotation |
 | Email | AWS SES (IAM role auth, us-east-1) |
-| Deployment | AWS Lightsail `zenithgrid-xl` (`c_xlarge_1_0`, Ubuntu 24.04) + nginx + native systemd units; Cloudflare-proxied A records. Old `zenithgrid-large` retained rollback-only. |
+| Deployment | fedora.local (production since 2026-11-21): nginx + user systemd units in the `zenith-box` Distrobox, behind a Cloudflare Tunnel (proxied CNAMEs). The former AWS Lightsail host was deleted 2026-11-21. |
 | Exchange | Coinbase (HMAC/CDP), ByBit V5, MT5 Bridge |
 | AI | Anthropic Claude, OpenAI GPT, Google Gemini |
 
-The backend runs natively on Lightsail. Python web and trader use `zenithgrid-web.service` and `zenithgrid-trader.service` on `127.0.0.1:8100` and `:8101`; Rust web runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
+Since 2026-11-21 the backend runs on fedora.local as user units under `zenithgrid.target` in `zenith-box` (the description below of native system units and the Lightsail Rust shipper is the 2026-10 Lightsail layout, now dormant tooling). Python web and trader use `zenithgrid-web` and `zenithgrid-trader` on `127.0.0.1:8100` and `:8101`; Rust web (being redeployed on Fedora; check `systemctl --user`) runs on `:8200` and receives the API routes in its verified nginx route map, with Python as fallback. The Lightsail Rust shipper generates the map from the exact release's `parity/route_ledger.json`; activation installs the map, runs `nginx -t`, reloads nginx, and restores the previous map if validation or reload fails. Rust shadow-stream is separate from the Python trading role and stays paused when its process-local REST use would interfere with Python warmup.
 
 On Linux, `./service.sh status` reports detected Python web/trader, Rust
 web/stream, and nginx units from the system and current user's systemd
 managers. Unit results are independent of nginx mode detection; they report
 service state, not application readiness.
+
+**Historical production status (2026-10-24 21:40 UTC, Lightsail; production has been fedora.local since 2026-11-21):** Lightsail ran Python
+`v3.63.36` and Rust web `rust-0.9.45`. Python web/trader, Rust web,
+PostgreSQL, Redis, Nginx, and the backup timer are active; Rust stream is
+inactive. All three health endpoints returned HTTP 200 and v3.63.36 at 21:34.
+Fedora remains stopped. No deploy or restart occurred during this observation.
 
 **Current production status (2026-10-24 22:24 UTC):** Lightsail runs Python
 `v3.63.36` and Rust web `rust-0.9.45`; Python web/trader, Rust web, PostgreSQL,
@@ -200,7 +206,7 @@ graph TB
         FE[React Frontend<br/>production build]
     end
 
-    subgraph "Lightsail zenithgrid (Ubuntu 24.04)"
+    subgraph "Lightsail zenithgrid (Ubuntu 24.04) - historical diagram, production is now fedora.local"
         CF[Cloudflare edge<br/>proxied A records]
         NGX[Nginx<br/>TLS :443 reverse proxy<br/>serves frontend release]
         MGR[systemd system units<br/>zenithgrid-web + zenithgrid-trader]
