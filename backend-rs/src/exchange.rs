@@ -817,17 +817,22 @@ impl<T: Transport> CoinbaseClient<T> {
         self.currency_balance("BTC").await
     }
 
-    /// Mirrors `get_eth_balance`: CDP reads the breakdown (0.0 on any miss),
-    /// HMAC reads the accounts list. The flag says whether the value may be
-    /// cached: Python writes `balance_eth_` only when a position was found
-    /// (or the HMAC read succeeded), so a failed lookup or a missing ETH
-    /// position returns 0.0 uncached; caching it would pin a transient
-    /// failure as a real zero for the whole 60s TTL.
+    /// ETH balance. CDP reads the portfolio breakdown first; Coinbase omits
+    /// dust positions from it, so when the lookup fails or holds no ETH it
+    /// falls back to the accounts list (the true wallet, like `btc_balance`).
+    /// The flag says whether the value may be cached: a read that failed
+    /// everywhere is 0.0 uncached, so a transient failure is never pinned as a
+    /// real zero for the whole 60s TTL.
     pub async fn eth_balance(&self) -> Result<(f64, bool), ExchangeError> {
         if self.auth_type() == AuthType::Cdp {
-            return Ok(match self.get_portfolio_breakdown(None).await {
-                Ok(bd) if breakdown_has_asset(&bd, "ETH") => (breakdown_balance(&bd, "ETH"), true),
-                _ => (0.0, false),
+            if let Ok(bd) = self.get_portfolio_breakdown(None).await
+                && breakdown_has_asset(&bd, "ETH")
+            {
+                return Ok((breakdown_balance(&bd, "ETH"), true));
+            }
+            return Ok(match self.currency_balance("ETH").await {
+                Ok(v) => (v, true),
+                Err(_) => (0.0, false),
             });
         }
         Ok((self.currency_balance("ETH").await?, true))
@@ -1682,7 +1687,7 @@ mod tests {
         assert_eq!(urls.len(), 2);
         assert!(urls[0].ends_with("/api/v3/brokerage/portfolios"));
         assert!(urls[1].ends_with("/api/v3/brokerage/portfolios/u1"));
-        // Same script, ETH read: breakdown holds no ETH position → 0.0.
+        // Same script, ETH read: no ETH in breakdown or accounts list → 0.0.
         let eth_only = cdp_client(vec![
             (200, serde_json::json!({"portfolios": [{"uuid": "u1"}]})),
             (
@@ -1691,8 +1696,9 @@ mod tests {
                     {"asset": "BTC", "available_to_trade_crypto": "0.5"},
                 ]}}),
             ),
+            (200, serde_json::json!({"accounts": [], "cursor": ""})),
         ]);
-        assert_eq!(eth_only.eth_balance().await.unwrap(), (0.0, false));
+        assert_eq!(eth_only.eth_balance().await.unwrap(), (0.0, true));
     }
 
     #[tokio::test]
@@ -1727,8 +1733,33 @@ mod tests {
         // Python returns 0.0 on a failed lookup but never caches it; the Rust
         // route caches any Ok value 60s, so a transient breakdown failure
         // must come back flagged non-cacheable.
-        let client = cdp_client(vec![(500, serde_json::json!({"message": "boom"}))]);
+        let client = cdp_client(vec![
+            (500, serde_json::json!({"message": "boom"})),
+            (500, serde_json::json!({"message": "boom"})),
+        ]);
         assert_eq!(client.eth_balance().await.unwrap(), (0.0, false));
+    }
+
+    #[tokio::test]
+    async fn eth_balance_cdp_dust_missing_from_breakdown_reads_accounts_list() {
+        // Live prod 2026-11-21: Coinbase omits the dust ETH position from the
+        // breakdown but the accounts list holds the wallet.
+        let client = cdp_client(vec![
+            (200, serde_json::json!({"portfolios": [{"uuid": "u1"}]})),
+            (
+                200,
+                serde_json::json!({"breakdown": {"spot_positions": [
+                    {"asset": "BTC", "available_to_trade_crypto": "0.5"},
+                ]}}),
+            ),
+            (
+                200,
+                serde_json::json!({"accounts": [
+                    {"currency": "ETH", "available_balance": {"value": "0.0000000095081377"}},
+                ], "cursor": ""}),
+            ),
+        ]);
+        assert_eq!(client.eth_balance().await.unwrap(), (9.5081377e-9, true));
     }
 
     #[tokio::test]
