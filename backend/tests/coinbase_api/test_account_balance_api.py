@@ -8,6 +8,8 @@ cache invalidation, and aggregate value calculations.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.cache import api_cache
+
 from app.coinbase_api.account_balance_api import (
     calculate_aggregate_btc_value,
     calculate_market_budget,
@@ -343,6 +345,88 @@ class TestGetEthBalance:
 
         result = await get_eth_balance(mock_request, "cdp", account_id=42)
         assert result == 0.0
+
+    @staticmethod
+    def _routed_request(breakdown_positions=None, breakdown_error=None,
+                        accounts=None, accounts_error=None):
+        """Request mock routed by URL: portfolios, portfolio breakdown, accounts."""
+        calls = {"accounts": 0}
+
+        async def request(method, url, **kwargs):
+            if url.startswith("/api/v3/brokerage/accounts"):
+                calls["accounts"] += 1
+                if accounts_error:
+                    raise accounts_error
+                return {"accounts": accounts or [], "cursor": ""}
+            if url == "/api/v3/brokerage/portfolios":
+                if breakdown_error:
+                    raise breakdown_error
+                return {"portfolios": [{"uuid": "port-1", "name": "Default"}]}
+            if breakdown_error:
+                raise breakdown_error
+            return {"breakdown": {"spot_positions": breakdown_positions or []}}
+
+        return request, calls
+
+    @staticmethod
+    def _eth_account(value):
+        return {"currency": "ETH", "available_balance": {"value": value}}
+
+    @pytest.mark.asyncio
+    async def test_cdp_breakdown_without_eth_falls_back_to_accounts_list(self):
+        """Dust ETH missing from the breakdown is read from the accounts list."""
+        request, calls = self._routed_request(
+            breakdown_positions=[{"asset": "BTC", "available_to_trade_crypto": "1.0"}],
+            accounts=[self._eth_account("0.0000000095081377")],
+        )
+        result = await get_eth_balance(request, "cdp", account_id=50)
+        assert result == pytest.approx(9.5081377e-09)
+        assert calls["accounts"] == 1
+        assert await api_cache.get("balance_eth_50") == pytest.approx(9.5081377e-09)
+
+    @pytest.mark.asyncio
+    async def test_cdp_breakdown_with_eth_does_not_call_accounts_list(self):
+        request, calls = self._routed_request(
+            breakdown_positions=[{"asset": "ETH", "available_to_trade_crypto": "2.5"}],
+            accounts=[self._eth_account("99")],
+        )
+        assert await get_eth_balance(request, "cdp", account_id=51) == 2.5
+        assert calls["accounts"] == 0
+        assert await api_cache.get("balance_eth_51") == 2.5
+
+    @pytest.mark.asyncio
+    async def test_cdp_breakdown_raises_falls_back_to_accounts_list(self):
+        request, calls = self._routed_request(
+            breakdown_error=Exception("portfolio down"),
+            accounts=[self._eth_account("1.25")],
+        )
+        assert await get_eth_balance(request, "cdp", account_id=52) == 1.25
+        assert calls["accounts"] == 1
+
+    @pytest.mark.asyncio
+    async def test_cdp_both_fail_returns_zero_and_caches_nothing(self):
+        request, _ = self._routed_request(
+            breakdown_error=Exception("portfolio down"),
+            accounts_error=Exception("accounts down"),
+        )
+        assert await get_eth_balance(request, "cdp", account_id=53) == 0.0
+        assert await api_cache.get("balance_eth_53") is None
+
+    @pytest.mark.asyncio
+    async def test_cdp_fallback_is_account_scoped(self):
+        """A second account must not see the first account's fallback value."""
+        req_a, _ = self._routed_request(accounts=[self._eth_account("4.0")])
+        req_b, _ = self._routed_request(accounts=[self._eth_account("8.0")])
+        assert await get_eth_balance(req_a, "cdp", account_id=54) == 4.0
+        assert await get_eth_balance(req_b, "cdp", account_id=55) == 8.0
+        assert await api_cache.get("balance_eth_54") == 4.0
+        assert await api_cache.get("balance_eth_55") == 8.0
+
+    @pytest.mark.asyncio
+    async def test_cdp_fallback_unscoped_caches_nothing(self):
+        request, _ = self._routed_request(accounts=[self._eth_account("6.0")])
+        assert await get_eth_balance(request, "cdp", account_id=None) == 6.0
+        assert await api_cache.get("balance_eth_None") is None
 
     @pytest.mark.asyncio
     async def test_uses_cache_on_second_call(self):
