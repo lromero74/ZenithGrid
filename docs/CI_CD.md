@@ -13,7 +13,8 @@
   cancelled, and each push run has its own concurrency group, so a pending push run
   is never replaced either. Every pushed range gets tested. Frontend deps are installed with
   `npm ci` because the selector runs vitest.
-- **Deploy (not in CI)**: production is the Lightsail host `zenithgrid-xl`
+- **Deploy (not in CI)**: production is fedora.local (since 2026-11-21; the
+  Lightsail host was deleted)
   (see `docs/DEPLOYMENT.md`). CI never deploys. Deploys are run by hand by the
   orchestrator.
 
@@ -24,7 +25,7 @@
 3. `--no-ff` merge into `release/v3.x`, then tag `vX.Y.Z`.
 4. Push release and tag.
 5. Forward-merge into `main`, resolving the CHANGELOG conflict.
-6. Ship with `ship-lightsail.sh` (production is the Lightsail host `zenithgrid-xl`), then check health and warmup.
+6. Ship to fedora.local with `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (or the tagged procedure in `docs/DEPLOYMENT.md`; `ship-lightsail.sh` is DORMANT since 2026-11-21), then check health and warmup.
 7. Remove the branch and worktree.
 
 Steps 2–5 are the mechanical part. Work on automating them is in progress
