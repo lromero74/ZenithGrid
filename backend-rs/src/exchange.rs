@@ -818,16 +818,19 @@ impl<T: Transport> CoinbaseClient<T> {
     }
 
     /// Mirrors `get_eth_balance`: CDP reads the breakdown (0.0 on any miss),
-    /// HMAC reads the accounts list.
-    pub async fn eth_balance(&self) -> Result<f64, ExchangeError> {
+    /// HMAC reads the accounts list. The flag says whether the value may be
+    /// cached: Python writes `balance_eth_` only when a position was found
+    /// (or the HMAC read succeeded), so a failed lookup or a missing ETH
+    /// position returns 0.0 uncached; caching it would pin a transient
+    /// failure as a real zero for the whole 60s TTL.
+    pub async fn eth_balance(&self) -> Result<(f64, bool), ExchangeError> {
         if self.auth_type() == AuthType::Cdp {
-            return Ok(self
-                .get_portfolio_breakdown(None)
-                .await
-                .map(|bd| breakdown_balance(&bd, "ETH"))
-                .unwrap_or(0.0));
+            return Ok(match self.get_portfolio_breakdown(None).await {
+                Ok(bd) if breakdown_has_asset(&bd, "ETH") => (breakdown_balance(&bd, "ETH"), true),
+                _ => (0.0, false),
+            });
         }
-        self.currency_balance("ETH").await
+        Ok((self.currency_balance("ETH").await?, true))
     }
 
     /// Mirrors `get_current_price` / `_hmac_current_price`: stable pairs
@@ -1689,7 +1692,43 @@ mod tests {
                 ]}}),
             ),
         ]);
-        assert_eq!(eth_only.eth_balance().await.unwrap(), 0.0);
+        assert_eq!(eth_only.eth_balance().await.unwrap(), (0.0, false));
+    }
+
+    #[tokio::test]
+    async fn eth_balance_cdp_preserves_dust_in_every_wire_form() {
+        // Live smoke 2026-11-21: Python returned 9.5081377e-09 ETH where Rust
+        // returned 0.0. Dust must survive every wire form of the field.
+        for raw in [
+            serde_json::json!("0.0000000095081377"),
+            serde_json::json!("9.5081377E-9"),
+            serde_json::json!("9.5081377e-09"),
+            serde_json::json!(9.5081377e-9),
+        ] {
+            let client = cdp_client(vec![
+                (200, serde_json::json!({"portfolios": [{"uuid": "u1"}]})),
+                (
+                    200,
+                    serde_json::json!({"breakdown": {"spot_positions": [
+                        {"asset": "ETH", "available_to_trade_crypto": raw},
+                    ]}}),
+                ),
+            ]);
+            assert_eq!(
+                client.eth_balance().await.unwrap(),
+                (9.5081377e-9, true),
+                "{raw}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn eth_balance_cdp_failed_lookup_is_not_cacheable() {
+        // Python returns 0.0 on a failed lookup but never caches it; the Rust
+        // route caches any Ok value 60s, so a transient breakdown failure
+        // must come back flagged non-cacheable.
+        let client = cdp_client(vec![(500, serde_json::json!({"message": "boom"}))]);
+        assert_eq!(client.eth_balance().await.unwrap(), (0.0, false));
     }
 
     #[tokio::test]

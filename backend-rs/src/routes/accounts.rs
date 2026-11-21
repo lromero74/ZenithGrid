@@ -938,7 +938,7 @@ async fn get_balances(
         let fetched = tokio::join!(
             cache.get_or_fetch(&k_btc, portfolio_cache::BALANCE_TTL, || client
                 .btc_balance()),
-            cache.get_or_fetch(&k_eth, portfolio_cache::BALANCE_TTL, || client
+            cache.get_or_fetch_cacheable(&k_eth, portfolio_cache::BALANCE_TTL, || client
                 .eth_balance()),
             cache.get_or_fetch(&k_usd, portfolio_cache::BALANCE_TTL, || client
                 .currency_balance("USD")),

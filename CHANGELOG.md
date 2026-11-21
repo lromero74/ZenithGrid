@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.49] - 2026-11-21
+
+### Fixed
+
+- The Rust account balances route no longer holds a briefly failed ETH balance lookup as a real zero
+  for a minute; a failed or missing lookup is now retried on the next request, like the Python backend.
+- The Rust market-data stream's request budget now heals gradually after a rate-limit response,
+  matching the Python budget.
+
 ## [v3.64.13] - 2026-11-15
 
 ### Fixed
