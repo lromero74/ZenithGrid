@@ -361,3 +361,18 @@ called by name in the same chain. A route with no marker found within depth 4 is
 
 - The depth-4 walk does not follow names defined outside backend/app, and it does not follow background-task launches except by name in the same chain (panic-sell was found by reading the file).
 - Liquidation behavior behind the blacklist settings PUT and the resize-budget path were not fully traced.
+
+## Refresh 2026-11-21: `retires_with: "python-trader"`
+
+Some Python-only routes control or read in-process Python TRADER singletons
+(MultiBotMonitor, shutdown_manager, _trading_pair_monitor) and can never be
+ported at the web layer; they retire with the Python trader. They stay
+Python-served and tracked but leave the "routes to port" denominator. The set is
+`RETIRES_WITH_TRADER` in `parity/ledger.py` (9 routes: `POST /api/monitor/start|stop`,
+`POST /api/system/prepare-shutdown|cancel-shutdown`, `GET /api/system/shutdown-status`,
+`GET /api/system/pair-monitor/status`, `POST /api/system/pair-monitor/sync`,
+`GET /api/dashboard`, `GET /api/status`); each row carries `retires_with`.
+Summary: 402 routes / 309 rust / 93 Python-only = 83 `portable_remaining` +
+9 `retires_with_python_trader` + 1 nginx-served SPA catch-all. Existing counts are unchanged.
+Not included: bot start/stop/force-run (DB flag writes, portable once certified) and
+`GET /api/performance/capacity` (Python web process pool, retires with the web process, not the trader).

@@ -164,3 +164,81 @@ def test_unwired_side_effect_routes_stay_pinned():
         concrete = f"{row['method']} {ledger.probe_path(row['path'])}"
         hitting = [rx for rx in rust_regexes if _re.match(rx, concrete)]
         assert not hitting, f"side-effect route renders to zg_rust: {key} matched {hitting}"
+
+
+# -- retires_with: python-trader (T-ledger-retires-with) ----------------------
+# Pure bookkeeping: routes that control or read the in-process Python TRADER
+# (MultiBotMonitor, shutdown manager, trading pair monitor) can never be
+# ported at the web layer; they retire with the Python trader. They stay
+# Python-served and tracked, but leave the "routes to port" denominator.
+
+EXPECTED_RETIRES_WITH_TRADER = {
+    "POST /api/monitor/start",
+    "POST /api/monitor/stop",
+    "POST /api/system/cancel-shutdown",
+    "POST /api/system/prepare-shutdown",
+    "GET /api/system/shutdown-status",
+    "GET /api/system/pair-monitor/status",
+    "POST /api/system/pair-monitor/sync",
+    "GET /api/dashboard",
+    "GET /api/status",
+}
+
+
+def test_retires_with_set_is_exactly_the_reviewed_members():
+    assert set(ledger.RETIRES_WITH_TRADER) == EXPECTED_RETIRES_WITH_TRADER
+
+
+def test_retires_with_field_is_on_exactly_the_set(generated):
+    marked = {f"{r['method']} {r['path']}" for r in generated["routes"] if r.get("retires_with")}
+    assert marked == set(ledger.RETIRES_WITH_TRADER)
+    assert all(
+        r["retires_with"] == "python-trader" for r in generated["routes"] if r.get("retires_with")
+    )
+
+
+def test_retires_with_members_exist_and_stay_python_served(generated):
+    by_key = {f"{r['method']} {r['path']}": r for r in generated["routes"]}
+    missing = sorted(ledger.RETIRES_WITH_TRADER - set(by_key))
+    assert not missing, f"RETIRES_WITH_TRADER names routes Python does not have: {missing}"
+    rust_served = sorted(k for k in ledger.RETIRES_WITH_TRADER if by_key[k]["rust"])
+    assert not rust_served, f"retires_with routes must be Python-served, not rust:true: {rust_served}"
+    assert not [r for r in generated["routes"] if r["rust"] and r.get("retires_with")]
+
+
+def test_retires_with_summary_counts_add_up(generated):
+    s, routes = generated["summary"], generated["routes"]
+    python_only = [r for r in routes if not r["rust"]]
+    retiring = [r for r in routes if r.get("retires_with") == "python-trader"]
+    assert s["rust"] + len(python_only) == s["routes"]
+    assert s["retires_with_python_trader"] == len(retiring) == len(ledger.RETIRES_WITH_TRADER)
+    assert all(not r["rust"] for r in retiring)  # subset of python-only
+    portable = [r for r in python_only if not r.get("retires_with") and r.get("served_by") != "nginx"]
+    assert s["portable_remaining"] == len(portable)
+    assert s["portable_remaining"] + s["retires_with_python_trader"] + s["nginx_served"] == len(python_only)
+
+
+def test_retires_with_does_not_change_existing_counts_or_nginx_map(generated):
+    committed = ledger.load()
+    for key in ("routes", "rust", "verified", "api_routes", "nginx_served"):
+        assert committed["summary"][key] == generated["summary"][key]
+    rendered = rust_map.render(generated)
+    for key in sorted(ledger.RETIRES_WITH_TRADER):
+        method, path = key.split(" ", 1)
+        concrete = f"{method} {ledger.probe_path(path)}"
+        for line in rendered.splitlines():
+            if line.rstrip().endswith("zg_rust;") and line.split('"')[1:2] and line.split('"')[1].startswith("~"):
+                assert not _re_match(line.split('"')[1][1:], concrete), f"{key} renders to zg_rust"
+
+
+def _re_match(rx, s):
+    import re
+
+    return re.match(rx, s)
+
+
+def test_adding_a_rust_served_route_to_retires_with_fails(generated, monkeypatch):
+    rust_key = next(f"{r['method']} {r['path']}" for r in generated["routes"] if r["rust"])
+    monkeypatch.setattr(ledger, "RETIRES_WITH_TRADER", set(ledger.RETIRES_WITH_TRADER) | {rust_key})
+    with pytest.raises(ValueError, match="retires_with"):
+        ledger.check_retires_with(generated["routes"])

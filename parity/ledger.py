@@ -307,6 +307,41 @@ TRADING_PATH = {
     "POST /api/positions/{position_id}/update-limit-close",
 }
 
+# Routes that can never be ported at the web layer because they control or
+# read the in-process Python TRADER (process singletons: MultiBotMonitor,
+# shutdown_manager, _trading_pair_monitor). They retire together with the
+# Python trader, so they leave the "routes to port" denominator. They stay
+# Python-served (still in PYTHON_ONLY, rust:false, nginx-pinned to Python)
+# and stay tracked: each row carries `retires_with: "python-trader"`.
+# Adding a rust:true route here is a ledger error (check_retires_with).
+RETIRES_WITH_TRADER = {
+    # MultiBotMonitor singleton start/stop.
+    "POST /api/monitor/start",
+    "POST /api/monitor/stop",
+    # shutdown_manager singleton (in-process shutdown state).
+    "POST /api/system/cancel-shutdown",
+    "POST /api/system/prepare-shutdown",
+    "GET /api/system/shutdown-status",
+    # _trading_pair_monitor singleton.
+    "GET /api/system/pair-monitor/status",
+    "POST /api/system/pair-monitor/sync",
+    # Both embed price_monitor.get_status() (MultiBotMonitor) in the reply.
+    "GET /api/dashboard",
+    "GET /api/status",
+}
+RETIRES_WITH_TRADER_LABEL = "python-trader"
+
+
+def check_retires_with(routes: list[dict]) -> None:
+    """Fail loudly if RETIRES_WITH_TRADER is inconsistent with the rows."""
+    by_key = {f"{r['method']} {r['path']}": r for r in routes}
+    missing = sorted(RETIRES_WITH_TRADER - set(by_key))
+    if missing:
+        raise ValueError(f"retires_with names routes Python does not have: {missing}")
+    served = sorted(k for k in RETIRES_WITH_TRADER if by_key[k]["rust"])
+    if served:
+        raise ValueError(f"retires_with routes must stay Python-served (rust:false): {served}")
+
 
 def python_routes(app) -> list[dict]:
     from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
@@ -366,10 +401,22 @@ def build(app, client, covered: set[str]) -> dict:
         }
         if key in NGINX_SERVED:
             entry["served_by"] = "nginx"
+        if key in RETIRES_WITH_TRADER:
+            entry["retires_with"] = RETIRES_WITH_TRADER_LABEL
         routes.append(entry)
+    check_retires_with(routes)
     ported = sum(1 for r in routes if r["rust"])
     verified = sum(1 for r in routes if r["rust"] and r["covered"])
     nginx_served = sum(1 for r in routes if r.get("served_by") == "nginx")
+    retiring = sum(1 for r in routes if r.get("retires_with") == RETIRES_WITH_TRADER_LABEL)
+    # portable_remaining = rust:false rows that are neither retires_with
+    # python-trader nor nginx-served (the SPA catch-all is never ported):
+    # the honest "routes still to port" count. rust + python-only == routes,
+    # and python-only == portable_remaining + retiring + nginx_served.
+    portable_remaining = sum(
+        1 for r in routes
+        if not r["rust"] and not r.get("retires_with") and r.get("served_by") != "nginx"
+    )
     return {
         "summary": {
             "routes": len(routes),
@@ -377,6 +424,8 @@ def build(app, client, covered: set[str]) -> dict:
             "verified": verified,
             "api_routes": len(routes) - nginx_served,
             "nginx_served": nginx_served,
+            "retires_with_python_trader": retiring,
+            "portable_remaining": portable_remaining,
         },
         "routes": routes,
     }
