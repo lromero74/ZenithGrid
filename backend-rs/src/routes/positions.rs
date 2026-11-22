@@ -31,6 +31,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::jbody::{self, Errors};
 use crate::params::PyInt;
 use crate::params::{Params, form_urlencoded_pairs, parse_py_datetime, parse_py_int};
+use crate::portfolio_cache;
 use crate::pyfmt::{py_repr_float, py_round, py_str, py_title, trade_type_display};
 use crate::pytime::{isoformat, opt_iso, utcnow};
 use crate::stream::checkpoint::{CandleCheckpointStore, Namespace};
@@ -118,6 +119,7 @@ pub fn router() -> Router<AppState> {
             get(get_blacklisted_by_account),
         )
         .route("/api/positions/completed/stats", get(get_completed_stats))
+        .route("/api/positions/page-summary", get(get_page_summary))
         .route("/api/positions/panic-sell", post(panic_sell))
         .route(
             "/api/positions/panic-sell-send-mfa",
@@ -1727,6 +1729,59 @@ async fn get_completed_stats(
     p.finish()?;
     let scope_ids = wealth_scope(&state, user.user.id, account_id).await?;
     Ok(Json(completed_stats_for(&state, &scope_ids).await?))
+}
+
+/// Assemble the three page-summary panels in Python's key order.
+fn page_summary_body(completed_stats: Value, realized_pnl: Value, balances: Value) -> Value {
+    json!({
+        "completed_stats": completed_stats,
+        "realized_pnl": realized_pnl,
+        "balances": balances,
+    })
+}
+
+/// GET /api/positions/page-summary — port of `get_positions_summary`.
+///
+/// `account_id` is required (422 when missing/non-int) and must be in the
+/// caller's accessible accounts (owner or active member) or the route is a
+/// 404 BEFORE the cache is consulted. The cache key carries both user and
+/// account. Python runs the panels as direct calls with `account_id` set and
+/// no other query values: completed stats and realized P&L use the pinned
+/// wealth scope (403 when not permitted); balances read THIS account's
+/// client via `balances_for` (same account-client mapping as
+/// GET /api/account/balances). Any panel error propagates and nothing is
+/// cached; only a full success is cached for 20s.
+async fn get_page_summary(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    p.finish()?;
+    let account_id = account_id.expect("validated");
+    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
+    let account_id = match i32::try_from(account_id) {
+        Ok(id) if accessible.contains(&id) => id,
+        _ => return Err(ApiError::not_found("Account not found")),
+    };
+    let cache = portfolio_cache::global();
+    let key = portfolio_cache::positions_summary_key(user.user.id, account_id);
+    if let Some(cached) = cache.get_body(&key) {
+        return Ok(Json(cached));
+    }
+    let scope_ids = wealth_scope(&state, user.user.id, Some(i64::from(account_id))).await?;
+    let completed_stats = completed_stats_for(&state, &scope_ids).await?;
+    let realized_pnl = realized_pnl_for(&state, &scope_ids).await?;
+    let balances =
+        crate::routes::accounts::balances_for(&state, user.user.id, Some(account_id)).await?;
+    let summary = page_summary_body(completed_stats, realized_pnl, balances);
+    cache.set_body(
+        &key,
+        summary.clone(),
+        portfolio_cache::POSITIONS_SUMMARY_TTL,
+    );
+    Ok(Json(summary))
 }
 
 const REALIZED_PERIODS: [&str; 11] = [
@@ -3452,4 +3507,50 @@ async fn get_panic_sell_status(
         return Err(ApiError::forbidden("Not authorized for this task"));
     }
     Ok(Json(progress.clone()))
+}
+
+#[cfg(test)]
+mod page_summary_tests {
+    use super::*;
+
+    #[test]
+    fn page_summary_body_keeps_python_panel_order() {
+        let body = page_summary_body(json!({"a": 1}), json!({"b": 2}), json!({"c": 3}));
+        let keys: Vec<&str> = body
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["completed_stats", "realized_pnl", "balances"]);
+        assert_eq!(body["balances"]["c"], 3);
+    }
+
+    #[test]
+    fn page_summary_cache_round_trips_per_user_and_account() {
+        // The process-wide cache honours the parity switch; skip when set.
+        if std::env::var(portfolio_cache::CACHE_OFF_ENV).is_ok_and(|v| !v.is_empty() && v != "0") {
+            return;
+        }
+        let cache = portfolio_cache::global();
+        let key = portfolio_cache::positions_summary_key(910, 7);
+        cache.set_body(
+            &key,
+            json!({"x": 1}),
+            portfolio_cache::POSITIONS_SUMMARY_TTL,
+        );
+        assert_eq!(cache.get_body(&key), Some(json!({"x": 1})));
+        // Same account under another user, and another account of the same
+        // user, never see the entry.
+        assert!(
+            cache
+                .get_body(&portfolio_cache::positions_summary_key(911, 7))
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_body(&portfolio_cache::positions_summary_key(910, 8))
+                .is_none()
+        );
+    }
 }

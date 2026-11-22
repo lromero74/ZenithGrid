@@ -76,7 +76,6 @@ PYTHON_ONLY = {
     "POST /api/system/cancel-shutdown",
     "GET /api/system/pair-monitor/status",
     "POST /api/system/pair-monitor/sync",
-    "GET /api/positions/page-summary",
     "GET /api/accounts/{account_id}/account-value-summary",  # STAY 2026-10-09 (T-cert-account-reads): live value agg
     "POST /api/accounts/{account_id}/dust-sweep",
     # NOTE (T-rust-signed-reads-a): GET dust-sweep-settings was re-ported onto

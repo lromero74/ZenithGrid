@@ -5,11 +5,8 @@ P&L timeseries, completed stats, realized PnL, actions (cancel,
 force-close, settings, resize, add-funds, notes), limit-close flows, ticker,
 slippage-check, execution-mode, and panic-sell.
 
-NOT covered here: GET /api/positions/page-summary stays python-only. Its
-balances panel needs a live signed exchange client; the parity sandbox has
-no network and seed accounts carry no keys, so parity can never prove live
-behavior for it (it passed on paper/unavailable paths but 500d on every
-live account in production on 2026-09-29). See ledger.PYTHON_ONLY.
+GET /api/positions/page-summary moved to Rust (T-rust-account-reads-b) and is
+covered in test_positions_page_summary.py.
 
 Offline notes (parity blocks network, seed accounts carry no API keys):
 - Exchange-backed reads/writes degrade exactly like Python with no client

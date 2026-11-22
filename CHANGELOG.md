@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.56] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves the positions page summary (completed-trade stats, realized profit and loss, and
+  balances for one account), matching the Python backend, including per-account and per-user scoping and its
+  20-second cache.
+
 ## [rust-0.9.55] - 2026-11-22
 
 ### Changed
