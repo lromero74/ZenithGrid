@@ -10,6 +10,7 @@ Read-only GETs only. Exit status 1 on any difference.
 import argparse
 import http.client
 import json
+import math
 import os
 import statistics
 import sys
@@ -44,6 +45,16 @@ IGNORE = {
     "/api/bots/": _BUDGET_FIELDS,
     "/api/bots/{bot_id}/stats": _BUDGET_FIELDS,
 }
+# Per-fetch wall-clock stamp ("time": utcnow().isoformat()) on the live price
+# routes: it differs on every fetch. The key is kept (value replaced by a fixed
+# placeholder) so a missing or renamed "time" key still fails the key-set check.
+FETCH_TIME_STAMPED = {
+    "/api/market/btc-usd-price",
+    "/api/market/eth-usd-price",
+    "/api/ticker/{product_id}",
+    "/api/prices/batch",
+}
+FETCH_TIME_KEY = "time"
 UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # Verified GETs that are not safe or not meaningful to replay live.
 # Giphy trending/search mirror the upstream API per request: every media and
@@ -132,6 +143,8 @@ def normalize(path, body):
     for item in items:
         for k in IGNORE.get(path, ()):
             item.pop(k, None)
+        if path in FETCH_TIME_STAMPED and isinstance(item.get(FETCH_TIME_KEY), str):
+            item[FETCH_TIME_KEY] = "<fetch-time>"
         for k in UNORDERED.get(path, ()):
             if isinstance(item.get(k), list):
                 item[k] = sorted(item[k], key=lambda x: json.dumps(x, sort_keys=True))
@@ -382,20 +395,53 @@ def live_metric_equal(path, first, second):
 # Rolling-window evaluation counts. indicator-logs/summary counts the bot's
 # IndicatorLog rows of the last `hours` (default 24); the trader inserts rows
 # every few seconds, so two fetches moments apart never agree on any count.
-# Pass only when: the JSON structure and key sets match at every level (the
-# by_product map may gain/lose a few products between fetches: allowed only
-# when the keys both sides share are >= LIVE_COUNTS_MIN_SHARED of the larger
-# side); every int count is within max(LIVE_COUNTS_ABS_TOL, LIVE_COUNTS_REL_TOL
-# of the larger) of the other; fields in LIVE_COUNTS_EXACT_FIELDS and every
-# non-int value (floats included) are exact with identical JSON types.
+# Pass only when: the JSON structure and key sets match at every level, except
+# that the by_product map may gain/lose a product between fetches (see below);
+# every int count is within count_tolerance() of the other; fields in
+# LIVE_COUNTS_EXACT_FIELDS and every non-int value (floats included) are exact
+# with identical JSON types.
 # scan-telemetry is deliberately NOT here: it is an in-memory per-pass snapshot
 # (null when none) with timestamps, not a rolling count.
 LIVE_COUNTS = {"/api/bots/{bot_id}/indicator-logs/summary"}
-LIVE_COUNTS_ABS_TOL = 25
+# Tolerance = max(FLOOR, ceil(REL * larger)). Rows arrive every few seconds, so
+# a few rows can land in the gap between the two sequential fetches (FLOOR=3);
+# a large rolling window also slides at its trailing edge, so 2% scales with
+# the count. A bigger absolute floor would make small counts indistinguishable
+# from zero, so it stays tiny: 20 vs 0 must fail.
+LIVE_COUNTS_FLOOR = 3
 LIVE_COUNTS_REL_TOL = 0.02
-LIVE_COUNTS_MIN_SHARED = 0.8
+# by_product: a product may appear/vanish between fetches only when it is brand
+# new (or just aged out), i.e. at most max(1, 5% of the larger side's product
+# count) one-sided products in total, and each such product's own counts are
+# within count_tolerance() of zero (a handful of rows, never hundreds).
+LIVE_COUNTS_KEY_DRIFT_FRACTION = 0.05
 LIVE_COUNTS_EXACT_FIELDS = {"time_period_hours"}
 LIVE_COUNTS_DRIFTING_KEY_MAPS = {"by_product"}
+
+
+def count_tolerance(a, b):
+    return max(LIVE_COUNTS_FLOOR, math.ceil(LIVE_COUNTS_REL_TOL * max(abs(a), abs(b))))
+
+
+def _ints_within_zero_tolerance(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return abs(value) <= count_tolerance(value, 0)
+    if isinstance(value, dict):
+        return all(_ints_within_zero_tolerance(v) for v in value.values())
+    return False
+
+
+def _counts_dict_close(a, b, name):
+    only = set(a) ^ set(b)
+    if only:
+        allowed = max(1, int(LIVE_COUNTS_KEY_DRIFT_FRACTION * max(len(a), len(b))))
+        if name not in LIVE_COUNTS_DRIFTING_KEY_MAPS or len(only) > allowed:
+            return False
+        if not all(_ints_within_zero_tolerance((a.get(k) if k in a else b[k])) for k in only):
+            return False
+    return all(_counts_close(a[k], b[k], k) for k in set(a) & set(b))
 
 
 def _counts_close(a, b, name):
@@ -404,14 +450,9 @@ def _counts_close(a, b, name):
     if isinstance(a, int) and isinstance(b, int):
         if name in LIVE_COUNTS_EXACT_FIELDS:
             return a == b
-        return abs(a - b) <= max(LIVE_COUNTS_ABS_TOL, LIVE_COUNTS_REL_TOL * max(abs(a), abs(b)))
+        return abs(a - b) <= count_tolerance(a, b)
     if isinstance(a, dict) and isinstance(b, dict):
-        keys = set(a) & set(b)
-        if set(a) != set(b):
-            larger = max(len(a), len(b))
-            if name not in LIVE_COUNTS_DRIFTING_KEY_MAPS or len(keys) < LIVE_COUNTS_MIN_SHARED * larger:
-                return False
-        return all(_counts_close(a[k], b[k], k) for k in keys)
+        return _counts_dict_close(a, b, name)
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_counts_close(x, y, name) for x, y in zip(a, b))
     return type(a) is type(b) and a == b

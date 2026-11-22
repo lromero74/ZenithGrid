@@ -630,19 +630,42 @@ def test_live_counts_identical_passes():
 
 
 def test_live_counts_within_tolerance_passes():
-    # +20 on a small count (abs 25), +300 on 18394 (2% = 367).
+    # 2% of 18394 = 368; +300 passes.
     assert live_parity.live_counts_equal(SUMMARY, summary(18394), summary(18694))
+    assert live_parity.live_counts_equal(SUMMARY, summary(5000), summary(5100))
     a = json.loads(summary())
     b = json.loads(summary())
-    b["by_product"]["BTC-USD"]["total"] += 20
+    b["by_product"]["BTC-USD"]["total"] += 10  # 2% of 500 = 10
     assert live_parity.live_counts_equal(SUMMARY, body(a), body(b))
 
 
 def test_live_counts_beyond_tolerance_fails():
     assert not live_parity.live_counts_equal(SUMMARY, summary(18394), summary(19000))
+    assert not live_parity.live_counts_equal(SUMMARY, summary(5000), summary(5300))
     b = json.loads(summary())
     b["by_product"]["BTC-USD"]["total"] += 40
     assert not live_parity.live_counts_equal(SUMMARY, summary(), body(b))
+
+
+def small_summary(total, per=0):
+    return body({
+        "total_evaluations": total,
+        "time_period_hours": 24,
+        "by_phase": {"take_profit": {"total": per, "met": 0, "not_met": per}},
+        "by_product": {"BTC-USD": {"total": per, "met": 0, "not_met": per}},
+    })
+
+
+def test_live_counts_small_counts_are_not_confused_with_zero():
+    assert not live_parity.live_counts_equal(SUMMARY, small_summary(20, 2), small_summary(0, 0))
+    assert not live_parity.live_counts_equal(SUMMARY, small_summary(0, 0), small_summary(20, 0))
+    assert not live_parity.live_counts_equal(SUMMARY, small_summary(0, 0), small_summary(5, 5))
+
+
+def test_live_counts_small_honest_drift_passes():
+    assert live_parity.live_counts_equal(SUMMARY, small_summary(20, 2), small_summary(22, 4))
+    assert live_parity.live_counts_equal(SUMMARY, small_summary(20, 2), small_summary(18, 2))
+    assert not live_parity.live_counts_equal(SUMMARY, small_summary(20, 2), small_summary(24, 2))
 
 
 def test_live_counts_time_period_hours_exact():
@@ -664,16 +687,40 @@ def test_live_counts_leaf_or_top_level_key_difference_fails():
     assert not live_parity.live_counts_equal(SUMMARY, summary(), body(c))
 
 
-def test_live_counts_by_product_small_key_drift_passes_large_fails():
-    base = json.loads(summary())
-    base["by_product"] = {f"P{i}-USD": {"total": 10, "met": 1, "not_met": 9} for i in range(10)}
-    one_more = json.loads(json.dumps(base))
-    one_more["by_product"]["NEW-USD"] = {"total": 1, "met": 0, "not_met": 1}
-    assert live_parity.live_counts_equal(SUMMARY, body(base), body(one_more))  # 10/11 shared
-    many_more = json.loads(json.dumps(base))
-    for i in range(5):
-        many_more["by_product"][f"NEW{i}-USD"] = {"total": 1, "met": 0, "not_met": 1}
-    assert not live_parity.live_counts_equal(SUMMARY, body(base), body(many_more))  # 10/15 shared
+def ten_products(drop=(), add=(), add_total=1):
+    prods = {f"P{i}-USD": {"total": 2, "met": 1, "not_met": 1} for i in range(10) if i not in drop}
+    for name in add:
+        prods[name] = {"total": add_total, "met": 0, "not_met": add_total}
+    data = json.loads(summary())
+    data["by_product"] = prods
+    return body(data)
+
+
+def test_live_counts_one_dropped_product_with_tiny_count_passes():
+    # 1 of 10 vanished with a handful of rows: allowed (max(1, 5% of 10)).
+    assert live_parity.live_counts_equal(SUMMARY, ten_products(), ten_products(drop=(3,)))
+    assert live_parity.live_counts_equal(SUMMARY, ten_products(), ten_products(add=("NEW-USD",)))
+
+
+def test_live_counts_two_of_ten_products_dropped_fails():
+    assert not live_parity.live_counts_equal(SUMMARY, ten_products(), ten_products(drop=(3, 4)))
+    assert not live_parity.live_counts_equal(
+        SUMMARY, ten_products(), ten_products(add=("NEW1-USD", "NEW2-USD")))
+
+
+def test_live_counts_one_dropped_product_with_big_count_fails():
+    a = json.loads(ten_products())
+    a["by_product"]["BIG-USD"] = {"total": 924, "met": 365, "not_met": 559}
+    b = json.loads(ten_products())
+    assert not live_parity.live_counts_equal(SUMMARY, body(a), body(b))
+    assert not live_parity.live_counts_equal(SUMMARY, body(b), body(a))
+
+
+def test_live_counts_one_sided_key_outside_by_product_fails():
+    a = json.loads(summary())
+    b = json.loads(summary())
+    b["by_phase"]["new_phase"] = {"total": 1, "met": 0, "not_met": 1}
+    assert not live_parity.live_counts_equal(SUMMARY, body(a), body(b))
 
 
 def test_live_counts_int_float_swap_and_float_drift_fail():
@@ -712,3 +759,45 @@ def test_live_counts_probe_reprobe_settles_a_race():
     ])
     same, report = live_parity.probe(SUMMARY, "/api/bots/3/indicator-logs/summary", "tok", fetcher=fetch)
     assert same and "re-probe settled" in report
+
+
+# --- realistic live price bodies: per-fetch "time" stamp ----------------------
+
+TICKER = "/api/ticker/{product_id}"
+BATCH = "/api/prices/batch"
+BTC = "/api/market/btc-usd-price"
+
+
+def price_probe(route, py, ru):
+    fetch = scripted([((200, body(py)), (200, body(ru)))])
+    return live_parity.probe(route, route, "tok", fetcher=fetch)[0]
+
+
+def test_price_routes_differing_time_stamps_pass():
+    t1, t2 = "2026-11-22T00:00:01.123456", "2026-11-22T00:00:01.456789"
+    assert price_probe(BTC, {"price": 86428.005, "time": t1}, {"price": 86457.335, "time": t2})
+    assert price_probe("/api/market/eth-usd-price", {"price": 2800.5, "time": t1}, {"price": 2801.0, "time": t2})
+    assert price_probe(TICKER, {"product_id": "ETH-BTC", "price": 0.03105, "time": t1},
+                       {"product_id": "ETH-BTC", "price": 0.03106, "time": t2})
+    assert price_probe(BATCH, {"prices": {"ETH-BTC": 0.03105, "AAVE-BTC": 0.0021}, "time": t1},
+                       {"prices": {"ETH-BTC": 0.03106, "AAVE-BTC": 0.0021}, "time": t2})
+
+
+def test_price_routes_missing_or_renamed_time_key_fails():
+    t = "2026-11-22T00:00:01.123456"
+    for route, base in ((BTC, {"price": 1.5}), (TICKER, {"product_id": "X-USD", "price": 1.5}),
+                        (BATCH, {"prices": {"X-USD": 1.5}})):
+        assert not price_probe(route, {**base, "time": t}, base)
+        assert not price_probe(route, {**base, "time": t}, {**base, "timestamp": t})
+
+
+def test_price_routes_non_string_time_and_batch_key_drift_fail():
+    t = "2026-11-22T00:00:01.123456"
+    assert not price_probe(BTC, {"price": 1.5, "time": t}, {"price": 1.5, "time": 12345})
+    assert not price_probe(BATCH, {"prices": {"A-USD": 1.5}, "time": t}, {"prices": {"B-USD": 1.5}, "time": t})
+
+
+def test_price_tolerance_unchanged_one_percent_fails_point_three_passes():
+    t = "2026-11-22T00:00:01"
+    assert price_probe(BTC, {"price": 100000.0, "time": t}, {"price": 100300.0, "time": t})
+    assert not price_probe(BTC, {"price": 100000.0, "time": t}, {"price": 101000.0, "time": t})
