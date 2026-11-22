@@ -279,8 +279,8 @@ mention) is history. This section is the current state.
   `de498114-1252-47af-be97-71ace4d340c3.cfargotunnel.com`.
 - Rust web is NOT running at the move (`zenithgrid-rs` disabled, installed
   release `rust-0.9.44`); mapped routes fall back to Python. The Rust shadow
-  stream is disabled. Rust web (rust-0.9.48) is being redeployed; check
-  `systemctl --user`.
+  stream is disabled. Rust web (rust-0.9.51) is running again, activated
+  2026-11-22 after a 130/130 live parity check; check `systemctl --user`.
 - Database: restored from the final Lightsail dump (all 76 tables matched row
   counts; 13 users, 15 accounts, 32 bots, 4,072 positions, 10,396 trades). The
   old stale Fedora DB is kept as `zenithgrid_stale_20261121`. Code is tagged
@@ -292,8 +292,8 @@ mention) is history. This section is the current state.
   failures). Lightsail-only salvage is in `~/salvage-lightsail-20261121` on
   Fedora and in S3 `.../cutover-20261121/lightsail-salvage-20261121.tgz`.
 - Follow-ups:
-  1. Enable `zenithgrid-db-backup.timer` on Fedora and verify it fires.
-  2. Redeploy Rust web rust-0.9.48 to Fedora with `deployment/rust/ship-rust.sh`.
+  1. DONE 2026-11-21: `zenithgrid-db-backup.timer` enabled on Fedora; still verify the first scheduled nightly dump lands in S3 `daily/`.
+  2. DONE 2026-11-22: Rust web redeployed to Fedora as rust-0.9.51 (130/130 live parity).
   3. After Fedora is stable: drop `zenithgrid_stale_20261121`, clean the S3
      cutover prefix (`zenithgrid/cutover-20261121/`) and the host temp dumps
      (these are temporary relays, not permanent).
