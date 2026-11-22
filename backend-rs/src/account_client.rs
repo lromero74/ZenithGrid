@@ -159,10 +159,34 @@ pub async fn public_products() -> ApiResult<Vec<Value>> {
 }
 
 /// Unauthenticated public ticker mid-price, through the shared `price_`
-/// cache with the same negative-cache behavior on 404-class failures (mirrors
-/// `public_market_data.get_current_price`; any failure is an error, like
-/// Python's unhandled 500).
+/// cache (mirrors `public_endpoints.get_current_price` over
+/// `public_market_data.get_ticker`): stable pairs resolve to 1.0 with no
+/// upstream call, a 404 is negative-cached, mid-price falls back to the most
+/// recent trade, and any failure is an error (Python's unhandled 500).
 pub async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
+    public_mid_price_via(
+        || {
+            let client = crate::stream::service::http_client().map_err(ApiError::internal)?;
+            Ok(ReqwestTransport { client })
+        },
+        product_id,
+    )
+    .await
+}
+
+/// [`public_mid_price`] over an injectable transport. `make_transport` runs
+/// only on a cache miss, so a hit never builds an HTTP client.
+pub(crate) async fn public_mid_price_via<T, F>(
+    make_transport: F,
+    product_id: &str,
+) -> ApiResult<f64>
+where
+    T: exchange::Transport,
+    F: FnOnce() -> ApiResult<T>,
+{
+    if let Some(stable) = exchange::stable_pair_price(product_id) {
+        return Ok(stable);
+    }
     let cache = portfolio_cache::global();
     let key = portfolio_cache::price_key(product_id);
     if cache.is_not_found(&key) {
@@ -173,24 +197,33 @@ pub async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
     if let Some(cached) = cache.get(&key) {
         return Ok(cached);
     }
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    let transport = make_transport()?;
     let url = format!(
         "{}/api/v3/brokerage/market/products/{product_id}/ticker",
         exchange::BASE_URL
     );
-    let resp = http.get(&url).send().await.map_err(ApiError::internal)?;
-    if !resp.status().is_success() {
-        cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
+    let (status, ticker) = transport
+        .send("GET", &url, &Default::default(), None)
+        .await
+        .map_err(ApiError::internal)?;
+    if !(200..300).contains(&status) {
+        // Python negative-caches only a 404; a 429/5xx must stay retryable.
+        if status == 404 {
+            cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
+        }
         return Err(ApiError::internal(format!(
-            "public ticker {product_id} HTTP {}",
-            resp.status()
+            "public ticker {product_id} HTTP {status}"
         )));
     }
-    let ticker: Value = resp.json().await.map_err(ApiError::internal)?;
-    let mid = exchange::ticker_mid_price(&ticker)
-        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))?;
-    cache.set(key, mid, portfolio_cache::PRICE_TTL);
-    Ok(mid)
+    let price = exchange::ticker_mid_price(&ticker)
+        .or_else(|| exchange::ticker_trade_price(&ticker))
+        .ok_or_else(|| {
+            ApiError::internal(format!(
+                "Invalid/missing price for {product_id}; refusing to return 0.0"
+            ))
+        })?;
+    cache.set(key, price, portfolio_cache::PRICE_TTL);
+    Ok(price)
 }
 
 #[cfg(test)]
@@ -328,5 +361,121 @@ mod tests {
             build(&b, &None, &None, "").unwrap(),
             AccountClient::MissingCredentials
         ));
+    }
+
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Recorded-response transport: pops one scripted reply per call.
+    struct Recorded(Mutex<Vec<(u16, Value)>>, Arc<Mutex<Vec<String>>>);
+
+    impl exchange::Transport for Recorded {
+        async fn send(
+            &self,
+            method: &str,
+            url: &str,
+            _headers: &HashMap<String, String>,
+            _body: Option<&str>,
+        ) -> Result<(u16, Value), exchange::ExchangeError> {
+            self.1.lock().unwrap().push(format!("{method} {url}"));
+            let mut s = self.0.lock().unwrap();
+            if s.is_empty() {
+                return Err(exchange::ExchangeError::Local("script exhausted".into()));
+            }
+            Ok(s.remove(0))
+        }
+    }
+
+    async fn price_with(pid: &str, script: Vec<(u16, Value)>) -> (ApiResult<f64>, Vec<String>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let t = Recorded(Mutex::new(script), seen.clone());
+        let res = public_mid_price_via(|| Ok(t), pid).await;
+        let calls = seen.lock().unwrap().clone();
+        (res, calls)
+    }
+
+    // Each test uses its own product id: the price cache is process-global.
+
+    #[tokio::test]
+    async fn public_price_is_mid_of_bid_ask_then_served_from_cache() {
+        let ticker = json!({"best_bid": "100", "best_ask": "102"});
+        let (res, calls) = price_with("MIDA-USD", vec![(200, ticker)]).await;
+        assert_eq!(res.unwrap(), 101.0);
+        assert_eq!(
+            calls,
+            vec!["GET https://api.coinbase.com/api/v3/brokerage/market/products/MIDA-USD/ticker"]
+        );
+        // Second read: cache hit, so an empty script (would error) is never used.
+        let (again, calls) = price_with("MIDA-USD", vec![]).await;
+        assert_eq!(again.unwrap(), 101.0);
+        assert!(calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn public_price_falls_back_to_latest_trade_without_bid_ask() {
+        let ticker = json!({"best_bid": "0", "best_ask": "", "trades": [{"price": "7.5"}]});
+        let (res, _) = price_with("TRDA-USD", vec![(200, ticker)]).await;
+        assert_eq!(res.unwrap(), 7.5);
+    }
+
+    #[tokio::test]
+    async fn public_price_without_any_price_is_an_error_and_not_cached() {
+        let (res, _) = price_with("NOPA-USD", vec![(200, json!({"trades": []}))]).await;
+        assert_eq!(
+            res.unwrap_err().status,
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR
+        );
+        let (retry, calls) = price_with(
+            "NOPA-USD",
+            vec![(200, json!({"best_bid": "1", "best_ask": "3"}))],
+        )
+        .await;
+        assert_eq!(retry.unwrap(), 2.0);
+        assert_eq!(calls.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn public_price_stable_pair_is_one_with_no_upstream_call() {
+        let (res, calls) = price_with("USDC-USD", vec![]).await;
+        assert_eq!(res.unwrap(), 1.0);
+        assert!(calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn public_price_404_is_negative_cached_but_429_stays_retryable() {
+        let (res, calls) = price_with("GONA-USD", vec![(404, json!({}))]).await;
+        assert!(res.is_err());
+        assert_eq!(calls.len(), 1);
+        // Negative cached: no second upstream call at all.
+        let (res, calls) = price_with(
+            "GONA-USD",
+            vec![(200, json!({"best_bid": "1", "best_ask": "1"}))],
+        )
+        .await;
+        assert!(res.is_err());
+        assert!(calls.is_empty());
+
+        let (res, _) = price_with("RATA-USD", vec![(429, json!({}))]).await;
+        assert!(res.is_err());
+        let (res, calls) = price_with(
+            "RATA-USD",
+            vec![(200, json!({"best_bid": "2", "best_ask": "4"}))],
+        )
+        .await;
+        assert_eq!(res.unwrap(), 3.0);
+        assert_eq!(calls.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn public_price_transport_failure_is_an_error_not_cached() {
+        let (res, _) = price_with("NETA-USD", vec![]).await;
+        assert!(res.is_err());
+        let (res, _) = price_with(
+            "NETA-USD",
+            vec![(200, json!({"best_bid": "5", "best_ask": "5"}))],
+        )
+        .await;
+        assert_eq!(res.unwrap(), 5.0);
     }
 }

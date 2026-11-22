@@ -40,7 +40,7 @@ fn set_balance(out: &mut Balances, coin: &str, amount: f64) {
 }
 
 /// Python `float(x)` over a JSON value (number or numeric string).
-fn py_float(v: &Value) -> Option<f64> {
+pub(crate) fn py_float(v: &Value) -> Option<f64> {
     match v {
         Value::Number(n) => n.as_f64(),
         Value::Bool(b) => Some(f64::from(u8::from(*b))),

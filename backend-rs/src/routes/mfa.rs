@@ -768,25 +768,38 @@ fn is_loopback(host: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Header value as Starlette's ASGI scope gives it to
+/// `client_ip_from_scope`: raw bytes decoded latin-1.
+fn latin1(v: &axum::http::HeaderValue) -> String {
+    v.as_bytes().iter().map(|b| char::from(*b)).collect()
+}
+
+/// `app.utils.client_ip.client_ip_from_scope`: the LAST `cf-connecting-ip`
+/// header wins; every `x-forwarded-for` header is joined with ", " before the
+/// rightmost non-loopback hop is picked; else the socket peer.
 pub(crate) fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
-    if let Some(cf) = headers
-        .get("cf-connecting-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let cf = headers
+        .get_all("cf-connecting-ip")
+        .iter()
+        .next_back()
+        .map(latin1);
+    if let Some(cf) = cf.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return cf.to_string();
     }
-    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        let hops: Vec<&str> = xff
-            .split(',')
-            .map(str::trim)
-            .filter(|h| !h.is_empty())
-            .collect();
-        for hop in hops.iter().rev() {
-            if !is_loopback(hop) {
-                return (*hop).to_string();
-            }
+    let xff: Vec<String> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .map(latin1)
+        .collect();
+    let hops: Vec<&str> = xff
+        .iter()
+        .flat_map(|h| h.split(','))
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .collect();
+    for hop in hops.iter().rev() {
+        if !is_loopback(hop) {
+            return (*hop).to_string();
         }
     }
     peer.map(|p| p.ip().to_string())
@@ -1824,6 +1837,47 @@ async fn revoke_all_trusted_devices(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hdrs(pairs: &[(&str, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.append(
+                axum::http::HeaderName::from_bytes(k.as_bytes()).unwrap(),
+                axum::http::HeaderValue::from_str(v).unwrap(),
+            );
+        }
+        h
+    }
+
+    #[test]
+    fn client_ip_mirrors_python_resolver() {
+        let peer: Option<SocketAddr> = Some("10.9.8.7:1234".parse().unwrap());
+        // CF header wins over XFF and peer; trimmed; the last CF header wins.
+        let h = hdrs(&[
+            ("cf-connecting-ip", "1.1.1.1"),
+            ("cf-connecting-ip", " 2.2.2.2 "),
+            ("x-forwarded-for", "3.3.3.3"),
+        ]);
+        assert_eq!(client_ip(&h, peer), "2.2.2.2");
+        // Blank CF falls through to XFF.
+        let h = hdrs(&[("cf-connecting-ip", "  "), ("x-forwarded-for", "3.3.3.3")]);
+        assert_eq!(client_ip(&h, peer), "3.3.3.3");
+        // Rightmost non-loopback hop; client-prepended entries never reached.
+        let h = hdrs(&[("x-forwarded-for", "6.6.6.6, 4.4.4.4, 127.0.0.1, ::1")]);
+        assert_eq!(client_ip(&h, peer), "4.4.4.4");
+        // Several XFF headers are joined in order before walking from the right.
+        let h = hdrs(&[
+            ("x-forwarded-for", "6.6.6.6, 4.4.4.4"),
+            ("x-forwarded-for", "127.0.0.1"),
+        ]);
+        assert_eq!(client_ip(&h, peer), "4.4.4.4");
+        // All-loopback / garbage non-IP hop: a non-IP hop is not loopback.
+        let h = hdrs(&[("x-forwarded-for", "127.0.0.1, ::1")]);
+        assert_eq!(client_ip(&h, peer), "10.9.8.7");
+        let h = hdrs(&[("x-forwarded-for", "unknown")]);
+        assert_eq!(client_ip(&h, peer), "unknown");
+        assert_eq!(client_ip(&HeaderMap::new(), None), "unknown");
+    }
 
     /// RFC 4226 Appendix D HOTP vectors (SHA-1, secret "12345678901234567890").
     #[test]

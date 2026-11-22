@@ -1,0 +1,338 @@
+//! Public market price reads from `market_data_router.py`:
+//! `GET /api/ticker/{product_id}`, `GET /api/prices/batch`,
+//! `GET /api/market/btc-usd-price`, `GET /api/market/eth-usd-price`.
+//!
+//! Python's `get_coinbase` dependency picks the price source: system
+//! credentials (`COINBASE_API_KEY`/`SECRET`, always HMAC when passed
+//! explicitly) read the legacy last-trade `price` from the authenticated
+//! ticker; otherwise the public client reads the unauthenticated mid-price.
+//! Both sources already exist in Rust (`CoinbaseClient::current_price` and
+//! `account_client::public_mid_price`); this module only chooses between them
+//! and shapes the responses. Public data caches are global by product (never
+//! account-keyed), exactly like Python's `price_` and `public_all_products`.
+//!
+//! Not ported here: `/api/candles` (cache + gap fill + synthetic intervals),
+//! `/api/products` and `/api/coins` (filtering/categorisation services),
+//! `/api/orderbook/{product_id}` (level-2 book shaping).
+
+use std::future::Future;
+
+use axum::extract::{Path, RawQuery, State};
+use axum::routing::get;
+use axum::{Json, Router};
+use serde_json::{Map, Value, json};
+
+use crate::AppState;
+use crate::account_client;
+use crate::config::Settings;
+use crate::error::{ApiError, ApiResult};
+use crate::exchange::{CoinbaseClient, Credentials, ReqwestTransport};
+use crate::params::Params;
+use crate::pytime::{isoformat, utcnow};
+use crate::routes::dust_sweep::py_float;
+use crate::stream::models::is_valid_product_id;
+
+/// `MAX_BATCH_TICKER_FALLBACK`: per-product fallback fan-out cap.
+const MAX_BATCH_TICKER_FALLBACK: usize = 20;
+/// `MAX_BATCH_PRODUCTS`: products accepted per request.
+const MAX_BATCH_PRODUCTS: usize = 200;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/ticker/{product_id}", get(get_ticker))
+        .route("/api/prices/batch", get(get_prices_batch))
+        .route("/api/market/btc-usd-price", get(get_btc_usd_price))
+        .route("/api/market/eth-usd-price", get(get_eth_usd_price))
+}
+
+/// What `get_coinbase` resolved to.
+enum PriceSource {
+    /// System HMAC credentials: last-trade price from the signed ticker.
+    Hmac(CoinbaseClient<ReqwestTransport>),
+    /// No system credentials: public mid-price.
+    Public,
+}
+
+/// `get_coinbase`: system credentials first (both key and secret truthy),
+/// else the public client. System-level, never tied to a user or account.
+fn price_source(settings: &Settings) -> ApiResult<PriceSource> {
+    price_source_for(&settings.coinbase_api_key, &settings.coinbase_api_secret)
+}
+
+fn price_source_for(api_key: &str, api_secret: &str) -> ApiResult<PriceSource> {
+    let creds = Credentials::detect(
+        None,
+        None,
+        Some(api_key.to_string()),
+        Some(api_secret.to_string()),
+    );
+    let Some(creds) = creds else {
+        return Ok(PriceSource::Public);
+    };
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    Ok(PriceSource::Hmac(CoinbaseClient::new(
+        creds,
+        None,
+        ReqwestTransport { client: http },
+    )))
+}
+
+impl PriceSource {
+    /// `coinbase.get_current_price(product_id)`.
+    async fn price(&self, product_id: &str) -> ApiResult<f64> {
+        match self {
+            PriceSource::Hmac(client) => client
+                .current_price(product_id)
+                .await
+                .map_err(ApiError::internal),
+            PriceSource::Public => account_client::public_mid_price(product_id).await,
+        }
+    }
+}
+
+/// `utcnow().isoformat()`.
+fn now_iso() -> String {
+    isoformat(&utcnow())
+}
+
+/// GET /api/ticker/{product_id}
+async fn get_ticker(
+    State(state): State<AppState>,
+    Path(product_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if !is_valid_product_id(&product_id) {
+        return Err(ApiError::bad_request("Invalid product_id"));
+    }
+    let price = price_source(&state.settings)?.price(&product_id).await?;
+    Ok(Json(
+        json!({"product_id": product_id, "price": price, "time": now_iso()}),
+    ))
+}
+
+async fn usd_price(state: &AppState, product_id: &str) -> ApiResult<Json<Value>> {
+    let price = price_source(&state.settings)?.price(product_id).await?;
+    Ok(Json(json!({"price": price, "time": now_iso()})))
+}
+
+/// GET /api/market/btc-usd-price
+async fn get_btc_usd_price(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    usd_price(&state, "BTC-USD").await
+}
+
+/// GET /api/market/eth-usd-price
+async fn get_eth_usd_price(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    usd_price(&state, "ETH-USD").await
+}
+
+/// `list(dict.fromkeys(p.strip() for p in products.split(",") if p.strip()))`.
+fn parse_products(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw.split(',') {
+        let item = item.trim();
+        if !item.is_empty() && !out.iter().any(|p| p == item) {
+            out.push(item.to_string());
+        }
+    }
+    out
+}
+
+/// `bulk_prices_for_products`: prices from the (cached) public product list,
+/// in catalog order, skipping missing/zero/non-numeric/non-positive prices.
+/// A failed catalog fetch (`None`) yields no prices, like Python's `{}`.
+fn bulk_prices(product_list: &[String], catalog: Option<&[Value]>) -> Map<String, Value> {
+    let mut prices = Map::new();
+    for p in catalog.unwrap_or_default() {
+        let Some(pid) = p.get("product_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if pid.is_empty() || !product_list.iter().any(|w| w == pid) {
+            continue;
+        }
+        let Some(raw) = p.get("price") else { continue };
+        if raw.is_null() || raw.as_str() == Some("") || raw.as_str() == Some("0") {
+            continue;
+        }
+        let Some(price) = py_float(raw) else { continue };
+        if price > 0.0 {
+            prices.insert(pid.to_string(), json!(price));
+        }
+    }
+    prices
+}
+
+/// Bulk prices, then a per-product fallback (first
+/// `MAX_BATCH_TICKER_FALLBACK` missing ones, run concurrently, failures
+/// swallowed) merged in request order.
+async fn batch_prices<F, Fut>(
+    product_list: &[String],
+    catalog: Option<&[Value]>,
+    fetch: F,
+) -> Map<String, Value>
+where
+    F: Fn(String) -> Fut,
+    Fut: Future<Output = Option<f64>>,
+{
+    let mut prices = bulk_prices(product_list, catalog);
+    let missing: Vec<String> = product_list
+        .iter()
+        .filter(|p| !prices.contains_key(p.as_str()))
+        .take(MAX_BATCH_TICKER_FALLBACK)
+        .cloned()
+        .collect();
+    let results = futures_util::future::join_all(missing.iter().map(|p| fetch(p.clone()))).await;
+    for (pid, price) in missing.into_iter().zip(results) {
+        if let Some(price) = price {
+            prices.insert(pid, json!(price));
+        }
+    }
+    prices
+}
+
+/// GET /api/prices/batch
+async fn get_prices_batch(
+    State(state): State<AppState>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let products = p.query_req_str("products", 0, usize::MAX);
+    p.finish()?;
+    let product_list = parse_products(&products.unwrap_or_default());
+    if product_list.is_empty() {
+        return Err(ApiError::bad_request("No products specified"));
+    }
+    if product_list.len() > MAX_BATCH_PRODUCTS {
+        return Err(ApiError::bad_request(format!(
+            "Too many products requested (max {MAX_BATCH_PRODUCTS})"
+        )));
+    }
+    if let Some(bad) = product_list.iter().find(|p| !is_valid_product_id(p)) {
+        return Err(ApiError::bad_request(format!("Invalid product_id: {bad}")));
+    }
+    let source = price_source(&state.settings)?;
+    let catalog = account_client::public_products().await.ok();
+    let prices = batch_prices(&product_list, catalog.as_deref(), |pid| {
+        let source = &source;
+        async move { source.price(&pid).await.ok() }
+    })
+    .await;
+    Ok(Json(json!({"prices": prices, "time": now_iso()})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn list(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn catalog() -> Vec<Value> {
+        vec![
+            json!({"product_id": "ETH-BTC", "price": "0.05"}),
+            json!({"product_id": "BTC-USD", "price": "65000.5"}),
+            json!({"product_id": "ZERO-USD", "price": "0"}),
+            json!({"product_id": "EMPTY-USD", "price": ""}),
+            json!({"product_id": "NULL-USD", "price": null}),
+            json!({"product_id": "NEG-USD", "price": "-1"}),
+            json!({"product_id": "BAD-USD", "price": "abc"}),
+            json!({"product_id": "NUM-USD", "price": 2.5}),
+            json!({"price": "9"}),
+        ]
+    }
+
+    #[test]
+    fn products_are_stripped_deduped_and_blank_free() {
+        assert_eq!(
+            parse_products(" ETH-BTC, ,BTC-USD,ETH-BTC,"),
+            list(&["ETH-BTC", "BTC-USD"])
+        );
+        assert!(parse_products(" , ,").is_empty());
+        assert!(parse_products("").is_empty());
+    }
+
+    #[test]
+    fn bulk_prices_follow_catalog_order_and_skip_unusable_prices() {
+        let wanted = list(&[
+            "BTC-USD",
+            "ETH-BTC",
+            "ZERO-USD",
+            "EMPTY-USD",
+            "NULL-USD",
+            "NEG-USD",
+            "BAD-USD",
+            "NUM-USD",
+            "GONE-USD",
+        ]);
+        let prices = bulk_prices(&wanted, Some(&catalog()));
+        let keys: Vec<&String> = prices.keys().collect();
+        // Catalog order (ETH-BTC first), not request order.
+        assert_eq!(keys, vec!["ETH-BTC", "BTC-USD", "NUM-USD"]);
+        assert_eq!(prices["BTC-USD"], json!(65000.5));
+        assert_eq!(prices["NUM-USD"], json!(2.5));
+    }
+
+    #[test]
+    fn bulk_prices_empty_when_catalog_failed() {
+        assert!(bulk_prices(&list(&["BTC-USD"]), None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn fallback_fills_only_missing_in_request_order_after_bulk() {
+        let wanted = list(&["NEW-USD", "BTC-USD", "DEAD-USD", "ETH-BTC"]);
+        let prices = batch_prices(&wanted, Some(&catalog()), |pid| async move {
+            match pid.as_str() {
+                "NEW-USD" => Some(3.0),
+                _ => None,
+            }
+        })
+        .await;
+        let keys: Vec<&String> = prices.keys().collect();
+        assert_eq!(keys, vec!["ETH-BTC", "BTC-USD", "NEW-USD"]);
+        assert_eq!(prices["NEW-USD"], json!(3.0));
+    }
+
+    #[tokio::test]
+    async fn fallback_is_capped_and_never_called_for_bulk_hits() {
+        let wanted: Vec<String> = (0..30).map(|i| format!("A{i}-USD")).collect();
+        let calls = std::sync::Mutex::new(Vec::new());
+        let calls_ref = &calls;
+        let prices = batch_prices(&wanted, None, |pid| async move {
+            calls_ref.lock().unwrap().push(pid);
+            Some(1.0)
+        })
+        .await;
+        assert_eq!(prices.len(), MAX_BATCH_TICKER_FALLBACK);
+        let seen = calls.lock().unwrap().clone();
+        assert_eq!(seen, wanted[..MAX_BATCH_TICKER_FALLBACK].to_vec());
+
+        let all_known = list(&["BTC-USD"]);
+        let calls2 = std::sync::Mutex::new(0);
+        let calls2_ref = &calls2;
+        let hit = batch_prices(&all_known, Some(&catalog()), |_| async move {
+            *calls2_ref.lock().unwrap() += 1;
+            None
+        })
+        .await;
+        assert_eq!(hit.len(), 1);
+        assert_eq!(*calls2.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn system_credentials_pick_hmac_else_public() {
+        assert!(matches!(
+            price_source_for("", "").unwrap(),
+            PriceSource::Public
+        ));
+        assert!(
+            matches!(price_source_for("k", "").unwrap(), PriceSource::Public),
+            "key without secret is not usable"
+        );
+        match price_source_for("k", "s").unwrap() {
+            PriceSource::Hmac(c) => {
+                assert_eq!(c.auth_type(), crate::exchange::AuthType::Hmac);
+                assert_eq!(c.account_id, None);
+            }
+            PriceSource::Public => panic!("system key+secret must select the signed client"),
+        }
+    }
+}

@@ -23,6 +23,7 @@ pub mod dust_sweep;
 pub mod friends;
 pub mod game_history;
 pub mod invitations;
+pub mod market_data;
 pub mod mfa;
 pub mod news;
 pub(crate) mod news_static;
@@ -60,6 +61,7 @@ pub fn router() -> Router<AppState> {
         .merge(donations::router())
         .merge(game_history::router())
         .merge(invitations::router())
+        .merge(market_data::router())
         .merge(mfa::router())
         .merge(news::router())
         .merge(order_history::router())

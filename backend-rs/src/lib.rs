@@ -27,6 +27,7 @@ pub mod portfolio_cache;
 pub mod precision;
 mod precision_table;
 pub mod pretrade_gate;
+pub mod public_rate_limit;
 pub mod pyfmt;
 pub mod pytime;
 pub mod ratelimit;
@@ -47,5 +48,7 @@ pub use state::AppState;
 
 /// Build the full HTTP router (used by the binary and by tests).
 pub fn app(state: AppState) -> axum::Router {
-    routes::router().with_state(state)
+    routes::router()
+        .with_state(state)
+        .layer(axum::middleware::from_fn(public_rate_limit::layer))
 }

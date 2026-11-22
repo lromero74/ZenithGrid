@@ -15,6 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.54] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves the ticker, batch prices, and the BTC and ETH price routes, matching the Python
+  backend (live market data, cached the same way).
+- The Rust backend now rate-limits its public market-data routes the same way the Python backend does (120
+  requests per minute per client address), including routes it already served.
+
+### Fixed
+
+- A failed market-price lookup was cached for five minutes for any error; now only a "not found" answer is cached,
+  as in the Python backend.
+- The Rust backend now works out a visitor's address from the proxy headers exactly as the Python backend does.
+
 ## [rust-0.9.53] - 2026-11-22
 
 ### Changed
