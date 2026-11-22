@@ -203,10 +203,16 @@ def strict_equal(path, first, second):
 
 
 # Append-only log lists, newest first. The live trader writes rows between the
-# two sequential fetches, so the head of each list differs, but a row that is
-# present on both sides is immutable. Pass when the schema matches across all
-# rows and every shared row is byte-identical after normalize(). Rows seen on
-# only one side are the new tail (or the rows pushed past the page limit).
+# two sequential fetches, so a row present on both sides is immutable but the
+# page window slides. Pass only when: both are empty or both non-empty; the
+# schema matches across all rows; the rows both sides share are byte-identical
+# after normalize() AND appear in the same newest-first order; the shared rows
+# form one contiguous block on each side (one-sided rows only at the head =
+# new rows, or at the tail = rows pushed past the page limit, never between
+# shared rows); new rows sit on one side only and pushed-off rows on the other
+# only; and tail extras need equal list lengths (a full page slid by as many
+# rows as it gained) AND the shared block to cover at least half the page, so
+# a side ignoring the limit or returning an unrelated window cannot pass.
 # Each is an id-keyed, timestamp-DESC list over a table the code only inserts
 # into (signals, ai_bot_logs, indicator_logs, scanner_logs and their union).
 LOG_TAIL = {
@@ -217,14 +223,21 @@ LOG_TAIL = {
     "/api/bots/{bot_id}/scanner-logs",
 }
 
-# Bots list: time-derived (now() minus created/started) and price-derived
-# (open paper positions valued at moving live prices) floats that drift
-# between two sequential fetches. Only these TOP-LEVEL bot fields get the wide
-# tolerance; every other field keeps exact ints/strings/bools/None and the
-# normal float tolerance.
+# Bots list: floats that drift between two sequential fetches. Only these
+# TOP-LEVEL bot fields get a wider tolerance; every other field keeps exact
+# ints/strings/bools/None and the normal float tolerance.
+#  - time-derived (now() minus created/started): the fetches are seconds apart
+#    (~1e-7 relative on a 10-day age), so 1e-3 absorbs skew yet flags a wrong
+#    formula. The per-day averages divide by those ages.
+#  - price-derived money fields (open paper positions valued at live prices that
+#    move between fetches): 2e-2 relative.
+# budget_utilization_percentage is price-derived too (observed 39.75 vs 38.16),
+# but normalize() already strips it from /api/bots/ via IGNORE; it is listed so
+# the tolerance holds if that carve-out is ever lifted.
 LIVE_METRIC = {"/api/bots/"}
-LIVE_METRIC_FLOAT_REL_TOL = 0.10
-LIVE_METRIC_FLOAT_FIELDS = {
+LIVE_METRIC_TIME_REL_TOL = 1e-3
+LIVE_METRIC_PRICE_REL_TOL = 2e-2
+LIVE_METRIC_TIME_FIELDS = {
     "aggregate_running_days",
     "calendar_days",
     "trades_per_day",
@@ -232,10 +245,16 @@ LIVE_METRIC_FLOAT_FIELDS = {
     "avg_daily_pnl_btc_active",
     "avg_daily_pnl_usd",
     "avg_daily_pnl_usd_active",
+}
+LIVE_METRIC_PRICE_FIELDS = {
     "total_pnl_btc",
     "total_pnl_usd",
     "total_pnl_percentage",
     "budget_utilization_percentage",
+}
+LIVE_METRIC_FLOAT_REL_TOLS = {
+    **{k: LIVE_METRIC_TIME_REL_TOL for k in LIVE_METRIC_TIME_FIELDS},
+    **{k: LIVE_METRIC_PRICE_REL_TOL for k in LIVE_METRIC_PRICE_FIELDS},
 }
 
 
@@ -284,19 +303,38 @@ def log_tail_equal(path, first, second):
         return False
     if a and b and schema_a != schema_b:
         return False
-    by_a = dict(zip(keys_a, a))
-    shared = [k for k in keys_b if k in by_a]
-    if a and b and not shared:
+    if not a and not b:
+        return True
+    if not a or not b:
         return False
-    rows_b = dict(zip(keys_b, b))
-    return all(json.dumps(by_a[k], sort_keys=True) == json.dumps(rows_b[k], sort_keys=True) for k in shared)
+    return _window_slides_consistently(a, b, keys_a, keys_b)
+
+
+def _window_slides_consistently(a, b, keys_a, keys_b):
+    set_a, set_b = set(keys_a), set(keys_b)
+    shared_a = [k for k in keys_a if k in set_b]
+    shared_b = [k for k in keys_b if k in set_a]
+    if not shared_a or shared_a != shared_b:  # no overlap, or order differs
+        return False
+    # Shared rows must be one contiguous block on each side.
+    start_a, start_b = keys_a.index(shared_a[0]), keys_b.index(shared_a[0])
+    n = len(shared_a)
+    if keys_a[start_a:start_a + n] != shared_a or keys_b[start_b:start_b + n] != shared_a:
+        return False
+    tail_a, tail_b = len(a) - start_a - n, len(b) - start_b - n
+    if (start_a and start_b) or (tail_a and tail_b):  # new rows / pushed-off rows on one side each
+        return False
+    if (tail_a or tail_b) and (len(a) != len(b) or n * 2 < len(a)):
+        return False
+    by_a, by_b = dict(zip(keys_a, a)), dict(zip(keys_b, b))
+    return all(json.dumps(by_a[k], sort_keys=True) == json.dumps(by_b[k], sort_keys=True) for k in shared_a)
 
 
 def _metric_row_close(a, b):
     if not (isinstance(a, dict) and isinstance(b, dict)) or set(a) != set(b):
         return False
     for k in a:
-        tol = LIVE_METRIC_FLOAT_REL_TOL if k in LIVE_METRIC_FLOAT_FIELDS else FLOAT_REL_TOL
+        tol = LIVE_METRIC_FLOAT_REL_TOLS.get(k, FLOAT_REL_TOL)
         if not strict_close(a[k], b[k], tol):
             return False
     return True
