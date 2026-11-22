@@ -229,3 +229,207 @@ def test_probe_fails_cleanly_when_a_backend_refuses():
     same, report = live_parity.probe(BAL, BAL, "tok", fetcher=refused)
     assert not same
     assert "unreachable" in report
+
+
+# ---- append-only log tails and live-metric bot lists (T-live-parity-volatile) ----
+
+SIGNALS = "/api/signals"
+DECISIONS = "/api/bots/{bot_id}/decision-logs"
+BOTS = "/api/bots/"
+
+
+def sig(row_id, price=1.5, action="buy"):
+    return {"id": row_id, "timestamp": "2026-11-22T01:00:00", "price": price, "action_taken": action}
+
+
+def test_log_tail_new_rows_on_one_side_pass():
+    py = [sig(5), sig(4), sig(3)]
+    ru = [sig(7), sig(6), sig(5), sig(4)]
+    assert live_parity.log_tail_equal(SIGNALS, body(py), body(ru))
+
+
+def test_log_tail_both_empty_pass():
+    assert live_parity.log_tail_equal(SIGNALS, body([]), body([]))
+
+
+def test_log_tail_one_side_empty_passes():
+    assert live_parity.log_tail_equal(SIGNALS, body([]), body([sig(1)]))
+
+
+def test_log_tail_overlapping_row_mutated_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(5), sig(4)]), body([sig(5), sig(4, price=9.0)]))
+
+
+def test_log_tail_schema_key_difference_fails():
+    odd = sig(5)
+    odd["extra"] = 1
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(5)]), body([sig(6), odd]))
+
+
+def test_log_tail_type_difference_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(5)]), body([sig(6, price="1.5")]))
+
+
+def test_log_tail_int_float_difference_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(5, price=2)]), body([sig(5, price=2.0)]))
+
+
+def test_log_tail_null_in_one_new_row_is_not_schema_drift():
+    assert live_parity.log_tail_equal(SIGNALS, body([sig(5)]), body([sig(6, price=None), sig(5)]))
+
+
+def test_log_tail_disjoint_non_empty_windows_fail():
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(1)]), body([sig(9)]))
+
+
+def test_log_tail_non_list_or_bad_json_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body({"id": 1}), body([sig(1)]))
+    assert not live_parity.log_tail_equal(SIGNALS, b"not json", body([sig(1)]))
+
+
+def test_log_tail_row_without_id_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body([{"price": 1}]), body([{"price": 1}]))
+
+
+def test_unified_decision_logs_identity_includes_log_type():
+    ai = {"log_type": "ai", "id": 7, "thinking": "a"}
+    ind = {"log_type": "indicator", "id": 7, "thinking": "b"}
+    assert live_parity.log_tail_equal(DECISIONS, body([ai, ind]), body([ind, ai]))
+    clash = {"log_type": "indicator", "id": 7, "thinking": "CHANGED"}
+    assert not live_parity.log_tail_equal(DECISIONS, body([ai, ind]), body([ai, clash]))
+
+
+def test_log_tail_routes_cover_each_append_only_list():
+    for template in (
+        SIGNALS,
+        DECISIONS,
+        "/api/bots/{bot_id}/logs",
+        "/api/bots/{bot_id}/indicator-logs",
+        "/api/bots/{bot_id}/scanner-logs",
+    ):
+        assert template in live_parity.LOG_TAIL
+
+
+def test_observed_prod_signals_tail_race_settles_on_overlap():
+    # python top id 10692810, rust top id 10692816: six new rows on the rust side.
+    py = [sig(i) for i in range(10692810, 10692810 - 5, -1)]
+    ru = [sig(i) for i in range(10692816, 10692816 - 11, -1)]
+    assert live_parity.log_tail_equal(SIGNALS, body(py), body(ru))
+
+
+def test_observed_prod_decision_logs_tail_race_passes():
+    py = [{"log_type": "indicator", "id": i, "decision": "x"} for i in (31669947, 31669946, 31669945)]
+    ru = [{"log_type": "indicator", "id": i, "decision": "x"} for i in (31670368, 31669947, 31669946)]
+    assert live_parity.log_tail_equal(DECISIONS, body(py), body(ru))
+
+
+def test_log_tail_probe_reprobes_disjoint_windows_then_passes():
+    fetch = scripted([
+        ((200, body([sig(1)])), (200, body([sig(9)]))),
+        ((200, body([sig(9), sig(1)])), (200, body([sig(9)]))),
+    ])
+    same, report = live_parity.probe(SIGNALS, SIGNALS, "t", fetcher=fetch)
+    assert same and "re-probe settled" in report
+
+
+def test_log_tail_probe_persistent_mutation_fails():
+    pair = ((200, body([sig(5)])), (200, body([sig(5, price=9.0)])))
+    same, report = live_parity.probe(SIGNALS, SIGNALS, "t", fetcher=scripted([pair]))
+    assert not same and "persistent after re-probe" in report
+
+
+def bot(**over):
+    row = {
+        "id": 148, "name": "b", "is_active": True, "strategy_config": {"x": 1.5},
+        "aggregate_running_days": 10.39128890, "calendar_days": 12.5, "avg_daily_pnl_btc": 0.001,
+        "avg_daily_pnl_btc_active": 0.002, "avg_daily_pnl_usd": 1.5, "avg_daily_pnl_usd_active": 2.5,
+        "total_pnl_btc": 0.5, "total_pnl_usd": 40.0, "total_pnl_percentage": 3.0, "trades_per_day": 2.0,
+        "budget_utilization_percentage": 39.75, "win_rate": 55.5, "reserved_btc_balance": 0.1,
+    }
+    row.update(over)
+    return row
+
+
+def test_live_metric_routes_registered():
+    assert BOTS in live_parity.LIVE_METRIC
+
+
+def test_live_metric_identical_passes():
+    assert live_parity.live_metric_equal(BOTS, body([bot()]), body([bot()]))
+
+
+def test_live_metric_allow_listed_float_within_ten_percent_passes():
+    py = [bot(budget_utilization_percentage=39.75, trades_per_day=2.0)]
+    ru = [bot(budget_utilization_percentage=38.16, trades_per_day=2.1)]
+    assert live_parity.live_metric_equal(BOTS, body(py), body(ru))
+
+
+def test_live_metric_allow_listed_float_outside_ten_percent_fails():
+    py = [bot(total_pnl_btc=0.5)]
+    assert not live_parity.live_metric_equal(BOTS, body(py), body([bot(total_pnl_btc=0.6)]))
+
+
+def test_live_metric_each_allow_listed_field_gets_wide_tolerance():
+    for field in live_parity.LIVE_METRIC_FLOAT_FIELDS:
+        py, ru = bot(), bot()
+        py[field], ru[field] = 100.0, 104.0
+        assert live_parity.live_metric_equal(BOTS, body([py]), body([ru])), field
+
+
+def test_live_metric_non_allow_listed_float_difference_fails():
+    py = [bot(win_rate=55.5)]
+    assert not live_parity.live_metric_equal(BOTS, body(py), body([bot(win_rate=55.6)]))
+    assert not live_parity.live_metric_equal(BOTS, body([bot()]), body([bot(reserved_btc_balance=0.11)]))
+
+
+def test_live_metric_non_allow_listed_float_keeps_normal_tolerance():
+    ru = [bot(win_rate=55.5 * (1 + 1e-8))]
+    assert live_parity.live_metric_equal(BOTS, body([bot()]), body(ru))
+
+
+def test_live_metric_nested_float_named_like_allow_listed_stays_tight():
+    py = [bot(strategy_config={"trades_per_day": 1.0})]
+    ru = [bot(strategy_config={"trades_per_day": 1.05})]
+    assert not live_parity.live_metric_equal(BOTS, body(py), body(ru))
+
+
+def test_live_metric_string_int_bool_none_stay_exact():
+    base = body([bot()])
+    assert not live_parity.live_metric_equal(BOTS, base, body([bot(name="other")]))
+    assert not live_parity.live_metric_equal(BOTS, base, body([bot(id=149)]))
+    assert not live_parity.live_metric_equal(BOTS, base, body([bot(is_active=False)]))
+    assert not live_parity.live_metric_equal(BOTS, base, body([bot(name=None)]))
+
+
+def test_live_metric_int_vs_float_and_key_drift_fail():
+    assert not live_parity.live_metric_equal(BOTS, body([bot(trades_per_day=2)]), body([bot(trades_per_day=2.0)]))
+    extra = bot()
+    extra["new_field"] = 1
+    assert not live_parity.live_metric_equal(BOTS, body([bot()]), body([extra]))
+
+
+def test_live_metric_list_length_difference_fails():
+    assert not live_parity.live_metric_equal(BOTS, body([bot()]), body([bot(), bot(id=2)]))
+
+
+def test_observed_prod_bots_pairs_pass():
+    py = [bot(aggregate_running_days=10.39128890, budget_utilization_percentage=82.93),
+          bot(id=2, budget_utilization_percentage=77.35)]
+    ru = [bot(aggregate_running_days=10.39129029, budget_utilization_percentage=85.40),
+          bot(id=2, budget_utilization_percentage=81.10)]
+    assert live_parity.live_metric_equal(BOTS, body(py), body(ru))
+
+
+def test_live_metric_probe_settles_after_reprobe_and_fails_persistently():
+    drift = ((200, body([bot(total_pnl_btc=0.5)])), (200, body([bot(total_pnl_btc=0.9)])))
+    ok = ((200, body([bot()])), (200, body([bot()])))
+    same, report = live_parity.probe(BOTS, BOTS, "t", fetcher=scripted([drift, ok]))
+    assert same and "re-probe settled" in report
+    same, report = live_parity.probe(BOTS, BOTS, "t", fetcher=scripted([drift]))
+    assert not same and "persistent after re-probe" in report
+
+
+def test_live_metric_status_mismatch_never_reprobed():
+    fetch = scripted([((200, body([bot()])), (500, b"boom"))])
+    same, _ = live_parity.probe(BOTS, BOTS, "t", fetcher=fetch)
+    assert not same and fetch.calls["n"] == 2

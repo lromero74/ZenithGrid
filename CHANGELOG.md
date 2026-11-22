@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.51] - 2026-11-22
+
+### Changed
+
+- The live comparison that gates every Rust release now tolerates the parts of a busy production system that
+  legitimately move between two requests (new log rows, live price-derived bot numbers) while still failing on
+  any real difference in structure, identifiers or fixed fields. No change to what the Rust backend serves.
+
 ## [rust-0.9.50] - 2026-11-22
 
 ### Fixed
