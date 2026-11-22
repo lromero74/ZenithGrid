@@ -467,6 +467,22 @@ class TestCheckRobots:
         assert result.can_add is True
 
     @pytest.mark.asyncio
+    async def test_check_robots_internal_url_blocked_without_outbound_call(self, test_user):
+        """SSRF: internal URL returns blocked policy; no HTTP request is made."""
+        from app.routers.sources_router import check_robots, CheckRobotsRequest
+        with patch("app.utils.robots_checker.httpx.AsyncClient") as mock_client:
+            result = await check_robots(
+                request=CheckRobotsRequest(url="http://169.254.169.254/latest"),
+                current_user=test_user,
+            )
+        ctx = mock_client.return_value.__aenter__.return_value
+        ctx.get.assert_not_called()
+        assert result.can_add is False
+        assert result.rss_allowed is False
+        assert result.robots_found is False
+        assert "169.254" not in (result.robots_fetch_error or "") + result.summary
+
+    @pytest.mark.asyncio
     async def test_check_robots_empty_url(self, test_user):
         """Failure case: empty URL raises 400."""
         from app.routers.sources_router import check_robots, CheckRobotsRequest
