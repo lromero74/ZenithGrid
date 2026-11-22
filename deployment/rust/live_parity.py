@@ -61,10 +61,21 @@ PARAM_SOURCES = {"bot_id": ("/api/bots/", "id")}
 MAX_IDS_PER_PARAM = 3
 
 
+class ParamSourceError(RuntimeError):
+    """A path-parameter source stayed unreachable after one retry."""
+
+
 def resolve_params(token):
     values = {}
     for name, (path, field) in PARAM_SOURCES.items():
-        status, body = fetch(8100, path, token)
+        try:
+            status, body = fetch_retry(8100, path, token, fetcher=fetch)
+        except TRANSIENT_ERRORS as exc:
+            # A persistently unreachable source is a failure, never "no values":
+            # that would silently skip every route using the parameter.
+            raise ParamSourceError(
+                f"param source GET {path} on :8100 unreachable after retry ({exc!r})"
+            ) from exc
         try:
             rows = json.loads(body) if status == 200 else []
         except ValueError:
@@ -97,6 +108,19 @@ def fetch(port, path, token):
     body = r.read()
     conn.close()
     return r.status, body
+
+
+# socket.timeout / TimeoutError / ConnectionError are OSError subclasses.
+TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
+
+
+def fetch_retry(port, path, token, fetcher=fetch):
+    """One GET; a transient transport failure (timeout, reset, dropped
+    connection) is retried once immediately. A second failure propagates."""
+    try:
+        return fetcher(port, path, token)
+    except TRANSIENT_ERRORS:
+        return fetcher(port, path, token)
 
 
 def normalize(path, body):
@@ -378,9 +402,9 @@ def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
         for _ in range(LATENCY_PROBES):
             start = time_fn()
             try:
-                fetcher(port, path, token)
-            except OSError as exc:  # e.g. a backend restarting mid-smoke
-                return False, f"LATENCY GET {path} FAIL backend :{port} unreachable ({exc})"
+                fetch_retry(port, path, token, fetcher=fetcher)
+            except TRANSIENT_ERRORS as exc:  # e.g. a backend restarting mid-smoke
+                return False, f"LATENCY GET {path} FAIL backend :{port} unreachable ({exc!r})"
             deltas.append(time_fn() - start)
         samples[port] = statistics.median(deltas)
     py_ms = samples[8100] * 1000.0
@@ -398,27 +422,37 @@ def probe(template, path, token, fetcher=fetch):
 
     Shape-only routes assert status + top-level keys once (values are
     per-process and can never match). Volatile, log-tail and live-metric
-    routes compare with their own rule from the first fetch and, on a 200/200 body DIFF, re-probe back-to-back up to
-    REPROBE_ATTEMPTS total pairs so a live-numbers race can settle. Status
-    mismatches and ordinary routes never re-probe; a persistent DIFF logs
-    both (truncated) bodies.
+    routes compare with their own rule from the first fetch and, on a 200/200
+    body DIFF, re-probe back-to-back up to REPROBE_ATTEMPTS total pairs so a
+    live-numbers race can settle. Ordinary routes get one back-to-back
+    re-probe (a row landing between the two fetches). Status mismatches never
+    re-probe; a persistent DIFF logs both (truncated) bodies. Every fetch is
+    retried once on a transport error before the route is failed.
     """
+    port = 8100
     try:
-        (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
-    except OSError as exc:  # e.g. a backend restarting mid-smoke
-        return False, f"FAIL GET {path} backend unreachable ({exc})"
+        (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher), 8200
+        rs, rb = fetch_retry(8200, path, token, fetcher=fetcher)
+    except TRANSIENT_ERRORS as exc:  # e.g. a backend restarting mid-smoke
+        return False, f"FAIL GET {path} backend :{port} unreachable ({exc!r})"
     if template in SHAPE_ONLY:
         if ps == rs and shape_equal(pb, rb):
             return True, f"OK   GET {path} python={ps} rust={rs} (shape only)"
         return False, diff_report(path, ps, pb, rs, rb)
     live = comparator(template)
-    first_ok = live(template, pb, rb) if live else bodies_equal(template, pb, rb)
-    if ps == rs and first_ok:
+    same_body = live or bodies_equal
+    if ps == rs and same_body(template, pb, rb):
         return True, f"OK   GET {path} python={ps} rust={rs}"
-    if live and ps == rs == 200:
-        for _ in range(REPROBE_ATTEMPTS - 1):
-            (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
-            if ps == rs == 200 and live(template, pb, rb):
+    if ps == rs == 200:
+        # Live routes get REPROBE_ATTEMPTS pairs in all; an ordinary route gets
+        # one back-to-back re-probe (a row landing between the two fetches).
+        for _ in range(REPROBE_ATTEMPTS - 1 if live else 1):
+            try:
+                (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher), 8200
+                rs, rb = fetch_retry(8200, path, token, fetcher=fetcher)
+            except TRANSIENT_ERRORS as exc:
+                return False, f"FAIL GET {path} backend :{port} unreachable on re-probe ({exc!r})"
+            if ps == rs == 200 and same_body(template, pb, rb):
                 return True, f"OK   GET {path} python={ps} rust={rs} (re-probe settled)"
         return False, diff_report(path, ps, pb, rs, rb) + " (persistent after re-probe)"
     return False, diff_report(path, ps, pb, rs, rb)
@@ -454,11 +488,17 @@ def main():
     ap.add_argument("--user-id", type=int, default=int(os.environ.get("ZENITH_SMOKE_USER_ID", "1")))
     args = ap.parse_args()
     token = hostauth.mint_access_token(args.user_id)
+    with open(args.ledger) as fh:
+        ledger = json.load(fh)
     routes = [
-        r for r in json.load(open(args.ledger))["routes"]
+        r for r in ledger["routes"]
         if r["rust"] and r["covered"] and r["method"] == "GET" and r["path"] not in SKIP
     ]
-    values = resolve_params(token)
+    try:
+        values = resolve_params(token)
+    except ParamSourceError as exc:
+        print(f"FAIL {exc}")
+        sys.exit(1)
     failed = checked = 0
     for r in routes:
         tok = token if r["auth"] else None

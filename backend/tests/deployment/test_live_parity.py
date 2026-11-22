@@ -7,10 +7,13 @@ carved out (Rust has no signed exchange client; the math itself is proven by
 the parity suite on paper accounts).
 """
 
+import http.client
 import importlib.util
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location(
@@ -134,13 +137,96 @@ def test_status_mismatch_never_reprobed():
     assert fetch.calls["n"] == 2  # exactly one pair, no re-probe
 
 
-def test_nonvolatile_route_never_reprobed():
+def test_nonvolatile_persistent_diff_fails_after_one_reprobe():
     raced = (body({"running_days": 14.6}), body({"running_days": 15.9}))
     fetch = scripted([((200, raced[0]), (200, raced[1]))])
     same, report = live_parity.probe(STATS, STATS, "tok", fetcher=fetch)
     assert not same
-    assert fetch.calls["n"] == 2
+    assert fetch.calls["n"] == 4  # initial pair + exactly one re-probe pair
     assert "rust_body=" in report
+    assert "(persistent after re-probe)" in report
+
+
+def test_ordinary_route_first_pair_diff_then_identical_passes():
+    """One log row landing between the Python and Rust fetch (T-live-parity-retry)."""
+    summary = "/api/bots/{bot_id}/indicator-logs/summary"
+    raced = (body({"count": 10}), body({"count": 11}))
+    settled = (body({"count": 11}), body({"count": 11}))
+    fetch = scripted([((200, raced[0]), (200, raced[1])), ((200, settled[0]), (200, settled[1]))])
+    same, report = live_parity.probe(summary, summary, "tok", fetcher=fetch)
+    assert same
+    assert report.startswith("OK")
+    assert fetch.calls["n"] == 4
+
+
+def test_ordinary_route_status_mismatch_not_reprobed():
+    fetch = scripted([((500, body({"e": 1})), (200, body({"e": 1})))])
+    same, _ = live_parity.probe(STATS, STATS, "tok", fetcher=fetch)
+    assert not same
+    assert fetch.calls["n"] == 2
+
+
+def flaky(failures, exc):
+    """Fetcher that raises exc for the first `failures` calls, then answers."""
+    state = {"n": 0}
+
+    def fake_fetch(port, path, token):
+        state["n"] += 1
+        if state["n"] <= failures:
+            raise exc
+        return (200, body([{"id": 7}, {"id": 8}]))
+
+    fake_fetch.state = state
+    return fake_fetch
+
+
+def test_param_source_timeout_once_then_ok_resolves(monkeypatch):
+    fetch = flaky(1, TimeoutError("timed out"))
+    monkeypatch.setattr(live_parity, "fetch", fetch)
+    assert live_parity.resolve_params("tok") == {"bot_id": ["7", "8"]}
+    assert fetch.state["n"] == 2
+
+
+def test_param_source_timeout_twice_fails_clearly(monkeypatch):
+    fetch = flaky(2, TimeoutError("timed out"))
+    monkeypatch.setattr(live_parity, "fetch", fetch)
+    with pytest.raises(live_parity.ParamSourceError) as err:
+        live_parity.resolve_params("tok")
+    assert "/api/bots/" in str(err.value)
+    assert "8100" in str(err.value)
+    assert fetch.state["n"] == 2
+
+
+def test_main_reports_unreachable_param_source_without_traceback(monkeypatch, tmp_path, capsys):
+    ledger = tmp_path / "ledger.json"
+    ledger.write_text(json.dumps({"routes": []}))
+    monkeypatch.setattr(live_parity.hostauth, "mint_access_token", lambda uid: "tok")
+    monkeypatch.setattr(live_parity, "fetch", flaky(99, TimeoutError("timed out")))
+    monkeypatch.setattr(sys, "argv", ["live_parity.py", str(ledger)])
+    with pytest.raises(SystemExit) as exit_info:
+        live_parity.main()
+    assert exit_info.value.code == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_probe_retries_a_single_timeout_once():
+    fetch = flaky(1, TimeoutError("timed out"))
+    same, report = live_parity.probe(STATS, STATS, "tok", fetcher=fetch)
+    assert same
+    assert fetch.state["n"] == 3  # python retried once, then rust
+
+
+def test_probe_http_client_error_fails_cleanly():
+    fetch = flaky(99, http.client.RemoteDisconnected("closed"))
+    same, report = live_parity.probe(STATS, STATS, "tok", fetcher=fetch)
+    assert not same
+    assert "unreachable" in report and "8100" in report
+
+
+def test_latency_gate_retries_single_timeout_once():
+    fetch = flaky(1, TimeoutError("timed out"))
+    ok, _ = live_parity.check_latency(BAL, BAL, "tok", fetcher=fetch)
+    assert ok
 
 
 PERF = "/api/performance/summary"
