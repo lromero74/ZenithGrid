@@ -143,18 +143,12 @@ PYTHON_ONLY = {
     "POST /api/sources/check-robots",
     # Live Coinbase exchange client (ticker/prices/candles/products/coins/
     # order book); parity blocks network so green proves nothing live.
-    # GET /api/ticker additionally serves the HMAC last-trade `price` field
-    # via the authenticated endpoint (system-credential path in
-    # market_data_router.get_coinbase) — NOT the public mid-price. A port
-    # serving ticker_mid_price would silently diverge; re-porting requires
-    # an HMAC-signed fetch plus last-trade parity proof. Pinned by
-    # backend/tests/exchange_clients/test_hmac_current_price.py (2026-10-09).
-    "GET /api/ticker/{product_id}",
-    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): batch blends
-    # the cached public product list with a bounded (20) per-product HMAC
-    # fallback fanout — live network on both paths. Pinned by
-    # TestGetPricesBatch (bulk-before-fallback, dedup, fanout cap, 400s).
-    "GET /api/prices/batch",
+    # NOTE (T-rust-public-market-a): GET /api/ticker/{product_id},
+    # GET /api/prices/batch and GET /api/market/{btc,eth}-usd-price were
+    # re-ported (backend-rs/src/routes/market_data.rs): system HMAC creds read
+    # the last-trade price, otherwise the public mid-price, same as
+    # market_data_router.get_coinbase. parity/test_market_prices.py covers the
+    # sandbox-reachable paths; recorded-transport unit tests pin the rest.
     # Certified STAY 2026-10-09 (T-cert-market-prices, muse): synthetic
     # intervals aggregate natively-fetched candles with a shared cache.
     # Pinned by TestGetCandles (native/synthetic, cache-hit, 400s, 500).
@@ -162,12 +156,6 @@ PYTHON_ONLY = {
     "GET /api/products",  # STAY 2026-10-09 (T-cert-products): product listing+filter, tradeable-only
     "GET /api/coins",
     "GET /api/orderbook/{product_id}",
-    # Certified STAY 2026-10-09 (T-cert-market-prices, muse): thin wrappers
-    # over HMAC get_current_price (last-trade, same divergence reason as
-    # /api/ticker). Pinned by TestGetBtcUsdPrice/TestGetEthUsdPrice plus
-    # test_get_{btc,eth}_usd_price_delegates in test_coinbase_unified_client.
-    "GET /api/market/btc-usd-price",
-    "GET /api/market/eth-usd-price",
     # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
     "GET /api/coin-icons/{symbol}",
     # Batch B (2026-10-02): market-stream health/warmup (Valkey read) and

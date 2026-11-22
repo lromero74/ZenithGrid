@@ -1,12 +1,12 @@
 {
  "summary": {
   "routes": 402,
-  "rust": 309,
-  "verified": 309,
+  "rust": 313,
+  "verified": 313,
   "api_routes": 401,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 83
+  "portable_remaining": 79
  },
  "routes": [
   {
@@ -2168,16 +2168,16 @@
    "method": "GET",
    "path": "/api/market/btc-usd-price",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
    "method": "GET",
    "path": "/api/market/eth-usd-price",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3036,8 +3036,8 @@
    "method": "GET",
    "path": "/api/prices/batch",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3731,8 +3731,8 @@
    "method": "GET",
    "path": "/api/ticker/{product_id}",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
