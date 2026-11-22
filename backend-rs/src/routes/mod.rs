@@ -19,6 +19,7 @@ pub mod blacklist;
 pub mod bots;
 pub mod chat;
 pub mod donations;
+pub mod dust_sweep;
 pub mod friends;
 pub mod game_history;
 pub mod invitations;

@@ -19,7 +19,6 @@ see parity/ledger.py PYTHON_ONLY):
   GET /api/accounts/{account_id}/account-value-summary,
   GET /api/accounts/{account_id}/speculative-bucket,
   GET /api/accounts/{account_id}/rebalance-status,
-  GET /api/accounts/{account_id}/dust-sweep-settings,
   GET /api/account-value/reservations (read-only per-account aggregation
   over live exchange balances/prices; parity has no network so green
   proves nothing live — T-cert-account-reads)

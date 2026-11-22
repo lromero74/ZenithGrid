@@ -1,4 +1,4 @@
-"""Parity: AUTH batch pin (14 routes stay python-side, none ported to Rust).
+"""Parity: AUTH batch pin (13 routes stay python-side; GET dust-sweep-settings was re-ported later).
 
 13 of the 14 were already in ledger.PYTHON_ONLY with documented reasons; this
 batch adds the 14th (POST /api/webhooks/tradingview) and pins the outcome:
@@ -6,7 +6,6 @@ batch adds the 14th (POST /api/webhooks/tradingview) and pins the outcome:
 - Live signed exchange client, sandbox has no network so green can never
   prove live behavior: GET /api/accounts/{account_id}/account-value-summary,
   POST /api/accounts/{account_id}/dust-sweep,
-  GET /api/accounts/{account_id}/dust-sweep-settings,
   POST /api/accounts/{account_id}/link-perps-portfolio,
   GET /api/accounts/{account_id}/portfolio,
   GET /api/accounts/{account_id}/rebalance-status,
@@ -31,7 +30,6 @@ import ledger
 BATCH = {
     "GET /api/accounts/{account_id}/account-value-summary",
     "POST /api/accounts/{account_id}/dust-sweep",
-    "GET /api/accounts/{account_id}/dust-sweep-settings",
     "POST /api/accounts/{account_id}/link-perps-portfolio",
     "GET /api/accounts/{account_id}/portfolio",
     "GET /api/accounts/{account_id}/rebalance-status",

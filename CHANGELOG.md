@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.52] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves an account's dust-sweep settings (which small balances count as dust and what the
+  sweep would convert), matching the Python backend exactly, including per-account scoping.
+
 ## [rust-0.9.51] - 2026-11-22
 
 ### Changed
