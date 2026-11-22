@@ -177,7 +177,7 @@ def _within(a, b, rel_tol):
     return spread != 0 and abs(a - b) <= max(rel_tol * spread, FLOAT_ABS_TOL)
 
 
-def strict_close(a, b):
+def strict_close(a, b, rel_tol=VOLATILE_FLOAT_REL_TOL):
     """Structure + keys + JSON types exactly; floats within tolerance.
 
     Unlike _close, an int and a float never match even at equal value (the
@@ -190,16 +190,135 @@ def strict_close(a, b):
     if isinstance(a, int) and isinstance(b, int):
         return a == b
     if isinstance(a, float) and isinstance(b, float):
-        return _within(a, b, VOLATILE_FLOAT_REL_TOL)
+        return _within(a, b, rel_tol)
     if isinstance(a, dict) and isinstance(b, dict):
-        return set(a) == set(b) and all(strict_close(a[k], b[k]) for k in a)
+        return set(a) == set(b) and all(strict_close(a[k], b[k], rel_tol) for k in a)
     if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(strict_close(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(strict_close(x, y, rel_tol) for x, y in zip(a, b))
     return type(a) is type(b) and a == b
 
 
 def strict_equal(path, first, second):
     return strict_close(normalize(path, first), normalize(path, second))
+
+
+# Append-only log lists, newest first. The live trader writes rows between the
+# two sequential fetches, so the head of each list differs, but a row that is
+# present on both sides is immutable. Pass when the schema matches across all
+# rows and every shared row is byte-identical after normalize(). Rows seen on
+# only one side are the new tail (or the rows pushed past the page limit).
+# Each is an id-keyed, timestamp-DESC list over a table the code only inserts
+# into (signals, ai_bot_logs, indicator_logs, scanner_logs and their union).
+LOG_TAIL = {
+    "/api/signals",
+    "/api/bots/{bot_id}/decision-logs",
+    "/api/bots/{bot_id}/logs",
+    "/api/bots/{bot_id}/indicator-logs",
+    "/api/bots/{bot_id}/scanner-logs",
+}
+
+# Bots list: time-derived (now() minus created/started) and price-derived
+# (open paper positions valued at moving live prices) floats that drift
+# between two sequential fetches. Only these TOP-LEVEL bot fields get the wide
+# tolerance; every other field keeps exact ints/strings/bools/None and the
+# normal float tolerance.
+LIVE_METRIC = {"/api/bots/"}
+LIVE_METRIC_FLOAT_REL_TOL = 0.10
+LIVE_METRIC_FLOAT_FIELDS = {
+    "aggregate_running_days",
+    "calendar_days",
+    "trades_per_day",
+    "avg_daily_pnl_btc",
+    "avg_daily_pnl_btc_active",
+    "avg_daily_pnl_usd",
+    "avg_daily_pnl_usd_active",
+    "total_pnl_btc",
+    "total_pnl_usd",
+    "total_pnl_percentage",
+    "budget_utilization_percentage",
+}
+
+
+def _json_list(path, raw):
+    try:
+        data = normalize(path, raw)
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def _row_key(row):
+    """Identity of a log row. The unified decision log mixes tables whose ids
+    collide, so log_type is part of the identity when present."""
+    if not isinstance(row, dict) or "id" not in row:
+        return None
+    return (row.get("log_type"), row["id"])
+
+
+def _log_schema(rows):
+    """{field: non-null JSON type names}; None when element key sets differ.
+    Null is left out: a nullable column is legitimately null on a new row."""
+    keys = None
+    types = {}
+    for row in rows:
+        if keys is None:
+            keys = set(row)
+        elif set(row) != keys:
+            return None
+        for k, v in row.items():
+            seen = types.setdefault(k, set())
+            if v is not None:
+                seen.add(type(v).__name__)
+    return keys, types
+
+
+def log_tail_equal(path, first, second):
+    a, b = _json_list(path, first), _json_list(path, second)
+    if a is None or b is None:
+        return False
+    keys_a, keys_b = [_row_key(r) for r in a], [_row_key(r) for r in b]
+    if None in keys_a or None in keys_b or len(set(keys_a)) != len(a) or len(set(keys_b)) != len(b):
+        return False
+    schema_a, schema_b = _log_schema(a), _log_schema(b)
+    if schema_a is None or schema_b is None:
+        return False
+    if a and b and schema_a != schema_b:
+        return False
+    by_a = dict(zip(keys_a, a))
+    shared = [k for k in keys_b if k in by_a]
+    if a and b and not shared:
+        return False
+    rows_b = dict(zip(keys_b, b))
+    return all(json.dumps(by_a[k], sort_keys=True) == json.dumps(rows_b[k], sort_keys=True) for k in shared)
+
+
+def _metric_row_close(a, b):
+    if not (isinstance(a, dict) and isinstance(b, dict)) or set(a) != set(b):
+        return False
+    for k in a:
+        tol = LIVE_METRIC_FLOAT_REL_TOL if k in LIVE_METRIC_FLOAT_FIELDS else FLOAT_REL_TOL
+        if not strict_close(a[k], b[k], tol):
+            return False
+    return True
+
+
+def live_metric_equal(path, first, second):
+    a, b = _json_list(path, first), _json_list(path, second)
+    if a is None or b is None or len(a) != len(b):
+        return False
+    return all(_metric_row_close(x, y) for x, y in zip(a, b))
+
+
+def comparator(template):
+    """Body comparator for routes whose bodies move live between fetches
+    (re-probed on a DIFF), or None for an ordinary route."""
+    if template in VOLATILE:
+        return lambda p, a, b: strict_equal(p, a, b)
+    if template in LOG_TAIL:
+        return log_tail_equal
+    if template in LIVE_METRIC:
+        return live_metric_equal
+    return None
 
 
 def shape_equal(first, second):
@@ -240,8 +359,8 @@ def probe(template, path, token, fetcher=fetch):
     """Fetch one path from both backends; (same: bool, report: str).
 
     Shape-only routes assert status + top-level keys once (values are
-    per-process and can never match). Volatile routes compare strict from the
-    first fetch and, on a 200/200 body DIFF, re-probe back-to-back up to
+    per-process and can never match). Volatile, log-tail and live-metric
+    routes compare with their own rule from the first fetch and, on a 200/200 body DIFF, re-probe back-to-back up to
     REPROBE_ATTEMPTS total pairs so a live-numbers race can settle. Status
     mismatches and ordinary routes never re-probe; a persistent DIFF logs
     both (truncated) bodies.
@@ -254,14 +373,14 @@ def probe(template, path, token, fetcher=fetch):
         if ps == rs and shape_equal(pb, rb):
             return True, f"OK   GET {path} python={ps} rust={rs} (shape only)"
         return False, diff_report(path, ps, pb, rs, rb)
-    strict = template in VOLATILE
-    first_ok = strict_equal(template, pb, rb) if strict else bodies_equal(template, pb, rb)
+    live = comparator(template)
+    first_ok = live(template, pb, rb) if live else bodies_equal(template, pb, rb)
     if ps == rs and first_ok:
         return True, f"OK   GET {path} python={ps} rust={rs}"
-    if strict and ps == rs == 200:
+    if live and ps == rs == 200:
         for _ in range(REPROBE_ATTEMPTS - 1):
             (ps, pb), (rs, rb) = fetcher(8100, path, token), fetcher(8200, path, token)
-            if ps == rs == 200 and strict_equal(template, pb, rb):
+            if ps == rs == 200 and live(template, pb, rb):
                 return True, f"OK   GET {path} python={ps} rust={rs} (re-probe settled)"
         return False, diff_report(path, ps, pb, rs, rb) + " (persistent after re-probe)"
     return False, diff_report(path, ps, pb, rs, rb)
