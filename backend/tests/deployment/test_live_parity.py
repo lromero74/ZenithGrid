@@ -149,7 +149,7 @@ def test_nonvolatile_persistent_diff_fails_after_one_reprobe():
 
 def test_ordinary_route_first_pair_diff_then_identical_passes():
     """One log row landing between the Python and Rust fetch (T-live-parity-retry)."""
-    summary = "/api/bots/{bot_id}/indicator-logs/summary"
+    summary = "/api/bots/{bot_id}/indicator-logs/scan-telemetry"  # ordinary: not a live-count route
     raced = (body({"count": 10}), body({"count": 11}))
     settled = (body({"count": 11}), body({"count": 11}))
     fetch = scripted([((200, raced[0]), (200, raced[1])), ((200, settled[0]), (200, settled[1]))])
@@ -580,3 +580,135 @@ def test_live_metric_status_mismatch_never_reprobed():
     fetch = scripted([((200, body([bot()])), (500, b"boom"))])
     same, _ = live_parity.probe(BOTS, BOTS, "t", fetcher=fetch)
     assert not same and fetch.calls["n"] == 2
+
+
+# --- live prices (VOLATILE) and rolling 24h counts (LIVE_COUNTS) -------------
+
+SUMMARY = "/api/bots/{bot_id}/indicator-logs/summary"
+
+
+def test_live_price_routes_registered_volatile():
+    for route in ("/api/market/btc-usd-price", "/api/market/eth-usd-price",
+                  "/api/ticker/{product_id}", "/api/prices/batch"):
+        assert route in live_parity.VOLATILE
+        assert live_parity.comparator(route) is not None
+
+
+def test_live_price_drift_passes_and_structure_fails():
+    route = "/api/market/btc-usd-price"
+    drift = scripted([((200, body({"price": 86428.005})), (200, body({"price": 86457.335})))])
+    assert live_parity.probe(route, route, "tok", fetcher=drift)[0]
+    swap = scripted([((200, body({"price": 86428.005})), (200, body({"price": 86428})))])
+    assert not live_parity.probe(route, route, "tok", fetcher=swap)[0]
+    far = scripted([((200, body({"price": 86428.0})), (200, body({"price": 95000.0})))])
+    assert not live_parity.probe(route, route, "tok", fetcher=far)[0]
+
+
+def summary(total=18394, hours=24, **over):
+    data = {
+        "total_evaluations": total,
+        "time_period_hours": hours,
+        "by_phase": {
+            "safety_order": {"total": 9197, "met": 0, "not_met": 9197},
+            "take_profit": {"total": 9197, "met": 12, "not_met": 9185},
+        },
+        "by_product": {
+            "AERO-USDC": {"total": 924, "met": 365, "not_met": 559},
+            "BTC-USD": {"total": 500, "met": 1, "not_met": 499},
+        },
+    }
+    data.update(over)
+    return body(data)
+
+
+def test_live_counts_route_registered():
+    assert live_parity.comparator(SUMMARY) is live_parity.live_counts_equal
+
+
+def test_live_counts_identical_passes():
+    assert live_parity.live_counts_equal(SUMMARY, summary(), summary())
+
+
+def test_live_counts_within_tolerance_passes():
+    # +20 on a small count (abs 25), +300 on 18394 (2% = 367).
+    assert live_parity.live_counts_equal(SUMMARY, summary(18394), summary(18694))
+    a = json.loads(summary())
+    b = json.loads(summary())
+    b["by_product"]["BTC-USD"]["total"] += 20
+    assert live_parity.live_counts_equal(SUMMARY, body(a), body(b))
+
+
+def test_live_counts_beyond_tolerance_fails():
+    assert not live_parity.live_counts_equal(SUMMARY, summary(18394), summary(19000))
+    b = json.loads(summary())
+    b["by_product"]["BTC-USD"]["total"] += 40
+    assert not live_parity.live_counts_equal(SUMMARY, summary(), body(b))
+
+
+def test_live_counts_time_period_hours_exact():
+    assert not live_parity.live_counts_equal(SUMMARY, summary(hours=24), summary(hours=25))
+
+
+def test_live_counts_by_phase_key_difference_fails():
+    b = json.loads(summary())
+    del b["by_phase"]["take_profit"]
+    assert not live_parity.live_counts_equal(SUMMARY, summary(), body(b))
+
+
+def test_live_counts_leaf_or_top_level_key_difference_fails():
+    b = json.loads(summary())
+    del b["by_product"]["BTC-USD"]["met"]
+    assert not live_parity.live_counts_equal(SUMMARY, summary(), body(b))
+    c = json.loads(summary())
+    c["extra"] = 1
+    assert not live_parity.live_counts_equal(SUMMARY, summary(), body(c))
+
+
+def test_live_counts_by_product_small_key_drift_passes_large_fails():
+    base = json.loads(summary())
+    base["by_product"] = {f"P{i}-USD": {"total": 10, "met": 1, "not_met": 9} for i in range(10)}
+    one_more = json.loads(json.dumps(base))
+    one_more["by_product"]["NEW-USD"] = {"total": 1, "met": 0, "not_met": 1}
+    assert live_parity.live_counts_equal(SUMMARY, body(base), body(one_more))  # 10/11 shared
+    many_more = json.loads(json.dumps(base))
+    for i in range(5):
+        many_more["by_product"][f"NEW{i}-USD"] = {"total": 1, "met": 0, "not_met": 1}
+    assert not live_parity.live_counts_equal(SUMMARY, body(base), body(many_more))  # 10/15 shared
+
+
+def test_live_counts_int_float_swap_and_float_drift_fail():
+    b = json.loads(summary())
+    b["total_evaluations"] = 18394.0
+    assert not live_parity.live_counts_equal(SUMMARY, summary(), body(b))
+    a2 = json.loads(summary(extra_ratio=0.5))
+    b2 = json.loads(summary(extra_ratio=0.5000001))
+    assert not live_parity.live_counts_equal(SUMMARY, body(a2), body(b2))
+
+
+def test_live_counts_non_count_string_and_bool_stay_exact():
+    assert not live_parity.live_counts_equal(SUMMARY, summary(status="a"), summary(status="b"))
+    assert not live_parity.live_counts_equal(SUMMARY, summary(flag=True), summary(flag=1))
+
+
+def test_live_counts_bad_json_or_non_dict_fails():
+    assert not live_parity.live_counts_equal(SUMMARY, b"nope", summary())
+    assert not live_parity.live_counts_equal(SUMMARY, body([1]), body([1]))
+
+
+def test_live_counts_probe_drift_settles_without_reprobe_and_far_fails():
+    fetch = scripted([((200, summary(18394)), (200, summary(18430)))])
+    same, _ = live_parity.probe(SUMMARY, "/api/bots/3/indicator-logs/summary", "tok", fetcher=fetch)
+    assert same and fetch.calls["n"] == 2
+    far = scripted([((200, summary(18394)), (200, summary(30000)))])
+    same, report = live_parity.probe(SUMMARY, "/api/bots/3/indicator-logs/summary", "tok", fetcher=far)
+    assert not same and "persistent after re-probe" in report
+    assert far.calls["n"] == 2 * live_parity.REPROBE_ATTEMPTS
+
+
+def test_live_counts_probe_reprobe_settles_a_race():
+    fetch = scripted([
+        ((200, summary(18394)), (200, summary(30000))),
+        ((200, summary(18400)), (200, summary(18410))),
+    ])
+    same, report = live_parity.probe(SUMMARY, "/api/bots/3/indicator-logs/summary", "tok", fetcher=fetch)
+    assert same and "re-probe settled" in report
