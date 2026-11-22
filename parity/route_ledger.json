@@ -4,7 +4,9 @@
   "rust": 309,
   "verified": 309,
   "api_routes": 401,
-  "nginx_served": 1
+  "nginx_served": 1,
+  "retires_with_python_trader": 9,
+  "portable_remaining": 83
  },
  "routes": [
   {
@@ -1821,7 +1823,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -2185,7 +2188,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -2195,7 +2199,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3526,7 +3531,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3556,7 +3562,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3566,7 +3573,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -3576,7 +3584,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -3586,7 +3595,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3596,7 +3606,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "DELETE",
