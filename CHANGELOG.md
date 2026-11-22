@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.15] - 2026-11-22
+
+### Security
+- The news-source robots.txt check no longer follows redirects blindly or reaches internal addresses. Every address it contacts, including each redirect, must now be a public internet address; private, loopback, link-local, Tailscale/CGNAT and other non-public addresses are refused, and a refused address looks exactly like an unknown domain.
+- The same stricter address check now protects the other places the server fetches web addresses (adding a news source, article content, news images, news previews).
+
 ## [v3.64.14] - 2026-11-21
 
 ### Fixed
