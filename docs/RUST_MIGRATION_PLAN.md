@@ -12,7 +12,7 @@ by the Rust backend is tagged **v4.0.0**.
 
 Latest production state and the Rust stream readiness gate are tracked in
 [`docs/HANDOFF.md`](HANDOFF.md). As of 2026-11-21 production is on fedora.local
-(Lightsail deleted; Rust web runs there again as rust-0.9.51, activated 2026-11-22 after a 130/130 live parity check; the Rust shadow stream is still not running). The paragraph below is
+(Lightsail deleted; Rust web runs there again as rust-0.9.52, activated 2026-11-22 after a 130/130 live parity check; the Rust shadow stream `zenithgrid-stream-rs` is running, enabled and started by the activation script, and never trades). The paragraph below is
 the 2026-10-24 Lightsail snapshot, kept as history: Lightsail ran Python `v3.63.36` and Rust web
 `rust-0.9.45`; the Python web/trader and Rust web are active, while Rust stream
 was inactive. At 21:34 all three health endpoints returned HTTP 200 and
