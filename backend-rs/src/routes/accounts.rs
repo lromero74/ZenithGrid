@@ -817,16 +817,29 @@ async fn get_balances(
     let mut p = Params::new(query.as_deref());
     let account_id = p.query_opt_int("account_id");
     p.finish()?;
+    let account_id = account_id
+        .map(|raw| account_id_i32(Some(raw)))
+        .transpose()?;
+    Ok(Json(balances_for(&state, user.user.id, account_id).await?))
+}
+
+/// Body of `get_account_balances`, shared by GET /api/account/balances and
+/// the balances panel of GET /api/positions/page-summary (Python calls the
+/// same service function from both routes).
+pub(crate) async fn balances_for(
+    state: &AppState,
+    user_id: i32,
+    account_id: Option<i32>,
+) -> ApiResult<Value> {
     let acct: BalanceAccountRow = match account_id {
-        Some(raw) => {
-            let id = account_id_i32(Some(raw))?;
+        Some(id) => {
             let row: Option<BalanceAccountRow> = sqlx::query_as(&format!(
                 "SELECT a.id, a.is_paper_trading, a.paper_balances, a.type, a.exchange \
                  FROM trading.accounts a WHERE a.id = $1 AND {}",
                 accessible_filter("$2")
             ))
             .bind(id)
-            .bind(user.user.id)
+            .bind(user_id)
             .fetch_optional(&state.db)
             .await?;
             let Some(row) = row else {
@@ -841,7 +854,7 @@ async fn get_balances(
                  WHERE a.user_id = $1 AND a.type = 'cex' AND a.is_active \
                  ORDER BY a.is_default DESC, a.created_at LIMIT 1",
             )
-            .bind(user.user.id)
+            .bind(user_id)
             .fetch_optional(&state.db)
             .await?;
             let Some(row) = row else {
@@ -874,7 +887,7 @@ async fn get_balances(
         // Mapping: `MissingCredentials` and `Unsupported` (dex/other
         // exchange) both keep the old "no client" 503; `Paper` is handled
         // by the branch above and cannot reach here.
-        let client = match account_client::resolve(&state, &balance_ref(&acct)).await? {
+        let client = match account_client::resolve(state, &balance_ref(&acct)).await? {
             AccountClient::Coinbase(client) => client,
             _ => {
                 return Err(ApiError::service_unavailable(format!(
@@ -929,7 +942,7 @@ async fn get_balances(
     let total_btc_value = wallet[0] + eth_value_in_btc;
     let total_usd_value = total_btc_value * btc_usd_price + wallet[2] + wallet[3] + wallet[4];
     let nz = no_neg_zero;
-    Ok(Json(json!({
+    Ok(json!({
         "btc": nz(wallet[0]), "eth": nz(wallet[1]), "usd": nz(wallet[2]),
         "usdc": nz(wallet[3]), "usdt": nz(wallet[4]),
         "reserved_in_positions": {
@@ -953,7 +966,7 @@ async fn get_balances(
         // value (sandbox never reaches the live path to observe this).
         "untracked_usd": 0.0,
         "untracked_usd_available": false,
-    })))
+    }))
 }
 
 /// Zeroed aggregate-value payload for accounts without a client (mirrors

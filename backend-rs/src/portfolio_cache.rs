@@ -42,6 +42,17 @@ pub fn portfolio_acct_key(account_id: i32) -> String {
     format!("portfolio_acct_{account_id}")
 }
 
+/// Mirror of `POSITIONS_SUMMARY_CACHE_TTL_SECONDS` (20.0) in
+/// position_query_router.py (pinned by a unit test that reads the source).
+pub const POSITIONS_SUMMARY_TTL: Duration = Duration::from_secs(20);
+
+/// Mirror of the `(user_id, account_id)` key of Python's
+/// `_positions_summary_cache` (GET /api/positions/page-summary). Scoped by
+/// both user and account; there is no unscoped key.
+pub fn positions_summary_key(user_id: i32, account_id: i32) -> String {
+    format!("positions_summary_{user_id}_{account_id}")
+}
+
 /// Mirror of the 3600s TTL on `public_market_data.list_products` (a literal
 /// `ttl_seconds=3600` in Python, pinned here beside its key).
 pub const PRODUCTS_TTL: Duration = Duration::from_secs(3600);
@@ -396,6 +407,27 @@ mod tests {
         // made Rust re-fetch while Python served its 300s-cached aggregate
         // (live-parity DIFF on GET /api/account/aggregate-value).
         assert_ne!(aggregate_ttl(), Duration::from_secs(25));
+    }
+
+    #[test]
+    fn positions_summary_cache_matches_python() {
+        // Python: POSITIONS_SUMMARY_CACHE_TTL_SECONDS = 20.0 in
+        // position_query_router.py, keyed (user_id, account_id).
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../backend/app/position_routers/position_query_router.py");
+        let text = std::fs::read_to_string(&path).expect("read python router");
+        let line = text
+            .lines()
+            .find(|l| l.starts_with("POSITIONS_SUMMARY_CACHE_TTL_SECONDS"))
+            .expect("python constant");
+        let secs: f64 = line.split('=').nth(1).unwrap().trim().parse().unwrap();
+        assert_eq!(POSITIONS_SUMMARY_TTL, Duration::from_secs_f64(secs));
+        // Scoped by BOTH user and account: a second account of the same user
+        // and the same account id under another user never share an entry.
+        assert_eq!(positions_summary_key(3, 7), "positions_summary_3_7");
+        assert_ne!(positions_summary_key(3, 7), positions_summary_key(3, 8));
+        assert_ne!(positions_summary_key(3, 7), positions_summary_key(4, 7));
+        assert_ne!(positions_summary_key(1, 23), positions_summary_key(12, 3));
     }
 
     #[test]
