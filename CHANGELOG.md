@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.50] - 2026-11-22
+
+### Fixed
+
+- The Rust account balances route now reads tiny ETH amounts the exchange leaves out of its portfolio
+  summary from the account list instead of reporting zero, matching the Python backend.
+
 ## [rust-0.9.49] - 2026-11-21
 
 ### Fixed
