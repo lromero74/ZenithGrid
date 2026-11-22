@@ -600,7 +600,7 @@ class TestRobotsSsrf:
         assert policy.robots_found is False
         assert policy.rss_allowed is False
         assert policy.scraping_allowed is False
-        assert policy.robots_fetch_error
+        assert "Domain not found" in policy.robots_fetch_error
         assert "127.0.0.1" not in policy.summary and "10.0.0.5" not in policy.summary
 
     @pytest.mark.asyncio
@@ -699,3 +699,57 @@ class TestRobotsSsrf:
         ctx.get.assert_not_called()
         assert "Domain not found" in policy.robots_fetch_error
         assert policy.rss_allowed is False
+
+
+class TestRobotsBlockedIndistinguishableFromDnsFailure:
+    """Blocked targets must equal the DNS-failure policy field for field (no oracle)."""
+
+    @pytest.mark.asyncio
+    async def test_blocked_policies_equal_dns_failure_policy(self, monkeypatch):
+        import dataclasses
+        import socket
+
+        def boom(*a, **k):
+            raise socket.gaierror("nope")
+        monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", boom)
+        dns = dataclasses.asdict(await check_robots_txt("https://same.example"))
+
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            "app.utils.url_utils.socket.getaddrinfo",
+            lambda host, *a, **k: [(2, 1, 6, "", ("100.100.100.100", 0))],
+        )
+        patcher, MockClient, ctx = _mock_client([
+            _resp(302, location="http://169.254.169.254/x"), _resp(200),
+        ])
+        try:
+            blocked = [
+                await check_robots_txt("https://same.example"),  # resolves to CGNAT
+                await check_robots_txt("http://127.0.0.1"),
+                await check_robots_txt("file:///etc/passwd"),
+            ]
+        finally:
+            patcher.stop()
+        for pol in blocked:
+            d = dataclasses.asdict(pol)
+            d["domain"] = dns["domain"]
+            assert d == dns
+
+    @pytest.mark.asyncio
+    async def test_redirect_and_too_many_hops_equal_dns_failure_policy(self):
+        import dataclasses
+        results = []
+        for responses in (
+            [_resp(302, location="http://10.0.0.1/")],
+            [_resp(302, location="https://h.example/robots.txt")] * 20,
+            [_resp(302)],
+        ):
+            patcher, MockClient, ctx = _mock_client(responses)
+            try:
+                results.append(await check_robots_txt("https://x.example"))
+            finally:
+                patcher.stop()
+        for pol in results:
+            assert pol.robots_fetch_error == "Domain not found — check the URL for typos"
+            assert pol.summary == "Domain unreachable: Domain not found — check the URL for typos"
+            assert dataclasses.asdict(pol) == dataclasses.asdict(results[0])

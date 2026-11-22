@@ -57,7 +57,6 @@ MAX_ROBOTS_SIZE = 512 * 1024  # 512KB
 FETCH_TIMEOUT = 10  # seconds
 MAX_REDIRECT_HOPS = 5
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
-_BLOCKED_TARGET_ERROR = "URL is not a reachable public web address"
 
 # Common RSS feed paths to check
 RSS_PATHS = ["/feed", "/rss", "/atom.xml", "/feeds/", "/feed/"]
@@ -155,6 +154,20 @@ class _BlockedTargetError(Exception):
     """Raised when a robots.txt URL (or a redirect hop) is not a public http(s) address."""
 
 
+def _unresolvable_policy(domain: str) -> RobotsPolicy:
+    """Policy for a host that cannot be reached (DNS failure or blocked target)."""
+    friendly = _friendly_error(OSError("Name or service not known"))
+    return RobotsPolicy(
+        domain=domain,
+        robots_found=False,
+        robots_fetch_error=friendly,
+        rss_allowed=False,
+        scraping_allowed=False,
+        crawl_delay_seconds=0,
+        summary=f"Domain unreachable: {friendly}",
+    )
+
+
 async def _fetch_robots_response(robots_url: str) -> httpx.Response:
     """GET robots_url, following redirects manually (SSRF-safe).
 
@@ -177,19 +190,17 @@ async def _fetch_robots_response(robots_url: str) -> httpx.Response:
                     "Blocked SSRF target for robots.txt fetch %s: %s",
                     current_url, exc,
                 )
-                if str(exc).startswith("DNS resolution failed"):
-                    raise _BlockedTargetError("dns") from exc
-                raise _BlockedTargetError("blocked") from exc
+                raise _BlockedTargetError() from exc
             response = await client.get(current_url)
             if response.status_code not in _REDIRECT_STATUSES:
                 return response
             location = response.headers.get("Location")
             if not location:
                 logger.warning("robots.txt redirect without Location from %s", current_url)
-                raise _BlockedTargetError("blocked")
+                raise _BlockedTargetError()
             current_url = urljoin(current_url, location)
     logger.warning("Too many redirects fetching robots.txt from %s", robots_url)
-    raise _BlockedTargetError("blocked")
+    raise _BlockedTargetError()
 
 
 async def check_robots_txt(url: str) -> RobotsPolicy:
@@ -267,23 +278,11 @@ async def check_robots_txt(url: str) -> RobotsPolicy:
             ),
         )
 
-    except _BlockedTargetError as exc:
-        # Internal/non-http(s)/redirect-abuse target: never fetched. Same shape
-        # as the unreachable-domain case (adding is blocked); no internal
-        # detail (resolved IPs, hop URLs) is returned to the caller.
-        friendly = (
-            _friendly_error(OSError("Name or service not known"))
-            if str(exc) == "dns" else _BLOCKED_TARGET_ERROR
-        )
-        return RobotsPolicy(
-            domain=domain,
-            robots_found=False,
-            robots_fetch_error=friendly,
-            rss_allowed=False,
-            scraping_allowed=False,
-            crawl_delay_seconds=0,
-            summary=f"Domain unreachable: {friendly}",
-        )
+    except _BlockedTargetError:
+        # Internal/non-http(s)/redirect-abuse target: never fetched. Returns
+        # EXACTLY the DNS-failure policy so a caller cannot tell "internal-only
+        # host exists" from "host does not exist". Detail is logged server-side.
+        return _unresolvable_policy(domain)
     except httpx.TimeoutException:
         # Timeout is ambiguous — domain might work intermittently.
         # Allow with warning so user can try adding.

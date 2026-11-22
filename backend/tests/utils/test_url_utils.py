@@ -4,7 +4,59 @@ Tests for backend/app/utils/url_utils.py
 Covers ensure_url_scheme() and normalize_feed_url().
 """
 
-from app.utils.url_utils import ensure_url_scheme, normalize_feed_url
+import pytest
+
+from app.utils.url_utils import ensure_url_scheme, normalize_feed_url, validate_url_not_internal
+
+
+def _resolve_to(monkeypatch, *ips):
+    infos = [(10 if ":" in ip else 2, 1, 6, "", (ip, 0)) for ip in ips]
+    monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", lambda *a, **k: infos)
+
+
+class TestValidateUrlNotInternal:
+    @pytest.mark.parametrize("ip", [
+        "100.64.0.1", "100.100.100.100", "100.127.255.254",  # CGNAT / Tailscale
+        "127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0",
+        "224.0.0.1", "198.18.0.1", "240.0.0.1", "192.0.0.8",
+        "::1", "fe80::1", "fc00::1", "::", "ff02::1",
+        "::ffff:100.64.0.1", "::ffff:127.0.0.1", "::ffff:10.0.0.1",
+        "2002:6440:0001::1",  # 6to4 embedding 100.64.0.1
+    ])
+    def test_blocked_addresses(self, monkeypatch, ip):
+        _resolve_to(monkeypatch, ip)
+        with pytest.raises(ValueError):
+            validate_url_not_internal("https://host.example/x")
+
+    @pytest.mark.parametrize("ip", [
+        "100.63.255.255", "100.128.0.1", "93.184.216.34", "8.8.8.8",
+        "2606:4700:4700::1111",
+    ])
+    def test_public_addresses_allowed(self, monkeypatch, ip):
+        _resolve_to(monkeypatch, ip)
+        validate_url_not_internal("https://host.example/x")
+
+    def test_mixed_public_and_cgnat_blocked(self, monkeypatch):
+        _resolve_to(monkeypatch, "93.184.216.34", "100.100.100.100")
+        with pytest.raises(ValueError):
+            validate_url_not_internal("https://host.example/x")
+
+    @pytest.mark.parametrize("url", [
+        "http://100.64.0.1/", "http://100.100.100.100/", "http://100.127.255.254/",
+        "http://localhost/", "ftp://example.com/", "file:///etc/passwd", "http:///nohost",
+    ])
+    def test_literals_and_bad_urls_blocked(self, url):
+        with pytest.raises(ValueError):
+            validate_url_not_internal(url)
+
+    def test_dns_failure_raises(self, monkeypatch):
+        import socket
+
+        def boom(*a, **k):
+            raise socket.gaierror("x")
+        monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", boom)
+        with pytest.raises(ValueError):
+            validate_url_not_internal("https://nope.example")
 
 
 class TestEnsureUrlScheme:
