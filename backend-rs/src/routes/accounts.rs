@@ -15,8 +15,7 @@
 //! (named, not dropped):
 //! `GET /{id}/portfolio`, `GET /{id}/account-value-summary`,
 //! `GET /{id}/rebalance-status`,
-//! `GET /{id}/dust-sweep-settings`, `GET /{id}/speculative-bucket`,
-//! `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
+//! `GET /{id}/speculative-bucket`, `POST /{id}/dust-sweep`, `POST /{id}/link-perps-portfolio`.
 //! Also out of scope: `/api/account/*` trade execution (`/portfolio`,
 //! `/sell-portfolio-to-base`), the
 //! snapshot writers/readers under `/api/account-value` that need a live
@@ -44,6 +43,7 @@ use crate::params::Params;
 use crate::portfolio_cache;
 use crate::pyfmt::no_neg_zero;
 use crate::pytime::{opt_iso, utcnow};
+use crate::routes::dust_sweep;
 
 pub const ACCOUNTS_READ: &str = "accounts:read";
 pub const ACCOUNTS_WRITE: &str = "accounts:write";
@@ -77,7 +77,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/accounts/{account_id}/dust-sweep-settings",
-            put(update_dust_sweep_settings),
+            get(get_dust_sweep_settings).put(update_dust_sweep_settings),
         )
         .route(
             "/api/accounts/{account_id}/set-default",
@@ -3039,6 +3039,110 @@ async fn update_rebalance_settings(
     }
     let a = fetch_account(&state, account_id).await?;
     Ok(Json(rebalance_response_json(&a)))
+}
+
+/// Public (unsigned) product catalog through the shared 1h
+/// `public_all_products` cache (mirrors `public_market_data.list_products`).
+async fn public_products() -> ApiResult<Vec<Value>> {
+    let cache = portfolio_cache::global();
+    let key = portfolio_cache::products_key();
+    if let Some(Value::Array(cached)) = cache.get_body(&key) {
+        return Ok(cached);
+    }
+    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
+    let products = crate::stream::service::fetch_products(&http, exchange::BASE_URL)
+        .await
+        .map_err(ApiError::internal)?;
+    cache.set_body(
+        &key,
+        Value::Array(products.clone()),
+        portfolio_cache::PRODUCTS_TTL,
+    );
+    Ok(products)
+}
+
+/// Balances for the dust list: paper from the DB, live via THIS account's
+/// client. `None` = Python's outer `try` failed (empty dust list).
+async fn dust_balances(state: &AppState, a: &AccountRow) -> Option<dust_sweep::Balances> {
+    if a.is_paper_trading == Some(true) {
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT paper_balances FROM trading.accounts WHERE id = $1")
+                .bind(a.id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten();
+        return dust_sweep::paper_balances(raw.as_deref());
+    }
+    if a.account_type != "cex" {
+        return Some(Vec::new());
+    }
+    match account_client(state, a.id).await {
+        Ok(Some(client)) => Some(dust_sweep::fetch_live_balances(&client, a.id).await),
+        _ => Some(Vec::new()),
+    }
+}
+
+/// Dust rows for an account (every failure leaves the list empty, like
+/// Python's broad `except`).
+async fn dust_rows(state: &AppState, a: &AccountRow) -> Vec<Value> {
+    let Some(balances) = dust_balances(state, a).await else {
+        return Vec::new();
+    };
+    let rows: Vec<(Option<String>, Option<f64>)> = match sqlx::query_as(
+        "SELECT product_id, total_base_acquired FROM trading.positions \
+         WHERE account_id = $1 AND status = 'open'",
+    )
+    .bind(a.id)
+    .fetch_all(&state.db)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return Vec::new(),
+    };
+    let free = dust_sweep::subtract_locked(&balances, &dust_sweep::locked_base_amounts(&rows));
+    let coins = dust_sweep::altcoins(&free);
+    if coins.is_empty() {
+        return Vec::new();
+    }
+    let Ok(products) = public_products().await else {
+        return Vec::new();
+    };
+    let Some(prices) = dust_sweep::bulk_prices(&products) else {
+        return Vec::new();
+    };
+    let threshold = dust_sweep::effective_threshold(a.dust_sweep_threshold_usd);
+    dust_sweep::dust_positions(&coins, &prices, threshold)
+}
+
+/// GET /api/accounts/{account_id}/dust-sweep-settings -> get_dust_sweep_settings
+/// (any accessible account; live responses cached 60s per account id).
+async fn get_dust_sweep_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    p.finish()?;
+    let account_id = account_id_i32(id)?;
+    let a = accessible_account(&state, user.user.id, account_id).await?;
+    let live = a.is_paper_trading != Some(true);
+    if live && let Some(cached) = dust_sweep::RESPONSE_CACHE.get(a.id) {
+        return Ok(Json(cached));
+    }
+    let positions = dust_rows(&state, &a).await;
+    let body = dust_sweep::response_body(
+        a.dust_sweep_enabled,
+        a.dust_sweep_threshold_usd,
+        opt_iso(&a.dust_last_sweep_at),
+        positions,
+    );
+    if live {
+        dust_sweep::RESPONSE_CACHE.put(a.id, body.clone());
+    }
+    Ok(Json(body))
 }
 
 /// PUT /api/accounts/{account_id}/dust-sweep-settings (owner-only).

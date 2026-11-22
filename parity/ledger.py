@@ -79,7 +79,9 @@ PYTHON_ONLY = {
     "GET /api/positions/page-summary",
     "GET /api/accounts/{account_id}/account-value-summary",  # STAY 2026-10-09 (T-cert-account-reads): live value agg
     "POST /api/accounts/{account_id}/dust-sweep",
-    "GET /api/accounts/{account_id}/dust-sweep-settings",  # STAY 2026-10-09 (T-cert-account-reads): live dust balances
+    # NOTE (T-rust-signed-reads-a): GET dust-sweep-settings was re-ported onto
+    # the Rust signed client (backend-rs/src/routes/dust_sweep.rs) with
+    # parity/test_dust_sweep_settings.py covering every sandbox-reachable path.
     # NOTE (2026-09-30): fee-summary was re-ported onto the Rust signed
     # exchange client (backend-rs/src/exchange.rs) with parity scenarios in
     # parity/test_exchange_client.py covering every sandbox-reachable path

@@ -1,4 +1,4 @@
-"""Certification: 7 account-read routes stay Python (T-cert-account-reads).
+"""Certification: 6 account-read routes stay Python (T-cert-account-reads).
 
 Each route below is a read-only GET: per-account or cross-account
 aggregation over live exchange balances (CEX API / chain RPC / virtual
@@ -25,7 +25,6 @@ ACCOUNT_READS = {
     "GET /api/accounts/{account_id}/account-value-summary",
     "GET /api/accounts/{account_id}/speculative-bucket",
     "GET /api/accounts/{account_id}/rebalance-status",
-    "GET /api/accounts/{account_id}/dust-sweep-settings",
     "GET /api/account-value/reservations",
 }
 

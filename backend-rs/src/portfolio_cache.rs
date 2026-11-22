@@ -57,6 +57,11 @@ pub fn products_key() -> String {
 /// Env switch that disables the cache process-wide (parity/test only).
 pub const CACHE_OFF_ENV: &str = "ZENITH_PORTFOLIO_CACHE_OFF";
 
+/// Mirror of `accounts_list_{account_id}` in account_balance_api.py.
+pub fn accounts_list_key(account_id: i32) -> String {
+    format!("accounts_list_{account_id}")
+}
+
 /// Mirror of `balance_{currency}_{acct_suffix}` in account_balance_api.py.
 /// `account_id` is mandatory: callers must always pass the scoped account.
 pub fn balance_key(currency: &str, account_id: i32) -> String {

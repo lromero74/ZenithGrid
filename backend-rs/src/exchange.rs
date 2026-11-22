@@ -1132,6 +1132,15 @@ impl FeeCache {
         }
     }
 
+    /// Same per-account-id TTL map with a caller-chosen TTL (the dust-sweep
+    /// response cache reuses it at 60s).
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
     pub fn get(&self, account_id: i32) -> Option<Value> {
         let mut entries = self.entries.lock().unwrap();
         match entries.get(&account_id) {
