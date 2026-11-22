@@ -24,6 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
+## [v3.64.14] - 2026-11-21
+
+### Fixed
+- The account balances now include tiny ETH amounts the exchange leaves out of its portfolio summary, instead of showing zero.
+
+### Changed
+- Production now runs on the home server instead of the cloud host, with the same data and nightly backups.
+
 ## [v3.64.13] - 2026-11-15
 
 ### Fixed
