@@ -30,10 +30,10 @@
     },
     "deployment": {
       "platform": "fedora.local (production since 2026-11-21): user units under zenithgrid.target inside the zenith-box Distrobox (ssh fedora.local). History: Lightsail was production 2026-09-23 to 2026-11-21 (zenithgrid-large, resized to zenithgrid-xl) and was deleted on 2026-11-21 for cost (about $84/month plus a 160 GB snapshot); its deploy tooling in the repo is dormant.",
-      "process_manager": "systemd user units under zenithgrid.target in zenith-box: zenithgrid-postgres, zenithgrid-redis, zenithgrid-web, zenithgrid-trader; Rust web zenithgrid-rs runs rust-0.9.51 (check systemctl --user); Rust shadow stream disabled",
+      "process_manager": "systemd user units under zenithgrid.target in zenith-box: zenithgrid-postgres, zenithgrid-redis, zenithgrid-web, zenithgrid-trader; Rust web zenithgrid-rs runs rust-0.9.52 (check systemctl --user); Rust shadow stream zenithgrid-stream-rs is running (enabled by the Rust activation script; never trades)",
       "services": [
         "Python zenithgrid-web (:8100) and zenithgrid-trader (:8101) user units",
-        "Rust zenithgrid-rs (:8200) running rust-0.9.51; parity-verified API route map with Python fallback",
+        "Rust zenithgrid-rs (:8200) running rust-0.9.52; parity-verified API route map with Python fallback",
         "PostgreSQL 16 (:5433) and Valkey (:6379) in zenith-box",
         "host nginx :80 serves frontend and routes mapped APIs to Rust with Python fallback"
       ],
