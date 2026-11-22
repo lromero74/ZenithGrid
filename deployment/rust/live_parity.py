@@ -173,6 +173,14 @@ def bodies_equal(path, first, second):
 VOLATILE = {
     "/api/account/aggregate-value",
     "/api/account/balances",
+    # Newly Rust-served live market prices: each backend fetches the exchange
+    # moments apart, so price floats drift. /api/ticker/{product_id} and
+    # /api/prices/batch are listed by ledger template; the former is only
+    # probed when a path-parameter source exists for product_id.
+    "/api/market/btc-usd-price",
+    "/api/market/eth-usd-price",
+    "/api/ticker/{product_id}",
+    "/api/prices/batch",
 }
 REPROBE_ATTEMPTS = 3
 # C-095: market-price-derived floats move ~0.03% between sequential fetches,
@@ -371,6 +379,52 @@ def live_metric_equal(path, first, second):
     return all(_metric_row_close(x, y) for x, y in zip(a, b))
 
 
+# Rolling-window evaluation counts. indicator-logs/summary counts the bot's
+# IndicatorLog rows of the last `hours` (default 24); the trader inserts rows
+# every few seconds, so two fetches moments apart never agree on any count.
+# Pass only when: the JSON structure and key sets match at every level (the
+# by_product map may gain/lose a few products between fetches: allowed only
+# when the keys both sides share are >= LIVE_COUNTS_MIN_SHARED of the larger
+# side); every int count is within max(LIVE_COUNTS_ABS_TOL, LIVE_COUNTS_REL_TOL
+# of the larger) of the other; fields in LIVE_COUNTS_EXACT_FIELDS and every
+# non-int value (floats included) are exact with identical JSON types.
+# scan-telemetry is deliberately NOT here: it is an in-memory per-pass snapshot
+# (null when none) with timestamps, not a rolling count.
+LIVE_COUNTS = {"/api/bots/{bot_id}/indicator-logs/summary"}
+LIVE_COUNTS_ABS_TOL = 25
+LIVE_COUNTS_REL_TOL = 0.02
+LIVE_COUNTS_MIN_SHARED = 0.8
+LIVE_COUNTS_EXACT_FIELDS = {"time_period_hours"}
+LIVE_COUNTS_DRIFTING_KEY_MAPS = {"by_product"}
+
+
+def _counts_close(a, b, name):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, int) and isinstance(b, int):
+        if name in LIVE_COUNTS_EXACT_FIELDS:
+            return a == b
+        return abs(a - b) <= max(LIVE_COUNTS_ABS_TOL, LIVE_COUNTS_REL_TOL * max(abs(a), abs(b)))
+    if isinstance(a, dict) and isinstance(b, dict):
+        keys = set(a) & set(b)
+        if set(a) != set(b):
+            larger = max(len(a), len(b))
+            if name not in LIVE_COUNTS_DRIFTING_KEY_MAPS or len(keys) < LIVE_COUNTS_MIN_SHARED * larger:
+                return False
+        return all(_counts_close(a[k], b[k], k) for k in keys)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_counts_close(x, y, name) for x, y in zip(a, b))
+    return type(a) is type(b) and a == b
+
+
+def live_counts_equal(path, first, second):
+    try:
+        a, b = normalize(path, first), normalize(path, second)
+    except (ValueError, AttributeError, TypeError):
+        return False
+    return isinstance(a, dict) and isinstance(b, dict) and _counts_close(a, b, None)
+
+
 def comparator(template):
     """Body comparator for routes whose bodies move live between fetches
     (re-probed on a DIFF), or None for an ordinary route."""
@@ -380,6 +434,8 @@ def comparator(template):
         return log_tail_equal
     if template in LIVE_METRIC:
         return live_metric_equal
+    if template in LIVE_COUNTS:
+        return live_counts_equal
     return None
 
 
@@ -421,7 +477,7 @@ def probe(template, path, token, fetcher=fetch):
     """Fetch one path from both backends; (same: bool, report: str).
 
     Shape-only routes assert status + top-level keys once (values are
-    per-process and can never match). Volatile, log-tail and live-metric
+    per-process and can never match). Volatile, log-tail, live-metric and live-count
     routes compare with their own rule from the first fetch and, on a 200/200
     body DIFF, re-probe back-to-back up to REPROBE_ATTEMPTS total pairs so a
     live-numbers race can settle. Ordinary routes get one back-to-back

@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.55] - 2026-11-22
+
+### Changed
+
+- The live comparison that gates every Rust release now also tolerates live market prices and rolling
+  evaluation counts moving between two requests, while still failing on any change in structure or fixed fields.
+  This release also carries the market-data routes and public rate limiter first built as rust-0.9.54.
+
 ## [rust-0.9.54] - 2026-11-22
 
 ### Added
