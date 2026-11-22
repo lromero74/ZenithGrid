@@ -185,8 +185,10 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
     """
     Get ETH balance
 
-    Uses portfolio breakdown for CDP auth, individual accounts for HMAC auth.
-    Both methods are cached to reduce API calls.
+    Uses portfolio breakdown for CDP auth, falling back to the accounts list when
+    the breakdown has no ETH (it omits dust positions) or the lookup fails; HMAC
+    auth reads the accounts list directly. Values actually read are cached to
+    reduce API calls; a failed read returns 0.0 and is never cached.
 
     Unscoped callers (account_id=None) are cached under NO key at all — see the
     cross-user contamination note in get_accounts().
@@ -198,33 +200,37 @@ async def get_eth_balance(request_func: Callable, auth_type: str, account_id: Op
             return cached
 
     if auth_type == "cdp":
-        # Use portfolio breakdown for CDP
         try:
             breakdown = await get_portfolio_breakdown(request_func)
-            spot_positions = breakdown.get("spot_positions", [])
-            for pos in spot_positions:
+            for pos in breakdown.get("spot_positions", []):
                 if pos.get("asset") == "ETH":
                     balance = float(pos.get("available_to_trade_crypto", 0))
                     if cache_key is not None:
                         await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
                     return balance
         except Exception as e:
-            # A failed lookup must not masquerade as a real zero balance silently
-            logger.warning(f"ETH balance lookup failed (returning 0.0): {e}")
-        return 0.0
+            logger.warning(f"Portfolio endpoint failed for ETH balance: {e}. Falling back to get_accounts().")
+
+        # Breakdown lacks ETH (dust) or failed: read the accounts list instead
+        try:
+            accounts = await get_accounts(request_func, account_id=account_id)
+        except Exception as fallback_error:
+            logger.error(f"ETH balance fallback get_accounts() also failed (returning 0.0): {fallback_error}")
+            return 0.0
     else:
         # Use accounts for HMAC
         accounts = await get_accounts(request_func, account_id=account_id)
-        balance = 0.0
-        for account in accounts:
-            if account.get("currency") == "ETH":
-                available = account.get("available_balance", {})
-                balance = float(available.get("value", 0))
-                break
 
-        if cache_key is not None:
-            await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
-        return balance
+    balance = 0.0
+    for account in accounts:
+        if account.get("currency") == "ETH":
+            available = account.get("available_balance", {})
+            balance = float(available.get("value", 0))
+            break
+
+    if cache_key is not None:
+        await api_cache.set(cache_key, balance, BALANCE_CACHE_TTL)
+    return balance
 
 
 async def get_usd_balance(request_func: Callable, account_id: Optional[int] = None) -> float:
