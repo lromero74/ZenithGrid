@@ -753,3 +753,22 @@ class TestRobotsBlockedIndistinguishableFromDnsFailure:
             assert pol.robots_fetch_error == "Domain not found — check the URL for typos"
             assert pol.summary == "Domain unreachable: Domain not found — check the URL for typos"
             assert dataclasses.asdict(pol) == dataclasses.asdict(results[0])
+
+
+class TestRobotsMalformedUrl:
+    """Unparseable URLs return the DNS-failure policy instead of raising (was HTTP 500)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("url", ["http://[::1]:80@example.com/", "http://[::1/", "https://[bad"])
+    async def test_malformed_bracket_url_returns_unresolvable_policy(self, url):
+        patcher, MockClient, ctx = _mock_client([_resp(200)])
+        try:
+            policy = await check_robots_txt(url)
+        finally:
+            patcher.stop()
+        ctx.get.assert_not_called()
+        assert policy.robots_found is False
+        assert policy.rss_allowed is False
+        assert policy.scraping_allowed is False
+        assert policy.robots_fetch_error == "Domain not found — check the URL for typos"
+        assert policy.summary == "Domain unreachable: Domain not found — check the URL for typos"

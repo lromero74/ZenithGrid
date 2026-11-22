@@ -213,9 +213,14 @@ async def check_robots_txt(url: str) -> RobotsPolicy:
     - Fetch timeout/error → warn but allow with defaults
     - Content > 512KB → reject as invalid
     """
-    url = ensure_url_scheme(url)
-    domain = _extract_domain(url)
-    robots_url = _extract_robots_url(url)
+    try:
+        url = ensure_url_scheme(url)
+        domain = _extract_domain(url)
+        robots_url = _extract_robots_url(url)
+    except ValueError as exc:
+        # Unparseable URL (e.g. malformed bracketed host): same policy as DNS failure.
+        logger.warning("Unparseable URL for robots.txt check: %s", exc)
+        return _unresolvable_policy(url.split("//", 1)[-1].split("/")[0])
 
     try:
         response = await _fetch_robots_response(robots_url)
