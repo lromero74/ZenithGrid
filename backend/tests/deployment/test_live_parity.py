@@ -244,7 +244,7 @@ def sig(row_id, price=1.5, action="buy"):
 
 def test_log_tail_new_rows_on_one_side_pass():
     py = [sig(5), sig(4), sig(3)]
-    ru = [sig(7), sig(6), sig(5), sig(4)]
+    ru = [sig(7), sig(6), sig(5), sig(4), sig(3)]
     assert live_parity.log_tail_equal(SIGNALS, body(py), body(ru))
 
 
@@ -252,8 +252,51 @@ def test_log_tail_both_empty_pass():
     assert live_parity.log_tail_equal(SIGNALS, body([]), body([]))
 
 
-def test_log_tail_one_side_empty_passes():
-    assert live_parity.log_tail_equal(SIGNALS, body([]), body([sig(1)]))
+def test_log_tail_one_side_empty_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, body([]), body([sig(1)]))
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(1)]), body([]))
+    assert not live_parity.log_tail_equal(SIGNALS, body([sig(i) for i in range(50, 0, -1)]), body([]))
+
+
+def ids(*row_ids):
+    return body([sig(i) for i in row_ids])
+
+
+def test_log_tail_reversed_order_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, ids(5, 4, 3), ids(3, 4, 5))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(5, 4, 3), ids(4, 5, 3))
+
+
+def test_log_tail_one_sided_row_between_shared_rows_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, ids(9, 7, 5), ids(9, 8, 7, 5))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(9, 7, 5), ids(9, 7, 6, 5))
+
+
+def test_log_tail_sliding_full_page_passes():
+    py = list(range(50, 0, -1))
+    ru = list(range(56, 6, -1))
+    assert live_parity.log_tail_equal(SIGNALS, ids(*py), ids(*ru))
+    assert live_parity.log_tail_equal(SIGNALS, ids(*ru), ids(*py))
+
+
+def test_log_tail_limit_ignored_by_one_side_fails():
+    full = list(range(50, 0, -1))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(*full), ids(50))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(*full), ids(*full[:10]))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(50), ids(*full))
+
+
+def test_log_tail_older_rows_with_single_overlap_fails():
+    assert not live_parity.log_tail_equal(SIGNALS, ids(47, 46, 45, 44), ids(50, 49, 48, 47))
+    assert not live_parity.log_tail_equal(SIGNALS, ids(50, 49, 48, 47), ids(47, 46, 45, 44))
+
+
+def test_log_tail_head_extras_on_both_sides_fail():
+    assert not live_parity.log_tail_equal(SIGNALS, ids(9, 5, 4, 3), ids(8, 5, 4, 3))
+
+
+def test_log_tail_identical_lists_pass():
+    assert live_parity.log_tail_equal(SIGNALS, ids(5, 4, 3), ids(5, 4, 3))
 
 
 def test_log_tail_overlapping_row_mutated_fails():
@@ -294,7 +337,7 @@ def test_log_tail_row_without_id_fails():
 def test_unified_decision_logs_identity_includes_log_type():
     ai = {"log_type": "ai", "id": 7, "thinking": "a"}
     ind = {"log_type": "indicator", "id": 7, "thinking": "b"}
-    assert live_parity.log_tail_equal(DECISIONS, body([ai, ind]), body([ind, ai]))
+    assert live_parity.log_tail_equal(DECISIONS, body([ai, ind]), body([ai, ind]))
     clash = {"log_type": "indicator", "id": 7, "thinking": "CHANGED"}
     assert not live_parity.log_tail_equal(DECISIONS, body([ai, ind]), body([ai, clash]))
 
@@ -326,7 +369,7 @@ def test_observed_prod_decision_logs_tail_race_passes():
 def test_log_tail_probe_reprobes_disjoint_windows_then_passes():
     fetch = scripted([
         ((200, body([sig(1)])), (200, body([sig(9)]))),
-        ((200, body([sig(9), sig(1)])), (200, body([sig(9)]))),
+        ((200, body([sig(9), sig(1)])), (200, body([sig(9), sig(1)]))),
     ])
     same, report = live_parity.probe(SIGNALS, SIGNALS, "t", fetcher=fetch)
     assert same and "re-probe settled" in report
@@ -358,22 +401,40 @@ def test_live_metric_identical_passes():
     assert live_parity.live_metric_equal(BOTS, body([bot()]), body([bot()]))
 
 
-def test_live_metric_allow_listed_float_within_ten_percent_passes():
-    py = [bot(budget_utilization_percentage=39.75, trades_per_day=2.0)]
-    ru = [bot(budget_utilization_percentage=38.16, trades_per_day=2.1)]
-    assert live_parity.live_metric_equal(BOTS, body(py), body(ru))
-
-
-def test_live_metric_allow_listed_float_outside_ten_percent_fails():
-    py = [bot(total_pnl_btc=0.5)]
-    assert not live_parity.live_metric_equal(BOTS, body(py), body([bot(total_pnl_btc=0.6)]))
-
-
-def test_live_metric_each_allow_listed_field_gets_wide_tolerance():
-    for field in live_parity.LIVE_METRIC_FLOAT_FIELDS:
+def test_live_metric_price_derived_within_two_percent_passes():
+    for field in live_parity.LIVE_METRIC_PRICE_FIELDS:
         py, ru = bot(), bot()
-        py[field], ru[field] = 100.0, 104.0
+        py[field], ru[field] = 100.0, 101.5
         assert live_parity.live_metric_equal(BOTS, body([py]), body([ru])), field
+
+
+def test_live_metric_price_derived_five_percent_off_fails():
+    py = [bot(total_pnl_usd=40.0)]
+    assert not live_parity.live_metric_equal(BOTS, body(py), body([bot(total_pnl_usd=42.0)]))
+
+
+def test_live_metric_time_derived_one_percent_off_fails():
+    py = [bot(avg_daily_pnl_btc=0.001)]
+    assert not live_parity.live_metric_equal(BOTS, body(py), body([bot(avg_daily_pnl_btc=0.00101)]))
+
+
+def test_live_metric_time_derived_1e4_off_passes():
+    for field in live_parity.LIVE_METRIC_TIME_FIELDS:
+        py, ru = bot(), bot()
+        py[field], ru[field] = 100.0, 100.01
+        assert live_parity.live_metric_equal(BOTS, body([py]), body([ru])), field
+
+
+def test_live_metric_time_fields_do_not_get_price_tolerance():
+    for field in live_parity.LIVE_METRIC_TIME_FIELDS:
+        py, ru = bot(), bot()
+        py[field], ru[field] = 100.0, 101.5
+        assert not live_parity.live_metric_equal(BOTS, body([py]), body([ru])), field
+
+
+def test_observed_prod_total_pnl_btc_pair_passes():
+    py = [bot(total_pnl_btc=1.3083625286710149e-05)]
+    assert live_parity.live_metric_equal(BOTS, body(py), body([bot(total_pnl_btc=1.308362528671015e-05)]))
 
 
 def test_live_metric_non_allow_listed_float_difference_fails():
