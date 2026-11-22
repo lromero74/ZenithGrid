@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.53] - 2026-11-22
+
+### Changed
+
+- The Rust backend now decides in one place whether an account is a paper account, a Coinbase account or an
+  unsupported exchange, instead of each route doing it separately. An account on an unsupported exchange can no
+  longer be quietly treated as a Coinbase account. No change to the answers for the current accounts.
+
 ## [rust-0.9.52] - 2026-11-22
 
 ### Added

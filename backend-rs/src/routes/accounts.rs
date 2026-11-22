@@ -35,6 +35,7 @@ use chrono::NaiveDateTime;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
+use crate::account_client::{self, AccountClient, AccountRef};
 use crate::auth::{CurrentUser, require_permission};
 use crate::error::{ApiError, ApiResult};
 use crate::exchange;
@@ -610,19 +611,6 @@ async fn get_blacklist_liquidation_settings(
 /// Fee state is cached per account id (never just user id, never unscoped).
 static FEE_CACHE: LazyLock<exchange::FeeCache> = LazyLock::new(exchange::FeeCache::new);
 
-fn maybe_decrypt(val: &Option<String>, encryption_key: &str) -> ApiResult<Option<String>> {
-    let Some(v) = val else {
-        return Ok(None);
-    };
-    if v.is_empty() {
-        return Ok(None);
-    }
-    if v.starts_with("gAAAAA") {
-        return Ok(Some(crate::routes::mfa::decrypt_value(v, encryption_key)?));
-    }
-    Ok(Some(v.clone()))
-}
-
 async fn get_fee_summary(
     State(state): State<AppState>,
     user: CurrentUser,
@@ -646,29 +634,24 @@ async fn get_fee_summary(
     if let Some(cached) = FEE_CACHE.get(account.id) {
         return Ok(Json(cached));
     }
-    let creds: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT api_key_name, api_private_key FROM trading.accounts WHERE id = $1")
-            .bind(account.id)
-            .fetch_optional(&state.db)
-            .await?;
-    let (key_name, private_key) = creds.unwrap_or((None, None));
-    let credentials = exchange::Credentials::detect(
-        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
-        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
-        None,
-        None,
-    );
-    let Some(credentials) = credentials else {
-        return Err(ApiError::service_unavailable(
-            "Coinbase account missing API credentials. Please update in Settings.",
-        ));
+    // The gate above already admits only live Coinbase CEX rows, so the
+    // resolver yields `Coinbase` or `MissingCredentials` here; `Paper` and
+    // `Unsupported` cannot occur and map to the same "unavailable" body the
+    // gate returns.
+    let client = match account_client::resolve(&state, &account_ref(&account)).await? {
+        AccountClient::Coinbase(client) => client,
+        AccountClient::MissingCredentials => {
+            return Err(ApiError::service_unavailable(
+                "Coinbase account missing API credentials. Please update in Settings.",
+            ));
+        }
+        AccountClient::Paper | AccountClient::Unsupported(_) => {
+            return Ok(Json(json!({
+                "available": false,
+                "reason": "Fee tier is only available for live Coinbase accounts",
+            })));
+        }
     };
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
-    let client = exchange::CoinbaseClient::new(
-        credentials,
-        Some(account.id),
-        exchange::ReqwestTransport { client: http },
-    );
     match client.get_transaction_summary().await {
         Ok(res) => {
             let data = exchange::normalize_fee_summary(&res);
@@ -699,35 +682,6 @@ fn client_err(e: exchange::ExchangeError) -> ApiError {
     }
 }
 
-/// Signed client for one account, or `None` when the account holds no
-/// credentials (mirrors `get_exchange_client_for_account` returning `None`).
-async fn account_client(
-    state: &AppState,
-    account_id: i32,
-) -> ApiResult<Option<exchange::CoinbaseClient<exchange::ReqwestTransport>>> {
-    let creds: Option<(Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT api_key_name, api_private_key FROM trading.accounts WHERE id = $1")
-            .bind(account_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let (key_name, private_key) = creds.unwrap_or((None, None));
-    let credentials = exchange::Credentials::detect(
-        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
-        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
-        None,
-        None,
-    );
-    let Some(credentials) = credentials else {
-        return Ok(None);
-    };
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
-    Ok(Some(exchange::CoinbaseClient::new(
-        credentials,
-        Some(account_id),
-        exchange::ReqwestTransport { client: http },
-    )))
-}
-
 /// Parse a paper account's `paper_balances` JSON (`{"BTC": 1.0, ...}`,
 /// numbers or numeric strings) into wallet order, defaulting to the
 /// all-zero map Python uses when the column is empty.
@@ -745,42 +699,6 @@ fn paper_wallet(raw: Option<&str>) -> [f64; 5] {
         };
     }
     out
-}
-
-/// Unauthenticated public ticker mid-price (mirrors the
-/// `public_market_data.get_current_price` calls on the paper path of
-/// `get_account_balances`: any failure is an unhandled 500, like Python).
-async fn public_mid_price(product_id: &str) -> ApiResult<f64> {
-    // Price cache mirrors Python's `price_` keys (PRICE_CACHE_TTL) with the
-    // same negative-cache behavior on 404-class failures.
-    let cache = portfolio_cache::global();
-    let key = portfolio_cache::price_key(product_id);
-    if cache.is_not_found(&key) {
-        return Err(ApiError::internal(format!(
-            "public ticker {product_id} not found (negative cached)"
-        )));
-    }
-    if let Some(cached) = cache.get(&key) {
-        return Ok(cached);
-    }
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
-    let url = format!(
-        "{}/api/v3/brokerage/market/products/{product_id}/ticker",
-        exchange::BASE_URL
-    );
-    let resp = http.get(&url).send().await.map_err(ApiError::internal)?;
-    if !resp.status().is_success() {
-        cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
-        return Err(ApiError::internal(format!(
-            "public ticker {product_id} HTTP {}",
-            resp.status()
-        )));
-    }
-    let ticker: Value = resp.json().await.map_err(ApiError::internal)?;
-    let mid = exchange::ticker_mid_price(&ticker)
-        .ok_or_else(|| ApiError::internal(format!("public ticker {product_id} missing bid-ask")))?;
-    cache.set(key, mid, portfolio_cache::PRICE_TTL);
-    Ok(mid)
 }
 
 /// Open-position rows for the reserved-capital math.
@@ -857,6 +775,35 @@ async fn reserved_capital(db: &sqlx::PgPool, account_id: i32) -> ApiResult<([f64
 }
 
 /// GET /api/account/balances — port of `account_router.get_balances` /
+/// Columns `get_balances` needs to pick paper vs live and resolve a client.
+#[derive(sqlx::FromRow)]
+struct BalanceAccountRow {
+    id: i32,
+    is_paper_trading: Option<bool>,
+    paper_balances: Option<String>,
+    #[sqlx(rename = "type")]
+    account_type: String,
+    exchange: Option<String>,
+}
+
+fn balance_ref(a: &BalanceAccountRow) -> AccountRef<'_> {
+    AccountRef {
+        id: a.id,
+        account_type: &a.account_type,
+        exchange: a.exchange.as_deref(),
+        is_paper_trading: a.is_paper_trading == Some(true),
+    }
+}
+
+fn account_ref(a: &AccountRow) -> AccountRef<'_> {
+    AccountRef {
+        id: a.id,
+        account_type: &a.account_type,
+        exchange: a.exchange.as_deref(),
+        is_paper_trading: a.is_paper_trading == Some(true),
+    }
+}
+
 /// `portfolio_aggregate_service.get_account_balances`: explicit `account_id`
 /// must be accessible (owner or active member); the default is the owned
 /// first active CEX (never membership-shared); paper accounts read the
@@ -870,59 +817,70 @@ async fn get_balances(
     let mut p = Params::new(query.as_deref());
     let account_id = p.query_opt_int("account_id");
     p.finish()?;
-    let (id, paper, paper_balances): (i32, bool, Option<String>) = match account_id {
+    let acct: BalanceAccountRow = match account_id {
         Some(raw) => {
             let id = account_id_i32(Some(raw))?;
-            let row: Option<(i32, Option<bool>, Option<String>)> = sqlx::query_as(&format!(
-                "SELECT a.id, a.is_paper_trading, a.paper_balances FROM trading.accounts a \
-                 WHERE a.id = $1 AND {}",
+            let row: Option<BalanceAccountRow> = sqlx::query_as(&format!(
+                "SELECT a.id, a.is_paper_trading, a.paper_balances, a.type, a.exchange \
+                 FROM trading.accounts a WHERE a.id = $1 AND {}",
                 accessible_filter("$2")
             ))
             .bind(id)
             .bind(user.user.id)
             .fetch_optional(&state.db)
             .await?;
-            let Some((id, paper, balances)) = row else {
+            let Some(row) = row else {
                 return Err(ApiError::not_found("Account not found"));
             };
-            (id, paper.unwrap_or(false), balances)
+            row
         }
         None => {
-            let row: Option<(i32, Option<bool>, Option<String>)> = sqlx::query_as(
-                "SELECT a.id, a.is_paper_trading, a.paper_balances FROM trading.accounts a \
+            let row: Option<BalanceAccountRow> = sqlx::query_as(
+                "SELECT a.id, a.is_paper_trading, a.paper_balances, a.type, a.exchange \
+                 FROM trading.accounts a \
                  WHERE a.user_id = $1 AND a.type = 'cex' AND a.is_active \
                  ORDER BY a.is_default DESC, a.created_at LIMIT 1",
             )
             .bind(user.user.id)
             .fetch_optional(&state.db)
             .await?;
-            let Some((id, paper, balances)) = row else {
+            let Some(row) = row else {
                 return Err(ApiError::not_found("No active account found"));
             };
-            (id, paper.unwrap_or(false), balances)
+            row
         }
     };
+    let id = acct.id;
+    let paper = acct.is_paper_trading.unwrap_or(false);
 
     let cache = portfolio_cache::global();
     let wallet: [f64; 5];
     let current_price: f64;
     let btc_usd_price: f64;
     if paper {
-        wallet = paper_wallet(paper_balances.as_deref());
+        wallet = paper_wallet(acct.paper_balances.as_deref());
         // Independent reads — fan out (public prices are cacheable market
         // data shared by every account, like Python's `price_` keys).
-        let (eth_btc, btc_usd) =
-            tokio::join!(public_mid_price("ETH-BTC"), public_mid_price("BTC-USD"));
+        let (eth_btc, btc_usd) = tokio::join!(
+            account_client::public_mid_price("ETH-BTC"),
+            account_client::public_mid_price("BTC-USD")
+        );
         current_price = eth_btc?;
         btc_usd_price = btc_usd?;
     } else {
         // MUST use THIS account's client — never the user's default CEX
         // (mirrors the `get_exchange_client_for_account(db, account.id)`
         // call in `get_account_balances`).
-        let Some(client) = account_client(&state, id).await? else {
-            return Err(ApiError::service_unavailable(format!(
-                "No exchange client for account {id}"
-            )));
+        // Mapping: `MissingCredentials` and `Unsupported` (dex/other
+        // exchange) both keep the old "no client" 503; `Paper` is handled
+        // by the branch above and cannot reach here.
+        let client = match account_client::resolve(&state, &balance_ref(&acct)).await? {
+            AccountClient::Coinbase(client) => client,
+            _ => {
+                return Err(ApiError::service_unavailable(format!(
+                    "No exchange client for account {id}"
+                )));
+            }
         };
         // Independent balance/price reads — fan out through the portfolio
         // cache (60s TTLs, account-scoped keys, mirroring Python) so ~7
@@ -1312,20 +1270,25 @@ async fn get_aggregate_value(
     p.finish()?;
     if let Some(raw) = account_id {
         let id = account_id_i32(Some(raw))?;
-        let row: Option<(i32,)> = sqlx::query_as(&format!(
-            "SELECT a.id FROM trading.accounts a WHERE a.id = $1 AND {}",
+        let row: Option<BalanceAccountRow> = sqlx::query_as(&format!(
+            "SELECT a.id, a.is_paper_trading, a.paper_balances, a.type, a.exchange \
+             FROM trading.accounts a WHERE a.id = $1 AND {}",
             accessible_filter("$2")
         ))
         .bind(id)
         .bind(user.user.id)
         .fetch_optional(&state.db)
         .await?;
-        if row.is_none() {
+        let Some(row) = row else {
             return Err(ApiError::not_found("Account not found"));
-        }
-        return match account_client(&state, id).await? {
-            Some(client) => Ok(Json(build_aggregate_response(&client, &state.db, id).await)),
-            None => Ok(Json(empty_aggregate_response())),
+        };
+        // Mapping: every non-Coinbase outcome (`Paper`, `MissingCredentials`,
+        // `Unsupported`) keeps the old "clientless account" zeroed payload.
+        return match account_client::resolve(&state, &balance_ref(&row)).await? {
+            AccountClient::Coinbase(client) => {
+                Ok(Json(build_aggregate_response(&client, &state.db, id).await))
+            }
+            _ => Ok(Json(empty_aggregate_response())),
         };
     }
     // `get_user_paper_account`: owned paper only when no owned live CEX.
@@ -1337,53 +1300,57 @@ async fn get_aggregate_value(
     .fetch_optional(&state.db)
     .await?;
     if live.is_none() {
-        let paper: Option<(i32,)> = sqlx::query_as(
-            "SELECT id FROM trading.accounts WHERE user_id = $1 \
+        let paper: Option<BalanceAccountRow> = sqlx::query_as(
+            "SELECT id, is_paper_trading, paper_balances, type, exchange \
+             FROM trading.accounts WHERE user_id = $1 \
              AND is_paper_trading IS TRUE AND is_active LIMIT 1",
         )
         .bind(user.user.id)
         .fetch_optional(&state.db)
         .await?;
-        if let Some((pid,)) = paper {
-            return match account_client(&state, pid).await? {
-                Some(client) => Ok(Json(
-                    build_aggregate_response(&client, &state.db, pid).await,
+        if let Some(row) = paper {
+            // Same mapping as the explicit-account path above.
+            return match account_client::resolve(&state, &balance_ref(&row)).await? {
+                AccountClient::Coinbase(client) => Ok(Json(
+                    build_aggregate_response(&client, &state.db, row.id).await,
                 )),
-                None => Ok(Json(empty_aggregate_response())),
+                _ => Ok(Json(empty_aggregate_response())),
             };
         }
     }
     // `get_coinbase_from_db`: owned primary/default live CEX only.
-    let primary: Option<(i32, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, api_key_name, api_private_key FROM trading.accounts \
+    let primary: Option<BalanceAccountRow> = sqlx::query_as(
+        "SELECT id, is_paper_trading, paper_balances, type, exchange FROM trading.accounts \
          WHERE user_id = $1 AND type = 'cex' AND is_active AND is_paper_trading IS NOT TRUE \
          ORDER BY is_default DESC, created_at LIMIT 1",
     )
     .bind(user.user.id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((pid, key_name, private_key)) = primary else {
+    let Some(primary) = primary else {
         return Err(ApiError::service_unavailable(
             "No Coinbase account configured. Please add your API credentials in Settings.",
         ));
     };
-    let credentials = exchange::Credentials::detect(
-        maybe_decrypt(&key_name, &state.settings.encryption_key)?,
-        maybe_decrypt(&private_key, &state.settings.encryption_key)?,
-        None,
-        None,
-    );
-    let Some(credentials) = credentials else {
-        return Err(ApiError::service_unavailable(
-            "Coinbase account missing API credentials. Please update in Settings.",
-        ));
+    let pid = primary.id;
+    // Mapping: `MissingCredentials` keeps its 503; a non-Coinbase exchange
+    // (`Unsupported`) is not a "Coinbase account", so it gets the
+    // no-Coinbase-account 503 instead of being signed as Coinbase (the one
+    // intentional guard; no such row exists in prod). `Paper` is filtered
+    // out by the query.
+    let client = match account_client::resolve(&state, &balance_ref(&primary)).await? {
+        AccountClient::Coinbase(client) => client,
+        AccountClient::MissingCredentials => {
+            return Err(ApiError::service_unavailable(
+                "Coinbase account missing API credentials. Please update in Settings.",
+            ));
+        }
+        AccountClient::Paper | AccountClient::Unsupported(_) => {
+            return Err(ApiError::service_unavailable(
+                "No Coinbase account configured. Please add your API credentials in Settings.",
+            ));
+        }
     };
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
-    let client = exchange::CoinbaseClient::new(
-        credentials,
-        Some(pid),
-        exchange::ReqwestTransport { client: http },
-    );
     Ok(Json(
         build_aggregate_response(&client, &state.db, pid).await,
     ))
@@ -3041,26 +3008,6 @@ async fn update_rebalance_settings(
     Ok(Json(rebalance_response_json(&a)))
 }
 
-/// Public (unsigned) product catalog through the shared 1h
-/// `public_all_products` cache (mirrors `public_market_data.list_products`).
-async fn public_products() -> ApiResult<Vec<Value>> {
-    let cache = portfolio_cache::global();
-    let key = portfolio_cache::products_key();
-    if let Some(Value::Array(cached)) = cache.get_body(&key) {
-        return Ok(cached);
-    }
-    let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
-    let products = crate::stream::service::fetch_products(&http, exchange::BASE_URL)
-        .await
-        .map_err(ApiError::internal)?;
-    cache.set_body(
-        &key,
-        Value::Array(products.clone()),
-        portfolio_cache::PRODUCTS_TTL,
-    );
-    Ok(products)
-}
-
 /// Balances for the dust list: paper from the DB, live via THIS account's
 /// client. `None` = Python's outer `try` failed (empty dust list).
 async fn dust_balances(state: &AppState, a: &AccountRow) -> Option<dust_sweep::Balances> {
@@ -3074,11 +3021,13 @@ async fn dust_balances(state: &AppState, a: &AccountRow) -> Option<dust_sweep::B
                 .flatten();
         return dust_sweep::paper_balances(raw.as_deref());
     }
-    if a.account_type != "cex" {
-        return Some(Vec::new());
-    }
-    match account_client(state, a.id).await {
-        Ok(Some(client)) => Some(dust_sweep::fetch_live_balances(&client, a.id).await),
+    // Mapping: only a Coinbase client yields live balances; non-CEX
+    // (`Unsupported`), missing credentials and a failed resolve all keep the
+    // old empty list (Python's broad `except` leaves `balances = {}`).
+    match account_client::resolve(state, &account_ref(a)).await {
+        Ok(AccountClient::Coinbase(client)) => {
+            Some(dust_sweep::fetch_live_balances(&client, a.id).await)
+        }
         _ => Some(Vec::new()),
     }
 }
@@ -3105,7 +3054,7 @@ async fn dust_rows(state: &AppState, a: &AccountRow) -> Vec<Value> {
     if coins.is_empty() {
         return Vec::new();
     }
-    let Ok(products) = public_products().await else {
+    let Ok(products) = account_client::public_products().await else {
         return Vec::new();
     };
     let Some(prices) = dust_sweep::bulk_prices(&products) else {

@@ -4,6 +4,7 @@
 //! differential suite in `parity/`.
 
 pub mod access;
+pub mod account_client;
 pub mod auth;
 pub mod blacklist;
 pub mod bot_telemetry;
