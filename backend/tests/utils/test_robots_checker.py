@@ -23,6 +23,21 @@ from app.utils.robots_checker import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Resolve every hostname to a public IP unless a test overrides it (no network)."""
+    import ipaddress
+
+    def fake(host, *a, **k):
+        try:  # IP literals resolve to themselves, like the real resolver
+            ipaddress.ip_address(host)
+            return [(2, 1, 6, "", (host, 0))]
+        except ValueError:
+            return [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+    monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", fake)
+
+
 # ---------------------------------------------------------------------------
 # _friendly_error
 # ---------------------------------------------------------------------------
@@ -535,3 +550,225 @@ class TestCheckRobotsTxt:
         assert policy.robots_fetch_error == "HTTP 403"
         assert policy.rss_allowed is True
         assert policy.scraping_allowed is True
+
+
+# ---------------------------------------------------------------------------
+# SSRF protection
+# ---------------------------------------------------------------------------
+
+
+def _resp(status, text="", location=None):
+    r = MagicMock()
+    r.status_code = status
+    r.text = text
+    r.headers = {"Location": location} if location else {}
+    return r
+
+
+def _mock_client(responses):
+    """Patch httpx.AsyncClient; returns (patcher, ctx) with ctx.get side-effected."""
+    patcher = patch("app.utils.robots_checker.httpx.AsyncClient")
+    MockClient = patcher.start()
+    ctx = AsyncMock()
+    ctx.get = AsyncMock(side_effect=responses)
+    MockClient.return_value.__aenter__ = AsyncMock(return_value=ctx)
+    MockClient.return_value.__aexit__ = AsyncMock(return_value=False)
+    return patcher, MockClient, ctx
+
+
+class TestRobotsSsrf:
+    """check_robots_txt must never fetch internal/non-http targets."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("url", [
+        "http://127.0.0.1/feed",
+        "http://localhost/feed",
+        "http://10.0.0.5/feed",
+        "http://192.168.1.10:8080/feed",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/feed",
+        "ftp://example.com/feed",
+        "file:///etc/passwd",
+    ])
+    async def test_internal_or_bad_scheme_url_not_fetched(self, url):
+        patcher, MockClient, ctx = _mock_client([_resp(200, "User-agent: *\nAllow: /")])
+        try:
+            policy = await check_robots_txt(url)
+        finally:
+            patcher.stop()
+        ctx.get.assert_not_called()
+        assert policy.robots_found is False
+        assert policy.rss_allowed is False
+        assert policy.scraping_allowed is False
+        assert "Domain not found" in policy.robots_fetch_error
+        assert "127.0.0.1" not in policy.summary and "10.0.0.5" not in policy.summary
+
+    @pytest.mark.asyncio
+    async def test_hostname_resolving_to_private_ip_not_fetched(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.utils.url_utils.socket.getaddrinfo",
+            lambda host, *a, **k: [(2, 1, 6, "", ("10.1.2.3", 0))],
+        )
+        patcher, MockClient, ctx = _mock_client([_resp(200)])
+        try:
+            policy = await check_robots_txt("https://evil.example.com/feed")
+        finally:
+            patcher.stop()
+        ctx.get.assert_not_called()
+        assert policy.rss_allowed is False
+        assert "10.1.2.3" not in (policy.robots_fetch_error or "")
+        assert "10.1.2.3" not in policy.summary
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_metadata_blocked_after_first_hop(self):
+        patcher, MockClient, ctx = _mock_client(
+            [_resp(302, location="http://169.254.169.254/latest/meta-data")]
+        )
+        try:
+            policy = await check_robots_txt("https://public.example.com/feed")
+        finally:
+            patcher.stop()
+        assert ctx.get.await_count == 1
+        assert MockClient.call_args.kwargs["follow_redirects"] is False
+        assert policy.rss_allowed is False
+        assert "169.254" not in policy.summary
+
+    @pytest.mark.asyncio
+    async def test_redirect_chain_over_limit_stops(self):
+        patcher, MockClient, ctx = _mock_client(
+            [_resp(302, location="https://hop.example.com/robots.txt")] * 20
+        )
+        try:
+            policy = await check_robots_txt("https://public.example.com/feed")
+        finally:
+            patcher.stop()
+        assert ctx.get.await_count == 6  # initial + 5 hops
+        assert policy.rss_allowed is False
+
+    @pytest.mark.asyncio
+    async def test_redirect_without_location_blocked(self):
+        patcher, MockClient, ctx = _mock_client([_resp(302)])
+        try:
+            policy = await check_robots_txt("https://public.example.com/feed")
+        finally:
+            patcher.stop()
+        assert policy.rss_allowed is False
+
+    @pytest.mark.asyncio
+    async def test_legit_redirect_to_public_host_followed_and_parsed(self):
+        patcher, MockClient, ctx = _mock_client([
+            _resp(301, location="https://www.example.org/robots.txt"),
+            _resp(200, "User-agent: *\nDisallow: /feed\nCrawl-delay: 3\n"),
+        ])
+        try:
+            policy = await check_robots_txt("https://example.org/feed")
+        finally:
+            patcher.stop()
+        assert [c.args[0] for c in ctx.get.await_args_list] == [
+            "https://example.org/robots.txt",
+            "https://www.example.org/robots.txt",
+        ]
+        assert policy.robots_found is True
+        assert policy.crawl_delay_seconds == 3
+
+    @pytest.mark.asyncio
+    async def test_relative_redirect_resolved_against_current_url(self):
+        patcher, MockClient, ctx = _mock_client([
+            _resp(302, location="/other/robots.txt"),
+            _resp(404),
+        ])
+        try:
+            policy = await check_robots_txt("https://example.org/feed")
+        finally:
+            patcher.stop()
+        assert ctx.get.await_args_list[1].args[0] == "https://example.org/other/robots.txt"
+        assert policy.rss_allowed is True
+
+    @pytest.mark.asyncio
+    async def test_dns_failure_keeps_friendly_domain_not_found(self, monkeypatch):
+        import socket
+
+        def boom(*a, **k):
+            raise socket.gaierror("nope")
+        monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", boom)
+        patcher, MockClient, ctx = _mock_client([_resp(200)])
+        try:
+            policy = await check_robots_txt("https://typo-domain.example")
+        finally:
+            patcher.stop()
+        ctx.get.assert_not_called()
+        assert "Domain not found" in policy.robots_fetch_error
+        assert policy.rss_allowed is False
+
+
+class TestRobotsBlockedIndistinguishableFromDnsFailure:
+    """Blocked targets must equal the DNS-failure policy field for field (no oracle)."""
+
+    @pytest.mark.asyncio
+    async def test_blocked_policies_equal_dns_failure_policy(self, monkeypatch):
+        import dataclasses
+        import socket
+
+        def boom(*a, **k):
+            raise socket.gaierror("nope")
+        monkeypatch.setattr("app.utils.url_utils.socket.getaddrinfo", boom)
+        dns = dataclasses.asdict(await check_robots_txt("https://same.example"))
+
+        monkeypatch.undo()
+        monkeypatch.setattr(
+            "app.utils.url_utils.socket.getaddrinfo",
+            lambda host, *a, **k: [(2, 1, 6, "", ("100.100.100.100", 0))],
+        )
+        patcher, MockClient, ctx = _mock_client([
+            _resp(302, location="http://169.254.169.254/x"), _resp(200),
+        ])
+        try:
+            blocked = [
+                await check_robots_txt("https://same.example"),  # resolves to CGNAT
+                await check_robots_txt("http://127.0.0.1"),
+                await check_robots_txt("file:///etc/passwd"),
+            ]
+        finally:
+            patcher.stop()
+        for pol in blocked:
+            d = dataclasses.asdict(pol)
+            d["domain"] = dns["domain"]
+            assert d == dns
+
+    @pytest.mark.asyncio
+    async def test_redirect_and_too_many_hops_equal_dns_failure_policy(self):
+        import dataclasses
+        results = []
+        for responses in (
+            [_resp(302, location="http://10.0.0.1/")],
+            [_resp(302, location="https://h.example/robots.txt")] * 20,
+            [_resp(302)],
+        ):
+            patcher, MockClient, ctx = _mock_client(responses)
+            try:
+                results.append(await check_robots_txt("https://x.example"))
+            finally:
+                patcher.stop()
+        for pol in results:
+            assert pol.robots_fetch_error == "Domain not found — check the URL for typos"
+            assert pol.summary == "Domain unreachable: Domain not found — check the URL for typos"
+            assert dataclasses.asdict(pol) == dataclasses.asdict(results[0])
+
+
+class TestRobotsMalformedUrl:
+    """Unparseable URLs return the DNS-failure policy instead of raising (was HTTP 500)."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("url", ["http://[::1]:80@example.com/", "http://[::1/", "https://[bad"])
+    async def test_malformed_bracket_url_returns_unresolvable_policy(self, url):
+        patcher, MockClient, ctx = _mock_client([_resp(200)])
+        try:
+            policy = await check_robots_txt(url)
+        finally:
+            patcher.stop()
+        ctx.get.assert_not_called()
+        assert policy.robots_found is False
+        assert policy.rss_allowed is False
+        assert policy.scraping_allowed is False
+        assert policy.robots_fetch_error == "Domain not found — check the URL for typos"
+        assert policy.summary == "Domain unreachable: Domain not found — check the URL for typos"
