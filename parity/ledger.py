@@ -155,12 +155,12 @@ PYTHON_ONLY = {
     "GET /api/products",  # STAY 2026-10-09 (T-cert-products): product listing+filter, tradeable-only
     "GET /api/coins",
     "GET /api/orderbook/{product_id}",
-    # GET /api/coin-icons/{symbol}: live CoinCap fetch + on-disk icon cache.
-    "GET /api/coin-icons/{symbol}",
+    # (GET /api/coin-icons/{symbol} moved to Rust: shared disk icon cache + recorded-transport
+    # fetch tests, parity/test_coin_icons.py.)
     # Batch B (2026-10-02): market-stream health/warmup (Valkey read) and
     # product-precision (re-reads product_precision.json per request, so it
     # never goes stale) moved to Rust; shutdown/pair-monitor/monitor routes
-    # and coin-icons stay python-side (in-process singletons / network).
+    # stay python-side (in-process singletons / network).
     # System batch (2026-10-01): remainder that stays python-side.
     # POST /api/automation/rules/{rule_id}/test evaluates the rule against a
     # live signed exchange client (get_exchange_client_for_account) and may

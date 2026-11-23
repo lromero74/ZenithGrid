@@ -33,6 +33,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 hmac = "0.13.0"
+md-5 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 jsonwebtoken = "9"
 mimalloc = "0.1.52"

@@ -18,6 +18,7 @@ pub mod automation;
 pub mod blacklist;
 pub mod bots;
 pub mod chat;
+pub mod coin_icons;
 pub mod donations;
 pub mod dust_sweep;
 pub mod friends;
@@ -54,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .merge(automation::router())
         .merge(blacklist::router())
         .merge(chat::router())
+        .merge(coin_icons::router())
         .merge(friends::router())
         .merge(bots::router())
         .merge(perps::router())
@@ -107,12 +109,12 @@ fn unrouted_response(status: axum::http::StatusCode, detail: &str) -> axum::resp
 }
 
 /// Starlette's 404 for an unknown path.
-async fn unrouted() -> axum::response::Response {
+pub(crate) async fn unrouted() -> axum::response::Response {
     unrouted_response(axum::http::StatusCode::NOT_FOUND, "Not Found")
 }
 
 /// Starlette's 405 for a known path with an unsupported method.
-async fn method_not_allowed() -> axum::response::Response {
+pub(crate) async fn method_not_allowed() -> axum::response::Response {
     unrouted_response(
         axum::http::StatusCode::METHOD_NOT_ALLOWED,
         "Method Not Allowed",

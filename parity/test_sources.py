@@ -9,7 +9,6 @@ see parity/ledger.py PYTHON_ONLY):
   GET /api/orderbook/{product_id} (live
   signed/public exchange client; parity has no network so green proves
   nothing live)
-- GET /api/coin-icons/{symbol} (live CoinCap fetch + disk cache)
 - GET /api/market-stream/health + /warmup (Redis-published trader state;
   backend-rs has no Redis client)
 - GET /api/product-precision/{product_id} (runtime-mutated JSON file
