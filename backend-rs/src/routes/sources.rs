@@ -6,7 +6,7 @@
 //!   exchange client or Redis, so all seven are portable. The network-bound
 //!   siblings (`POST /api/sources/add`, `/check-robots`, every
 //!   `/api/ticker|prices|/candles|/products|/coins|/orderbook|/market/*`
-//!   route, `/api/coin-icons/*`, `/api/market-stream/*`,
+//!   route, `/api/market-stream/*`,
 //!   `/api/product-precision/*`) stay python-side — see PYTHON_ONLY.
 //! - Listings run the same SQL as Python (`is_enabled IS TRUE`, optional
 //!   `type` filter only when non-empty, `ORDER BY type, name`); a missing

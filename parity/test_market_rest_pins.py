@@ -1,12 +1,12 @@
 """Certification: remaining market reads stay Python (T-cert-market-rest).
 
-GET /api/coins, GET /api/orderbook/{product_id} and
-GET /api/coin-icons/{symbol} are PYTHON_ONLY: live Coinbase/CoinCap
-network behind every call, so parity (which blocks network) could never
-prove a port live. Their exclusion from parity is deliberate and
+GET /api/coins and GET /api/orderbook/{product_id} are PYTHON_ONLY: live
+Coinbase network behind every call, so parity (which blocks network) could
+never prove a port live. Their exclusion from parity is deliberate and
 documented in test_sources.py — not an oversight. Unit-level pins exist
-(TestGetUniqueCoins/TestGetOrderbook/test_coin_icons_router.py, all
-green); none places an order, so none is TRADING_PATH.
+(TestGetUniqueCoins/TestGetOrderbook, all green); none places an order, so
+none is TRADING_PATH. (GET /api/coin-icons/{symbol} moved to Rust: see
+test_coin_icons.py.)
 
 Static only (no servers): set membership in parity/ledger.py, exclusion
 documentation, and flags in the committed ledger.
@@ -20,7 +20,6 @@ import ledger
 MARKET_REST = {
     "GET /api/coins",
     "GET /api/orderbook/{product_id}",
-    "GET /api/coin-icons/{symbol}",
 }
 
 _HERE = Path(__file__).resolve().parent

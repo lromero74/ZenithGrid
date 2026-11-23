@@ -4682,6 +4682,7 @@ dependencies = [
  "http-body-util",
  "image",
  "jsonwebtoken",
+ "md-5 0.10.6",
  "mimalloc",
  "qrcode",
  "rand 0.10.3",

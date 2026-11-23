@@ -2,7 +2,7 @@
 
 Covers backend-rs/src/routes/ops_meta.rs. Held python-side (ledger PYTHON_ONLY):
 shutdown trio, pair-monitor status/sync, monitor start/stop (in-process
-singletons of the web process) and coin-icons (CoinCap network + disk cache).
+singletons of the web process).
 
 The session harness points REDIS_URL at an unreachable port, so the stream
 health scenarios use a module-level pair whose backends both read one
