@@ -1,0 +1,7 @@
+[Unit]
+Description=Recycle zenith-box only when podman exec is broken (dnf-update desync guard)
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/zenithgrid-container-guard.sh
+TimeoutStartSec=150
