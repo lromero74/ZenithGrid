@@ -1427,12 +1427,13 @@ async fn trading_pairs(
     product_ids: &Option<Value>,
     product_id: &Option<String>,
 ) -> Vec<String> {
-    let junction: Vec<(String,)> =
-        sqlx::query_as("SELECT product_id FROM trading.bot_products WHERE bot_id = $1")
-            .bind(bot_id)
-            .fetch_all(db)
-            .await
-            .unwrap_or_default();
+    let junction: Vec<(String,)> = sqlx::query_as(
+        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 ORDER BY product_id",
+    )
+    .bind(bot_id)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
     let junction_pairs: Vec<String> = junction
         .into_iter()
         .map(|(p,)| p)
@@ -1447,9 +1448,9 @@ async fn trading_pairs(
             .collect(),
         _ => Vec::new(),
     };
-    // Junction index order is alphabetical, not configured order (same
-    // helper as the bots list route).
-    let junction_pairs = crate::routes::bots::order_junction_pairs(junction_pairs, &configured);
+    // Junction rows arrive in product_id order (ORDER BY in the SQL above);
+    // Python reads heap order, which is undefined — the live smoke compares
+    // product_ids unordered for this route.
     if !junction_pairs.is_empty() {
         if configured.is_empty()
             && let Some(single) = product_id

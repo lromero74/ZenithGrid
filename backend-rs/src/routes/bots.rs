@@ -278,38 +278,17 @@ async fn writable_bot(state: &AppState, user_id: i32, bot_id: i64) -> ApiResult<
 
 /// Junction-table pairs for a bot (may be empty).
 async fn bot_junction_pairs(state: &AppState, bot_id: i32) -> ApiResult<Vec<String>> {
-    let rows: Vec<(String,)> =
-        sqlx::query_as("SELECT product_id FROM trading.bot_products WHERE bot_id = $1")
-            .bind(bot_id)
-            .fetch_all(&state.db)
-            .await?;
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 ORDER BY product_id",
+    )
+    .bind(bot_id)
+    .fetch_all(&state.db)
+    .await?;
     Ok(rows
         .into_iter()
         .map(|(p,)| p)
         .filter(|p| !p.is_empty())
         .collect())
-}
-
-/// Junction rows have no position column, so a raw SELECT returns index
-/// order (alphabetical via the (bot_id, product_id) unique index) while
-/// Python returns the bot's configured order. Stable-sort junction rows by
-/// their JSON position; rows absent from the JSON keep DB order at the end.
-/// Only the JSON-configured path is ordered — legacy single-product bots
-/// keep DB order, exactly like Python.
-pub(crate) fn order_junction_pairs(
-    mut junction: Vec<String>,
-    configured: &[String],
-) -> Vec<String> {
-    if configured.is_empty() {
-        return junction;
-    }
-    junction.sort_by_key(|p| {
-        configured
-            .iter()
-            .position(|c| c.as_str() == p.as_str())
-            .unwrap_or(usize::MAX)
-    });
-    junction
 }
 
 fn str_list(value: &Option<Value>) -> Vec<String> {
@@ -339,10 +318,10 @@ fn rquote_of(pair: &str) -> Option<String> {
 /// `Bot.get_trading_pairs` (junction-aware; never invents a default).
 fn trading_pairs(junction: &[String], row: &BotRow) -> Vec<String> {
     if !junction.is_empty() {
+        // Junction rows arrive in product_id order (ORDER BY in the SQL);
+        // Python reads heap order, which is undefined — the live smoke
+        // compares product_ids unordered for this route.
         let mut configured = str_list(&row.product_ids);
-        // Junction index order is alphabetical, not configured order (keep
-        // DB order for legacy single-product bots, exactly like Python).
-        let junction: Vec<String> = order_junction_pairs(junction.to_vec(), &configured);
         if configured.is_empty()
             && let Some(pid) = row.product_id.as_deref()
             && !pid.is_empty()
@@ -4904,22 +4883,13 @@ mod junction_order_tests {
     }
 
     #[test]
-    fn junction_follows_configured_order_not_index_order() {
-        // Junction rows arrive in index (alphabetical) order; Python
-        // returns the bot's configured order, so the port must too.
-        let junction = vec![
-            "AAVE-BTC".to_string(),
-            "ETH-BTC".to_string(),
-            "SOL-BTC".to_string(),
-        ];
-        let row = bot_row(
-            Some(json!(["ETH-BTC", "SOL-BTC", "AAVE-BTC"])),
-            Some("ETH-BTC"),
-        );
-        assert_eq!(
-            trading_pairs(&junction, &row),
-            vec!["ETH-BTC", "SOL-BTC", "AAVE-BTC"]
-        );
+    fn junction_order_passes_through_unchanged() {
+        // Junction rows arrive in product_id order (ORDER BY in the SQL);
+        // the function must not reorder — Python reads heap order, which
+        // is undefined, so the live smoke compares product_ids unordered.
+        let junction = vec!["SOL-BTC".to_string(), "ETH-BTC".to_string()];
+        let row = bot_row(Some(json!(["ETH-BTC", "SOL-BTC"])), Some("ETH-BTC"));
+        assert_eq!(trading_pairs(&junction, &row), vec!["SOL-BTC", "ETH-BTC"]);
     }
 
     #[test]

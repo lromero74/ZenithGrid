@@ -1,6 +1,7 @@
 //! HTTP-level test for `GET /api/accounts/{id}/bots` product_ids ordering:
-//! junction rows arrive in index (alphabetical) order, but both backends
-//! must return the bot's configured order (live smoke caught Rust sorted).
+//! junction rows arrive in product_id order (ORDER BY in the SQL).
+//! Python reads undefined heap order, so the live smoke compares
+//! product_ids unordered for this route; this pins Rust's explicit order.
 
 mod pg;
 
@@ -73,9 +74,10 @@ async fn junction_order_follows_configured_order() {
     let pg = start_postgres().await;
     exec(&pg.pool, "INSERT INTO auth.users (id, email, hashed_password, is_active) VALUES (7, 'o@example.com', 'x', true)").await;
     exec(&pg.pool, "INSERT INTO trading.accounts (id, user_id, name, type, is_active, exchange) VALUES (10, 7, 'main', 'cex', true, 'coinbase')").await;
-    // Configured order is ETH, SOL, DOGE (deliberately non-alphabetical);
-    // junction rows are inserted in the opposite order to prove the
-    // response follows configuration, not index order.
+    // Junction rows are inserted in non-alphabetical order; the response
+    // follows the SQL ORDER BY product_id (deterministic and explicit),
+    // while Python reads undefined heap order — the live smoke compares
+    // product_ids unordered for this route.
     exec(&pg.pool, "INSERT INTO trading.bots (id, account_id, exchange_type, product_id, product_ids) VALUES (1, 10, 'cex', 'ETH-BTC', '[\"ETH-BTC\", \"SOL-BTC\", \"DOGE-BTC\"]')").await;
     exec(&pg.pool, "INSERT INTO trading.bot_products (id, bot_id, product_id) VALUES (1, 1, 'DOGE-BTC'), (2, 1, 'SOL-BTC'), (3, 1, 'ETH-BTC')").await;
     let t = token(7);
@@ -94,6 +96,6 @@ async fn junction_order_follows_configured_order() {
     assert_eq!(bots.len(), 1);
     assert_eq!(
         bots[0]["product_ids"],
-        json!(["ETH-BTC", "SOL-BTC", "DOGE-BTC"])
+        json!(["DOGE-BTC", "ETH-BTC", "SOL-BTC"])
     );
 }
