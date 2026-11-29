@@ -85,3 +85,12 @@ def test_put_missing_account_id(pair):
 def test_put_bad_body(pair, body):
     req(pair, {"account_id": seed.USER_ACCOUNT}, seed.USER_ID,
         json_body=body).assert_same()
+
+
+@pytest.mark.covers(PUT)
+def test_put_auth_check_precedes_value_validation(pair):
+    # NO-GO fix (T-rust-softblock-put): an outsider sending n=-1 gets the
+    # manager 403, not the value 422 (Python checks scope first).
+    r = req(pair, {"account_id": seed.USER_ACCOUNT}, seed.OTHER_ID,
+            json_body={"enabled": True, "n": -1}).assert_same()
+    assert r.py.status == 403
