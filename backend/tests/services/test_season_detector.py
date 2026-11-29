@@ -559,3 +559,70 @@ class TestGetSeasonalityStatus:
             await get_seasonality_status(force_refresh=True)
 
         assert mock_dom.await_count == 2
+
+
+# Cache-first inputs: season_detector reads the metrics cache (stale allowed) and
+# calls the live CoinGecko/alternative.me fetchers only on a miss.
+from app.services import season_detector as sd_mod  # noqa: E402
+
+
+class TestCachedSeasonInputs:
+    def test_fear_greed_from_cache_data_value(self):
+        with patch("app.services.season_detector.load_fear_greed_cache",
+                   return_value={"data": {"value": 23}}):
+            assert sd_mod.cached_fear_greed() == 23
+
+    def test_fear_greed_none_when_cache_missing(self):
+        with patch("app.services.season_detector.load_fear_greed_cache", return_value=None):
+            assert sd_mod.cached_fear_greed() is None
+
+    def test_dominance_from_cache(self):
+        with patch("app.services.season_detector.load_btc_dominance_cache",
+                   return_value={"btc_dominance": 54.3}):
+            assert sd_mod.cached_btc_dominance() == 54.3
+
+    def test_ath_derived_from_cached_price_with_live_formulas(self):
+        # Same formulas as the live fetch_ath_data: unrounded, from current price and ATH.
+        with patch("app.services.season_detector.load_ath_cache",
+                   return_value={"current_price": 60003.33, "ath": 100000.0, "days_since_ath": 400}):
+            view = sd_mod.cached_ath_data()
+        assert view["drawdown_pct"] == pytest.approx(39.996670)
+        assert view["recovery_pct"] == pytest.approx(60.00333)
+        assert view["days_since_ath"] == 400
+
+    def test_boundary_39_996_does_not_reach_40(self):
+        # Rounded cache values would read 40.00 and flip a >=40 signal; the live view says 39.996.
+        with patch("app.services.season_detector.load_ath_cache",
+                   return_value={"current_price": 60004.0, "ath": 100000.0, "days_since_ath": 1}):
+            view = sd_mod.cached_ath_data()
+        assert view["drawdown_pct"] < 40.0
+
+    def test_ath_none_when_price_or_ath_missing_or_zero(self):
+        for cached in ({"days_since_ath": 1}, {"current_price": 60000.0, "ath": 0, "days_since_ath": 1},
+                       {"current_price": 0, "ath": 100000.0, "days_since_ath": 1}):
+            with patch("app.services.season_detector.load_ath_cache", return_value=cached):
+                assert sd_mod.cached_ath_data() is None, cached
+
+    def test_ath_none_when_cache_missing(self):
+        with patch("app.services.season_detector.load_ath_cache", return_value=None):
+            assert sd_mod.cached_ath_data() is None
+
+    @pytest.mark.asyncio
+    async def test_current_season_uses_cache_and_skips_live_fetch(self):
+        live_fg = AsyncMock(return_value=99)
+        live_ath = AsyncMock(return_value=None)
+        live_dom = AsyncMock(return_value=1.0)
+        with patch("app.services.season_detector.load_fear_greed_cache",
+                   return_value={"data": {"value": 23}}), \
+             patch("app.services.season_detector.load_ath_cache",
+                   return_value={"current_price": 64500.0, "ath": 100000.0, "days_since_ath": 400}), \
+             patch("app.services.season_detector.load_btc_dominance_cache",
+                   return_value={"btc_dominance": 54.3}), \
+             patch("app.services.season_detector.fetch_fear_greed", live_fg), \
+             patch("app.services.season_detector.fetch_ath_data", live_ath), \
+             patch("app.services.season_detector.fetch_btc_dominance", live_dom):
+            info = await sd_mod.get_current_season()
+        live_fg.assert_not_awaited()
+        live_ath.assert_not_awaited()
+        live_dom.assert_not_awaited()
+        assert info is not None
