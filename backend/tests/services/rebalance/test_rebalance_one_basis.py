@@ -75,3 +75,86 @@ def test_monitor_aggregate_is_the_status_screen_basis():
     assert agg["eth_pct"] == status["current_eth_pct"]
     assert agg["usdc_pct"] == status["current_usdc_pct"]
     assert agg["total_value_usd"] == status["total_value_usd"]
+
+
+def test_acct3_like_monitor_path_matches_status_and_sizes_from_shared_basis():
+    """End-to-end (balances -> monitor drift -> plan_trades) on an acct-3-shaped paper account:
+    BTC + USDC free, an altcoin (DOGE) held by an open USDC position at market value != cost."""
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock, patch
+
+    from app.services.rebalance.rebalance_monitor import RebalanceMonitor, drift_views
+    from app.services.rebalance.rebalance_planning import plan_trades
+
+    prices = {"BTC-USD": 59_961.0, "ETH-USD": 1_800.0, "USDC-USD": 1.0, "USDT-USD": 1.0}
+    account = _account(
+        id=3, is_paper_trading=True,
+        rebalance_target_usd_pct=0.0, rebalance_target_btc_pct=30.0,
+        rebalance_target_eth_pct=0.0, rebalance_target_usdc_pct=70.0,
+        rebalance_drift_threshold_pct=5.0, rebalance_min_trade_pct=1.0,
+        paper_balances=json.dumps({"USD": 4.94, "BTC": 0.0046, "ETH": 0.0, "USDC": 204.405, "DOGE": 500.0}),
+    )
+    position = MagicMock()
+    position.product_id = "DOGE-USDC"
+    position.total_base_acquired = 500.0   # held by the position, market 0.20 vs cost 80
+    position.total_quote_spent = 80.0
+    db = AsyncMock()
+    listing = [{"product_id": "DOGE-USDC", "price": "0.2"}, {"product_id": "BTC-USDC", "price": "59961"}]
+
+    async def run():
+        with patch("app.services.rebalance.rebalance_basis._get_open_positions",
+                   AsyncMock(return_value=[position])), \
+             patch("app.coinbase_api.public_market_data.list_products", AsyncMock(return_value=listing)):
+            shared = await RebalanceMonitor()._drift_balances(db, account, None, prices)
+        return shared
+
+    shared = asyncio.run(run())
+    min_balances = {"USD": 0.0, "BTC": 0.0, "ETH": 0.0, "USDC": 0.0}
+    agg_current, aggregate = drift_views(account, shared, min_balances, prices)
+
+    # (a) monitor drift == the status screen's current percentages for the same inputs
+    status = build_rebalance_response(account, shared, prices, compute_allocation(shared, prices))
+    assert agg_current["usd_pct"] == status["current_usd_pct"]
+    assert agg_current["btc_pct"] == status["current_btc_pct"]
+    assert agg_current["usdc_pct"] == status["current_usdc_pct"]
+    assert agg_current["total_value_usd"] == status["total_value_usd"]
+
+    # (b) the trade is sized from the shared basis: BTC is overweight (~47% vs 30%), so SELL
+    # roughly (47%-30%) of the market-value total, not the cost-basis figure.
+    rebalanceable = {"USD": 4.94, "BTC": 0.0046, "ETH": 0.0, "USDC": 204.405}  # sell cap
+    trades = plan_trades(rebalanceable, {"usd_pct": 0.0, "btc_pct": 30.0, "eth_pct": 0.0, "usdc_pct": 70.0},
+                         prices, min_trade_pct=1.0, aggregate=aggregate)
+    btc_sells = [t for t in trades if t["product_id"].startswith("BTC-") and t["side"] == "SELL"]
+    assert btc_sells, trades
+    total = agg_current["total_value_usd"]
+    expected_usd = (agg_current["btc_pct"] - 30.0) / 100.0 * total
+    sold_usd = sum(t.get("usd_amount", t.get("notional_usd", 0.0)) for t in btc_sells)
+    assert abs(sold_usd - expected_usd) <= 0.1 * expected_usd, (sold_usd, expected_usd)
+
+
+def test_live_branch_accepts_the_monitor_exchange_client():
+    """Live accounts: _drift_balances must work with the monitor's exchange client (the same
+    get_*_balance / get_current_price surface the monitor already uses for free balances)."""
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from app.services.rebalance.rebalance_monitor import RebalanceMonitor
+
+    account = _account(id=1, is_paper_trading=False)
+    client = AsyncMock()
+    client.get_usd_balance = AsyncMock(return_value=50.0)
+    client.get_btc_balance = AsyncMock(return_value=0.005)
+    client.get_eth_balance = AsyncMock(return_value=0.0)
+    client.get_usdc_balance = AsyncMock(return_value=200.0)
+    client.get_usdt_balance = AsyncMock(return_value=0.0)
+    db = AsyncMock()
+
+    async def run():
+        with patch("app.services.rebalance.rebalance_basis._get_open_positions", AsyncMock(return_value=[])):
+            return await RebalanceMonitor()._drift_balances(db, account, client, PRICES)
+
+    balances = asyncio.run(run())
+    assert balances["USD"] == 50.0
+    assert balances["BTC"] == 0.005
+    assert balances["USDC"] == 200.0
