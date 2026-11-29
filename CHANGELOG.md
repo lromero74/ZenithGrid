@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.18] - 2026-11-29
+
+### Fixed
+- The account rebalancer now measures drift the same way the Rebalance Status screen does (market value of everything the account holds), for paper and live accounts. Before, the screen could show a 7-point drift while the rebalancer, which counted open positions at cost and ignored altcoins, saw only 4 points and never traded. Detection and trade sizing now come from one shared calculation.
+
 ## [v3.64.17] - 2026-11-29
 
 ### Changed
