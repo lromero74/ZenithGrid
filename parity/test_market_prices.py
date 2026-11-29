@@ -15,7 +15,45 @@ recorded-transport unit tests in backend-rs/src/routes/market_data.rs and
 backend-rs/src/account_client.rs.
 """
 
+import time
+
 import pytest
+
+LIMITER_WINDOW_SECONDS = 60.0
+
+
+def limiter_outcome(
+    elapsed: float, python_status: int, rust_status: int, window: float = LIMITER_WINDOW_SECONDS
+) -> str:
+    """Classify the 121st public-limiter request of one attempt.
+
+    "ok": both backends blocked it. "rolled": it was allowed but the setup took a
+    full window, so early timestamps may have expired (retry on a fresh IP).
+    "fail": allowed inside one window, which is a real limiter divergence or a bug.
+    """
+    if python_status == rust_status == 429:
+        return "ok"
+    if elapsed >= window:
+        return "rolled"
+    return "fail"
+
+
+def test_limiter_outcome_ok_when_both_backends_block():
+    assert limiter_outcome(0.5, 429, 429) == "ok"
+    assert limiter_outcome(75.0, 429, 429) == "ok"
+
+
+def test_limiter_outcome_rolled_when_the_window_could_have_expired():
+    # Setup took a full window or more, so early timestamps could expire before request 121.
+    assert limiter_outcome(75.0, 200, 200) == "rolled"
+    assert limiter_outcome(60.0, 429, 200) == "rolled"
+
+
+def test_limiter_outcome_fails_on_a_real_200_inside_one_window():
+    assert limiter_outcome(5.0, 200, 200) == "fail"
+    assert limiter_outcome(59.9, 200, 200) == "fail"
+    assert limiter_outcome(5.0, 429, 200) == "fail"
+
 
 TICKER = "GET /api/ticker/{product_id}"
 BATCH = "GET /api/prices/batch"
@@ -100,13 +138,27 @@ def test_eth_usd_upstream_failure_is_500(pair):
 
 @pytest.mark.covers("GET /api/version")
 def test_public_limiter_429_after_120_per_ip_and_other_ip_independent(pair):
-    hdr = {"cf-connecting-ip": "203.0.113.77"}
-    for i in range(120):
-        r = pair.call("GET", "/api/version", headers=hdr)
-        assert r.py.status == r.rs.status == 200, i
-    blocked = pair.call("GET", "/api/version", headers=hdr).assert_same()  # the 121st
-    assert blocked.rs.status == 429
-    assert blocked.rs.headers.get("retry-after") == blocked.py.headers.get("retry-after") == "60"
+    # The limiter is a sliding 60 s window per IP. If the 120 setup requests take a
+    # full window (slow under the full suite), early timestamps expire before the
+    # 121st request. That is detected and retried on a fresh IP; it is not a pass.
+    for attempt in range(2):
+        ip = f"203.0.113.{77 + 10 * attempt}"
+        hdr = {"cf-connecting-ip": ip}
+        started = time.monotonic()
+        for i in range(120):
+            r = pair.call("GET", "/api/version", headers=hdr)
+            assert r.py.status == r.rs.status == 200, i
+        blocked = pair.call("GET", "/api/version", headers=hdr)  # the 121st
+        outcome = limiter_outcome(time.monotonic() - started, blocked.py.status, blocked.rs.status)
+        if outcome == "ok":
+            blocked.assert_same()
+            assert blocked.rs.headers.get("retry-after") == blocked.py.headers.get("retry-after") == "60"
+            break
+        assert outcome == "rolled", (
+            f"121st request: python={blocked.py.status} rust={blocked.rs.status} within one window"
+        )
+    else:
+        pytest.fail("the 60 s window rolled during setup on every attempt")
     pair.call("GET", "/api/version", headers={"cf-connecting-ip": "203.0.113.78"}, ignore=()).assert_same()
     # XFF: rightmost non-loopback hop is the bucket key, so a new hop is independent.
-    pair.call("GET", "/api/version", headers={"x-forwarded-for": "6.6.6.6, 203.0.113.77"}).assert_same()
+    pair.call("GET", "/api/version", headers={"x-forwarded-for": f"6.6.6.6, {ip}"}).assert_same()
