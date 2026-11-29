@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- The Rust backend now serves the read-only seasonality routes (`GET /api/seasonality` and
-  `GET /api/seasonality/check-bot`), resolving the same Fear & Greed / CoinGecko ATH / BTC
-  dominance metric caches and matching the Python responses bit-for-bit. `POST /api/seasonality`
-  stays on Python.
-
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
@@ -21,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+## [rust-0.9.58] - 2026-11-29
+
+### Added
+
+- The Rust backend now serves the read-only seasonality routes (`GET /api/seasonality` and
+  `GET /api/seasonality/check-bot`), resolving the same Fear & Greed / CoinGecko ATH / BTC
+  dominance metric caches and matching the Python responses bit-for-bit. `POST /api/seasonality`
+  stays on Python.
 
 ## [rust-0.9.57] - 2026-11-23
 
