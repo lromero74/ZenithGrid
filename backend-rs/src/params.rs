@@ -441,6 +441,12 @@ impl Params {
         }
     }
 
+    /// Raw query values by name (last wins), for hand-rolled coercions that
+    /// still report errors through `finish` in FastAPI shape.
+    pub fn query_map(&self) -> &std::collections::HashMap<String, String> {
+        &self.query
+    }
+
     /// Ok if every parameter validated; otherwise FastAPI's 422.
     pub fn finish(self) -> Result<(), ApiError> {
         if self.errors.is_empty() {
