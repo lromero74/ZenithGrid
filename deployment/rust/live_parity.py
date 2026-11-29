@@ -77,8 +77,18 @@ SKIP = {
 # Values come from the Python API as the smoke user, so they are real rows
 # that user can see. Routes whose parameters have no source are reported as
 # skipped, never silently passed.
-PARAM_SOURCES = {"bot_id": ("/api/bots/", "id")}
+PARAM_SOURCES = {
+    "bot_id": ("/api/bots/", "id"),
+    "account_id": ("/api/accounts/", "id"),
+}
 MAX_IDS_PER_PARAM = 3
+# Account coverage needs every kind (each paper account, each real Coinbase
+# CEX account, the DEX account), not just the first rows of one list, so
+# account_id takes more ids than the bot cap. Hosts carry a handful of
+# accounts; if the list ever exceeds the cap, resolve_params prints a NOTE
+# naming the dropped ids, so coverage never shrinks silently.
+MAX_ACCOUNT_IDS = 10
+PARAM_MAX = {"account_id": MAX_ACCOUNT_IDS}
 
 
 class ParamSourceError(RuntimeError):
@@ -102,7 +112,16 @@ def resolve_params(token):
             rows = []
         if isinstance(rows, dict):
             rows = next((v for v in rows.values() if isinstance(v, list)), [])
-        values[name] = [str(r[field]) for r in rows if isinstance(r, dict) and field in r][:MAX_IDS_PER_PARAM]
+        ids = [
+            str(r[field]) for r in rows if isinstance(r, dict) and field in r
+        ]
+        cap = PARAM_MAX.get(name, MAX_IDS_PER_PARAM)
+        if len(ids) > cap:
+            print(
+                f"NOTE param {name}: keeping first {cap} of {len(ids)} "
+                f"ids (dropped {ids[cap:]})"
+            )
+        values[name] = ids[:cap]
     return values
 
 
@@ -203,6 +222,16 @@ VOLATILE = {
     "/api/market/eth-usd-price",
     "/api/ticker/{product_id}",
     "/api/prices/batch",
+    # GET /api/accounts/{account_id}/portfolio (Rust T-rust-account-reads):
+    # every price-derived float (totals, per-holding usd/btc values, prices,
+    # percentages, breakdown amounts) is fetched live per request, so the two
+    # sequential fetches always drift. No string/time fields exist in the
+    # served body (both sides strip the _saved_at cache stamp before
+    # serving), so the volatile float tolerance with exact ints, strings,
+    # bools and key sets is the whole mask — nothing is carved out.
+    # The DEX account hits Rust's verbatim delegate to Python, so its pair
+    # is byte-identical by construction (still probed, never assumed).
+    "/api/accounts/{account_id}/portfolio",
 }
 REPROBE_ATTEMPTS = 3
 # C-095: market-price-derived floats move ~0.03% between sequential fetches,

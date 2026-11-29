@@ -183,8 +183,11 @@ def flaky(failures, exc):
 def test_param_source_timeout_once_then_ok_resolves(monkeypatch):
     fetch = flaky(1, TimeoutError("timed out"))
     monkeypatch.setattr(live_parity, "fetch", fetch)
-    assert live_parity.resolve_params("tok") == {"bot_id": ["7", "8"]}
-    assert fetch.state["n"] == 2
+    assert live_parity.resolve_params("tok") == {
+        "bot_id": ["7", "8"],
+        "account_id": ["7", "8"],
+    }
+    assert fetch.state["n"] == 3
 
 
 def test_param_source_timeout_twice_fails_clearly(monkeypatch):
@@ -195,6 +198,43 @@ def test_param_source_timeout_twice_fails_clearly(monkeypatch):
     assert "/api/bots/" in str(err.value)
     assert "8100" in str(err.value)
     assert fetch.state["n"] == 2
+
+
+def accounts_fetch(accounts):
+    """Fetcher serving a canned accounts list on /api/accounts/ (no bots)."""
+    def fake_fetch(port, path, token):
+        if path == "/api/accounts/":
+            return (200, body(accounts))
+        return (200, body([]))
+    return fake_fetch
+
+
+def test_account_ids_cover_every_kind(monkeypatch):
+    accounts = [
+        {"id": 1, "type": "cex", "is_paper_trading": True},
+        {"id": 2, "type": "cex", "is_paper_trading": False},
+        {"id": 3, "type": "dex", "is_paper_trading": False},
+    ]
+    monkeypatch.setattr(live_parity, "fetch", accounts_fetch(accounts))
+    values = live_parity.resolve_params("tok")
+    assert values["account_id"] == ["1", "2", "3"]
+    paths = live_parity.concrete_paths(
+        "/api/accounts/{account_id}/portfolio", values
+    )
+    assert paths == [
+        "/api/accounts/1/portfolio",
+        "/api/accounts/2/portfolio",
+        "/api/accounts/3/portfolio",
+    ]
+
+
+def test_account_id_cap_is_loud_not_silent(monkeypatch, capsys):
+    accounts = [{"id": i} for i in range(1, 13)]
+    monkeypatch.setattr(live_parity, "fetch", accounts_fetch(accounts))
+    values = live_parity.resolve_params("tok")
+    assert values["account_id"] == [str(i) for i in range(1, 11)]
+    out = capsys.readouterr().out
+    assert "NOTE param account_id" in out and "'11'" in out and "'12'" in out
 
 
 def test_main_reports_unreachable_param_source_without_traceback(monkeypatch, tmp_path, capsys):
@@ -602,6 +642,33 @@ def test_live_price_drift_passes_and_structure_fails():
     assert not live_parity.probe(route, route, "tok", fetcher=swap)[0]
     far = scripted([((200, body({"price": 86428.0})), (200, body({"price": 95000.0})))])
     assert not live_parity.probe(route, route, "tok", fetcher=far)[0]
+
+
+PORTFOLIO = "/api/accounts/{account_id}/portfolio"
+
+
+def test_portfolio_route_registered_volatile():
+    assert PORTFOLIO in live_parity.VOLATILE
+    assert live_parity.comparator(PORTFOLIO) is not None
+
+
+def test_portfolio_price_drift_passes_and_structure_fails():
+    holding = lambda usd: {
+        "asset": "BTC",
+        "usd_value": usd,
+        "percentage": 100.0,
+    }
+    near = (
+        {"account_id": 2, "total_usd_value": 100000.0,
+         "holdings": [holding(100000.0)]},
+        {"account_id": 2, "total_usd_value": 100030.0,
+         "holdings": [holding(100030.0)]},
+    )
+    drift = scripted([((200, body(near[0])), (200, body(near[1])))])
+    assert live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=drift)[0]
+    keyed = scripted([((200, body(near[0])),
+                       (200, body({**near[1], "extra": 1})))])
+    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=keyed)[0]
 
 
 def summary(total=18394, hours=24, **over):

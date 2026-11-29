@@ -7,6 +7,7 @@ use axum::middleware;
 
 use crate::AppState;
 
+pub mod account_portfolio;
 pub mod accounts;
 pub mod admin;
 pub mod ai;
@@ -48,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .merge(system::router())
         .merge(ops_meta::router())
         .merge(accounts::router())
+        .merge(account_portfolio::router())
         .merge(ai::router())
         .merge(admin::router())
         .merge(analytics::router())
