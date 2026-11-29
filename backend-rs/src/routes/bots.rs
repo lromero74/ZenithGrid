@@ -290,6 +290,28 @@ async fn bot_junction_pairs(state: &AppState, bot_id: i32) -> ApiResult<Vec<Stri
         .collect())
 }
 
+/// Junction rows have no position column, so a raw SELECT returns index
+/// order (alphabetical via the (bot_id, product_id) unique index) while
+/// Python returns the bot's configured order. Stable-sort junction rows by
+/// their JSON position; rows absent from the JSON keep DB order at the end.
+/// Only the JSON-configured path is ordered — legacy single-product bots
+/// keep DB order, exactly like Python.
+pub(crate) fn order_junction_pairs(
+    mut junction: Vec<String>,
+    configured: &[String],
+) -> Vec<String> {
+    if configured.is_empty() {
+        return junction;
+    }
+    junction.sort_by_key(|p| {
+        configured
+            .iter()
+            .position(|c| c.as_str() == p.as_str())
+            .unwrap_or(usize::MAX)
+    });
+    junction
+}
+
 fn str_list(value: &Option<Value>) -> Vec<String> {
     match value {
         Some(Value::Array(items)) => items
@@ -318,6 +340,9 @@ fn rquote_of(pair: &str) -> Option<String> {
 fn trading_pairs(junction: &[String], row: &BotRow) -> Vec<String> {
     if !junction.is_empty() {
         let mut configured = str_list(&row.product_ids);
+        // Junction index order is alphabetical, not configured order (keep
+        // DB order for legacy single-product bots, exactly like Python).
+        let junction: Vec<String> = order_junction_pairs(junction.to_vec(), &configured);
         if configured.is_empty()
             && let Some(pid) = row.product_id.as_deref()
             && !pid.is_empty()
@@ -4837,5 +4862,71 @@ mod so_preview_cap_tests {
         assert_eq!(orders.len(), 200);
         assert_eq!(orders[0].get("order_number"), Some(&json!(1)));
         assert_eq!(orders[199].get("order_number"), Some(&json!(200)));
+    }
+}
+
+#[cfg(test)]
+mod junction_order_tests {
+    use super::*;
+
+    fn bot_row(product_ids: Option<Value>, product_id: Option<&str>) -> BotRow {
+        BotRow {
+            id: 1,
+            user_id: None,
+            name: None,
+            description: None,
+            account_id: None,
+            exchange_type: None,
+            market_type: None,
+            strategy_type: None,
+            strategy_config: None,
+            product_id: product_id.map(str::to_string),
+            product_ids,
+            split_budget_across_pairs: None,
+            is_active: None,
+            check_interval_seconds: None,
+            reserved_btc_balance: None,
+            reserved_usd_balance: None,
+            budget_percentage: None,
+            created_at: None,
+            updated_at: None,
+            last_signal_check: None,
+            bot_rebalancer_enabled: None,
+            bot_rebalancer_target_pct: None,
+            reserved_usd_for_longs: None,
+            reserved_btc_for_shorts: None,
+            soft_ceiling_effective_max: None,
+            soft_ceiling_dynamic_max: None,
+            webhook_token: None,
+            total_running_seconds: None,
+            last_started_at: None,
+        }
+    }
+
+    #[test]
+    fn junction_follows_configured_order_not_index_order() {
+        // Junction rows arrive in index (alphabetical) order; Python
+        // returns the bot's configured order, so the port must too.
+        let junction = vec![
+            "AAVE-BTC".to_string(),
+            "ETH-BTC".to_string(),
+            "SOL-BTC".to_string(),
+        ];
+        let row = bot_row(
+            Some(json!(["ETH-BTC", "SOL-BTC", "AAVE-BTC"])),
+            Some("ETH-BTC"),
+        );
+        assert_eq!(
+            trading_pairs(&junction, &row),
+            vec!["ETH-BTC", "SOL-BTC", "AAVE-BTC"]
+        );
+    }
+
+    #[test]
+    fn legacy_single_product_keeps_db_order() {
+        // No JSON config: legacy bots keep junction DB order, like Python.
+        let junction = vec!["SOL-USD".to_string(), "ETH-USD".to_string()];
+        let row = bot_row(None, Some("ETH-USD"));
+        assert_eq!(trading_pairs(&junction, &row), vec!["SOL-USD", "ETH-USD"]);
     }
 }

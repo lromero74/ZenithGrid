@@ -23,7 +23,7 @@
 //! floats, digit strings, and bools like CPython, and fail like Python
 //! otherwise.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -896,6 +896,75 @@ fn paper_balances(raw: Option<&str>) -> ApiResult<Vec<(String, f64)>> {
 
 const PAPER_DUST: f64 = 1e-4;
 
+/// Paper stablecoins, mirroring Python's `_STABLES`.
+const PAPER_STABLES: [&str; 3] = ["USD", "USDC", "USDT"];
+
+/// Mirror of `bulk_prices_for_products`: keep `{product_id: price}` for
+/// wanted products with a valid price above zero. Missing, null, empty,
+/// zero, `"0"`, unparseable, and non-positive entries are dropped, exactly
+/// like Python (`raw in (None, "", 0, "0")` then `float(raw)`, then `> 0`;
+/// `py_float` matches CPython `float()`, bools included).
+fn filter_catalog_prices(catalog: &[Value], wanted: &HashSet<String>) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for p in catalog {
+        let pid = p.get("product_id").and_then(Value::as_str).unwrap_or("");
+        if pid.is_empty() || !wanted.contains(pid) {
+            continue;
+        }
+        if let Some(price) = py_float(p.get("price").unwrap_or(&Value::Null))
+            && price > 0.0
+        {
+            out.insert(pid.to_string(), price);
+        }
+    }
+    out
+}
+
+/// Mirror of `_price_altcoins_usd`: price altcoins in USD from ONE catalog
+/// fetch (USD leg, then a BTC-pair fallback for whatever is missing —
+/// never one network call per coin). `fetch_catalog` runs exactly once; a
+/// failed fetch behaves like Python's `except -> {}` (unpriced, kept at
+/// 0.0 downstream — never a 500).
+async fn price_altcoins_usd<F, Fut>(
+    altcoins: &[String],
+    btc_usd_price: f64,
+    fetch_catalog: F,
+) -> HashMap<String, f64>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ApiResult<Vec<Value>>>,
+{
+    if altcoins.is_empty() {
+        return HashMap::new();
+    }
+    let catalog = fetch_catalog().await.unwrap_or_default();
+    let wanted: HashSet<String> = altcoins.iter().map(|c| format!("{c}-USD")).collect();
+    let usd = filter_catalog_prices(&catalog, &wanted);
+    let missing: Vec<String> = altcoins
+        .iter()
+        .filter(|c| !usd.contains_key(&format!("{c}-USD")))
+        .cloned()
+        .collect();
+    let mut btc_map = HashMap::new();
+    if !missing.is_empty() && btc_usd_price > 0.0 {
+        let wanted_btc: HashSet<String> = missing.iter().map(|c| format!("{c}-BTC")).collect();
+        btc_map = filter_catalog_prices(&catalog, &wanted_btc);
+    }
+    let mut out = HashMap::new();
+    for currency in altcoins {
+        if let Some(p) = usd.get(&format!("{currency}-USD")) {
+            out.insert(currency.clone(), *p);
+            continue;
+        }
+        if let Some(p) = btc_map.get(&format!("{currency}-BTC"))
+            && btc_usd_price > 0.0
+        {
+            out.insert(currency.clone(), p * btc_usd_price);
+        }
+    }
+    out
+}
+
 /// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
 /// unsupported kinds never reach here (paper returns earlier, everything
 /// else delegates to Python).
@@ -906,25 +975,16 @@ fn client_err(e: crate::exchange::ExchangeError) -> ApiError {
     }
 }
 
-/// Pure assembly of the paper response from pre-fetched prices: the unit-test
-/// target. Balances arrive in file order; holdings keep it (plus a stable
-/// usd-value sort), so equal values tie-break deterministically like Python.
+/// Pure assembly of the paper response from a currency→USD price map: the
+/// unit-test target. Balances arrive in file order and holdings KEEP that
+/// order — Python never sorts paper holdings. Unpriced altcoins are kept
+/// as 0.0-value holdings (`altcoin_usd_prices.get(currency, 0.0)`),
+/// never dropped.
 fn assemble_paper_holdings(
     balances: &[(String, f64)],
     btc_usd_price: f64,
-    usd_prices: &HashMap<String, f64>,
-    btc_prices: &HashMap<String, f64>,
+    prices: &HashMap<String, f64>,
 ) -> Value {
-    let mut altcoins: Vec<String> = Vec::new();
-    for (currency, amount) in balances {
-        if *amount < PAPER_DUST {
-            continue;
-        }
-        if currency == "USD" || currency == "USDC" || currency == "USDT" || currency == "BTC" {
-            continue;
-        }
-        altcoins.push(currency.clone());
-    }
     let mut holdings: Vec<Value> = Vec::new();
     let mut total_usd = 0.0;
     let mut total_btc = 0.0;
@@ -934,18 +994,11 @@ fn assemble_paper_holdings(
         }
         let (current_price_usd, usd_value) = if currency == "BTC" {
             (btc_usd_price, amount * btc_usd_price)
-        } else if currency == "USD" || currency == "USDC" || currency == "USDT" {
+        } else if PAPER_STABLES.contains(&currency.as_str()) {
             (1.0, *amount)
-        } else if let Some(p) = usd_prices.get(&format!("{currency}-USD")) {
-            (*p, amount * p)
-        } else if let Some(p) = btc_prices.get(&format!("{currency}-BTC")) {
-            if btc_usd_price > 0.0 {
-                (p * btc_usd_price, amount * p * btc_usd_price)
-            } else {
-                continue;
-            }
         } else {
-            continue;
+            let p = prices.get(currency).copied().unwrap_or(0.0);
+            (p, amount * p)
         };
         let btc_value = if currency == "BTC" {
             *amount
@@ -970,19 +1023,11 @@ fn assemble_paper_holdings(
         }));
     }
     // Percentages need the final total: second pass, like Python's
-    // `for holding ... percentage = usd_value / total_usd_value * 100`.
-    let mut order: Vec<usize> = (0..holdings.len()).collect();
-    order.sort_by(|&a, &b| {
-        holdings[b]["usd_value"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .partial_cmp(&holdings[a]["usd_value"].as_f64().unwrap_or(0.0))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let holdings: Vec<Value> = order
+    // `for holding ... percentage = usd_value / total_usd_value * 100`
+    // (no sort — file order is the contract).
+    let holdings: Vec<Value> = holdings
         .into_iter()
-        .map(|i| {
-            let mut h = holdings[i].clone();
+        .map(|mut h| {
             let usd = h["usd_value"].as_f64().unwrap_or(0.0);
             h["percentage"] = json!(if total_usd > 0.0 {
                 usd / total_usd * 100.0
@@ -1002,52 +1047,23 @@ fn assemble_paper_holdings(
     })
 }
 
-/// Paper account path: stored balances priced with public market data
-/// (bulk USD pairs, then BTC-pair fallback for whatever is missing).
+/// Paper account path: stored balances priced from ONE bulk catalog fetch
+/// (USD leg, then a BTC-pair fallback for whatever is missing) — never one
+/// network call per coin. A failed catalog fetch prices everything 0.0
+/// (Python's `except -> {}`), never a 500.
 async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
     let balances = paper_balances(account.paper_balances.as_deref())?;
     let btc_usd_price = account_client::public_mid_price("BTC-USD").await?;
-    let mut usd_prices: HashMap<String, f64> = HashMap::new();
-    let mut btc_prices: HashMap<String, f64> = HashMap::new();
-    let mut altcoins: Vec<String> = Vec::new();
-    for (currency, amount) in &balances {
-        if *amount < PAPER_DUST {
-            continue;
-        }
-        if currency == "USD" || currency == "USDC" || currency == "USDT" || currency == "BTC" {
-            continue;
-        }
-        altcoins.push(currency.clone());
-    }
-    for c in &altcoins {
-        let product = format!("{c}-USD");
-        match account_client::public_mid_price(&product).await {
-            Ok(p) if p != 0.0 => {
-                usd_prices.insert(product, p);
-            }
-            _ => {}
-        }
-    }
-    if btc_usd_price > 0.0 {
-        for c in &altcoins {
-            if usd_prices.contains_key(&format!("{c}-USD")) {
-                continue;
-            }
-            let product = format!("{c}-BTC");
-            match account_client::public_mid_price(&product).await {
-                Ok(p) if p != 0.0 => {
-                    btc_prices.insert(product, p);
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok(assemble_paper_holdings(
-        &balances,
-        btc_usd_price,
-        &usd_prices,
-        &btc_prices,
-    ))
+    let altcoins: Vec<String> = balances
+        .iter()
+        .filter(|(c, a)| *a >= PAPER_DUST && c != "BTC" && !PAPER_STABLES.contains(&c.as_str()))
+        .map(|(c, _)| c.clone())
+        .collect();
+    let prices = price_altcoins_usd(&altcoins, btc_usd_price, || {
+        account_client::public_products()
+    })
+    .await;
+    Ok(assemble_paper_holdings(&balances, btc_usd_price, &prices))
 }
 
 /// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
@@ -1287,26 +1303,97 @@ mod assemble_tests {
     }
 
     #[test]
-    fn paper_holdings_tie_break_follows_file_order() {
-        // Equal usd_value ties keep paper_balances file order (Python's
-        // stable sort over dict insertion order), never HashMap order:
-        // BETA sorts before ALPHA here only if file order wins.
+    fn paper_holdings_keep_file_order_with_unpriced() {
+        // Python never sorts paper holdings and keeps unpriced altcoins as
+        // 0.0-value rows (`altcoin_usd_prices.get(currency, 0.0)`): WHALE
+        // would sort first under a desc sort, and MYST (no price) would be
+        // dropped — both must NOT happen.
         let balances = vec![
             ("BETA".to_string(), 1.0),
             ("WHALE".to_string(), 2.0),
+            ("MYST".to_string(), 3.0),
             ("ALPHA".to_string(), 1.0),
         ];
-        let mut usd_prices = HashMap::new();
-        usd_prices.insert("BETA-USD".to_string(), 100.0);
-        usd_prices.insert("WHALE-USD".to_string(), 100.0);
-        usd_prices.insert("ALPHA-USD".to_string(), 100.0);
-        let body = assemble_paper_holdings(&balances, 50000.0, &usd_prices, &HashMap::new());
+        let mut prices = HashMap::new();
+        prices.insert("BETA".to_string(), 100.0);
+        prices.insert("WHALE".to_string(), 100.0);
+        prices.insert("ALPHA".to_string(), 100.0);
+        let body = assemble_paper_holdings(&balances, 50000.0, &prices);
         let assets: Vec<&str> = body["holdings"]
             .as_array()
             .unwrap()
             .iter()
             .map(|h| h["asset"].as_str().unwrap())
             .collect();
-        assert_eq!(assets, vec!["WHALE", "BETA", "ALPHA"]);
+        assert_eq!(assets, vec!["BETA", "WHALE", "MYST", "ALPHA"]);
+        let myst = &body["holdings"][2];
+        assert_eq!(myst["current_price_usd"], 0.0);
+        assert_eq!(myst["usd_value"], 0.0);
+        assert_eq!(myst["btc_value"], 0.0);
+        assert_eq!(body["holdings_count"], 4);
+    }
+
+    #[test]
+    fn bulk_filter_drops_missing_zero_garbage() {
+        // Mirror of `bulk_prices_for_products` filtering: 300 wanted
+        // products, only the valid positive ones survive.
+        let mut catalog = vec![
+            json!({"product_id": "KEEP-USD", "price": 12.5}),
+            json!({"product_id": "ZERO-USD", "price": 0}),
+            json!({"product_id": "ZERO2-USD", "price": "0"}),
+            json!({"product_id": "EMPTY-USD", "price": ""}),
+            json!({"product_id": "GARBAGE-USD", "price": "abc"}),
+            json!({"product_id": "NULL-USD", "price": null}),
+            json!({"product_id": "MISSING-USD"}),
+            json!({"product_id": "NEG-USD", "price": -3.0}),
+            json!({"product_id": "UNWANTED-USD", "price": 1.0}),
+            json!({"product_id": "INT-USD", "price": 7}),
+        ];
+        for i in 0..290 {
+            catalog.push(json!({"product_id": format!("C{i:03}-USD"), "price": 1.0}));
+        }
+        let wanted: std::collections::HashSet<String> = catalog
+            .iter()
+            .filter_map(|p| p.get("product_id").and_then(Value::as_str))
+            .filter(|pid| *pid != "UNWANTED-USD")
+            .map(str::to_string)
+            .collect();
+        let out = filter_catalog_prices(&catalog, &wanted);
+        assert_eq!(out.len(), 292);
+        assert_eq!(out["KEEP-USD"], 12.5);
+        assert_eq!(out["INT-USD"], 7.0);
+        assert!(!out.contains_key("ZERO-USD"));
+        assert!(!out.contains_key("UNWANTED-USD"));
+    }
+
+    #[tokio::test]
+    async fn paper_pricing_issues_exactly_one_upstream_call() {
+        // 300 altcoins (290 USD-priced, 10 BTC-only, 1 unpriced): the whole
+        // pricing runs on ONE catalog fetch, with the USD-then-BTC fallback.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let mut catalog = Vec::new();
+        for i in 0..290 {
+            catalog.push(json!({"product_id": format!("C{i:03}-USD"), "price": 2.0}));
+        }
+        for i in 0..10 {
+            catalog.push(json!({"product_id": format!("B{i:02}-BTC"), "price": 0.001}));
+        }
+        catalog.push(json!({"product_id": "UNWANTED-USD", "price": 9.0}));
+        let calls = AtomicUsize::new(0);
+        let mut altcoins: Vec<String> = (0..290).map(|i| format!("C{i:03}")).collect();
+        altcoins.extend((0..10).map(|i| format!("B{i:02}")));
+        altcoins.push("MYST".to_string());
+        let map = price_altcoins_usd(&altcoins, 100000.0, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let catalog = catalog.clone();
+            async move { Ok(catalog) }
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(map.len(), 300);
+        assert_eq!(map["C000"], 2.0);
+        assert_eq!(map["B00"], 100.0);
+        assert!(!map.contains_key("MYST"));
+        assert!(!map.values().any(|&v| v <= 0.0));
     }
 }
