@@ -107,6 +107,20 @@ def quote_is_overweight(account_id: int, quote_currency: str) -> bool:
     return current_pct > target_pct + threshold
 
 
+def drift_views(account, shared_balances: dict, min_balances: dict, prices: dict):
+    """(agg_current, aggregate) for one account, both from the shared basis.
+
+    agg_current (detection) is the status screen's percentages; aggregate (sizing) is the
+    shared balances minus reserves, so plan_trades sizes from the same basis that triggered it.
+    """
+    agg_current = aggregate_from_drift(drift_allocation(account, shared_balances, prices))
+    aggregate = {
+        c: max(0.0, shared_balances.get(c, 0.0) - min_balances.get(c, 0.0))
+        for c in ("USD", "BTC", "ETH", "USDC")
+    }
+    return agg_current, aggregate
+
+
 class RebalanceMonitor(SessionMakerMixin):
     """Background service that rebalances account allocations."""
 
@@ -237,7 +251,7 @@ class RebalanceMonitor(SessionMakerMixin):
             # ONE drift basis, shared with the status screen (drift_allocation):
             # the same balances, reserves and percentages the screen shows.
             shared_balances = await self._drift_balances(db, account, client, prices)
-            agg_current = aggregate_from_drift(drift_allocation(account, shared_balances, prices))
+            agg_current, shared_aggregate = drift_views(account, shared_balances, min_balances, prices)
 
             # Populate the bot-gate cache so multi_bot_monitor can check overweight
             # status without extra exchange calls.
@@ -276,7 +290,7 @@ class RebalanceMonitor(SessionMakerMixin):
             trades = plan_trades(
                 rebalanceable, targets, prices,
                 min_trade_pct=min_pct,
-                aggregate=rebalanceable_agg,
+                aggregate=shared_aggregate,
                 min_usd_by_currency=min_usd_by_currency,
             )
 
