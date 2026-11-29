@@ -33,7 +33,7 @@ Why this is non-negotiable here:
 - **Editing a stale tree silently re-introduces already-fixed bugs** and produces
   diffs that conflict with work another agent already shipped.
 - **When diagnosing production behavior, match versions first.** Compare your local
-  `git describe --tags` against the deployed tag on Lightsail
+  `git describe --tags` against the deployed tag on fedora.local
   (`ssh zenithgrid-prod "cd ~/ZenithGrid && git describe --tags"`). For a
   Fedora failback, use `ssh fedora.local` instead. Confirm the active host in
   `docs/DEPLOYMENT.md` before reasoning about code paths.
@@ -82,7 +82,7 @@ this is what it means in this repo.)
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
-- **Deploy success is observed on the active production host (currently Lightsail):** no flood of "evaluation snapshot blocked" in the
+- **Deploy success is observed on the active production host (fedora.local):** no flood of "evaluation snapshot blocked" in the
   trader log, stream warmup actually completes or reaches its steady plateau
   (series ready >=98%, gap 0, live gaps 0, no 429s, evaluations progressing, no new errors) (`zenith:market-stream:health` `warmup`),
   and the change itself is seen working. A fresh trade is a nice-to-have, never required
@@ -225,7 +225,7 @@ this is what it means in this repo.)
 - Restart a trader only when the change needs it and the trader is healthy after warmup; a branding or
   web-only change must not restart it. Never restart mid-warmup for convenience.
 - `rollback-stream-execution.sh` and `enable-stream-paper-canary.sh` target Fedora user units; they are for a
-  Fedora failback only and must not be run against Lightsail.
+  production-host use only (fedora.local) and must not be run against the DORMANT Lightsail host.
 
 ## Release process (ship it)
 
@@ -342,17 +342,7 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
 
 ## Environment note
 
-- **Production is Lightsail `zenithgrid-xl`** (`c_xlarge_1_0`: dedicated 4 vCPU / 8 GB, static IP `REDACTED-IP`, since the 2026-10-26 resize). The old `zenithgrid-large` (`large_3_0`) is retained rollback-only with app units disabled; its fate is undecided.
-  Native system units run Python web (`zenithgrid-web.service`, `:8100`),
-  Python trader (`zenithgrid-trader.service`, `:8101`), and Rust web
-  (`zenithgrid-rs.service`, `:8200`); the Rust shadow-stream unit is paused
-  while Python warmup recovers from REST 429s. PostgreSQL 16 (`:5432`), Redis
-  (`:6379`), nginx, and the full-backup timer also run natively. Public ingress
-  is Cloudflare proxied A records to the Lightsail static IP. Connect with
-  `ssh zenithgrid-prod`. Follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
-  the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md). History:
-  Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail 2026-09-23 →
-  fedora.local 2026-09-24 → Lightsail 2026-10-23.
+- **Production is fedora.local** (since 2026-11-21; Lightsail was deleted that day for cost, and its tooling is DORMANT). Per-service user units under `zenithgrid.target` inside the `zenith-box` Distrobox: Python web (`:8100`), Python trader (`:8101`), PostgreSQL 16 (`:5433`), Valkey (`:6379`); nginx and cloudflared run on the host, and nginx routes mapped APIs to Rust web (`:8200`) with Python fallback. Connect with `ssh fedora.local` (Tailscale). Follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md). The current Rust version is the highest deployed `rust-*` tag. History (dated, not current): Lightsail 2026-06-13 → fedora.local 2026-07-29 → Lightsail 2026-09-23 → fedora.local 2026-09-24 → Lightsail 2026-10-23 → fedora.local 2026-11-21.
 - **Per-service layout (v3.57.0+, after `deployment/zgctl.py adopt --yes`):**
   `zenithgrid-postgres`, `zenithgrid-redis`, `zenithgrid-web` and
   `zenithgrid-trader` user units grouped by `zenithgrid.target` replace
@@ -388,9 +378,9 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   `zenith:trading-leader` lease. Never run a second trading role by bypassing
   that lease or changing its key, and never run traders on two hosts at once:
 -  each host has its own Redis, so the lease does not protect across hosts.
-  Never start anything on Fedora while Lightsail is trading.
+  Never run traders on two hosts (fedora.local is the only production host; Lightsail is DORMANT).
 - Otherwise you are on a dev machine: push to git, then deploy the tagged
-  release to Lightsail using the off-host artifact procedure.
+  release to fedora.local using the off-host artifact procedure.
 
 ## Deployment verification
 
