@@ -63,7 +63,7 @@ def _compute_allocation(balances: dict, prices: dict, total_override: float | No
     Delegates to rebalance_service.compute_allocation. Kept here as a thin
     wrapper so existing callers and tests continue to work unchanged.
     """
-    from app.services.rebalance.rebalance_service import compute_allocation
+    from app.services.rebalance.rebalance_basis import compute_allocation
     return compute_allocation(balances, prices, total_override)
 
 
