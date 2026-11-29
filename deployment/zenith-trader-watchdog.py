@@ -12,6 +12,7 @@ the last watchdog restart, and < MAX_RESTARTS_PER_DAY today. Otherwise it logs w
 hitting the daily cap logs CRITICAL and stops restarting (a human must look).
 """
 import datetime as dt
+import fcntl
 import json
 import os
 import subprocess
@@ -139,6 +140,22 @@ def profile(label):
 
 def main():
     os.makedirs(DIR, exist_ok=True)
+    # Mutual exclusion: the restart path can outlive the 5-minute timer, and two overlapping runs
+    # could both pass the rails and double-restart. The lock lives as long as this fd (released on exit).
+    lock_fd = os.open(os.path.join(DIR, "state.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(lock_fd)
+        log("skipped", note="another run in progress")
+        return 0
+    try:
+        return _run()
+    finally:
+        os.close(lock_fd)
+
+
+def _run():
     s = load_state()
     if time.time() - s.get("last_profile", 0) >= PROFILE_EVERY_SECONDS:
         profile("hourly")
@@ -170,6 +187,7 @@ def main():
             s["bad_streak"] = 0
             log("restart_result", ok=ok, rc=r.returncode, tail=(r.stdout + r.stderr)[-400:])
     save_state(s)
+    return 0
 
 
 if __name__ == "__main__":
