@@ -60,7 +60,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/accounts/{account_id}/bots", get(get_account_bots))
         .route(
             "/api/accounts/{account_id}/blacklist-liquidation-settings",
-            get(get_blacklist_liquidation_settings),
+            get(get_blacklist_liquidation_settings).put(update_blacklist_liquidation_settings),
         )
         .route(
             "/api/accounts/{account_id}/fee-summary",
@@ -601,6 +601,46 @@ async fn get_blacklist_liquidation_settings(
     Ok(Json(
         json!({"auto_liquidate_blacklisted": toggle.unwrap_or(false)}),
     ))
+}
+
+/// PUT /api/accounts/{account_id}/blacklist-liquidation-settings ->
+/// `blacklist_liquidation_router.update_blacklist_liquidation_settings`: the
+/// account toggle (owner only, accounts:write), 404 when not owned. The
+/// guarded update mirrors the ORM: `updated_at` moves only when the value
+/// actually changes.
+async fn update_blacklist_liquidation_settings(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(raw_id): Path<String>,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    require_permission(&user, ACCOUNTS_WRITE)?;
+    let mut p = Params::new(query.as_deref());
+    let id = p.path_int("account_id", &raw_id);
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let enabled = match &obj {
+        None => None,
+        Some(o) => jbody::req_bool(&mut errors, o, o, "auto_liquidate_blacklisted"),
+    };
+    finish_all(p, errors)?;
+    let account_id = account_id_i32(id)?;
+    // Owner-only like Python (`Account.user_id == current_user.id`, no
+    // superuser bypass, no member access): 404 `Account {id} not found`.
+    let account = owner_account(&state, user.user.id, account_id).await?;
+    let _ = account;
+    let value = enabled.ok_or_else(|| ApiError::internal("validated bool missing"))?;
+    sqlx::query(
+        "UPDATE trading.accounts SET auto_liquidate_blacklisted = $1, \
+         updated_at = (now() AT TIME ZONE 'utc') WHERE id = $2 AND \
+         auto_liquidate_blacklisted IS DISTINCT FROM $1",
+    )
+    .bind(value)
+    .bind(account_id)
+    .execute(&state.db)
+    .await?;
+    Ok(Json(json!({"auto_liquidate_blacklisted": value})))
 }
 
 /// GET /api/accounts/{account_id}/fee-summary -> get_account_fee_summary.
