@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- The Rust backend now serves the user-level aggregate portfolio read (`GET /api/account/portfolio`), merging the caller's owned live CEX accounts (shared memberships excluded) with a paper fallback and user-keyed caches, reusing the per-account portfolio math bit-for-bit and delegating nothing (DEX accounts simply do not merge).
-
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
@@ -19,7 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.68] - 2026-11-29
+## [rust-0.9.69] - 2026-11-29
+
+### Added
+
+- The Rust backend now serves the user-level aggregate portfolio read (`GET /api/account/portfolio`), merging the caller's owned live CEX accounts (shared memberships excluded) with a paper fallback and user-keyed caches, reusing the per-account portfolio math bit-for-bit and delegating nothing (DEX accounts simply do not merge).
+
+### Fixed
+
+- The public rate-limit parity check sends its setup requests concurrently so a loaded machine can no longer push them outside the limiter's 60-second window.
+
+## [rust-0.9.68] - 2026-11-29 (tagged, never deployed: passed every gate except a load-sensitive limiter parity test; shipped in 0.9.69)
 
 ### Fixed
 
