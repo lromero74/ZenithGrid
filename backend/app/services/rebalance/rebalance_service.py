@@ -236,6 +236,43 @@ async def _compute_live_balances(
     return balances, prices
 
 
+def drift_allocation(account, balances: dict, prices: dict, total_value_usd: float | None = None) -> dict:
+    """The ONE drift basis: reserve-subtracted current allocation for an account.
+
+    Used by the status screen (build_rebalance_response) and the rebalance monitor,
+    so both report the same percentages. Reserves (min_balance_*) are subtracted
+    from the balances exactly as the status screen always did; percentages are of
+    the deployable pool.
+    """
+    _p = prices if isinstance(prices, dict) else {}
+    _btc_p = _p.get("BTC-USD", 0.0)
+    _eth_p = _p.get("ETH-USD", 0.0)
+    _reserve_usd = round(
+        (account.min_balance_usd or 0.0)
+        + (account.min_balance_btc or 0.0) * _btc_p
+        + (account.min_balance_eth or 0.0) * _eth_p
+        + (account.min_balance_usdc or 0.0)
+        + (account.min_balance_usdt or 0.0),
+        2,
+    )
+    _total = total_value_usd if total_value_usd is not None else compute_allocation(balances, prices)["total_value_usd"]
+    _deployable = round(max(0.0, _total - _reserve_usd), 2)
+    _deployable_balances = {
+        "USD": max(0.0, balances.get("USD", 0.0) - (account.min_balance_usd or 0.0)),
+        "BTC": max(0.0, balances.get("BTC", 0.0) - (account.min_balance_btc or 0.0)),
+        "ETH": max(0.0, balances.get("ETH", 0.0) - (account.min_balance_eth or 0.0)),
+        "USDC": max(0.0, balances.get("USDC", 0.0) - (account.min_balance_usdc or 0.0)),
+        "USDT": max(0.0, balances.get("USDT", 0.0) - (account.min_balance_usdt or 0.0)),
+    }
+    alloc = compute_allocation(_deployable_balances, prices)
+    return {
+        **alloc,
+        "total_value_usd": _total,
+        "reserve_value_usd": _reserve_usd,
+        "deployable_value_usd": _deployable,
+    }
+
+
 def build_rebalance_response(
     account: Account, balances: dict, prices: dict, alloc: dict,
 ) -> dict:
@@ -250,30 +287,13 @@ def build_rebalance_response(
     t_usdc = account.rebalance_target_usdc_pct
     t_usdt = account.rebalance_target_usdt_pct
 
-    # Compute reserve value in USD (needed for deployable context)
-    _p = prices if isinstance(prices, dict) else {}
-    _btc_p = _p.get("BTC-USD", 0.0)
-    _eth_p = _p.get("ETH-USD", 0.0)
-    _reserve_usd = round(
-        (account.min_balance_usd or 0.0)
-        + (account.min_balance_btc or 0.0) * _btc_p
-        + (account.min_balance_eth or 0.0) * _eth_p
-        + (account.min_balance_usdc or 0.0)
-        + (account.min_balance_usdt or 0.0),
-        2,
-    )
-    _total = alloc.get("total_value_usd", 0.0)
-    _deployable = round(max(0.0, _total - _reserve_usd), 2)
-
-    # Current allocation as % of deployable pool (reserves subtracted).
-    _deployable_balances = {
-        "USD": max(0.0, balances.get("USD", 0.0) - (account.min_balance_usd or 0.0)),
-        "BTC": max(0.0, balances.get("BTC", 0.0) - (account.min_balance_btc or 0.0)),
-        "ETH": max(0.0, balances.get("ETH", 0.0) - (account.min_balance_eth or 0.0)),
-        "USDC": max(0.0, balances.get("USDC", 0.0) - (account.min_balance_usdc or 0.0)),
-        "USDT": max(0.0, balances.get("USDT", 0.0) - (account.min_balance_usdt or 0.0)),
-    }
-    _deploy_alloc = compute_allocation(_deployable_balances, prices)
+    drift = drift_allocation(account, balances, prices, total_value_usd=alloc.get("total_value_usd", 0.0))
+    _reserve_usd = drift["reserve_value_usd"]
+    _total = drift["total_value_usd"]
+    _deployable = drift["deployable_value_usd"]
+    _btc_p = prices.get("BTC-USD", 0.0) if isinstance(prices, dict) else 0.0
+    _eth_p = prices.get("ETH-USD", 0.0) if isinstance(prices, dict) else 0.0
+    _deploy_alloc = drift
 
     # Per-currency reserve as % of total portfolio (for chart display).
     def _pct_of_total(usd_val: float) -> float:
