@@ -148,8 +148,14 @@ def dry_run_plan(products, timeframes, depth_days, now, rpm):
     return {"requests": total, "eta_seconds": total * (60.0 / rpm)}
 
 
+def candle_params(start, end, granularity):
+    """Coinbase candle query: INTEGER epoch seconds (floats are rejected with HTTP 400)."""
+    return {"start": str(int(start)), "end": str(int(end)), "granularity": granularity}
+
+
 def run(products, timeframes, depth_days, out_dir: Path, fetch, clock, sleep, rpm,
-        continue_on_429: bool, rng=random.random) -> int:
+        continue_on_429: bool, rng=random.random, wall_now=time.time) -> int:
+    """`clock`/`sleep` pace the RateLimiter only; `wall_now` (time.time) builds the windows."""
     limiter = RateLimiter(rpm=rpm, clock=clock, sleep=sleep, rng=rng)
     for product in products:
         for tf in timeframes:
@@ -158,10 +164,14 @@ def run(products, timeframes, depth_days, out_dir: Path, fetch, clock, sleep, rp
             depth = days * 86400 if days else None
             path = Path(out_dir) / tf / f"{product}.csv.gz"
             existing = read_candles(path)
-            plan = resume_windows(existing, clock(), gran, depth)
+            plan = resume_windows(existing, wall_now(), gran, depth)
             print(f"[{product} {tf}] archived={len(existing)} windows={len(plan)}", flush=True)
             new = []
             for start, end in plan:
+                # Integer epoch seconds, never before the floor; a window wholly below it is past the listing.
+                start, end = max(int(start), FLOOR_EPOCH), int(end)
+                if end <= start:
+                    break
                 while True:
                     limiter.wait()
                     try:
@@ -192,7 +202,7 @@ def _real_fetch(product, granularity, start, end):  # pragma: no cover - live pa
 
     from app.coinbase_api import public_market_data as pmd
 
-    params = {"start": str(start), "end": str(end), "granularity": granularity}
+    params = candle_params(start, end, granularity)
     try:
         data = asyncio.run(pmd._public_request(
             f"/api/v3/brokerage/market/products/{product}/candles", params, retry_on_failure=False,
@@ -243,7 +253,7 @@ def main(argv=None) -> int:
               f"eta={plan['eta_seconds'] / 60:.1f} min at {args.rpm} rpm (no network)")
         return 0
     return run(products, timeframes, depth_days, Path(args.out), _real_fetch,
-               time.monotonic, time.sleep, args.rpm, args.continue_on_429)
+               time.monotonic, time.sleep, args.rpm, args.continue_on_429, wall_now=time.time)
 
 
 if __name__ == "__main__":
