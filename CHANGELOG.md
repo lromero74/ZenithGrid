@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Rust backend now serves the user-level aggregate portfolio read (`GET /api/account/portfolio`), merging the caller's owned live CEX accounts (shared memberships excluded) with a paper fallback and user-keyed caches, reusing the per-account portfolio math bit-for-bit and delegating nothing (DEX accounts simply do not merge).
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy

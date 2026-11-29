@@ -65,7 +65,7 @@ PYTHON_ONLY = {
     # order-independence). Live-Coinbase success bytes cannot be proven in
     # the sandbox (no outbound network); success shaping is pinned by
     # recorded-response unit tests on both sides instead.
-    "GET /api/account/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live CEX/DEX/paper agg
+    # (T-rust-account-reads-2 released GET /api/account/portfolio below.)
     "POST /api/account/sell-portfolio-to-base",
     "POST /api/transfers/sync",
     "POST /api/propguard/{account_id}/kill",
@@ -195,6 +195,10 @@ RELEASED_TO_RUST = {
     # unit tests, shared cache verbatim, DEX/non-Coinbase delegated) plus
     # fedora live-smoke cover for live-Coinbase success bytes.
     "GET /api/accounts/{account_id}/portfolio",
+    # T-rust-account-reads-2: user-level merge of owned live CEX accounts
+    # (shared memberships excluded), paper fallback, user-keyed caches;
+    # per-account math reuses the T1 port bit-for-bit.
+    "GET /api/account/portfolio",
 }
 
 
