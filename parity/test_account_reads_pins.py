@@ -1,5 +1,5 @@
-"""Certification: 5 account-read routes stay Python (T-cert-account-reads);
-1 released to Rust (see ledger.RELEASED_TO_RUST).
+"""Certification: 4 account-read routes stay Python (T-cert-account-reads);
+2 released to Rust (see ledger.RELEASED_TO_RUST).
 
 Each route below is a read-only GET: per-account or cross-account
 aggregation over live exchange balances (CEX API / chain RPC / virtual
