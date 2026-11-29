@@ -695,6 +695,48 @@ def test_dust_sweep_drift_passes_and_structure_fails():
     assert not live_parity.probe(DUST_SWEEP, DUST_SWEEP, "tok", fetcher=keyed)[0]
 
 
+def test_tolerance_for_routes_to_wide_and_tight():
+    dust = body({"enabled": True, "dust_positions": []})
+    assert live_parity.tolerance_for(DUST_SWEEP, dust) == 0.03
+    paper = body({"account_id": 9, "is_paper_trading": True, "total_usd_value": 1.0})
+    assert live_parity.tolerance_for(PORTFOLIO, paper) == 0.03
+    live = body({"account_id": 1, "total_usd_value": 1.0})
+    assert live_parity.tolerance_for(PORTFOLIO, live) == live_parity.VOLATILE_FLOAT_REL_TOL
+    assert live_parity.tolerance_for("/api/other", live) == live_parity.VOLATILE_FLOAT_REL_TOL
+    assert live_parity.tolerance_for(PORTFOLIO, b"not-json") == live_parity.VOLATILE_FLOAT_REL_TOL
+
+
+def test_paper_price_staleness_passes_and_structure_fails():
+    near = (
+        {"account_id": 9, "is_paper_trading": True, "total_usd_value": 100000.0,
+         "holdings": [{"asset": "AAVE", "usd_value": 100000.0}]},
+        {"account_id": 9, "is_paper_trading": True, "total_usd_value": 101500.0,
+         "holdings": [{"asset": "AAVE", "usd_value": 101500.0}]},
+    )
+    drift = scripted([((200, body(near[0])), (200, body(near[1])))])
+    assert live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=drift)[0]
+    far = (
+        near[0],
+        {"account_id": 9, "is_paper_trading": True, "total_usd_value": 110000.0,
+         "holdings": [{"asset": "AAVE", "usd_value": 110000.0}]},
+    )
+    wide = scripted([((200, body(far[0])), (200, body(far[1])))])
+    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=wide)[0]
+
+
+ACCT_BOTS = "/api/accounts/{account_id}/bots"
+
+
+def test_bots_product_ids_compare_unordered():
+    a = {"account_id": 7, "bots": [{"id": 51, "product_ids": ["ETH-BTC", "SOL-BTC"]}], "bots_available": True}
+    b = {"account_id": 7, "bots": [{"id": 51, "product_ids": ["SOL-BTC", "ETH-BTC"]}], "bots_available": True}
+    assert live_parity.bodies_equal(ACCT_BOTS, body(a), body(b))
+    c = {"account_id": 7, "bots": [{"id": 51, "product_ids": ["ETH-BTC", "DOGE-BTC"]}], "bots_available": True}
+    assert not live_parity.bodies_equal(ACCT_BOTS, body(a), body(c))
+    # Other routes still compare lists in order.
+    assert not live_parity.bodies_equal(PORTFOLIO, body(a), body(b))
+
+
 def summary(total=18394, hours=24, **over):
     data = {
         "total_evaluations": total,

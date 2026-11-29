@@ -65,6 +65,13 @@ FETCH_TIME_STAMPED = {
 }
 FETCH_TIME_KEY = "time"
 UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
+# Nested unordered lists, applied per route after UNORDERED: {template:
+# ((list_key, item_key), ...)} — each row's item list is sorted by value.
+# /api/accounts/{account_id}/bots product_ids order is Postgres heap order
+# (SQLAlchemy relationship, no order_by) — 8,572 of 12,720 junction rows
+# are out of id order on prod, so the order is undefined and can change on
+# VACUUM. Rust returns product_id order deterministically; compare as sets.
+UNORDERED_NESTED = {"/api/accounts/{account_id}/bots": (("bots", "product_ids"),)}
 # Verified GETs that are not safe or not meaningful to replay live.
 # Giphy trending/search mirror the upstream API per request: every media and
 # analytics URL embeds a per-request token, so two backends can never agree.
@@ -223,6 +230,16 @@ def normalize(path, body):
         for k in UNORDERED.get(path, ()):
             if isinstance(item.get(k), list):
                 item[k] = sorted(item[k], key=lambda x: json.dumps(x, sort_keys=True))
+    if isinstance(data, dict):
+        for list_key, item_key in UNORDERED_NESTED.get(path, ()):
+            rows = data.get(list_key)
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and isinstance(row.get(item_key), list):
+                    row[item_key] = sorted(
+                        row[item_key], key=lambda x: json.dumps(x, sort_keys=True)
+                    )
     return data
 
 
@@ -283,6 +300,16 @@ VOLATILE = {
     # usd_value per dust position is priced live per request (~0.4% drift
     # between the two sequential fetches); same volatile-float treatment.
     "/api/accounts/{account_id}/dust-sweep-settings",
+}
+# Per-route volatile float tolerance (default VOLATILE_FLOAT_REL_TOL keeps
+# live reads tight). 3% for dust-sweep and the portfolio route: Python's
+# bulk price map is cached up to 1h while Rust fetches fresh, so sequential
+# fetches can differ ~1.6% on price-derived floats (T-rust-live-fixes-2).
+# The portfolio entry applies to paper bodies only — a live Coinbase body
+# keeps the tight default (see tolerance_for; acct 1 was byte-identical).
+VOLATILE_TOL = {
+    "/api/accounts/{account_id}/portfolio": 3e-2,
+    "/api/accounts/{account_id}/dust-sweep-settings": 3e-2,
 }
 REPROBE_ATTEMPTS = 3
 # C-095: market-price-derived floats move ~0.03% between sequential fetches,
@@ -555,11 +582,37 @@ def live_counts_equal(path, first, second):
     return isinstance(a, dict) and isinstance(b, dict) and _counts_close(a, b, None)
 
 
+def tolerance_for(template, first):
+    """Float tolerance for a volatile comparison. Paper portfolio bodies
+    and dust-sweep get the wide 3% tolerance: Python's bulk price map is
+    cached up to 1h while Rust fetches fresh, so sequential fetches can
+    differ ~1.6% on price-derived floats. A live (non-paper) portfolio
+    body keeps the tight default — acct 1 was byte-identical."""
+    tol = VOLATILE_TOL.get(template, VOLATILE_FLOAT_REL_TOL)
+    if template == "/api/accounts/{account_id}/portfolio":
+        try:
+            paper = (
+                isinstance(json.loads(first), dict)
+                and json.loads(first).get("is_paper_trading") is True
+            )
+        except ValueError:
+            paper = False
+        if not paper:
+            tol = VOLATILE_FLOAT_REL_TOL
+    return tol
+
+
+def volatile_equal(path, first, second):
+    return strict_close(
+        normalize(path, first), normalize(path, second), tolerance_for(path, first)
+    )
+
+
 def comparator(template):
     """Body comparator for routes whose bodies move live between fetches
     (re-probed on a DIFF), or None for an ordinary route."""
     if template in VOLATILE:
-        return lambda p, a, b: strict_equal(p, a, b)
+        return volatile_equal
     if template in LOG_TAIL:
         return log_tail_equal
     if template in LIVE_METRIC:
