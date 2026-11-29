@@ -89,13 +89,6 @@ PYTHON_ONLY = {
     # be proven in the sandbox (no outbound network); the success shaping
     # (normalize + retry + headers) is pinned by recorded-response unit
     # tests on both sides instead.
-    # NOTE (T-rust-account-reads-1): GET /api/accounts/{account_id}/portfolio
-    # LEFT this set: the Rust port mirrors the per-account math bit-for-bit
-    # (pure functions pinned by Python-verified unit tests), serves the
-    # shared file cache verbatim, and delegates unsupported kinds
-    # (DEX, non-Coinbase CEX) back to Python. Live-Coinbase success bytes
-    # cannot be proven in the sandbox (no outbound network); they ride the
-    # fedora live smoke, which covers this route now that it is flipped.
     "POST /api/accounts/{account_id}/link-perps-portfolio",
     "GET /api/accounts/{account_id}/rebalance-status",  # STAY 2026-10-09 (T-cert-account-reads): live allocation math
     "GET /api/accounts/{account_id}/speculative-bucket",  # STAY 2026-10-09 (T-cert-account-reads): live prices+budget
@@ -188,6 +181,20 @@ PYTHON_ONLY = {
     # only when frontend/dist exists, so the key breaks the PYTHON_ONLY-stale
     # check in dist-less checkouts. Re-add the key if registration ever
     # becomes unconditional or Rust grows a static counterpart.
+}
+
+
+# Routes deliberately released from PYTHON_ONLY after certification AND a
+# proven port. One line each: reason plus the certifying task id. Pin
+# assertions check ACCOUNT_READS minus this set (see
+# parity/test_account_reads_pins.py), and the release test there fails if a
+# listed route is not rust:true in the committed ledger, so this set
+# cannot rot: a flip without a port, or a port without a flip, both fail.
+RELEASED_TO_RUST = {
+    # T-rust-account-reads-1: bit-exact port (math pinned by Python-verified
+    # unit tests, shared cache verbatim, DEX/non-Coinbase delegated) plus
+    # fedora live-smoke cover for live-Coinbase success bytes.
+    "GET /api/accounts/{account_id}/portfolio",
 }
 
 
