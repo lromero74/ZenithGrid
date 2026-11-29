@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Paper portfolio parity: the Rust port keeps unpriced altcoins as zero-value holdings in file order (never drops or sorts them) and prices them with one bulk catalog fetch (USD pairs, then a BTC-pair fallback) instead of one network call per coin, matching Python's `paper_valuation_service` exactly.
+- Bots product lists preserve the bot's configured pair order instead of junction index order, matching Python's `get_trading_pairs`.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy

@@ -673,6 +673,28 @@ def test_portfolio_price_drift_passes_and_structure_fails():
     assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=keyed)[0]
 
 
+DUST_SWEEP = "/api/accounts/{account_id}/dust-sweep-settings"
+
+
+def test_dust_sweep_route_registered_volatile():
+    assert DUST_SWEEP in live_parity.VOLATILE
+    assert live_parity.comparator(DUST_SWEEP) is not None
+
+
+def test_dust_sweep_drift_passes_and_structure_fails():
+    near = (
+        {"enabled": True, "threshold_usd": 5.0, "last_sweep_at": None,
+         "dust_positions": [{"coin": "BCH", "amount": 0.045, "usd_value": 9.84}]},
+        {"enabled": True, "threshold_usd": 5.0, "last_sweep_at": None,
+         "dust_positions": [{"coin": "BCH", "amount": 0.045, "usd_value": 9.88}]},
+    )
+    drift = scripted([((200, body(near[0])), (200, body(near[1])))])
+    assert live_parity.probe(DUST_SWEEP, DUST_SWEEP, "tok", fetcher=drift)[0]
+    keyed = scripted([((200, body(near[0])),
+                       (200, body(dict(near[1], extra=1))))])
+    assert not live_parity.probe(DUST_SWEEP, DUST_SWEEP, "tok", fetcher=keyed)[0]
+
+
 def summary(total=18394, hours=24, **over):
     data = {
         "total_evaluations": total,
