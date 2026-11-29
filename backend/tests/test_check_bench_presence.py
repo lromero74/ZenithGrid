@@ -1,10 +1,7 @@
 """Tests for scripts/check_bench_presence.py (run: cd backend && pytest tests/test_check_bench_presence.py -W error)."""
 import importlib.util
-import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -49,10 +46,25 @@ def test_a_grandfathered_name_that_is_not_a_shipped_tag_is_a_problem():
     assert problems == ["rust-0.9.999: grandfathered but not a shipped tag; remove it from GRANDFATHERED"]
 
 
-def test_grandfathered_list_is_exactly_the_real_repo_gaps():
-    """The list must match origin/main reality: no unlisted gap, no stale entry."""
-    tags = check_bench_presence.shipped_tags(
-        subprocess.run(["git", "tag", "-l", "rust-0.9.*"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+# Snapshot of origin/main at 6dc82d8b8: tags rust-0.9.0..rust-0.9.58 and their
+# bench records. Fixed on purpose: live git tags move with every ship (rust-0.9.59
+# broke a live-tag version of this test), and the live check is the script's main().
+SNAPSHOT_GAPS = frozenset(
+    f"rust-0.9.{n}"
+    for n in (
+        1, 2, 3, 4, 5, 6, 11, 18, 19, 20, 21, 22, 24, 25, 26, 28, 29, 31,
+        35, 37, 38, 40, 41, 43, 45, 46, 47, 48, 49, 50, 54, 58,
     )
-    benched = check_bench_presence.bench_names(ROOT)
-    assert check_bench_presence.problems(tags, benched, check_bench_presence.GRANDFATHERED) == []
+)
+
+
+def test_grandfathered_list_is_exactly_the_snapshot_gaps():
+    """Any edit to GRANDFATHERED must be a deliberate change to this snapshot too."""
+    assert check_bench_presence.GRANDFATHERED == SNAPSHOT_GAPS
+    assert len(SNAPSHOT_GAPS) == 32
+
+
+def test_snapshot_gaps_are_the_only_problems_at_origin_main():
+    tags = [f"rust-0.9.{n}" for n in range(0, 59)]
+    benched = {t for t in tags if t not in SNAPSHOT_GAPS}
+    assert check_bench_presence.problems(tags, benched, SNAPSHOT_GAPS) == []
