@@ -145,9 +145,14 @@ def test_public_limiter_429_after_120_per_ip_and_other_ip_independent(pair):
         ip = f"203.0.113.{77 + 10 * attempt}"
         hdr = {"cf-connecting-ip": ip}
         started = time.monotonic()
-        for i in range(120):
-            r = pair.call("GET", "/api/version", headers=hdr)
-            assert r.py.status == r.rs.status == 200, i
+        import asyncio
+        pairs = exhaust_public_limiter(
+            lambda: asyncio.run(pair._py("GET", "/api/version", headers=hdr)).status,
+            lambda: pair._rs("GET", "/api/version", headers=hdr).status,
+            headers=hdr,
+        )
+        for i, (py_status, rs_status) in enumerate(pairs):
+            assert py_status == rs_status == 200, i
         blocked = pair.call("GET", "/api/version", headers=hdr)  # the 121st
         outcome = limiter_outcome(time.monotonic() - started, blocked.py.status, blocked.rs.status)
         if outcome == "ok":
@@ -162,3 +167,43 @@ def test_public_limiter_429_after_120_per_ip_and_other_ip_independent(pair):
     pair.call("GET", "/api/version", headers={"cf-connecting-ip": "203.0.113.78"}, ignore=()).assert_same()
     # XFF: rightmost non-loopback hop is the bucket key, so a new hop is independent.
     pair.call("GET", "/api/version", headers={"x-forwarded-for": f"6.6.6.6, {ip}"}).assert_same()
+
+
+# --- T-flaky-limiter-2: load-proof setup (120 concurrent GETs, then a sequential 121st) ---
+
+def exhaust_public_limiter(py_get, rs_get, headers, n=120, workers=24):
+    """Send n identical GETs to both backends concurrently; return [(py_status, rs_status), ...].
+
+    Concurrency keeps the setup inside one 60 s limiter window however slow the machine is.
+    py_get/rs_get take no arguments and return an HTTP status (the caller binds the request).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(_):
+        return (py_get(), rs_get())
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, range(n)))
+
+
+def test_setup_is_concurrent_and_returns_one_pair_per_request():
+    import threading
+    import time as _time
+
+    seen = {"active": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def slow_py():
+        with lock:
+            seen["active"] += 1
+            seen["peak"] = max(seen["peak"], seen["active"])
+        _time.sleep(0.02)
+        with lock:
+            seen["active"] -= 1
+        return 200
+
+    def slow_rs():
+        return 200
+    pairs = exhaust_public_limiter(slow_py, slow_rs, headers={}, n=120, workers=24)
+    assert len(pairs) == 120
+    assert all(p == (200, 200) for p in pairs)
+    assert 1 < seen["peak"] <= 24  # really concurrent, and bounded by the worker cap
