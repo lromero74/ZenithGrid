@@ -29,11 +29,11 @@ const SECRET: &str = "seasonality-test-secret";
 /// root, so the whole body of every test runs under this lock. The lock
 /// guard also installs the rustls provider once (as `main.rs` does), since
 /// metric `resolve` builds a real reqwest client.
-static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static CRYPTO_ONCE: std::sync::Once = std::sync::Once::new();
 
-fn lock_env() -> std::sync::MutexGuard<'static, ()> {
-    let guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+async fn lock_env() -> tokio::sync::MutexGuard<'static, ()> {
+    let guard = ENV_LOCK.lock().await;
     CRYPTO_ONCE.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
@@ -128,7 +128,7 @@ async fn seed(pool: &sqlx::PgPool, root: &std::path::Path, fear_greed: i64) {
 
 #[tokio::test]
 async fn seasonality_disabled_reports_allowed() {
-    let _guard = lock_env();
+    let _guard = lock_env().await;
     let pg = start_postgres().await;
     let root = tempfile::tempdir().unwrap();
     seed(&pg.pool, root.path(), 20).await;
@@ -170,7 +170,7 @@ async fn seasonality_disabled_reports_allowed() {
 
 #[tokio::test]
 async fn seasonality_enabled_reads_settings_and_blocks() {
-    let _guard = lock_env();
+    let _guard = lock_env().await;
     let pg = start_postgres().await;
     let root = tempfile::tempdir().unwrap();
     seed(&pg.pool, root.path(), 20).await;
@@ -250,7 +250,7 @@ async fn seasonality_enabled_reads_settings_and_blocks() {
 
 #[tokio::test]
 async fn seasonality_requires_auth() {
-    let _guard = lock_env();
+    let _guard = lock_env().await;
     let pg = start_postgres().await;
     let root = tempfile::tempdir().unwrap();
     seed(&pg.pool, root.path(), 50).await;
