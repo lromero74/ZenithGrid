@@ -1,5 +1,20 @@
 # Production DB Backups
 
+> **2026-11-28: S3 path RETIRED — `zenithgrid-db-backup.timer` is off,
+> `s3://zenithgrid-db-backups/zenithgrid/` was wiped, and Postgres
+> `archive_command` was neutered to `/bin/true` (it was still shipping a 16 MB
+> WAL segment every ~30 s after the wipe). Backups now come from the laptop
+> pull: `~/bin/pull-backups.sh` on Louis's Mac — uncompressed `pg_dump -Fd -j2
+> -Z0` staged 1x/day on fedora, rsync deltas only, over Tailscale every 6h via
+> launchd (`com.lromero.pull-backups`); 7 daily dirs + 4 weekly `cp -al` dirs in
+> `~/.localbackups/zenithgrid/`, archive TOC validated every run. Do not
+> re-enable the S3 path without revisiting the backup story.**
+>
+> **WAL rate (2026-11-28): ~336 KB/s ≈ 29 GB/day** (`stream_candle_history`
+> ~23M updates, `indicator_logs` insert+delete churn). WAL-based incremental
+> backup would move 30x more than full dumps — hence the rsync-delta method
+> above. The write rate itself needs investigation (Redis for tick state?).
+
 Nightly full `pg_dump -Fc` to S3 plus continuous WAL archiving for
 point-in-time differentials. Host-agnostic: the same script and timer run
 wherever prod lives. Production has been fedora.local (zenith-box `:5433`) since 2026-11-21; the Lightsail host (`:5432`) was deleted that day and its sections below are DORMANT, kept for a possible return.

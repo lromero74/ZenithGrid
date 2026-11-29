@@ -138,11 +138,13 @@ this is what it means in this repo.)
   logic was intentional.
 - **Always update `CHANGELOG.md`** (Keep a Changelog format, user-facing language)
   as part of every tagged commit.
-- **Back up the DB and stop services before migrations.** Nightly fulls + WAL
-  differentials already run to S3 — see [docs/DB_BACKUPS.md](docs/DB_BACKUPS.md).
-  Lightsail is current production and Fedora is the stopped warm failback;
-  use the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md) and never
-  run traders on both hosts.
+- **Back up the DB and stop services before migrations.** Production is
+  fedora.local (Lightsail was deleted 2026-11-21). S3 backups were DISABLED and
+  the bucket wiped on 2026-11-28 (cost incident); backups now come from the
+  laptop pull (`~/bin/pull-backups.sh`, rsync deltas every 6h). See
+  [docs/DB_BACKUPS.md](docs/DB_BACKUPS.md). Use the
+  [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md) for any host move and
+  never run traders on two hosts.
 - **Bots created during development must NOT be started** — create them stopped.
 
 ## Development philosophy
