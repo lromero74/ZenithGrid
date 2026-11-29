@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Rust backend now serves the read-only collapse-risk route (`GET /api/blacklist/collapse-risk`), reading the same `coin_collapse_risk` settings row as Python and matching its fail-open staleness and entry-shape behavior bit-for-bit.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy

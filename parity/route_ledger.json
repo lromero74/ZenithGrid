@@ -1,12 +1,12 @@
 {
  "summary": {
   "routes": 402,
-  "rust": 317,
-  "verified": 317,
+  "rust": 318,
+  "verified": 318,
   "api_routes": 401,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 75
+  "portable_remaining": 74
  },
  "routes": [
   {
@@ -1213,8 +1213,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
