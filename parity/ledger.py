@@ -89,8 +89,14 @@ PYTHON_ONLY = {
     # be proven in the sandbox (no outbound network); the success shaping
     # (normalize + retry + headers) is pinned by recorded-response unit
     # tests on both sides instead.
+    # NOTE (T-rust-account-reads-1): GET /api/accounts/{account_id}/portfolio
+    # LEFT this set: the Rust port mirrors the per-account math bit-for-bit
+    # (pure functions pinned by Python-verified unit tests), serves the
+    # shared file cache verbatim, and delegates unsupported kinds
+    # (DEX, non-Coinbase CEX) back to Python. Live-Coinbase success bytes
+    # cannot be proven in the sandbox (no outbound network); they ride the
+    # fedora live smoke, which covers this route now that it is flipped.
     "POST /api/accounts/{account_id}/link-perps-portfolio",
-    "GET /api/accounts/{account_id}/portfolio",  # STAY 2026-10-09 (T-cert-account-reads): live per-account agg
     "GET /api/accounts/{account_id}/rebalance-status",  # STAY 2026-10-09 (T-cert-account-reads): live allocation math
     "GET /api/accounts/{account_id}/speculative-bucket",  # STAY 2026-10-09 (T-cert-account-reads): live prices+budget
     "GET /api/admin/users",
