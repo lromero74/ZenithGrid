@@ -17,7 +17,7 @@ def _pos(product_id, total_base_acquired, total_quote_spent=0.0):
 @pytest.mark.asyncio
 async def test_live_status_releases_db_transaction_before_exchange_io():
     """Account and position reads must not retain a pool slot during API waits."""
-    from app.services.rebalance.rebalance_service import _compute_live_balances
+    from app.services.rebalance.rebalance_basis import _compute_live_balances
 
     events = []
     db = SimpleNamespace(commit=AsyncMock(side_effect=lambda: events.append("commit")))
@@ -40,7 +40,7 @@ async def test_live_status_releases_db_transaction_before_exchange_io():
         return []
 
     with patch(
-        "app.services.rebalance.rebalance_service._get_open_positions",
+        "app.services.rebalance.rebalance_basis._get_open_positions",
         new=AsyncMock(return_value=[]),
     ), patch(
         "app.coinbase_api.public_market_data.list_products",
@@ -96,7 +96,7 @@ async def test_live_balances_move_position_base_value_to_quote_bucket():
     bucket (because the code added the position value there).  The base-coin
     wallet balance must be reduced by the amount locked in open positions
     before allocation, so value follows the deal's quote currency only."""
-    from app.services.rebalance.rebalance_service import _compute_live_balances
+    from app.services.rebalance.rebalance_basis import _compute_live_balances
 
     db = SimpleNamespace(commit=AsyncMock())
     account = SimpleNamespace(id=1)
@@ -111,7 +111,7 @@ async def test_live_balances_move_position_base_value_to_quote_bucket():
     )
 
     with patch(
-        "app.services.rebalance.rebalance_service._get_open_positions",
+        "app.services.rebalance.rebalance_basis._get_open_positions",
         new=AsyncMock(return_value=[_pos("ETH-USDC", total_base_acquired=1.0)]),
     ), patch(
         "app.coinbase_api.public_market_data.list_products",
@@ -129,7 +129,7 @@ async def test_live_balances_move_position_base_value_to_quote_bucket():
     assert balances["USD"] == pytest.approx(0.0)
     assert balances["BTC"] == pytest.approx(0.0)
     # Total must NOT double-count the 1 ETH.
-    from app.services.rebalance.rebalance_service import compute_allocation
+    from app.services.rebalance.rebalance_basis import compute_allocation
     alloc = compute_allocation(balances, prices)
     assert alloc["current_eth_pct"] == pytest.approx(
         1.0 * 2500.0 / (1.0 * 2500.0 + 5500.0) * 100, rel=0.01
@@ -143,7 +143,7 @@ async def test_live_balances_move_position_base_value_to_quote_bucket():
 async def test_live_balances_move_btc_acquired_by_eth_bot_to_eth_bucket():
     """An ETH-quoted bot buying BTC must have BTC's value count toward ETH,
     not BTC allocation, while the wallet BTC balance is reduced."""
-    from app.services.rebalance.rebalance_service import _compute_live_balances
+    from app.services.rebalance.rebalance_basis import _compute_live_balances
 
     db = SimpleNamespace(commit=AsyncMock())
     account = SimpleNamespace(id=2)
@@ -158,7 +158,7 @@ async def test_live_balances_move_btc_acquired_by_eth_bot_to_eth_bucket():
     )
 
     with patch(
-        "app.services.rebalance.rebalance_service._get_open_positions",
+        "app.services.rebalance.rebalance_basis._get_open_positions",
         new=AsyncMock(return_value=[_pos("BTC-ETH", total_base_acquired=0.04)]),
     ), patch(
         "app.coinbase_api.public_market_data.list_products",
@@ -172,7 +172,7 @@ async def test_live_balances_move_btc_acquired_by_eth_bot_to_eth_bucket():
 
     assert balances["BTC"] == pytest.approx(0.06)  # 0.1 - 0.04 position-held
     assert balances["ETH"] == pytest.approx(5.0 + 0.04 * 25.0)  # +1.0 ETH value
-    from app.services.rebalance.rebalance_service import compute_allocation
+    from app.services.rebalance.rebalance_basis import compute_allocation
     alloc = compute_allocation(balances, prices)
     # BTC bucket should reflect only free BTC, not the locked 0.04 BTC.
     assert alloc["current_btc_pct"] == pytest.approx(
@@ -184,7 +184,7 @@ async def test_live_balances_move_btc_acquired_by_eth_bot_to_eth_bucket():
 async def test_paper_balances_move_known_base_to_quote_bucket():
     """Paper accounts mirror live behavior: ETH held by an ETH-USDC bot is
     removed from the ETH bucket and added to the USDC bucket."""
-    from app.services.rebalance.rebalance_service import _compute_paper_balances
+    from app.services.rebalance.rebalance_basis import _compute_paper_balances
 
     import json
     account = SimpleNamespace(
@@ -194,7 +194,7 @@ async def test_paper_balances_move_known_base_to_quote_bucket():
     db = SimpleNamespace(commit=AsyncMock())
 
     with patch(
-        "app.services.rebalance.rebalance_service._get_open_positions",
+        "app.services.rebalance.rebalance_basis._get_open_positions",
         new=AsyncMock(return_value=[_pos("ETH-USDC", total_base_acquired=1.0)]),
     ), patch(
         "app.coinbase_api.public_market_data.list_products",
@@ -212,7 +212,7 @@ async def test_paper_balances_move_known_base_to_quote_bucket():
 
     assert balances["ETH"] == pytest.approx(1.0)
     assert balances["USDC"] == pytest.approx(3000.0 + 2500.0)
-    from app.services.rebalance.rebalance_service import compute_allocation
+    from app.services.rebalance.rebalance_basis import compute_allocation
     alloc = compute_allocation(balances, {"ETH-USD": 2500.0, "USDC-USD": 1.0, "BTC-USD": 100000.0})
     assert alloc["current_eth_pct"] == pytest.approx(
         1.0 * 2500.0 / (1.0 * 2500.0 + 5500.0) * 100, rel=0.01
