@@ -645,11 +645,31 @@ def test_live_price_drift_passes_and_structure_fails():
 
 
 PORTFOLIO = "/api/accounts/{account_id}/portfolio"
+AGG_PORTFOLIO = "/api/account/portfolio"
 
 
 def test_portfolio_route_registered_volatile():
     assert PORTFOLIO in live_parity.VOLATILE
     assert live_parity.comparator(PORTFOLIO) is not None
+
+
+def test_aggregate_portfolio_route_registered_volatile():
+    assert AGG_PORTFOLIO in live_parity.VOLATILE
+    assert live_parity.comparator(AGG_PORTFOLIO) is not None
+
+
+def test_aggregate_portfolio_drift_passes_and_structure_fails():
+    near = (
+        {"scope": "owned_accounts", "account_ids": [2], "total_usd_value": 100000.0,
+         "holdings": [{"asset": "BTC", "usd_value": 100000.0, "percentage": 100.0}]},
+        {"scope": "owned_accounts", "account_ids": [2], "total_usd_value": 100030.0,
+         "holdings": [{"asset": "BTC", "usd_value": 100030.0, "percentage": 100.0}]},
+    )
+    drift = scripted([((200, body(near[0])), (200, body(near[1])))])
+    assert live_parity.probe(AGG_PORTFOLIO, AGG_PORTFOLIO, "tok", fetcher=drift)[0]
+    keyed = scripted([((200, body(near[0])),
+                       (200, body(dict(near[1], extra=1))))])
+    assert not live_parity.probe(AGG_PORTFOLIO, AGG_PORTFOLIO, "tok", fetcher=keyed)[0]
 
 
 def test_portfolio_price_drift_passes_and_structure_fails():
