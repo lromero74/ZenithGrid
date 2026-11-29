@@ -109,17 +109,19 @@ PYTHON_ONLY = {
     "POST /api/news/tts-sync",
     "POST /api/news/tts/prepare",
     # Analytics batch (2026-09-29): backtesting needs a live signed
-    # exchange client for candles; seasonality needs live Fear & Greed /
-    # CoinGecko data plus the shared season cache.
+    # exchange client for candles.
+    # Seasonality note: the two READ-ONLY seasonality routes LEFT this set
+    # with T-rust-seasonality-ro — the Rust backend resolves the same three
+    # upstreams from its own metric caches and degrades to Python's
+    # fetcher-failure defaults, proven by parity/test_seasonality_ro.py.
+    # POST /api/seasonality stays: it writes settings and manages bots.
     # The performance trio LEFT this set on 2026-10-01: each backend reports
     # its OWN process state (own timing rings, own pool, own host counters),
     # so Rust self-report endpoints port them with shape-parity tests.
     "POST /api/backtesting/run",
     "POST /api/backtesting/run-bull-flag-perps",
     "POST /api/backtesting/optimize",
-    "GET /api/seasonality",
     "POST /api/seasonality",
-    "GET /api/seasonality/check-bot",
     # Analytics batch (2026-10-01): LIVE-DANGER writes stay python-side.
     # Monitor start/stop mutate the in-process MultiBotMonitor singleton
     # (same reason the shutdown/pair-monitor routes stay here); market-sell
