@@ -31,7 +31,12 @@ from app.services.exchange_service import get_exchange_client_for_account
 from app.services.session_maker_mixin import SessionMakerMixin
 from app.trading_engine.fill_reconciler import reconcile_order_fill
 from app.trading_engine.sell_executor import SELL_BALANCE_HAIRCUT
-from app.services.rebalance.rebalance_service import drift_allocation
+from app.services.rebalance.rebalance_basis import (
+    _compute_live_balances,
+    _compute_paper_balances,
+    aggregate_from_drift,
+    drift_allocation,
+)
 from app.services.rebalance.rebalance_planning import (
     EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT, TARGET_CURRENCIES,
     calculate_current_allocations, needs_rebalance, plan_topup_trades,
@@ -100,17 +105,6 @@ def quote_is_overweight(account_id: int, quote_currency: str) -> bool:
     current_pct = agg_current.get(key, 0.0)
     target_pct = targets.get(key, 0.0)
     return current_pct > target_pct + threshold
-
-
-def aggregate_from_drift(drift: dict) -> dict:
-    """Map drift_allocation's current_*_pct keys onto the planner's agg_current keys."""
-    return {
-        "usd_pct": drift["current_usd_pct"],
-        "btc_pct": drift["current_btc_pct"],
-        "eth_pct": drift["current_eth_pct"],
-        "usdc_pct": drift["current_usdc_pct"],
-        "total_value_usd": drift["total_value_usd"],
-    }
 
 
 class RebalanceMonitor(SessionMakerMixin):
@@ -339,10 +333,6 @@ class RebalanceMonitor(SessionMakerMixin):
     async def _drift_balances(self, db: AsyncSession, account, client, prices) -> Dict[str, float]:
         """Balances the drift basis is computed from: the same builders the status screen uses
         (paper: folded paper_balances; live: exchange balances with open positions folded in)."""
-        from app.services.rebalance.rebalance_service import (
-            _compute_live_balances,
-            _compute_paper_balances,
-        )
         if account.is_paper_trading:
             return await _compute_paper_balances(account, db, prices)
         balances, _ = await _compute_live_balances(account, db, client)
