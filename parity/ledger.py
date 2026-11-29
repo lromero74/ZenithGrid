@@ -355,9 +355,13 @@ def python_routes(app) -> list[dict]:
 
 
 def probe_path(path: str) -> str:
-    """Concrete URL for a templated path (`{x}` -> 1, `{x:path}` -> x)."""
+    """Concrete URL for a templated path (`{x}` -> -, `{x:path}` -> x).
+
+    `-` is not a valid coin symbol, so the icon route answers 400 without
+    writing into the shared icon cache (a valid `1` left 1.svg behind), while
+    still matching its route, which is all the probe asks."""
     path = re.sub(r"\{[^}]+:path\}", "x", path)
-    return re.sub(r"\{[^}]+\}", "1", path)
+    return re.sub(r"\{[^}]+\}", "-", path)
 
 
 def rust_serves(client, method: str, path: str) -> bool:

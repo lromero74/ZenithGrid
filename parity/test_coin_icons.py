@@ -13,6 +13,7 @@ backend-rs/src/routes/coin_icons.rs.
 
 import contextlib
 import hashlib
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -43,26 +44,52 @@ def dir_digest(path: Path) -> dict:
 @contextlib.contextmanager
 def isolated_dir(path: Path):
     """Run against an EMPTY ``path``: existing contents (in this repo 213 icon
-    files are TRACKED in git) are moved aside, never deleted, and put back in
-    the finally block - also when the body fails. Anything the body created is
-    removed first, so the directory ends exactly as it began."""
+    files are TRACKED in git) are copied aside first and only then removed, so
+    an originals copy always exists until the restore has finished. The body
+    runs on the empty directory; afterwards anything it created is removed and
+    the originals are copied back with their mtimes (the cache's ETag and
+    Last-Modified depend on them), also when the body fails. The aside copy is
+    deleted only after a complete restore."""
     path.mkdir(exist_ok=True)
     aside = Path(tempfile.mkdtemp(prefix="coin-icons-aside-"))
-    moved = []
+    entries = list(path.iterdir())
+    copied: list[str] = []
+    removing = False
     try:
-        for entry in list(path.iterdir()):
-            shutil.move(str(entry), str(aside / entry.name))
-            moved.append(entry.name)
+        # Phase 1: copy every original aside; nothing in `path` is touched yet.
+        for entry in entries:
+            _copy_entry(entry, aside / entry.name)
+            copied.append(entry.name)
+        # Phase 2: remove the originals (their copies now exist).
+        removing = True
+        for entry in entries:
+            _remove_entry(entry)
         yield path
     finally:
-        for entry in list(path.iterdir()):
-            if entry.is_dir() and not entry.is_symlink():
-                shutil.rmtree(entry)
-            else:
-                entry.unlink()
-        for name in moved:
-            shutil.move(str(aside / name), str(path / name))
+        if removing:
+            # Clear whatever the body (or a half-finished removal) left behind,
+            # then restore every original from its aside copy.
+            for entry in list(path.iterdir()):
+                _remove_entry(entry)
+            for name in copied:
+                _copy_entry(aside / name, path / name)
+        # Reached only when nothing above raised: a failed restore keeps the aside copy.
         shutil.rmtree(aside, ignore_errors=True)
+
+
+def _copy_entry(src: Path, dst: Path) -> None:
+    """Copy a file or directory tree, keeping mtimes and never following symlinks."""
+    if src.is_dir() and not src.is_symlink():
+        shutil.copytree(src, dst, copy_function=shutil.copy2, symlinks=True)
+    else:
+        shutil.copy2(src, dst, follow_symlinks=False)
+
+
+def _remove_entry(entry: Path) -> None:
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry)
+    else:
+        entry.unlink()
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -85,11 +112,14 @@ def test_isolated_dir_restores_originals_and_removes_new_files(tmp_path):
     (d / "keep.png").write_bytes(b"tracked-bytes")
     (d / "sub").mkdir()
     (d / "sub" / "nested.svg").write_bytes(b"nested")
+    os.utime(d / "keep.png", ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
     before = dir_digest(d)
+    mtime = (d / "keep.png").stat().st_mtime_ns
     with isolated_dir(d):
         assert list(d.iterdir()) == []
         (d / "new.svg").write_bytes(b"created by a test")
     assert dir_digest(d) == before
+    assert (d / "keep.png").stat().st_mtime_ns == mtime
 
 
 def test_isolated_dir_restores_when_the_body_fails(tmp_path):
@@ -102,6 +132,42 @@ def test_isolated_dir_restores_when_the_body_fails(tmp_path):
             (d / "new.png").write_bytes(b"x")
             raise RuntimeError("test failed")
     assert dir_digest(d) == before
+
+
+def test_isolated_dir_keeps_originals_when_copying_aside_fails(tmp_path, monkeypatch):
+    d = tmp_path / "cache"
+    d.mkdir()
+    (d / "a.png").write_bytes(b"first")
+    (d / "b.png").write_bytes(b"second")
+    before = dir_digest(d)
+    real_copy = _copy_entry
+    calls: list[str] = []
+
+    def flaky_copy(src, dst):
+        calls.append(src.name)
+        if len(calls) == 2:
+            raise OSError("disk full")
+        real_copy(src, dst)
+
+    monkeypatch.setitem(globals(), "_copy_entry", flaky_copy)
+    with pytest.raises(OSError):
+        with isolated_dir(d):
+            pass
+    assert dir_digest(d) == before
+
+
+def test_route_probe_never_writes_the_real_cache(rust_server):
+    """ledger.build probes every templated route against the live Rust server;
+    probing the icon route with a valid symbol (`1`) wrote 1.svg into the
+    shared cache, outside any isolation. The probe must leave it untouched."""
+    import httpx
+
+    import ledger
+
+    before = dir_digest(CACHE)
+    with httpx.Client(base_url=rust_server, timeout=30) as client:
+        assert ledger.rust_serves(client, "GET", "/api/coin-icons/{symbol}") is True
+    assert dir_digest(CACHE) == before
 
 
 def assert_file_headers_same(result):
