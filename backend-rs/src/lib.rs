@@ -11,6 +11,7 @@ pub mod bot_telemetry;
 pub mod brand;
 pub mod config;
 pub mod db;
+pub mod delegate;
 pub mod dotenv;
 pub mod email;
 pub mod engine;
