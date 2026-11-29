@@ -44,10 +44,12 @@ use crate::error::{ApiError, ApiResult};
 use crate::params::Params;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route(
-        "/api/accounts/{account_id}/portfolio",
-        get(get_account_portfolio),
-    )
+    Router::new()
+        .route(
+            "/api/accounts/{account_id}/portfolio",
+            get(get_account_portfolio),
+        )
+        .route("/api/account/portfolio", get(get_user_portfolio))
 }
 
 #[derive(sqlx::FromRow, Debug, Clone, Default)]
@@ -168,8 +170,36 @@ fn cache_dir() -> std::path::PathBuf {
         .join(".portfolio_cache")
 }
 
-fn cache_file(account_id: i32) -> std::path::PathBuf {
-    cache_dir().join(format!("acct_{account_id}.json"))
+/// Key-string core of the shared on-disk cache (same `_saved_at` envelope
+/// and 120 s window Python enforces for every key).
+fn disk_get_key(key: &str) -> Option<Value> {
+    let raw = std::fs::read_to_string(cache_dir().join(format!("{key}.json"))).ok()?;
+    let mut data: Value = serde_json::from_str(&raw).ok()?;
+    let saved_at = data.get("_saved_at")?.as_str()?;
+    let saved = parse_saved_at(saved_at)?;
+    if (Utc::now() - saved).num_seconds() > DISK_CACHE_MAX_AGE_SECS {
+        return None;
+    }
+    data.as_object_mut()?.remove("_saved_at");
+    Some(data)
+}
+
+fn disk_put_key(key: &str, body: &Value) {
+    let dir = cache_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut stamped = body.clone();
+    if let Some(obj) = stamped.as_object_mut() {
+        // Python writes `utcnow().isoformat()` (naive, microsecond precision
+        // when nonzero); `pytime::isoformat` matches that shape exactly.
+        obj.insert(
+            "_saved_at".to_string(),
+            Value::String(crate::pytime::isoformat(&crate::pytime::utcnow())),
+        );
+    }
+    let _ = std::fs::write(
+        dir.join(format!("{key}.json")),
+        serde_json::to_string(&stamped).unwrap_or_default(),
+    );
 }
 
 fn mem_get(account_id: i32) -> Option<Value> {
@@ -204,33 +234,11 @@ fn parse_saved_at(raw: &str) -> Option<chrono::DateTime<Utc>> {
 /// when the file is missing, unparseable, undated, or older than the
 /// 120 s window Python enforces.
 fn disk_get(account_id: i32) -> Option<Value> {
-    let raw = std::fs::read_to_string(cache_file(account_id)).ok()?;
-    let mut data: Value = serde_json::from_str(&raw).ok()?;
-    let saved_at = data.get("_saved_at")?.as_str()?;
-    let saved = parse_saved_at(saved_at)?;
-    if (Utc::now() - saved).num_seconds() > DISK_CACHE_MAX_AGE_SECS {
-        return None;
-    }
-    data.as_object_mut()?.remove("_saved_at");
-    Some(data)
+    disk_get_key(&format!("acct_{account_id}"))
 }
 
 fn disk_put(account_id: i32, body: &Value) {
-    let dir = cache_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let mut stamped = body.clone();
-    if let Some(obj) = stamped.as_object_mut() {
-        // Python writes `utcnow().isoformat()` (naive, microsecond precision
-        // when nonzero); `pytime::isoformat` matches that shape exactly.
-        obj.insert(
-            "_saved_at".to_string(),
-            Value::String(crate::pytime::isoformat(&crate::pytime::utcnow())),
-        );
-    }
-    let _ = std::fs::write(
-        cache_file(account_id),
-        serde_json::to_string(&stamped).unwrap_or_default(),
-    );
+    disk_put_key(&format!("acct_{account_id}"), body);
 }
 
 // ---------------------------------------------------------------------------
@@ -1395,5 +1403,409 @@ mod assemble_tests {
         assert_eq!(map["B00"], 100.0);
         assert!(!map.contains_key("MYST"));
         assert!(!map.values().any(|&v| v <= 0.0));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// T2: GET /api/account/portfolio (user-level aggregate across the caller's
+// owned live CEX accounts). Port of `get_account_portfolio_data`.
+// ---------------------------------------------------------------------------
+
+/// User-level in-memory cache: user id -> (stored_at, response). Mirrors
+/// Python's 60-second `api_cache` entry (`portfolio_user_{id}`).
+static USER_MEM_CACHE: LazyLock<Mutex<HashMap<i32, (Instant, Value)>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+const USER_MEM_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn user_mem_get(user_id: i32) -> Option<Value> {
+    let guard = USER_MEM_CACHE.lock().ok()?;
+    let (at, body) = guard.get(&user_id)?;
+    if at.elapsed() <= USER_MEM_CACHE_TTL {
+        Some(body.clone())
+    } else {
+        None
+    }
+}
+
+fn user_mem_put(user_id: i32, body: &Value) {
+    if let Ok(mut guard) = USER_MEM_CACHE.lock() {
+        guard.insert(user_id, (Instant::now(), body.clone()));
+    }
+}
+
+fn user_disk_get(user_id: i32) -> Option<Value> {
+    disk_get_key(&format!("user_{user_id}"))
+}
+
+fn user_disk_put(user_id: i32, body: &Value) {
+    disk_put_key(&format!("user_{user_id}"), body);
+}
+
+/// `float(x or 0.0)`: missing/null is 0.0, numbers pass through; garbage
+/// strings (which Python would raise on) read as 0.0 — unreachable, since
+/// merge inputs are built by `live_cex_portfolio`, never hand-written.
+fn num_or_zero(v: Option<&Value>) -> f64 {
+    v.and_then(py_float).unwrap_or(0.0)
+}
+
+/// `_merge_account_portfolios`: merge per-account portfolio dicts into one
+/// user-level view. Holdings are summed by asset (first-seen order kept,
+/// then a stable desc sort by `usd_value`, exactly like Python); totals
+/// and PnL buckets are summed; `btc_usd_price` is the last truthy part's;
+/// `current_price_usd` is overwritten by later truthy parts. The legacy
+/// `"total"` alias for `total_balance` is honored, like Python.
+fn merge_account_portfolios(parts: &[Value]) -> Value {
+    let mut order: Vec<String> = Vec::new();
+    let mut rows: HashMap<String, Holding> = HashMap::new();
+    let mut total_usd = 0.0;
+    let mut total_btc = 0.0;
+    let mut btc_usd_price = 0.0;
+    let mut pnl_today = [0.0; 3];
+    let mut pnl_all = [0.0; 3];
+    let mut account_ids: Vec<i64> = Vec::new();
+    for part in parts {
+        if let Some(aid) = part.get("account_id").and_then(Value::as_i64) {
+            account_ids.push(aid);
+        }
+        total_usd += num_or_zero(part.get("total_usd_value"));
+        total_btc += num_or_zero(part.get("total_btc_value"));
+        let part_btc = num_or_zero(part.get("btc_usd_price"));
+        if part_btc != 0.0 {
+            btc_usd_price = part_btc;
+        }
+        for (side, dest) in [("today", &mut pnl_today), ("all_time", &mut pnl_all)] {
+            let src = part.get("pnl").and_then(|p| p.get(side));
+            for (i, k) in ["usd", "btc", "usdc"].iter().enumerate() {
+                dest[i] += num_or_zero(src.and_then(|s| s.get(*k)));
+            }
+        }
+        if let Some(holdings) = part.get("holdings").and_then(Value::as_array) {
+            for h in holdings {
+                let asset = h
+                    .get("asset")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                if asset.is_empty() {
+                    continue;
+                }
+                let idx = match order.iter().position(|a| *a == asset) {
+                    Some(i) => i,
+                    None => {
+                        order.push(asset.clone());
+                        rows.insert(
+                            asset.clone(),
+                            Holding {
+                                asset,
+                                ..Default::default()
+                            },
+                        );
+                        order.len() - 1
+                    }
+                };
+                let row = rows.get_mut(&order[idx]).expect("just inserted");
+                for key in [
+                    "total_balance",
+                    "available",
+                    "in_positions",
+                    "hold",
+                    "usd_value",
+                    "btc_value",
+                    "unrealized_pnl_usd",
+                ] {
+                    let mut src = h.get(key);
+                    // Accept the legacy "total" alias from partial fixtures.
+                    if src.is_none() && key == "total_balance" {
+                        src = h.get("total");
+                    }
+                    let add = num_or_zero(src);
+                    match key {
+                        "total_balance" => row.total_balance += add,
+                        "available" => row.available += add,
+                        "in_positions" => row.in_positions += add,
+                        "hold" => row.hold += add,
+                        "usd_value" => row.usd_value += add,
+                        "btc_value" => row.btc_value += add,
+                        _ => row.unrealized_pnl_usd += add,
+                    }
+                }
+                let price = num_or_zero(h.get("current_price_usd"));
+                if price != 0.0 {
+                    row.current_price_usd = price;
+                }
+            }
+        }
+    }
+    let mut holdings: Vec<Holding> = order
+        .iter()
+        .map(|a| rows.remove(a).expect("tracked in order"))
+        .collect();
+    apply_percentages(&mut holdings, total_usd);
+    holdings.sort_by(|a, b| {
+        b.usd_value
+            .partial_cmp(&a.usd_value)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let holdings: Vec<Value> = holdings.iter().map(holding_json).collect();
+    let mk = |b: [f64; 3]| json!({"usd": b[0], "btc": b[1], "usdc": b[2]});
+    json!({
+        "total_usd_value": total_usd,
+        "total_btc_value": total_btc,
+        "btc_usd_price": btc_usd_price,
+        "holdings": holdings,
+        "holdings_count": holdings.len(),
+        "pnl": {"today": mk(pnl_today), "all_time": mk(pnl_all)},
+        "scope": "owned_accounts",
+        "account_ids": account_ids,
+        "is_paper_trading": false,
+    })
+}
+
+/// GET /api/account/portfolio — port of
+/// `account_router.get_portfolio` / `get_account_portfolio_data`: merge the
+/// caller's OWNED live CEX accounts only (never membership-shared), paper
+/// fallback when no live CEX is held, empty scope when nothing is held.
+async fn get_user_portfolio(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let p = Params::new(query.as_deref());
+    let force_fresh = match p.query_map().get("force_fresh") {
+        None => false,
+        Some(raw) => crate::jbody::parse_lax_bool(&Value::String(raw.clone()))
+            .map_err(|_| quality_422_bool("force_fresh", raw))?,
+    };
+    p.finish()?;
+    let user_id = user.user.id;
+
+    if !force_fresh {
+        if let Some(cached) = user_mem_get(user_id) {
+            return Ok(Json(cached));
+        }
+        if let Some(cached) = user_disk_get(user_id) {
+            user_mem_put(user_id, &cached);
+            return Ok(Json(cached));
+        }
+    }
+
+    // Owned accounts only — never membership-shared (personal wealth).
+    let owned = crate::access::owned_account_ids(&state.db, user_id).await?;
+    let accounts: Vec<AccountRow> = sqlx::query_as(
+        "SELECT a.id, a.name, a.type, a.is_paper_trading, a.exchange, a.api_key_name, a.api_private_key, a.paper_balances \
+         FROM trading.accounts a WHERE a.id = ANY($1) AND a.is_active",
+    )
+    .bind(&owned)
+    .fetch_all(&state.db)
+    .await?;
+    let mut live: Vec<&AccountRow> = Vec::new();
+    let mut paper: Vec<&AccountRow> = Vec::new();
+    for acc in &accounts {
+        if acc.is_paper_trading.unwrap_or(false) {
+            paper.push(acc);
+        } else if acc.account_type == "cex" {
+            live.push(acc);
+        }
+    }
+
+    if live.is_empty() {
+        // No owned live CEX: first owned paper account wins (same list
+        // order Python iterates); without one, `get_user_paper_account`
+        // would find nothing either (same owned-active-paper predicate),
+        // so the empty scope below is exactly its `None` path.
+        if let Some(acct) = paper.first() {
+            let mut body = paper_portfolio(acct).await?;
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("scope".to_string(), Value::String("paper_only".to_string()));
+                obj.insert("account_ids".to_string(), json!([acct.id]));
+            }
+            user_mem_put(user_id, &body);
+            user_disk_put(user_id, &body);
+            return Ok(Json(body));
+        }
+        return Ok(Json(json!({
+            "holdings": [],
+            "holdings_count": 0,
+            "total_usd_value": 0,
+            "total_btc_value": 0,
+            "btc_usd_price": 0,
+            "is_paper_trading": true,
+            "scope": "empty",
+            "account_ids": [],
+        })));
+    }
+
+    // One account: build directly (no concurrency hazard); several: build
+    // each in turn, skipping failures exactly like Python's gather with
+    // `return_exceptions=True`. Per-account caches are shared with the
+    // per-account route on both backends.
+    let mut parts: Vec<Value> = Vec::new();
+    for acc in &live {
+        let cached = if force_fresh {
+            None
+        } else {
+            mem_get(acc.id).or_else(|| {
+                let hit = disk_get(acc.id);
+                if let Some(ref body) = hit {
+                    mem_put(acc.id, body);
+                }
+                hit
+            })
+        };
+        let part = match cached {
+            Some(body) => Ok(body),
+            None => live_cex_portfolio(&state, acc, acc.id, true).await,
+        };
+        match part {
+            Ok(body) => parts.push(body),
+            Err(e) => tracing::warn!(
+                "user portfolio: skip account {} ({}): {}",
+                acc.id,
+                acc.name,
+                e.detail
+            ),
+        }
+    }
+    if parts.is_empty() {
+        return Err(ApiError::service_unavailable(
+            "No Coinbase portfolio data available for owned accounts.",
+        ));
+    }
+
+    let mut result = merge_account_portfolios(&parts);
+    // Balance breakdown over owned open positions and bots (reserved sums
+    // are `or 0.0`, like Python — a NULL reserve contributes nothing).
+    let pos_rows: Vec<PositionRow> = sqlx::query_as(
+        "SELECT direction, product_id, total_base_acquired, total_quote_spent, \
+         short_total_sold_base, short_total_sold_quote, entry_fees_quote \
+         FROM trading.positions WHERE status = 'open' AND account_id = ANY($1)",
+    )
+    .bind(&owned)
+    .fetch_all(&state.db)
+    .await?;
+    let positions: Vec<PositionView> = pos_rows.iter().map(to_position_view).collect();
+    let bot_rows: Vec<BotRow> = sqlx::query_as(
+        "SELECT reserved_btc_balance, reserved_usd_balance FROM trading.bots WHERE account_id = ANY($1)",
+    )
+    .bind(&owned)
+    .fetch_all(&state.db)
+    .await?;
+    let mut reserved_btc = 0.0;
+    let mut reserved_usd = 0.0;
+    for b in &bot_rows {
+        reserved_btc += b.reserved_btc_balance.unwrap_or(0.0);
+        reserved_usd += b.reserved_usd_balance.unwrap_or(0.0);
+    }
+    let holdings = result
+        .get("holdings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut actual_btc = 0.0;
+    let mut actual_usd = 0.0;
+    let mut actual_usdc = 0.0;
+    let mut prices: HashMap<String, f64> = HashMap::new();
+    for h in &holdings {
+        let asset = h.get("asset").and_then(Value::as_str).unwrap_or("");
+        if asset.is_empty() {
+            continue;
+        }
+        let balance = num_or_zero(h.get("total_balance"));
+        match asset {
+            "BTC" => actual_btc += balance,
+            "USD" => actual_usd += balance,
+            "USDC" => actual_usdc += balance,
+            _ => {}
+        }
+        prices.insert(asset.to_string(), num_or_zero(h.get("current_price_usd")));
+    }
+    let btc_usd_price = num_or_zero(result.get("btc_usd_price"));
+    result["balance_breakdown"] = compute_balance_breakdown(
+        &positions,
+        actual_btc,
+        actual_usd,
+        actual_usdc,
+        reserved_btc,
+        reserved_usd,
+        &prices,
+        btc_usd_price,
+    )?;
+
+    user_mem_put(user_id, &result);
+    user_disk_put(user_id, &result);
+    Ok(Json(result))
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    #[test]
+    fn merge_matches_recorded_python_output() {
+        // Two per-account parts; expected output transcribed from real
+        // Python `_merge_account_portfolios` output (see probe transcript).
+        let p1: Value = serde_json::from_str(
+            r#"{"account_id": 1, "total_usd_value": 230500.0, "total_btc_value": 2.3005,
+            "btc_usd_price": 100000.0,
+            "holdings": [
+                {"asset": "BTC", "total_balance": 2.0, "available": 2.0, "in_positions": 0.0,
+                 "hold": 0.0, "current_price_usd": 100000.0, "usd_value": 200000.0,
+                 "btc_value": 2.0, "unrealized_pnl_usd": -5600.0},
+                {"asset": "ETH", "total_balance": 10.0, "available": 6.0, "in_positions": 4.0,
+                 "hold": 4.0, "current_price_usd": 3000.0, "usd_value": 30000.0,
+                 "btc_value": 0.3, "unrealized_pnl_usd": -72.0}],
+            "pnl": {"today": {"usd": 5.0, "btc": 0.0, "usdc": 0.0},
+                    "all_time": {"usd": 95.0, "btc": 0.0, "usdc": 0.0}}}"#,
+        )
+        .unwrap();
+        let p2: Value = serde_json::from_str(
+            r#"{"account_id": 2, "total_usd_value": 50000.0, "total_btc_value": 0.5,
+            "btc_usd_price": 100000.0,
+            "holdings": [
+                {"asset": "ETH", "total_balance": 5.0, "available": 5.0, "in_positions": 0.0,
+                 "hold": 0.0, "current_price_usd": 3000.0, "usd_value": 15000.0,
+                 "btc_value": 0.15, "unrealized_pnl_usd": 0.0},
+                {"asset": "SOL", "total_balance": 100.0, "available": 100.0, "in_positions": 0.0,
+                 "hold": 0.0, "current_price_usd": 350.0, "usd_value": 35000.0,
+                 "btc_value": 0.35, "unrealized_pnl_usd": 100.0}],
+            "pnl": {"today": {"usd": 1.0, "btc": 2.0, "usdc": 3.0},
+                    "all_time": {"usd": 10.0, "btc": 20.0, "usdc": 30.0}}}"#,
+        )
+        .unwrap();
+        let body = merge_account_portfolios(&[p1, p2]);
+        assert_eq!(body["total_usd_value"], 280500.0);
+        assert_eq!(body["total_btc_value"], 2.8005);
+        assert_eq!(body["btc_usd_price"], 100000.0);
+        assert_eq!(body["holdings_count"], 3);
+        assert_eq!(body["scope"], "owned_accounts");
+        assert_eq!(body["account_ids"], json!([1, 2]));
+        assert_eq!(body["is_paper_trading"], false);
+        // Sorted desc by usd_value; per-asset sums; float dust preserved.
+        let btc = &body["holdings"][0];
+        assert_eq!(btc["asset"], "BTC");
+        assert_eq!(btc["usd_value"], 200000.0);
+        assert_eq!(btc["unrealized_pnl_usd"], -5600.0);
+        assert_eq!(btc["unrealized_pnl_percentage"], -2.7237354085603114);
+        assert_eq!(btc["percentage"], 71.301247771836);
+        let eth = &body["holdings"][1];
+        assert_eq!(eth["asset"], "ETH");
+        assert_eq!(eth["total_balance"], 15.0);
+        assert_eq!(eth["available"], 11.0);
+        assert_eq!(eth["in_positions"], 4.0);
+        assert_eq!(eth["usd_value"], 45000.0);
+        assert_eq!(eth["btc_value"], 0.44999999999999996);
+        assert_eq!(eth["unrealized_pnl_usd"], -72.0);
+        assert_eq!(eth["unrealized_pnl_percentage"], -0.1597444089456869);
+        assert_eq!(eth["percentage"], 16.0427807486631);
+        let sol = &body["holdings"][2];
+        assert_eq!(sol["asset"], "SOL");
+        assert_eq!(sol["unrealized_pnl_percentage"], 0.28653295128939826);
+        assert_eq!(
+            body["pnl"]["today"],
+            json!({"usd": 6.0, "btc": 2.0, "usdc": 3.0})
+        );
+        assert_eq!(
+            body["pnl"]["all_time"],
+            json!({"usd": 105.0, "btc": 20.0, "usdc": 30.0})
+        );
     }
 }

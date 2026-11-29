@@ -296,19 +296,28 @@ VOLATILE = {
     # The DEX account hits Rust's verbatim delegate to Python, so its pair
     # is byte-identical by construction (still probed, never assumed).
     "/api/accounts/{account_id}/portfolio",
+    # GET /api/account/portfolio (Rust T-rust-account-reads-2): the same
+    # price-derived floats (user-level totals, per-holding usd/btc values,
+    # prices, percentages, breakdown amounts), fetched live per request, so
+    # the two sequential fetches always drift. No string/time fields exist
+    # in the served body (both sides strip the _saved_at cache stamp before
+    # serving), so the volatile float tolerance with exact ints, strings,
+    # bools and key sets is the whole mask — nothing is carved out.
+    "/api/account/portfolio",
     # GET /api/accounts/{account_id}/dust-sweep-settings (T-rust-portfolio-live-fixes):
     # usd_value per dust position is priced live per request (~0.4% drift
     # between the two sequential fetches); same volatile-float treatment.
     "/api/accounts/{account_id}/dust-sweep-settings",
 }
 # Per-route volatile float tolerance (default VOLATILE_FLOAT_REL_TOL keeps
-# live reads tight). 3% for dust-sweep and the portfolio route: Python's
+# live reads tight). 3% for dust-sweep and the portfolio routes: Python's
 # bulk price map is cached up to 1h while Rust fetches fresh, so sequential
 # fetches can differ ~1.6% on price-derived floats (T-rust-live-fixes-2).
-# The portfolio entry applies to paper bodies only — a live Coinbase body
+# A portfolio entry applies to paper bodies only — a live Coinbase body
 # keeps the tight default (see tolerance_for; acct 1 was byte-identical).
 VOLATILE_TOL = {
     "/api/accounts/{account_id}/portfolio": 3e-2,
+    "/api/account/portfolio": 3e-2,
     "/api/accounts/{account_id}/dust-sweep-settings": 3e-2,
 }
 REPROBE_ATTEMPTS = 3
@@ -589,7 +598,7 @@ def tolerance_for(template, first):
     differ ~1.6% on price-derived floats. A live (non-paper) portfolio
     body keeps the tight default — acct 1 was byte-identical."""
     tol = VOLATILE_TOL.get(template, VOLATILE_FLOAT_REL_TOL)
-    if template == "/api/accounts/{account_id}/portfolio":
+    if template in ("/api/accounts/{account_id}/portfolio", "/api/account/portfolio"):
         try:
             paper = (
                 isinstance(json.loads(first), dict)
