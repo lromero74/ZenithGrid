@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- The Rust backend now serves the read-only collapse-risk route (`GET /api/blacklist/collapse-risk`), reading the same `coin_collapse_risk` settings row as Python and matching its fail-open staleness and entry-shape behavior bit-for-bit.
-
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
@@ -19,7 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.59] - 2026-11-29
+## [rust-0.9.60] - 2026-11-29
+
+### Added
+
+- The Rust backend now serves the read-only collapse-risk route (`GET /api/blacklist/collapse-risk`), reading the same `coin_collapse_risk` settings row as Python and matching its fail-open staleness and entry-shape behavior bit-for-bit.
+
+### Fixed
+
+- A flaky parity check on invitation rate-limit timing now tolerates a one-second boundary.
+
+## [rust-0.9.59] - 2026-11-29 (tagged, never deployed; shipped in 0.9.60)
 
 ### Fixed
 
