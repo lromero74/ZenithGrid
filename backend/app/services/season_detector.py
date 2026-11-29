@@ -478,14 +478,21 @@ def cached_btc_dominance() -> Optional[float]:
 
 
 def cached_ath_data() -> Optional[dict]:
-    """ATH view from the shared metrics cache, in season_detector's sign convention:
-    drawdown is positive (the cache stores the signed change percentage)."""
+    """ATH view from the shared metrics cache, computed with the SAME formulas as the
+    live fetch_ath_data (unrounded, from current price and ATH). The cache's rounded
+    percentages could flip a threshold (39.996 reads 40.00), so they are not used."""
     cached = load_ath_cache(stale=True)
-    if not cached or cached.get("drawdown_pct") is None:
+    if not cached:
         return None
+    current_price = cached.get("current_price")
+    ath = cached.get("ath")
+    if not current_price or not ath or float(ath) <= 0 or float(current_price) <= 0:
+        return None
+    current_price = float(current_price)
+    ath = float(ath)
     return {
-        "drawdown_pct": -float(cached["drawdown_pct"]),
-        "recovery_pct": float(cached.get("recovery_pct", 100)),
+        "drawdown_pct": ((ath - current_price) / ath) * 100,
+        "recovery_pct": (current_price / ath) * 100,
         "days_since_ath": int(cached.get("days_since_ath", 0)),
     }
 

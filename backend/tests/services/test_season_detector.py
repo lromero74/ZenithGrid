@@ -581,12 +581,27 @@ class TestCachedSeasonInputs:
                    return_value={"btc_dominance": 54.3}):
             assert sd_mod.cached_btc_dominance() == 54.3
 
-    def test_ath_from_cache_negates_signed_drawdown(self):
+    def test_ath_derived_from_cached_price_with_live_formulas(self):
+        # Same formulas as the live fetch_ath_data: unrounded, from current price and ATH.
         with patch("app.services.season_detector.load_ath_cache",
-                   return_value={"drawdown_pct": -35.5, "recovery_pct": 64.5, "days_since_ath": 400}):
-            assert sd_mod.cached_ath_data() == {
-                "drawdown_pct": 35.5, "recovery_pct": 64.5, "days_since_ath": 400,
-            }
+                   return_value={"current_price": 60003.33, "ath": 100000.0, "days_since_ath": 400}):
+            view = sd_mod.cached_ath_data()
+        assert view["drawdown_pct"] == pytest.approx(39.996670)
+        assert view["recovery_pct"] == pytest.approx(60.00333)
+        assert view["days_since_ath"] == 400
+
+    def test_boundary_39_996_does_not_reach_40(self):
+        # Rounded cache values would read 40.00 and flip a >=40 signal; the live view says 39.996.
+        with patch("app.services.season_detector.load_ath_cache",
+                   return_value={"current_price": 60004.0, "ath": 100000.0, "days_since_ath": 1}):
+            view = sd_mod.cached_ath_data()
+        assert view["drawdown_pct"] < 40.0
+
+    def test_ath_none_when_price_or_ath_missing_or_zero(self):
+        for cached in ({"days_since_ath": 1}, {"current_price": 60000.0, "ath": 0, "days_since_ath": 1},
+                       {"current_price": 0, "ath": 100000.0, "days_since_ath": 1}):
+            with patch("app.services.season_detector.load_ath_cache", return_value=cached):
+                assert sd_mod.cached_ath_data() is None, cached
 
     def test_ath_none_when_cache_missing(self):
         with patch("app.services.season_detector.load_ath_cache", return_value=None):
@@ -600,7 +615,7 @@ class TestCachedSeasonInputs:
         with patch("app.services.season_detector.load_fear_greed_cache",
                    return_value={"data": {"value": 23}}), \
              patch("app.services.season_detector.load_ath_cache",
-                   return_value={"drawdown_pct": -35.5, "days_since_ath": 400}), \
+                   return_value={"current_price": 64500.0, "ath": 100000.0, "days_since_ath": 400}), \
              patch("app.services.season_detector.load_btc_dominance_cache",
                    return_value={"btc_dominance": 54.3}), \
              patch("app.services.season_detector.fetch_fear_greed", live_fg), \
