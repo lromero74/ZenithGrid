@@ -15,7 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.58] - 2026-11-29
+## [rust-0.9.59] - 2026-11-29
+
+### Fixed
+
+- Tidied one Telegram send check so the Rust build passes the stricter lint gate; behavior is unchanged.
+
+## [rust-0.9.58] - 2026-11-29 (tagged, never deployed; shipped in 0.9.59)
 
 ### Added
 
