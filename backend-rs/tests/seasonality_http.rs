@@ -271,3 +271,56 @@ async fn seasonality_requires_auth() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn check_bot_missing_param_is_fastapi_422() {
+    // Live-smoke regression (rust-0.9.62 rollback): axum's `Query` extractor
+    // answered a missing `bot_type` with a plain-text 400; Python answers
+    // FastAPI's 422 `missing` shape. The handler now uses the shared
+    // query helpers, verified identical against the Python app.
+    let _guard = lock_env().await;
+    let pg = start_postgres().await;
+    let root = tempfile::tempdir().unwrap();
+    seed(&pg.pool, root.path(), 50).await;
+    let t = token(7);
+    let (status, body) = call(
+        state(pg.pool.clone(), root.path()),
+        "GET",
+        "/api/seasonality/check-bot",
+        Some(&t),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body,
+        json!({"detail": [{"type": "missing", "loc": ["query", "bot_type"], "msg": "Field required", "input": null}]})
+    );
+    // Duplicate params: last wins on both sides (verified against FastAPI).
+    let (status, dup_body) = call(
+        state(pg.pool.clone(), root.path()),
+        "GET",
+        "/api/seasonality/check-bot?bot_type=eth&bot_type=usd",
+        Some(&t),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, single_body) = call(
+        state(pg.pool.clone(), root.path()),
+        "GET",
+        "/api/seasonality/check-bot?bot_type=usd",
+        Some(&t),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(dup_body, single_body);
+    // Empty value is a valid (unknown-type) string: allowed.
+    let (status, body) = call(
+        state(pg.pool.clone(), root.path()),
+        "GET",
+        "/api/seasonality/check-bot?bot_type=",
+        Some(&t),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"allowed": true, "reason": null}));
+}
