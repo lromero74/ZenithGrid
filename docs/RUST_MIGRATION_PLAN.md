@@ -1,6 +1,6 @@
 # Rust Backend Migration Plan
 
-Status: **execution in progress** (updated 2026-10-26). v4 work happens on
+Status: **execution in progress** (updated 2026-11-29). v4 work happens on
 `main` (the v4 trunk); prod keeps shipping v3 tags from `release/v3.x` (see
 CLAUDE.md "Release Lines").
 Production host moves for the Rust web and stream services follow the
@@ -12,13 +12,17 @@ by the Rust backend is tagged **v4.0.0**.
 
 Latest production state and the Rust stream readiness gate are tracked in
 [`docs/HANDOFF.md`](HANDOFF.md). As of 2026-11-21 production is on fedora.local
-(Lightsail deleted; Rust web runs there again as rust-0.9.52, activated 2026-11-22 after a 130/130 live parity check; the Rust shadow stream `zenithgrid-stream-rs` is running, enabled and started by the activation script, and never trades). The paragraph below is
-the 2026-10-24 Lightsail snapshot, kept as history: Lightsail ran Python `v3.63.36` and Rust web
+(Lightsail was deleted that day). Rust web runs on fedora again since the 2026-11-22
+activation (after a 130/130 live parity check); the current Rust version is the highest
+deployed `rust-*` tag (`ls ~/ZenithGrid-rs/current` on fedora). The Rust shadow stream
+`zenithgrid-stream-rs` is running, enabled and started by the activation script, and never trades.
+For current route numbers, see the summary in `parity/route_ledger.json`; the paragraph below is
+HISTORICAL snapshot (2026-10-24, Lightsail, not current): Lightsail ran Python `v3.63.36` and Rust web
 `rust-0.9.45`; the Python web/trader and Rust web are active, while Rust stream
 was inactive. At 21:34 all three health endpoints returned HTTP 200 and
-v3.63.36. Fedora was stopped. The route ledger has 401 entries including
-one non-API route: 306/400 API routes are Rust-served and parity-covered
-(76.5%), while 94 remain Python-only. This route percentage does not measure
+v3.63.36. Fedora was stopped. The route ledger then had 401 entries including
+one non-API route: 306 of 400 API routes were Rust-served and parity-covered
+(76.5%), and 94 remained Python-only. This route percentage does not measure
 scheduled-job or trading-engine migration.
 
 At the earlier 22:19 UTC production sample, warmup was 32.0% (1,043/2,372
@@ -61,7 +65,7 @@ performance objective complete. See
 Replace the FastAPI/SQLAlchemy backend with Rust with **zero loss of backend
 feature set**. "Feature set" is defined mechanically, not by memory:
 
-1. **Every HTTP/WebSocket route** in the Python app (398 route decorators at the
+1. **Every HTTP/WebSocket route** in the Python app (see the route count in `parity/route_ledger.json`; at the
    cut; the committed `/openapi.json` snapshot is the list) exists in Rust with
    the same path, method, auth requirement, request shape, response shape, and
    error shape (`{"detail": ...}`, same status codes).
@@ -136,7 +140,7 @@ trader role: exactly one of { py-trader :8101, rust-trader :8201 } holds zenith:
 
 ### Parity harness (built first, used by every phase)
 
-- **Route ledger**: a generated table of all 398 routes with status
+- **Route ledger**: a generated table of all routes (`parity/route_ledger.json`) with status
   `python-only` / `both-verified` / `rust-only`. CI fails if a route
   disappears. It must reach 100% `both-verified` before v4.0.0.
 - **Black-box contract suite**: the Python test suite's HTTP-level tests are
@@ -683,7 +687,7 @@ writes, live accounts.
   cleanup, reporting, snapshot, ban, coin-review, and content jobs individually;
   for each, prove behavior and disable its Python copy in the same release.
 - [ ] **Port remaining API routes.** Bring the 94 Python-only routes in the
-  current 306/400 route ledger to parity, updating the ledger and differential
+  current route ledger to parity, updating the ledger and differential
   contract coverage. Keep route coverage separate from trader and job status.
 - [ ] **Replace Python-only sidecars.** Implement native Rust article
   extraction and Edge TTS clients, pass their stored-corpus/audio parity
