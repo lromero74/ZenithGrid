@@ -8,8 +8,33 @@ if [[ ! "$grace_seconds" =~ ^[1-9][0-9]{0,3}$ ]] || (( grace_seconds > 3600 )); 
     echo 'Startup grace must be an integer from 1 to 3600 seconds.' >&2
     exit 1
 fi
+consecutive_required=${ZENITHGRID_WATCHDOG_CONSECUTIVE:-3}
+if [[ ! "$consecutive_required" =~ ^([1-9]|10)$ ]]; then
+    echo 'Consecutive unhealthy checks must be an integer from 1 to 10.' >&2
+    exit 1
+fi
+state_dir=${ZENITHGRID_WATCHDOG_STATE_DIR:-/tmp}
 # shellcheck source=fedora/stack-unit.sh
 source "$(dirname "$0")/fedora/stack-unit.sh"
+
+# Per-unit count of consecutive unhealthy observations (reset by any healthy check).
+unhealthy_count_file() {
+    echo "$state_dir/zenithgrid-watchdog.$1.unhealthy"
+}
+
+read_unhealthy_count() {
+    local file
+    file=$(unhealthy_count_file "$1")
+    if [[ -f "$file" ]] && [[ "$(cat "$file")" =~ ^[0-9]{1,3}$ ]]; then
+        cat "$file"
+    else
+        echo 0
+    fi
+}
+
+write_unhealthy_count() {
+    echo "$2" > "$(unhealthy_count_file "$1")"
+}
 
 port_healthy() {
     local code
@@ -43,6 +68,7 @@ recover() {
     esac
 
     if ports_healthy "$@"; then
+        write_unhealthy_count "$unit" 0
         echo "$unit is healthy."
         return 0
     fi
@@ -59,6 +85,15 @@ recover() {
             return 0
         fi
     fi
+
+    local unhealthy_count
+    unhealthy_count=$(( $(read_unhealthy_count "$unit") + 1 ))
+    if (( unhealthy_count < consecutive_required )); then
+        write_unhealthy_count "$unit" "$unhealthy_count"
+        echo "$unit unhealthy $unhealthy_count/$consecutive_required, not restarting yet."
+        return 0
+    fi
+    write_unhealthy_count "$unit" 0
 
     echo "Restarting unhealthy $unit once; preserving the normal lease-expiry path."
     systemctl --user restart "$unit"
