@@ -7,12 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- The Rust backend now serves the account toggle write (`PUT /api/accounts/{account_id}/blacklist-liquidation-settings`), owner-scoped with the accounts write permission, completing the pair with the already-ported GET.
-
-- The Rust backend now serves the pure-compute safety-order preview route (`POST /api/bots/so-condition-preview`), resolving per-order inheritance exactly like Python with no database, exchange, or auth involved.
-
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
@@ -21,7 +15,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.60] - 2026-11-29
+## [rust-0.9.61] - 2026-11-29
+
+### Added
+
+- The Rust backend now serves the account toggle write (`PUT /api/accounts/{account_id}/blacklist-liquidation-settings`), owner-scoped with the accounts write permission, completing the pair with the already-ported GET.
+
+- The Rust backend now serves the pure-compute safety-order preview route (`POST /api/bots/so-condition-preview`), resolving per-order inheritance exactly like Python with no database, exchange, or auth involved.
+
+### Fixed
+
+- A flaky public rate-limit parity check now tolerates the limiter window rolling during setup.
+
+## [rust-0.9.60] - 2026-11-29 (tagged, never deployed; shipped in 0.9.61)
 
 ### Added
 
@@ -31,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A flaky parity check on invitation rate-limit timing now tolerates a one-second boundary.
 
-## [rust-0.9.59] - 2026-11-29 (tagged, never deployed; shipped in 0.9.60)
+## [rust-0.9.59] - 2026-11-29 (tagged, never deployed; shipped in 0.9.61)
 
 ### Fixed
 
