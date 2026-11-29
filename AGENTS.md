@@ -236,7 +236,7 @@ this is what it means in this repo.)
 3. v3 (Python, what prod runs): `python3 scripts/check_release_lineage.py <branch>` must print
    `lineage OK`; merge into `release/v3.x` with `--no-ff`, forward-merge `release/v3.x` into `main`, tag
    `vX.Y.Z` BEFORE deploy, push branches and tag. v4/Rust work branches from and merges into `main` (tagged
-   `rust-X.Y.Z`, shipped with `deployment/rust/ship-rust-lightsail.sh`); it never goes into `release/v3.x`.
+   `rust-X.Y.Z`, shipped with the DORMANT `deployment/rust/ship-rust-lightsail.sh`); it never goes into `release/v3.x`.
 4. Deploy the exact tag per docs/DEPLOYMENT.md (verified off-host artifacts, frontend built off-host and
    activated as an immutable versioned release). Start warmup tracking at once for any restart that needs it.
    Success is observed: warmup complete, fresh account-scoped trades, the change seen working.
@@ -367,11 +367,9 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   check for distrobox orphans**
   (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
   process that predates the restart. Never build into the live `dist` target.
-- **Fedora is the warm failback host.** Its per-service user units and
-  `zenith-box` Distrobox are disabled during the Lightsail production run.
-  Re-enable only through the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md).
-  Lightsail has no GitHub credentials and receives verified off-host
-  artifacts. Its native units and origin TLS details are in
+- **Lightsail is DORMANT (deleted 2026-11-21); fedora.local is the only production host.**
+  Its tooling is kept only for a possible return. Any host move uses the
+  [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md). Its native units and origin TLS details are in
   [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - `PROCESS_ROLE` defaults to `combined`. A `web` process cannot start trading
   loops; a `trader`/`combined` process must own the Redis
