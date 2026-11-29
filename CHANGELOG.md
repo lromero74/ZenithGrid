@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Release the certified per-account portfolio read from the Python-side pin guard: `GET /api/accounts/{account_id}/portfolio` is explicitly listed in `RELEASED_TO_RUST` and the pin tests assert the 5 remaining account-read routes stay pinned plus the released route is `rust:true` in the committed ledger.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
