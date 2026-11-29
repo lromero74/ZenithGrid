@@ -45,9 +45,10 @@ CandleStore history, validates only its trusted boundaries, uses bounded
 suffixes for shapes 1/3/4, and binary-searches the shape-5 anchor. Public saves
 retain strict full-history validation; full sends and fallback/heal paths keep
 O(H) encoding. Rust unit operation counts and checkpoint parity tests pass, but
-the candidate has not been merged, released, or deployed. Production still
-runs the Python `v3.63.37` trader. See [`docs/RUST_PERF.md`](RUST_PERF.md) for
-the reproducible operation counts and the remaining Lightsail benchmark gap.
+the candidate had not been merged, released, or deployed at the time of writing (dated
+2026-10; production then ran the Python `v3.63.37` trader, which is no longer current). See
+[`docs/RUST_PERF.md`](RUST_PERF.md) for the reproducible operation counts and the open
+benchmark gap (the old Lightsail host is DORMANT).
 
 The Python Shape-5 checkpoint change from `b152d8b9` is included in the
 reviewed and tagged `v3.63.37` release (`894458c2`), but that release is not
