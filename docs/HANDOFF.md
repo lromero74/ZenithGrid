@@ -2,6 +2,8 @@
 
 ## Orchestration handoff (2026-11-02, claude)
 
+> HISTORICAL as of 2026-11-21: the Lightsail production figures in this section are dated history. Production is fedora.local (Lightsail was deleted 2026-11-21). Current facts: `docs/RUST_MIGRATION_PLAN.md` and `CLAUDE.md`.
+
 Louis's standing goal: complete the migration of the backend to Rust, safely, stably and
 performantly. Read `docs/RUST_MIGRATION_PLAN.md` "Open ToDos" and
 `docs/RUST_TRADER_DISPATCH_WIRING.md` (the six shadow-first increments) first.
