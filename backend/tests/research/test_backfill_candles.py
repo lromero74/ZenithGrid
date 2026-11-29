@@ -191,18 +191,19 @@ def test_dry_run_plan_counts_requests_and_eta_without_network():
 
 
 def test_end_to_end_writes_sorted_archive_and_resumes(tmp_path):
-    clock = FakeClock(t=10 * HOUR)
+    clock = FakeClock(t=EPOCH0 + 10 * HOUR)
 
     def fetcher(product, granularity, start, end):
         out = []
         t = start
-        while t < end and t <= 10 * HOUR:
+        while t < end and t <= EPOCH0 + 10 * HOUR:
             out.append(candle(t))
             t += HOUR
         return out
 
     bf.run(products=["BTC-USD"], timeframes=["ONE_HOUR"], depth_days={"ONE_HOUR": 0.5}, out_dir=tmp_path,
-           fetch=fetcher, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5)
+           fetch=fetcher, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5,
+           wall_now=clock.now)
     target = tmp_path / "ONE_HOUR" / "BTC-USD.csv.gz"
     first = bf.read_candles(target)
     assert first == sorted(first, key=lambda c: c["start"])
@@ -215,7 +216,8 @@ def test_end_to_end_writes_sorted_archive_and_resumes(tmp_path):
         calls.append(start)
         return []
     bf.run(products=["BTC-USD"], timeframes=["ONE_HOUR"], depth_days={"ONE_HOUR": 0.5}, out_dir=tmp_path,
-           fetch=fetcher2, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5)
+           fetch=fetcher2, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5,
+           wall_now=clock.now)
     assert calls and min(calls) >= first[-1]["start"] - 300 * HOUR
 
 
@@ -239,8 +241,8 @@ def test_dry_run_plan_with_default_depths_terminates_and_is_finite():
 
 
 def test_run_stops_a_series_at_the_first_empty_window(tmp_path):
-    clock = FakeClock(t=1_000 * HOUR)
-    listed_from = 900 * HOUR
+    clock = FakeClock(t=EPOCH0 + 1_000 * HOUR)
+    listed_from = EPOCH0 + 900 * HOUR
     calls = []
 
     def fetcher(product, granularity, start, end):
@@ -249,8 +251,52 @@ def test_run_stops_a_series_at_the_first_empty_window(tmp_path):
             return []  # no listing before this point
         return [candle(t) for t in range(max(start, listed_from), end, HOUR)]
     bf.run(products=["BTC-USD"], timeframes=["ONE_HOUR"], depth_days={"ONE_HOUR": None}, out_dir=tmp_path,
-           fetch=fetcher, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5)
+           fetch=fetcher, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5,
+           wall_now=clock.now)
     # paging backwards: the first window that is empty ends the series; no further older requests
     empties = [s for s in calls if s + 300 * HOUR <= listed_from]
     assert len(empties) <= 1
     assert len(calls) < 10
+
+
+# --- T-research-backfill-fix: wall clock for windows; integer epoch requests --------
+
+WALL_NOW = 1_700_000_000.4  # float wall time, as time.time() returns
+EPOCH0 = 1_700_000_000  # realistic epoch base for legacy fake clocks
+
+
+def test_run_builds_windows_from_wall_time_not_the_limiter_clock(tmp_path):
+    limiter_clock = FakeClock(t=2_500_000.0)  # monotonic-like: small, far from wall time
+    calls = []
+
+    def fetch(product, granularity, start, end):
+        calls.append((start, end))
+        return [candle(start)]  # non-empty so paging continues
+    bf.run(products=["BTC-USD"], timeframes=["ONE_DAY"], depth_days={"ONE_DAY": 2000}, out_dir=tmp_path,
+           fetch=fetch, clock=limiter_clock.now, sleep=limiter_clock.sleep, rpm=30,
+           continue_on_429=False, rng=lambda: 0.5, wall_now=lambda: WALL_NOW)
+    assert calls
+    for start, end in calls:
+        assert isinstance(start, int) and isinstance(end, int)
+        assert end <= int(WALL_NOW)
+        assert start >= bf.FLOOR_EPOCH
+    for (s_prev, _e_prev), (_s_next, e_next) in zip(calls, calls[1:]):
+        assert e_next == s_prev  # contiguous, paging backwards
+
+
+def test_candle_request_params_are_integer_epoch_strings():
+    params = bf.candle_params(1_420_070_400.7, 1_700_000_000.2, "ONE_DAY")
+    assert params == {"start": "1420070400", "end": "1700000000", "granularity": "ONE_DAY"}
+
+
+def test_a_window_is_never_requested_below_the_floor(tmp_path):
+    wall = FakeClock(t=WALL_NOW)
+    calls = []
+
+    def fetch(product, granularity, start, end):
+        calls.append(start)
+        return [candle(start)]
+    bf.run(products=["BTC-USD"], timeframes=["ONE_DAY"], depth_days={"ONE_DAY": None}, out_dir=tmp_path,
+           fetch=fetch, clock=wall.now, sleep=wall.sleep, rpm=30, continue_on_429=False,
+           rng=lambda: 0.5, wall_now=lambda: WALL_NOW)
+    assert calls and min(calls) >= bf.FLOOR_EPOCH
