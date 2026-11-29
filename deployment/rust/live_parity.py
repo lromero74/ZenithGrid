@@ -79,9 +79,18 @@ SKIP = {
 # skipped, never silently passed.
 PARAM_SOURCES = {
     "bot_id": ("/api/bots/", "id"),
-    "account_id": ("/api/accounts/", "id"),
+    "account_id": ("/api/accounts", "id"),  # the real JSON list (trailing slash is the SPA index)
 }
 MAX_IDS_PER_PARAM = 3
+# Routes that must be probed live: a must-probe route that ends up with no
+# concrete paths (no live values) is a FAILURE, never a quiet skip.
+MUST_PROBE = {"/api/accounts/{account_id}/portfolio"}
+
+
+def is_failed_skip(route_path, paths):
+    return not paths and route_path in MUST_PROBE
+
+
 # Account coverage needs every kind (each paper account, each real Coinbase
 # CEX account, the DEX account), not just the first rows of one list, so
 # account_id takes more ids than the bot cap. Hosts carry a handful of
@@ -92,26 +101,35 @@ PARAM_MAX = {"account_id": MAX_ACCOUNT_IDS}
 
 
 class ParamSourceError(RuntimeError):
-    """A path-parameter source stayed unreachable after one retry."""
+    """A path-parameter source is unusable: unreachable, not HTTP 200, not JSON, or empty."""
+
+
+class BackendUnavailable(RuntimeError):
+    """A backend did not answer /api/health within the wait budget."""
 
 
 def resolve_params(token):
     values = {}
     for name, (path, field) in PARAM_SOURCES.items():
         try:
-            status, body = fetch_retry(8100, path, token, fetcher=fetch)
+            status, body = fetch_retry(8100, path, token, fetcher=fetch, wait=wait_backend)
         except TRANSIENT_ERRORS as exc:
             # A persistently unreachable source is a failure, never "no values":
             # that would silently skip every route using the parameter.
             raise ParamSourceError(
                 f"param source GET {path} on :8100 unreachable after retry ({exc!r})"
             ) from exc
+        if status != 200:
+            raise ParamSourceError(f"param source GET {path} on :8100 returned HTTP {status}")
         try:
-            rows = json.loads(body) if status == 200 else []
-        except ValueError:
-            rows = []
+            rows = json.loads(body)
+        except ValueError as exc:
+            # e.g. the SPA index.html for a wrong route: loud, never an empty list.
+            raise ParamSourceError(f"param source GET {path} returned non-JSON ({exc})") from exc
         if isinstance(rows, dict):
             rows = next((v for v in rows.values() if isinstance(v, list)), [])
+        if not isinstance(rows, list) or not rows:
+            raise ParamSourceError(f"param source GET {path} returned no rows")
         ids = [
             str(r[field]) for r in rows if isinstance(r, dict) and field in r
         ]
@@ -153,12 +171,41 @@ def fetch(port, path, token):
 TRANSIENT_ERRORS = (OSError, http.client.HTTPException)
 
 
-def fetch_retry(port, path, token, fetcher=fetch):
-    """One GET; a transient transport failure (timeout, reset, dropped
-    connection) is retried once immediately. A second failure propagates."""
+def make_backend_waiter(fetcher=None, sleep=time.sleep, clock=time.monotonic, timeout=90.0, interval=2.0):
+    """Return wait(port): poll that backend's /api/health until it answers 200.
+
+    Used when a backend restarts mid-smoke (watchdog). Connection refused/reset are
+    expected while it is down; anything else propagates. Sleep and clock are injected.
+    """
+    def wait(port):
+        probe = fetcher or (lambda p, pa, t: fetch(p, pa, t))
+        start = clock()
+        while True:
+            try:
+                status, _ = probe(port, "/api/health", None)
+                if status == 200:
+                    waited = clock() - start
+                    print(f"WAIT backend :{port} back after {int(waited)}s")
+                    return waited
+            except ConnectionError:
+                pass
+            if clock() - start >= timeout:
+                raise BackendUnavailable(f"backend :{port} did not answer /api/health within {int(timeout)}s")
+            sleep(interval)
+    return wait
+
+
+wait_backend = make_backend_waiter()
+
+
+def fetch_retry(port, path, token, fetcher=fetch, wait=None):
+    """One GET. A transient transport failure is retried once immediately; a refused or
+    reset connection first waits for the backend to come back (watchdog restart)."""
     try:
         return fetcher(port, path, token)
-    except TRANSIENT_ERRORS:
+    except TRANSIENT_ERRORS as exc:
+        if wait is not None and isinstance(exc, ConnectionError):
+            wait(port)
         return fetcher(port, path, token)
 
 
@@ -527,7 +574,7 @@ def shape_equal(first, second):
     return isinstance(a, dict) and isinstance(b, dict) and set(a) == set(b)
 
 
-def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
+def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic, wait=None):
     """Warm-probe both backends; (ok, report). Median of LATENCY_PROBES
     fetches per side discards the single cold outlier; rust p50 must stay
     within LATENCY_MAX_RATIO of python p50."""
@@ -537,7 +584,7 @@ def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
         for _ in range(LATENCY_PROBES):
             start = time_fn()
             try:
-                fetch_retry(port, path, token, fetcher=fetcher)
+                fetch_retry(port, path, token, fetcher=fetcher, wait=wait)
             except TRANSIENT_ERRORS as exc:  # e.g. a backend restarting mid-smoke
                 return False, f"LATENCY GET {path} FAIL backend :{port} unreachable ({exc!r})"
             deltas.append(time_fn() - start)
@@ -552,7 +599,7 @@ def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic):
     )
 
 
-def probe(template, path, token, fetcher=fetch):
+def probe(template, path, token, fetcher=fetch, wait=None):
     """Fetch one path from both backends; (same: bool, report: str).
 
     Shape-only routes assert status + top-level keys once (values are
@@ -566,8 +613,8 @@ def probe(template, path, token, fetcher=fetch):
     """
     port = 8100
     try:
-        (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher), 8200
-        rs, rb = fetch_retry(8200, path, token, fetcher=fetcher)
+        (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher, wait=wait), 8200
+        rs, rb = fetch_retry(8200, path, token, fetcher=fetcher, wait=wait)
     except TRANSIENT_ERRORS as exc:  # e.g. a backend restarting mid-smoke
         return False, f"FAIL GET {path} backend :{port} unreachable ({exc!r})"
     if template in SHAPE_ONLY:
@@ -583,8 +630,8 @@ def probe(template, path, token, fetcher=fetch):
         # one back-to-back re-probe (a row landing between the two fetches).
         for _ in range(REPROBE_ATTEMPTS - 1 if live else 1):
             try:
-                (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher), 8200
-                rs, rb = fetch_retry(8200, path, token, fetcher=fetcher)
+                (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher, wait=wait), 8200
+                rs, rb = fetch_retry(8200, path, token, fetcher=fetcher, wait=wait)
             except TRANSIENT_ERRORS as exc:
                 return False, f"FAIL GET {path} backend :{port} unreachable on re-probe ({exc!r})"
             if ps == rs == 200 and same_body(template, pb, rb):
@@ -638,15 +685,19 @@ def main():
     for r in routes:
         tok = token if r["auth"] else None
         paths = concrete_paths(r["path"], values)
+        if is_failed_skip(r["path"], paths):
+            print(f"FAIL GET {r['path']}: must-probe route has no live values (refusing to skip)")
+            failed += 1
+            continue
         if not paths:
             print(f"SKIP GET {r['path']} (no live values for its path parameters)")
         for path in paths:
-            same, report = probe(r["path"], path, tok)
+            same, report = probe(r["path"], path, tok, wait=wait_backend)
             print(report)
             failed += not same
             checked += 1
             if same and r["path"] in LATENCY_ROUTES:
-                lat_ok, lat_report = check_latency(r["path"], path, tok)
+                lat_ok, lat_report = check_latency(r["path"], path, tok, wait=wait_backend)
                 print(lat_report)
                 failed += not lat_ok
                 checked += 1

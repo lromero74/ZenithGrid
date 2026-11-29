@@ -201,11 +201,11 @@ def test_param_source_timeout_twice_fails_clearly(monkeypatch):
 
 
 def accounts_fetch(accounts):
-    """Fetcher serving a canned accounts list on /api/accounts/ (no bots)."""
+    """Fetcher serving a canned accounts list on /api/accounts and one bot on /api/bots/."""
     def fake_fetch(port, path, token):
-        if path == "/api/accounts/":
+        if path == "/api/accounts":
             return (200, body(accounts))
-        return (200, body([]))
+        return (200, body([{"id": 7}]))  # a host with one bot (empty sources are loud errors)
     return fake_fetch
 
 
@@ -870,3 +870,103 @@ def test_price_tolerance_unchanged_one_percent_fails_point_three_passes():
     t = "2026-11-22T00:00:01"
     assert price_probe(BTC, {"price": 100000.0, "time": t}, {"price": 100300.0, "time": t})
     assert not price_probe(BTC, {"price": 100000.0, "time": t}, {"price": 101000.0, "time": t})
+
+
+# --- hardening (T-live-parity-hardening) -------------------------------------
+
+class _Clock:
+    """Injected clock/sleep: sleep advances time, nothing actually waits."""
+    def __init__(self):
+        self.t = 0.0
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.t += seconds
+
+    def clock(self):
+        return self.t
+
+
+def test_account_source_is_the_real_json_list_route(monkeypatch):
+    assert live_parity.PARAM_SOURCES["account_id"][0] == "/api/accounts"
+    seen = []
+
+    def fake(port, path, token):
+        seen.append(path)
+        return (200, body([{"id": 5}]))
+    monkeypatch.setattr(live_parity, "fetch", fake)
+    assert live_parity.resolve_params("tok")["account_id"] == ["5"]
+    assert "/api/accounts" in seen
+
+
+def test_html_param_source_is_a_loud_error_not_a_silent_skip(monkeypatch):
+    def fake(port, path, token):
+        if path == "/api/accounts":
+            return (200, b"<!doctype html><title>spa</title>")
+        return (200, body([{"id": 1}]))
+    monkeypatch.setattr(live_parity, "fetch", fake)
+    with pytest.raises(live_parity.ParamSourceError) as err:
+        live_parity.resolve_params("tok")
+    assert "/api/accounts" in str(err.value)
+
+
+def test_empty_param_source_is_a_loud_error_not_a_silent_skip(monkeypatch):
+    monkeypatch.setattr(live_parity, "fetch", accounts_fetch([]))
+    with pytest.raises(live_parity.ParamSourceError):
+        live_parity.resolve_params("tok")
+
+
+def test_must_probe_route_with_no_live_values_is_a_failure():
+    must = "/api/accounts/{account_id}/portfolio"
+    assert must in live_parity.MUST_PROBE
+    assert live_parity.is_failed_skip(must, []) is True
+    assert live_parity.is_failed_skip(must, ["/api/accounts/1/portfolio"]) is False
+    assert live_parity.is_failed_skip("/api/some/other/{x}", []) is False
+
+
+def test_fetch_retry_waits_out_a_refused_backend_then_reprobes_once():
+    calls = {"n": 0}
+
+    def fake(port, path, token):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise ConnectionRefusedError("refused")
+        return (200, b"ok")
+    waited_ports = []
+
+    def waiter(port):
+        waited_ports.append(port)
+        return 1.0
+    assert live_parity.fetch_retry(8100, "/x", None, fetcher=fake, wait=waiter) == (200, b"ok")
+    assert waited_ports == [8100]
+    assert calls["n"] == 2
+
+
+def test_wait_backend_polls_health_then_returns_seconds_waited(capsys):
+    clock = _Clock()
+    health = {"n": 0}
+
+    def fake_health(port, path, token):
+        assert path == "/api/health"
+        health["n"] += 1
+        if health["n"] <= 2:
+            raise ConnectionRefusedError("down")
+        return (200, b"{}")
+    wait = live_parity.make_backend_waiter(fetcher=fake_health, sleep=clock.sleep, clock=clock.clock)
+    waited = wait(8100)
+    assert waited == pytest.approx(4.0)
+    assert clock.sleeps == [2, 2]
+    assert "WAIT backend :8100 back after 4s" in capsys.readouterr().out
+
+
+def test_wait_backend_gives_up_after_ninety_seconds():
+    clock = _Clock()
+
+    def always_down(port, path, token):
+        raise ConnectionRefusedError("down")
+    wait = live_parity.make_backend_waiter(fetcher=always_down, sleep=clock.sleep, clock=clock.clock)
+    with pytest.raises(live_parity.BackendUnavailable) as err:
+        wait(8200)
+    assert "8200" in str(err.value)
+    assert clock.t >= 90
