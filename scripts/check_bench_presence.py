@@ -17,6 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 RUST_TAG = re.compile(r"^rust-(\d+)\.(\d+)\.(\d+)$")
+# CHANGELOG headings that mark a tag as never deployed (or rolled back): no bench record is due.
+NOT_DEPLOYED_HEADING = re.compile(
+    r"^## \[(rust-\d+\.\d+\.\d+)\][^\n]*\((?:tagged, (?:never deployed|deployed then rolled back))",
+    re.MULTILINE,
+)
 
 GRANDFATHERED = frozenset(
     f"rust-0.9.{n}"
@@ -38,11 +43,16 @@ def bench_names(root: Path) -> set[str]:
     return {p.stem for p in (root / "docs" / "rust_perf").glob("rust-*.json")}
 
 
-def problems(tags, benched, grandfathered=GRANDFATHERED) -> list[str]:
+def not_deployed_tags(changelog_text: str) -> set[str]:
+    """Tags whose CHANGELOG heading says never deployed or rolled back."""
+    return set(NOT_DEPLOYED_HEADING.findall(changelog_text))
+
+
+def problems(tags, benched, grandfathered=GRANDFATHERED, not_deployed=frozenset()) -> list[str]:
     out: list[str] = []
     shipped = set(tags)
     for tag in tags:
-        if tag in benched:
+        if tag in benched or tag in not_deployed:
             continue
         if tag not in grandfathered:
             out.append(f"{tag}: shipped with no docs/rust_perf record")
@@ -58,7 +68,8 @@ def main() -> int:
     tags = shipped_tags(
         subprocess.run(["git", "tag", "-l", "rust-0.9.*"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     )
-    found = problems(tags, bench_names(ROOT))
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    found = problems(tags, bench_names(ROOT), not_deployed=not_deployed_tags(changelog))
     for line in found:
         print(line)
     if found:
