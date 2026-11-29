@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.17] - 2026-11-29
+
+### Changed
+- The season detector now reads Fear & Greed, BTC dominance and the all-time-high view from the shared metrics cache and only fetches live on a cache miss, so a rate-limited CoinGecko no longer silently drops the dominance signal and understates confidence.
+
 ## [v3.64.16] - 2026-11-28
 
 ### Added
