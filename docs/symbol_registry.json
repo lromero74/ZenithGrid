@@ -5449,6 +5449,7 @@
         "__init__",
         "_build_rebalance_views",
         "_check_accounts",
+        "_drift_balances",
         "_execute_direct_trade",
         "_execute_trade",
         "_execute_usd_usdc_route",
@@ -5465,6 +5466,7 @@
       ]
     },
     "functions": [
+      "aggregate_from_drift",
       "clear_account_gate_data",
       "execute_dust_sweep",
       "get_account_gate_data",
@@ -5497,6 +5499,7 @@
       "build_rebalance_response",
       "compute_allocation",
       "compute_rebalance_status",
+      "drift_allocation",
       "get_public_prices"
     ]
   },
