@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Rust backend now serves the soft-block config write (`PUT /api/positions/soft-block-config`), an owner-or-manager upsert mirroring the ORM no-op semantics.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
