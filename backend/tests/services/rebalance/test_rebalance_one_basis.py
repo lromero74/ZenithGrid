@@ -62,3 +62,19 @@ def test_drift_basis_is_zero_when_no_value():
     drift = drift_allocation(account, {}, PRICES)
     assert drift["current_btc_pct"] == 0.0
     assert drift["deployable_value_usd"] == 0.0
+
+
+def test_monitor_aggregate_is_the_status_screen_basis():
+    """The monitor's agg_current (usd_pct/btc_pct/eth_pct/usdc_pct) must be the same
+    numbers the status screen shows for the same balances and reserves."""
+    from app.services.rebalance.rebalance_monitor import aggregate_from_drift
+
+    folded = {"USD": 4.94, "BTC": 0.0046, "ETH": 0.0138, "USDC": 204.405}
+    account = _account(min_balance_usd=2.0)
+    status = build_rebalance_response(account, folded, PRICES, compute_allocation(folded, PRICES))
+    agg = aggregate_from_drift(drift_allocation(account, folded, PRICES))
+    assert agg["usd_pct"] == status["current_usd_pct"]
+    assert agg["btc_pct"] == status["current_btc_pct"]
+    assert agg["eth_pct"] == status["current_eth_pct"]
+    assert agg["usdc_pct"] == status["current_usdc_pct"]
+    assert agg["total_value_usd"] == status["total_value_usd"]

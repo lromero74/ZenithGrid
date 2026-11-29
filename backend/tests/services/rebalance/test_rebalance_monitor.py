@@ -376,6 +376,7 @@ class TestPortfolioCompositionView:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Coinbase Primary"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 0.0
@@ -476,6 +477,7 @@ class TestPortfolioCompositionView:
 
         account = MagicMock()
         account.id = 2
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Fresh Account"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 50.0
@@ -611,6 +613,7 @@ class TestRebalanceMonitorProcess:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.rebalance_enabled = False
 
         db = AsyncMock()
@@ -632,6 +635,7 @@ class TestRebalanceMonitorProcess:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test Account"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 50.0
@@ -689,6 +693,7 @@ class TestRebalanceMonitorProcess:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Balanced Account"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 34.0
@@ -744,6 +749,7 @@ class TestRebalanceMonitorProcess:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "BTC Only"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 0.0   # Must stay 0, not default to 34
@@ -1217,6 +1223,7 @@ class TestSweepDustFailureReporting:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -1271,6 +1278,7 @@ class TestSweepDustFailureReporting:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -1323,6 +1331,7 @@ class TestSweepDustFailureReporting:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -1560,6 +1569,7 @@ class TestConvertCurrency:
         target.min_balance_usdc = 0.0
         target.min_balance_usdt = 0.0
         target.dust_sweep_enabled = False
+        target.is_paper_trading = False  # live account: the monitor reads the exchange client
 
         same_user_foreign = MagicMock(id=102, user_id=7)
         different_user_foreign = MagicMock(id=201, user_id=8)
@@ -1708,6 +1718,7 @@ class TestPaperConvert:
 
         account = MagicMock()
         account.id = 99
+        account.is_paper_trading = True  # paper account: PaperTradingClient
         account.paper_balances = json.dumps({"USD": 500.0, "USDC": 100.0})
 
         client = PaperTradingClient(account)
@@ -1730,6 +1741,7 @@ class TestPaperConvert:
 
         account = MagicMock()
         account.id = 100
+        account.is_paper_trading = True  # paper account: PaperTradingClient
         account.paper_balances = json.dumps({"USD": 50.0, "USDC": 0.0})
 
         client = PaperTradingClient(account)
@@ -1825,6 +1837,7 @@ class TestRebalancerProtectsPositionCoins:
     def _account(self):
         account = MagicMock()
         account.id = 77
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "USD-target account"
         account.rebalance_enabled = True
         account.rebalance_target_usd_pct = 100.0
@@ -2106,6 +2119,7 @@ class TestDustSweepRespectsReserves:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -2165,6 +2179,7 @@ class TestDustSweepRespectsOpenPositions:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -2213,6 +2228,7 @@ class TestDustSweepRespectsOpenPositions:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.is_paper_trading = False
         account.dust_sweep_enabled = True
@@ -2271,6 +2287,7 @@ class TestRebalancerRespectsOpenPositions:
 
         account = MagicMock()
         account.id = 1
+        account.is_paper_trading = False  # live account: the monitor reads the exchange client
         account.name = "Test"
         account.rebalance_enabled = True
         # Target 100% USDC while the wallet's only non-USD asset (BTC) is fully
