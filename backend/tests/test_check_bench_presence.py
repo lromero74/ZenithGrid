@@ -68,3 +68,30 @@ def test_snapshot_gaps_are_the_only_problems_at_origin_main():
     tags = [f"rust-0.9.{n}" for n in range(0, 59)]
     benched = {t for t in tags if t not in SNAPSHOT_GAPS}
     assert check_bench_presence.problems(tags, benched, SNAPSHOT_GAPS) == []
+
+
+CHANGELOG_SAMPLE = """# Changelog
+
+## [rust-0.9.62] - 2026-11-29 (tagged, deployed then rolled back by the live parity smoke; shipped in 0.9.63)
+## [rust-0.9.61] - 2026-11-29 (tagged, never deployed; shipped in 0.9.62)
+## [rust-0.9.60] - 2026-11-29 (tagged, never deployed; shipped in 0.9.62)
+## [rust-0.9.59] - 2026-11-29 (deployed)
+## [rust-0.9.58] - 2026-11-29 (tagged, never deployed; shipped in 0.9.59)
+"""
+
+
+def test_changelog_marks_never_deployed_and_rolled_back_tags():
+    exempt = check_bench_presence.not_deployed_tags(CHANGELOG_SAMPLE)
+    assert exempt == {"rust-0.9.62", "rust-0.9.61", "rust-0.9.60", "rust-0.9.58"}
+
+
+def test_a_never_deployed_tag_without_a_record_is_not_a_problem():
+    assert check_bench_presence.problems(
+        ["rust-0.9.61"], set(), set(), not_deployed={"rust-0.9.61"}
+    ) == []
+
+
+def test_a_deployed_tag_without_a_record_is_still_a_problem_even_if_others_are_exempt():
+    assert check_bench_presence.problems(
+        ["rust-0.9.59", "rust-0.9.61"], set(), set(), not_deployed={"rust-0.9.61"}
+    ) == ["rust-0.9.59: shipped with no docs/rust_perf record"]
