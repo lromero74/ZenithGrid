@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{HeaderMap, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use chrono::{Datelike, NaiveDateTime};
 use serde_json::{Map, Value, json};
@@ -120,6 +120,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/positions/completed/stats", get(get_completed_stats))
         .route("/api/positions/page-summary", get(get_page_summary))
+        .route(
+            "/api/positions/soft-block-config",
+            put(set_soft_block_config_endpoint),
+        )
         .route("/api/positions/panic-sell", post(panic_sell))
         .route(
             "/api/positions/panic-sell-send-mfa",
@@ -182,6 +186,87 @@ pub fn router() -> Router<AppState> {
 
 fn id_i32(raw: i64) -> ApiResult<i32> {
     i32::try_from(raw).map_err(|_| ApiError::internal("integer out of range"))
+}
+
+/// PUT /api/positions/soft-block-config ->
+/// `position_query_router.set_soft_block_config_endpoint`: upsert the
+/// account's soft-block config (owner or manager member, no extra
+/// permission). Like the ORM, `updated_at` moves only when a value actually
+/// changes; a no-op write leaves the row untouched.
+async fn set_soft_block_config_endpoint(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    let mut errors = Errors::default();
+    let obj = jbody::parse_object(&body, &mut errors);
+    let (enabled, n) = match &obj {
+        None => (None, None),
+        Some(o) => (
+            jbody::opt_bool_present(&mut errors, o, "enabled"),
+            jbody::opt_int_present(&mut errors, o, "n", None, None),
+        ),
+    };
+    errors.finish()?;
+    p.finish()?;
+    let (account_id, enabled, n) = (
+        account_id.expect("validated"),
+        enabled.expect("validated"),
+        n.expect("validated"),
+    );
+    let enabled = enabled.unwrap_or(false);
+    let n = n.unwrap_or(0);
+    if n < 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "n must be >= 0",
+        ));
+    }
+    let account_id = id_i32(account_id)?;
+    let writable = manager_account_ids(&state.db, user.user.id).await?;
+    if !writable.contains(&account_id) {
+        return Err(ApiError::forbidden("Not authorized for this account"));
+    }
+    // The column is INT4: out-of-range counts fail like any other overflow.
+    let n = i32::try_from(n).map_err(|_| ApiError::internal("integer out of range"))?;
+    let row: Option<(bool, i32)> =
+        sqlx::query_as("SELECT enabled, n FROM trading.soft_block_config WHERE account_id = $1")
+            .bind(account_id)
+            .fetch_optional(&state.db)
+            .await?;
+    match row {
+        None => {
+            sqlx::query(
+                "INSERT INTO trading.soft_block_config (account_id, enabled, n, updated_at) \
+                 VALUES ($1, $2, $3, (now() AT TIME ZONE 'utc'))",
+            )
+            .bind(account_id)
+            .bind(enabled)
+            .bind(n)
+            .execute(&state.db)
+            .await?;
+        }
+        Some((cur_enabled, cur_n)) if cur_enabled != enabled || cur_n != n => {
+            sqlx::query(
+                "UPDATE trading.soft_block_config SET enabled = $1, n = $2, \
+                 updated_at = (now() AT TIME ZONE 'utc') WHERE account_id = $3",
+            )
+            .bind(enabled)
+            .bind(n)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+        }
+        Some(_) => {}
+    }
+    Ok(Json(json!({
+        "account_id": account_id,
+        "enabled": enabled,
+        "n": n,
+    })))
 }
 
 /// Writable position (owned + manager membership), or 404.
