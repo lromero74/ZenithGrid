@@ -15,10 +15,44 @@
 > backup would move 30x more than full dumps — hence the rsync-delta method
 > above. The write rate itself needs investigation (Redis for tick state?).
 
+## Live path: laptop pull (since 2026-11-28)
+
+The live backup is the laptop pull, run by `~/bin/pull-backups.sh` on Louis's Mac
+(launchd job `com.lromero.pull-backups`, every 6 hours, `StartInterval` 21600).
+It is read-only against production: the only remote commands are `pg_dump` and
+staging-file cleanup.
+
+- **Stage on fedora:** `distrobox enter --name zenith-box -- pg_dump -h /tmp -p 5433 -d zenithgrid -Fd -j2 -Z0`
+  into `~/.backup-staging/zg-YYYY-MM-DD` (uncompressed, so rsync sends only changed blocks).
+- **Pull over Tailscale:** `rsync -a --partial --delete` from fedora into the laptop.
+  Interrupted transfers resume; each stage retries 3 times.
+- **Layout:** `~/.localbackups/zenithgrid/daily-YYYY-MM-DD/` (directory-format dump).
+  Retention: 7 dailies and 4 Sunday weeklies (`weekly-YYYY-MM-DD/`), both hardlinked.
+- **Check:** the archive table of contents is validated every run (`pg_restore --list`).
+- **Log:** `~/.localbackups/pull-backups.log`.
+
+### Restore from a local daily dump
+
+```bash
+# Restore into a scratch database on a machine you control, never on production:
+pg_restore -Fd -j4 -d <scratch_db> ~/.localbackups/zenithgrid/daily-YYYY-MM-DD
+# Check the table of contents first if you only want to inspect it:
+pg_restore --list -Fd ~/.localbackups/zenithgrid/daily-YYYY-MM-DD >/dev/null
+```
+
+Use `/opt/homebrew/opt/postgresql@16/bin/pg_restore` if `pg_restore` is not on PATH.
+`pg_restore --list` never connects to a database.
+
+## RETIRED 2026-11-28 (S3 path), kept for a possible return
+
+Everything from here to the Lightsail section describes the S3 path. It is retired:
+the timer is off and the bucket was wiped. The text is kept, not deleted, in case
+the S3 path comes back.
+
 Nightly full `pg_dump -Fc` to S3 plus continuous WAL archiving for
 point-in-time differentials. Host-agnostic: the same script and timer run
 wherever prod lives. Production has been fedora.local (zenith-box `:5433`) since 2026-11-21; the Lightsail host (`:5432`) was deleted that day and its sections below are DORMANT, kept for a possible return.
-On Fedora the full backup is `zenithgrid-db-backup.service` (user unit; verify `zenithgrid-db-backup.timer` is enabled) and WAL `archive_mode=on` ships to `s3://zenithgrid-db-backups/zenithgrid/wal/` (verified 0 failures 2026-11-21; a manual full backup `daily/zenithgrid-2026-11-21.dump`, about 701 MB, succeeded that day).
+RETIRED: on Fedora the full backup was `zenithgrid-db-backup.service` (user unit; the timer is now OFF, see the live path above) and WAL `archive_mode=on` ships to `s3://zenithgrid-db-backups/zenithgrid/wal/` (verified 0 failures 2026-11-21; a manual full backup `daily/zenithgrid-2026-11-21.dump`, about 701 MB, succeeded that day).
 Typical cost is under $0.50/mo (see [Cost](#cost)).
 
 Host promotion/failback ordering, including WAL-writer isolation and backup
@@ -100,7 +134,7 @@ AWS_SHARED_CREDENTIALS_FILE=~/.config/zenithgrid-backup/aws-creds \
   aws s3 ls s3://zenithgrid-db-backups/zenithgrid/wal/ --recursive | tail -3
 ```
 
-## Fedora production backup service
+## Fedora production backup service (S3 path, RETIRED 2026-11-28)
 
 Fedora runs PostgreSQL inside `zenith-box` on port `5433`. Both the backup
 script and the WAL archive command use the Fedora host credential file at
@@ -118,7 +152,7 @@ On 2026-10-23, the Fedora service completed and verified
 `zenithgrid/daily/zenithgrid-2026-10-23.dump` at 360,159,021 bytes. The 16 MiB
 WAL segment `00000001000000A900000021` was also verified in S3.
 
-## Restore
+## Restore (S3 path, RETIRED 2026-11-28; use the live restore above)
 
 Full (overwrites the target DB — stop web+trader first, back up first):
 
