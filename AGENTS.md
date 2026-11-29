@@ -359,6 +359,10 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   host instead of the restart below: it restarts only what the release changed
   (`deployment/services.toml`), gates readiness and kills orphans. Rollback to
   the combined unit: `zgctl.py adopt --rollback --yes`. See docs/DEPLOYMENT.md.
+- **Production Watchdogs & Runtime Guards (in `deployment/`, symlinked in `~/bin/` on Fedora):**
+  - `deployment/zenithgrid-watchdog.sh` (`zenithgrid-watchdog.service` / `.timer`): Checks HTTP health on `:8100` (`web`) and `:8101` (`trader`), restarts failed roles while honoring startup grace and leader lease expiry.
+  - `deployment/zenithgrid-container-guard.sh` (`zenithgrid-container-guard.service` / `.timer`): Guard against podman/crun runtime desyncs (such as after SELinux policy updates). Tests container enterability via `podman exec zenith-box /bin/true`; recycles the shared container only if enterability is broken, rate-limited to 3 recycles per hour.
+  - `deployment/zenith-trader-watchdog.py` (`zenith-trader-watchdog.service` / `.timer`): Event-loop lag and stale bot-cycle watchdog. Safely restarts the trader only after consecutive bad checks, zero pending orders, a cooldown period, and under a strict daily restart cap. Logs detailed telemetry to `~/zenith-watchdog/watchdog.log`.
 - **Fedora failback deploy:** on the host, `cd ~/ZenithGrid && git fetch
   --tags origin && git checkout vX.Y.Z` (a v3 tag from `release/v3.x`; the host has
   GitHub credentials), then verify `git describe --tags --exact-match`. Build
