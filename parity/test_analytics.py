@@ -16,8 +16,10 @@ test_ledger.py::test_client_dependent_routes_stay_python_side):
 - POST /api/performance/client, GET /api/performance/summary and
   /api/performance/capacity read in-process Python aggregates/pool state
   with no Rust counterpart.
-- GET/POST /api/seasonality and GET /api/seasonality/check-bot need live
-  Fear & Greed / CoinGecko data plus the shared season cache.
+- POST /api/seasonality writes settings and manages bots.
+- GET /api/seasonality and GET /api/seasonality/check-bot LEFT this set
+  with T-rust-seasonality-ro (parity/test_seasonality_ro.py proves the Rust
+  port against the Python original).
 """
 
 import pytest
