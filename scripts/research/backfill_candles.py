@@ -24,6 +24,9 @@ from pathlib import Path
 TIMEFRAMES = {"ONE_DAY": 86400, "ONE_HOUR": 3600, "FIFTEEN_MINUTE": 900, "FIVE_MINUTE": 300}
 DEFAULT_DEPTH_DAYS = {"ONE_DAY": None, "ONE_HOUR": 365, "FIFTEEN_MINUTE": 180, "FIVE_MINUTE": 60}
 MAX_CANDLES = 300
+# Hard floor for "all history" (depth None): Coinbase's earliest candles are 2015-01-01 UTC.
+# Without it a depth of "all" never terminates (NO-GO #14895).
+FLOOR_EPOCH = 1420070400  # 2015-01-01T00:00:00Z
 FIELDS = ["start", "open", "high", "low", "close", "volume"]
 EXIT_RATE_LIMITED = 3
 
@@ -53,6 +56,8 @@ def page_windows(now, granularity_seconds, depth_seconds=None, floor=None):
     """
     span = MAX_CANDLES * granularity_seconds
     stop_at = _effective_floor(now, depth_seconds, floor)
+    if stop_at is None:
+        stop_at = FLOOR_EPOCH
     cursor = now
     while True:
         start = cursor - span
@@ -160,8 +165,7 @@ def run(products, timeframes, depth_days, out_dir: Path, fetch, clock, sleep, rp
                 while True:
                     limiter.wait()
                     try:
-                        new.extend(fetch(product, tf, start, end))
-                        break
+                        rows = fetch(product, tf, start, end)
                     except Exception as exc:  # noqa: BLE001 - only 429 is special-cased
                         if getattr(exc, "status", None) != 429:
                             raise
@@ -171,6 +175,12 @@ def run(products, timeframes, depth_days, out_dir: Path, fetch, clock, sleep, rp
                             return EXIT_RATE_LIMITED
                         limiter.backoff(getattr(exc, "retry_after", None))
                         print(f"429 on {product} {tf}; waiting and retrying this window", flush=True)
+                        continue
+                    new.extend(rows)
+                    break
+                if not rows:
+                    # Paging backwards: an empty window means no listing this far back; stop the series.
+                    break
             merged = merge_candles(existing, new)
             write_candles_atomic(path, merged)
             print(f"[{product} {tf}] total={len(merged)} new={len(new)} -> {path}", flush=True)
