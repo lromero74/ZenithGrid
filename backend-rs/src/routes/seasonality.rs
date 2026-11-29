@@ -34,26 +34,21 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{RawQuery, State};
 use axum::routing::get;
 use chrono::{DateTime, TimeZone, Utc};
-use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 
 use crate::AppState;
 use crate::auth::CurrentUser;
 use crate::error::ApiResult;
 use crate::news_metrics::{self, Clock, Metric};
+use crate::params::Params;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/seasonality", get(get_seasonality))
         .route("/api/seasonality/check-bot", get(check_bot_allowed))
-}
-
-#[derive(Deserialize)]
-struct CheckBotQuery {
-    bot_type: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -472,12 +467,19 @@ async fn get_seasonality(
 }
 
 /// `GET /api/seasonality/check-bot?bot_type=...`: allow/deny with reason.
+/// `bot_type` goes through the shared query helpers (not axum's `Query`
+/// extractor) so a missing param is FastAPI's 422 `missing` shape, not
+/// axum's plain-text 400 — verified identical against the Python app.
 async fn check_bot_allowed(
     State(state): State<AppState>,
     user: CurrentUser,
-    Query(q): Query<CheckBotQuery>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<JsonValue>> {
     let _ = user;
+    let mut p = Params::new(query.as_deref());
+    let bot_type = p.query_req_str("bot_type", 0, usize::MAX);
+    p.finish()?;
+    let bot_type = bot_type.expect("validated");
     let settings = settings_map(&state, &["seasonality_enabled"]).await?;
     let enabled = settings
         .get("seasonality_enabled")
@@ -492,7 +494,7 @@ async fn check_bot_allowed(
         inputs.ath,
         inputs.btc_dominance,
     );
-    let lowered = q.bot_type.to_lowercase();
+    let lowered = bot_type.to_lowercase();
     let season_str = format!("{} at {:.0}%", s.name, s.progress);
     let mode_str = s.mode.replace('_', "-");
     if lowered == "btc" {
