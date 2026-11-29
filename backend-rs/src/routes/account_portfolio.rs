@@ -5,22 +5,23 @@
 //! paper accounts build from stored balances with public prices, live
 //! Coinbase CEX accounts build from the portfolio breakdown plus open
 //! positions/bots/closed-PnL, and every other kind (DEX, bybit, mt5_bridge,
-//! unknown) is delegated to Python — never signed as Coinbase, never an
-//! empty success. A missing/unreachable account is a 404 `"Not found"`,
-//! exactly like Python's `NotFoundError` default.
+//! unknown) is delegated to Python verbatim — never signed as Coinbase.
+//! A missing or inaccessible account is a 404 `"Not found"`, exactly like
+//! Python's `NotFoundError` default message.
 //!
-//! Caching mirrors Python's two layers with the same keys and TTLs: a
+//! Caching mirrors Python's two layers with the same keys and TTL: a
 //! 25-second in-memory entry plus the shared on-disk
 //! `backend/.portfolio_cache/acct_{id}.json` (120 s max age, `_saved_at`
 //! envelope). Both backends read and write the same files, so a warm cache
 //! is identical whichever backend filled it. `force_fresh` skips the reads
 //! but still writes, exactly like Python.
 //!
-//! Balances math (`_build_portfolio_holdings`, PnL, balance breakdown) is a
-//! pure port of `portfolio_calculations.py`; every `or 0.0` fallback and
-//! every bare attribute access (None -> the same 500 Python raises) is
-//! preserved. `float(x)` conversions accept ints, floats, digit strings
-//! (`int("2")`-style coercions included) and fail like Python otherwise.
+//! The holdings math (`_build_portfolio_holdings`, PnL, balance breakdown)
+//! is a pure port of `portfolio_calculations.py`; every `or 0.0` fallback
+//! and every bare attribute access (None -> the same 500 Python raises on
+//! `None` arithmetic) is preserved. `float(x)` conversions accept ints,
+//! floats, digit strings, and bools like CPython, and fail like Python
+//! otherwise.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -32,7 +33,7 @@ use axum::http::{HeaderMap, Method};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{NaiveDateTime, Utc};
+use chrono::Utc;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -41,7 +42,6 @@ use crate::auth::CurrentUser;
 use crate::delegate::delegate_to_python;
 use crate::error::{ApiError, ApiResult};
 use crate::params::Params;
-use crate::pytime::utcnow;
 
 pub fn router() -> Router<AppState> {
     Router::new().route(
@@ -101,8 +101,10 @@ async fn get_account_portfolio(
     )
     .bind(account_id)
     .bind(user.user.id)
-    .fetch_optional(&state.db)
-    .await?;
+    .fetch_all(&state.db)
+    .await?
+    .into_iter()
+    .next();
     let account = account.ok_or_else(|| ApiError::not_found("Not found"))?;
     let raw_query = query.as_deref().unwrap_or("");
     let forward_path = if raw_query.is_empty() {
@@ -111,18 +113,7 @@ async fn get_account_portfolio(
         format!("/api/accounts/{account_id}/portfolio?{raw_query}")
     };
 
-    // Cache before any live work (paper accounts skip the cache entirely,
-    // exactly like Python).
-    if !account.is_paper_trading.unwrap_or(false) && !force_fresh {
-        if let Some(cached) = mem_get(account_id) {
-            return Ok(Json(cached).into_response());
-        }
-        if let Some(cached) = disk_get(account_id) {
-            mem_put(account_id, &cached);
-            return Ok(Json(cached).into_response());
-        }
-    }
-
+    // Paper accounts bypass the cache entirely, exactly like Python.
     if account.is_paper_trading.unwrap_or(false) {
         return paper_portfolio(&account)
             .await
@@ -132,7 +123,9 @@ async fn get_account_portfolio(
 
     // Everything that is not a plain Coinbase CEX account goes to Python
     // verbatim: DEX needs RPC wallets, bybit/mt5_bridge need their own
-    // clients — the delegate helper exists exactly for this.
+    // clients — the delegate helper exists exactly for this. The shared
+    // cache lives only on the Coinbase path below, mirroring Python (which
+    // caches solely inside get_cex_portfolio).
     if account.account_type != "cex" {
         return delegate_to_python(&method, &forward_path, &headers, body)
             .await
@@ -145,6 +138,16 @@ async fn get_account_portfolio(
             .map(IntoResponse::into_response);
     }
 
+    if !force_fresh {
+        if let Some(cached) = mem_get(account_id) {
+            return Ok(Json(cached).into_response());
+        }
+        if let Some(cached) = disk_get(account_id) {
+            mem_put(account_id, &cached);
+            return Ok(Json(cached).into_response());
+        }
+    }
+
     live_cex_portfolio(&state, &account, account_id, include_details)
         .await
         .map(Json)
@@ -152,7 +155,7 @@ async fn get_account_portfolio(
 }
 
 /// In-memory portfolio cache: account id -> (stored_at, response).
-/// Mirrors Python's 25 s `api_cache` entry (`portfolio_acct_{id}`).
+/// Mirrors Python's 25-second `api_cache` entry (`portfolio_acct_{id}`).
 static MEM_CACHE: LazyLock<Mutex<HashMap<i32, (Instant, Value)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 const MEM_CACHE_TTL: Duration = Duration::from_secs(25);
@@ -191,8 +194,8 @@ fn parse_saved_at(raw: &str) -> Option<chrono::DateTime<Utc>> {
     if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(raw) {
         return Some(dt.with_timezone(&Utc));
     }
-    NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f")
-        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
+    chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S"))
         .ok()
         .map(|naive| naive.and_utc())
 }
@@ -217,11 +220,11 @@ fn disk_put(account_id: i32, body: &Value) {
     let _ = std::fs::create_dir_all(&dir);
     let mut stamped = body.clone();
     if let Some(obj) = stamped.as_object_mut() {
-        // Python writes `utcnow().isoformat()` (naive, microseconds when
-        // nonzero); `pytime::isoformat` matches that shape exactly.
+        // Python writes `utcnow().isoformat()` (naive, microsecond precision
+        // when nonzero); `pytime::isoformat` matches that shape exactly.
         obj.insert(
             "_saved_at".to_string(),
-            Value::String(crate::pytime::isoformat(&utcnow())),
+            Value::String(crate::pytime::isoformat(&crate::pytime::utcnow())),
         );
     }
     let _ = std::fs::write(
@@ -231,7 +234,7 @@ fn disk_put(account_id: i32, body: &Value) {
 }
 
 // ---------------------------------------------------------------------------
-// Pure portfolio math (port of portfolio_calculations.py, no DB, no network)
+// Pure math (port of portfolio_calculations.py, no DB, no network)
 // ---------------------------------------------------------------------------
 
 /// `float(x)`: ints, floats, digit strings (whitespace-tolerant, like
@@ -267,7 +270,7 @@ fn quote_of(product_id: &str) -> &str {
 /// Minimal open-position view for the math below. Every numeric field is
 /// `Option`, mirroring Python exactly per use-site: `or 0.0` sites fall back
 /// to 0.0, bare attribute uses are a 500 (like Python's TypeError on `None`
-/// arithmetic, which the route turns into "An internal error occurred").
+/// arithmetic, which the route renders as "An internal error occurred").
 #[derive(Debug, Clone, Default)]
 struct PositionView {
     direction: String,
@@ -282,7 +285,7 @@ struct PositionView {
 const DEFAULT_TAKER_FEE_RATE: f64 = 0.006;
 
 fn missing_number(what: &str) -> ApiError {
-    ApiError::internal(format!("missing numeric field on open position: {what}"))
+    ApiError::internal(format!("missing numeric field: {what}"))
 }
 
 fn exit_fee_rate(p: &PositionView) -> f64 {
@@ -300,10 +303,10 @@ fn exit_fee_rate(p: &PositionView) -> f64 {
     }
 }
 
-/// `calculate_profit` unrealized leg: `profit_quote` only (the cost basis
-/// lives separately in `_compute_position_pnl` and does NOT include entry
-/// fees). Non-`"long"` directions take the short branch, exactly like
-/// Python's `if direction == "long" ... else ...`.
+/// `calculate_profit` unrealized leg: `profit_quote`. The cost basis lives
+/// separately in `_compute_position_pnl` and does NOT include entry fees.
+/// Non-`"long"` directions take the short branch, exactly like Python's
+/// `if direction == "long" ... else ...`.
 fn unrealized_quote(p: &PositionView, current_price: f64) -> Result<f64, ApiError> {
     if p.direction == "long" {
         let acquired = p
@@ -322,8 +325,7 @@ fn unrealized_quote(p: &PositionView, current_price: f64) -> Result<f64, ApiErro
         let entry_fees = p.entry_fees_quote.unwrap_or(0.0);
         let fee_rate = exit_fee_rate(p);
         let cost_to_cover = sold_base * current_price;
-        let profit = sold_quote - entry_fees - cost_to_cover - cost_to_cover * fee_rate;
-        Ok(profit)
+        Ok(sold_quote - entry_fees - cost_to_cover - cost_to_cover * fee_rate)
     }
 }
 
@@ -369,18 +371,19 @@ struct HoldingsBuilt {
 }
 
 /// `_build_portfolio_holdings`: spot positions + open-position in-deal
-/// amounts; dust (< $0.01 with a price) is skipped; USDT-quoted fiat logic
-/// mirrors Python exactly (USD/USDC pin to 1.0, BTC uses the ticker).
+/// amounts; dust (< $0.01 with a price) is skipped; USD/USDC pin to 1.0,
+/// BTC uses the ticker, everything else needs a cached public price.
 #[allow(clippy::too_many_arguments)]
 fn build_holdings(
     spots: &[Map<String, Value>],
     btc_usd_price: f64,
     positions: &[PositionView],
-) -> Result<HoldingsBuilt, ApiError> {
+) -> ApiResult<HoldingsBuilt> {
     let mut in_positions: HashMap<String, f64> = HashMap::new();
     for pos in positions {
         if pos.direction == "long" {
             let base = base_of(&pos.product_id).to_string();
+            // Python: `(pos.total_base_acquired or 0.0)` — None counts as 0.
             let acquired = pos.total_base_acquired.unwrap_or(0.0);
             *in_positions.entry(base).or_insert(0.0) += acquired;
         }
@@ -464,7 +467,7 @@ fn build_holdings(
     Ok(out)
 }
 
-/// `apply_holding_percentages`: pro-rata shares; zero totals or zero/negative
+/// `apply_holding_percentages`: pro-rata share; zero totals or zero/negative
 /// costs yield 0.0, never a divide-by-zero.
 fn apply_percentages(holdings: &mut [Holding], total_usd: f64) {
     for h in holdings.iter_mut() {
@@ -473,6 +476,10 @@ fn apply_percentages(holdings: &mut [Holding], total_usd: f64) {
         } else {
             0.0
         };
+        // NOTE: this initial pass always sees pnl_usd == 0.0, so the
+        // percentage stays the plain pro-rata share; `_apply_asset_pnl_*`
+        // overwrites only the PnL fields afterwards, exactly like Python
+        // (which never recomputes `percentage` from PnL).
         let cost = h.usd_value - h.unrealized_pnl_usd;
         h.unrealized_pnl_pct = if cost > 0.0 {
             h.unrealized_pnl_usd / cost * 100.0
@@ -483,23 +490,21 @@ fn apply_percentages(holdings: &mut [Holding], total_usd: f64) {
 }
 
 /// `_compute_position_pnl`: direction-aware unrealized PnL per asset, with
-/// the quote conversion (`USDC` counts as USD; BTC legs convert both price
-/// and cost). Positions whose price is unavailable are skipped.
+/// the quote converted to USD (USDC treated as USD; BTC legs convert at the
+/// ticker; anything else has no price and is skipped). The cost basis
+/// excludes entry fees (it is `total_quote_spent`, respectively
+/// `short_total_sold_quote or 0.0`), exactly like Python.
 fn compute_position_pnl(
     positions: &[PositionView],
     prices: &HashMap<String, f64>,
     btc_usd_price: f64,
 ) -> Result<HashMap<String, (f64, f64)>, ApiError> {
-    let mut out: HashMap<String, (f64, f64)> = HashMap::new();
+    let mut out = HashMap::new();
     for pos in positions {
-        let product = pos.product_id.clone();
-        let base = base_of(&product).to_string();
-        let quote = quote_of(&product).to_string();
+        let base = base_of(&pos.product_id).to_string();
+        let quote = quote_of(&pos.product_id).to_string();
         let (current_price, quote_to_usd) = if quote == "USD" || quote == "USDC" {
-            match prices.get(&base) {
-                Some(&v) => (Some(v), 1.0),
-                None => (None, 1.0),
-            }
+            (prices.get(&base).cloned(), 1.0)
         } else if quote == "BTC" {
             let base_usd = prices.get(&base).cloned().unwrap_or(0.0);
             let cp = if base_usd != 0.0 && btc_usd_price > 0.0 {
@@ -511,7 +516,9 @@ fn compute_position_pnl(
         } else {
             (None, 1.0)
         };
-        let Some(cp) = current_price else { continue };
+        let Some(cp) = current_price else {
+            continue;
+        };
         let profit_quote = unrealized_quote(pos, cp)?;
         // The cost basis is `total_quote_spent` (long) or
         // `short_total_sold_quote or 0.0` (short) — WITHOUT entry fees.
@@ -528,103 +535,9 @@ fn compute_position_pnl(
     Ok(out)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pv(direction: &str, product: &str, base: f64, spent: f64) -> PositionView {
-        PositionView {
-            direction: direction.to_string(),
-            product_id: product.to_string(),
-            total_base_acquired: Some(base),
-            total_quote_spent: Some(spent),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn holdings_math_matches_python_vectors() {
-        // Transcribed from real Python `_build_portfolio_holdings` output.
-        let spots = [
-            json!({"asset": "BTC", "total_balance_crypto": 2.0, "available_to_trade_crypto": 2.0, "total_balance_fiat": 200000.0}),
-            json!({"asset": "ETH", "total_balance_crypto": 10.0, "available_to_trade_crypto": 6.0, "total_balance_fiat": 30000.0}),
-            json!({"asset": "USD", "total_balance_crypto": 500.0, "available_to_trade_crypto": 500.0, "total_balance_fiat": 500.0}),
-            json!({"asset": "DUST", "total_balance_crypto": 100.0, "available_to_trade_crypto": 100.0, "total_balance_fiat": 0.005}),
-            json!({"asset": "ZERO", "total_balance_crypto": 0.0, "available_to_trade_crypto": 0.0, "total_balance_fiat": 10.0}),
-        ];
-        let positions = vec![pv("long", "ETH-USD", 4.0, 12000.0)];
-        let built = build_holdings(
-            &spots
-                .iter()
-                .map(|s| s.as_object().unwrap().clone())
-                .collect::<Vec<_>>(),
-            100000.0,
-            &positions,
-        )
-        .unwrap();
-        assert_eq!(built.holdings.len(), 3);
-        let btc = &built.holdings[0];
-        assert_eq!(
-            (btc.usd_value, btc.btc_value, btc.available, btc.hold),
-            (200000.0, 2.0, 2.0, 0.0)
-        );
-        let eth = &built.holdings[1];
-        assert_eq!(eth.in_positions, 4.0);
-        assert_eq!(eth.available, 6.0);
-        assert_eq!(eth.hold, 4.0);
-        assert_eq!(eth.current_price_usd, 3000.0);
-        assert_eq!(built.total_usd, 230500.0);
-        // Float dust, exactly like Python: 2 + 0.3 + 0.005.
-        assert_eq!(built.total_btc, 2.0 + 30000.0 / 100000.0 + 500.0 / 100000.0);
-        assert_eq!((built.actual_usd, built.actual_btc), (500.0, 2.0));
-        assert_eq!(built.prices.get("ETH"), Some(&3000.0));
-    }
-
-    #[test]
-    fn pnl_and_breakdown_match_python_vectors() {
-        // Transcribed from real Python `_compute_position_pnl` +
-        // `_compute_balance_breakdown` output for one long ETH-USD position:
-        // 4 ETH bought for $12000, price now $3000, no fees.
-        let positions = vec![PositionView {
-            direction: "long".to_string(),
-            product_id: "ETH-USD".to_string(),
-            total_base_acquired: Some(4.0),
-            total_quote_spent: Some(12000.0),
-            ..Default::default()
-        }];
-        let mut prices = HashMap::new();
-        prices.insert("ETH".to_string(), 3000.0);
-        let pnl = compute_position_pnl(&positions, &prices, 100000.0).unwrap();
-        // Entry fee 0 -> fallback taker rate 0.006: profit = 12000 - 72 - 12000.
-        // Cost excludes entry fees (verified against real Python).
-        assert_eq!(pnl.get("ETH"), Some(&(-72.0, 12000.0)));
-        let mut with_fee = positions.clone();
-        with_fee[0].entry_fees_quote = Some(60.0);
-        let pnl_fee = compute_position_pnl(&with_fee, &prices, 100000.0).unwrap();
-        assert_eq!(pnl_fee.get("ETH"), Some(&(-120.0, 12000.0)));
-        let body =
-            compute_balance_breakdown(&positions, 2.0, 500.0, 0.0, 0.0, 0.0, &prices, 100000.0)
-                .unwrap();
-        assert_eq!(body["usd"]["in_open_positions"], 12000.0);
-        assert_eq!(body["usd"]["total"], 12500.0);
-        assert_eq!(body["usd"]["free"], 500.0);
-        assert_eq!(body["btc"]["in_open_positions"], 0.0);
-    }
-
-    #[test]
-    fn aggregate_pnl_buckets_match_python() {
-        let rows = vec![
-            (Some("ETH-USD".to_string()), Some(100.0), Some(10.0)),
-            (Some("ETH-BTC".to_string()), Some(1.0), Some(0.0)),
-            (None, Some(5.0), None),
-        ];
-        let (all, today) = aggregate_pnl_rows(&rows);
-        assert_eq!(all, json!({"usd": 100.0, "btc": 6.0, "usdc": 0.0}));
-        assert_eq!(today, json!({"usd": 10.0, "btc": 0.0, "usdc": 0.0}));
-    }
-}
-
 /// `_apply_asset_pnl_to_holdings`: attach per-asset PnL to holdings in place.
+/// The percentage is only overwritten when cost is positive (never
+/// recomputed from scratch), exactly like Python.
 fn apply_asset_pnl(holdings: &mut [Holding], pnl: &HashMap<String, (f64, f64)>) {
     for h in holdings.iter_mut() {
         if let Some((pnl_usd, cost_usd)) = pnl.get(&h.asset) {
@@ -636,9 +549,10 @@ fn apply_asset_pnl(holdings: &mut [Holding], pnl: &HashMap<String, (f64, f64)>) 
     }
 }
 
-/// `_compute_balance_breakdown`: per-quote totals, reserved, in-positions,
-/// free. `total_base_acquired` / `total_quote_spent` are bare attribute
-/// uses (a missing value is a 500, like Python's TypeError).
+/// `_compute_balance_breakdown`: per-currency totals, reserved, in-positions,
+/// and floored-at-zero free amounts. Each branch reads exactly one numeric
+/// field (like Python), so a None in the other field is not an error; a None
+/// in the used field is a 500 (like Python's `None * price` TypeError).
 #[allow(clippy::too_many_arguments)]
 fn compute_balance_breakdown(
     positions: &[PositionView],
@@ -649,7 +563,7 @@ fn compute_balance_breakdown(
     total_reserved_usd: f64,
     prices: &HashMap<String, f64>,
     btc_usd_price: f64,
-) -> Result<Value, ApiError> {
+) -> ApiResult<Value> {
     let mut in_btc = 0.0;
     let mut in_usd = 0.0;
     let mut in_usdc = 0.0;
@@ -668,17 +582,18 @@ fn compute_balance_breakdown(
         } else {
             None
         };
-        // NOTE: mirrors Python exactly — `total_base_acquired * pos_price`
-        // when a price exists, else the raw `total_quote_spent`.
-        let acquired = pos
-            .total_base_acquired
-            .ok_or_else(|| missing_number("total_base_acquired"))?;
-        let spent = pos
-            .total_quote_spent
-            .ok_or_else(|| missing_number("total_quote_spent"))?;
+        // Python reads exactly one field per branch (`total_base_acquired *
+        // pos_price`, else the raw `total_quote_spent`), so each `?` lives
+        // inside its own arm — a None in the unused arm is not an error.
         let current_value = match pos_price {
-            Some(pp) => acquired * pp,
-            None => spent,
+            Some(pp) => {
+                pos.total_base_acquired
+                    .ok_or_else(|| missing_number("total_base_acquired"))?
+                    * pp
+            }
+            None => pos
+                .total_quote_spent
+                .ok_or_else(|| missing_number("total_quote_spent"))?,
         };
         match quote.as_str() {
             "USD" => in_usd += current_value,
@@ -710,21 +625,6 @@ fn compute_balance_breakdown(
         },
     }))
 }
-
-fn quality_422_bool(name: &str, raw: &str) -> ApiError {
-    ApiError {
-        status: axum::http::StatusCode::UNPROCESSABLE_ENTITY,
-        detail: json!([{
-            "type": "bool_parsing",
-            "loc": ["query", name],
-            "msg": "Input should be a valid boolean, unable to interpret input",
-            "input": raw,
-        }]),
-        bearer_challenge: false,
-        retry_after: None,
-    }
-}
-
 /// `aggregate_pnl_rows`: bucket pre-aggregated closed-PnL rows into
 /// usd/btc/usdc. Quote = part after `-`, default `BTC`; unknown quotes
 /// bucket into usd. `None` sums count as 0.0 (`or 0.0`).
@@ -747,6 +647,135 @@ fn aggregate_pnl_rows(rows: &[(Option<String>, Option<f64>, Option<f64>)]) -> (V
     }
     let mk = |(u, b, c): (f64, f64, f64)| json!({"usd": u, "btc": b, "usdc": c});
     (mk(all), mk(today))
+}
+
+fn quality_422_bool(name: &str, raw: &str) -> ApiError {
+    ApiError {
+        status: axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+        detail: json!([{
+            "type": "bool_parsing",
+            "loc": ["query", name],
+            "msg": "Input should be a valid boolean, unable to interpret input",
+            "input": raw,
+        }]),
+        bearer_challenge: false,
+        retry_after: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pv(direction: &str, product: &str, base: f64, spent: f64) -> PositionView {
+        PositionView {
+            direction: direction.to_string(),
+            product_id: product.to_string(),
+            total_base_acquired: Some(base),
+            total_quote_spent: Some(spent),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn holdings_math_matches_python_vectors() {
+        // Transcribed from real Python `_build_portfolio_holdings` output
+        // (see /tmp/assemble_probe.py).
+        let spots = [
+            json!({"asset": "BTC", "total_balance_crypto": 2.0, "available_to_trade_crypto": 2.0, "total_balance_fiat": 200000.0}),
+            json!({"asset": "ETH", "total_balance_crypto": 10.0, "available_to_trade_crypto": 6.0, "total_balance_fiat": 30000.0}),
+            json!({"asset": "USD", "total_balance_crypto": 500.0, "available_to_trade_crypto": 500.0, "total_balance_fiat": 500.0}),
+            json!({"asset": "DUST", "total_balance_crypto": 100.0, "available_to_trade_crypto": 100.0, "total_balance_fiat": 0.005}),
+            json!({"asset": "ZERO", "total_balance_crypto": 0.0, "available_to_trade_crypto": 0.0, "total_balance_fiat": 10.0}),
+        ];
+        let spots: Vec<Map<String, Value>> = spots
+            .iter()
+            .map(|v| v.as_object().unwrap().clone())
+            .collect();
+        let positions = vec![pv("long", "ETH-USD", 4.0, 12000.0)];
+        let built = build_holdings(&spots, 100000.0, &positions).unwrap();
+        // Dust (sub-cent with price) and zero-balance rows are dropped.
+        assert_eq!(built.holdings.len(), 3);
+        let btc = &built.holdings[0];
+        assert_eq!(btc.asset, "BTC");
+        assert_eq!(btc.hold, 0.0);
+        assert_eq!((btc.usd_value, btc.btc_value), (200000.0, 2.0));
+        let eth = &built.holdings[1];
+        assert_eq!(eth.in_positions, 4.0);
+        assert_eq!(eth.available, 6.0);
+        assert_eq!(eth.hold, 4.0);
+        assert_eq!(eth.current_price_usd, 3000.0);
+        assert_eq!(built.total_usd, 230500.0);
+        // Float dust, exactly like Python: 2 + 0.3 + 0.005.
+        assert_eq!(built.total_btc, 2.0 + 30000.0 / 100000.0 + 500.0 / 100000.0);
+        assert_eq!(
+            (built.actual_usd, built.actual_usdc, built.actual_btc),
+            (500.0, 0.0, 2.0)
+        );
+        assert_eq!(built.prices.get("ETH"), Some(&3000.0));
+        assert_eq!(built.prices.get("BTC"), Some(&100000.0));
+    }
+
+    #[test]
+    fn pnl_and_breakdown_match_python_vectors() {
+        // Transcribed from real Python output (see /tmp/assemble_probe.py):
+        // 4 ETH bought for $12000, price now $3000, taker fee 0.006.
+        let positions = vec![PositionView {
+            direction: "long".to_string(),
+            product_id: "ETH-USD".to_string(),
+            total_base_acquired: Some(4.0),
+            total_quote_spent: Some(12000.0),
+            ..Default::default()
+        }];
+        let mut prices = HashMap::new();
+        prices.insert("ETH".to_string(), 3000.0);
+        let pnl = compute_position_pnl(&positions, &prices, 100000.0).unwrap();
+        assert_eq!(pnl.get("ETH"), Some(&(-72.0, 12000.0)));
+        let mut with_fee = positions.clone();
+        with_fee[0].entry_fees_quote = Some(60.0);
+        let pnl_fee = compute_position_pnl(&with_fee, &prices, 100000.0).unwrap();
+        assert_eq!(pnl_fee.get("ETH"), Some(&(-120.0, 12000.0)));
+        let body =
+            compute_balance_breakdown(&positions, 2.0, 500.0, 0.0, 0.0, 0.0, &prices, 100000.0)
+                .unwrap();
+        assert_eq!(body["usd"]["in_open_positions"], 12000.0);
+        assert_eq!(body["usd"]["total"], 12500.0);
+        assert_eq!(body["usd"]["free"], 500.0);
+        assert_eq!(body["btc"]["in_open_positions"], 0.0);
+        assert_eq!(body["btc"]["free"], 2.0);
+        assert_eq!(body["usdc"]["free"], 0.0);
+    }
+
+    #[test]
+    fn aggregate_pnl_buckets_match_python() {
+        // Verified against real Python output (PYTHONPATH=backend .venv):
+        // None product_id defaults to the BTC bucket; ETH-BTC's today 0.0
+        // adds nothing.
+        let rows = vec![
+            (Some("ETH-USD".to_string()), Some(100.0), Some(10.0)),
+            (Some("ETH-BTC".to_string()), Some(1.0), Some(0.0)),
+            (None, Some(5.0), None),
+        ];
+        let (all, today) = aggregate_pnl_rows(&rows);
+        assert_eq!(all, json!({"usd": 100.0, "btc": 6.0, "usdc": 0.0}));
+        assert_eq!(today, json!({"usd": 10.0, "btc": 0.0, "usdc": 0.0}));
+    }
+
+    #[test]
+    fn missing_position_numerics_are_a_500_like_python() {
+        // Python raises TypeError on None arithmetic and answers the generic
+        // 500; the port mirrors it instead of guessing a value.
+        let positions = vec![PositionView {
+            direction: "long".to_string(),
+            product_id: "ETH-USD".to_string(),
+            total_base_acquired: None,
+            total_quote_spent: Some(12000.0),
+            ..Default::default()
+        }];
+        let mut prices = std::collections::HashMap::new();
+        prices.insert("ETH".to_string(), 3000.0);
+        assert!(super::compute_position_pnl(&positions, &prices, 100000.0).is_err());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -782,8 +811,8 @@ fn to_position_view(r: &PositionRow) -> PositionView {
     }
 }
 
-/// Mirror of `get_cex_portfolio`: open positions, bots' reserved sums, and
-/// the closed-PnL aggregate for one account.
+/// Mirror of `get_cex_portfolio`'s DB reads: open positions, bots' reserved
+/// sums, and the closed-PnL aggregate for one account.
 async fn load_account_state(
     state: &AppState,
     account_id: i32,
@@ -819,6 +848,7 @@ async fn load_account_state(
             .ok_or_else(|| missing_number("reserved_usd_balance"))?;
     }
 
+    // `closed_at >= today-midnight-UTC`, NULL sums count as 0.0 downstream.
     let today = Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap();
     let pnl_rows: Vec<(Option<String>, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT product_id, SUM(profit_quote), \
@@ -833,10 +863,14 @@ async fn load_account_state(
     Ok((positions, (reserved_btc, reserved_usd), pnl_rows))
 }
 
-/// Paper accounts: stored balances priced with public market data.
-/// `float(amount or 0.0)` semantics: missing/null is 0.0, garbage is a 500.
-fn paper_balances(raw: Option<&str>) -> ApiResult<HashMap<String, f64>> {
-    let mut out = HashMap::new();
+/// Paper accounts: stored balances as an insertion-ordered list. Python
+/// iterates the parsed JSON dict (insertion order); `serde_json` with
+/// `preserve_order` keeps that order, and a `Vec` (not a `HashMap`) carries
+/// it through so equal-`usd_value` ties keep file order instead of hashing
+/// order. `float(amount or 0.0)` semantics: missing/null is 0.0, garbage is
+/// a 500 (like Python's `ValueError`).
+fn paper_balances(raw: Option<&str>) -> ApiResult<Vec<(String, f64)>> {
+    let mut out = Vec::new();
     let Some(raw) = raw else {
         return Ok(out);
     };
@@ -855,21 +889,34 @@ fn paper_balances(raw: Option<&str>) -> ApiResult<HashMap<String, f64>> {
                 py_float(other).ok_or_else(|| ApiError::internal("non-numeric paper balance"))?
             }
         };
-        out.insert(k.clone(), amount);
+        out.push((k.clone(), amount));
     }
     Ok(out)
 }
 
 const PAPER_DUST: f64 = 1e-4;
 
-/// `build_paper_holdings_and_totals`: holdings from stored balances, priced
-/// at 1.0 for USD/USDC/USDT, ticker BTC for BTC, bulk USD-then-BTC pairs for
-/// the rest (missing prices drop the currency, exactly like Python).
-async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
-    let balances = paper_balances(account.paper_balances.as_deref())?;
-    let btc_usd_price = account_client::public_mid_price("BTC-USD").await?;
+/// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
+/// unsupported kinds never reach here (paper returns earlier, everything
+/// else delegates to Python).
+fn client_err(e: crate::exchange::ExchangeError) -> ApiError {
+    match e {
+        crate::exchange::ExchangeError::Unavailable(m) => ApiError::service_unavailable(m),
+        e => ApiError::internal(e),
+    }
+}
+
+/// Pure assembly of the paper response from pre-fetched prices: the unit-test
+/// target. Balances arrive in file order; holdings keep it (plus a stable
+/// usd-value sort), so equal values tie-break deterministically like Python.
+fn assemble_paper_holdings(
+    balances: &[(String, f64)],
+    btc_usd_price: f64,
+    usd_prices: &HashMap<String, f64>,
+    btc_prices: &HashMap<String, f64>,
+) -> Value {
     let mut altcoins: Vec<String> = Vec::new();
-    for (currency, amount) in &balances {
+    for (currency, amount) in balances {
         if *amount < PAPER_DUST {
             continue;
         }
@@ -878,35 +925,10 @@ async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
         }
         altcoins.push(currency.clone());
     }
-    let mut usd_prices: HashMap<String, f64> = HashMap::new();
-    for c in &altcoins {
-        let product = format!("{c}-USD");
-        match account_client::public_mid_price(&product).await {
-            Ok(p) if p != 0.0 => {
-                usd_prices.insert(product, p);
-            }
-            _ => {}
-        }
-    }
-    let mut btc_prices: HashMap<String, f64> = HashMap::new();
-    if btc_usd_price > 0.0 {
-        for c in &altcoins {
-            if usd_prices.contains_key(&format!("{c}-USD")) {
-                continue;
-            }
-            let product = format!("{c}-BTC");
-            match account_client::public_mid_price(&product).await {
-                Ok(p) if p != 0.0 => {
-                    btc_prices.insert(product, p);
-                }
-                _ => {}
-            }
-        }
-    }
     let mut holdings: Vec<Value> = Vec::new();
     let mut total_usd = 0.0;
     let mut total_btc = 0.0;
-    for (currency, amount) in &balances {
+    for (currency, amount) in balances {
         if *amount < PAPER_DUST {
             continue;
         }
@@ -949,9 +971,18 @@ async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
     }
     // Percentages need the final total: second pass, like Python's
     // `for holding ... percentage = usd_value / total_usd_value * 100`.
-    let holdings: Vec<Value> = holdings
+    let mut order: Vec<usize> = (0..holdings.len()).collect();
+    order.sort_by(|&a, &b| {
+        holdings[b]["usd_value"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&holdings[a]["usd_value"].as_f64().unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let holdings: Vec<Value> = order
         .into_iter()
-        .map(|mut h| {
+        .map(|i| {
+            let mut h = holdings[i].clone();
             let usd = h["usd_value"].as_f64().unwrap_or(0.0);
             h["percentage"] = json!(if total_usd > 0.0 {
                 usd / total_usd * 100.0
@@ -961,21 +992,62 @@ async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
             h
         })
         .collect();
-    Ok(json!({
+    json!({
         "btc_usd_price": btc_usd_price,
         "total_usd_value": total_usd,
         "total_btc_value": total_btc,
         "holdings": holdings,
         "holdings_count": holdings.len(),
         "is_paper_trading": true,
-    }))
+    })
 }
 
-fn client_err(e: crate::exchange::ExchangeError) -> ApiError {
-    match e {
-        crate::exchange::ExchangeError::Unavailable(m) => ApiError::service_unavailable(m),
-        e => ApiError::internal(e),
+/// Paper account path: stored balances priced with public market data
+/// (bulk USD pairs, then BTC-pair fallback for whatever is missing).
+async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
+    let balances = paper_balances(account.paper_balances.as_deref())?;
+    let btc_usd_price = account_client::public_mid_price("BTC-USD").await?;
+    let mut usd_prices: HashMap<String, f64> = HashMap::new();
+    let mut btc_prices: HashMap<String, f64> = HashMap::new();
+    let mut altcoins: Vec<String> = Vec::new();
+    for (currency, amount) in &balances {
+        if *amount < PAPER_DUST {
+            continue;
+        }
+        if currency == "USD" || currency == "USDC" || currency == "USDT" || currency == "BTC" {
+            continue;
+        }
+        altcoins.push(currency.clone());
     }
+    for c in &altcoins {
+        let product = format!("{c}-USD");
+        match account_client::public_mid_price(&product).await {
+            Ok(p) if p != 0.0 => {
+                usd_prices.insert(product, p);
+            }
+            _ => {}
+        }
+    }
+    if btc_usd_price > 0.0 {
+        for c in &altcoins {
+            if usd_prices.contains_key(&format!("{c}-USD")) {
+                continue;
+            }
+            let product = format!("{c}-BTC");
+            match account_client::public_mid_price(&product).await {
+                Ok(p) if p != 0.0 => {
+                    btc_prices.insert(product, p);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(assemble_paper_holdings(
+        &balances,
+        btc_usd_price,
+        &usd_prices,
+        &btc_prices,
+    ))
 }
 
 /// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
@@ -1003,7 +1075,7 @@ async fn live_cex_portfolio(
     if !has_key || !has_secret {
         return Err(missing());
     }
-    let client = match crate::account_client::resolve(
+    let client = match account_client::resolve(
         state,
         &crate::account_client::AccountRef {
             id: account.id,
@@ -1022,22 +1094,13 @@ async fn live_cex_portfolio(
             return Err(ApiError::internal("unreachable account kind"));
         }
     };
-
     let breakdown = client
         .get_portfolio_breakdown(None)
         .await
         .map_err(client_err)?;
-    let spots: Vec<Map<String, Value>> = match breakdown.get("spot_positions") {
-        None => Vec::new(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_object().cloned())
-            .collect(),
-        Some(_) => return Err(ApiError::internal("non-list spot_positions")),
-    };
     let btc_usd_price = client.current_price("BTC-USD").await.map_err(client_err)?;
-
     if !include_details {
+        let spots = spots_of(&breakdown)?;
         let built = build_holdings(&spots, btc_usd_price, &[])?;
         let body = json!({
             "total_usd_value": built.total_usd,
@@ -1054,20 +1117,8 @@ async fn live_cex_portfolio(
         disk_put(account_id, &body);
         return Ok(body);
     }
-
     let (positions, (reserved_btc, reserved_usd), pnl_rows) =
         load_account_state(state, account_id).await?;
-    let mut built = build_holdings(&spots, btc_usd_price, &positions)?;
-    let asset_pnl = compute_position_pnl(&positions, &built.prices, btc_usd_price)?;
-    apply_asset_pnl(&mut built.holdings, &asset_pnl);
-    let mut holdings: Vec<Value> = built.holdings.iter().map(holding_json).collect();
-    holdings.sort_by(|a, b| {
-        b["usd_value"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .partial_cmp(&a["usd_value"].as_f64().unwrap_or(0.0))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
     let body = assemble_full(
         account,
         account_id,
@@ -1082,8 +1133,26 @@ async fn live_cex_portfolio(
     Ok(body)
 }
 
+/// Extract spot positions from a breakdown payload: missing key is `[]`;
+/// a present non-list, or a non-dict item, is Python's AttributeError
+/// path (500).
+fn spots_of(breakdown: &Value) -> ApiResult<Vec<Map<String, Value>>> {
+    match breakdown.get("spot_positions") {
+        None => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| {
+                v.as_object()
+                    .cloned()
+                    .ok_or_else(|| ApiError::internal("non-object spot_position"))
+            })
+            .collect(),
+        Some(_) => Err(ApiError::internal("non-list spot_positions")),
+    }
+}
+
 /// Assemble the full live response from its inputs (no network, no DB):
-/// the unit under test for recorded-response vectors.
+/// the unit-test target for recorded-response vectors.
 #[allow(clippy::too_many_arguments)]
 fn assemble_full(
     account: &AccountRow,
@@ -1094,20 +1163,7 @@ fn assemble_full(
     breakdown: &Value,
     btc_usd_price: f64,
 ) -> ApiResult<Value> {
-    // `breakdown.get("spot_positions", [])`: missing key is `[]`; a present
-    // non-list, or a non-dict item, is Python's AttributeError path (500).
-    let spots: Vec<Map<String, Value>> = match breakdown.get("spot_positions") {
-        None => Vec::new(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .map(|v| {
-                v.as_object()
-                    .cloned()
-                    .ok_or_else(|| ApiError::internal("non-object spot_position"))
-            })
-            .collect::<Result<_, _>>()?,
-        Some(_) => return Err(ApiError::internal("non-list spot_positions")),
-    };
+    let spots = spots_of(breakdown)?;
     let mut built = build_holdings(&spots, btc_usd_price, positions)?;
     let asset_pnl = compute_position_pnl(positions, &built.prices, btc_usd_price)?;
     apply_asset_pnl(&mut built.holdings, &asset_pnl);
@@ -1171,8 +1227,9 @@ mod assemble_tests {
             PositionView {
                 direction: "short".to_string(),
                 product_id: "BTC-USD".to_string(),
-                // Engines write zeros (not NULLs) for the inapplicable long-side
-                // fields; None would be a Python TypeError (500) too.
+                // A short never acquires/spends: both legs are 0.0, exactly
+                // as in the recorded probe (/tmp/assemble_probe.py). Python's
+                // `None * price` would 500, so the fixture carries zeros.
                 total_base_acquired: Some(0.0),
                 total_quote_spent: Some(0.0),
                 short_total_sold_base: Some(1.0),
@@ -1227,5 +1284,29 @@ mod assemble_tests {
         assert_eq!(body["account_name"], "main");
         assert_eq!(body["account_type"], "cex");
         assert_eq!(body["is_dex"], false);
+    }
+
+    #[test]
+    fn paper_holdings_tie_break_follows_file_order() {
+        // Equal usd_value ties keep paper_balances file order (Python's
+        // stable sort over dict insertion order), never HashMap order:
+        // BETA sorts before ALPHA here only if file order wins.
+        let balances = vec![
+            ("BETA".to_string(), 1.0),
+            ("WHALE".to_string(), 2.0),
+            ("ALPHA".to_string(), 1.0),
+        ];
+        let mut usd_prices = HashMap::new();
+        usd_prices.insert("BETA-USD".to_string(), 100.0);
+        usd_prices.insert("WHALE-USD".to_string(), 100.0);
+        usd_prices.insert("ALPHA-USD".to_string(), 100.0);
+        let body = assemble_paper_holdings(&balances, 50000.0, &usd_prices, &HashMap::new());
+        let assets: Vec<&str> = body["holdings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["asset"].as_str().unwrap())
+            .collect();
+        assert_eq!(assets, vec!["WHALE", "BETA", "ALPHA"]);
     }
 }
