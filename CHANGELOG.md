@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.16] - 2026-11-28
+
+### Added
+- Trader slowdown watchdog and container guard (systemd units under deployment/): restart the trader only after consecutive bad checks, zero pending orders, a cooldown and a daily cap, with a single-instance lock so overlapping timer runs cannot double-restart; the guard recycles the shared container only when it cannot be entered.
+
 ## [v3.64.15] - 2026-11-22
 
 ### Security
