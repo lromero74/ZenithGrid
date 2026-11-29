@@ -4,6 +4,27 @@ import pytest
 
 import seed
 
+
+def retry_after_close(python_value, rust_value, slack: int = 1) -> bool:
+    """Retry-After values from two back-to-back calls may straddle a second boundary."""
+    try:
+        return abs(int(python_value) - int(rust_value)) <= slack
+    except (TypeError, ValueError):
+        return False
+
+
+def test_retry_after_close_allows_one_second_boundary_straddle():
+    assert retry_after_close("3583", "3584")
+    assert retry_after_close("3584", "3583")
+    assert retry_after_close("60", "60")
+
+
+def test_retry_after_close_rejects_real_differences_and_non_integers():
+    assert not retry_after_close("3583", "3585")
+    assert not retry_after_close("3583", None)
+    assert not retry_after_close("soon", "3583")
+
+
 PEND = "pend0000000000000000000000000001"
 EXPIRED = "expi0000000000000000000000000002"
 ACCEPTED = "acce0000000000000000000000000003"
@@ -107,7 +128,7 @@ def test_invitation_rate_limit(pair):
         f"status: python={result.py.status} rust={result.rs.status}"
     )
     assert result.rs.json == result.py.json
-    assert result.py.headers.get("retry-after") == result.rs.headers.get("retry-after"), (
+    assert retry_after_close(result.py.headers.get("retry-after"), result.rs.headers.get("retry-after")), (
         f"retry-after: python={result.py.headers.get('retry-after')!r} "
         f"rust={result.rs.headers.get('retry-after')!r}"
     )
