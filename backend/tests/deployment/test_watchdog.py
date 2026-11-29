@@ -41,20 +41,32 @@ else:
 
 
 class WatchdogTests(unittest.TestCase):
-    def run_watchdog(self, **overrides):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            for command in ['systemctl', 'curl', 'date', 'sleep', 'podman', 'distrobox']:
-                path = root / command
+    def run_in(self, folder, **overrides):
+        """One watchdog run in FOLDER (stubs installed once; state file persists across runs)."""
+        root = Path(folder)
+        for command in ['systemctl', 'curl', 'date', 'sleep', 'podman', 'distrobox']:
+            path = root / command
+            if not path.exists():
                 path.write_text(STUB)
                 path.chmod(0o755)
-            env = {**os.environ, 'STUB_DIR': folder, 'PATH': folder + os.pathsep + os.environ['PATH'], **overrides}
-            result = subprocess.run(['bash', str(SCRIPT)], env=env, text=True, capture_output=True, timeout=20)
-            calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
-            self.assertNotIn('podman ', calls)
-            self.assertNotIn('distrobox ', calls)
-            self.assertNotIn('stream.service', calls)
-            return result, calls
+        if (root / 'calls').exists():
+            (root / 'calls').unlink()
+        # Restart-path tests keep their single-check meaning unless they set K explicitly.
+        overrides.setdefault('ZENITHGRID_WATCHDOG_CONSECUTIVE', '1')
+        env = {
+            **os.environ, 'STUB_DIR': folder, 'PATH': folder + os.pathsep + os.environ['PATH'],
+            'ZENITHGRID_WATCHDOG_STATE_DIR': folder, **overrides,
+        }
+        result = subprocess.run(['bash', str(SCRIPT)], env=env, text=True, capture_output=True, timeout=20)
+        calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
+        self.assertNotIn('podman ', calls)
+        self.assertNotIn('distrobox ', calls)
+        self.assertNotIn('stream.service', calls)
+        return result, calls
+
+    def run_watchdog(self, **overrides):
+        with tempfile.TemporaryDirectory() as folder:
+            return self.run_in(folder, **overrides)
 
     def test_healthy_no_restart(self):
         result, calls = self.run_watchdog(INITIAL_HEALTHY='1')
@@ -122,6 +134,52 @@ class WatchdogTests(unittest.TestCase):
         for grace in ['0', '-1', '01', '3601', '999999999999999999999999', 'garbage', 'a[$(touch unwanted)]']:
             with self.subTest(grace=grace):
                 result, calls = self.run_watchdog(ZENITHGRID_WATCHDOG_STARTUP_GRACE_SECONDS=grace)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(calls, '')
+
+
+class ConsecutiveUnhealthyTests(unittest.TestCase):
+    """ZENITHGRID_WATCHDOG_CONSECUTIVE: restart only after K consecutive unhealthy observations."""
+
+    run_in = WatchdogTests.run_in
+    run_watchdog = WatchdogTests.run_watchdog
+
+    def test_one_unhealthy_check_does_not_restart_by_default(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result, calls = self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.assertEqual(result.returncode, 0)
+            self.assertNotIn('restart', calls)
+            self.assertIn('unhealthy 1/3, not restarting yet', result.stdout)
+
+    def test_two_consecutive_failures_do_not_restart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            result, calls = self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.assertEqual(result.returncode, 0)
+            self.assertNotIn('restart', calls)
+            self.assertIn('unhealthy 2/3, not restarting yet', result.stdout)
+
+    def test_third_consecutive_failure_restarts_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            result, calls = self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.assertEqual(calls.count('restart zenithgrid-local.service'), 1)
+            self.assertEqual(result.returncode, 0)
+
+    def test_a_healthy_check_in_between_resets_the_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', INITIAL_HEALTHY='1')
+            self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            result, calls = self.run_in(folder, ZENITHGRID_WATCHDOG_CONSECUTIVE='3', RECOVERY_AFTER='1')
+            self.assertNotIn('restart', calls)
+            self.assertIn('unhealthy 2/3, not restarting yet', result.stdout)
+
+    def test_invalid_consecutive_is_rejected_before_external_commands(self):
+        for value in ['0', '11', '-1', '01', 'garbage', 'a[$(touch unwanted)]']:
+            with self.subTest(value=value):
+                result, calls = self.run_watchdog(ZENITHGRID_WATCHDOG_CONSECUTIVE=value)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(calls, '')
 
