@@ -11,8 +11,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
-use serde_json::{Value, json};
+use chrono::{DateTime, NaiveDateTime, Utc};
+use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::auth::{CurrentUser, Superuser, require_permission};
@@ -44,6 +44,7 @@ pub fn router() -> Router<AppState> {
             get(get_category_settings).put(update_category_settings),
         )
         .route("/api/blacklist/check/{symbol}", get(check_if_blacklisted))
+        .route("/api/blacklist/collapse-risk", get(get_collapse_risk))
         .route("/api/blacklist/overrides/", get(list_user_overrides))
         .route(
             "/api/blacklist/overrides/{symbol}",
@@ -785,5 +786,183 @@ async fn check_if_blacklisted(
             "category": blist::category_from_reason(entry.reason.as_deref()),
             "reason": entry.reason,
         }))),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Collapse risk (GET /api/blacklist/collapse-risk)
+// ---------------------------------------------------------------------------
+// Port of `get_collapse_risk` + `collapse_store.get_collapse_risks`: daily
+// per-coin collapse scores persisted as one JSON row in system.settings
+// (`coin_collapse_risk`), served fail-open (missing/malformed/stale payload
+// yields empty coins). Two deliberate deltas from Python, both documented:
+// - No in-process 60 s payload cache: every request reads the row fresh.
+//   (Like the seasonality port skipping `api_cache`, this is fresher, never
+//   staler — and keeps parity deterministic. The classifier writes daily.)
+// - Symbol case mapping uses Unicode uppercase like Python `str.upper()`;
+//   coin symbols are ASCII in practice.
+
+const COLLAPSE_RISK_KEY: &str = "coin_collapse_risk";
+const COLLAPSE_STALE_SECONDS: i64 = 48 * 60 * 60;
+const COLLAPSE_BLOCK_SCORE: i64 = 5;
+
+/// Python `int(v)`: truncates floats, parses digit strings, counts bools;
+/// anything else is missing (the caller skips the entry).
+fn py_int_value(v: &Value) -> Option<i64> {
+    match v {
+        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+        Value::Bool(b) => Some(i64::from(*b)),
+        Value::String(s) => s.parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
+/// Python `list(v.get(name, []))`: a list is kept as-is, a string becomes its
+/// chars, a missing key is `[]`; any other present type raises, so the caller
+/// skips the entry.
+fn py_str_list(v: Option<&Value>) -> Option<Vec<String>> {
+    match v {
+        None => Some(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_string))
+            .collect::<Option<Vec<String>>>(),
+        Some(Value::String(s)) => Some(s.chars().map(|c| c.to_string()).collect()),
+        Some(_) => None,
+    }
+}
+
+/// `datetime.fromisoformat` for payload timestamps: RFC3339 with offset,
+/// else naive interpreted as UTC; unparseable is missing (caller fails open).
+fn parse_computed_at(raw: &str) -> Option<DateTime<Utc>> {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    let no_z = raw.strip_suffix(['Z', 'z']).unwrap_or(raw);
+    if let Ok(dt) = DateTime::parse_from_rfc3339(no_z) {
+        return Some(dt.with_timezone(&Utc));
+    }
+    NaiveDateTime::parse_from_str(no_z, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(no_z, "%Y-%m-%d %H:%M:%S%.f"))
+        .or_else(|_| NaiveDateTime::parse_from_str(no_z, "%Y-%m-%dT%H:%M:%S"))
+        .or_else(|_| NaiveDateTime::parse_from_str(no_z, "%Y-%m-%d %H:%M:%S"))
+        .ok()
+        .map(|naive| naive.and_utc())
+}
+
+/// Pure port of `get_collapse_risks` + response building: parsed settings
+/// payload (or `None` when the row is missing/empty/malformed) at `now`.
+fn collapse_response(payload: Option<&Value>, now: DateTime<Utc>) -> Value {
+    let mut coins = Map::new();
+    if let Some(data) = payload {
+        let computed_at = data
+            .get("computed_at")
+            .and_then(Value::as_str)
+            .and_then(parse_computed_at);
+        let fresh =
+            computed_at.is_some_and(|at| (now - at).num_seconds() <= COLLAPSE_STALE_SECONDS);
+        if fresh && let Some(entries) = data.get("coins").and_then(Value::as_object) {
+            for (sym, v) in entries {
+                let score = v.get("score").and_then(py_int_value);
+                let signals = py_str_list(v.get("signals"));
+                let reasons = py_str_list(v.get("reasons"));
+                if let (Some(score), Some(signals), Some(reasons)) = (score, signals, reasons) {
+                    coins.insert(
+                        sym.to_uppercase(),
+                        json!({
+                            "score": score,
+                            "signals": signals,
+                            "reasons": reasons,
+                            "blocking": score >= COLLAPSE_BLOCK_SCORE,
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    json!({"block_score": COLLAPSE_BLOCK_SCORE, "coins": coins})
+}
+
+/// GET /api/blacklist/collapse-risk (get_collapse_risk): daily per-coin
+/// collapse-risk scores, empty when the payload is missing/malformed/stale.
+async fn get_collapse_risk(
+    State(state): State<AppState>,
+    _user: CurrentUser,
+) -> ApiResult<Json<Value>> {
+    let raw = stored_setting(&state, COLLAPSE_RISK_KEY).await?;
+    let payload: Option<Value> = raw
+        .filter(|s| !s.is_empty())
+        .and_then(|s| serde_json::from_str(&s).ok());
+    Ok(Json(collapse_response(payload.as_ref(), Utc::now())))
+}
+
+#[cfg(test)]
+mod collapse_risk_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn utc(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap()
+    }
+
+    fn payload(computed_at: &str, coins: Value) -> Value {
+        json!({"computed_at": computed_at, "coins": coins})
+    }
+
+    #[test]
+    fn missing_or_empty_payload_yields_empty_coins() {
+        let now = utc(2026, 11, 29, 12);
+        for payload in [None, Some(json!(null)), Some(json!({})), Some(json!("x"))] {
+            let body = collapse_response(payload.as_ref(), now);
+            assert_eq!(body, json!({"block_score": 5, "coins": {}}));
+        }
+    }
+
+    #[test]
+    fn stale_payload_yields_empty_coins() {
+        // 49 h old exceeds the 48 h staleness window; exactly 48 h is fresh.
+        let now = utc(2026, 11, 29, 12);
+        let coins = json!({"BTC": {"score": 9, "signals": ["s"], "reasons": ["r"]}});
+        let stale = collapse_response(
+            Some(&payload("2026-11-27T11:00:00+00:00", coins.clone())),
+            now,
+        );
+        assert_eq!(stale["coins"], json!({}));
+        let fresh = collapse_response(Some(&payload("2026-11-27T12:00:00+00:00", coins)), now);
+        assert_eq!(fresh["coins"]["BTC"]["score"], 9);
+    }
+
+    #[test]
+    fn entries_uppercase_blocking_and_skip_malformed() {
+        let now = utc(2026, 11, 29, 12);
+        let coins = json!({
+            "btc": {"score": 7, "signals": ["s1"], "reasons": ["r1"]},
+            "eth": {"score": 2, "signals": [], "reasons": []},
+            "bad": {"score": "high", "signals": [], "reasons": []},
+            "bad2": {"signals": [], "reasons": []},
+        });
+        let body = collapse_response(Some(&payload("2026-11-29T00:00:00+00:00", coins)), now);
+        assert_eq!(
+            body["coins"],
+            json!({
+                "BTC": {"score": 7, "signals": ["s1"], "reasons": ["r1"], "blocking": true},
+                "ETH": {"score": 2, "signals": [], "reasons": [], "blocking": false},
+            })
+        );
+        assert_eq!(body["block_score"], 5);
+    }
+
+    #[test]
+    fn python_int_and_list_edge_semantics() {
+        assert_eq!(py_int_value(&json!(5.9)), Some(5));
+        assert_eq!(py_int_value(&json!("5")), Some(5));
+        assert_eq!(py_int_value(&json!(true)), Some(1));
+        assert_eq!(py_int_value(&json!("high")), None);
+        assert_eq!(
+            py_str_list(Some(&json!("ab"))),
+            Some(vec!["a".to_string(), "b".to_string()])
+        );
+        assert_eq!(py_str_list(None), Some(Vec::new()));
+        assert_eq!(py_str_list(Some(&json!(42))), None);
     }
 }
