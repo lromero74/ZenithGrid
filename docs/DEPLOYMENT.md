@@ -93,7 +93,7 @@ remaining warmup and fresh-trading gates.
 | Rust | Rust web (`zenithgrid-rs`, `:8200`) runs rust-0.9.52 (was disabled at the move; activated 2026-11-22 via `deployment/rust/ship-rust.sh` after a 130/130 live parity check); nginx maps ledger-verified routes to it, with Python fallback. Check `systemctl --user`. The Rust shadow stream (`zenithgrid-stream-rs`) is enabled and running: `deployment/rust/activate-rust-release.sh` enables and restarts it on every Rust activation. It uses its own `zenith:market-stream-rs:candle` namespace, never trades, never writes Python's keys, and uses a separate Coinbase REST budget from the same IP (shared-budget flag not set). Python remains the sole trading owner; the G1 stream cutover has not happened. |
 | Ingress / DNS | `cloudflared` user unit (Cloudflare Tunnel, no inbound ports) -> host nginx `:80` (`/etc/nginx/conf.d/zenithgrid.conf`, `server_name` covers all five names). nginx serves the frontend from `/var/www/zenithgrid/current`, proxies `/api` to Python `:8100`, and maps ledger-verified routes to Rust `:8200` (`rust-routes.conf`), falling back to Python if Rust is down. The five names (`bigtruckincrypto.com`, `www.bigtruckincrypto.com`, `bigtruckincryptobot.com`, `www.bigtruckincryptobot.com`, `tradebot.romerotechsolutions.com`) are proxied Cloudflare CNAMEs to `de498114-1252-47af-be97-71ace4d340c3.cfargotunnel.com` (switched from A records to the old Lightsail IP on 2026-11-21 via the Cloudflare API). CF API token: `~/.config/cloudflared/api-token.env` on the Mac (`CF_API_TOKEN`; mode 600, never committed). |
 | Database | PostgreSQL 16 on `127.0.0.1:5433`, db `zenithgrid`, role `zenithgrid_app` (per-host password in the host `.env`). Restored 2026-11-21 from the final Lightsail dump; all 76 tables matched row counts. The previous stale Fedora DB is kept as `zenithgrid_stale_20261121` on the same instance until dropped. |
-| Backups | `zenithgrid-db-backup.service` (user unit; verify `zenithgrid-db-backup.timer` is enabled) and WAL `archive_mode=on` to `s3://zenithgrid-db-backups/zenithgrid/wal/` using `/home/louis/.config/zenithgrid-backup/aws-creds`. See [DB_BACKUPS.md](DB_BACKUPS.md). |
+| Backups | Live: the laptop pull (`~/bin/pull-backups.sh` on the operator Mac, launchd every 6 h) stages a `pg_dump -Fd` on fedora and rsyncs it into `~/.localbackups/zenithgrid/`. The S3 path (`zenithgrid-db-backup.timer`, WAL to S3) is RETIRED 2026-11-28 and its timer is off. See [DB_BACKUPS.md](DB_BACKUPS.md). |
 | Stream settings | `STREAM_REST_PROFILE=standard`, `STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=300` (the proven value), `STREAM_CONNECTION_SHARDS=6`, `STREAM_EVALUATION_WORKERS=4`, `STREAM_REPAIR_INTERVAL_SECONDS=5`. |
 | App config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600); Python 3.12 venv in `~/ZenithGrid/backend/venv` inside `zenith-box`. |
 | Code version | Tagged checkout (v3.64.13 at the move); frontend built off-host and activated with `deployment/activate-frontend-release.sh`. Read live from Git tags; each checkout must resolve to its deployed tag. |
@@ -352,7 +352,7 @@ Kept for a possible future Lightsail return; there is no Lightsail host today.
 
 Production DB backups (nightly fulls + WAL differentials to S3) are documented
 in [docs/DB_BACKUPS.md](DB_BACKUPS.md). The timer, script, and bucket already
-exist on Fedora (verify the backup timer is enabled) — re-run that page's host setup if prod ever moves again.
+exist on Fedora (the S3 backup timer is RETIRED; backups are the laptop pull in DB_BACKUPS.md) — re-run that page's host setup if prod ever moves again.
 
 ## Stream warmup tuning (do not "restore defaults")
 
@@ -477,8 +477,7 @@ Delta to translate between the hosts:
 Failback steps (as run 2026-09-24):
 
 1. On the source: stop web+trader, then `pg_dump -Fc` the `zenithgrid` DB
-   and push it to `s3://zenithgrid-db-backups/zenithgrid/failback/` — never
-   relay bulk dumps through the operator laptop. (`chmod 600` on any local
+   and move it to the operator laptop (RETIRED S3 path: `s3://zenithgrid-db-backups/zenithgrid/failback/` no longer exists; the bucket was wiped 2026-11-28). Use the laptop pull's `-Fd` dump (DB_BACKUPS.md) as the source of truth. (`chmod 600` on any local
    copy; never print secrets or keys.)
 2. Snapshot discipline: snapshot only AFTER trading stops, with app units
    disabled, so a restored snapshot can never boot into a live trader.
