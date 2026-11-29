@@ -117,6 +117,15 @@ def test_account_bots_requires_auth(pair):
     call(pair, f"/api/accounts/{seed.USER_ACCOUNT}/bots").assert_same()
 
 
+@pytest.mark.covers(BOTS)
+def test_account_bots_keep_configured_pair_order(pair):
+    # USER_BOT's JSON config is non-alphabetical (ETH before BTC); the live
+    # smoke caught Rust returning junction index order instead.
+    r = call(pair, f"/api/accounts/{seed.USER_ACCOUNT}/bots", seed.USER_ID).assert_same()
+    bots = {b["id"]: b for b in r.py.json["bots"]}
+    assert bots[seed.USER_BOT]["product_ids"] == ["ETH-USD", "BTC-USD"]
+
+
 # --- settings reads -----------------------------------------------------
 
 @pytest.mark.covers(AUTO_BUY)

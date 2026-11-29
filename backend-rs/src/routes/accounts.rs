@@ -1447,6 +1447,9 @@ async fn trading_pairs(
             .collect(),
         _ => Vec::new(),
     };
+    // Junction index order is alphabetical, not configured order (same
+    // helper as the bots list route).
+    let junction_pairs = crate::routes::bots::order_junction_pairs(junction_pairs, &configured);
     if !junction_pairs.is_empty() {
         if configured.is_empty()
             && let Some(single) = product_id
