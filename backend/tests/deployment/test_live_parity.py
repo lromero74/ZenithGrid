@@ -653,11 +653,13 @@ def test_portfolio_route_registered_volatile():
 
 
 def test_portfolio_price_drift_passes_and_structure_fails():
-    holding = lambda usd: {
-        "asset": "BTC",
-        "usd_value": usd,
-        "percentage": 100.0,
-    }
+    def holding(usd):
+        return {
+            "asset": "BTC",
+            "usd_value": usd,
+            "percentage": 100.0,
+        }
+
     near = (
         {"account_id": 2, "total_usd_value": 100000.0,
          "holdings": [holding(100000.0)]},
