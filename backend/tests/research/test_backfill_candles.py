@@ -217,3 +217,40 @@ def test_end_to_end_writes_sorted_archive_and_resumes(tmp_path):
     bf.run(products=["BTC-USD"], timeframes=["ONE_HOUR"], depth_days={"ONE_HOUR": 0.5}, out_dir=tmp_path,
            fetch=fetcher2, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5)
     assert calls and min(calls) >= first[-1]["start"] - 300 * HOUR
+
+
+# --- NO-GO #14895: depth "all" must terminate -------------------------------------
+
+from itertools import islice  # noqa: E402
+
+
+def test_depth_all_page_windows_terminate_at_the_floor_epoch():
+    windows = list(islice(bf.page_windows(now=1_700_000_000, granularity_seconds=86400,
+                                          depth_seconds=None, floor=None), 1000))
+    assert len(windows) < 1000
+    assert windows[-1][0] <= bf.FLOOR_EPOCH
+    assert bf.FLOOR_EPOCH == 1420070400  # 2015-01-01T00:00:00Z
+
+
+def test_dry_run_plan_with_default_depths_terminates_and_is_finite():
+    plan = bf.dry_run_plan(products=["BTC-USD"], timeframes=list(bf.TIMEFRAMES),
+                           depth_days=dict(bf.DEFAULT_DEPTH_DAYS), now=1_700_000_000, rpm=30)
+    assert 0 < plan["requests"] < 100_000
+
+
+def test_run_stops_a_series_at_the_first_empty_window(tmp_path):
+    clock = FakeClock(t=1_000 * HOUR)
+    listed_from = 900 * HOUR
+    calls = []
+
+    def fetcher(product, granularity, start, end):
+        calls.append(start)
+        if end <= listed_from:
+            return []  # no listing before this point
+        return [candle(t) for t in range(max(start, listed_from), end, HOUR)]
+    bf.run(products=["BTC-USD"], timeframes=["ONE_HOUR"], depth_days={"ONE_HOUR": None}, out_dir=tmp_path,
+           fetch=fetcher, clock=clock.now, sleep=clock.sleep, rpm=30, continue_on_429=False, rng=lambda: 0.5)
+    # paging backwards: the first window that is empty ends the series; no further older requests
+    empties = [s for s in calls if s + 300 * HOUR <= listed_from]
+    assert len(empties) <= 1
+    assert len(calls) < 10
