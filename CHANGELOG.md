@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- The Rust check-bot route answers a missing `bot_type` query parameter with FastAPI's 422 `missing` shape instead of a plain-text 400, matching Python exactly (caught by the live parity smoke on the rust-0.9.62 train).
-
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
@@ -19,7 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.62] - 2026-11-29
+## [rust-0.9.63] - 2026-11-29
+
+### Fixed
+
+- The Rust check-bot route answers a missing `bot_type` query parameter with FastAPI's 422 `missing` shape instead of a plain-text 400, matching Python exactly (caught by the live parity smoke on the rust-0.9.62 train).
+
+## [rust-0.9.62] - 2026-11-29 (tagged, deployed then rolled back by the live parity smoke; shipped in 0.9.63)
 
 ### Added
 
