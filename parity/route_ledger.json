@@ -1,12 +1,12 @@
 {
  "summary": {
   "routes": 402,
-  "rust": 318,
-  "verified": 318,
+  "rust": 319,
+  "verified": 319,
   "api_routes": 401,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 74
+  "portable_remaining": 73
  },
  "routes": [
   {
@@ -1331,8 +1331,8 @@
    "method": "POST",
    "path": "/api/bots/so-condition-preview",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
