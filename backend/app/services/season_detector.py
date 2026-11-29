@@ -32,6 +32,11 @@ from typing import Literal, Optional
 import aiohttp
 from app.cache import api_cache
 from app.services.market_metrics_service import get_shared_session
+from app.news_data.news_cache import (
+    load_ath_cache,
+    load_btc_dominance_cache,
+    load_fear_greed_cache,
+)
 
 # Seasonality moves slowly (fear/greed is hourly, CoinGecko global minutely)
 # but status is read per bot per cycle — cache briefly to avoid hammering
@@ -455,13 +460,56 @@ def get_seasonality_mode(season_info: SeasonInfo) -> tuple[SeasonalityMode, bool
     return "risk_on", False
 
 
+def cached_fear_greed() -> Optional[int]:
+    """Fear & Greed value from the shared metrics cache (stale allowed), or None."""
+    cached = load_fear_greed_cache(stale=True)
+    if not cached:
+        return None
+    value = (cached.get("data") or {}).get("value")
+    return int(value) if value is not None else None
+
+
+def cached_btc_dominance() -> Optional[float]:
+    """BTC dominance % from the shared metrics cache (stale allowed), or None."""
+    cached = load_btc_dominance_cache(stale=True)
+    if not cached or cached.get("btc_dominance") is None:
+        return None
+    return float(cached["btc_dominance"])
+
+
+def cached_ath_data() -> Optional[dict]:
+    """ATH view from the shared metrics cache, in season_detector's sign convention:
+    drawdown is positive (the cache stores the signed change percentage)."""
+    cached = load_ath_cache(stale=True)
+    if not cached or cached.get("drawdown_pct") is None:
+        return None
+    return {
+        "drawdown_pct": -float(cached["drawdown_pct"]),
+        "recovery_pct": float(cached.get("recovery_pct", 100)),
+        "days_since_ath": int(cached.get("days_since_ath", 0)),
+    }
+
+
 async def get_current_season() -> SeasonInfo:
-    """Fetch all indicators concurrently and determine current season."""
-    # The three indicator fetches are independent external calls — run them in
-    # parallel so the worst-case latency is one slow API, not the sum of all three.
-    fear_greed, ath_data, btc_dominance = await asyncio.gather(
-        fetch_fear_greed(), fetch_ath_data(), fetch_btc_dominance()
-    )
+    """Determine the current season from cached metrics, fetching live only on a miss."""
+    fear_greed = cached_fear_greed()
+    ath_data = cached_ath_data()
+    btc_dominance = cached_btc_dominance()
+
+    # Live fetches run in parallel, and only for the inputs the cache could not supply,
+    # so the worst-case latency is one slow API, not the sum of all three.
+    pending = {}
+    if fear_greed is None:
+        pending["fear_greed"] = fetch_fear_greed()
+    if ath_data is None:
+        pending["ath_data"] = fetch_ath_data()
+    if btc_dominance is None:
+        pending["btc_dominance"] = fetch_btc_dominance()
+    if pending:
+        results = dict(zip(pending, await asyncio.gather(*pending.values())))
+        fear_greed = results.get("fear_greed", fear_greed)
+        ath_data = results.get("ath_data", ath_data)
+        btc_dominance = results.get("btc_dominance", btc_dominance)
 
     return determine_season(fear_greed, ath_data, btc_dominance)
 
