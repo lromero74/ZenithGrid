@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.64.19] - 2026-11-29
+
+### Fixed
+- The host health watchdog no longer restarts the web or trader service after a single slow health check. It now needs three unhealthy checks in a row (about 105 seconds, configurable), so a brief garbage-collection pause cannot trigger a restart that resets the multi-hour quote warmup.
+
 ## [v3.64.18] - 2026-11-29
 
 ### Fixed
