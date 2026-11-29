@@ -74,50 +74,81 @@ fn pg_bin(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     p
 }
 
-fn run_ok(cmd: &mut std::process::Command, what: &str) {
-    let out = cmd.output().unwrap_or_else(|e| panic!("{what}: {e}"));
-    assert!(
-        out.status.success(),
-        "{what} failed ({}): stdout={} stderr={}",
-        out.status,
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+/// Non-panicking command runner for the retry loop: port picks race parallel
+/// clusters, so a failed step means "pick a fresh port and try again".
+fn run_ok_bool(cmd: &mut std::process::Command) -> bool {
+    cmd.output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
+}
+
+/// Stop a half-started cluster and remove its directory (best effort).
+fn scrub_cluster(pg_ctl: &std::path::Path, data_dir: &std::path::Path) {
+    let _ = std::process::Command::new(pg_ctl)
+        .arg("-D")
+        .arg(data_dir)
+        .args(["-m", "immediate", "stop"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let _ = std::fs::remove_dir_all(data_dir);
 }
 
 /// Start a throwaway cluster on a free port and load `parity/schema.sql`
 /// (the production schema) into database `zenith_state_loaders`.
 pub async fn start_postgres() -> PgCluster {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("free port");
-    let port = listener.local_addr().expect("local_addr").port();
+    // Port picks race parallel clusters (bind-then-drop, then a slow
+    // initdb widens the window). Retry the whole pick+initdb+start+load
+    // with a fresh port instead of failing the test.
+    for _ in 0..3 {
+        if let Some(cluster) = try_start_postgres_once().await {
+            return cluster;
+        }
+    }
+    panic!("PostgreSQL 16+ throwaway cluster did not start after retries");
+}
+
+async fn try_start_postgres_once() -> Option<PgCluster> {
+    let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+    let port = listener.local_addr().ok()?.port();
     drop(listener);
 
     let data_dir = std::env::temp_dir().join(format!("zenith-pg-{port}"));
     let _ = std::fs::remove_dir_all(&data_dir);
-    std::fs::create_dir_all(&data_dir).expect("mkdir cluster dir");
+    if std::fs::create_dir_all(&data_dir).is_err() {
+        return None;
+    }
 
     let initdb = pg_initdb();
     let bin_dir = initdb.parent().expect("initdb parent").to_path_buf();
     let pg_ctl = pg_bin(&bin_dir, "pg_ctl");
     let psql = pg_bin(&bin_dir, "psql");
+    // Any failure below means (almost always) a raced port pick: scrub the
+    // half-built cluster and let the caller retry with a fresh port.
+    let fail = |why: &str| {
+        eprintln!("pg attempt on port {port} failed at {why}; retrying with a fresh port");
+        scrub_cluster(&pg_ctl, &data_dir);
+        None
+    };
 
-    run_ok(
-        Command::new(&initdb).args([
-            "-D",
-            data_dir.to_str().expect("utf8 dir"),
-            "-U",
-            "postgres",
-            "--auth=trust",
-            "-E",
-            "UTF8",
-            "--no-sync",
-        ]),
-        "initdb",
-    );
+    if !run_ok_bool(Command::new(&initdb).args([
+        "-D",
+        data_dir.to_str().expect("utf8 dir"),
+        "-U",
+        "postgres",
+        "--auth=trust",
+        "-E",
+        "UTF8",
+        "--no-sync",
+    ])) {
+        return fail("initdb");
+    }
 
     let socket = data_dir.display().to_string();
     let options = format!("-p {port} -k {socket} -c fsync=off -c listen_addresses=127.0.0.1");
-    run_ok(
+    // `pg_ctl -w start` itself waits for the server to accept connections,
+    // so a returned success is real readiness.
+    if !run_ok_bool(
         Command::new(&pg_ctl)
             .arg("-D")
             .arg(&data_dir)
@@ -126,30 +157,30 @@ pub async fn start_postgres() -> PgCluster {
             .args(["-w", "-o"])
             .arg(&options)
             .arg("start"),
-        "pg_ctl start",
-    );
+    ) {
+        return fail("pg_ctl start");
+    }
 
     let port_arg = port.to_string();
-    run_ok(
-        Command::new(&psql).args([
-            "-h",
-            "127.0.0.1",
-            "-p",
-            &port_arg,
-            "-U",
-            "postgres",
-            "-d",
-            "postgres",
-            "-v",
-            "ON_ERROR_STOP=1",
-            "-c",
-            "CREATE DATABASE zenith_state_loaders",
-        ]),
-        "CREATE DATABASE",
-    );
+    if !run_ok_bool(Command::new(&psql).args([
+        "-h",
+        "127.0.0.1",
+        "-p",
+        &port_arg,
+        "-U",
+        "postgres",
+        "-d",
+        "postgres",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "CREATE DATABASE zenith_state_loaders",
+    ])) {
+        return fail("CREATE DATABASE");
+    }
 
     let schema = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../parity/schema.sql");
-    run_ok(
+    if !run_ok_bool(
         Command::new(&psql)
             .args([
                 "-h",
@@ -166,19 +197,27 @@ pub async fn start_postgres() -> PgCluster {
                 "-f",
             ])
             .arg(&schema),
-        "load parity/schema.sql",
-    );
+    ) {
+        return fail("load parity/schema.sql");
+    }
 
     let url = format!("postgresql://postgres@127.0.0.1:{port}/zenith_state_loaders");
-    let pool = sqlx::postgres::PgPoolOptions::new()
+    let pool = match sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect(&url)
         .await
-        .unwrap_or_else(|e| panic!("connect to throwaway cluster: {e}"));
+    {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("pg attempt on port {port} failed to connect ({e}); retrying fresh");
+            scrub_cluster(&pg_ctl, &data_dir);
+            return None;
+        }
+    };
 
-    PgCluster {
+    Some(PgCluster {
         pool,
         data_dir,
         pg_ctl,
-    }
+    })
 }
