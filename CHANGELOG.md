@@ -15,7 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.65] - 2026-11-29
+## [rust-0.9.66] - 2026-11-29
+
+### Fixed
+
+- The post-activation live check now finds the account ids it needs from the real accounts list (the old path returned the web app page and quietly skipped every per-account route), refuses to skip a route that must be proven live, and waits out a backend restart by the watchdog instead of failing the whole release.
+
+## [rust-0.9.65] - 2026-11-29 (tagged, activated then rolled back by the live smoke: tooling issues; shipped in 0.9.66)
 
 ### Fixed
 
