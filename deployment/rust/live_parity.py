@@ -279,6 +279,10 @@ VOLATILE = {
     # The DEX account hits Rust's verbatim delegate to Python, so its pair
     # is byte-identical by construction (still probed, never assumed).
     "/api/accounts/{account_id}/portfolio",
+    # GET /api/accounts/{account_id}/dust-sweep-settings (T-rust-portfolio-live-fixes):
+    # usd_value per dust position is priced live per request (~0.4% drift
+    # between the two sequential fetches); same volatile-float treatment.
+    "/api/accounts/{account_id}/dust-sweep-settings",
 }
 REPROBE_ATTEMPTS = 3
 # C-095: market-price-derived floats move ~0.03% between sequential fetches,
