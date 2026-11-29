@@ -35,6 +35,7 @@ pub mod positions;
 pub mod reports;
 pub mod seasonality;
 pub mod settings;
+pub mod so_preview;
 pub mod sources;
 pub mod system;
 pub mod telegram;
@@ -71,6 +72,7 @@ pub fn router() -> Router<AppState> {
         .merge(reports::router())
         .merge(seasonality::router())
         .merge(settings::router())
+        .merge(so_preview::router())
         .merge(sources::router())
         .merge(telegram::router())
         .merge(users::router())

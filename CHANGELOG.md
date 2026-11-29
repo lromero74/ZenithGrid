@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Rust backend now serves the pure-compute safety-order preview route (`POST /api/bots/so-condition-preview`), resolving per-order inheritance exactly like Python with no database, exchange, or auth involved.
+
 - The Rust backend now serves the read-only collapse-risk route (`GET /api/blacklist/collapse-risk`), reading the same `coin_collapse_risk` settings row as Python and matching its fail-open staleness and entry-shape behavior bit-for-bit.
 
 ### Changed
