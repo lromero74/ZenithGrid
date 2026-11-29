@@ -124,3 +124,27 @@ def test_check_bot_enabled_matches_mode(pair, seasonality_enabled, bot_type):
 @pytest.mark.covers(CHECK)
 def test_check_bot_requires_auth(pair):
     pair.call("GET", "/api/seasonality/check-bot", params={"bot_type": "btc"}).assert_same()
+
+
+@pytest.mark.covers(CHECK)
+def test_check_bot_missing_param_is_fastapi_422(pair):
+    # Live-smoke regression (rust-0.9.62 rollback): Rust answered a plain
+    # 400; both sides must answer FastAPI's 422 missing shape.
+    r = get(pair, "/api/seasonality/check-bot").assert_same()
+    assert r.py.status == 422
+    assert r.py.json == {
+        "detail": [
+            {"type": "missing", "loc": ["query", "bot_type"], "msg": "Field required", "input": None}
+        ]
+    }
+
+
+@pytest.mark.covers(CHECK)
+def test_check_bot_duplicate_param_last_wins(pair):
+    r = pair.call(
+        "GET",
+        "/api/seasonality/check-bot?bot_type=eth&bot_type=usd",
+        token=seed.token(seed.USER_ID),
+    ).assert_same()
+    s = get(pair, "/api/seasonality/check-bot", params={"bot_type": "usd"}).assert_same()
+    assert r.py.json == s.py.json
