@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Rust backend now serves the read-only seasonality routes (`GET /api/seasonality` and
+  `GET /api/seasonality/check-bot`), resolving the same Fear & Greed / CoinGecko ATH / BTC
+  dominance metric caches and matching the Python responses bit-for-bit. `POST /api/seasonality`
+  stays on Python.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
