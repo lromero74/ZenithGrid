@@ -6,11 +6,8 @@ quote buckets at market value (see _compute_paper_balances), reserves set.
 
 from unittest.mock import MagicMock
 
-from app.services.rebalance.rebalance_service import (
-    build_rebalance_response,
-    compute_allocation,
-    drift_allocation,
-)
+from app.services.rebalance.rebalance_basis import compute_allocation, drift_allocation
+from app.services.rebalance.rebalance_service import build_rebalance_response
 
 
 def _account(**overrides):
@@ -67,7 +64,7 @@ def test_drift_basis_is_zero_when_no_value():
 def test_monitor_aggregate_is_the_status_screen_basis():
     """The monitor's agg_current (usd_pct/btc_pct/eth_pct/usdc_pct) must be the same
     numbers the status screen shows for the same balances and reserves."""
-    from app.services.rebalance.rebalance_monitor import aggregate_from_drift
+    from app.services.rebalance.rebalance_basis import aggregate_from_drift
 
     folded = {"USD": 4.94, "BTC": 0.0046, "ETH": 0.0138, "USDC": 204.405}
     account = _account(min_balance_usd=2.0)
