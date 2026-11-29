@@ -44,15 +44,14 @@ IGNORE = {
     "/api/news/cache-stats": {"last_refresh"},
     "/api/bots/": _BUDGET_FIELDS,
     "/api/bots/{bot_id}/stats": _BUDGET_FIELDS,
-    # INTERIM (remove when T-v3-seasonality-cache ships): Python's season
-    # detector live-fetches CoinGecko /global per request; from fedora that
-    # endpoint 429s, so Python falls back to dominance 50 and drops the
-    # dominance agreement (confidence 85 vs Rust's cache-backed 100, and the
-    # dominance signal vs the days-since-ATH signal). That is a v3 defect —
-    # seasonality bypasses the shared cache /api/news/btc-dominance uses —
-    # tracked by T-v3-seasonality-cache. Until then the live smoke still
-    # compares status, the full key set, and every other field bit-for-bit;
-    # only the two 429-sensitive fields are masked here.
+    # Python memoizes the whole season status in api_cache for
+    # SEASON_STATUS_TTL_SECONDS (300 s, v3 season_detector), so its numbers can
+    # be up to 5 minutes old, while Rust reads the metrics cache fresh. Live
+    # proof (room #14737, v3.64.17 on fedora): confidence agrees (100 vs 100)
+    # and the dominance signal appears on both; the remaining difference is
+    # signals text and rounding (e.g. "Drawdown 52%" vs "53%"). The mask stays
+    # for confidence and signals only; every other field is compared
+    # bit-for-bit.
     "/api/seasonality": {"confidence", "signals"},
 }
 # Per-fetch wall-clock stamp ("time": utcnow().isoformat()) on the live price
