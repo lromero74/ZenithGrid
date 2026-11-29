@@ -1,5 +1,22 @@
 # HANDOFF — plan, state, next steps
 
+## Current state (2026-11-29)
+
+Facts checked against git and the room on 2026-11-29; re-check before relying on them.
+
+- **Production: fedora.local** (Lightsail was deleted 2026-11-21; Lightsail tooling is DORMANT).
+- **Python (v3):** `v3.64.17` deployed, tag `d24593c55`, forward-merged to main. Season detector reads the shared metrics cache (`T-v3-seasonality-cache`, `DEPLOYED-VERIFIED` in the room).
+- **Rust:** `rust-0.9.63` is the highest tag. Confirm the running version on fedora (`ls ~/ZenithGrid-rs/current`) before relying on it.
+- **Route ledger:** `parity/route_ledger.json` summary at 0.9.63: 402 routes, 321 Rust-served and verified, 71 portable remaining, 9 retire with the Python trader. The ledger is the source of truth; these numbers go stale.
+- **Ship flow (Rust):** merge to main, tag `rust-X.Y.Z`, then `bash deployment/rust/ship-rust.sh`. It runs cargo fmt, clippy `-D warnings`, cargo test, and the full parity suite. Activation (`deployment/rust/activate-rust-release.sh`) runs a live parity smoke on prod data before any routing change and restores the previous release if it fails.
+- **Tags that were never deployed** are listed in the CHANGELOG headings as "tagged, never deployed". The bench presence check skips them.
+- **Python ship flow:** `scripts/cut_release.py` (dry run by default; `--execute` tags). Deploy with `python3 deployment/zgctl.py deploy <tag> --from <running tag>`. Use `--from` when the zgctl state file is stale.
+- **Queue:** `T-rust-account-reads-1` (delegate helper merged as `0aa6729d5`; then the portfolio, rebalance-status, account-value-summary, reservations and speculative-bucket routes), untradable-positions, a settings store, presence in Redis, and the trader port (exit-only slice first, with oracle-parity fixtures).
+- **Open question:** `T-rust-shadow-cycle-snapshot` status unknown. Its WIP branch `origin/feat/rust-shadow-cycle-snapshot` is not on origin, and its recorded sha `21025407a` is not on main. Owner decides: reopen or close.
+- **Agent seats:** see `room.sh status zenithgrid`. Seat list is not kept in this file.
+
+> HISTORICAL: the 2026-11-02 block below is dated history. Facts in it (versions, routes, which host is production, open claims) may no longer hold.
+
 ## Orchestration handoff (2026-11-02, claude)
 
 > HISTORICAL as of 2026-11-21: the Lightsail production figures in this section are dated history. Production is fedora.local (Lightsail was deleted 2026-11-21). Current facts: `docs/RUST_MIGRATION_PLAN.md` and `CLAUDE.md`.
