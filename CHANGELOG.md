@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Bots product lists follow product_id order from the junction table (deterministic and explicit); Python reads undefined heap order, so the live smoke compares product_ids unordered for that route.
+- Live parity gains a per-route volatile tolerance: dust-sweep and paper portfolio bodies allow 3% on price-derived floats (Python's 1h-cached bulk prices versus fresh Rust fetches), while live Coinbase reads stay at the tight default.
+
 ### Changed
 
 - Add a Rust base-entry and exit intent router that reuses the existing strategy
