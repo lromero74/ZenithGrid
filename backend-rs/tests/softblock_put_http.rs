@@ -157,6 +157,24 @@ async fn put_upserts_and_echoes() {
 }
 
 #[tokio::test]
+async fn put_auth_check_precedes_value_validation() {
+    // NO-GO fix (T-rust-softblock-put): Python checks manager scope (403)
+    // BEFORE the n<0 validation (422). An outsider sending n=-1 gets 403.
+    let root = tempfile::tempdir().unwrap();
+    let _guard = lock_env(root.path()).await;
+    let pg = start_postgres().await;
+    seed(&pg.pool).await;
+    let (status, _) = put(
+        state(pg.pool.clone(), root.path()),
+        "/api/positions/soft-block-config?account_id=10",
+        Some(&token(9)),
+        json!({"enabled": true, "n": -1}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn put_manager_member_allowed_outsider_forbidden() {
     let root = tempfile::tempdir().unwrap();
     let _guard = lock_env(root.path()).await;

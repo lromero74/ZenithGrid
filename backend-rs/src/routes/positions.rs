@@ -219,16 +219,19 @@ async fn set_soft_block_config_endpoint(
     );
     let enabled = enabled.unwrap_or(false);
     let n = n.unwrap_or(0);
+    let account_id = id_i32(account_id)?;
+    // Order matters: Python checks manager scope (403) BEFORE the n<0
+    // validation (422), so unauthorized callers never learn validation
+    // behavior. A 422-first order would also leak into the auth path.
+    let writable = manager_account_ids(&state.db, user.user.id).await?;
+    if !writable.contains(&account_id) {
+        return Err(ApiError::forbidden("Not authorized for this account"));
+    }
     if n < 0 {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "n must be >= 0",
         ));
-    }
-    let account_id = id_i32(account_id)?;
-    let writable = manager_account_ids(&state.db, user.user.id).await?;
-    if !writable.contains(&account_id) {
-        return Err(ApiError::forbidden("Not authorized for this account"));
     }
     // The column is INT4: out-of-range counts fail like any other overflow.
     let n = i32::try_from(n).map_err(|_| ApiError::internal("integer out of range"))?;
