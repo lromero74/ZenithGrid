@@ -209,7 +209,7 @@ These ignored dirs ignore their contents wholesale, so put throwaway scripts the
 
 ## Service Management
 
-**Production (fedora.local, since 2026-11-21):** follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Python web/trader and Rust web (`zenithgrid-rs`, rust-0.9.52) run as user units under `zenithgrid.target` inside the `zenith-box` Distrobox; nginx and cloudflared run on the host. Lightsail was deleted on 2026-11-21 (cost). The `bot.sh` commands below are for local development/legacy setups, not the production deploy.
+**Production (fedora.local, since 2026-11-21):** follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Python web/trader and Rust web (`zenithgrid-rs`, the highest deployed `rust-*` tag) run as user units under `zenithgrid.target` inside the `zenith-box` Distrobox; nginx and cloudflared run on the host. Lightsail was deleted on 2026-11-21 (cost). The `bot.sh` commands below are for local development/legacy setups, not the production deploy.
 
 ```bash
 ./bot.sh restart --dev --back-end     # Backend only (Python changes)
@@ -307,7 +307,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 | Item | Value |
 |------|-------|
 | **Prod host** | fedora.local (since 2026-11-21), user units in the `zenith-box` Distrobox. SSH: `ssh fedora.local` (Tailscale). Lightsail deleted 2026-11-21. |
-| **Service** | Python web `:8100` + Python trader `:8101` + PostgreSQL 16 `:5433` + Valkey `:6379` in `zenith-box`; nginx `:80` on the host routes mapped APIs to Rust `:8200` with Python fallback (Rust web rust-0.9.52 running; check `systemctl --user`). Rust shadow stream (`zenithgrid-stream-rs`) running. |
+| **Service** | Python web `:8100` + Python trader `:8101` + PostgreSQL 16 `:5433` + Valkey `:6379` in `zenith-box`; nginx `:80` on the host routes mapped APIs to Rust `:8200` with Python fallback (Rust web running, highest deployed `rust-*` tag; check `systemctl --user`). Rust shadow stream (`zenithgrid-stream-rs`) running. |
 | **URL** | https://bigtruckincrypto.com / https://bigtruckincryptobot.com (each +www; tradebot.romerotechsolutions.com unchanged) |
 | **Ingress** | Cloudflare proxied CNAMEs → Cloudflare Tunnel (`cloudflared` user unit) → nginx `:80` → static frontend and route-based API upstreams. No inbound ports. |
 | **DNS** | Five names (the two trading domains, their www names, and tradebot) are proxied CNAMEs to `de498114-1252-47af-be97-71ace4d340c3.cfargotunnel.com` (changed from A records to the old Lightsail IP on 2026-11-21). CF API token remains on the operator Mac in `~/.config/cloudflared/api-token.env` (mode 600), never committed. |
@@ -315,7 +315,7 @@ It does NOT sell holdings — liquidate first if you want the wallet flat. Alway
 | **Python** | Always use venv: `backend/venv/bin/python3` |
 | **pip** | `backend/venv/bin/python3 -m pip install <pkg>` (NEVER bare `pip`) |
 | **Frontend** | React + TypeScript + Vite + TailwindCSS (nginx serves the active release from `/var/www/zenithgrid/current` on both hosts) |
-| **Backend** | Python FastAPI trader/web plus Rust web (rust-0.9.52) on fedora.local; PostgreSQL 16 (`:5433`) / SQLite (dev). |
+| **Backend** | Python FastAPI trader/web plus Rust web (highest deployed `rust-*` tag) on fedora.local; PostgreSQL 16 (`:5433`) / SQLite (dev). |
 | **Dormant Lightsail** | DORMANT since 2026-11-21 (deleted for cost): Lightsail deploy tooling kept only for a possible return. Any host move uses the [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md). Never run traders on two hosts at once. |
 | **Backups** | Laptop pull: `~/bin/pull-backups.sh` on Louis's Mac takes an uncompressed `pg_dump -Fd -j2 -Z0` (dumped 1x/day on fedora, rsync deltas only) over Tailscale every 6h via launchd (`com.lromero.pull-backups`); 7 daily dirs + 4 weekly `cp -al` dirs in `~/.localbackups/zenithgrid/`, archive TOC validated every run. The S3 timer stays OFF (2026-11-28 cost incident) — see [docs/DB_BACKUPS.md](docs/DB_BACKUPS.md). |
 
