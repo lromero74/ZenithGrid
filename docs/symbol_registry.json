@@ -5764,6 +5764,9 @@
   "backend/app/services/season_detector.py": {
     "classes": {},
     "functions": [
+      "cached_ath_data",
+      "cached_btc_dominance",
+      "cached_fear_greed",
       "calculate_confidence",
       "determine_season",
       "fetch_ath_data",
