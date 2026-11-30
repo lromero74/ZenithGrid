@@ -1,3 +1,4 @@
+import pytest
 """Regression: test execution order must not leak ceiling slots across files.
 
 test_speculative_preflight.py drives _run_new_position_preflight directly;
@@ -11,6 +12,7 @@ the previously failing file order by running both files in a subprocess.
 import subprocess
 import sys
 from pathlib import Path
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 def test_speculative_before_signal_processor_passes():

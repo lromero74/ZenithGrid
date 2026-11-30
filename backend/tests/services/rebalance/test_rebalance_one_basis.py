@@ -1,3 +1,4 @@
+import pytest
 """One rebalance measure: the monitor's drift basis and the status screen must agree.
 
 Paper account shaped like prod acct 3: BTC and USDC free, altcoins folded into
@@ -8,6 +9,7 @@ from unittest.mock import MagicMock
 
 from app.services.rebalance.rebalance_basis import compute_allocation, drift_allocation
 from app.services.rebalance.rebalance_service import build_rebalance_response
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 def _account(**overrides):
