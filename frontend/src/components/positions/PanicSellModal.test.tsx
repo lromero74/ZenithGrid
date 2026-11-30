@@ -106,6 +106,15 @@ describe('Step: confirm', () => {
     fireEvent.click(screen.getByText('Next →'))
   }
 
+  test('cancel action confirm line says "Cancel all deals" (not the page-echoing "Cancel all open positions")', () => {
+    renderModal()
+    fireEvent.click(screen.getByText('Cancel All Deals'))
+    fireEvent.click(screen.getByText('Next →'))
+    const strong = screen.getByText('Cancel all deals')
+    expect(strong.tagName).toBe('STRONG')
+    expect(screen.queryByText(/Cancel all open positions/)).not.toBeInTheDocument()
+  })
+
   test('Next button is disabled until CONFIRM is typed', () => {
     advanceToConfirm()
     const nextBtn = screen.getByRole('button', { name: /next/i })
