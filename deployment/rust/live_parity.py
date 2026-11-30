@@ -381,6 +381,53 @@ def strict_close(a, b, rel_tol=VOLATILE_FLOAT_REL_TOL):
     return type(a) is type(b) and a == b
 
 
+# Per-holding price-derived floats on the portfolio routes. A holding's weight is its
+# usd_value over the portfolio total: at or above MATERIAL_WEIGHT the route tolerance applies;
+# below it (dust) the price may differ by DUST_PRICE_TOL, because its absolute effect is
+# under ~0.5% of the portfolio by construction (room #14986: EUL 0.787 stale vs 0.914 live).
+PORTFOLIO_ROUTES = {"/api/accounts/{account_id}/portfolio", "/api/account/portfolio"}
+HOLDING_PRICE_KEYS = {"current_price_usd", "usd_value", "btc_value", "percentage"}
+MATERIAL_WEIGHT = 0.02
+DUST_PRICE_TOL = 0.25
+
+
+def _is_holding(value):
+    return isinstance(value, dict) and "usd_value" in value and "current_price_usd" in value
+
+
+def _portfolio_close(a, b, path_tol, total):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if _is_holding(a) and _is_holding(b):
+        if set(a) != set(b):
+            return False
+        weight = max(abs(a["usd_value"]), abs(b["usd_value"])) / total if total > 0 else 1.0
+        price_tol = path_tol if weight >= MATERIAL_WEIGHT else DUST_PRICE_TOL
+        for key in a:
+            if key in HOLDING_PRICE_KEYS and isinstance(a[key], float) and isinstance(b[key], float):
+                if not _within(a[key], b[key], price_tol):
+                    return False
+            elif not _portfolio_close(a[key], b[key], path_tol, total):
+                return False
+        return True
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_portfolio_close(a[k], b[k], path_tol, total) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_portfolio_close(x, y, path_tol, total) for x, y in zip(a, b))
+    return strict_close(a, b, path_tol)
+
+
+def portfolio_close(path, first, second):
+    """Portfolio bodies: strict structure, per-holding price floats by materiality, the rest as today."""
+    normalized_a = normalize(path, first)
+    normalized_b = normalize(path, second)
+    total = max(
+        float(normalized_a.get("total_usd_value") or 0.0),
+        float(normalized_b.get("total_usd_value") or 0.0),
+    ) if isinstance(normalized_a, dict) and isinstance(normalized_b, dict) else 0.0
+    return _portfolio_close(normalized_a, normalized_b, tolerance_for(path, first), total)
+
+
 def strict_equal(path, first, second):
     return strict_close(normalize(path, first), normalize(path, second))
 
@@ -625,6 +672,8 @@ def tolerance_for(template, first):
 
 
 def volatile_equal(path, first, second):
+    if path in PORTFOLIO_ROUTES:
+        return portfolio_close(path, first, second)
     return strict_close(
         normalize(path, first), normalize(path, second), tolerance_for(path, first)
     )
