@@ -462,7 +462,7 @@ class TestBulkPricesForProducts:
         """Upstream failure must not crash the caller — return empty dict
         so calculate_market_budget can fall back to average_buy_price."""
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             side_effect=RuntimeError("coinbase on fire"),
         ):
