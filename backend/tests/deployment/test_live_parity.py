@@ -235,7 +235,7 @@ def test_account_id_cap_is_loud_not_silent(monkeypatch, capsys):
     monkeypatch.setattr(live_parity, "fetch", accounts_fetch(accounts))
     values = live_parity.resolve_params("tok")
     assert values["account_id"] == [str(i) for i in range(1, 11)]
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err  # NOTE goes to stderr (bench_routes captures stdout)
     assert "NOTE param account_id" in out and "'11'" in out and "'12'" in out
 
 
@@ -1043,7 +1043,7 @@ def test_wait_backend_polls_health_then_returns_seconds_waited(capsys):
     waited = wait(8100)
     assert waited == pytest.approx(4.0)
     assert clock.sleeps == [2, 2]
-    assert "WAIT backend :8100 back after 4s" in capsys.readouterr().out
+    assert "WAIT backend :8100 back after 4s" in capsys.readouterr().err
 
 
 def test_wait_backend_gives_up_after_ninety_seconds():
@@ -1198,3 +1198,13 @@ def test_diff_report_includes_first_diffs_for_json_bodies():
                                      200, body({"total_usd_value": 9.0}))
     assert "first diffs:" in report
     assert "total_usd_value" in report and "1.0" in report and "9.0" in report
+
+
+def test_capped_param_source_writes_nothing_to_stdout(monkeypatch, capsys):
+    # bench_routes.py imports resolve_params and captures stdout as JSON: diagnostics must go to stderr.
+    accounts = [{"id": i} for i in range(1, 13)]
+    monkeypatch.setattr(live_parity, "fetch", accounts_fetch(accounts))
+    live_parity.resolve_params("tok")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "NOTE param account_id" in captured.err
