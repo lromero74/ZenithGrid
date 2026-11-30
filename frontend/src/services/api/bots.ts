@@ -298,6 +298,14 @@ export interface RebalanceSettings {
   target_usdc_pct: number;
   target_usdt_pct: number;
   drift_threshold_pct: number;
+  // Asymmetric limits (null = use drift_threshold_pct). *_effective are what the monitor applies.
+  drift_over_pct?: number | null;
+  drift_under_pct?: number | null;
+  drift_over_effective?: number;
+  drift_under_effective?: number;
+  // Request-only: clear an override back to NULL (use drift_threshold_pct). Not returned by the API.
+  clear_drift_over_pct?: boolean;
+  clear_drift_under_pct?: boolean;
   check_interval_minutes: number;
   min_trade_pct: number;
   min_balance_usd: number;

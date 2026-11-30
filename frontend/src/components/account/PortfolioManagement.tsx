@@ -16,6 +16,7 @@ import {
   CURRENCIES, CURRENCY_HEX, MIN_BALANCE_CONFIG, INTERVAL_OPTIONS, MODE_OPTIONS,
 } from './PortfolioManagement.helpers'
 import { usePortfolioManagement, type Account } from './usePortfolioManagement'
+import { DriftControls, type DriftLimitsPatch } from './DriftLimitsEditor'
 
 interface PortfolioManagementProps {
   accounts: Account[]
@@ -59,6 +60,16 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
     blacklistLiquidation,
     handleBlacklistLiquidationSave,
   } = usePortfolioManagement(accounts, userId)
+
+  // A cleared override is sent as the clear flag (NULL on the server) and shown as empty locally.
+  const applyDriftPatch = (accountId: number, patch: DriftLimitsPatch) => {
+    const { clear_drift_over_pct, clear_drift_under_pct, ...rest } = patch
+    updateRB(accountId, {
+      ...rest,
+      ...(clear_drift_over_pct ? { drift_over_pct: null, clear_drift_over_pct: true } : {}),
+      ...(clear_drift_under_pct ? { drift_under_pct: null, clear_drift_under_pct: true } : {}),
+    })
+  }
 
   // ─── Render ─────────────────────────────────────────────────────────────────
 
@@ -376,20 +387,16 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
                         ))}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium text-slate-300 mb-1">
-                        Drift Threshold
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range" min="1" max="10"
-                          value={rb.drift_threshold_pct}
-                          onChange={(e) => updateRB(account.id, { drift_threshold_pct: parseInt(e.target.value) })}
-                          disabled={!canWriteAccount}
-                          className="flex-1 h-2 bg-slate-600 rounded-lg appearance-none cursor-pointer accent-slate-400"
-                        />
-                        <span className="text-sm text-white font-mono w-8 text-right">{rb.drift_threshold_pct}%</span>
-                      </div>
+                    <div className="sm:col-span-2">
+                      <DriftControls
+                        threshold={rb.drift_threshold_pct}
+                        over={rb.drift_over_pct ?? null}
+                        under={rb.drift_under_pct ?? null}
+                        disabled={!canWriteAccount}
+                        onThresholdChange={(v) => updateRB(account.id, { drift_threshold_pct: v })}
+                        onPatch={(patch) => applyDriftPatch(account.id, patch)}
+                        onClear={() => applyDriftPatch(account.id, { clear_drift_over_pct: true, clear_drift_under_pct: true })}
+                      />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-slate-300 mb-1">
