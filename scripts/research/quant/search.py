@@ -122,10 +122,12 @@ def evaluate_slices(coins, rsi_map, mtf_map, genome, slices,
     curves = []
     per_coin = []
     for p, (lo, hi) in slices.items():
+        a = coins[p][lo:hi]  # window-sliced: run() indexes from 0, so the
+        rs = rsi_map[p][lo:hi]  # prices AND signals must cover the same bars
         mtf = None
         if genome.get("mtf_on") and mtf_map is not None and p in mtf_map:
             mtf = (mtf_map[p][lo:hi], genome["mtf_max"])
-        pnl, alloc, t, eq = _sim.run(coins[p], rsi_map[p][lo:hi], cfg, 0, hi - lo,
+        pnl, alloc, t, eq = _sim.run(a, rs, cfg, 0, hi - lo,
                                      fee=fee, slippage_bps=slip,
                                      trail_pct=trail, mtf=mtf)
         tot += pnl

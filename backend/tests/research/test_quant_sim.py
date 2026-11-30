@@ -414,3 +414,66 @@ def test_rank_handles_tied_fitness():
     ranked = search.rank([0.1, 0.1, 0.1, 0.1], pop)
     assert len(ranked) == 4
     assert [f for f, _ in ranked] == [0.1] * 4
+
+
+def _fixed_genome(**over):
+    g = {"rsi_in": 30.0, "tp": 0.50, "n_so": 1, "so_step": 0.05,
+         "so_scale": 1.5, "so_vol": 1.0, "trail": None,
+         "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
+    g.update(over)
+    return g
+
+
+def _cfg_tuple(g):
+    return (g["rsi_in"], g["tp"], g["n_so"], g["so_step"], g["so_scale"], g["so_vol"])
+
+
+def test_evaluate_slices_matches_standalone_run():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    # Non-vacuous: window prices differ from the coin's first bars.
+    assert not np.array_equal(coins["A-USD"][:100, 4], coins["A-USD"][250:350, 4])
+    g = _fixed_genome()
+    got = search.evaluate_slices(coins, rs, None, g, sl)
+    for p, (lo, hi) in sl.items():
+        pnl, alloc, t, _ = sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                                   fee=0.005, slippage_bps=0.0)
+        assert got["ret"] == pnl / alloc if len(sl) == 1 else True
+    tot = sum(sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                      fee=0.005, slippage_bps=0.0)[0] for p, (lo, hi) in sl.items())
+    cap = sum(1.0 + sum(1.0 ** (k + 1) for k in range(g["n_so"])) for _ in sl)
+    assert got["ret"] == tot / cap
+    assert got["trades"] == sum(
+        sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                fee=0.005, slippage_bps=0.0)[2] for p, (lo, hi) in sl.items())
+
+
+def test_evaluate_slices_matches_standalone_run_with_mtf():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    mtf_map = {c: np.arange(len(a), dtype=float) for c, a in coins.items()}
+    g = _fixed_genome(mtf_on=True, mtf_max=1000.0)  # gate admits everywhere
+    got = search.evaluate_slices(coins, rs, mtf_map, g, sl)
+    tot, tr = 0.0, 0
+    for p, (lo, hi) in sl.items():
+        pnl, alloc, t, _ = sim.run(
+            coins[p], rs[p], _cfg_tuple(g), lo, hi, fee=0.005, slippage_bps=0.0,
+            mtf=(mtf_map[p], g["mtf_max"]))
+        tot += pnl
+        tr += t
+    n_so_alloc = 1.0 + sum(1.0 ** (k + 1) for k in range(g["n_so"]))
+    assert got["ret"] == tot / (n_so_alloc * len(sl))
+    assert got["trades"] == tr
+
+
+def test_buy_hold_slices_cross_check():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    mean, med, per = search.buy_hold_slices(coins, sl)
+    assert set(p for p, _ in per) == set(sl)
+    for p, (lo, hi) in sl.items():
+        a = coins[p]
+        assert dict(per)[p] == a[hi - 1, 4] / a[lo, 1] * (1 - 0.005) ** 2 - 1
+    assert mean == sum(r for _, r in per) / len(per)
