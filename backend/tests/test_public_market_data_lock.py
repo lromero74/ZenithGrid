@@ -20,12 +20,12 @@ _THREADING_LOCK_TYPE = type(threading.Lock())
 # ─── Tests ────────────────────────────────────────────────────────────────────
 
 
-
 class _FrozenModuleClock:
     """Stand-in for the ``time`` name inside public_market_data only.
 
-    Patching the global ``time.monotonic`` also freezes asyncio's loop clock and hangs
-    the test; this replaces only the module's reference and delegates everything else.
+    Patching the global ``time.monotonic`` also freezes asyncio's loop
+    clock and hangs the test; this replaces only the module's reference
+    and delegates everything else.
     """
 
     def __init__(self, now: float):
@@ -39,6 +39,7 @@ class _FrozenModuleClock:
 
     def __getattr__(self, name):
         return getattr(time, name)
+
 
 class TestRateLockType:
     def test_rate_lock_is_threading_lock(self):
@@ -215,12 +216,13 @@ class TestRateLimitFunctionality:
         async def mock_sleep(duration):
             sleep_calls.append(duration)
             last_time_at_sleep.append(public_market_data._last_request_time)
-            # Don't really sleep: advance the fake clock instead, so the pacer's
-            # deadline check terminates exactly as a real sleep would.
+            # Don't really sleep: advance the fake clock instead, so the
+            # pacer's deadline check ends exactly as a real sleep would.
             fake_clock.advance(duration)
 
-        # Freeze the clock the pacer reads: a real-clock "recent request" let event-loop
-        # startup delay under load shrink the wait below the 0.2 s spacing (flaky 0.153).
+        # Freeze the clock the pacer reads: a real-clock "recent request"
+        # let event-loop startup delay under load shrink the wait below the
+        # 0.2 s spacing (flaky 0.153).
         frozen_now = 1000.0
         fake_clock = _FrozenModuleClock(frozen_now)
         with mock.patch("app.coinbase_api.public_market_data.asyncio.sleep", side_effect=mock_sleep), \
@@ -244,8 +246,9 @@ class TestRateLimitFunctionality:
             first_time = public_market_data._last_request_time
             assert first_time > 0, "_last_request_time should be set after first call"
 
-            # Second call at the SAME frozen instant: wait must be exactly the 0.2 s spacing
-            public_market_data._last_request_time = frozen_now  # Simulate recent request
+            # Second call at the SAME frozen instant: the wait must be
+            # exactly the 0.2 s spacing.
+            public_market_data._last_request_time = frozen_now
             asyncio.run(
                 public_market_data._public_request("/test")
             )
