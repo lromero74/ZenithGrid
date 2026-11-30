@@ -30,6 +30,7 @@ def _load(name):
 loader = _load("loader")
 sim = _load("sim")
 ind = _load("indicators")
+search = _load("search")
 
 DAY = 86400
 FEE = 0.005
@@ -249,3 +250,107 @@ def test_indicators_match_reference_values():
     c = np.full(10, 100.0)
     assert list(ind.atr(c + 2, c - 2, c, n=2)[1:]) == [4.0] * 9
     assert list(ind.atr(c, c, c, n=2)[1:]) == [0.0] * 9
+
+
+def _two_coins():
+    # Rising bars: an RSI-cold entry exits via the 50% TP on bar 2.
+    a = np.array([
+        _bar(0, 100.0, 105.0, 95.0, 104.0),
+        _bar(DAY, 104.0, 115.0, 100.0, 114.0),
+        _bar(2 * DAY, 114.0, 160.0, 110.0, 150.0),
+        _bar(3 * DAY, 150.0, 170.0, 140.0, 165.0),
+    ])
+    return {"A-USD": a.copy(), "B-USD": a.copy()}
+
+
+def _flat_genome():
+    return {"rsi_in": 30.0, "tp": 0.50, "n_so": 0, "so_step": 0.05,
+            "so_scale": 1.0, "so_vol": 1.0, "trail": None,
+            "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
+
+
+def test_walk_forward_splits_tile_tail():
+    splits = search.walk_forward_splits(100, n_splits=3, test_frac=0.15)
+    assert splits == [(0, 55, 55, 70), (0, 70, 70, 85), (0, 85, 85, 100)]
+    # Train starts at 0 and grows; test blocks are contiguous and ordered.
+    assert [s[0] for s in splits] == [0, 0, 0]
+    assert [s[2] for s in splits] == [55, 70, 85]
+
+
+def test_mtf_gate_blocks_and_admits():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    cfg = _flat_genome()
+    cfg["mtf_on"] = True
+    blocked = {c: np.full(4, 80.0) for c in coins}  # hot higher TF: no entry
+    assert search.evaluate_coins(coins, rs, blocked, cfg, 0, 4)["trades"] == 0
+    admitted = {c: np.full(4, 20.0) for c in coins}  # cool higher TF: entries fire
+    assert search.evaluate_coins(coins, rs, admitted, cfg, 0, 4)["trades"] > 0
+    assert search.evaluate_coins(coins, rs, None, cfg, 0, 4)["trades"] > 0  # gate off
+
+
+def test_mtf_nan_bars_never_enter():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    cfg = _flat_genome()
+    cfg["mtf_on"] = True
+    nan_map = {c: np.full(4, np.nan) for c in coins}
+    assert search.evaluate_coins(coins, rs, nan_map, cfg, 0, 4)["trades"] == 0
+
+
+def test_random_population_is_seeded_deterministic():
+    a = search.random_population(8, 1)
+    b = search.random_population(8, 1)
+    assert [g["tp"] for g in a] == [g["tp"] for g in b]
+    assert [g["n_so"] for g in a] == [g["n_so"] for g in b]
+    c = search.random_population(8, 2)
+    assert [g["tp"] for g in a] != [g["tp"] for g in c]
+
+
+def test_evolution_never_regresses_best():
+    rng = np.random.default_rng(0)
+    pop = search.random_population(6, 0)
+    scored = sorted(((float(i), g) for i, g in enumerate(pop)), reverse=True)
+    best = scored[0][1]
+    nxt = search.evolve(scored, 6, rng)
+    assert len(nxt) == 6
+    assert nxt[0] == best  # elitism keeps the champion first
+
+
+def test_parallel_matches_serial():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    pop = search.random_population(4, 7)
+    windows = [(0, 2, 2, 4)]
+    serial = [search.score_windows(coins, rs, None, g, windows)["test_ret"] for g in pop]
+    parallel = search.score_population(coins, rs, None, pop, windows, jobs=2)
+    assert parallel == serial
+
+
+def test_align_mtf_uses_only_closed_hourly_bars():
+    daily = np.array([_bar(7200, 1, 1, 1, 1.0), _bar(90000, 1, 1, 1, 1.0)])
+    hourly = np.array([_bar(0, 1, 1, 1, 1.0), _bar(3600, 1, 1, 1, 1.0)])
+    h_rsi = np.array([10.0, 20.0])
+    out = search.align_mtf(daily, hourly, h_rsi)
+    # At t=7200 the bar starting at 3600 just closed -> rsi 20.
+    assert out[0] == 20.0
+    assert out[1] == 20.0  # no later hourly bars in this toy
+
+
+def test_align_mtf_nan_before_first_close():
+    daily = np.array([_bar(100, 1, 1, 1, 1.0)])
+    hourly = np.array([_bar(0, 1, 1, 1, 1.0)])
+    assert np.isnan(search.align_mtf(daily, hourly, np.array([10.0]))[0])
+
+
+def test_genome_distance_bounds():
+    a = search.random_population(2, 0)
+    assert search.genome_distance(a[0], a[0]) == 0.0
+    assert 0.0 < search.genome_distance(a[0], a[1]) <= 1.0
+
+
+def test_rank_handles_tied_fitness():
+    pop = search.random_population(4, 3)
+    ranked = search.rank([0.1, 0.1, 0.1, 0.1], pop)
+    assert len(ranked) == 4
+    assert [f for f, _ in ranked] == [0.1] * 4

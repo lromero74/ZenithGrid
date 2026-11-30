@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Quant research simulator (M0): daily-only DCA/safety-order backtester under `scripts/research/quant/` (loader, strategy engine, quick_dca.py cross-check driver) with unit tests under `backend/tests/research/`, reproducing the scratch `quick_dca.py` daily results on the candle archive.
 - Quant simulator M1: multi-timeframe loader alignment, vectorized RSI/MACD/SMA/ATR indicators, adverse-first trailing take-profit, and configurable slippage (10 bps default).
+- Quant simulator M2 (research tooling only): walk-forward search over the DCA genome (`scripts/research/quant/search.py`) — expanding-train rolling test splits, buy-and-hold and random-config baselines, random then tournament/mutation/crossover evolution with elitism, fork-based multiprocessing with serial-parity test, and an hourly-RSI entry gate in the sim. First honest report on the daily archive (65 coins): evolved 0.34 mean test-window return vs 0.11 random-best and -0.32 buy-and-hold, but train 1.79 vs test 0.34 (heavy overfitting gap), rsi_in pinned at the 45.0 bound, top coin 7% of gains, MTF gate adds nothing (winner leaves it off).
 
 ### Changed
 
