@@ -192,6 +192,26 @@ fn evaluate_one(
             params: json!({"kind": "inputs", "detail": "no balance for account"}),
         };
     };
+    // Fail closed on configs the cycle flow cannot evaluate (no phase
+    // evaluation runs here). A missing bot row is not a refusal:
+    // evaluate_account_bot_product reports it as a scope error below.
+    if let Some(bot) = cycle
+        .bots
+        .iter()
+        .find(|row| row.id == bot_id && row.account_id == Some(cycle.account_id))
+    {
+        if let Some(key) = unsupported_config_key(bot, position_row) {
+            return CycleIntent {
+                action: "error".to_string(),
+                account_id: cycle.account_id,
+                bot_id,
+                position_id,
+                product_id: product_id.to_string(),
+                side: None,
+                params: json!({"kind": "unsupported", "detail": key}),
+            };
+        }
+    }
     // Live pair_processor.py always evaluates with the fetched quote in
     // signal_data["price"]; mirror it here so evaluators never silently
     // run at price 0. setdefault (not overwrite): an explicit fixture
