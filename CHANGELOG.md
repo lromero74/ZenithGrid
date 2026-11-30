@@ -19,7 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.69] - 2026-11-29
+## [rust-0.9.70] - 2026-11-30
+
+### Fixed
+
+- The live production check no longer fails on a cold Python cache: Python probes get a 120 s timeout (Rust 60 s) and each parameter source is warmed once first. This was the only thing that stopped rust-0.9.69 (all of its routes passed the full parity suite) from going live.
+
+## [rust-0.9.69] - 2026-11-29 (tagged, activated then rolled back by the live smoke: cold-cache timeout in the smoke itself; shipped in 0.9.70)
 
 ### Added
 
