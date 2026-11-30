@@ -160,7 +160,7 @@ fn evaluate_one(
     // signal_data["price"]; mirror it here so evaluators never silently
     // run at price 0. setdefault (not overwrite): an explicit fixture
     // value wins, which keeps missing-price tests expressible.
-    let mut signal_data = Map::new();
+    let mut signal_data = market.signal_inputs.clone();
     signal_data
         .entry("price".to_string())
         .or_insert(json!(price));
