@@ -263,6 +263,13 @@ async def test_two_accounts_do_not_bleed(tmp_path):
     snapshots, market = cycle_intents.load_fixture("two_accounts")
     py_both = await cycle_intents.python_intents(snapshots, market)
     rs_both = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    # Teeth: the two accounts must produce DIFFERENT buy amounts (acct 7 is
+    # balance-capped at 100, acct 8 cascades 2 SOs to 75). If both accounts
+    # ever agreed on one amount, combined==separate would prove nothing.
+    for got, name in ((py_both, "python"), (rs_both, "rust")):
+        by_acct = {i["account_id"]: i["params"]["amount"] for i in got}
+        assert by_acct[7] != by_acct[8], (name, by_acct)
+        assert (by_acct[7], by_acct[8]) == (100.0, 75.0), (name, by_acct)
     for only in ([snapshots[0]], [snapshots[1]]):
         py_one = await cycle_intents.python_intents(only, market)
         rs_one = cycle_intents.rust_intents(only, market, tmp_path)
@@ -279,10 +286,10 @@ async def test_agree_on_missing_balance(tmp_path):
     # Both sides must fail identically when the balance is absent:
     # error intent, kind inputs, detail naming the account.
     snapshots, market = cycle_intents.load_fixture("basic")
-    noprice = copy.deepcopy(market)
-    del noprice["balances"]["7"]
-    python = await cycle_intents.python_intents(snapshots, noprice)
-    rust = cycle_intents.rust_intents(snapshots, noprice, tmp_path)
+    nobalance = copy.deepcopy(market)
+    del nobalance["balances"]["7"]
+    python = await cycle_intents.python_intents(snapshots, nobalance)
+    rust = cycle_intents.rust_intents(snapshots, nobalance, tmp_path)
     assert python and rust
     assert python[0]["action"] == "error", python
     assert python[0]["params"]["kind"] == "inputs", python
