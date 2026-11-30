@@ -582,6 +582,10 @@
         "purpose": "Account-scoped bot budget rebalancer UI for server-authoritative base-currency groups, allocation targets, locks, and linked sliders. v3.39.40 reloads when the bot revision changes and assigns every account/revision fetch a monotonic component-local generation; only the newest generation may replace groups, error, or loading state, so a slower response from an earlier USD-to-USDC conversion or previously selected account cannot overwrite current grouping. Saves also capture the exact account/revision scope and revalidate it before showing success or error toasts, reloading groups, or clearing the saving flag, preventing a delayed save completion from mutating the newly selected account or revision."
       },
       {
+        "file": "components/account/DriftLimitsEditor.tsx",
+        "purpose": "v3.65.0: drift threshold controls for PortfolioManagement. DriftControls keeps the original threshold slider (1..10, drift_threshold_pct) and places the optional separate sell/buy limits (DriftLimitsEditor: drift_over_pct and drift_under_pct, empty = use the threshold, 0..100 validated before sending, Use one value for both clears both via the clear flags) beneath it."
+      },
+      {
         "file": "components/account/usePortfolioManagement.ts",
         "purpose": "State hook behind PortfolioManagement (v3.53.9 extraction, behavior unchanged): account-scoped settings loading, session cache, stablecoin-warning detection, mode/auto-buy/rebalance/dust-sweep actions, and status polling. The component renders only what this hook returns."
       },
