@@ -10,6 +10,7 @@ pub mod blacklist;
 pub mod bot_telemetry;
 pub mod brand;
 pub mod config;
+pub mod cycle_runner;
 pub mod db;
 pub mod delegate;
 pub mod dotenv;
