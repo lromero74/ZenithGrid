@@ -360,7 +360,9 @@ class TestPortfolioCompositionView:
     not calculate_market_budget (which returns a different, smaller value)."""
 
     @pytest.mark.asyncio
-    async def test_portfolio_composition_sells_overweight_btc(self):
+    async def test_portfolio_composition_sells_overweight_btc(self, public_catalog):
+        # BTC-USD implied by the comment below: $411 / 0.005796 BTC
+        public_catalog["BTC-USD"] = 70909.6
         """Regression: v2.141.3 used calculate_market_budget("BTC") which
         returned only the wallet account available_balance (~$59) instead of the
         true portfolio BTC value (~$411 from portfolio breakdown).
@@ -406,6 +408,7 @@ class TestPortfolioCompositionView:
         mock_client.get_btc_balance = AsyncMock(return_value=0.005796)   # ~$411
         mock_client.get_eth_balance = AsyncMock(return_value=0.0)
         mock_client.get_usdc_balance = AsyncMock(return_value=0.36)
+        mock_client.get_usdt_balance = AsyncMock(return_value=0.0)
         mock_client.get_current_price = AsyncMock(
             side_effect=lambda p: {
                 "BTC-USD": BTC_PRICE, "ETH-USD": 1800.0, "USDC-USD": 1.0
@@ -420,16 +423,19 @@ class TestPortfolioCompositionView:
         mock_pos1.product_id = "ETH-USDC"
         mock_pos1.total_quote_spent = 100.0
         mock_pos1.total_base_acquired = 0.05  # ETH (free ETH is 0 → no effect)
+        mock_pos1.entry_price = 0.0  # no ETH price in this test's world: values at 0 (free ETH is 0)
 
         mock_pos2 = MagicMock()
         mock_pos2.product_id = "SOL-USDC"
         mock_pos2.total_quote_spent = 144.0
         mock_pos2.total_base_acquired = 1.5  # SOL (not a target currency)
+        mock_pos2.entry_price = 0.0  # no SOL price here: the test's totals (~$656) exclude it
 
         mock_pos3 = MagicMock()
         mock_pos3.product_id = "MORPHO-USDC"
         mock_pos3.total_quote_spent = 0.0  # Edge: zero spend handled gracefully
         mock_pos3.total_base_acquired = 0.0
+        mock_pos3.entry_price = 0.0
 
         # DB mock: positions query returns our open positions
         mock_result = MagicMock()
