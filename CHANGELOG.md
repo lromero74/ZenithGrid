@@ -19,7 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.70] - 2026-11-30
+## [rust-0.9.71] - 2026-11-30
+
+### Fixed
+
+- The live production check now judges portfolio prices by how much a price gap moves the portfolio total (a small holding priced from Python's up-to-one-hour-old cache no longer fails the check), keeps totals and balances strict, and prints the first differing fields when a route differs. rust-0.9.70 passed every other route (220 of 222) and was held back only by this.
+
+## [rust-0.9.70] - 2026-11-30 (tagged, activated then rolled back by the live smoke: stale Python prices on small portfolio holdings; shipped in 0.9.71)
 
 ### Fixed
 
