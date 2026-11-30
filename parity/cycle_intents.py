@@ -214,14 +214,12 @@ def rust_bin() -> Path:
 def rust_intents(snapshots: List[dict], market: dict, tmp_path: Path) -> List[dict]:
     """Run the exact Rust evaluation on the same recorded inputs.
 
-    The market JSON gets the same price injection as the Python path
-    (single-product fixtures: that product's price; multi-product
-    fixtures will need per-evaluation markets, not yet supported).
+    The market JSON goes through UNMODIFIED: run_cycle injects the
+    product price into snapshot.signal_data itself (mirroring live
+    pair_processor.py:303), per product inside the loop. Injecting here
+    too would mask a lib regression, so this path deliberately does not
+    touch the market (see NO-GO #17028).
     """
-    prices = market.get("prices", {})
-    if len(prices) == 1:
-        (only_product, _only_price) = next(iter(prices.items()))
-        market = with_price(market, only_product)
     snap_file = tmp_path / "snapshots.json"
     market_file = tmp_path / "market.json"
     snap_file.write_text(json.dumps(snapshots))
