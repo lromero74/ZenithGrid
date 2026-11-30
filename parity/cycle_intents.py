@@ -64,15 +64,20 @@ def _position(row: Optional[dict]):
     """
     if row is None:
         return None
+    from types import SimpleNamespace
+
     from app.models.trading import Position
 
     fields: Dict[str, Any] = dict(row)
     for key in ("opened_at", "closed_at", "last_signal_check"):
         if isinstance(fields.get(key), str):
             fields[key] = datetime.fromisoformat(fields[key])
+    trades = [SimpleNamespace(**t) for t in fields.pop("trades", []) or []]
     pos = Position(**{k: v for k, v in fields.items() if hasattr(Position, k)})
-    # SQLAlchemy model __init__ only sets mapped attributes; trades defaults
-    # to a lazy loader, which must never fire here (assert, don't query).
+    # Trades ride along as plain namespaces (side/timestamp/price/
+    # quote_amount/dca_levels). Assigned straight into __dict__ so the
+    # relationship descriptor never fires a lazy load (no session here).
+    pos.__dict__["trades"] = trades
     return pos
 
 

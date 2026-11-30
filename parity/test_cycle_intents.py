@@ -22,6 +22,18 @@ async def test_agree_on_fixture(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fixture", ["dca_trigger", "take_profit"])
+async def test_agree_on_decision_branches(fixture, tmp_path):
+    snapshots, market = cycle_intents.load_fixture(fixture)
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert python, f"{fixture}: no Python intents"
+    assert rust, f"{fixture}: no Rust intents"
+    problems = cycle_intents.compare(python, rust)
+    assert not problems, f"{fixture} diverged: {problems}\npy={python}\nrs={rust}"
+
+
+@pytest.mark.asyncio
 async def test_detects_missing_price(tmp_path):
     # Teeth: removing the price must change the verdict. If the
     # comparator ever goes blind (e.g. both sides error identically on
