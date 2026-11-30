@@ -371,7 +371,11 @@ async def test_incremental_caller_cpu_within_budget(gc_paused):
     token digests, exactly the store's at-cap shape-3 work, measured without
     I/O) stays under 1 ms/series at every width, with p50 under 200 usec
     across a mixed-width sample and the worst case under 25% of a full-send
-    caller's encode cost."""
+    caller's encode cost.
+
+    Timed with time.thread_time(): this thread's CPU time, so contention from
+    other processes (which only delays the thread) cannot inflate a sample.
+    The budgets are unchanged."""
     import time
 
     from app.market_stream.checkpoint import (
@@ -392,14 +396,14 @@ async def test_incremental_caller_cpu_within_budget(gc_paused):
             digest="d" * 16, hlen=width, head=0, second=60, tail=(width - 1) * 60, tail_raw="t",
         )
         for _ in range(20):
-            tick = time.perf_counter()
+            tick = time.thread_time()
             shape = decide_incremental_shape(
                 candle_start=width * 60, desc=desc, capacity=width, interval=60,
             )
             assert shape == 3
             window_digest(section[1:])
             window_digest(section[2:] + [entry])
-            samples.append(time.perf_counter() - tick)
+            samples.append(time.thread_time() - tick)
     samples.sort()
     p50_usec = samples[len(samples) // 2] * 1_000_000
     max_usec = samples[-1] * 1_000_000
@@ -409,11 +413,11 @@ async def test_incremental_caller_cpu_within_budget(gc_paused):
     # build the argument vector (warmed once: steady state is cache-hot for
     # retained candles, exactly like prod).
     _encode_candle(_candle(BASE, "100.0"))
-    tick = time.perf_counter()
+    tick = time.thread_time()
     for _ in range(5):
         encoded = [_encode_candle(_candle(BASE + i * 60, f"{100 + (i % 7)}.0")) for i in range(1460)]
         tuple(encoded)
-    full_usec = (time.perf_counter() - tick) / 5 * 1_000_000
+    full_usec = (time.thread_time() - tick) / 5 * 1_000_000
     assert max_usec <= 0.25 * full_usec, f"caller {max_usec:.0f}usec over 25% of full-send {full_usec:.0f}usec"
 
 
