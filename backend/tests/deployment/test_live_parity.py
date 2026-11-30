@@ -1098,3 +1098,48 @@ def test_param_source_gets_a_warm_up_get_before_the_real_one(monkeypatch):
     live_parity.resolve_params("tok")
     bot_calls = [c for c in calls if c == (8100, "/api/bots/")]
     assert len(bot_calls) >= 2, calls  # one warm-up, then the real read
+
+
+# --- T-live-parity-materiality: dust holdings get a looser per-holding price tolerance ---
+
+PORTFOLIO = "/api/accounts/{account_id}/portfolio"
+
+
+def _portfolio(total, *holdings):
+    # is_paper_trading marks a paper body: only paper portfolios get the wide route tolerance.
+    return {"is_paper_trading": True, "total_usd_value": total, "holdings": list(holdings),
+            "holdings_count": len(holdings)}
+
+
+def _holding(asset, usd_value, price=1.0, percentage=None):
+    return {
+        "asset": asset, "total_balance": 1.0, "available": 1.0, "hold": 0.0,
+        "current_price_usd": price, "usd_value": usd_value, "btc_value": 0.0,
+        "percentage": percentage if percentage is not None else usd_value,
+    }
+
+
+def test_dust_holding_with_a_large_price_gap_passes():
+    # EUL-like: 0.087% of a 917 USD portfolio, price 0.787 (python, stale) vs 0.914 (rust, live): 14% apart.
+    py = _portfolio(917.0, _holding("EUL", 0.787 * 1.0, price=0.787), _holding("USD", 916.2))
+    rs = _portfolio(917.0, _holding("EUL", 0.914, price=0.914), _holding("USD", 916.1))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is True
+
+
+def test_material_holding_with_the_same_gap_fails():
+    # 50% of the portfolio: a 14% price gap is a real divergence, not dust.
+    py = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs = _portfolio(900.0, _holding("BTC", 513.0, price=68400.0), _holding("USD", 387.0))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_material_holding_within_three_percent_still_passes():
+    py = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs = _portfolio(900.0, _holding("BTC", 461.25, price=61500.0), _holding("USD", 438.75))  # 2.5% apart
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is True
+
+
+def test_probe_comparison_uses_materiality_on_portfolio_routes():
+    dust_py = _portfolio(917.0, _holding("EUL", 0.787, price=0.787), _holding("USD", 916.2))
+    dust_rs = _portfolio(917.0, _holding("EUL", 0.914, price=0.914), _holding("USD", 916.1))
+    assert live_parity.volatile_equal(PORTFOLIO, body(dust_py), body(dust_rs)) is True
