@@ -70,7 +70,7 @@ def test_removing_last_product_at_a_start_deletes_the_start():
 
 # --- QuarantinedBuckets: expiry ---------------------------------------------
 
-NOW_LATE = datetime.fromtimestamp(9_999, tz=timezone.utc)
+NOW_LATE = datetime.fromtimestamp(10**6, tz=timezone.utc)
 NOW_EARLY = datetime.fromtimestamp(1_000, tz=timezone.utc)
 
 
@@ -303,3 +303,72 @@ def test_non_reconnect_recovery_inherits_nothing():
     ))
     assert host._reconnect_inherited_gap_buckets == {}
     assert host._reconnect_quarantined_buckets == set()
+
+
+# --- aligned affected_start values (T-test-gaps-5 NO-GO follow-up) ---------
+
+# last minute of the hour starting 14400
+HOUR_LAST_MINUTE = 3600 * 5 - 60
+HOUR_START = 3600 * 4                   # 14400
+# last minute of the quarter starting 1800
+QUARTER_LAST_MINUTE = 2700 - 60
+QUARTER_START = 1800
+
+
+def _expire_with(host, timeframe, bucket_start):
+    host._required_timeframes = {"BTC-USD": {timeframe}}
+    host._quarantined_buckets.update([("BTC-USD", bucket_start)])
+    host._expire_quarantined_buckets(["BTC-USD"], NOW_LATE)
+
+
+def test_hour_mark_uses_exact_aligned_integer_start():
+    host = _Host()
+    _expire_with(host, "ONE_HOUR", HOUR_LAST_MINUTE)
+    assert host.store.marked == [("BTC-USD", "ONE_HOUR", HOUR_START)]
+    (_, _, value), = host.store.marked
+    assert type(value) is int and value == HOUR_START
+
+
+def test_quarter_hour_mark_uses_exact_aligned_integer_start():
+    host = _Host()
+    _expire_with(host, "FIFTEEN_MINUTE", QUARTER_LAST_MINUTE)
+    assert host.store.marked == [("BTC-USD", "FIFTEEN_MINUTE", QUARTER_START)]
+    (_, _, value), = host.store.marked
+    assert type(value) is int and value == QUARTER_START
+
+
+def test_minute_mark_keeps_the_bucket_start_unchanged():
+    host = _Host()
+    _expire_with(host, "ONE_MINUTE", HOUR_LAST_MINUTE)
+    assert host.store.marked == [("BTC-USD", "ONE_MINUTE", HOUR_LAST_MINUTE)]
+
+
+def test_reconnect_live_gap_uses_the_same_aligned_hour_start():
+    host = _Host()
+    host._required_timeframes = {"BTC-USD": {"ONE_HOUR"}}
+    host._quarantined_buckets.update([("BTC-USD", HOUR_LAST_MINUTE)])
+    host._reconnect_quarantined_buckets = {("BTC-USD", HOUR_LAST_MINUTE)}
+    host._expire_quarantined_buckets(["BTC-USD"], NOW_LATE)
+    assert host._reconnect_live_gap_buckets == {
+        ("BTC-USD", "ONE_HOUR"): {HOUR_START},
+    }
+
+
+def test_restart_gap_bookkeeping_uses_the_same_aligned_hour_start():
+    host = _Host()
+    host._required_timeframes = {"BTC-USD": {"ONE_HOUR"}}
+    host._quarantined_buckets.update([("BTC-USD", HOUR_LAST_MINUTE)])
+    host._restart_quarantined_buckets = {("BTC-USD", HOUR_LAST_MINUTE)}
+    host._expire_quarantined_buckets(["BTC-USD"], NOW_LATE)
+    assert host._restart_gap_buckets == {("BTC-USD", "ONE_HOUR"): {HOUR_START}}
+
+
+def test_restart_gap_bookkeeping_uses_the_aligned_quarter_start():
+    host = _Host()
+    host._required_timeframes = {"BTC-USD": {"FIFTEEN_MINUTE"}}
+    host._quarantined_buckets.update([("BTC-USD", QUARTER_LAST_MINUTE)])
+    host._restart_quarantined_buckets = {("BTC-USD", QUARTER_LAST_MINUTE)}
+    host._expire_quarantined_buckets(["BTC-USD"], NOW_LATE)
+    assert host._restart_gap_buckets == {
+        ("BTC-USD", "FIFTEEN_MINUTE"): {QUARTER_START},
+    }
