@@ -103,6 +103,93 @@ _threading.excepthook = _thread_excepthook
 # Rate-limiter DB isolation
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _network_guard_per_test(request):
+    """Fail a test that made a real outbound call, even if the code swallowed the error."""
+    config = request.config
+    config._zg_net_allowed[0] = request.node.get_closest_marker("allow_network") is not None
+    config._zg_net_violations.clear()
+    yield
+    config._zg_net_allowed[0] = False
+    violations = list(config._zg_net_violations)
+    config._zg_net_violations.clear()
+    if violations:
+        pytest.fail(f"test attempted real network: {', '.join(sorted(set(violations)))}", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_public_product_cache():
+    """Clear the shared 1-hour product caches around every test (order independence).
+
+    The listing and valuation caches are process-global; a warm entry left by an
+    earlier test changes what a later test sees. Clearing before and after makes
+    each test's outcome independent of execution order.
+    """
+    import asyncio
+
+    from app.cache import api_cache
+
+    asyncio.run(api_cache.delete_prefix("public_all_products"))
+    yield
+    asyncio.run(api_cache.delete_prefix("public_all_products"))
+
+
+@pytest.fixture
+def public_catalog():
+    """Explicit product prices a test declares (product_id -> price). Empty by default."""
+    return {}
+
+
+def _catalog_product(product_id, price):
+    """A listed product with the fields a real Coinbase product carries."""
+    return {
+        "product_id": product_id, "price": str(price), "status": "online",
+        "trading_disabled": False, "base_min_size": "0.00000001",
+        "base_increment": "0.00000001", "quote_min_size": "1",
+        "quote_increment": "0.01",
+    }
+
+
+@pytest.fixture
+def offline_public_api(monkeypatch, public_catalog):
+    """Deterministic public Coinbase wire at the HTTP client seam (F2).
+
+    The real public client, retries and dead-product classifier all run; only
+    the transport is replaced. Listed products answer with the declared price,
+    unknown products answer 404 NOT_FOUND (so the classifier negative-caches them
+    as dead, exactly as a delisted product), and anything else answers 503. The
+    pooled clients and the dead-product state are reset per test, so no outcome
+    depends on an earlier test or on DNS.
+    """
+    import httpx
+
+    from app.coinbase_api import public_market_data as pmd
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v3/brokerage/market/products":
+            return httpx.Response(200, json={"products": [
+                _catalog_product(pid, price) for pid, price in public_catalog.items()
+            ]}, request=request)
+        if path.startswith("/api/v3/brokerage/market/products/"):
+            pid = path.rsplit("/", 1)[1]
+            if pid in public_catalog:
+                    return httpx.Response(200, json=_catalog_product(pid, public_catalog[pid]),
+                                      request=request)
+            # the retired-product wording observed on prod, naming this product
+            message = f'ProductID "{pid}" could not be found'
+            return httpx.Response(404, json={"error": "NOT_FOUND", "message": message},
+                                  request=request)
+        return httpx.Response(503, json={"error": "OFFLINE"}, request=request)
+
+    def _client():
+        return httpx.AsyncClient(transport=httpx.MockTransport(_handler), timeout=10.0)
+
+    monkeypatch.setattr(pmd, "_new_public_market_data_client", _client)
+    monkeypatch.setattr(pmd, "_PUBLIC_HTTP_CLIENTS", {})
+    monkeypatch.setattr(pmd, "_DEAD_PRODUCTS", {})
+
+
 @pytest.fixture
 def gc_paused():
     """Pause the cyclic GC for a timing-budget test.
@@ -229,10 +316,65 @@ def _is_postgres_url(url: str) -> bool:
     return "postgresql" in url or "postgres" in url
 
 
+NET_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})
+
+
+def _is_ip_literal(host) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(str(host))
+    except ValueError:
+        return False
+    return True
+
+
+def _guard_host_allowed(host) -> bool:
+    if host is None or isinstance(host, int):
+        return True
+    return str(host).lower() in NET_ALLOWED_HOSTS
+
+
+def _install_network_guard(config):
+    """Make outbound non-loopback calls fail loudly and get recorded per test (F2)."""
+    import socket
+
+    config._zg_net_violations = []
+    config._zg_net_allowed = [False]
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+
+    def _record(host):
+        config._zg_net_violations.append(str(host))
+        return RuntimeError(f"test attempted real network: {host}")
+
+    def guarded_getaddrinfo(host, port, *args, **kwargs):
+        # An IP literal resolves locally (no DNS); only names can leave the machine.
+        if config._zg_net_allowed[0] or _guard_host_allowed(host) or _is_ip_literal(host):
+            return real_getaddrinfo(host, port, *args, **kwargs)
+        raise _record(host)
+
+    def guarded_connect(self, address):
+        if (config._zg_net_allowed[0] or self.family == socket.AF_UNIX
+                or not isinstance(address, tuple) or _guard_host_allowed(address[0])):
+            return real_connect(self, address)
+        raise _record(address[0])
+
+    socket.getaddrinfo = guarded_getaddrinfo
+    socket.socket.connect = guarded_connect
+    config._zg_net_restore = (real_getaddrinfo, real_connect)
+
+
 def pytest_configure(config):
     """Print which database backend the production app uses vs. the test fixture."""
     import os
     from app.config import settings
+
+    config.addinivalue_line(
+        "markers",
+        "allow_network: test may reach a non-loopback host (opt-out of the network guard)",
+    )
+    _install_network_guard(config)
 
     test_db_url = os.environ.get("TEST_DATABASE_URL", "")
     if test_db_url and _is_postgres_url(test_db_url):

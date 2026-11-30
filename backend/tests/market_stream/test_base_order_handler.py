@@ -27,6 +27,7 @@ from app.market_stream.stream_base_order_handler import StreamBaseOrderHandler
 from app.market_stream.subscriptions import BotStreamSubscription, StreamSubscriptionIndex
 from app.models import Account, Bot, Position, User
 from app.utils.timeutil import utcnow
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 def _work(*, bot_id=41, account_id=10, category_user_id=7, strategy_type="indicator_based"):
