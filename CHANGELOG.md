@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.65.3] - 2026-11-30
+
+### Changed
+- The advanced price-bar "Reset to defaults" button is now labelled "Reset effect settings" with a tooltip saying your on/off choice is kept (behaviour unchanged), and the panic-sell confirmation now reads "Cancel all deals" instead of repeating the page's own Cancel wording.
+
+### Tests
+- New unit tests for safety-order sizing and trigger conditions and for the market-stream readiness and repair gating, each verified by deliberately breaking the code and confirming the tests fail.
+
 ## [v3.65.2] - 2026-11-29
 
 ### Fixed
