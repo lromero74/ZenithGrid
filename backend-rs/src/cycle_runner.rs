@@ -21,7 +21,7 @@ use crate::trader_state_loaders::CycleSnapshot;
 
 /// Market view for one tick. Recorded/test data only: the runner never
 /// fetches anything itself, so no live price can leak into a decision.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct CycleMarket {
     pub prices: HashMap<String, f64>,
     pub balances: HashMap<i32, f64>,
