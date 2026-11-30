@@ -1,22 +1,23 @@
 //! Read-only paper-trading cycle runner (T-rust-cycle-runner, step 1).
 //!
-//! Snapshot (scoped loaders) -> evaluate (engine evaluators) -> log intents.
-//! NO writes: snapshots load inside read-only transactions and this module
-//! contains no UPDATE/INSERT/DELETE; NO exchange calls: market data arrives
-//! as input, never fetched. Paper accounts only: the tick aborts unless
-//! EVERY loaded account row is paper (fail closed, like `load_paper_flag`).
+//! Pre-loaded snapshots -> evaluate (engine evaluators) -> log intents.
+//! Snapshots come from the scoped loaders (read-only transactions); this
+//! module takes only snapshots and market data, never a database pool or
+//! an exchange client, so writes and live fetches are impossible by
+//! construction (compile-time proof: no `sqlx`, no `exchange` import).
+//! Paper accounts only: the tick aborts unless EVERY snapshot is paper
+//! (fail closed, like `load_paper_flag`).
 //! Library + tests; nothing here is wired into the server.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
-use sqlx::PgPool;
 
 use crate::engine::strategy::intent::TraderIntent;
 use crate::trader_runtime::{
     CapturedDecisionSnapshot, RuntimeDecisionError, evaluate_account_bot_product,
 };
-use crate::trader_state_loaders::{CycleSnapshot, load_cycle_snapshot};
+use crate::trader_state_loaders::CycleSnapshot;
 
 /// Market view for one tick. Recorded/test data only: the runner never
 /// fetches anything itself, so no live price can leak into a decision.
@@ -48,13 +49,10 @@ pub struct CycleReport {
     pub log: Vec<String>,
 }
 
-/// The tick aborts on the first account it cannot prove is paper.
-/// A snapshot load failure also aborts (fail closed: an unreadable account
-/// is indistinguishable from a non-paper one).
+/// The tick aborts on the first snapshot it cannot prove is paper.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CycleRefusal {
     NotPaperAccount(i32),
-    Snapshot(i32, String),
 }
 
 impl std::fmt::Display for CycleRefusal {
@@ -62,9 +60,6 @@ impl std::fmt::Display for CycleRefusal {
         match self {
             Self::NotPaperAccount(id) => {
                 write!(f, "cycle refused: account {id} is not a paper account")
-            }
-            Self::Snapshot(id, detail) => {
-                write!(f, "cycle refused: cannot snapshot account {id}: {detail}")
             }
         }
     }
@@ -103,6 +98,7 @@ fn candidate_products(
 fn error_intent(
     account_id: i32,
     bot_id: i32,
+    position_id: Option<i32>,
     product_id: &str,
     error: &RuntimeDecisionError,
 ) -> CycleIntent {
@@ -115,7 +111,7 @@ fn error_intent(
         action: "error".to_string(),
         account_id,
         bot_id,
-        position_id: None,
+        position_id,
         product_id: product_id.to_string(),
         side: None,
         params: json!({"kind": kind, "detail": detail}),
@@ -200,29 +196,27 @@ fn evaluate_one(
             side: None,
             params: json!({"reason": reason}),
         },
-        Err(error) => error_intent(cycle.account_id, bot_id, product_id, &error),
+        Err(error) => error_intent(cycle.account_id, bot_id, position_id, product_id, &error),
     }
 }
 
-/// Run one read-only tick over `account_ids`: snapshot each account, refuse
-/// the whole tick on the first account that is not provably paper, evaluate
-/// every (bot, product) pair, and return per-account intent reports.
-/// Bots evaluate in snapshot order; products in sorted order, so the run is
-/// deterministic for fixed inputs.
-pub async fn run_cycle(
-    db: &PgPool,
-    account_ids: &[i32],
+/// Run one read-only tick over pre-loaded `snapshots`: refuse the whole tick
+/// on the first snapshot that is not provably paper, evaluate every (bot,
+/// product) pair, and return per-account intent reports. Bots evaluate in
+/// snapshot order; products in sorted order, so the run is deterministic for
+/// fixed inputs. Snapshots come from the scoped loaders (read-only
+/// transactions); this function performs no I/O at all.
+pub fn run_cycle(
+    snapshots: &[CycleSnapshot],
     market: &CycleMarket,
 ) -> Result<Vec<CycleReport>, CycleRefusal> {
     let mut reports = vec![];
-    for account_id in account_ids {
-        let snapshot: CycleSnapshot = load_cycle_snapshot(db, *account_id)
-            .await
-            .map_err(|e| CycleRefusal::Snapshot(*account_id, e.to_string()))?;
+    for snapshot in snapshots {
+        let account_id = snapshot.account_id;
         if !snapshot.is_paper {
             // Fail closed, exactly like `load_paper_flag`: unknown, missing,
             // or non-paper reads as non-paper, and the tick aborts.
-            return Err(CycleRefusal::NotPaperAccount(*account_id));
+            return Err(CycleRefusal::NotPaperAccount(account_id));
         }
         let mut intents = vec![];
         let mut log = vec![format!(
@@ -232,8 +226,8 @@ pub async fn run_cycle(
             snapshot.open_positions.len()
         )];
         for bot in &snapshot.bots {
-            for product_id in candidate_products(bot, &snapshot) {
-                let intent = evaluate_one(&snapshot, bot.id, &product_id, market);
+            for product_id in candidate_products(bot, snapshot) {
+                let intent = evaluate_one(snapshot, bot.id, &product_id, market);
                 log.push(format!(
                     "intent {} bot {} product {} position {:?}",
                     intent.action, bot.id, product_id, intent.position_id
@@ -242,7 +236,7 @@ pub async fn run_cycle(
             }
         }
         reports.push(CycleReport {
-            account_id: *account_id,
+            account_id,
             intents,
             log,
         });
@@ -291,7 +285,7 @@ mod tests {
             exchange_type: "coinbase".to_string(),
             market_type: None,
             strategy_type: Some("indicator_based".to_string()),
-            strategy_config: None,
+            strategy_config: Some(json!({"enable_bidirectional": true})),
             product_id: product_id.map(str::to_string),
             product_ids,
             check_interval_seconds: None,
@@ -311,10 +305,10 @@ mod tests {
             exchange_type: "coinbase".to_string(),
             opened_at: None,
             entry_price: None,
-            average_buy_price: None,
+            average_buy_price: Some(30.0),
             short_average_sell_price: None,
-            total_quote_spent: None,
-            total_base_acquired: None,
+            total_quote_spent: Some(100.0),
+            total_base_acquired: Some(2.0),
             short_total_sold_quote: None,
             short_total_sold_base: None,
             entry_fees_quote: None,
@@ -348,6 +342,61 @@ mod tests {
         }
     }
 
+    fn market() -> CycleMarket {
+        let mut prices = HashMap::new();
+        prices.insert("ETH-USD".to_string(), 2500.0);
+        let mut balances = HashMap::new();
+        balances.insert(7, 100.0);
+        CycleMarket {
+            prices,
+            balances,
+            now_epoch: 1_761_600_000.0,
+            signal_inputs: Map::new(),
+        }
+    }
+
+    #[test]
+    fn poisoned_snapshot_cannot_bleed_across_accounts() {
+        // A position row carrying another account's id must never match,
+        // even if bot/product/status all line up (defense in depth behind
+        // the scoped loader). The poison row goes FIRST so a missing
+        // account check would attach it.
+        let mut snap = snapshot();
+        let mut poisoned = vec![PositionRow {
+            id: 999,
+            bot_id: Some(10),
+            account_id: Some(11),
+            ..position(999, 10, "ETH-USD")
+        }];
+        poisoned.append(&mut snap.open_positions);
+        snap.open_positions = poisoned;
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        assert_eq!(reports.len(), 1);
+        let ours: Vec<i32> = reports[0]
+            .intents
+            .iter()
+            .filter_map(|i| i.position_id)
+            .collect();
+        assert_eq!(ours, vec![100]);
+    }
+
+    #[test]
+    fn poisoned_snapshot_cannot_bleed_across_bots() {
+        // Same product/account, different bot: must not attach.
+        let mut snap = snapshot();
+        snap.bots.push(bot(11, Some("ETH-USD"), None));
+        snap.open_positions.push(position(101, 11, "ETH-USD"));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        for intent in &reports[0].intents {
+            if intent.bot_id == 10 {
+                assert_eq!(intent.position_id, Some(100));
+            } else {
+                assert_eq!(intent.bot_id, 11);
+                assert_eq!(intent.position_id, Some(101));
+            }
+        }
+    }
+
     #[test]
     fn candidate_products_union_sorted_deduped() {
         let mut snap = snapshot();
@@ -366,18 +415,21 @@ mod tests {
         let scope = error_intent(
             7,
             10,
+            Some(100),
             "ETH-USD",
             &RuntimeDecisionError::Scope("nope".into()),
         );
         assert_eq!(scope.action, "error");
-        assert_eq!(scope.position_id, None);
+        assert_eq!(scope.position_id, Some(100));
         assert_eq!(scope.params["kind"], json!("scope"));
         let cfg = error_intent(
             7,
             10,
+            None,
             "ETH-USD",
             &RuntimeDecisionError::Configuration("bad".into()),
         );
+        assert_eq!(cfg.position_id, None);
         assert_eq!(cfg.params["kind"], json!("configuration"));
     }
 
