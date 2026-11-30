@@ -117,9 +117,10 @@ export function PriceBarEffectsSettings() {
               type="button"
               onClick={handleReset}
               data-testid="reset-to-defaults-button"
+              title="Restores the defaults; your on/off choice is kept"
               className="px-3 py-1 text-xs font-medium bg-slate-600 hover:bg-slate-500 text-slate-200 rounded transition-colors"
             >
-              Reset to defaults
+              Reset effect settings
             </button>
           </div>
           <FxGroup title="General" testId="fx-group-general">
