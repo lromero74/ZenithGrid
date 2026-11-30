@@ -181,23 +181,25 @@ def flaky(failures, exc):
 
 
 def test_param_source_timeout_once_then_ok_resolves(monkeypatch):
+    # Each source now makes a warm-up GET (absorbing the first failure, then its retry) and the real read.
     fetch = flaky(1, TimeoutError("timed out"))
     monkeypatch.setattr(live_parity, "fetch", fetch)
     assert live_parity.resolve_params("tok") == {
         "bot_id": ["7", "8"],
         "account_id": ["7", "8"],
     }
-    assert fetch.state["n"] == 3
+    assert fetch.state["n"] == 5
 
 
 def test_param_source_timeout_twice_fails_clearly(monkeypatch):
-    fetch = flaky(2, TimeoutError("timed out"))
+    # Warm-up absorbs the first two timeouts; the real read then also times out twice and must fail clearly.
+    fetch = flaky(4, TimeoutError("timed out"))
     monkeypatch.setattr(live_parity, "fetch", fetch)
     with pytest.raises(live_parity.ParamSourceError) as err:
         live_parity.resolve_params("tok")
     assert "/api/bots/" in str(err.value)
     assert "8100" in str(err.value)
-    assert fetch.state["n"] == 2
+    assert fetch.state["n"] == 4
 
 
 def accounts_fetch(accounts):
@@ -1054,3 +1056,45 @@ def test_wait_backend_gives_up_after_ninety_seconds():
         wait(8200)
     assert "8200" in str(err.value)
     assert clock.t >= 90
+
+
+# --- T-live-parity-timeout: per-backend timeouts and a warm-up GET (rust-0.9.69 smoke) ---
+
+def test_python_probes_get_120s_and_rust_probes_60s(monkeypatch):
+    seen = {}
+
+    class FakeConn:
+        def __init__(self, host, port, timeout=None):
+            seen[port] = timeout
+
+        def request(self, *a, **k):
+            pass
+
+        def getresponse(self):
+            class R:
+                status = 200
+
+                def read(self):
+                    return b"{}"
+            return R()
+
+        def close(self):
+            pass
+    monkeypatch.setattr(live_parity.http.client, "HTTPConnection", FakeConn)
+    live_parity.fetch(8100, "/api/bots/", None)
+    live_parity.fetch(8200, "/api/bots/", None)
+    assert seen[8100] == 120
+    assert seen[8200] == 60
+    assert live_parity.PY_TIMEOUT_S == 120 and live_parity.RUST_TIMEOUT_S == 60
+
+
+def test_param_source_gets_a_warm_up_get_before_the_real_one(monkeypatch):
+    calls = []
+
+    def fake(port, path, token):
+        calls.append((port, path))
+        return (200, body([{"id": 7}]) if path == "/api/bots/" else body([{"id": 1, "type": "cex"}]))
+    monkeypatch.setattr(live_parity, "fetch", fake)
+    live_parity.resolve_params("tok")
+    bot_calls = [c for c in calls if c == (8100, "/api/bots/")]
+    assert len(bot_calls) >= 2, calls  # one warm-up, then the real read
