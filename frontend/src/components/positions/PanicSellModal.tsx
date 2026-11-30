@@ -298,7 +298,11 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
               <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 text-sm space-y-1.5">
                 <p className="text-red-300 font-semibold mb-2">This will:</p>
                 <p className="text-slate-300">
-                  • <strong>{action === 'cancel' ? 'Cancel' : 'Sell'}</strong> all open positions
+                  {action === 'cancel' ? (
+                    <>• <strong>Cancel all deals</strong></>
+                  ) : (
+                    <>• <strong>Sell</strong> all open positions</>
+                  )}
                   {action === 'sell' && ` and convert proceeds to ${targetCurrency}`}
                 </p>
                 {stopBots && <p className="text-slate-300">• Stop all active bots</p>}
