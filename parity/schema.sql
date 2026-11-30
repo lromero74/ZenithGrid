@@ -2168,6 +2168,8 @@ CREATE TABLE trading.accounts (
     rebalance_target_btc_pct double precision DEFAULT 33.0,
     rebalance_target_eth_pct double precision DEFAULT 33.0,
     rebalance_drift_threshold_pct double precision DEFAULT 5.0,
+    rebalance_drift_over_pct double precision,
+    rebalance_drift_under_pct double precision,
     rebalance_check_interval_minutes integer DEFAULT 60,
     rebalance_min_trade_usd double precision DEFAULT 50.0,
     rebalance_min_trade_pct double precision DEFAULT 5.0,

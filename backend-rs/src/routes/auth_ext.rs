@@ -936,14 +936,15 @@ async fn create_default_paper_account(
           rebalance_target_usd_pct, rebalance_target_btc_pct, rebalance_target_eth_pct, \
           rebalance_target_usdc_pct, rebalance_target_usdt_pct, min_balance_usd, \
           min_balance_btc, min_balance_eth, min_balance_usdc, min_balance_usdt, \
-          rebalance_drift_threshold_pct, rebalance_check_interval_minutes, \
+          rebalance_drift_threshold_pct, rebalance_drift_over_pct, rebalance_drift_under_pct, \
+          rebalance_check_interval_minutes, \
           rebalance_min_trade_usd, rebalance_min_trade_pct, dust_sweep_enabled, \
           dust_sweep_threshold_usd, speculative_allocation_pct, is_paper_trading, \
           paper_balances, default_leverage, margin_type) \
          VALUES ($1, 'Paper Trading Account', 'cex', TRUE, TRUE, 'coinbase', $2, $2, \
           FALSE, 5, 'market', FALSE, 10.0, FALSE, 10.0, FALSE, 10.0, FALSE, \
           34.0, 33.0, 33.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, \
-          5.0, 60, 50.0, 2.0, FALSE, 0.0, 0.0, TRUE, $3, 1, 'CROSS')",
+          5.0, NULL, NULL, 60, 50.0, 2.0, FALSE, 0.0, 0.0, TRUE, $3, 1, 'CROSS')",
     )
     .bind(user_id)
     .bind(now)
