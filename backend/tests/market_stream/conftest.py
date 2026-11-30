@@ -54,3 +54,19 @@ async def real_market_stream_redis():
         if process.stdout is not None:
             process.stdout.close()
         socket_path.unlink(missing_ok=True)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_dead_product_tracker(monkeypatch):
+    """Give every market-stream test its own dead-product tracker (order independence).
+
+    The supervisor binds the process-wide dead_product_tracker singleton at import.
+    A product confirmed dead by one test would otherwise silently skip repair
+    backfills in a later test, so the outcome would depend on execution order.
+    """
+    from app.market_stream import repair_coordination, supervisor
+    from app.market_stream.repair_coordination import DeadProductTracker
+
+    fresh = DeadProductTracker()
+    monkeypatch.setattr(repair_coordination, "dead_product_tracker", fresh)
+    monkeypatch.setattr(supervisor, "dead_product_tracker", fresh)
