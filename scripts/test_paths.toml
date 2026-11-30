@@ -76,6 +76,13 @@ suites = { backend = ["tests/deployment"] }
 globs = ["scripts/select_tests.py", "scripts/test_paths.toml"]
 suites = { backend = ["tests/test_select_tests.py"] }
 
+# Quant research simulator is self-contained (stdlib+numpy, own tests):
+# generic words like "loader"/"sim" would otherwise match dozens of
+# unrelated backend tests through the referencing rule below.
+[[rule]]
+globs = ["scripts/research/**", "backend/tests/research/**"]
+suites = { backend = ["tests/research/test_quant_sim.py"] }
+
 [[rule]]
 globs = ["scripts/**", "bot.sh", "service.sh", "setup.py"]
 suites = { backend = "referencing" }
