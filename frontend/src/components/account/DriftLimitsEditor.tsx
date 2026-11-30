@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
 
+// Backend cap for drift_threshold_pct (accounts.py: le=10). The single slider must not exceed it.
+export const SINGLE_SLIDER_MAX = 10;
+// Split (sell/buy) sliders: wider, because drift_over_pct / drift_under_pct accept 0..100.
+export const DRIFT_SLIDER_MAX = 25;
+
 export interface DriftLimitsPatch {
   drift_over_pct?: number;
   drift_under_pct?: number;
@@ -7,112 +12,74 @@ export interface DriftLimitsPatch {
   clear_drift_under_pct?: boolean;
 }
 
-interface DriftLimitsEditorProps {
-  over: number | null;
-  under: number | null;
-  threshold: number;
-  disabled: boolean;
-  onChange: (patch: DriftLimitsPatch) => void;
-  onClear: () => void;
-}
-
-// Parse a typed value: '' means "use the threshold"; anything else must be a finite number 0..100.
-function parseLimit(raw: string): { kind: 'clear' } | { kind: 'value'; value: number } | { kind: 'invalid' } {
+// Parse a typed value: must be a finite number 0..100. Empty is not allowed in split mode.
+function parseLimit(raw: string): number | null {
   const text = raw.trim();
-  if (text === '') return { kind: 'clear' };
+  if (text === '') return null;
   const value = Number(text);
-  if (!Number.isFinite(value) || value < 0 || value > 100) return { kind: 'invalid' };
-  return { kind: 'value', value };
+  if (!Number.isFinite(value) || value < 0 || value > 100) return null;
+  return value;
 }
 
-function LimitField({
-  id, label, prop, threshold, disabled, field, onChange,
+function SplitLimit({
+  label, field, value, disabled, onChange,
 }: {
-  id: string;
   label: string;
-  prop: number | null;
-  threshold: number;
-  disabled: boolean;
   field: 'over' | 'under';
+  value: number;
+  disabled: boolean;
   onChange: (patch: DriftLimitsPatch) => void;
 }) {
-  const [draft, setDraft] = useState(prop === null ? '' : String(prop));
+  const [draft, setDraft] = useState(String(value));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDraft(prop === null ? '' : String(prop));
+    setDraft(String(value));
     setError(null);
-  }, [prop]);
+  }, [value]);
 
-  const handleChange = (raw: string) => {
+  const send = (n: number) => onChange(field === 'over' ? { drift_over_pct: n } : { drift_under_pct: n });
+
+  const handleNumber = (raw: string) => {
     setDraft(raw);
     const parsed = parseLimit(raw);
-    if (parsed.kind === 'invalid') {
+    if (parsed === null) {
       setError('Enter a number between 0 and 100.');
       return;
     }
     setError(null);
-    if (parsed.kind === 'clear') {
-      onChange(field === 'over' ? { clear_drift_over_pct: true } : { clear_drift_under_pct: true });
-    } else {
-      onChange(field === 'over' ? { drift_over_pct: parsed.value } : { drift_under_pct: parsed.value });
-    }
+    send(parsed);
   };
 
   return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-slate-300 mb-1">{label}</label>
-      <div className="flex items-center gap-2">
+    <div className="space-y-1">
+      <label className="block text-sm font-medium text-slate-300">
+        {label}
         <input
-          id={id}
-          type="number"
-          min={0}
-          max={100}
-          step={0.5}
-          inputMode="decimal"
-          value={draft}
-          placeholder={`same as threshold (${threshold}%)`}
-          onChange={(e) => handleChange(e.target.value)}
+          type="range"
+          min={1}
+          max={DRIFT_SLIDER_MAX}
+          step={1}
+          value={Math.min(value, DRIFT_SLIDER_MAX)}
           disabled={disabled}
-          aria-invalid={error ? true : undefined}
-          className="w-32 bg-slate-700 text-white px-3 py-2 rounded border border-slate-600 text-sm"
+          onChange={(e) => send(parseInt(e.target.value, 10))}
+          className="w-full"
         />
-        <span className="text-sm text-slate-400">%</span>
-      </div>
-      {error && <p role="alert" className="text-xs text-red-400 mt-1">{error}</p>}
-    </div>
-  );
-}
-
-export function DriftLimitsEditor({ over, under, threshold, disabled, onChange, onClear }: DriftLimitsEditorProps) {
-  return (
-    <div className="space-y-3">
-      <LimitField
-        id="drift-over-pct"
-        label="Sell when over target by"
-        prop={over}
-        threshold={threshold}
+      </label>
+      <input
+        type="number"
+        min={0}
+        max={100}
+        step={0.5}
+        inputMode="decimal"
+        aria-label={`${field === 'over' ? 'Sell when over' : 'Buy when under'} value (%)`}
+        value={draft}
         disabled={disabled}
-        field="over"
-        onChange={onChange}
+        onChange={(e) => handleNumber(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        className="w-24 bg-slate-700 text-white px-2 py-1 rounded border border-slate-600 text-sm"
       />
-      <LimitField
-        id="drift-under-pct"
-        label="Buy when under target by"
-        prop={under}
-        threshold={threshold}
-        disabled={disabled}
-        field="under"
-        onChange={onChange}
-      />
-      <button
-        type="button"
-        onClick={onClear}
-        disabled={disabled}
-        className="text-xs text-slate-300 underline disabled:opacity-50"
-      >
-        Use one value for both
-      </button>
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }
@@ -127,41 +94,66 @@ interface DriftControlsProps {
   onClear: () => void;
 }
 
-// The original threshold slider (applies to both sides), with the optional separate limits beneath it.
+// Single mode (default): one slider bound to drift_threshold_pct. Split mode: explicit sell and buy
+// limits, both always set (no empty state). Stored overrides start the control in split mode.
 export function DriftControls({
   threshold, over, under, disabled, onThresholdChange, onPatch, onClear,
 }: DriftControlsProps) {
+  const [split, setSplit] = useState(over !== null || under !== null);
+
+  const enterSplit = () => {
+    setSplit(true);
+    onPatch({ drift_over_pct: threshold, drift_under_pct: threshold });
+  };
+
+  const collapse = () => {
+    setSplit(false);
+    onClear();
+  };
+
+  if (!split) {
+    return (
+      <div className="space-y-2">
+        <label className="block text-sm font-medium text-slate-300">
+          Rebalance when off target by {threshold}%
+          <input
+            type="range"
+            min={1}
+            max={SINGLE_SLIDER_MAX}
+            step={1}
+            value={Math.min(threshold, SINGLE_SLIDER_MAX)}
+            disabled={disabled}
+            aria-label="Rebalance when off target by"
+            onChange={(e) => onThresholdChange(parseInt(e.target.value, 10))}
+            className="w-full"
+          />
+        </label>
+        <button type="button" onClick={enterSplit} disabled={disabled} className="text-xs text-slate-300 underline">
+          Set sell and buy separately
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      <div>
-        <label htmlFor="drift-threshold" className="block text-sm font-medium text-slate-300 mb-1">
-          Drift threshold (applies to both unless overridden below)
-        </label>
-        <div className="flex items-center gap-2">
-          <input
-            id="drift-threshold"
-            type="range"
-            min="1"
-            max="10"
-            value={threshold}
-            onChange={(e) => onThresholdChange(parseInt(e.target.value, 10))}
-            disabled={disabled}
-            className="flex-1 h-2 bg-slate-600 rounded-lg appearance-none cursor-pointer accent-slate-400"
-          />
-          <span className="text-sm text-white font-mono w-8 text-right">{threshold}%</span>
-        </div>
-      </div>
-      <div>
-        <p className="text-sm font-medium text-slate-300 mb-2">Optional: separate limits</p>
-        <DriftLimitsEditor
-          over={over}
-          under={under}
-          threshold={threshold}
-          disabled={disabled}
-          onChange={onPatch}
-          onClear={onClear}
-        />
-      </div>
+      <SplitLimit
+        label="Sell when over target by"
+        field="over"
+        value={over ?? threshold}
+        disabled={disabled}
+        onChange={onPatch}
+      />
+      <SplitLimit
+        label="Buy when under target by"
+        field="under"
+        value={under ?? threshold}
+        disabled={disabled}
+        onChange={onPatch}
+      />
+      <button type="button" onClick={collapse} disabled={disabled} className="text-xs text-slate-300 underline">
+        Use one value for both
+      </button>
     </div>
   );
 }
