@@ -11,7 +11,7 @@ import numpy as np
 from indicators import rsi  # noqa: F401  (re-exported: single implementation lives in indicators.py)
 
 
-def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
+def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None, mtf=None):
     """One coin, bars [lo, hi). Returns (pnl, allocated_capital, trades, equity_by_day).
 
     cfg = (rsi_in, tp, n_so, so_step, so_scale, so_vol).
@@ -21,6 +21,10 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
     each bar's high; a low at/below peak*(1-trail_pct) exits at the trail
     price. Checked after SO fills and before the fixed TP (adverse-first:
     exits on weakness take precedence over targets within a bar).
+    mtf (None = off): (mtf_rsi, mtf_max) multi-timeframe entry filter.
+    The entry also requires mtf_rsi[i-1] < mtf_max (same prior-close
+    timing as the RSI signal). NaN compares False, so bars with no
+    closed higher-TF bar yet never enter.
     """
     slip = slippage_bps / 10000.0
     rsi_in, tp, n_so, so_step, so_scale, so_vol = cfg
@@ -59,7 +63,8 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
                 pnl += pos["qty"] * tpx * (1 - slip) * (1 - fee) - pos["cost"]
                 trades += 1
                 pos = None
-        if pos is None and i > lo and rs[i - 1] < rsi_in:
+        mtf_ok = mtf is None or mtf[0][i - 1] < mtf[1]
+        if pos is None and i > lo and rs[i - 1] < rsi_in and mtf_ok:
             # signal on prior close, enter at today's open
             fill = o * (1 + slip)
             pos = {"entry": o, "cost": 1 * (1 + fee), "qty": 1 / fill, "k": 0, "peak": o}
