@@ -179,6 +179,11 @@ class RebalanceSettingsUpdate(BaseModel):
     target_usdc_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
     target_usdt_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
     drift_threshold_pct: Optional[float] = Field(None, ge=1.0, le=10.0)
+    # Asymmetric thresholds: None = leave unchanged; clear_* resets the column to NULL (use the threshold).
+    drift_over_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
+    drift_under_pct: Optional[float] = Field(None, ge=0.0, le=100.0)
+    clear_drift_over_pct: bool = False
+    clear_drift_under_pct: bool = False
     check_interval_minutes: Optional[int] = Field(None, ge=15, le=1440)
     min_trade_pct: Optional[float] = Field(None, ge=1.0, le=25.0)
     min_balance_usd: Optional[float] = Field(None, ge=0.0)
