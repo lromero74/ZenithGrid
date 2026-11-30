@@ -96,7 +96,6 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
     intents: List[dict] = []
     prices = market.get("prices", {})
     balances = {int(k): v for k, v in market.get("balances", {}).items()}
-    signal_inputs = dict(market.get("signal_inputs", {}))
     now = _frozen_utcnow(market.get("now_epoch", 0.0))
     for snap in snapshots:
         account_id = snap["account_id"]
@@ -144,15 +143,16 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
                     continue
                 balance = balances[account_id]
                 price = prices[product_id]
+                signal_data = dict(market.get("signal_inputs", {}))
                 kwargs = {
-                    k: signal_inputs[k]
+                    k: signal_data[k]
                     for k in ("dca_rounding_tolerance", "quote_increment")
-                    if k in signal_inputs
+                    if k in signal_data
                 }
                 with patch("app.strategies.indicator_based.utcnow", return_value=now):
                     if position is None:
                         buy, amount, reason = await strategy.should_buy(
-                            dict(signal_inputs), None, balance, **kwargs)
+                            dict(signal_data), None, balance, **kwargs)
                         if buy:
                             intent = {"action": "buy", "side": "BUY",
                                       "params": {"amount": amount, "reason": reason}}
@@ -161,13 +161,13 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
                                       "params": {"reason": reason}}
                     else:
                         buy, amount, reason = await strategy.should_buy(
-                            dict(signal_inputs), position, balance, **kwargs)
+                            dict(signal_data), position, balance, **kwargs)
                         if buy:
                             intent = {"action": "buy", "side": "BUY",
                                       "params": {"amount": amount, "reason": reason}}
                         else:
                             sell, reason = await strategy.should_sell(
-                                dict(signal_inputs), position, price)
+                                dict(signal_data), position, price)
                             if sell:
                                 intent = {"action": "sell", "side": "SELL",
                                           "params": {"reason": reason}}
