@@ -5,6 +5,7 @@ no live exchange, so both sides run fully offline on fixture data.
 """
 
 import copy
+import math
 
 import pytest
 
@@ -301,3 +302,150 @@ async def test_agree_on_missing_balance(tmp_path):
     assert python[0]["params"]["kind"] == "inputs", python
     assert rust[0]["action"] == "error", rust
     assert cycle_intents.compare(python, rust) == []
+
+
+def _exact_snapshots(avg, acq, spent, config, fee=None, balance=100.0):
+    """One paper account/bot/long position with exactly consistent economics.
+
+    spent must equal avg * acq; the single entry trade matches spent so
+    sizing paths that read recorded trades agree with the manual fallback.
+    """
+    position = {
+        "id": 700, "bot_id": 70, "account_id": 7, "user_id": 1,
+        "product_id": "ETH-USD", "status": "open", "direction": "long",
+        "exchange_type": "coinbase", "opened_at": "2026-09-04T10:00:00",
+        "entry_price": None, "average_buy_price": avg,
+        "short_average_sell_price": None, "short_total_sold_quote": None,
+        "short_total_sold_base": None, "total_quote_spent": spent,
+        "total_base_acquired": acq, "total_quote_received": None,
+        "profit_quote": None, "max_quote_allowed": None,
+        "entry_stop_loss": None, "entry_take_profit_target": None,
+        "trailing_stop_loss_price": None, "trailing_tp_active": None,
+        "highest_price_since_entry": None, "highest_price_since_tp": None,
+        "tp_condition_armed": None, "previous_indicators": None,
+        "product_type": None, "leverage": None,
+        "strategy_config_snapshot": None, "safety_order_plan": None,
+        "entry_fees_quote": fee, "trades": [{
+            "side": "buy", "timestamp": 1760000000.0, "price": avg,
+            "quote_amount": spent, "dca_levels": 1,
+        }],
+    }
+    snapshots = [{
+        "account_id": 7, "is_paper": True,
+        "bots": [{
+            "id": 70, "user_id": 1, "account_id": 7, "name": "paper-a-bot",
+            "exchange_type": "coinbase", "market_type": None,
+            "strategy_type": "indicator_based", "strategy_config": config,
+            "product_id": "ETH-USD", "product_ids": None,
+            "check_interval_seconds": None, "last_signal_check": None,
+            "is_active": True,
+        }],
+        "open_positions": [position], "unscoped_open_positions": [],
+    }]
+    market = {
+        "prices": {}, "balances": {"7": balance}, "now_epoch": 1760000000.0,
+        "signal_inputs": {},
+    }
+    return snapshots, market
+
+
+async def _both_verdicts(snapshots, market, price, tmp_path):
+    """Run both engines at one price; fail on ANY divergence.
+
+    Returns [(intent, engine)] pairs so callers assert the same verdict
+    twice, once per side, instead of asserting agreement in the abstract.
+    """
+    mkt = copy.deepcopy(market)
+    mkt["prices"] = {"ETH-USD": price}
+    python = await cycle_intents.python_intents(snapshots, mkt)
+    rust = cycle_intents.rust_intents(snapshots, mkt, tmp_path)
+    problems = cycle_intents.compare(python, rust)
+    assert not problems, f"boundary diverged at {price!r}: {problems}"
+    assert len(python) == len(rust) == 1
+    return [(python[0], "python"), (rust[0], "rust")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("avg,acq,tp,fee,price", [
+    # price is the exact double where gross profit == the fee-adjusted
+    # floor, so >= fires here while > would not (mutant kill). Nominal
+    # 110.0 sits BELOW the fee-adjusted floor (11.33) and fires nothing.
+    (100.0, 1.0, 10, None, 111.32796780684104),
+    # 0.51 fee tunes the floor onto the profit grid (default fees never
+    # align: the profit grid steps over the floor double).
+    (50.0, 2.0, 25, 0.51, 63.14076791637352),
+    (200.0, 0.5, 5, 0.52, 212.19541616405309),
+])
+async def test_take_profit_exact_boundary(tmp_path, avg, acq, tp, fee, price):
+    config = {"enable_bidirectional": True, "max_safety_orders": 0,
+              "take_profit_percentage": tp, "take_profit_mode": "fixed"}
+    snapshots, market = _exact_snapshots(avg, acq, avg * acq, config, fee)
+    for got, name in await _both_verdicts(snapshots, market, price, tmp_path):
+        assert got["action"] == "sell", (name, got)
+        assert "Take profit target reached" in got["params"]["reason"], (name, got)
+    for got, name in await _both_verdicts(
+            snapshots, market, math.nextafter(price, math.inf), tmp_path):
+        assert got["action"] == "sell", (name, got)
+        assert "Take profit target reached" in got["params"]["reason"], (name, got)
+    for got, name in await _both_verdicts(
+            snapshots, market, math.nextafter(price, -math.inf), tmp_path):
+        assert got["action"] == "hold", (name, got)
+        assert "Take profit target reached" not in got["params"]["reason"], (name, got)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trigger,min_orders", [(98.0, 1), (96.0, 2)])
+async def test_safety_order_trigger_boundary(tmp_path, trigger, min_orders):
+    # Linear spacing (dev 2.0, avg 100): SO#1 fires at 98.0, SO#2 at 96.0,
+    # both exactly representable; a level is covered when price <= trigger.
+    config = {"enable_bidirectional": True, "max_safety_orders": 5,
+              "price_deviation": 2.0, "safety_order_step_scale": 1.0,
+              "safety_order_percentage": 100}
+    snapshots, market = _exact_snapshots(
+        100.0, 1.0, 100.0, config, balance=999999.0)
+    at = await _both_verdicts(snapshots, market, trigger, tmp_path)
+    below = await _both_verdicts(
+        snapshots, market, math.nextafter(trigger, -math.inf), tmp_path)
+    above = await _both_verdicts(
+        snapshots, market, math.nextafter(trigger, math.inf), tmp_path)
+    if min_orders == 1:
+        # Above SO#1 nothing is covered: hold.
+        expected_above = ("hold", None, None)
+    else:
+        # Above SO#2 only level 1 is covered: a single non-cascade order.
+        expected_above = ("buy", "Safety order #1", "cascade")
+    for got, name in at + below:
+        assert got["action"] == "buy", (name, got)
+        if min_orders == 1:
+            assert "Safety order #1" in got["params"]["reason"], (name, got)
+            assert "cascade" not in got["params"]["reason"], (name, got)
+        else:
+            assert f"cascade: {min_orders} orders" in got["params"]["reason"], \
+                (name, got)
+    for got, name in above:
+        assert got["action"] == expected_above[0], (name, got)
+        if expected_above[1] is not None:
+            assert expected_above[1] in got["params"]["reason"], (name, got)
+        if expected_above[2] is not None:
+            assert expected_above[2] not in got["params"]["reason"], (name, got)
+
+
+@pytest.mark.asyncio
+async def test_stop_loss_exact_boundary(tmp_path):
+    # Avg 100, sl -10%: profit(90.0) == -10.0 bitwise, so <= fires here.
+    # TP is set far away (50% fixed) so only the SL gate can fire.
+    config = {"enable_bidirectional": True, "max_safety_orders": 0,
+              "stop_loss_enabled": True, "stop_loss_percentage": -10.0,
+              "take_profit_percentage": 50, "take_profit_mode": "fixed"}
+    snapshots, market = _exact_snapshots(100.0, 1.0, 100.0, config)
+    for got, name in await _both_verdicts(snapshots, market, 90.0, tmp_path):
+        assert got["action"] == "sell", (name, got)
+        assert "Stop loss triggered" in got["params"]["reason"], (name, got)
+    for got, name in await _both_verdicts(
+            snapshots, market, math.nextafter(90.0, math.inf), tmp_path):
+        assert got["action"] == "hold", (name, got)
+        assert "Stop loss triggered" not in got["params"]["reason"], (name, got)
+    for got, name in await _both_verdicts(
+            snapshots, market, math.nextafter(90.0, -math.inf), tmp_path):
+        assert got["action"] == "sell", (name, got)
+        assert "Stop loss triggered" in got["params"]["reason"], (name, got)
