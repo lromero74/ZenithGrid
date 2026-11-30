@@ -244,6 +244,33 @@ def select_champion(coins, rsi_map, mtf_map, train_slices, pop_size, gens,
     return scored[0][1], scored[0][0], scored
 
 
+def null_panel(n_coins=40, n_bars=400, t_lo=1_600_000_000, seed=12345,
+               sigma=0.02):
+    """Seeded driftless random-walk OHLC panel for the leak null test.
+
+    Log-returns ~ N(0, sigma): no edge exists, so any genome must score
+    <= ~0 net of fees+slippage. Opens chain from prior closes; highs/lows
+    are symmetric intrabar excursions. Returns {coin: array}.
+    """
+    rng = np.random.default_rng(seed)
+    coins = {}
+    for w in range(n_coins):
+        r = rng.normal(0.0, sigma, n_bars)
+        c = 100.0 * np.exp(np.cumsum(r))
+        o = np.empty(n_bars)
+        o[0] = 100.0
+        o[1:] = c[:-1]
+        # Realistic daily ranges (excursion scale ~= daily sigma): small
+        # excursions hide the same-bar-peak leak the null test must catch.
+        exc = np.abs(rng.normal(0.0, sigma, n_bars))
+        hi = np.maximum(o, c) * (1 + exc)
+        lo = np.minimum(o, c) * (1 - exc)
+        t = t_lo + np.arange(n_bars) * DAY
+        coins[f"NULL-{w:02d}"] = np.column_stack(
+            [t, o, hi, lo, c, np.full(n_bars, 1000.0)])
+    return coins
+
+
 def buy_hold_slices(coins, slices, fee=0.005):
     """Equal-weight buy-hold mean/median over explicit slices (same coins
     as the genome under test). Returns (mean, median, per_coin)."""
@@ -305,6 +332,8 @@ def genome_distance(a, b):
 
 
 def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
+    import indicators
+
     tr_lo, tr_hi, te_lo, te_hi = fold
     tr = slices_for(coins, tr_lo, tr_hi)
     te = slices_for(coins, te_lo, te_hi)
@@ -314,6 +343,16 @@ def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
     champ, train_fit, scored = select_champion(
         coins, rsi_map, mtf_map, tr, args.pop, args.gens, args.seed + fold_idx,
         args.jobs)
+    # Null control: the champion on a driftless panel of the same shape.
+    # No MTF map exists for synthetic walks, so the gate runs open — the
+    # conservative direction for a leak test (more trades, more exposure).
+    null_bars = int((te_hi - te_lo) // DAY)
+    null_coins = null_panel(n_coins=len(te), n_bars=null_bars,
+                            t_lo=te_lo, seed=12345 + fold_idx)
+    null_rsi = {c: indicators.rsi(a[:, 4]) for c, a in null_coins.items()}
+    null_slices = {c: (0, null_bars) for c in null_coins}
+    null_test = evaluate_slices(null_coins, null_rsi, None, champ,
+                                null_slices)["ret"]
     res = score_fold(coins, rsi_map, mtf_map, champ, tr, te)
     n_rand = args.random or args.pop
     rpop = random_population(n_rand, args.seed + 1000 + fold_idx)
@@ -331,11 +370,13 @@ def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
     print(f"[fold {fold_idx}] coins={len(te)} train_fit={train_fit:.4f} "
           f"test={te_r['ret']:.4f} gap={te_r['ret'] - t['ret']:+.4f} "
           f"bh={res['bh_mean']:.4f} rand={rand_test:.4f} btc={btc_s} "
+          f"null={null_test:+.4f} "
           f"trades={te_r['trades']} win={te_r['win_coins']:.2f} "
           f"top1={conc[0][1] / tot:.2f}({conc[0][0]}) stab={stab:.3f}")
     print(f"[fold {fold_idx}] genome={gm}")
     return {"test": te_r["ret"], "train": t["ret"], "bh": res["bh_mean"],
-            "rand": rand_test, "btc": res["btc"], "coins": len(te)}
+            "rand": rand_test, "btc": res["btc"], "coins": len(te),
+            "null": null_test}
 
 
 def run_experiment(args):
@@ -369,11 +410,13 @@ def run_experiment(args):
           f"train_mean={np.mean([r['train'] for r in results]):.4f} "
           f"bh_mean={np.mean([r['bh'] for r in results]):.4f} "
           f"rand_mean={np.mean([r['rand'] for r in results]):.4f} "
+          f"null_mean={np.mean([r['null'] for r in results]):+.4f} "
           f"coins_mean={np.mean([r['coins'] for r in results]):.0f}")
     for i, r in enumerate(results):
         btc_s = "n/a" if r['btc'] is None else f"{r['btc']:+.4f}"
         print(f"  fold {i}: test={r['test']:+.4f} bh={r['bh']:+.4f} "
-              f"rand={r['rand']:+.4f} btc={btc_s} coins={r['coins']}")
+              f"rand={r['rand']:+.4f} btc={btc_s} null={r['null']:+.4f} "
+              f"coins={r['coins']}")
 
 
 def main():
