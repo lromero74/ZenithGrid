@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.65.2] - 2026-11-29
+
+### Fixed
+- Portfolio values on the Python backend no longer use coin prices that can be up to an hour old: valuation prices now refresh at most every 60 seconds (one shared fetch for concurrent requests), so small holdings are valued at close to live prices.
+- The Rust code on the release line now matches the main line for rest-budget and Telegram handling, so its tests and lint are fully green.
+
 ## [v3.65.1] - 2026-11-29
 
 ### Changed
