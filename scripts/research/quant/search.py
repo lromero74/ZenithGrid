@@ -1,12 +1,19 @@
-"""Walk-forward search over the DCA genome (M2).
+"""Walk-forward search over the DCA genome (M2, redone per NO-GO #15033).
 
-Random search then tournament/mutation/crossover evolution over
-(rsi_in, tp, n_so, so_step, so_scale, so_vol, trail, MTF gate),
-scored by aggregate gain across ALL coins on unseen test windows.
+Methodology (the NO-GO defects are fixed, not waived):
+- Calendar-aligned panel: folds are UTC timestamp ranges, never absolute
+  bar indices. A coin joins a window only with WARMUP_BARS bars before
+  t_lo, bars through t_hi, and MIN_BARS total (listing noise excluded).
+- Train-only selection: evolution maximizes fitness on each fold's TRAIN
+  range. The champion is scored ONCE on the fold's unseen test range and
+  that number is the reported result (test data never steers selection).
+- Baselines on the SAME unseen fold: equal-weight buy-hold over the same
+  test coins, best-of-N random configs chosen by the same train rule, and
+  the fold's BTC return so the regime (bull/bear) is visible.
 
 Runnable: python search.py --archive ~/zenith-research/candles [--pop N
---gens G --seed S --jobs J] prints the honest report (best vs baselines
-on unseen data + overfitting diagnostics). Stdlib + numpy only.
+--gens G --seed S --jobs J --folds K] prints per-fold results plus the
+honest summary. Stdlib + numpy only.
 """
 
 import argparse
@@ -17,8 +24,14 @@ import numpy as np
 
 import sim as _sim
 
+DAY = 86400
+WARMUP_BARS = 30  # indicator warm-up a coin must have before a window's t_lo
+MIN_BARS = 200  # per-coin minimum: 100-bar listing noise cannot dominate
+TEST_DAYS = 180
+TRAIN_DAYS = 720
+
 SPACE = {
-    "rsi_in": ("float", 15.0, 45.0),
+    "rsi_in": ("float", 10.0, 70.0),
     "tp": ("float", 0.01, 0.15),
     "n_so": ("int", 0, 5),
     "so_step": ("float", 0.02, 0.15),
@@ -30,15 +43,41 @@ SPACE = {
 }
 
 
-def walk_forward_splits(n, n_splits=3, test_frac=0.15):
-    """Expanding-train splits tiling the tail: [(tr_lo, tr_hi, te_lo, te_hi)]."""
-    test_len = max(1, int(n * test_frac))
-    tail = test_len * n_splits
-    return [
-        (0, n - tail + k * test_len, n - tail + k * test_len,
-         min(n - tail + (k + 1) * test_len, n))
-        for k in range(n_splits)
-    ]
+def calendar_folds(t_end, n_folds=6, test_days=TEST_DAYS, train_days=TRAIN_DAYS):
+    """Rolling folds ending at t_end: [(tr_lo, tr_hi, te_lo, te_hi)] stamps.
+
+    Tests are contiguous test_days blocks; trains all start at one fixed
+    anchor (train_days before the first test) and grow — expanding train.
+    """
+    test = test_days * DAY
+    anchor = t_end - n_folds * test - train_days * DAY
+    folds = []
+    for k in range(n_folds):
+        te_lo = t_end - (n_folds - k) * test
+        folds.append((anchor, te_lo, te_lo, te_lo + test))
+    return folds
+
+
+def slices_for(coins, t_lo, t_hi, warmup=WARMUP_BARS, min_bars=MIN_BARS):
+    """Per-coin [lo, hi) index slices covering exactly [t_lo, t_hi).
+
+    A coin is eligible only with `warmup` bars before t_lo (indicator
+    warm-up), an exact bar at t_lo (same calendar grid), bars through
+    t_hi, and `min_bars` total bars. Returns {coin: (lo, hi)}.
+    """
+    out = {}
+    for p, a in coins.items():
+        if len(a) < min_bars:
+            continue
+        starts = a[:, 0]
+        lo = int(np.searchsorted(starts, t_lo))
+        if lo < warmup or lo >= len(a) or starts[lo] != t_lo:
+            continue
+        hi = int(np.searchsorted(starts, t_hi))
+        if hi - lo < 20 or starts[hi - 1] < t_hi - DAY:
+            continue
+        out[p] = (lo, hi)
+    return out
 
 
 def random_genome(rng, space=SPACE):
@@ -62,31 +101,33 @@ def random_population(n, seed, space=SPACE):
 
 def _unpack(g):
     cfg = (g["rsi_in"], g["tp"], g["n_so"], g["so_step"], g["so_scale"], g["so_vol"])
-    return cfg, g["trail"], g["slippage_bps"] if "slippage_bps" in g else 10.0
+    return cfg, g["trail"], g.get("slippage_bps", 10.0)
 
 
-def evaluate_coins(coins, rsi_map, mtf_map, genome, lo, hi,
-                   fee=0.005, slippage_bps=10.0):
-    """Aggregate one genome over all coins on absolute bars [lo, hi).
+def evaluate_slices(coins, rsi_map, mtf_map, genome, slices,
+                    fee=0.005, slippage_bps=10.0):
+    """Aggregate one genome over explicit per-coin {coin: (lo, hi)} slices.
 
-    mtf_map: None (gate off for scoring) or {coin: higher-TF RSI array};
-    the per-coin gate is armed only when genome["mtf_on"] is set, so the
-    same map serves both halves of an ablation. NaN entries never enter
-    (comparison is False) — the warm-up cost of the higher TF is real.
-    Returns ret/trades/win_coins/maxdd/days + per_coin (coin, pnl, alloc).
+    mtf_map: None (gate off) or {coin: full-length higher-TF RSI array};
+    the per-coin gate is armed only when genome["mtf_on"] is set. NaN
+    entries never enter (comparison is False) — the warm-up cost of the
+    higher TF is real. Raises on an empty slice set (never report zeros).
     """
-    cfg, trail, _dflt_slip = _unpack(genome)
+    if not slices:
+        raise ValueError("evaluate_slices: empty slice set")
+    cfg, trail, slip = _unpack(genome)
     slip = genome.get("slippage_bps", slippage_bps)
     tot = cap = 0.0
     tr = prof = n = 0
     curves = []
     per_coin = []
-    for p, a in coins.items():
+    for p, (lo, hi) in slices.items():
         mtf = None
         if genome.get("mtf_on") and mtf_map is not None and p in mtf_map:
-            mtf = (mtf_map[p], genome["mtf_max"])
-        pnl, alloc, t, eq = _sim.run(a, rsi_map[p], cfg, lo, hi, fee=fee,
-                                     slippage_bps=slip, trail_pct=trail, mtf=mtf)
+            mtf = (mtf_map[p][lo:hi], genome["mtf_max"])
+        pnl, alloc, t, eq = _sim.run(coins[p], rsi_map[p][lo:hi], cfg, 0, hi - lo,
+                                     fee=fee, slippage_bps=slip,
+                                     trail_pct=trail, mtf=mtf)
         tot += pnl
         cap += alloc
         tr += t
@@ -98,24 +139,14 @@ def evaluate_coins(coins, rsi_map, mtf_map, genome, lo, hi,
     ew = np.mean([c[-L2:] for c in curves], axis=0)
     dd = float(np.max(np.maximum.accumulate(ew) - ew))
     return {"ret": tot / cap, "trades": tr, "win_coins": prof / n,
-            "maxdd": dd, "days": L2, "per_coin": per_coin}
+            "maxdd": dd, "days": L2, "coins": n, "per_coin": per_coin}
 
 
-def score_windows(coins, rsi_map, mtf_map, genome, windows,
-                  fee=0.005, slippage_bps=10.0):
-    """Score a genome on (tr_lo, tr_hi, te_lo, te_hi) windows.
-
-    Returns {"test_ret", "train_ret", "tests": [...], "trains": [...]};
-    test_ret (mean test-window ret) is the selection fitness — train
-    numbers exist only for the train-vs-test gap diagnostic.
-    """
-    tests = [evaluate_coins(coins, rsi_map, mtf_map, genome, w[2], w[3],
-                            fee, slippage_bps) for w in windows]
-    trains = [evaluate_coins(coins, rsi_map, mtf_map, genome, w[0], w[1],
-                             fee, slippage_bps) for w in windows]
-    return {"test_ret": float(np.mean([t["ret"] for t in tests])),
-            "train_ret": float(np.mean([t["ret"] for t in trains])),
-            "tests": tests, "trains": trains}
+def evaluate_coins(coins, rsi_map, mtf_map, genome, lo, hi,
+                   fee=0.005, slippage_bps=10.0):
+    """Same-index [lo, hi) convenience wrapper (tests, synthetic coins)."""
+    return evaluate_slices(coins, rsi_map, mtf_map, genome,
+                           {p: (lo, hi) for p in coins}, fee, slippage_bps)
 
 
 # Fork-inherited scoring state (fork context: workers see the parent's
@@ -125,18 +156,19 @@ _G = {}
 
 
 def _score_task(genome):
-    return score_windows(_G["coins"], _G["rsi"], _G["mtf"], genome,
-                         _G["windows"], _G["fee"], _G["slip"])["test_ret"]
+    return evaluate_slices(_G["coins"], _G["rsi"], _G["mtf"], genome,
+                           _G["slices"], _G["fee"], _G["slip"])["ret"]
 
 
-def score_population(coins, rsi_map, mtf_map, pop, windows, fee=0.005,
+def score_population(coins, rsi_map, mtf_map, pop, slices, fee=0.005,
                      slippage_bps=10.0, jobs=1):
-    """Fitness (mean test-window ret) per genome. jobs=1: serial; else
-    fork Pool with os.nice(10) workers (polite on the shared Mac)."""
+    """Fitness per genome on the GIVEN slices (train slices in the fold
+    loop — test data never enters selection). jobs=1: serial; else fork
+    Pool with os.nice(10) workers (polite on the shared Mac)."""
     if jobs == 1:
-        return [score_windows(coins, rsi_map, mtf_map, g, windows,
-                              fee, slippage_bps)["test_ret"] for g in pop]
-    _G.update(coins=coins, rsi=rsi_map, mtf=mtf_map, windows=windows,
+        return [evaluate_slices(coins, rsi_map, mtf_map, g, slices,
+                                fee, slippage_bps)["ret"] for g in pop]
+    _G.update(coins=coins, rsi=rsi_map, mtf=mtf_map, slices=slices,
               fee=fee, slip=slippage_bps)
     ctx = mp.get_context("fork")
     with ctx.Pool(jobs, initializer=_nice) as pool:
@@ -193,6 +225,54 @@ def evolve(scored, pop_size, rng, space=SPACE):
     return nxt
 
 
+def select_champion(coins, rsi_map, mtf_map, train_slices, pop_size, gens,
+                    seed, jobs=1, fee=0.005, slippage_bps=10.0):
+    """Evolve on TRAIN slices only. Pure function of (train data, seed):
+    scrambling test-range bars cannot change the returned champion."""
+    rng = np.random.default_rng(seed)
+    pop = random_population(pop_size, seed)
+    fit = score_population(coins, rsi_map, mtf_map, pop, train_slices,
+                           fee, slippage_bps, jobs)
+    scored = rank(fit, pop)
+    for _ in range(gens):
+        pop = evolve(scored, pop_size, rng)
+        fit = score_population(coins, rsi_map, mtf_map, pop, train_slices,
+                               fee, slippage_bps, jobs)
+        scored = rank(fit, pop)
+    return scored[0][1], scored[0][0], scored
+
+
+def buy_hold_slices(coins, slices, fee=0.005):
+    """Equal-weight buy-hold mean/median over explicit slices (same coins
+    as the genome under test). Returns (mean, median, per_coin)."""
+    rets = []
+    for p, (lo, hi) in slices.items():
+        a = coins[p]
+        rets.append((p, a[hi - 1, 4] / a[lo, 1] * (1 - fee) ** 2 - 1))
+    xs = [r for _, r in rets]
+    return float(np.mean(xs)), float(np.median(xs)), rets
+
+
+def score_fold(coins, rsi_map, mtf_map, genome, train_slices, test_slices,
+               btc="BTC-USD", fee=0.005, slippage_bps=10.0):
+    """Score one champion: train diagnostic + exactly ONE unseen test
+    evaluation + same-coin baselines. The reported test number comes
+    straight from evaluate_slices (no transform to drift)."""
+    train = evaluate_slices(coins, rsi_map, mtf_map, genome, train_slices,
+                            fee, slippage_bps)
+    test = evaluate_slices(coins, rsi_map, mtf_map, genome, test_slices,
+                           fee, slippage_bps)
+    bh_mean, bh_med, _ = buy_hold_slices(coins, test_slices, fee)
+    btc_ret = None
+    if btc in coins and btc in test_slices:
+        lo, hi = test_slices[btc]
+        a = coins[btc]
+        btc_ret = a[hi - 1, 4] / a[lo, 1] * (1 - fee) ** 2 - 1
+    return {"train": train, "test": test, "bh_mean": bh_mean,
+            "bh_med": bh_med, "btc": btc_ret,
+            "coins": sorted(test_slices)}
+
+
 def align_mtf(daily, hourly, h_rsi):
     """Sample hourly RSI onto daily bars: value of the latest hourly bar
     fully closed at each daily bar's start, NaN where none exists yet."""
@@ -222,33 +302,76 @@ def genome_distance(a, b):
     return float(np.mean(ds))
 
 
-def run_search(coins, rsi_map, mtf_map, label, args):
-    n = min(len(a) for a in coins.values())
-    windows = walk_forward_splits(n, 3, 0.15)
-    rng = np.random.default_rng(args.seed)
-    pop = random_population(args.pop, args.seed)
-    fit = score_population(coins, rsi_map, mtf_map, pop, windows, jobs=args.jobs)
-    scored = rank(fit, pop)
-    print(f"[{label}] random best={scored[0][0]:.4f} median={np.median(fit):.4f}")
-    for _ in range(args.gens):
-        pop = evolve(scored, args.pop, rng)
-        fit = score_population(coins, rsi_map, mtf_map, pop, windows, jobs=args.jobs)
-        scored = rank(fit, pop)
-    best_fit, best = scored[0]
-    s = score_windows(coins, rsi_map, mtf_map, best, windows)
-    print(f"[{label}] evolved best test={best_fit:.4f} train={s['train_ret']:.4f} "
-          f"gap={best_fit - s['train_ret']:+.4f}")
-    gm = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in best.items()}
-    print(f"[{label}] genome={gm}")
-    conc = sorted(s["tests"][-1]["per_coin"], key=lambda t: t[1], reverse=True)
-    tot = sum(t[1] for t in conc)
+def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
+    tr_lo, tr_hi, te_lo, te_hi = fold
+    tr = slices_for(coins, tr_lo, tr_hi)
+    te = slices_for(coins, te_lo, te_hi)
+    if not tr or not te:
+        print(f"[fold {fold_idx}] SKIP: train_coins={len(tr)} test_coins={len(te)}")
+        return None
+    champ, train_fit, scored = select_champion(
+        coins, rsi_map, mtf_map, tr, args.pop, args.gens, args.seed + fold_idx,
+        args.jobs)
+    res = score_fold(coins, rsi_map, mtf_map, champ, tr, te)
+    n_rand = args.random or args.pop
+    rpop = random_population(n_rand, args.seed + 1000 + fold_idx)
+    rfit = score_population(coins, rsi_map, mtf_map, rpop, tr, jobs=args.jobs)
+    rbest = rpop[int(np.argmax(rfit))]
+    rand_test = evaluate_slices(coins, rsi_map, mtf_map, rbest, te)["ret"]
     top10 = [g for _, g in scored[:10]]
     stab = float(np.mean([genome_distance(top10[i], top10[j])
-                          for i in range(10) for j in range(i + 1, 10)]))
-    print(f"[{label}] top_coin_share={conc[0][1] / tot:.2f} ({conc[0][0]}) "
-          f"win_coins={s['tests'][-1]['win_coins']:.2f} "
-          f"trades={s['tests'][-1]['trades']} maxdd={s['tests'][-1]['maxdd']:.4f} "
-          f"stability={stab:.3f}")
+                          for i in range(len(top10)) for j in range(i + 1, len(top10))]))
+    t, te_r = res["train"], res["test"]
+    conc = sorted(te_r["per_coin"], key=lambda x: x[1], reverse=True)
+    tot = sum(x[1] for x in conc)
+    gm = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in champ.items()}
+    btc_s = "n/a" if res['btc'] is None else f"{res['btc']:.4f}"
+    print(f"[fold {fold_idx}] coins={len(te)} train_fit={train_fit:.4f} "
+          f"test={te_r['ret']:.4f} gap={te_r['ret'] - t['ret']:+.4f} "
+          f"bh={res['bh_mean']:.4f} rand={rand_test:.4f} btc={btc_s} "
+          f"trades={te_r['trades']} win={te_r['win_coins']:.2f} "
+          f"top1={conc[0][1] / tot:.2f}({conc[0][0]}) stab={stab:.3f}")
+    print(f"[fold {fold_idx}] genome={gm}")
+    return {"test": te_r["ret"], "train": t["ret"], "bh": res["bh_mean"],
+            "rand": rand_test, "btc": res["btc"], "coins": len(te)}
+
+
+def run_experiment(args):
+    import loader
+    import indicators
+
+    coins = loader.load_archive(args.archive, "ONE_DAY")
+    rsi_map = {p: indicators.rsi(a[:, 4]) for p, a in coins.items()}
+    t_end = max(a[-1, 0] for a in coins.values())
+    folds = calendar_folds(t_end, args.folds, args.test_days, args.train_days)
+    print(f"coins={len(coins)} t_end={int(t_end)} folds={len(folds)}")
+
+    mtf_map = None
+    if args.mtf == "hourly":
+        hourly = loader.load_archive(args.archive, "ONE_HOUR")
+        h_rsi = {p: indicators.rsi(a[:, 4]) for p, a in hourly.items()}
+        mtf_map = {p: align_mtf(a, hourly[p], h_rsi[p])
+                   for p, a in coins.items() if p in hourly}
+        print(f"mtf_coverage={len(mtf_map)}/{len(coins)}")
+
+    results = []
+    for i, f in enumerate(folds):
+        r = run_fold(i, f, coins, rsi_map, mtf_map, args)
+        if r is not None:
+            results.append(r)
+    if not results:
+        print("no scorable folds")
+        return
+    tests = [r["test"] for r in results]
+    print(f"SUMMARY folds={len(results)} test_mean={np.mean(tests):.4f} "
+          f"train_mean={np.mean([r['train'] for r in results]):.4f} "
+          f"bh_mean={np.mean([r['bh'] for r in results]):.4f} "
+          f"rand_mean={np.mean([r['rand'] for r in results]):.4f} "
+          f"coins_mean={np.mean([r['coins'] for r in results]):.0f}")
+    for i, r in enumerate(results):
+        btc_s = "n/a" if r['btc'] is None else f"{r['btc']:+.4f}"
+        print(f"  fold {i}: test={r['test']:+.4f} bh={r['bh']:+.4f} "
+              f"rand={r['rand']:+.4f} btc={btc_s} coins={r['coins']}")
 
 
 def main():
@@ -258,34 +381,13 @@ def main():
     ap.add_argument("--gens", type=int, default=6)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--folds", type=int, default=6)
+    ap.add_argument("--test-days", type=int, default=TEST_DAYS)
+    ap.add_argument("--train-days", type=int, default=TRAIN_DAYS)
+    ap.add_argument("--random", type=int, default=None)
     ap.add_argument("--mtf", choices=["off", "hourly"], default="off")
     args = ap.parse_args()
-
-    import loader
-    import indicators
-
-    coins = loader.load_archive(args.archive, "ONE_DAY")
-    rsi_map = {p: indicators.rsi(a[:, 4]) for p, a in coins.items()}
-    n = min(len(a) for a in coins.values())
-    windows = walk_forward_splits(n, 3, 0.15)
-    print(f"coins={len(coins)} bars~{n} splits={windows}")
-
-    bh = [sim_bh(coins, w[2] / n, w[3] / n) for w in windows]
-    print(f"buy_and_hold mean={np.mean([b[0] for b in bh]):.4f} "
-          f"median={np.mean([b[1] for b in bh]):.4f}")
-
-    mtf_map = None
-    if args.mtf == "hourly":
-        hourly = loader.load_archive(args.archive, "ONE_HOUR")
-        h_rsi = {p: indicators.rsi(a[:, 4]) for p, a in hourly.items()}
-        mtf_map = {p: align_mtf(a, hourly[p], h_rsi[p])
-                   for p, a in coins.items() if p in hourly}
-        print(f"mtf_coverage={len(mtf_map)}/{len(coins)} hourly_coins={len(hourly)}")
-    run_search(coins, rsi_map, mtf_map, f"mtf={args.mtf}", args)
-
-
-def sim_bh(coins, lo_frac, hi_frac, fee=0.005):
-    return _sim.buy_and_hold(coins, lo_frac, hi_frac, fee)
+    run_experiment(args)
 
 
 if __name__ == "__main__":
