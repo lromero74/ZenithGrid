@@ -267,13 +267,15 @@ async def test_two_accounts_do_not_bleed(tmp_path):
     snapshots, market = cycle_intents.load_fixture("two_accounts")
     py_both = await cycle_intents.python_intents(snapshots, market)
     rs_both = cycle_intents.rust_intents(snapshots, market, tmp_path)
-    # Teeth: the two accounts must produce DIFFERENT buy amounts (acct 7 is
-    # balance-capped at 100, acct 8 cascades 2 SOs to 75). If both accounts
-    # ever agreed on one amount, combined==separate would prove nothing.
+    # Teeth: the two accounts must produce DIFFERENT buy amounts, and BOTH
+    # balances must bind (intended_7 = 150 > 100 caps acct 7 at 100;
+    # intended_8 = 300 < 999999 leaves acct 8 uncapped but > 100, so the
+    # MIN-balance code mutant binds for acct 8 too). If both accounts ever
+    # agreed on one amount, combined==separate would prove nothing.
     for got, name in ((py_both, "python"), (rs_both, "rust")):
         by_acct = {i["account_id"]: i["params"]["amount"] for i in got}
         assert by_acct[7] != by_acct[8], (name, by_acct)
-        assert (by_acct[7], by_acct[8]) == (100.0, 75.0), (name, by_acct)
+        assert (by_acct[7], by_acct[8]) == (100.0, 300.0), (name, by_acct)
     for only in ([snapshots[0]], [snapshots[1]]):
         py_one = await cycle_intents.python_intents(only, market)
         rs_one = cycle_intents.rust_intents(only, market, tmp_path)
