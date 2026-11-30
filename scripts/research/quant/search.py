@@ -250,14 +250,17 @@ def null_panel(n_coins=40, n_bars=400, t_lo=1_600_000_000, seed=12345,
                sigma=0.02, step=DAY):
     """Seeded driftless random-walk OHLC panel for the leak null test.
 
-    Log-returns ~ N(0, sigma): no edge exists, so any genome must score
-    <= ~0 net of fees+slippage. Opens chain from prior closes; highs/lows
-    are symmetric intrabar excursions. Returns {coin: array}.
+    Log-returns ~ N(-sigma^2/2, sigma): exactly driftless in PRICE
+    (E[price] is flat — a zero-mean log walk drifts UP by Jensen,
+    exp(+sigma^2*T/2), which reads as a false leak). No edge exists, so
+    any genome must score <= ~0 net of fees+slippage. Opens chain from
+    prior closes; highs/lows are symmetric intrabar excursions.
+    Returns {coin: array}.
     """
     rng = np.random.default_rng(seed)
     coins = {}
     for w in range(n_coins):
-        r = rng.normal(0.0, sigma, n_bars)
+        r = rng.normal(-0.5 * sigma ** 2, sigma, n_bars)
         c = 100.0 * np.exp(np.cumsum(r))
         o = np.empty(n_bars)
         o[0] = 100.0
@@ -500,6 +503,13 @@ def run_experiment(args):
     champs = [(r["test"], r["genome"], r["seed"], i)
               for sd, rs in by_seed.items() for i, r in enumerate(rs)]
     fams = cluster_families(champs)[:5]
+    null_bars = int((folds[0][3] - folds[0][2]) // args.step)
+    null_coins = null_panel(n_coins=int(np.mean([r["coins"] for r in allres])),
+                            n_bars=null_bars, t_lo=folds[0][2], seed=999,
+                            sigma=null_sigma_for_step(args.step),
+                            step=args.step)
+    null_rsi = {c: indicators.rsi(a[:, 4]) for c, a in null_coins.items()}
+    null_sl = {c: (0, null_bars) for c in null_coins}
     for j, fam in enumerate(fams):
         scored = []
         for f in folds:
@@ -509,8 +519,11 @@ def run_experiment(args):
                                               fam["rep"], te)["ret"])
         fam["robustness_min"] = min(scored) if scored else None
         fam["robustness_tests"] = [round(s, 4) for s in scored]
+        fam["null"] = evaluate_slices(null_coins, null_rsi, None,
+                                      fam["rep"], null_sl)["ret"]
         print(f"FAMILY {j}: n={fam['n']} best={fam['best']:+.4f} "
               f"robust_min={fam['robustness_min']:+.4f} "
+              f"null={fam['null']:+.4f} "
               f"seeds={fam['seeds']} folds={fam['folds']} ranges={fam['ranges']}")
 
     if args.out:
