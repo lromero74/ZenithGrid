@@ -668,6 +668,7 @@
       "held_position_requests",
       "is_product_dead",
       "list_products",
+      "list_products_for_valuation",
       "note_product_dead",
       "register_public_market_data_loop",
       "subscribe_public_rate_limits",
