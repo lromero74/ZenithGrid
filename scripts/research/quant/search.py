@@ -58,12 +58,14 @@ def calendar_folds(t_end, n_folds=6, test_days=TEST_DAYS, train_days=TRAIN_DAYS)
     return folds
 
 
-def slices_for(coins, t_lo, t_hi, warmup=WARMUP_BARS, min_bars=MIN_BARS):
+def slices_for(coins, t_lo, t_hi, warmup=WARMUP_BARS, min_bars=MIN_BARS,
+               step=DAY):
     """Per-coin [lo, hi) index slices covering exactly [t_lo, t_hi).
 
     A coin is eligible only with `warmup` bars before t_lo (indicator
-    warm-up), an exact bar at t_lo (same calendar grid), bars through
-    t_hi, and `min_bars` total bars. Returns {coin: (lo, hi)}.
+    warm-up), an exact bar at t_lo (same calendar grid of `step`
+    seconds), bars through t_hi, and `min_bars` total bars.
+    Returns {coin: (lo, hi)}.
     """
     out = {}
     for p, a in coins.items():
@@ -74,7 +76,7 @@ def slices_for(coins, t_lo, t_hi, warmup=WARMUP_BARS, min_bars=MIN_BARS):
         if lo < warmup or lo >= len(a) or starts[lo] != t_lo:
             continue
         hi = int(np.searchsorted(starts, t_hi))
-        if hi - lo < 20 or starts[hi - 1] < t_hi - DAY:
+        if hi - lo < 20 or starts[hi - 1] < t_hi - step:
             continue
         out[p] = (lo, hi)
     return out
@@ -245,7 +247,7 @@ def select_champion(coins, rsi_map, mtf_map, train_slices, pop_size, gens,
 
 
 def null_panel(n_coins=40, n_bars=400, t_lo=1_600_000_000, seed=12345,
-               sigma=0.02):
+               sigma=0.02, step=DAY):
     """Seeded driftless random-walk OHLC panel for the leak null test.
 
     Log-returns ~ N(0, sigma): no edge exists, so any genome must score
@@ -265,7 +267,7 @@ def null_panel(n_coins=40, n_bars=400, t_lo=1_600_000_000, seed=12345,
         exc = np.abs(rng.normal(0.0, sigma, n_bars))
         hi = np.maximum(o, c) * (1 + exc)
         lo = np.minimum(o, c) * (1 - exc)
-        t = t_lo + np.arange(n_bars) * DAY
+        t = t_lo + np.arange(n_bars) * step
         coins[f"NULL-{w:02d}"] = np.column_stack(
             [t, o, hi, lo, c, np.full(n_bars, 1000.0)])
     return coins
@@ -335,8 +337,8 @@ def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
     import indicators
 
     tr_lo, tr_hi, te_lo, te_hi = fold
-    tr = slices_for(coins, tr_lo, tr_hi)
-    te = slices_for(coins, te_lo, te_hi)
+    tr = slices_for(coins, tr_lo, tr_hi, step=args.step)
+    te = slices_for(coins, te_lo, te_hi, step=args.step)
     if not tr or not te:
         print(f"[fold {fold_idx}] SKIP: train_coins={len(tr)} test_coins={len(te)}")
         return None
@@ -346,9 +348,11 @@ def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
     # Null control: the champion on a driftless panel of the same shape.
     # No MTF map exists for synthetic walks, so the gate runs open — the
     # conservative direction for a leak test (more trades, more exposure).
-    null_bars = int((te_hi - te_lo) // DAY)
+    null_bars = int((te_hi - te_lo) // args.step)
     null_coins = null_panel(n_coins=len(te), n_bars=null_bars,
-                            t_lo=te_lo, seed=12345 + fold_idx)
+                            t_lo=te_lo, seed=12345 + fold_idx,
+                            sigma=null_sigma_for_step(args.step),
+                            step=args.step)
     null_rsi = {c: indicators.rsi(a[:, 4]) for c, a in null_coins.items()}
     null_slices = {c: (0, null_bars) for c in null_coins}
     null_test = evaluate_slices(null_coins, null_rsi, None, champ,
@@ -371,23 +375,82 @@ def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
           f"test={te_r['ret']:.4f} gap={te_r['ret'] - t['ret']:+.4f} "
           f"bh={res['bh_mean']:.4f} rand={rand_test:.4f} btc={btc_s} "
           f"null={null_test:+.4f} "
-          f"trades={te_r['trades']} win={te_r['win_coins']:.2f} "
+          f"trades={te_r['trades']} tpc={te_r['trades'] / len(te):.1f} "
+          f"win={te_r['win_coins']:.2f} "
           f"top1={conc[0][1] / tot:.2f}({conc[0][0]}) stab={stab:.3f}")
     print(f"[fold {fold_idx}] genome={gm}")
     return {"test": te_r["ret"], "train": t["ret"], "bh": res["bh_mean"],
             "rand": rand_test, "btc": res["btc"], "coins": len(te),
-            "null": null_test}
+            "null": null_test, "genome": champ,
+            "trades": te_r["trades"], "win": te_r["win_coins"],
+            "fold": [tr_lo, tr_hi, te_lo, te_hi]}
+
+
+def null_sigma_for_step(step):
+    """Driftless-walk sigma scaled to the bar size (sigma ~ sqrt(time)).
+
+    0.02 is the daily scale; hourly bars get 0.02*sqrt(1/24) ~= 0.004 —
+    realistic hourly vol. An unscaled null at hourly scale (≈5x real vol)
+    lets SO ladders harvest noise (+0.036) and misreads as a sim leak.
+    """
+    return 0.02 * (step / 86400) ** 0.5
+
+
+def regime_of(btc_ret, flat_band=0.03):
+    if btc_ret is None:
+        return "n/a"
+    if btc_ret > flat_band:
+        return "up"
+    if btc_ret < -flat_band:
+        return "down"
+    return "flat"
+
+
+def cluster_families(champs, thresh=0.25):
+    """Greedy genome-distance clustering of [(test, genome, seed, fold)].
+
+    Best-first: each champion joins the first family whose representative
+    is within `thresh`, else it founds a new family. Returns families
+    sorted by best member test, each with ranges + robustness (min test).
+    """
+    fams = []
+    for test, genome, seed, fold in sorted(champs, key=lambda t: t[0],
+                                           reverse=True):
+        for fam in fams:
+            if genome_distance(genome, fam["rep"]) < thresh:
+                fam["members"].append((test, genome, seed, fold))
+                break
+        else:
+            fams.append({"rep": genome, "members": [(test, genome, seed, fold)]})
+    out = []
+    for fam in fams:
+        tests = [m[0] for m in fam["members"]]
+        ranges = {}
+        for k in SPACE:
+            vs = [m[1][k] for m in fam["members"]]
+            if isinstance(vs[0], bool) or vs[0] is None or any(v is None for v in vs):
+                ranges[k] = sorted(set(vs), key=str)[:4]
+            else:
+                ranges[k] = (round(min(vs), 4), round(max(vs), 4))
+        out.append({"n": len(fam["members"]), "best": max(tests),
+                    "min": min(tests), "mean": float(np.mean(tests)),
+                    "rep": fam["rep"], "ranges": ranges,
+                    "seeds": sorted(set(m[2] for m in fam["members"])),
+                    "folds": sorted(set(m[3] for m in fam["members"]))})
+    return sorted(out, key=lambda f: f["best"], reverse=True)
 
 
 def run_experiment(args):
     import loader
     import indicators
 
-    coins = loader.load_archive(args.archive, "ONE_DAY")
+    args.step = {"ONE_DAY": 86400, "ONE_HOUR": 3600}[args.timeframe]
+    coins = loader.load_archive(args.archive, args.timeframe)
     rsi_map = {p: indicators.rsi(a[:, 4]) for p, a in coins.items()}
     t_end = max(a[-1, 0] for a in coins.values())
     folds = calendar_folds(t_end, args.folds, args.test_days, args.train_days)
-    print(f"coins={len(coins)} t_end={int(t_end)} folds={len(folds)}")
+    print(f"coins={len(coins)} t_end={int(t_end)} folds={len(folds)} "
+          f"tf={args.timeframe}")
 
     mtf_map = None
     if args.mtf == "hourly":
@@ -397,26 +460,73 @@ def run_experiment(args):
                    for p, a in coins.items() if p in hourly}
         print(f"mtf_coverage={len(mtf_map)}/{len(coins)}")
 
-    results = []
-    for i, f in enumerate(folds):
-        r = run_fold(i, f, coins, rsi_map, mtf_map, args)
-        if r is not None:
-            results.append(r)
-    if not results:
-        print("no scorable folds")
-        return
-    tests = [r["test"] for r in results]
-    print(f"SUMMARY folds={len(results)} test_mean={np.mean(tests):.4f} "
-          f"train_mean={np.mean([r['train'] for r in results]):.4f} "
-          f"bh_mean={np.mean([r['bh'] for r in results]):.4f} "
-          f"rand_mean={np.mean([r['rand'] for r in results]):.4f} "
-          f"null_mean={np.mean([r['null'] for r in results]):+.4f} "
-          f"coins_mean={np.mean([r['coins'] for r in results]):.0f}")
-    for i, r in enumerate(results):
-        btc_s = "n/a" if r['btc'] is None else f"{r['btc']:+.4f}"
-        print(f"  fold {i}: test={r['test']:+.4f} bh={r['bh']:+.4f} "
-              f"rand={r['rand']:+.4f} btc={btc_s} null={r['null']:+.4f} "
-              f"coins={r['coins']}")
+    seeds = [int(s) for s in args.seeds.split(",")] if args.seeds else [args.seed]
+    by_seed = {}
+    for sd in seeds:
+        args.seed = sd
+        results = []
+        for i, f in enumerate(folds):
+            r = run_fold(i, f, coins, rsi_map, mtf_map, args)
+            if r is not None:
+                r["seed"] = sd
+                results.append(r)
+        by_seed[sd] = results
+        tests = [r["test"] for r in results]
+        print(f"[seed {sd}] folds={len(results)} "
+              f"test_mean={np.mean(tests):.4f} min={min(tests):+.4f} "
+              f"null_mean={np.mean([r['null'] for r in results]):+.4f}")
+
+    allres = [r for rs in by_seed.values() for r in rs]
+    tests = [r["test"] for r in allres]
+    print(f"SUMMARY seeds={len(seeds)} folds={len(folds)} "
+          f"test_mean={np.mean(tests):.4f} spread=({min(tests):+.4f},{max(tests):+.4f}) "
+          f"bh_mean={np.mean([r['bh'] for r in allres]):.4f} "
+          f"rand_mean={np.mean([r['rand'] for r in allres]):.4f} "
+          f"null_mean={np.mean([r['null'] for r in allres]):+.4f} "
+          f"coins_mean={np.mean([r['coins'] for r in allres]):.0f} "
+          f"tpc_mean={np.mean([r['trades'] / r['coins'] for r in allres]):.1f}")
+
+    # Per-regime (BTC up/down/flat folds).
+    for reg in ("up", "down", "flat"):
+        rr = [r for r in allres if regime_of(r["btc"]) == reg]
+        if rr:
+            print(f"REGIME {reg}: n={len(rr)} test_mean={np.mean([r['test'] for r in rr]):+.4f} "
+                  f"bh_mean={np.mean([r['bh'] for r in rr]):+.4f} "
+                  f"tpc={np.mean([r['trades'] / r['coins'] for r in rr]):.1f}")
+
+    # Families across folds+seeds; robustness = min test over members.
+    # Representatives are re-scored on every fold's test slices so the
+    # min is over a common fold set, not just the folds they won.
+    champs = [(r["test"], r["genome"], r["seed"], i)
+              for sd, rs in by_seed.items() for i, r in enumerate(rs)]
+    fams = cluster_families(champs)[:5]
+    for j, fam in enumerate(fams):
+        scored = []
+        for f in folds:
+            te = slices_for(coins, f[2], f[3], step=args.step)
+            if te:
+                scored.append(evaluate_slices(coins, rsi_map, mtf_map,
+                                              fam["rep"], te)["ret"])
+        fam["robustness_min"] = min(scored) if scored else None
+        fam["robustness_tests"] = [round(s, 4) for s in scored]
+        print(f"FAMILY {j}: n={fam['n']} best={fam['best']:+.4f} "
+              f"robust_min={fam['robustness_min']:+.4f} "
+              f"seeds={fam['seeds']} folds={fam['folds']} ranges={fam['ranges']}")
+
+    if args.out:
+        import json
+        seeds_pub = {}
+        for sd, rs in by_seed.items():
+            rows = []
+            for r in rs:
+                rows.append({k: v for k, v in r.items() if k != "genome"})
+            seeds_pub[str(sd)] = rows
+        fams_pub = [{k: v for k, v in f.items() if k != "rep"} for f in fams]
+        dump = {"args": vars(args), "t_end": t_end,
+                "seeds": seeds_pub, "families": fams_pub}
+        with open(args.out, "w") as fh:
+            json.dump(dump, fh, default=str)
+        print(f"wrote {args.out}")
 
 
 def main():
@@ -431,6 +541,11 @@ def main():
     ap.add_argument("--train-days", type=int, default=TRAIN_DAYS)
     ap.add_argument("--random", type=int, default=None)
     ap.add_argument("--mtf", choices=["off", "hourly"], default="off")
+    ap.add_argument("--timeframe", choices=["ONE_DAY", "ONE_HOUR"],
+                    default="ONE_DAY")
+    ap.add_argument("--seeds", default=None,
+                    help="comma-separated seeds; overrides --seed")
+    ap.add_argument("--out", default=None, help="JSON dump path for results")
     args = ap.parse_args()
     run_experiment(args)
 
