@@ -242,8 +242,12 @@ async def test_short_entry_signal_opens_short(tmp_path):
     # Bidirectional bot, no position, short signal on. Verified behavior
     # (BOTH sides agree): a short entry surfaces as a buy-side intent
     # carrying a "SHORT entry" reason - the intent schema labels entries
-    # by order side here, not by direction. My first draft asserted
-    # sell/SELL and was wrong; the parity held, the expectation did not.
+    # by order side here, not by direction. Intended, not a shared quirk:
+    # Python _check_base_order_conditions (indicator_based.py:566) returns
+    # (True, amount, "SHORT entry (conditions met)...") via should_buy
+    # (:799-808), and a True there maps to action=buy/side=BUY
+    # (cycle_intents.py:170-174, same as live); direction rides along in
+    # signal_data["direction"] for position creation.
     snapshots, market = cycle_intents.load_fixture("short_entry")
     python = await cycle_intents.python_intents(snapshots, market)
     rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
