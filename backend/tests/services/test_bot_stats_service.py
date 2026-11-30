@@ -97,7 +97,7 @@ class TestFetchPositionPrices:
         Individual tests can opt into the bulk path by patching
         list_products themselves."""
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -126,7 +126,7 @@ class TestFetchPositionPrices:
         coinbase.get_current_price = AsyncMock(return_value=9999.0)  # poisoned
 
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[
                 {"product_id": "BTC-USD", "price": "60000.0"},
@@ -147,7 +147,7 @@ class TestFetchPositionPrices:
         coinbase.get_current_price = AsyncMock(return_value=42.0)
 
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[
                 {"product_id": "BTC-USD", "price": "60000.0"},

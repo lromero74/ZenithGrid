@@ -261,7 +261,7 @@ async def bulk_prices_for_products(product_ids: List[str]) -> Dict[str, float]:
         return {}
 
     try:
-        products = await _pmd.list_products()
+        products = await _pmd.list_products_for_valuation()
     except Exception:
         logger.exception("bulk_prices_for_products: list_products failed")
         return {}
