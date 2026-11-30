@@ -337,7 +337,7 @@ def genome_distance(a, b):
 
 
 def run_fold(fold_idx, fold, coins, rsi_map, mtf_map, args):
-    import indicators
+    import quant_indicators as indicators
 
     tr_lo, tr_hi, te_lo, te_hi = fold
     tr = slices_for(coins, tr_lo, tr_hi, step=args.step)
@@ -445,7 +445,7 @@ def cluster_families(champs, thresh=0.25):
 
 def run_experiment(args):
     import loader
-    import indicators
+    import quant_indicators as indicators
 
     args.step = {"ONE_DAY": 86400, "ONE_HOUR": 3600}[args.timeframe]
     coins = loader.load_archive(args.archive, args.timeframe)

@@ -18,18 +18,19 @@ def _load(name):
     quant_dir = str(ROOT / "scripts" / "research" / "quant")
     if quant_dir not in sys.path:
         sys.path.insert(0, quant_dir)
+    module_name = name if name.startswith("quant_") else f"quant_{name}"
     _spec = importlib.util.spec_from_file_location(
-        f"quant_{name}", ROOT / "scripts" / "research" / "quant" / f"{name}.py"
+        module_name, ROOT / "scripts" / "research" / "quant" / f"{name}.py"
     )
     mod = importlib.util.module_from_spec(_spec)
-    sys.modules[f"quant_{name}"] = mod
+    sys.modules[module_name] = mod
     _spec.loader.exec_module(mod)
     return mod
 
 
 loader = _load("loader")
 sim = _load("sim")
-ind = _load("indicators")
+ind = _load("quant_indicators")
 search = _load("search")
 
 DAY = 86400
@@ -589,3 +590,24 @@ def test_null_panel_driftless_in_price():
     # Opens chain from prior closes (no look-ahead in construction).
     for c in list(coins.values())[:5]:
         assert (c[1:, 1] == c[:-1, 4]).all()
+
+
+def test_quant_sim_imports_with_test_packages_first_on_path():
+    """Regression (T-quant-import-collision): a test package named like a quant
+    module must not shadow it. The subprocess puts backend/tests FIRST on
+    sys.path, the way a full pytest collection does, then imports the quant
+    simulator. Before the fix, sim's bare `indicators` import resolved to the
+    test package backend/tests/indicators and failed.
+    """
+    import os
+    import subprocess
+
+    quant_dir = ROOT / "scripts" / "research" / "quant"
+    tests_dir = ROOT / "backend" / "tests"
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(tests_dir), str(quant_dir)]))
+    proc = subprocess.run(
+        [sys.executable, "-c", "import sim; print('IMPORT_OK')"],
+        cwd=str(ROOT / "backend"), env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert proc.returncode == 0, proc.stderr[-800:]
+    assert "IMPORT_OK" in proc.stdout
