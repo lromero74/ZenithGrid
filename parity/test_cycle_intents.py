@@ -138,3 +138,28 @@ def test_missing_product_set_is_reported():
              "params": {"reason": "x"}}]
     problems = cycle_intents.compare(left, [])
     assert any(p.startswith("SCOPE-SETS-DIFFER") for p in problems), problems
+
+
+def test_rust_bin_rebuilds_on_source_change(tmp_path):
+    # Proves rust_bin() actually rebuilds: without it, a build-if-missing
+    # shortcut lets the harness silently test a STALE binary after Rust
+    # edits (two spurious failures observed). Touches the bin source mtime
+    # into the future so cargo MUST rebuild, asserts the binary got newer,
+    # then restores the mtime so the tree stays clean.
+    import os
+    import time
+
+    root = cycle_intents._HERE.parent
+    src = root / "backend-rs" / "src" / "bin" / "cycle_intents.rs"
+    before = cycle_intents.rust_bin()
+    before_mtime = before.stat().st_mtime
+    orig = src.stat()
+    try:
+        future = time.time() + 30
+        os.utime(src, (future, future))
+        rebuilt = cycle_intents.rust_bin()
+        assert rebuilt == before
+        assert rebuilt.stat().st_mtime > before_mtime, (
+            "binary was not rebuilt after the source changed")
+    finally:
+        os.utime(src, (orig.st_atime, orig.st_mtime))
