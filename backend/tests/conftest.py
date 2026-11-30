@@ -117,19 +117,77 @@ def _network_guard_per_test(request):
         pytest.fail(f"test attempted real network: {', '.join(sorted(set(violations)))}", pytrace=False)
 
 
-@pytest.fixture
-def offline_public_api(monkeypatch):
-    """Stub the public Coinbase request seam so no test reaches the network (F2).
+@pytest.fixture(autouse=True)
+def _isolate_public_product_cache():
+    """Clear the shared 1-hour product caches around every test (order independence).
 
-    Every affected test then sees one deterministic outcome: the public API is
-    unavailable, which is the path the code already takes when DNS fails.
+    The listing and valuation caches are process-global; a warm entry left by an
+    earlier test changes what a later test sees. Clearing before and after makes
+    each test's outcome independent of execution order.
     """
+    import asyncio
+
+    from app.cache import api_cache
+
+    asyncio.run(api_cache.delete_prefix("public_all_products"))
+    yield
+    asyncio.run(api_cache.delete_prefix("public_all_products"))
+
+
+@pytest.fixture
+def public_catalog():
+    """Explicit product prices a test declares (product_id -> price). Empty by default."""
+    return {}
+
+
+def _catalog_product(product_id, price):
+    """A listed product with the fields a real Coinbase product carries."""
+    return {
+        "product_id": product_id, "price": str(price), "status": "online",
+        "trading_disabled": False, "base_min_size": "0.00000001",
+        "base_increment": "0.00000001", "quote_min_size": "1",
+        "quote_increment": "0.01",
+    }
+
+
+@pytest.fixture
+def offline_public_api(monkeypatch, public_catalog):
+    """Deterministic public Coinbase wire at the HTTP client seam (F2).
+
+    The real public client, retries and dead-product classifier all run; only
+    the transport is replaced. Listed products answer with the declared price,
+    unknown products answer 404 NOT_FOUND (so the classifier negative-caches them
+    as dead, exactly as a delisted product), and anything else answers 503. The
+    pooled clients and the dead-product state are reset per test, so no outcome
+    depends on an earlier test or on DNS.
+    """
+    import httpx
+
     from app.coinbase_api import public_market_data as pmd
 
-    async def _offline(*args, **kwargs):
-        raise ConnectionError("public Coinbase API stubbed offline (test)")
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/api/v3/brokerage/market/products":
+            return httpx.Response(200, json={"products": [
+                _catalog_product(pid, price) for pid, price in public_catalog.items()
+            ]}, request=request)
+        if path.startswith("/api/v3/brokerage/market/products/"):
+            pid = path.rsplit("/", 1)[1]
+            if pid in public_catalog:
+                    return httpx.Response(200, json=_catalog_product(pid, public_catalog[pid]),
+                                      request=request)
+            # the retired-product wording observed on prod, naming this product
+            message = f'ProductID "{pid}" could not be found'
+            return httpx.Response(404, json={"error": "NOT_FOUND", "message": message},
+                                  request=request)
+        return httpx.Response(503, json={"error": "OFFLINE"}, request=request)
 
-    monkeypatch.setattr(pmd, "_public_request", _offline)
+    def _client():
+        return httpx.AsyncClient(transport=httpx.MockTransport(_handler), timeout=10.0)
+
+    monkeypatch.setattr(pmd, "_new_public_market_data_client", _client)
+    monkeypatch.setattr(pmd, "_PUBLIC_HTTP_CLIENTS", {})
+    monkeypatch.setattr(pmd, "_DEAD_PRODUCTS", {})
 
 
 @pytest.fixture
