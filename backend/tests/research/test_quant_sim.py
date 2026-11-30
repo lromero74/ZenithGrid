@@ -577,3 +577,15 @@ def test_null_sigma_scales_with_bar_size():
     assert search.null_sigma_for_step(86400) == pytest.approx(0.02)
     assert search.null_sigma_for_step(3600) == pytest.approx(0.02 * (1 / 24) ** 0.5)
     assert search.null_sigma_for_step(900) < search.null_sigma_for_step(3600)
+
+
+def test_null_panel_driftless_in_price():
+    # E[terminal price] == start price: log-mean is -sigma^2/2, not 0
+    # (a zero-mean log walk drifts UP by exp(+sigma^2*T/2) ~= +8% here,
+    # which reads as a false leak). 500 walks pin the sample mean.
+    coins = search.null_panel(n_coins=500, n_bars=400, seed=11)
+    terminals = np.array([a[-1, 4] for a in coins.values()])
+    assert abs(float(np.mean(terminals)) - 100.0) < 5.0
+    # Opens chain from prior closes (no look-ahead in construction).
+    for c in list(coins.values())[:5]:
+        assert (c[1:, 1] == c[:-1, 4]).all()
