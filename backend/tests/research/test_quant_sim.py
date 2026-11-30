@@ -525,3 +525,55 @@ def test_null_panel_driftless_no_edge_leaks():
     fit = search.score_population(coins, rsi_map, None, pop, slices, jobs=1)
     assert float(np.mean(fit)) <= 0.05
     assert float(np.max(fit)) <= 0.25
+
+
+def _hourly_coins(n=500, step=3600, t0=1_700_000_000):
+    t = np.arange(n) * step + t0
+    c = 100.0 + np.arange(n) * 0.05
+    return {"H-USD": np.column_stack(
+        [t, c - 1, c + 2, c - 2, c, np.full(n, 500.0)])}
+
+
+def test_slices_for_hourly_grid():
+    coins = _hourly_coins()
+    sl = search.slices_for(coins, 1_700_000_000 + 100 * 3600,
+                           1_700_000_000 + 200 * 3600, step=3600)
+    assert sl == {"H-USD": (100, 200)}
+    # A daily-grid timestamp is not on the hourly grid of this coin.
+    assert search.slices_for(coins, 1_700_000_001,
+                             1_700_000_001 + 100 * 3600, step=3600) == {}
+    # Coverage: last bar must reach t_hi - step.
+    assert search.slices_for({"H-USD": coins["H-USD"][:150]},
+                             1_700_000_000 + 100 * 3600,
+                             1_700_000_000 + 200 * 3600, step=3600) == {}
+
+
+def test_regime_of_bands():
+    assert search.regime_of(0.10) == "up"
+    assert search.regime_of(-0.10) == "down"
+    assert search.regime_of(0.01) == "flat"
+    assert search.regime_of(-0.029) == "flat"
+    assert search.regime_of(None) == "n/a"
+
+
+def test_cluster_families_groups_and_ranks():
+    g0 = {"rsi_in": 30.0, "tp": 0.05, "n_so": 1, "so_step": 0.05,
+          "so_scale": 1.5, "so_vol": 1.0, "trail": None,
+          "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
+    g1 = dict(g0, tp=0.051)  # near-twin of g0
+    g2 = dict(g0, rsi_in=65.0, tp=0.15, n_so=5, so_step=0.15, so_scale=2.0,
+              trail=0.10, mtf_on=True, mtf_max=60.0)  # far on 8/9 keys
+    champs = [(0.5, g0, 0, 0), (0.4, g1, 1, 1), (0.3, g2, 0, 2)]
+    fams = search.cluster_families(champs, thresh=0.25)
+    assert len(fams) == 2
+    assert fams[0]["n"] == 2 and fams[0]["best"] == 0.5
+    assert fams[0]["min"] == 0.4  # robustness = min over members
+    assert fams[1]["n"] == 1 and fams[1]["best"] == 0.3
+    assert fams[0]["ranges"]["tp"] == (0.05, 0.051)
+    assert fams[0]["seeds"] == [0, 1]
+
+
+def test_null_sigma_scales_with_bar_size():
+    assert search.null_sigma_for_step(86400) == pytest.approx(0.02)
+    assert search.null_sigma_for_step(3600) == pytest.approx(0.02 * (1 / 24) ** 0.5)
+    assert search.null_sigma_for_step(900) < search.null_sigma_for_step(3600)
