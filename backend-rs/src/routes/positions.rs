@@ -110,9 +110,205 @@ async fn get_blacklisted_by_account(
     Ok(Json(json!({"position_ids": ids})))
 }
 
+/// One trades row: (timestamp, side, quote_amount, base_amount, trade_type).
+type ExitProgressTrade = (
+    Option<NaiveDateTime>,
+    Option<String>,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+);
+
+/// One ladder pending_orders row:
+/// (limit_price, base_amount, filled_base_amount, status, created_at, id).
+type LadderRow = (
+    f64,
+    Option<f64>,
+    Option<f64>,
+    Option<String>,
+    NaiveDateTime,
+    i32,
+);
+
+/// GET /api/positions/exit-progress/by-account ->
+/// `position_exit_progress_router.get_positions_exit_progress`: sale-in-progress
+/// per open position of one account ({position_id: ExitProgress}).
+/// Positions with partial_sell chunks since the last buy plus any resting
+/// limit ladder (its steps ride in `ladder_steps`); positions without
+/// progress are omitted. Scoped strictly by account_id (never user_id).
+async fn get_exit_progress_by_account(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    p.finish()?;
+    let account_id = i32::try_from(account_id.expect("validated"))
+        .map_err(|_| ApiError::not_found("Account not found"))?;
+    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
+    if !accessible.contains(&account_id) {
+        return Err(ApiError::not_found("Account not found"));
+    }
+    let positions: Vec<(i32, Option<f64>)> = sqlx::query_as(
+        "SELECT id, total_base_acquired FROM trading.positions \
+         WHERE account_id = $1 AND status = 'open'",
+    )
+    .bind(account_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut out = Map::new();
+    for (pid, total_base) in positions {
+        let remaining = total_base.unwrap_or(0.0);
+        let trades: Vec<ExitProgressTrade> = sqlx::query_as(
+            "SELECT timestamp, side, quote_amount, base_amount, trade_type \
+             FROM trading.trades WHERE position_id = $1 ORDER BY timestamp",
+        )
+        .bind(pid)
+        .fetch_all(&state.db)
+        .await?;
+        let mut progress = progress_from_trades(&trades, remaining)?;
+        let steps = ladder_steps(&state, pid).await?;
+        if progress.is_none() && !steps.is_empty() {
+            // Ladder resting, nothing sold yet: still a sale in progress.
+            let placed_at = steps[0]["created_at"].as_str().unwrap_or_default();
+            progress = Some(json!({
+                "sold_base": 0.0,
+                "chunks": 0,
+                "avg_price": 0.0,
+                "remaining_base": remaining,
+                "started_at": placed_at,
+                "last_chunk_at": placed_at,
+                "is_dust_remainder": false,
+            }));
+        }
+        let Some(mut body) = progress else { continue };
+        body["ladder_steps"] = Value::Array(steps);
+        out.insert(pid.to_string(), body);
+    }
+    Ok(Json(Value::Object(out)))
+}
+
+/// Latest ladder generation for a position, hidden when every step was
+/// abandoned (all cancelled with zero fills); sorted by price. Mirrors
+/// `trading_engine.ladder_exit.get_ladder_steps`.
+async fn ladder_steps(state: &AppState, position_id: i32) -> ApiResult<Vec<Value>> {
+    let rows: Vec<LadderRow> = sqlx::query_as(
+        "SELECT limit_price, base_amount, filled_base_amount, status, created_at, id \
+         FROM trading.pending_orders WHERE position_id = $1 AND trade_type LIKE 'ladder_step%' \
+         ORDER BY created_at DESC, id DESC",
+    )
+    .bind(position_id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(render_ladder_steps(&rows))
+}
+
+/// Pure sale-in-progress math over timestamp-ordered trades. Mirrors
+/// `get_exit_progress` with `min_base=None` (is_dust_remainder False).
+/// (timestamp, side, quote_amount, base_amount, trade_type).
+fn progress_from_trades(trades: &[ExitProgressTrade], remaining: f64) -> ApiResult<Option<Value>> {
+    let mut last_buy: Option<NaiveDateTime> = None;
+    for (ts, side, _, _, _) in trades {
+        if side.as_deref() == Some("buy") {
+            let t = ts.ok_or_else(|| ApiError::internal("null trade timestamp"))?;
+            if last_buy.is_none_or(|b| t > b) {
+                last_buy = Some(t);
+            }
+        }
+    }
+    let mut sold = 0.0;
+    let mut quote = 0.0;
+    let mut chunks = 0;
+    let mut started_at: Option<NaiveDateTime> = None;
+    let mut last_chunk_at: Option<NaiveDateTime> = None;
+    for (ts, _, q, b, tt) in trades {
+        if tt.as_deref() != Some("partial_sell") {
+            continue;
+        }
+        if last_buy.is_some_and(|lb| ts.is_none_or(|t| t <= lb)) {
+            continue;
+        }
+        sold += b.unwrap_or(0.0);
+        quote += q.unwrap_or(0.0);
+        chunks += 1;
+        if let Some(t) = ts {
+            if started_at.is_none() {
+                started_at = Some(*t);
+            }
+            last_chunk_at = Some(*t);
+        }
+    }
+    if chunks == 0 {
+        return Ok(None);
+    }
+    // A counted chunk without a timestamp fails validation in Python (500).
+    let started_at = started_at.ok_or_else(|| ApiError::internal("null chunk timestamp"))?;
+    let last_chunk_at = last_chunk_at.ok_or_else(|| ApiError::internal("null chunk timestamp"))?;
+    Ok(Some(json!({
+        "sold_base": sold,
+        "chunks": chunks,
+        "avg_price": if sold > 0.0 { quote / sold } else { 0.0 },
+        "remaining_base": remaining,
+        "started_at": isoformat(&started_at),
+        "last_chunk_at": isoformat(&last_chunk_at),
+        "is_dust_remainder": false,
+    })))
+}
+
+/// Pure ladder shaping: latest generation only, abandoned generations hidden,
+/// sorted by price. Input rows are (price, base, filled, status, created_at, id).
+fn render_ladder_steps(rows: &[LadderRow]) -> Vec<Value> {
+    if rows.is_empty() {
+        return vec![];
+    }
+    let latest = rows[0].4;
+    let mut batch: Vec<Value> = rows
+        .iter()
+        .filter(|r| r.4 == latest)
+        .map(|(price, base, filled, status, _, _)| {
+            let st = match status.as_deref() {
+                Some("filled") => "filled",
+                Some(s)
+                    if ["canceled", "cancelled", "expired", "failed", "orphaned"].contains(&s) =>
+                {
+                    "cancelled"
+                }
+                _ => "placed",
+            };
+            // NOTE: no created_at — LadderStep has no such field and
+            // pydantic v2 drops it on validation.
+            json!({
+                "price": price,
+                "base_size": base.unwrap_or(0.0),
+                "filled_base": filled.unwrap_or(0.0),
+                "status": st,
+            })
+        })
+        .collect();
+    if batch
+        .iter()
+        .all(|s| s["status"] == "cancelled" && s["filled_base"].as_f64().unwrap_or(-1.0) == 0.0)
+    {
+        return vec![];
+    }
+    batch.sort_by(|a, b| {
+        a["price"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .partial_cmp(&b["price"].as_f64().unwrap_or(0.0))
+            .unwrap_or(Ordering::Equal)
+    });
+    batch
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/positions/", get(get_positions))
+        .route(
+            "/api/positions/exit-progress/by-account",
+            get(get_exit_progress_by_account),
+        )
         .route("/api/positions/ai-opinions", get(get_ai_opinions))
         .route(
             "/api/positions/blacklisted/by-account",
@@ -3640,5 +3836,147 @@ mod page_summary_tests {
                 .get_body(&portfolio_cache::positions_summary_key(910, 8))
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod exit_progress_tests {
+    use super::*;
+
+    fn dt(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap()
+    }
+
+    fn trade(ts: &str, side: &str, quote: f64, base: f64, tt: &str) -> ExitProgressTrade {
+        (
+            Some(dt(ts)),
+            Some(side.to_string()),
+            Some(quote),
+            Some(base),
+            Some(tt.to_string()),
+        )
+    }
+
+    #[test]
+    fn progress_sums_chunks_since_last_buy() {
+        // Mirrors seeded position 108: one buy, two partial sells after it.
+        let trades = vec![
+            trade("2026-09-04 10:00:00", "buy", 60.0, 2.0, "initial"),
+            trade("2026-09-04 12:00:00", "sell", 16.5, 0.5, "partial_sell"),
+            trade("2026-09-04 13:00:00", "sell", 17.0, 0.5, "partial_sell"),
+        ];
+        let got = progress_from_trades(&trades, 2.0).unwrap().unwrap();
+        assert_eq!(got["sold_base"], json!(1.0));
+        assert_eq!(got["chunks"], json!(2));
+        assert_eq!(got["avg_price"], json!(33.5));
+        assert_eq!(got["remaining_base"], json!(2.0));
+        assert_eq!(got["started_at"], json!("2026-09-04T12:00:00"));
+        assert_eq!(got["last_chunk_at"], json!("2026-09-04T13:00:00"));
+        assert_eq!(got["is_dust_remainder"], json!(false));
+    }
+
+    #[test]
+    fn progress_ignores_sells_before_last_buy() {
+        let trades = vec![
+            trade("2026-09-04 09:00:00", "sell", 10.0, 1.0, "partial_sell"),
+            trade("2026-09-04 10:00:00", "buy", 60.0, 2.0, "initial"),
+            trade("2026-09-04 12:00:00", "sell", 16.5, 0.5, "partial_sell"),
+        ];
+        let got = progress_from_trades(&trades, 2.0).unwrap().unwrap();
+        assert_eq!(got["chunks"], json!(1));
+        assert_eq!(got["sold_base"], json!(0.5));
+    }
+
+    #[test]
+    fn progress_none_without_chunks() {
+        let trades = vec![trade("2026-09-04 10:00:00", "buy", 60.0, 2.0, "initial")];
+        assert!(progress_from_trades(&trades, 2.0).unwrap().is_none());
+        assert!(progress_from_trades(&[], 0.0).unwrap().is_none());
+    }
+
+    #[test]
+    fn ladder_renders_latest_generation_sorted() {
+        let t0 = dt("2026-09-01 12:00:00");
+        let t1 = dt("2026-09-02 12:00:00");
+        // DESC input order (rows[0] is the latest generation).
+        let rows = vec![
+            // latest generation, unsorted input
+            (
+                36.0,
+                Some(1.0),
+                Some(0.0),
+                Some("pending".to_string()),
+                t1,
+                3,
+            ),
+            (
+                35.0,
+                Some(1.0),
+                Some(0.0),
+                Some("pending".to_string()),
+                t1,
+                2,
+            ),
+            // older generation: ignored even though partially filled
+            (
+                30.0,
+                Some(1.0),
+                Some(0.5),
+                Some("placed".to_string()),
+                t0,
+                1,
+            ),
+        ];
+        let steps = render_ladder_steps(&rows);
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["price"], json!(35.0));
+        assert_eq!(steps[1]["price"], json!(36.0));
+        assert_eq!(steps[0]["status"], json!("placed"));
+        // No created_at: LadderStep has no such field (pydantic drops it).
+        assert!(steps[0].get("created_at").is_none());
+    }
+
+    #[test]
+    fn ladder_hides_abandoned_generation() {
+        let t0 = dt("2026-09-01 12:00:00");
+        let rows = vec![
+            (
+                27.0,
+                Some(1.0),
+                Some(0.0),
+                Some("cancelled".to_string()),
+                t0,
+                1,
+            ),
+            (
+                28.0,
+                Some(1.0),
+                Some(0.0),
+                Some("expired".to_string()),
+                t0,
+                2,
+            ),
+        ];
+        assert!(render_ladder_steps(&rows).is_empty());
+        // A partial fill rescues the generation from the hide rule.
+        let rows = vec![
+            (
+                27.0,
+                Some(1.0),
+                Some(0.5),
+                Some("cancelled".to_string()),
+                t0,
+                1,
+            ),
+            (
+                28.0,
+                Some(1.0),
+                Some(0.0),
+                Some("cancelled".to_string()),
+                t0,
+                2,
+            ),
+        ];
+        assert_eq!(render_ladder_steps(&rows).len(), 2);
     }
 }
