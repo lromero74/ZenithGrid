@@ -88,6 +88,15 @@ describe('PriceBarEffectsSettings', () => {
     expect(getPriceBarEffects().heat).toBe(55)
     expect(getPriceBarEffects().flameHeight).toBe(6)
   })
+  test('reset button is labelled honestly and its tooltip says the on/off choice is kept', () => {
+    render(<PriceBarEffectsSettings />)
+    fireEvent.click(screen.getByRole('switch', { name: 'Advanced price-bar effects' }))
+    const btn = screen.getByTestId('reset-to-defaults-button')
+    expect(btn).toHaveTextContent('Reset effect settings')
+    expect(btn).not.toHaveTextContent('Reset to defaults')
+    expect(btn).toHaveAttribute('title', 'Restores the defaults; your on/off choice is kept')
+  })
+
   test('reset button resets all settings to defaults except enabled flag', () => {
     render(<PriceBarEffectsSettings />)
     fireEvent.click(screen.getByRole('switch', { name: 'Advanced price-bar effects' }))
