@@ -116,3 +116,52 @@ export function DriftLimitsEditor({ over, under, threshold, disabled, onChange, 
     </div>
   );
 }
+
+interface DriftControlsProps {
+  threshold: number;
+  over: number | null;
+  under: number | null;
+  disabled: boolean;
+  onThresholdChange: (threshold: number) => void;
+  onPatch: (patch: DriftLimitsPatch) => void;
+  onClear: () => void;
+}
+
+// The original threshold slider (applies to both sides), with the optional separate limits beneath it.
+export function DriftControls({
+  threshold, over, under, disabled, onThresholdChange, onPatch, onClear,
+}: DriftControlsProps) {
+  return (
+    <div className="space-y-3">
+      <div>
+        <label htmlFor="drift-threshold" className="block text-sm font-medium text-slate-300 mb-1">
+          Drift threshold (applies to both unless overridden below)
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            id="drift-threshold"
+            type="range"
+            min="1"
+            max="10"
+            value={threshold}
+            onChange={(e) => onThresholdChange(parseInt(e.target.value, 10))}
+            disabled={disabled}
+            className="flex-1 h-2 bg-slate-600 rounded-lg appearance-none cursor-pointer accent-slate-400"
+          />
+          <span className="text-sm text-white font-mono w-8 text-right">{threshold}%</span>
+        </div>
+      </div>
+      <div>
+        <p className="text-sm font-medium text-slate-300 mb-2">Optional: separate limits</p>
+        <DriftLimitsEditor
+          over={over}
+          under={under}
+          threshold={threshold}
+          disabled={disabled}
+          onChange={onPatch}
+          onClear={onClear}
+        />
+      </div>
+    </div>
+  );
+}
