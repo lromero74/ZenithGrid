@@ -42,6 +42,7 @@ pub mod system;
 pub mod telegram;
 pub mod templates;
 pub mod tournaments;
+pub mod untradable;
 pub mod users;
 
 pub fn router() -> Router<AppState> {
@@ -80,6 +81,7 @@ pub fn router() -> Router<AppState> {
         .merge(users::router())
         .merge(templates::router())
         .merge(tournaments::router())
+        .merge(untradable::router())
         .fallback(unrouted)
         .method_not_allowed_fallback(method_not_allowed)
         // Inner (runs after routing): records server timings keyed by the

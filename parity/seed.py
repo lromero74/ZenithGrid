@@ -427,6 +427,41 @@ async def _populate(url: str) -> None:
             "UPDATE trading.pending_orders SET reprice_count = 1 WHERE id = 1",
             # Minimum-mode exit conditions currently met (drives the UI TP glow).
             "UPDATE trading.positions SET tp_condition_armed = true WHERE id = 101",
+            # Exit-progress fixtures (T-rust-batch-a2): 108 has partial_sell
+            # chunks plus a live ladder generation; 109 has only an abandoned
+            # (all-cancelled) ladder and stays omitted. Ids 10+ are free
+            # (sequences restart at 1000 below).
+            "INSERT INTO trading.positions (id, bot_id, account_id, user_id, user_attempt_number, "
+            "user_deal_number, product_id, status, opened_at, closed_at, direction, exchange_type, "
+            "strategy_config_snapshot, initial_quote_balance, max_quote_allowed, total_quote_spent, "
+            "total_base_acquired, average_buy_price, sell_price, total_quote_received, profit_quote, "
+            "profit_percentage, btc_usd_price_at_open, btc_usd_price_at_close, profit_usd, "
+            "last_error_message, last_error_timestamp, notes, closing_via_limit, limit_close_order_id, "
+            "exit_reason, entry_fees_quote, exit_fees_quote, exit_source, execution_override, safety_order_plan) "
+            "VALUES "
+            f"(108, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 5, NULL, 'NEAR-USD', 'open', "
+            "'2026-09-04 10:00:00', NULL, 'long', 'cex', '{}', 100.0, 100.0, 60.0, 2.0, 30.0, NULL, NULL, "
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, 0.0, 0.0, NULL, NULL, NULL), "
+            f"(109, {USER_BOT}, {USER_ACCOUNT}, {USER_ID}, 6, NULL, 'APT-USD', 'open', "
+            "'2026-09-04 11:00:00', NULL, 'long', 'cex', '{}', 50.0, 50.0, 50.0, 1.0, 25.0, NULL, NULL, "
+            "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, 0.0, 0.0, NULL, NULL, NULL)",
+            "INSERT INTO trading.trades (id, position_id, timestamp, side, quote_amount, base_amount, price, "
+            "trade_type, order_id, dca_levels, fee_quote) VALUES "
+            "(10, 108, '2026-09-04 10:00:00', 'buy', 60.0, 2.0, 30.0, 'initial', 'o10', 1, 0.1), "
+            "(11, 108, '2026-09-04 12:00:00', 'sell', 16.5, 0.5, 33.0, 'partial_sell', 'o11', 1, 0.02), "
+            "(12, 108, '2026-09-04 13:00:00', 'sell', 17.0, 0.5, 34.0, 'partial_sell', 'o12', 1, 0.02)",
+            "INSERT INTO trading.pending_orders (id, position_id, bot_id, order_id, product_id, side, order_type, "
+            "limit_price, quote_amount, base_amount, trade_type, status, created_at, filled_base_amount, "
+            "remaining_base_amount, reserved_amount_quote, reserved_amount_base, time_in_force, is_manual, "
+            "is_post_only) VALUES "
+            f"(10, 108, {USER_BOT}, 'LAD-1', 'NEAR-USD', 'SELL', 'limit', 35.0, 35.0, 1.0, 'ladder_step_1', "
+            f"'pending', '{T0}', 0.0, 1.0, 0.0, 0.0, 'GTC', false, false), "
+            f"(11, 108, {USER_BOT}, 'LAD-2', 'NEAR-USD', 'SELL', 'limit', 36.0, 36.0, 1.0, 'ladder_step_2', "
+            f"'pending', '{T0}', 0.0, 1.0, 0.0, 0.0, 'GTC', false, false), "
+            f"(12, 109, {USER_BOT}, 'LAD-3', 'APT-USD', 'SELL', 'limit', 27.0, 27.0, 1.0, 'ladder_step_1', "
+            f"'cancelled', '{T0}', 0.0, 1.0, 0.0, 0.0, 'GTC', false, false), "
+            f"(13, 109, {USER_BOT}, 'LAD-4', 'APT-USD', 'SELL', 'limit', 28.0, 28.0, 1.0, 'ladder_step_2', "
+            f"'cancelled', '{T0}', 0.0, 1.0, 0.0, 0.0, 'GTC', false, false)",
             # Soft-block by_pair fixtures (account 1, enabled N=2): in-window
             # closes with a tie (BTC/SOL at -5.0), a NULL-profit close (XRP ->
             # 0.0), rounding cases (ETH/DOGE), and a stale close (AVAX, 40d,
