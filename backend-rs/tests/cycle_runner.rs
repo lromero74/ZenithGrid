@@ -151,30 +151,26 @@ fn cycle_runner_source_has_no_write_or_network_surface() {
 }
 
 #[tokio::test]
-async fn missing_balance_falls_back_to_zero_explicitly() {
-    // Documents the current choice: a market snapshot without this
-    // account's balance evaluates with 0.0 rather than refusing. If the
-    // fallback ever changes (or should become a refusal), this pins it.
+async fn missing_balance_is_an_explicit_error_intent() {
+    // A market snapshot without this account's balance must not silently
+    // evaluate on a zero balance (that flipped the golden buy into a TP
+    // sell at 2400%): it is an explicit inputs error instead.
     let pg = seeded_pool().await;
     let snap = load_cycle_snapshot(&pg.pool, 7).await.unwrap();
     let mut market = market();
     market.balances.remove(&7);
-    let reports = run_cycle(&[snap], &market).expect("runs with zero balance");
+    let reports = run_cycle(&[snap], &market).expect("tick still completes");
     let intents = intents_json(&reports[0]);
-    // Pinned exactly: with no balance the same position flips from the
-    // golden buy into a TP sell (note the outsized percent — computed off
-    // a zero balance). This documents the fallback; whether a missing
-    // balance should instead refuse the tick is an open design question.
     assert_eq!(
         intents,
         serde_json::json!([{
-            "action": "sell",
+            "action": "error",
             "account_id": 7,
             "bot_id": 70,
             "position_id": 700,
             "product_id": "ETH-USD",
-            "side": "SELL",
-            "params": {"reason": "Take profit target reached (net of fees): 2400.00%"}
+            "side": null,
+            "params": {"kind": "inputs", "detail": "no balance for account"}
         }])
     );
 }

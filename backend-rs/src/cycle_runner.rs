@@ -145,17 +145,24 @@ fn evaluate_one(
             params: json!({"kind": "scope", "detail": "no market price for product"}),
         };
     };
+    let Some(balance) = market.balances.get(&cycle.account_id).copied() else {
+        return CycleIntent {
+            action: "error".to_string(),
+            account_id: cycle.account_id,
+            bot_id,
+            position_id,
+            product_id: product_id.to_string(),
+            side: None,
+            params: json!({"kind": "inputs", "detail": "no balance for account"}),
+        };
+    };
     let mut snapshot = CapturedDecisionSnapshot {
         account_id: cycle.account_id,
         bot_id,
         product_id: product_id.to_string(),
         signal_data: Map::new(),
         inputs: market.signal_inputs.clone(),
-        balance: market
-            .balances
-            .get(&cycle.account_id)
-            .copied()
-            .unwrap_or(0.0),
+        balance,
         current_price: price,
         now_epoch: market.now_epoch,
     };
