@@ -103,6 +103,35 @@ _threading.excepthook = _thread_excepthook
 # Rate-limiter DB isolation
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _network_guard_per_test(request):
+    """Fail a test that made a real outbound call, even if the code swallowed the error."""
+    config = request.config
+    config._zg_net_allowed[0] = request.node.get_closest_marker("allow_network") is not None
+    config._zg_net_violations.clear()
+    yield
+    config._zg_net_allowed[0] = False
+    violations = list(config._zg_net_violations)
+    config._zg_net_violations.clear()
+    if violations:
+        pytest.fail(f"test attempted real network: {', '.join(sorted(set(violations)))}", pytrace=False)
+
+
+@pytest.fixture
+def offline_public_api(monkeypatch):
+    """Stub the public Coinbase request seam so no test reaches the network (F2).
+
+    Every affected test then sees one deterministic outcome: the public API is
+    unavailable, which is the path the code already takes when DNS fails.
+    """
+    from app.coinbase_api import public_market_data as pmd
+
+    async def _offline(*args, **kwargs):
+        raise ConnectionError("public Coinbase API stubbed offline (test)")
+
+    monkeypatch.setattr(pmd, "_public_request", _offline)
+
+
 @pytest.fixture
 def gc_paused():
     """Pause the cyclic GC for a timing-budget test.
@@ -229,10 +258,65 @@ def _is_postgres_url(url: str) -> bool:
     return "postgresql" in url or "postgres" in url
 
 
+NET_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0", ""})
+
+
+def _is_ip_literal(host) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(str(host))
+    except ValueError:
+        return False
+    return True
+
+
+def _guard_host_allowed(host) -> bool:
+    if host is None or isinstance(host, int):
+        return True
+    return str(host).lower() in NET_ALLOWED_HOSTS
+
+
+def _install_network_guard(config):
+    """Make outbound non-loopback calls fail loudly and get recorded per test (F2)."""
+    import socket
+
+    config._zg_net_violations = []
+    config._zg_net_allowed = [False]
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+
+    def _record(host):
+        config._zg_net_violations.append(str(host))
+        return RuntimeError(f"test attempted real network: {host}")
+
+    def guarded_getaddrinfo(host, port, *args, **kwargs):
+        # An IP literal resolves locally (no DNS); only names can leave the machine.
+        if config._zg_net_allowed[0] or _guard_host_allowed(host) or _is_ip_literal(host):
+            return real_getaddrinfo(host, port, *args, **kwargs)
+        raise _record(host)
+
+    def guarded_connect(self, address):
+        if (config._zg_net_allowed[0] or self.family == socket.AF_UNIX
+                or not isinstance(address, tuple) or _guard_host_allowed(address[0])):
+            return real_connect(self, address)
+        raise _record(address[0])
+
+    socket.getaddrinfo = guarded_getaddrinfo
+    socket.socket.connect = guarded_connect
+    config._zg_net_restore = (real_getaddrinfo, real_connect)
+
+
 def pytest_configure(config):
     """Print which database backend the production app uses vs. the test fixture."""
     import os
     from app.config import settings
+
+    config.addinivalue_line(
+        "markers",
+        "allow_network: test may reach a non-loopback host (opt-out of the network guard)",
+    )
+    _install_network_guard(config)
 
     test_db_url = os.environ.get("TEST_DATABASE_URL", "")
     if test_db_url and _is_postgres_url(test_db_url):

@@ -18,6 +18,7 @@ from app.trading_engine.signal_processor import (
 )
 from app.trading_engine.signal_processor.buy_decision import _decide_buy
 from app.trading_engine.trade_context import TradeContext
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 # ---------------------------------------------------------------------------

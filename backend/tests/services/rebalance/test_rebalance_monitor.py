@@ -8,6 +8,7 @@ and the rebalance monitor lifecycle.
 import pytest
 from app.utils.timeutil import utcnow
 from unittest.mock import AsyncMock, MagicMock, patch
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 @pytest.fixture(autouse=True)
