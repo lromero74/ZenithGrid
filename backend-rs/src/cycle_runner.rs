@@ -160,7 +160,11 @@ fn evaluate_one(
     // signal_data["price"]; mirror it here so evaluators never silently
     // run at price 0. setdefault (not overwrite): an explicit fixture
     // value wins, which keeps missing-price tests expressible.
-    let mut signal_data = Map::new();
+    // NOTE: market.signal_inputs is one global map applied to EVERY product
+    // in this cycle. That is a harness simplification: live, each product
+    // gets its own fetched signal set. Fixtures with >1 product and
+    // product-specific signals would need a per-product map here.
+    let mut signal_data = market.signal_inputs.clone();
     signal_data
         .entry("price".to_string())
         .or_insert(json!(price));
