@@ -384,6 +384,8 @@ class TestPortfolioCompositionView:
         account.rebalance_target_eth_pct = 0.0
         account.rebalance_target_usdc_pct = 50.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 1.0
         account.min_balance_usd = 50.0
         account.min_balance_btc = 0.0
@@ -485,6 +487,8 @@ class TestPortfolioCompositionView:
         account.rebalance_target_eth_pct = 0.0
         account.rebalance_target_usdc_pct = 0.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 5.0
         account.min_balance_usd = 0.0
         account.min_balance_btc = 0.0
@@ -643,6 +647,8 @@ class TestRebalanceMonitorProcess:
         account.rebalance_target_eth_pct = 20.0
         account.rebalance_target_usdc_pct = 0.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 5.0
         account.min_balance_usd = 0.0
         account.min_balance_btc = 0.0
@@ -701,6 +707,8 @@ class TestRebalanceMonitorProcess:
         account.rebalance_target_eth_pct = 33.0
         account.rebalance_target_usdc_pct = 0.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.min_balance_usd = 0.0
         account.min_balance_btc = 0.0
         account.min_balance_eth = 0.0
@@ -757,6 +765,8 @@ class TestRebalanceMonitorProcess:
         account.rebalance_target_eth_pct = 0.0    # Must stay 0, not default to 33
         account.rebalance_target_usdc_pct = 0.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 0.0     # Must stay 0, not default
         account.min_balance_usd = 10.0
         account.min_balance_btc = 0.0
@@ -1562,6 +1572,8 @@ class TestConvertCurrency:
         target.rebalance_target_eth_pct = 0.0
         target.rebalance_target_usdc_pct = 0.0
         target.rebalance_drift_threshold_pct = 2.0
+        target.rebalance_drift_over_pct = None  # legacy: use the threshold
+        target.rebalance_drift_under_pct = None
         target.rebalance_min_trade_pct = 2.0
         target.min_balance_usd = 0.0
         target.min_balance_btc = 0.0
@@ -1845,6 +1857,8 @@ class TestRebalancerProtectsPositionCoins:
         account.rebalance_target_eth_pct = 0.0
         account.rebalance_target_usdc_pct = 0.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 1.0
         account.min_balance_usd = 0.0
         account.min_balance_btc = 0.0
@@ -2297,6 +2311,8 @@ class TestRebalancerRespectsOpenPositions:
         account.rebalance_target_eth_pct = 0.0
         account.rebalance_target_usdc_pct = 100.0
         account.rebalance_drift_threshold_pct = 5.0
+        account.rebalance_drift_over_pct = None  # legacy: use the threshold
+        account.rebalance_drift_under_pct = None
         account.rebalance_min_trade_pct = 1.0
         account.min_balance_usd = 0.0
         account.min_balance_btc = 0.0

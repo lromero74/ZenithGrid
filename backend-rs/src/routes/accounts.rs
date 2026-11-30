@@ -146,6 +146,7 @@ const ACCOUNT_COLUMNS: &str = "a.id, a.user_id, a.name, a.type, a.is_default, a.
      a.auto_buy_usdt_enabled, a.auto_buy_usdt_min, a.rebalance_enabled, \
      a.rebalance_target_usd_pct, a.rebalance_target_btc_pct, a.rebalance_target_eth_pct, \
      a.rebalance_target_usdc_pct, a.rebalance_target_usdt_pct, a.rebalance_drift_threshold_pct, \
+     a.rebalance_drift_over_pct, a.rebalance_drift_under_pct, \
      a.rebalance_check_interval_minutes, a.rebalance_min_trade_pct, a.min_balance_usd, \
      a.min_balance_btc, a.min_balance_eth, a.min_balance_usdc, a.min_balance_usdt, \
      a.dust_sweep_enabled, a.dust_sweep_threshold_usd, a.dust_last_sweep_at, \
@@ -194,6 +195,8 @@ struct AccountRow {
     rebalance_target_usdc_pct: Option<f64>,
     rebalance_target_usdt_pct: Option<f64>,
     rebalance_drift_threshold_pct: Option<f64>,
+    rebalance_drift_over_pct: Option<f64>,
+    rebalance_drift_under_pct: Option<f64>,
     rebalance_check_interval_minutes: Option<i32>,
     rebalance_min_trade_pct: Option<f64>,
     min_balance_usd: Option<f64>,
@@ -1557,6 +1560,16 @@ async fn get_rebalance_settings(
     p.finish()?;
     let a = accessible_account(&state, user.user.id, account_id_i32(id)?).await?;
     Ok(Json(json!({
+        "drift_over_pct": a.rebalance_drift_over_pct,
+        "drift_under_pct": a.rebalance_drift_under_pct,
+        "drift_over_effective": drift_effective(
+            a.rebalance_drift_over_pct,
+            a.rebalance_drift_threshold_pct,
+        ),
+        "drift_under_effective": drift_effective(
+            a.rebalance_drift_under_pct,
+            a.rebalance_drift_threshold_pct,
+        ),
         "enabled": a.rebalance_enabled.unwrap_or(false),
         "target_usd_pct": a.rebalance_target_usd_pct.unwrap_or(34.0),
         "target_btc_pct": a.rebalance_target_btc_pct.unwrap_or(33.0),
@@ -2274,13 +2287,14 @@ async fn create_account(
          rebalance_target_usd_pct, rebalance_target_btc_pct, rebalance_target_eth_pct, \
          rebalance_target_usdc_pct, rebalance_target_usdt_pct, min_balance_usd, \
          min_balance_btc, min_balance_eth, min_balance_usdc, min_balance_usdt, \
-         rebalance_drift_threshold_pct, rebalance_check_interval_minutes, \
+         rebalance_drift_threshold_pct, rebalance_drift_over_pct, rebalance_drift_under_pct, \
+         rebalance_check_interval_minutes, \
          rebalance_min_trade_usd, rebalance_min_trade_pct, dust_sweep_enabled, \
          dust_sweep_threshold_usd, speculative_allocation_pct, is_paper_trading, \
          default_leverage, margin_type, created_at, updated_at) \
          VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
          $15, $16, $17, false, 5, 'market', false, 10.0, false, 10.0, false, 10.0, \
-         false, 34.0, 33.0, 33.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, 60, \
+         false, 34.0, 33.0, 33.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0, NULL, NULL, 60, \
          50.0, 2.0, false, 0.0, 0.0, false, 1, 'CROSS', \
          (now() AT TIME ZONE 'utc'), (now() AT TIME ZONE 'utc')) \
          RETURNING id",
@@ -2740,6 +2754,19 @@ async fn update_auto_buy_settings(
     })))
 }
 
+/// Effective drift limit: the per-direction override wins when present
+/// (even 0.0); otherwise the legacy threshold, where Python's `or` sends
+/// both None and 0.0 to the 5.0 default.
+fn drift_effective(override_pct: Option<f64>, threshold_pct: Option<f64>) -> f64 {
+    match override_pct {
+        Some(v) => v,
+        None => match threshold_pct {
+            Some(t) if t != 0.0 => t,
+            _ => 5.0,
+        },
+    }
+}
+
 /// `build_rebalance_settings_response` JSON (`or` vs `is not None` defaults
 /// mirrored exactly: only min_trade_pct keeps a stored 0.0).
 fn rebalance_response_json(a: &AccountRow) -> Value {
@@ -2748,6 +2775,16 @@ fn rebalance_response_json(a: &AccountRow) -> Value {
         _ => d,
     };
     json!({
+        "drift_over_pct": a.rebalance_drift_over_pct,
+        "drift_under_pct": a.rebalance_drift_under_pct,
+        "drift_over_effective": drift_effective(
+            a.rebalance_drift_over_pct,
+            a.rebalance_drift_threshold_pct,
+        ),
+        "drift_under_effective": drift_effective(
+            a.rebalance_drift_under_pct,
+            a.rebalance_drift_threshold_pct,
+        ),
         "enabled": a.rebalance_enabled.unwrap_or(false),
         "target_usd_pct": a.rebalance_target_usd_pct.unwrap_or(34.0),
         "target_btc_pct": a.rebalance_target_btc_pct.unwrap_or(33.0),
@@ -2783,6 +2820,17 @@ async fn update_rebalance_settings(
     let id = p.path_int("account_id", &raw_id);
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
+    // `clear_drift_*` are non-optional bools in Python (default False), so
+    // an explicit null is a 422 there — unlike every other optional flag
+    // here, which treats null as absent.
+    if let Some(o) = obj.as_ref() {
+        for name in ["clear_drift_over_pct", "clear_drift_under_pct"] {
+            if matches!(o.get(name), Some(Value::Null)) {
+                errors.push(json!({"type": "bool_type", "loc": ["body", name],
+                    "msg": "Input should be a valid boolean", "input": Value::Null}));
+            }
+        }
+    }
     let (
         enabled,
         t_usd,
@@ -2791,6 +2839,10 @@ async fn update_rebalance_settings(
         t_usdc,
         t_usdt,
         drift,
+        drift_over,
+        drift_under,
+        clear_drift_over,
+        clear_drift_under,
         interval,
         min_trade,
         mb_usd,
@@ -2801,6 +2853,7 @@ async fn update_rebalance_settings(
     ) = match &obj {
         None => (
             None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            None, None, None, None,
         ),
         Some(o) => (
             jbody::opt_bool_present(&mut errors, o, "enabled"),
@@ -2810,6 +2863,10 @@ async fn update_rebalance_settings(
             jbody::opt_float_present(&mut errors, o, "target_usdc_pct", Some(0.0), Some(100.0)),
             jbody::opt_float_present(&mut errors, o, "target_usdt_pct", Some(0.0), Some(100.0)),
             jbody::opt_float_present(&mut errors, o, "drift_threshold_pct", Some(1.0), Some(10.0)),
+            jbody::opt_float_present(&mut errors, o, "drift_over_pct", Some(0.0), Some(100.0)),
+            jbody::opt_float_present(&mut errors, o, "drift_under_pct", Some(0.0), Some(100.0)),
+            jbody::opt_bool_present(&mut errors, o, "clear_drift_over_pct"),
+            jbody::opt_bool_present(&mut errors, o, "clear_drift_under_pct"),
             jbody::opt_int_present(
                 &mut errors,
                 o,
@@ -2916,6 +2973,32 @@ async fn update_rebalance_settings(
             .execute(&state.db)
             .await?;
     }
+    // Clear wins over set (mirrors Python); an absent flag leaves the
+    // column untouched.
+    if clear_drift_over == Some(Some(true)) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_drift_over_pct = NULL WHERE id = $1")
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    } else if let Some(v) = drift_over.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_drift_over_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
+    if clear_drift_under == Some(Some(true)) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_drift_under_pct = NULL WHERE id = $1")
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    } else if let Some(v) = drift_under.unwrap_or(None) {
+        sqlx::query("UPDATE trading.accounts SET rebalance_drift_under_pct = $1 WHERE id = $2")
+            .bind(v)
+            .bind(account_id)
+            .execute(&state.db)
+            .await?;
+    }
     if let Some(v) = interval.unwrap_or(None) {
         let v = i32::try_from(v).map_err(ApiError::internal)?;
         sqlx::query(
@@ -2977,6 +3060,10 @@ async fn update_rebalance_settings(
         || t_usdc.unwrap_or(None).is_some()
         || t_usdt.unwrap_or(None).is_some()
         || drift.unwrap_or(None).is_some()
+        || clear_drift_over == Some(Some(true))
+        || drift_over.unwrap_or(None).is_some()
+        || clear_drift_under == Some(Some(true))
+        || drift_under.unwrap_or(None).is_some()
         || interval.unwrap_or(None).is_some()
         || min_trade.unwrap_or(None).is_some()
         || mb_usd.unwrap_or(None).is_some()
@@ -3937,5 +4024,17 @@ mod tests {
         assert_eq!(map.len(), 2);
         assert_eq!(map["BTC-USD"], 50000.0);
         assert_eq!(map["ETH-USD"], 3000.0);
+    }
+
+    #[test]
+    fn drift_effective_prefers_override_even_zero() {
+        // Mirrors Python `over if over is not None else (threshold or 5.0)`:
+        // an explicit 0.0 override wins, while a 0.0 legacy threshold
+        // falls back to the default — exactly like the singular key's `or`.
+        assert_eq!(drift_effective(Some(0.0), Some(7.0)), 0.0);
+        assert_eq!(drift_effective(Some(3.0), None), 3.0);
+        assert_eq!(drift_effective(None, Some(7.0)), 7.0);
+        assert_eq!(drift_effective(None, Some(0.0)), 5.0);
+        assert_eq!(drift_effective(None, None), 5.0);
     }
 }

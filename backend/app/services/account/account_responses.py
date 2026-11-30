@@ -4,12 +4,18 @@ Used by both accounts_query_router and accounts_mutation_router. Moved here
 from accounts_query_router to stop mutation_router from reaching into
 another router's private helpers.
 """
+from typing import Optional
+
 from pydantic import BaseModel
 
 from app.models import Account
 
 
 class RebalanceSettingsResponse(BaseModel):
+    drift_over_pct: Optional[float] = None
+    drift_under_pct: Optional[float] = None
+    drift_over_effective: float = 5.0
+    drift_under_effective: float = 5.0
     """Portfolio rebalance settings for an account."""
     enabled: bool
     target_usd_pct: float
@@ -37,6 +43,16 @@ def build_rebalance_settings_response(account: Account) -> RebalanceSettingsResp
         target_usdc_pct=account.rebalance_target_usdc_pct if account.rebalance_target_usdc_pct is not None else 0.0,
         target_usdt_pct=account.rebalance_target_usdt_pct if account.rebalance_target_usdt_pct is not None else 0.0,
         drift_threshold_pct=account.rebalance_drift_threshold_pct or 5.0,
+        drift_over_pct=account.rebalance_drift_over_pct,
+        drift_under_pct=account.rebalance_drift_under_pct,
+        drift_over_effective=(
+            account.rebalance_drift_over_pct if account.rebalance_drift_over_pct is not None
+            else (account.rebalance_drift_threshold_pct or 5.0)
+        ),
+        drift_under_effective=(
+            account.rebalance_drift_under_pct if account.rebalance_drift_under_pct is not None
+            else (account.rebalance_drift_threshold_pct or 5.0)
+        ),
         check_interval_minutes=account.rebalance_check_interval_minutes or 60,
         min_trade_pct=account.rebalance_min_trade_pct if account.rebalance_min_trade_pct is not None else 5.0,
         min_balance_usd=account.min_balance_usd or 0.0,
