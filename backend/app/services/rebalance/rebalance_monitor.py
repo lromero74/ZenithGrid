@@ -100,11 +100,20 @@ def quote_is_overweight(account_id: int, quote_currency: str) -> bool:
         return False
     agg_current = gate_data.get("agg_current", {})
     targets = gate_data.get("targets", {})
-    threshold = gate_data.get("threshold", 5.0)
+    # The bot overweight gate is about SELLING the overweight: it uses the over limit.
+    over = gate_data.get("over")
+    limit = over if over is not None else gate_data.get("threshold", 5.0)
     key = f"{quote_currency.lower()}_pct"
     current_pct = agg_current.get(key, 0.0)
     target_pct = targets.get(key, 0.0)
-    return current_pct > target_pct + threshold
+    return current_pct > target_pct + limit
+
+
+def drift_limits(account) -> tuple:
+    """(threshold, over, under) for an account. over/under None = use the legacy threshold."""
+    threshold = account.rebalance_drift_threshold_pct
+    threshold = 5.0 if threshold is None else threshold
+    return threshold, account.rebalance_drift_over_pct, account.rebalance_drift_under_pct
 
 
 def drift_views(account, shared_balances: dict, min_balances: dict, prices: dict):
@@ -245,8 +254,7 @@ class RebalanceMonitor(SessionMakerMixin):
                 "eth_pct": account.rebalance_target_eth_pct if account.rebalance_target_eth_pct is not None else 33.0,
                 "usdc_pct": account.rebalance_target_usdc_pct if account.rebalance_target_usdc_pct is not None else 0.0,
             }
-            drift_thresh = account.rebalance_drift_threshold_pct
-            threshold = drift_thresh if drift_thresh is not None else 5.0
+            threshold, over_limit, under_limit = drift_limits(account)
 
             # ONE drift basis, shared with the status screen (drift_allocation):
             # the same balances, reserves and percentages the screen shows.
@@ -259,9 +267,11 @@ class RebalanceMonitor(SessionMakerMixin):
                 "agg_current": agg_current,
                 "targets": targets,
                 "threshold": threshold,
+                "over": over_limit,
+                "under": under_limit,
             })
 
-            if not needs_rebalance(agg_current, targets, threshold):
+            if not needs_rebalance(agg_current, targets, threshold, over=over_limit, under=under_limit):
                 logger.debug(
                     f"Rebalance: account {account.name} within threshold "
                     f"(USD={agg_current['usd_pct']:.1f}%, "
