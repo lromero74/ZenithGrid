@@ -63,7 +63,8 @@ def _position(rng: random.Random, bot_id: int, account_id: int,
     acq = round(rng.uniform(0.1, 10.0), 4)
     spent = round(avg * acq, 2)
     pos = {
-        "id": account_id * 100, "bot_id": bot_id, "account_id": account_id,
+        # Unique per bot (account_id * 100 collided for 2-bot accounts).
+        "id": bot_id * 10, "bot_id": bot_id, "account_id": account_id,
         "user_id": 1, "product_id": product_id, "status": "open",
         "direction": "long", "exchange_type": "coinbase",
         "opened_at": OPENED_AT, "entry_price": None,
