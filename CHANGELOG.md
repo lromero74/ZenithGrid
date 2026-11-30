@@ -206,6 +206,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
+## [v3.65.0] - 2026-11-30
+
+### Added
+- Separate sell/buy drift thresholds for the portfolio rebalancer: set "Sell when over target by" and "Buy when under target by" independently; leave a field empty to use the single drift threshold (unchanged behaviour for everyone who does nothing). Requires a database migration (two nullable columns on accounts).
+
 ## [v3.64.19] - 2026-11-29
 
 ### Fixed

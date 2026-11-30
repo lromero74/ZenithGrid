@@ -5479,6 +5479,7 @@
     },
     "functions": [
       "clear_account_gate_data",
+      "drift_limits",
       "drift_views",
       "execute_dust_sweep",
       "get_account_gate_data",

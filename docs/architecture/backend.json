@@ -501,7 +501,7 @@
         "speculative_allocation_pct",
         "speculative_calibration_last_alerted_at"
       ],
-      "purpose": "Trading account (CEX/DEX/paper/prop). v2.165.0 adds speculative_allocation_pct (0-50% cap, default 0; caps the 'speculative' bucket used by the high-risk doubling preset) and speculative_calibration_last_alerted_at (timestamp stamped when a calibration alert is acknowledged \u2014 drives the 30-day per-user cooldown in speculative_calibration_monitor). v2.168.19: rebalance_min_trade_pct default changed from 5.0 to 2.0 to match the updated DEFAULT_MIN_TRADE_PCT constant in rebalance_monitor. v2.168.21: dust_sweep_threshold_usd default changed from 5.0 to 0.0 \u2014 the exchange minimum (EXCHANGE_MIN_USD = $1) is now the effective floor, so all sellable free non-target coins are swept by default; users can set dust_sweep_threshold_usd above the minimum only to deliberately keep dust unswept."
+      "purpose": "Trading account (CEX/DEX/paper/prop). v2.165.0 adds speculative_allocation_pct (0-50% cap, default 0; caps the 'speculative' bucket used by the high-risk doubling preset) and speculative_calibration_last_alerted_at (timestamp stamped when a calibration alert is acknowledged \u2014 drives the 30-day per-user cooldown in speculative_calibration_monitor). v2.168.19: rebalance_min_trade_pct default changed from 5.0 to 2.0 to match the updated DEFAULT_MIN_TRADE_PCT constant in rebalance_monitor. v2.168.21: dust_sweep_threshold_usd default changed from 5.0 to 0.0 \u2014 the exchange minimum (EXCHANGE_MIN_USD = $1) is now the effective floor, so all sellable free non-target coins are swept by default; users can set dust_sweep_threshold_usd above the minimum only to deliberately keep dust unswept. v3.65.0 (migration 114): nullable rebalance_drift_over_pct and rebalance_drift_under_pct; NULL means use rebalance_drift_threshold_pct."
     },
     {
       "name": "Bot",
@@ -1712,7 +1712,7 @@
     },
     {
       "file": "services/rebalance/rebalance_planning.py",
-      "purpose": "Stateless rebalance trade-planning functions extracted from rebalance_monitor.py. Exports plan_topup_trades(), plan_rebalance_trades(), plan_dust_sweep_trades(), and reconcile_locked_balances() plus shared module-level constants (EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT). Extracted to keep rebalance_monitor.py under the 1200-LOC cap; rebalance_monitor._process_account delegates all planning math here.",
+      "purpose": "Stateless rebalance trade-planning functions extracted from rebalance_monitor.py. Exports plan_topup_trades(), plan_rebalance_trades(), plan_dust_sweep_trades(), and reconcile_locked_balances() plus shared module-level constants (EXCHANGE_MIN_USD, DEFAULT_MIN_TRADE_PCT). Extracted to keep rebalance_monitor.py under the 1200-LOC cap; rebalance_monitor._process_account delegates all planning math here. v3.65.0: needs_rebalance takes optional over (sell) and under (buy) limits; omitted limits fall back to the legacy threshold.",
       "type": "trading"
     },
     {
