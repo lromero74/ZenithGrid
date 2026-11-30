@@ -156,11 +156,19 @@ fn evaluate_one(
             params: json!({"kind": "inputs", "detail": "no balance for account"}),
         };
     };
+    // Live pair_processor.py always evaluates with the fetched quote in
+    // signal_data["price"]; mirror it here so evaluators never silently
+    // run at price 0. setdefault (not overwrite): an explicit fixture
+    // value wins, which keeps missing-price tests expressible.
+    let mut signal_data = Map::new();
+    signal_data
+        .entry("price".to_string())
+        .or_insert(json!(price));
     let mut snapshot = CapturedDecisionSnapshot {
         account_id: cycle.account_id,
         bot_id,
         product_id: product_id.to_string(),
-        signal_data: Map::new(),
+        signal_data,
         inputs: market.signal_inputs.clone(),
         balance,
         current_price: price,

@@ -70,6 +70,54 @@ async def test_agree_on_missing_price(tmp_path):
     assert cycle_intents.compare(python, rust) == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fixture", ["basic", "take_profit"])
+async def test_price_zero_differs_from_real_price(fixture, tmp_path):
+    # Teeth for the price-0 trap: the same fixture evaluated with an
+    # explicit price of 0 must produce a DIFFERENT verdict than at the
+    # real market price on both sides. A regression that drops the
+    # signal_data price injection would make price 0 the silent default
+    # again - and this test would catch the collapse to identical verdicts.
+    snapshots, market = cycle_intents.load_fixture(fixture)
+    zero = copy.deepcopy(market)
+    for product in list(zero["prices"]):
+        zero["prices"][product] = 0.0
+    zero["signal_inputs"] = dict(market.get("signal_inputs", {}), price=0.0)
+    py_real = await cycle_intents.python_intents(snapshots, market)
+    py_zero = await cycle_intents.python_intents(snapshots, zero)
+    assert py_real and py_zero
+    assert py_real != py_zero, f"{fixture}: price 0 must differ from real price (Python)"
+    rs_real = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    rs_zero = cycle_intents.rust_intents(snapshots, zero, tmp_path)
+    assert rs_real and rs_zero
+    assert rs_real != rs_zero, f"{fixture}: price 0 must differ from real price (Rust)"
+    # And at real prices both sides still agree.
+    assert cycle_intents.compare(py_real, rs_real) == []
+
+
+@pytest.mark.asyncio
+async def test_dca_trigger_saturates_at_single_so(tmp_path):
+    # Documents a real property, not blindness: at price 0 AND at the
+    # real 95 both sides buy exactly SO#1 (amount 100.0). The balance cap
+    # (100.0) stops the cascade after the first order, so the extra dip
+    # to 0 cannot add more levels. If this ever diverges between sides,
+    # the saturation logic itself disagrees.
+    snapshots, market = cycle_intents.load_fixture("dca_trigger")
+    zero = copy.deepcopy(market)
+    for product in list(zero["prices"]):
+        zero["prices"][product] = 0.0
+    zero["signal_inputs"] = dict(market.get("signal_inputs", {}), price=0.0)
+    py_real = await cycle_intents.python_intents(snapshots, market)
+    py_zero = await cycle_intents.python_intents(snapshots, zero)
+    assert py_real == py_zero
+    assert py_real[0]["action"] == "buy"
+    assert py_real[0]["params"]["reason"] == "Safety order #1"
+    rs_real = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    rs_zero = cycle_intents.rust_intents(snapshots, zero, tmp_path)
+    assert rs_real == rs_zero
+    assert cycle_intents.compare(py_real, rs_real) == []
+
+
 def test_scope_mismatch_is_a_blocker():
     left = [{"action": "buy", "account_id": 7, "bot_id": 70,
              "position_id": 700, "product_id": "ETH-USD", "side": "BUY",
