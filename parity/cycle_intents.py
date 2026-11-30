@@ -64,15 +64,20 @@ def _position(row: Optional[dict]):
     """
     if row is None:
         return None
+    from types import SimpleNamespace
+
     from app.models.trading import Position
 
     fields: Dict[str, Any] = dict(row)
     for key in ("opened_at", "closed_at", "last_signal_check"):
         if isinstance(fields.get(key), str):
             fields[key] = datetime.fromisoformat(fields[key])
+    trades = [SimpleNamespace(**t) for t in fields.pop("trades", []) or []]
     pos = Position(**{k: v for k, v in fields.items() if hasattr(Position, k)})
-    # SQLAlchemy model __init__ only sets mapped attributes; trades defaults
-    # to a lazy loader, which must never fire here (assert, don't query).
+    # Trades ride along as plain namespaces (side/timestamp/price/
+    # quote_amount/dca_levels). Assigned straight into __dict__ so the
+    # relationship descriptor never fires a lazy load (no session here).
+    pos.__dict__["trades"] = trades
     return pos
 
 
@@ -91,7 +96,6 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
     intents: List[dict] = []
     prices = market.get("prices", {})
     balances = {int(k): v for k, v in market.get("balances", {}).items()}
-    signal_inputs = dict(market.get("signal_inputs", {}))
     now = _frozen_utcnow(market.get("now_epoch", 0.0))
     for snap in snapshots:
         account_id = snap["account_id"]
@@ -139,15 +143,16 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
                     continue
                 balance = balances[account_id]
                 price = prices[product_id]
+                signal_data = dict(market.get("signal_inputs", {}))
                 kwargs = {
-                    k: signal_inputs[k]
+                    k: signal_data[k]
                     for k in ("dca_rounding_tolerance", "quote_increment")
-                    if k in signal_inputs
+                    if k in signal_data
                 }
                 with patch("app.strategies.indicator_based.utcnow", return_value=now):
                     if position is None:
                         buy, amount, reason = await strategy.should_buy(
-                            dict(signal_inputs), None, balance, **kwargs)
+                            dict(signal_data), None, balance, **kwargs)
                         if buy:
                             intent = {"action": "buy", "side": "BUY",
                                       "params": {"amount": amount, "reason": reason}}
@@ -156,13 +161,13 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
                                       "params": {"reason": reason}}
                     else:
                         buy, amount, reason = await strategy.should_buy(
-                            dict(signal_inputs), position, balance, **kwargs)
+                            dict(signal_data), position, balance, **kwargs)
                         if buy:
                             intent = {"action": "buy", "side": "BUY",
                                       "params": {"amount": amount, "reason": reason}}
                         else:
                             sell, reason = await strategy.should_sell(
-                                dict(signal_inputs), position, price)
+                                dict(signal_data), position, price)
                             if sell:
                                 intent = {"action": "sell", "side": "SELL",
                                           "params": {"reason": reason}}
