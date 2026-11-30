@@ -29,6 +29,7 @@ def _load(name):
 
 loader = _load("loader")
 sim = _load("sim")
+ind = _load("indicators")
 
 DAY = 86400
 FEE = 0.005
@@ -45,6 +46,24 @@ def test_higher_tf_bar_usable_only_after_close():
     assert loader.higher_tf_usable(t0, DAY, t0 + DAY + 3600) is True
     assert loader.higher_tf_usable(t0, 3600, t0 + 3599) is False
     assert loader.higher_tf_usable(t0, 3600, t0 + 3600) is True
+
+
+def test_sample_at_only_sees_closed_bars():
+    import math
+
+    bars = np.array([
+        _bar(0, 1, 1, 1, 10.0),
+        _bar(3600, 1, 1, 1, 20.0),
+        _bar(7200, 1, 1, 1, 30.0),
+    ])
+    assert math.isnan(loader.sample_at(bars, 3600, 3599))
+    assert loader.sample_at(bars, 3600, 3600) == 10.0
+    assert loader.sample_at(bars, 3600, 7199) == 10.0
+    assert loader.sample_at(bars, 3600, 7200) == 20.0
+    # t=10000 is inside the [7200, 10800) bar: it has not closed, so the
+    # last closed bar (20.0) still wins.
+    assert loader.sample_at(bars, 3600, 10_000) == 20.0
+    assert loader.sample_at(bars, 3600, 10_800) == 30.0
 
 
 def test_loader_sorts_drops_short_and_skips_garbage(tmp_path):
@@ -105,7 +124,7 @@ def test_slippage_is_adverse_and_configurable():
     assert pnl_plain > 0
     assert pnl_slip < pnl_plain  # buys fill higher, sells fill lower
     # Zero slippage reproduces the no-slippage family exactly.
-    pnl_again, _, _, _ = sim.run(a, RS, CFG, 0, 3, fee=FEE)
+    pnl_again, _, _, _ = sim.run(a, RS, CFG, 0, 3, fee=FEE, slippage_bps=0.0)
     assert pnl_again == pnl_plain
 
 
@@ -136,6 +155,63 @@ def _synthetic_archive(root):
     return root
 
 
+def test_trailing_stop_exits_on_pullback():
+    # No SO, TP far away. Bar 2 rallies (peak=110), bar 3 pulls back to 90:
+    # trail = 110 * (1 - 0.05) = 104.5, low 90 breaches it -> exit at trail.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 101.0, 99.0, 100.0),
+        _bar(2 * DAY, 100.0, 110.0, 110.0, 109.0),
+        _bar(3 * DAY, 109.0, 109.0, 90.0, 95.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, alloc, trades, _ = sim.run(a, rs, cfg, 0, 4, slippage_bps=0.0, trail_pct=0.05)
+    # buy 1.0 @100 (fee 0.005 -> cost 1.005, qty 0.01); exit 0.01*104.5*0.995
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 104.5 * 0.995 - 1.005, abs=1e-9)
+    assert alloc == pytest.approx(1.0)
+
+
+def test_trailing_sits_behind_take_profit():
+    # Same setup but the bar also reaches the TP level: the trailing stop
+    # (adverse, checked first) wins over the target.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 101.0, 99.0, 100.0),
+        _bar(2 * DAY, 100.0, 160.0, 90.0, 150.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.05)
+    # Peak 160 -> trail 152; low 90 breaches -> exit at 152, not TP 150... but
+    # trail(152) is ABOVE tpx(150) here, so the trail gives the better fill.
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 152.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_no_trail_by_default():
+    # Default run() has no trailing stop (M0 behavior preserved).
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 101.0, 99.0, 100.0),
+        _bar(2 * DAY, 100.0, 110.0, 110.0, 109.0),
+        _bar(3 * DAY, 109.0, 109.0, 90.0, 95.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 4, slippage_bps=0.0)
+    assert trades == 0  # TP at 150 never touched; no trail configured
+    assert pnl == pytest.approx(0.01 * 95.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_slippage_defaults_to_10bps():
+    a = _coin_three_bars()
+    defaulted, _, _, _ = sim.run(a, RS, CFG, 0, 3, fee=FEE)
+    explicit, _, _, _ = sim.run(a, RS, CFG, 0, 3, fee=FEE, slippage_bps=10.0)
+    assert defaulted == explicit
+
+
 def test_repro_matches_quick_dca_family(tmp_path, monkeypatch):
     # End-to-end: the simulator and the unmodified quick_dca.py agree on
     # identical inputs (same grid, same windows, slippage off). The scratch
@@ -147,3 +223,29 @@ def test_repro_matches_quick_dca_family(tmp_path, monkeypatch):
     archive = _synthetic_archive(tmp_path / "candles")
     ok, lines = repro.compare(archive, fee=0.005, slippage_bps=0.0)
     assert ok, "\n".join(lines)
+
+
+def test_rsi_matches_quick_dca_bit_for_bit():
+    # The M0 contract: identical recurrence AND identical 50.0 warmup fill.
+    # (A NaN fill here once slipped in unnoticed; this pins the real one.)
+    x = np.linspace(90.0, 110.0, 30)
+    r = ind.rsi(x)
+    assert list(r[:14]) == [50.0] * 14
+    assert list(r) == list(sim.rsi(x))
+
+
+def test_indicators_match_reference_values():
+    # SMA/EMA hand-computed; MACD/ATR checked structurally (flat => zero,
+    # bounded/range properties); RSI shared with the sim (single source).
+    assert list(ind.sma(np.array([1.0, 2.0, 3.0, 4.0, 5.0]), 3)[2:]) == pytest.approx([2.0, 3.0, 4.0])
+    assert np.isnan(ind.sma(np.array([1.0, 2.0]), 3)).all()
+    assert list(ind.ema(np.array([1.0, 2.0, 3.0, 4.0]), 2)[1:]) == pytest.approx([1.5, 2.5, 3.5])
+    flat = np.full(40, 100.0)
+    line, sig, hist = ind.macd(flat)
+    assert (line[25:] == 0.0).all() and (sig[25:] == 0.0).all() and (hist[25:] == 0.0).all()
+    assert ((sim.rsi(flat) >= 0.0) & (sim.rsi(flat) <= 100.0)).all()
+    # indicators.rsi and sim.rsi must agree bit-for-bit (shared formula).
+    assert list(ind.rsi(flat)) == list(sim.rsi(flat))
+    c = np.full(10, 100.0)
+    assert list(ind.atr(c + 2, c - 2, c, n=2)[1:]) == [4.0] * 9
+    assert list(ind.atr(c, c, c, n=2)[1:]) == [0.0] * 9
