@@ -12,6 +12,7 @@ from app.models import Account, Position, User
 from app.position_routers import untradable_positions_router
 from app.position_routers.untradable_positions_router import get_untradable_positions
 from app.utils.timeutil import utcnow
+pytestmark = pytest.mark.usefixtures("offline_public_api")
 
 
 @pytest.fixture(autouse=True)

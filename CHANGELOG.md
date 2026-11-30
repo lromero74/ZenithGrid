@@ -229,6 +229,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
+## [v3.65.4] - 2026-11-30
+
+### Tests
+- The test suite is now hermetic (no real network calls, order-independent) and has ~320 new tests around the market-stream pipeline; no behavior change. A timing-sensitive test now measures CPU time instead of wall-clock time, and one unused warning filter was removed. No application code changed, so there is nothing to deploy.
+
 ## [v3.65.3] - 2026-11-30
 
 ### Changed
