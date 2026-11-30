@@ -344,3 +344,94 @@ def test_negative_canonical_product_count_is_rejected():
     payload["product_canonical_finalized_closes"] = {"BTC-USD": -1}
     with pytest.raises(ValueError, match="canonical product close counters"):
         _restore_counters(payload)
+
+
+# --- return-value and cleared-state pins (T-test-gaps-6 NO-GO #16959) -----
+
+def test_return_false_when_snapshot_missing():
+    host = _Host()
+    assert run(host.restore_snapshot(_Redis(None), {K1: 5}, now=NOW)) is False
+
+
+def test_return_false_on_incompatible_version():
+    host = _Host()
+    raw = _payload(NOW, version=ACCEPTANCE_SCHEMA_VERSION + 1)
+    assert run(host.restore_snapshot(_Redis(raw), {K1: 5}, now=NOW)) is False
+
+
+def test_return_false_when_series_is_not_a_list():
+    host = _Host()
+    raw = json.dumps({"version": ACCEPTANCE_SCHEMA_VERSION, "series": "x",
+                      "last_observed_at": NOW.isoformat()})
+    assert run(host.restore_snapshot(_Redis(raw), {K1: 5}, now=NOW)) is False
+
+
+def test_return_false_when_no_series_overlaps():
+    host = _Host()
+    raw = _payload(NOW, series=[serialize_series(K2)])
+    assert run(host.restore_snapshot(_Redis(raw), {K1: 5}, now=NOW)) is False
+
+
+def test_return_false_when_snapshot_is_stale():
+    host = _Host()
+    old = NOW - timedelta(seconds=301)
+    assert run(host.restore_snapshot(_Redis(_payload(old)), {K1: 5},
+                                     now=NOW)) is False
+
+
+def test_return_true_on_the_restored_path():
+    host = _Host()
+    assert run(host.restore_snapshot(_Redis(_payload(NOW)), {K1: 5},
+                                     now=NOW)) is True
+
+
+def _dirty_host():
+    host = _Host()
+    host._pending_latency = {K1: 1.0}
+    host._gap_started_at = {K1: NOW}
+    host._active_repair_sla_breaches = {K1}
+    host._restart_recovery_gap_series = {K1}
+    host._restart_recovery_seen_buckets = {60}
+    host._restart_boundary_buckets = {60}
+    host._initial_evidence_restart_bucket_ids = {"x"}
+    host._accrual_resumed_at = NOW
+    host._last_observed_at = NOW
+    host._last_trade_at = NOW
+    host._restart_capture_next_bucket = True
+    host._capture_initial_evidence_restart_gaps = True
+    host._restart_gap_capture_pending = False
+    return host
+
+
+def test_restored_path_clears_latency_and_timestamps():
+    host = _dirty_host()
+    run(host.restore_snapshot(_Redis(_payload(NOW)), {K1: 5}, now=NOW))
+    assert host._pending_latency == {}
+    assert host._last_observed_at is None
+    assert host._last_trade_at is None
+    assert host._accrual_resumed_at is None
+
+
+def test_restored_path_clears_gap_and_sla_tracking():
+    host = _dirty_host()
+    run(host.restore_snapshot(_Redis(_payload(NOW)), {K1: 5}, now=NOW))
+    assert host._gap_started_at == {}
+    assert host._active_repair_sla_breaches == set()
+
+
+def test_restored_path_clears_restart_recovery_bookkeeping():
+    host = _dirty_host()
+    run(host.restore_snapshot(_Redis(_payload(NOW)), {K1: 5}, now=NOW))
+    assert host._restart_recovery_gap_series == set()
+    assert host._restart_recovery_seen_buckets == set()
+    assert host._restart_boundary_buckets == set()
+    assert host._initial_evidence_restart_bucket_ids == set()
+
+
+def test_restored_path_resets_capture_flags_and_arms_gap_capture():
+    host = _dirty_host()
+    run(host.restore_snapshot(_Redis(_payload(NOW)), {K1: 5}, now=NOW))
+    assert host._restart_capture_next_bucket is False
+    assert host._capture_initial_evidence_restart_gaps is False
+    assert host._restart_gap_capture_pending is True
+    assert host._restart_recovery_pending is True
