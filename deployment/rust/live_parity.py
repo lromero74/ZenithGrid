@@ -119,6 +119,11 @@ def resolve_params(token):
     values = {}
     for name, (path, field) in PARAM_SOURCES.items():
         try:
+            # Warm-up: a cold Python cache costs once here, not as a failure of the real read.
+            try:
+                fetch_retry(8100, path, token, fetcher=fetch, wait=wait_backend)
+            except TRANSIENT_ERRORS:
+                pass
             status, body = fetch_retry(8100, path, token, fetcher=fetch, wait=wait_backend)
         except TRANSIENT_ERRORS as exc:
             # A persistently unreachable source is a failure, never "no values":
@@ -164,8 +169,16 @@ def concrete_paths(template, values):
     return paths
 
 
+# Per-backend HTTP timeouts. Measured on fedora (rust-0.9.69 smoke): Python GET /api/bots/ takes
+# ~30.6 s on a COLD cache and ~0.8 s warm, so the old flat 30 s timeout fired on the first call and
+# the retry queued behind the same computation. Rust answers in well under a second.
+PY_TIMEOUT_S = 120
+RUST_TIMEOUT_S = 60
+
+
 def fetch(port, path, token):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    timeout = PY_TIMEOUT_S if port == 8100 else RUST_TIMEOUT_S
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     conn.request("GET", path, headers=headers)
     r = conn.getresponse()
