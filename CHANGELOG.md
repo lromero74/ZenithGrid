@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The test suite is now hermetic (no real network calls, order-independent) and has ~320 new tests around the market-stream pipeline; no behavior change.
+
 ## [v3.65.3] - 2026-11-30
 
 ### Changed
