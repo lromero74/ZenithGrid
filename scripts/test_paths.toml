@@ -144,6 +144,7 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 "tests/test_prune_parity_clusters.py" = "loads scripts/prune_parity_clusters.py by name; already covered by the scripts/** referencing rule"
 "tests/test_check_bench_presence.py" = "loads scripts/check_bench_presence.py by path; already covered by the scripts/** referencing rule"
 "tests/research/test_backfill_candles.py" = "loads scripts/research/backfill_candles.py by path; already covered by the scripts/** referencing rule"
+"tests/research/test_quant_sim.py" = "loads scripts/research/quant/{loader,sim,repro}.py by path; already covered by the scripts/** referencing rule"
 
 [[aggregate]]
 # backend/tests/test_check_purpose.py loads scripts/check_purpose.py by path (it walks the scripts/ tree), so the
