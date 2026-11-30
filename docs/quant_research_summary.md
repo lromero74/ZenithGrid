@@ -52,6 +52,12 @@ flat (n=5) -0.002. Trades/coin mean 3.1 (early folds as low as 0.1 —
 robust_min -0.048 (all seeds+folds); closest-to-flat n=4 robust_min
 -0.005. Champions are real DCA shapes (n_so 3-5, TP 4-15%, trail 0-6%).
 
+Daily vs hourly: the daily arm (+0.24 test mean, 2 seeds, 65 coins, all 6
+folds in the 2025-26 bear/flat stretch, train gap +1.0) was never
+robustness-scored (no min-over-folds, only 2 seeds) and the better-powered
+hourly arm (5 seeds, 157 coins) is negative; treat the daily positive as
+UNCONFIRMED, not evidence of an edge.
+
 ## Bugs found and fixed (all with regression tests)
 
 1. **Selection on test windows** (NO-GO #15033): fitness maximized mean
