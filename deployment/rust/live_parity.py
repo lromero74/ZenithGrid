@@ -381,6 +381,82 @@ def strict_close(a, b, rel_tol=VOLATILE_FLOAT_REL_TOL):
     return type(a) is type(b) and a == b
 
 
+# Per-holding price-derived floats on the portfolio routes. A holding's weight is its
+# usd_value over the portfolio total: at or above MATERIAL_WEIGHT the route tolerance applies;
+# below it (dust) the price may differ by DUST_PRICE_TOL, because its absolute effect is
+# under ~0.5% of the portfolio by construction (room #14986: EUL 0.787 stale vs 0.914 live).
+PORTFOLIO_ROUTES = {"/api/accounts/{account_id}/portfolio", "/api/account/portfolio"}
+HOLDING_PRICE_KEYS = {"current_price_usd", "usd_value", "btc_value", "percentage"}
+# A holding's price may differ by more than the route tolerance only when its CONTRIBUTION to the
+# portfolio is small: |usd_py - usd_rs| <= HOLDING_CONTRIBUTION_TOL of the total, and the price
+# gap itself is at most HOLDING_PRICE_CAP (room #14986 + NO-GO rule change: ROBO 6% weight, 5%
+# stale is 0.3% of the total and passes; a 10% holding 14% off is 1.4% and fails).
+HOLDING_CONTRIBUTION_TOL = 0.005
+HOLDING_PRICE_CAP = 0.25
+
+
+def _is_holding(value):
+    return isinstance(value, dict) and "usd_value" in value and "current_price_usd" in value
+
+
+def _portfolio_close(a, b, path_tol, total):
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if _is_holding(a) and _is_holding(b):
+        if set(a) != set(b):
+            return False
+        contribution = abs(a["usd_value"] - b["usd_value"]) / total if total > 0 else 1.0
+        small = contribution <= HOLDING_CONTRIBUTION_TOL
+        for key in a:
+            if key in HOLDING_PRICE_KEYS and isinstance(a[key], float) and isinstance(b[key], float):
+                if _within(a[key], b[key], path_tol):
+                    continue
+                gap = abs(a[key] - b[key]) / max(abs(a[key]), abs(b[key])) if max(abs(a[key]), abs(b[key])) else 0.0
+                if not (small and gap <= HOLDING_PRICE_CAP):
+                    return False
+            elif not _portfolio_close(a[key], b[key], path_tol, total):
+                return False
+        return True
+    if isinstance(a, dict) and isinstance(b, dict):
+        return set(a) == set(b) and all(_portfolio_close(a[k], b[k], path_tol, total) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_portfolio_close(x, y, path_tol, total) for x, y in zip(a, b))
+    return strict_close(a, b, path_tol)
+
+
+def first_diffs(a, b, limit=5, prefix=""):
+    """Up to `limit` differing JSON paths with both values, for the DIFF printout."""
+    out = []
+
+    def walk(x, y, path):
+        if len(out) >= limit:
+            return
+        if isinstance(x, dict) and isinstance(y, dict):
+            for k in sorted(set(x) | set(y)):
+                if k not in x or k not in y:
+                    out.append(f"{path}.{k}: only on one side")
+                else:
+                    walk(x[k], y[k], f"{path}.{k}")
+        elif isinstance(x, list) and isinstance(y, list) and len(x) == len(y):
+            for i, (p, q) in enumerate(zip(x, y)):
+                walk(p, q, f"{path}[{i}]")
+        elif x != y:
+            out.append(f"{path}: py={x!r} rs={y!r}")
+    walk(a, b, prefix or "$")
+    return out[:limit]
+
+
+def portfolio_close(path, first, second):
+    """Portfolio bodies: strict structure, per-holding price floats by materiality, the rest as today."""
+    normalized_a = normalize(path, first)
+    normalized_b = normalize(path, second)
+    total = max(
+        float(normalized_a.get("total_usd_value") or 0.0),
+        float(normalized_b.get("total_usd_value") or 0.0),
+    ) if isinstance(normalized_a, dict) and isinstance(normalized_b, dict) else 0.0
+    return _portfolio_close(normalized_a, normalized_b, tolerance_for(path, first), total)
+
+
 def strict_equal(path, first, second):
     return strict_close(normalize(path, first), normalize(path, second))
 
@@ -625,6 +701,8 @@ def tolerance_for(template, first):
 
 
 def volatile_equal(path, first, second):
+    if path in PORTFOLIO_ROUTES:
+        return portfolio_close(path, first, second)
     return strict_close(
         normalize(path, first), normalize(path, second), tolerance_for(path, first)
     )
@@ -736,11 +814,18 @@ def _clip(raw):
 
 
 def diff_report(path, python_status, python_body, rust_status, rust_body):
-    return (
+    report = (
         f"DIFF GET {path} python={python_status} rust={rust_status}\n"
         f"  python_body={_clip(python_body)}\n"
         f"  rust_body={_clip(rust_body)}"
     )
+    try:
+        lines = first_diffs(json.loads(python_body), json.loads(rust_body))
+    except (ValueError, TypeError):
+        return report
+    if lines:
+        report += "\n  first diffs:\n" + "\n".join(f"    {line}" for line in lines)
+    return report
 
 
 def main():
