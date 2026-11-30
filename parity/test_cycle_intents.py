@@ -196,6 +196,25 @@ async def test_trailing_stop_holds_above_trigger(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("price,expect_tsl", [(114.0, True), (114.0 - 1e-9, True), (114.0 + 1e-9, False)])
+async def test_trailing_stop_at_exact_trigger(tmp_path, price, expect_tsl):
+    # Exact-trigger variants: trigger = 120 * (1 - 5%) = 114.
+    # Both sides use <= for longs (Python indicator_based.py:998,
+    # Rust engine/strategy/exits.rs), so exactly 114.0 FIRES the TSL
+    # while 114.0 + 1e-9 holds (TP takes over). Assert the SAME verdict
+    # on both sides at each point, not just agreement in the abstract.
+    snapshots, market = cycle_intents.load_fixture("trailing_stop")
+    market = copy.deepcopy(market)
+    market["prices"] = {"ETH-USD": price}
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == [i["action"] for i in rust] == ["sell"]
+    assert ("Trailing stop" in python[0]["params"]["reason"]) == expect_tsl, python
+    assert ("Trailing stop" in rust[0]["params"]["reason"]) == expect_tsl, rust
+    assert cycle_intents.compare(python, rust) == []
+
+
+@pytest.mark.asyncio
 async def test_entry_signal_true_opens(tmp_path):
     snapshots, market = cycle_intents.load_fixture("entry_signal")
     python = await cycle_intents.python_intents(snapshots, market)
