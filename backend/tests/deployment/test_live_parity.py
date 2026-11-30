@@ -1143,3 +1143,58 @@ def test_probe_comparison_uses_materiality_on_portfolio_routes():
     dust_py = _portfolio(917.0, _holding("EUL", 0.787, price=0.787), _holding("USD", 916.2))
     dust_rs = _portfolio(917.0, _holding("EUL", 0.914, price=0.914), _holding("USD", 916.1))
     assert live_parity.volatile_equal(PORTFOLIO, body(dust_py), body(dust_rs)) is True
+
+
+# --- NO-GO rule change: per-holding CONTRIBUTION tolerance; first-diffs printout ---
+
+def test_robo_like_holding_six_percent_weight_five_percent_stale_passes():
+    py = _portfolio(800.0, _holding("ROBO", 48.0, price=0.48), _holding("USD", 752.0))
+    rs = _portfolio(800.0, _holding("ROBO", 50.6, price=0.506), _holding("USD", 749.4))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is True
+
+
+def test_ten_percent_holding_fourteen_percent_off_fails():
+    py = _portfolio(1000.0, _holding("MID", 100.0, price=1.0), _holding("USD", 900.0))
+    rs = _portfolio(1000.0, _holding("MID", 114.0, price=1.14), _holding("USD", 886.0))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_any_weight_thirty_percent_off_fails():
+    py = _portfolio(100.0, _holding("BIG", 30.0, price=1.0), _holding("USD", 70.0))
+    rs = _portfolio(100.0, _holding("BIG", 39.0, price=1.3), _holding("USD", 61.0))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_total_usd_value_three_point_five_percent_off_fails():
+    py = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs = _portfolio(932.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 482.0))
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_balance_fifty_percent_off_fails():
+    py = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs["holdings"][1]["total_balance"] = 1.5  # py is 1.0
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_dropped_key_fails():
+    py = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    rs = _portfolio(900.0, _holding("BTC", 450.0, price=60000.0), _holding("USD", 450.0))
+    del rs["holdings"][0]["btc_value"]
+    assert live_parity.portfolio_close(PORTFOLIO, body(py), body(rs)) is False
+
+
+def test_first_diffs_lists_up_to_five_differing_paths_with_both_values():
+    py = {"total_usd_value": 1.0, "holdings": [{"usd_value": 1.0}, {"usd_value": 2.0}]}
+    rs = {"total_usd_value": 9.0, "holdings": [{"usd_value": 8.0}, {"usd_value": 7.0}]}
+    lines = live_parity.first_diffs(py, rs)
+    assert 0 < len(lines) <= 5
+    assert any("total_usd_value" in line and "1.0" in line and "9.0" in line for line in lines)
+
+
+def test_diff_report_includes_first_diffs_for_json_bodies():
+    report = live_parity.diff_report("/api/accounts/{account_id}/portfolio", 200, body({"total_usd_value": 1.0}),
+                                     200, body({"total_usd_value": 9.0}))
+    assert "first diffs:" in report
+    assert "total_usd_value" in report and "1.0" in report and "9.0" in report
