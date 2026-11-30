@@ -46,3 +46,31 @@ describe('DriftLimitsEditor', () => {
     expect(screen.getByLabelText(/Buy when under target by/i)).toBeDisabled();
   });
 });
+
+import { DriftControls } from './DriftLimitsEditor';
+
+describe('DriftControls (threshold slider kept, overrides below it)', () => {
+  const props = {
+    threshold: 5, over: null as number | null, under: null as number | null, disabled: false,
+  };
+
+  it('keeps the original threshold slider and sends drift_threshold_pct when it moves', () => {
+    const onThresholdChange = vi.fn();
+    render(<DriftControls {...props} onThresholdChange={onThresholdChange} onPatch={vi.fn()} onClear={vi.fn()} />);
+    const slider = screen.getByLabelText(/Drift threshold \(applies to both unless overridden below\)/i);
+    expect(slider).toHaveAttribute('type', 'range');
+    expect(slider).toHaveAttribute('min', '1');
+    expect(slider).toHaveAttribute('max', '10');
+    fireEvent.change(slider, { target: { value: '7' } });
+    expect(onThresholdChange).toHaveBeenCalledWith(7);
+  });
+
+  it('updates the override placeholder when the threshold slider changes', () => {
+    const { rerender } = render(
+      <DriftControls {...props} onThresholdChange={vi.fn()} onPatch={vi.fn()} onClear={vi.fn()} />,
+    );
+    expect(screen.getByLabelText(/Sell when over target by/i)).toHaveAttribute('placeholder', 'same as threshold (5%)');
+    rerender(<DriftControls {...props} threshold={7} onThresholdChange={vi.fn()} onPatch={vi.fn()} onClear={vi.fn()} />);
+    expect(screen.getByLabelText(/Sell when over target by/i)).toHaveAttribute('placeholder', 'same as threshold (7%)');
+  });
+});

@@ -16,7 +16,7 @@ import {
   CURRENCIES, CURRENCY_HEX, MIN_BALANCE_CONFIG, INTERVAL_OPTIONS, MODE_OPTIONS,
 } from './PortfolioManagement.helpers'
 import { usePortfolioManagement, type Account } from './usePortfolioManagement'
-import { DriftLimitsEditor, type DriftLimitsPatch } from './DriftLimitsEditor'
+import { DriftControls, type DriftLimitsPatch } from './DriftLimitsEditor'
 
 interface PortfolioManagementProps {
   accounts: Account[]
@@ -388,12 +388,13 @@ export function PortfolioManagement({ accounts, userId }: PortfolioManagementPro
                       </select>
                     </div>
                     <div className="sm:col-span-2">
-                      <DriftLimitsEditor
+                      <DriftControls
+                        threshold={rb.drift_threshold_pct}
                         over={rb.drift_over_pct ?? null}
                         under={rb.drift_under_pct ?? null}
-                        threshold={rb.drift_threshold_pct}
                         disabled={!canWriteAccount}
-                        onChange={(patch) => applyDriftPatch(account.id, patch)}
+                        onThresholdChange={(v) => updateRB(account.id, { drift_threshold_pct: v })}
+                        onPatch={(patch) => applyDriftPatch(account.id, patch)}
                         onClear={() => applyDriftPatch(account.id, { clear_drift_over_pct: true, clear_drift_under_pct: true })}
                       />
                     </div>
