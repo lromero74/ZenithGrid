@@ -8,7 +8,7 @@ definition: buys fill higher, sells fill lower. Stdlib + numpy only.
 
 import numpy as np
 
-from indicators import rsi  # noqa: F401  (re-exported: single implementation lives in indicators.py)
+from quant_indicators import rsi  # noqa: F401  (re-exported: single implementation lives in quant_indicators.py)
 
 
 def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None, mtf=None):
