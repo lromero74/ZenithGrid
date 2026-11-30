@@ -147,9 +147,11 @@ def resolve_params(token):
         ]
         cap = PARAM_MAX.get(name, MAX_IDS_PER_PARAM)
         if len(ids) > cap:
+            # stderr: bench_routes.py imports this and captures stdout as JSON.
             print(
                 f"NOTE param {name}: keeping first {cap} of {len(ids)} "
-                f"ids (dropped {ids[cap:]})"
+                f"ids (dropped {ids[cap:]})",
+                file=sys.stderr,
             )
         values[name] = ids[:cap]
     return values
@@ -205,7 +207,7 @@ def make_backend_waiter(fetcher=None, sleep=time.sleep, clock=time.monotonic, ti
                 status, _ = probe(port, "/api/health", None)
                 if status == 200:
                     waited = clock() - start
-                    print(f"WAIT backend :{port} back after {int(waited)}s")
+                    print(f"WAIT backend :{port} back after {int(waited)}s", file=sys.stderr)
                     return waited
             except ConnectionError:
                 pass
