@@ -175,8 +175,9 @@ def test_trailing_stop_exits_on_pullback():
 
 
 def test_trailing_sits_behind_take_profit():
-    # Same setup but the bar also reaches the TP level: the trailing stop
-    # (adverse, checked first) wins over the target.
+    # Same bar rips to 160 (TP 150 reached) and dumps to 90: the PRIOR-peak
+    # stop (100*0.95=95, low 90 breaches) wins -> exit at 95, not TP 150.
+    # The same bar's high must never raise the stop its own low hits.
     a = np.array([
         _bar(0, 100.0, 100.0, 100.0, 100.0),
         _bar(DAY, 100.0, 101.0, 99.0, 100.0),
@@ -185,10 +186,39 @@ def test_trailing_sits_behind_take_profit():
     rs = np.array([20.0, 50.0, 50.0])
     cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
     pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.05)
-    # Peak 160 -> trail 152; low 90 breaches -> exit at 152, not TP 150... but
-    # trail(152) is ABOVE tpx(150) here, so the trail gives the better fill.
     assert trades == 1
-    assert pnl == pytest.approx(0.01 * 152.0 * 0.995 - 1.005, abs=1e-9)
+    assert pnl == pytest.approx(0.01 * 95.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_trailing_uses_prior_peak_not_same_bar_high():
+    # Rip-then-dump bar (open 100, high 110, low 95), trail 2% from entry
+    # at 100: exit at the prior-peak stop 98, NOT 107.8 (same-bar peak).
+    # RSI goes hot after the exit so the (established) same-bar re-entry
+    # does not fire; fee-aware expectation pins the exact fill.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 100.0, 100.0, 100.0),
+        _bar(2 * DAY, 100.0, 110.0, 95.0, 100.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.02)
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 98.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_trailing_gap_down_fills_at_open():
+    # Stop 98, bar opens at 90 (below the stop): exit at the open, not 98.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 100.0, 100.0, 100.0),
+        _bar(2 * DAY, 90.0, 92.0, 85.0, 88.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.02)
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 90.0 * 0.995 - 1.005, abs=1e-9)
 
 
 def test_no_trail_by_default():
@@ -477,3 +507,21 @@ def test_buy_hold_slices_cross_check():
         a = coins[p]
         assert dict(per)[p] == a[hi - 1, 4] / a[lo, 1] * (1 - 0.005) ** 2 - 1
     assert mean == sum(r for _, r in per) / len(per)
+
+
+def test_null_panel_driftless_no_edge_leaks():
+    # The sim must not hand out free money: on a seeded driftless panel
+    # (40 walks x 400 bars, default 0.5%/side + 10bps) a seeded sample of
+    # 30 genomes incl. tp 1% + trail 0.5-2% must average <= 0.05 with
+    # max <= 0.25. Guards the trailing-stop leak (NO-GO #16652: old
+    # same-bar-peak code scored +2.66 here).
+    coins = search.null_panel()
+    rsi_map = {c: ind.rsi(a[:, 4]) for c, a in coins.items()}
+    slices = {c: (0, 400) for c in coins}
+    pop = search.random_population(30, 777)
+    # The exact exploit shape (high RSI entry, 1% TP, tight trail).
+    for i, tr in enumerate([0.005, 0.01, 0.02]):
+        pop[i] = {**pop[i], "rsi_in": 70.0, "tp": 0.01, "n_so": 0, "trail": tr}
+    fit = search.score_population(coins, rsi_map, None, pop, slices, jobs=1)
+    assert float(np.mean(fit)) <= 0.05
+    assert float(np.max(fit)) <= 0.25
