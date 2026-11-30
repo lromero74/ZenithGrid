@@ -47,7 +47,7 @@ use std::pin::Pin;
 
 /// One `trading.bots` row (secret columns such as `wallet_private_key` are
 /// never selected).
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow, serde::Deserialize)]
 pub struct BotRow {
     pub id: i32,
     pub user_id: Option<i32>,
@@ -65,7 +65,7 @@ pub struct BotRow {
 }
 
 /// One `trading.positions` row for an **open** position.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow, serde::Deserialize)]
 pub struct PositionRow {
     pub id: i32,
     pub bot_id: Option<i32>,
@@ -104,7 +104,7 @@ pub struct PositionRow {
 }
 
 /// One `trading.pending_orders` row in an open status.
-#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow, serde::Deserialize)]
 pub struct OrderRow {
     pub id: i32,
     pub position_id: i32,
@@ -240,7 +240,7 @@ pub async fn load_paper_flag<'e>(db: impl PgExecutor<'e>, account_id: i32) -> sq
 /// An open position of one of the account's bots whose own `account_id` is
 /// NULL. It never loads as a position (fail closed); the core only needs its
 /// bot and product to refuse a decision it could shadow.
-#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow, serde::Deserialize)]
 pub struct UnscopedOpenPosition {
     pub bot_id: i32,
     pub product_id: Option<String>,
@@ -248,7 +248,7 @@ pub struct UnscopedOpenPosition {
 
 /// Everything one shadow cycle reads, taken from one database snapshot and
 /// scoped to `account_id`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct CycleSnapshot {
     pub account_id: i32,
     pub is_paper: bool,
