@@ -199,18 +199,17 @@ fn evaluate_one(
         .bots
         .iter()
         .find(|row| row.id == bot_id && row.account_id == Some(cycle.account_id))
+        && let Some(key) = unsupported_config_key(bot, position_row)
     {
-        if let Some(key) = unsupported_config_key(bot, position_row) {
-            return CycleIntent {
-                action: "error".to_string(),
-                account_id: cycle.account_id,
-                bot_id,
-                position_id,
-                product_id: product_id.to_string(),
-                side: None,
-                params: json!({"kind": "unsupported", "detail": key}),
-            };
-        }
+        return CycleIntent {
+            action: "error".to_string(),
+            account_id: cycle.account_id,
+            bot_id,
+            position_id,
+            product_id: product_id.to_string(),
+            side: None,
+            params: json!({"kind": "unsupported", "detail": key}),
+        };
     }
     // Live pair_processor.py always evaluates with the fetched quote in
     // signal_data["price"]; mirror it here so evaluators never silently
