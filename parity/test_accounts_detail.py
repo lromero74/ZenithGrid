@@ -279,10 +279,63 @@ def test_rebalance_put_bad_sum(pair):
     {"check_interval_minutes": 5},
     {"min_trade_pct": 50.0},
     {"target_btc_pct": 500.0},
+    {"drift_over_pct": 500.0},
+    {"drift_under_pct": -1.0},
+    {"clear_drift_over_pct": None},
 ])
 def test_rebalance_put_bounds(pair, body):
     req(pair, "PUT", f"/api/accounts/{seed.ADMIN_ACCOUNT}/rebalance-settings",
         seed.ADMIN_ID, json_body=body).assert_same()
+
+
+@pytest.mark.covers(REBAL_PUT)
+def test_rebalance_put_drift_over_under(pair):
+    # Asymmetric overrides are stored verbatim; effective falls back to the
+    # threshold (6.0 here) only for the side left null. Asserted on the PUT
+    # response: the harness resets DB state per request, so a follow-up GET
+    # would see seeded values, not this PUT.
+    r = req(
+        pair, "PUT", f"/api/accounts/{seed.ADMIN_ACCOUNT}/rebalance-settings",
+        seed.ADMIN_ID,
+        json_body={"drift_threshold_pct": 6.0, "drift_over_pct": 8.0},
+        tables=ACCOUNTS, ignore_columns=("updated_at",),
+    ).assert_same()
+    body = r.py.json
+    assert body["drift_threshold_pct"] == 6.0
+    assert body["drift_over_pct"] == 8.0
+    assert body["drift_under_pct"] is None
+    assert body["drift_over_effective"] == 8.0
+    assert body["drift_under_effective"] == 6.0
+
+
+@pytest.mark.covers(REBAL_PUT)
+def test_rebalance_put_drift_clear(pair):
+    # A clear flag wins over a same-request value and resets to NULL;
+    # effective then falls back to the threshold. Single PUT: everything
+    # asserted comes back in the response (no cross-request DB state).
+    r = req(
+        pair, "PUT", f"/api/accounts/{seed.ADMIN_ACCOUNT}/rebalance-settings",
+        seed.ADMIN_ID,
+        json_body={"drift_threshold_pct": 6.0, "drift_over_pct": 9.0,
+                   "clear_drift_over_pct": True, "drift_under_pct": 2.0},
+        tables=ACCOUNTS, ignore_columns=("updated_at",),
+    ).assert_same()
+    body = r.py.json
+    assert body["drift_over_pct"] is None
+    assert body["drift_under_pct"] == 2.0
+    assert body["drift_over_effective"] == 6.0
+    assert body["drift_under_effective"] == 2.0
+
+
+@pytest.mark.covers(REBAL_PUT)
+def test_rebalance_get_drift_nulls(pair):
+    # Seeded accounts carry NULL over/under: raw nulls, effective 5.0.
+    body = req(pair, "GET", f"/api/accounts/{seed.ADMIN_ACCOUNT}/rebalance-settings",
+               seed.ADMIN_ID).assert_same().py.json
+    assert body["drift_over_pct"] is None
+    assert body["drift_under_pct"] is None
+    assert body["drift_over_effective"] == 5.0
+    assert body["drift_under_effective"] == 5.0
 
 
 @pytest.mark.covers(REBAL_PUT)
