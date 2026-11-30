@@ -81,6 +81,22 @@ def _position(row: Optional[dict]):
     return pos
 
 
+def with_price(market: dict, product_id: str) -> dict:
+    """Copy of the market inputs with the product price injected.
+
+    Mirrors live pair_processor.py:303, which always sets
+    signal_data["price"] to the fetched quote before evaluating. Without
+    this both engines silently evaluate at price 0 (Rust defaults missing
+    to 0.0, Python uses signal.get defaults), which makes every dip-buy
+    trigger fire. setdefault: an explicit fixture value always wins.
+    """
+    signal_inputs = dict(market.get("signal_inputs", {}))
+    signal_inputs.setdefault("price", market["prices"][product_id])
+    enriched = dict(market)
+    enriched["signal_inputs"] = signal_inputs
+    return enriched
+
+
 def _frozen_utcnow(now_epoch: float):
     return datetime.fromtimestamp(now_epoch, tz=timezone.utc).replace(tzinfo=None)
 
@@ -143,7 +159,7 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
                     continue
                 balance = balances[account_id]
                 price = prices[product_id]
-                signal_data = dict(market.get("signal_inputs", {}))
+                signal_data = with_price(market, product_id)["signal_inputs"]
                 kwargs = {
                     k: signal_data[k]
                     for k in ("dca_rounding_tolerance", "quote_increment")
@@ -196,7 +212,14 @@ def rust_bin() -> Path:
 
 
 def rust_intents(snapshots: List[dict], market: dict, tmp_path: Path) -> List[dict]:
-    """Run the exact Rust evaluation on the same recorded inputs."""
+    """Run the exact Rust evaluation on the same recorded inputs.
+
+    The market JSON goes through UNMODIFIED: run_cycle injects the
+    product price into snapshot.signal_data itself (mirroring live
+    pair_processor.py:303), per product inside the loop. Injecting here
+    too would mask a lib regression, so this path deliberately does not
+    touch the market (see NO-GO #17028).
+    """
     snap_file = tmp_path / "snapshots.json"
     market_file = tmp_path / "market.json"
     snap_file.write_text(json.dumps(snapshots))

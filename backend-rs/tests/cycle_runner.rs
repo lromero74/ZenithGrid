@@ -66,19 +66,20 @@ async fn paper_account_cycles_to_golden_intents() {
     assert_eq!(reports[0].account_id, 7);
     // Golden: every (bot, product) evaluated exactly once, deterministic,
     // with the engine's full decision pinned field-for-field.
+    // At the real market price (2500 vs avg 100) the position takes profit;
+    // the old buy-cascade golden was computed at a phantom price of 0.
     let rendered = intents_json(&reports[0]);
     assert_eq!(
         rendered,
         serde_json::json!([{
-            "action": "buy",
+            "action": "sell",
             "account_id": 7,
             "bot_id": 70,
             "position_id": 700,
             "product_id": "ETH-USD",
-            "side": "BUY",
+            "side": "SELL",
             "params": {
-                "amount": 91.66666666666667,
-                "reason": "Safety order #1-#3 (cascade: 3 orders)"
+                "reason": "Take profit target reached (net of fees): 2400.00%"
             }
         }])
     );
