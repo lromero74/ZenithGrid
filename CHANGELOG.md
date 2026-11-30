@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.72] - 2026-11-30
+
+### Added
+
+- The Rust server now reads and saves the separate sell/buy drift thresholds for the portfolio rebalancer (`drift_over_pct`, `drift_under_pct`, with the clear flags and the effective values), matching Python v3.65.0. Without it, saving the new limits through the Rust-served settings route would not persist.
+
 ## [rust-0.9.71] - 2026-11-30
 
 ### Fixed
