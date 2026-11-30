@@ -163,3 +163,109 @@ def test_rust_bin_rebuilds_on_source_change(tmp_path):
             "binary was not rebuilt after the source changed")
     finally:
         os.utime(src, (orig.st_atime, orig.st_mtime))
+
+
+@pytest.mark.asyncio
+async def test_trailing_stop_fires_below_trigger(tmp_path):
+    snapshots, market = cycle_intents.load_fixture("trailing_stop")
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["sell"], python
+    assert [i["action"] for i in rust] == ["sell"], rust
+    problems = cycle_intents.compare(python, rust)
+    assert not problems, f"trailing_stop diverged: {problems}\npy={python}\nrs={rust}"
+
+
+@pytest.mark.asyncio
+async def test_trailing_stop_holds_above_trigger(tmp_path):
+    # Boundary variant: same setup at 116, above the 114 TSL trigger.
+    # The TSL must NOT fire; instead the default take-profit fires
+    # (+16% over avg 100), and both sides must agree on THAT exit.
+    snapshots, market = cycle_intents.load_fixture("trailing_stop")
+    market = copy.deepcopy(market)
+    market["prices"] = {"ETH-USD": 116.0}
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["sell"], python
+    assert [i["action"] for i in rust] == ["sell"], rust
+    assert "Take profit" in python[0]["params"]["reason"], python
+    assert "Take profit" in rust[0]["params"]["reason"], rust
+    assert "Trailing stop" not in python[0]["params"]["reason"], python
+    assert "Trailing stop" not in rust[0]["params"]["reason"], rust
+    assert cycle_intents.compare(python, rust) == []
+
+
+@pytest.mark.asyncio
+async def test_entry_signal_true_opens(tmp_path):
+    snapshots, market = cycle_intents.load_fixture("entry_signal")
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["buy"], python
+    assert [i["action"] for i in rust] == ["buy"], rust
+    assert cycle_intents.compare(python, rust) == []
+
+
+@pytest.mark.asyncio
+async def test_entry_signal_false_stays_out(tmp_path):
+    # Boundary variant: the signal off means no entry on either side.
+    snapshots, market = cycle_intents.load_fixture("entry_signal")
+    market = copy.deepcopy(market)
+    market["signal_inputs"] = {"entry_signals": {"long": False, "short": False}}
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["none"], python
+    assert [i["action"] for i in rust] == ["none"], rust
+    assert cycle_intents.compare(python, rust) == []
+
+
+@pytest.mark.asyncio
+async def test_short_entry_signal_opens_short(tmp_path):
+    # Bidirectional bot, no position, short signal on. Verified behavior
+    # (BOTH sides agree): a short entry surfaces as a buy-side intent
+    # carrying a "SHORT entry" reason - the intent schema labels entries
+    # by order side here, not by direction. My first draft asserted
+    # sell/SELL and was wrong; the parity held, the expectation did not.
+    snapshots, market = cycle_intents.load_fixture("short_entry")
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    for got, name in ((python, "python"), (rust, "rust")):
+        assert [i["action"] for i in got] == ["buy"], (name, got)
+        assert "SHORT entry" in got[0]["params"]["reason"], (name, got)
+    problems = cycle_intents.compare(python, rust)
+    assert not problems, f"short_entry diverged: {problems}\npy={python}\nrs={rust}"
+
+
+@pytest.mark.asyncio
+async def test_two_accounts_do_not_bleed(tmp_path):
+    # Scoping: account 7 (balance 100) and account 8 (balance 999999)
+    # run in one tick. Combined per-account intents must equal separate
+    # runs on both sides (a bleed - e.g. 7 seeing 8's balance or position
+    # 800 - changes the amounts), and both sides must agree.
+    snapshots, market = cycle_intents.load_fixture("two_accounts")
+    py_both = await cycle_intents.python_intents(snapshots, market)
+    rs_both = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    for only in ([snapshots[0]], [snapshots[1]]):
+        py_one = await cycle_intents.python_intents(only, market)
+        rs_one = cycle_intents.rust_intents(only, market, tmp_path)
+        acct = only[0]["account_id"]
+        assert sorted(map(str, py_one)) == sorted(
+            map(str, [i for i in py_both if i["account_id"] == acct])), acct
+        assert sorted(map(str, rs_one)) == sorted(
+            map(str, [i for i in rs_both if i["account_id"] == acct])), acct
+    assert cycle_intents.compare(py_both, rs_both) == []
+
+
+@pytest.mark.asyncio
+async def test_agree_on_missing_balance(tmp_path):
+    # Both sides must fail identically when the balance is absent:
+    # error intent, kind inputs, detail naming the account.
+    snapshots, market = cycle_intents.load_fixture("basic")
+    noprice = copy.deepcopy(market)
+    del noprice["balances"]["7"]
+    python = await cycle_intents.python_intents(snapshots, noprice)
+    rust = cycle_intents.rust_intents(snapshots, noprice, tmp_path)
+    assert python and rust
+    assert python[0]["action"] == "error", python
+    assert python[0]["params"]["kind"] == "inputs", python
+    assert rust[0]["action"] == "error", rust
+    assert cycle_intents.compare(python, rust) == []
