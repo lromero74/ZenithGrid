@@ -941,6 +941,23 @@ async def _public_request(
 # Product list
 # ---------------------------------------------------------------------------
 
+# Portfolio valuation must not use a stale bulk price (T-py-portfolio-price-staleness):
+# the hour-long products cache above is for listings, valuation gets its own 60 s entry.
+VALUATION_PRODUCTS_TTL_SECONDS = 60
+VALUATION_PRODUCTS_CACHE_KEY = "public_all_products_valuation"
+
+
+async def list_products_for_valuation() -> List[Dict[str, Any]]:
+    """Product prices for valuation: cached VALUATION_PRODUCTS_TTL_SECONDS, single-flight."""
+    async def _fetch() -> List[Dict[str, Any]]:
+        result = await _public_request("/api/v3/brokerage/market/products")
+        return result.get("products", [])
+
+    return await api_cache.get_or_fetch(
+        VALUATION_PRODUCTS_CACHE_KEY, _fetch, ttl_seconds=VALUATION_PRODUCTS_TTL_SECONDS,
+    )
+
+
 async def list_products(bypass_cache: bool = False) -> List[Dict[str, Any]]:
     """Fetch all products (cached 1 hour)."""
     async def _fetch() -> List[Dict[str, Any]]:
