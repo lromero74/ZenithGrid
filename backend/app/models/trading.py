@@ -91,7 +91,6 @@ class Account(Base):
     min_balance_usdc = Column(Float, default=0.0)
     min_balance_usdt = Column(Float, default=0.0)
     rebalance_drift_threshold_pct = Column(Float, default=5.0)
-    # Asymmetric thresholds (migration 114). NULL = use rebalance_drift_threshold_pct.
     rebalance_drift_over_pct = Column(Float, nullable=True)
     rebalance_drift_under_pct = Column(Float, nullable=True)
     rebalance_check_interval_minutes = Column(Integer, default=60)
