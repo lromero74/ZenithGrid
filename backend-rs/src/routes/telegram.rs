@@ -260,12 +260,7 @@ async fn send_telegram_message(bot_token: &str, chat_id: &str, text: &str) -> bo
             tracing::warn!("Telegram message send failed: {e}");
             false
         }
-        Ok(r) => {
-            if r.status() != reqwest::StatusCode::OK {
-                return false;
-            }
-            true
-        }
+        Ok(r) => r.status() == reqwest::StatusCode::OK,
     }
 }
 

@@ -928,7 +928,7 @@ class TestCalculateAggregateQuoteValue:
         `mock_price` is exercised. Individual tests can override by
         patching `list_products` themselves."""
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[],
         ):
@@ -1081,7 +1081,7 @@ class TestCalculateAggregateQuoteValue:
         # Override the autouse fixture: return a list_products payload
         # covering ALL the position's products with real prices.
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[
                 {"product_id": "ETH-BTC", "price": "0.05"},
@@ -1114,7 +1114,7 @@ class TestCalculateAggregateQuoteValue:
             return 0.02 if pid == "DELISTED-BTC" else None
 
         with patch(
-            "app.coinbase_api.public_market_data.list_products",
+            "app.coinbase_api.public_market_data.list_products_for_valuation",
             new_callable=AsyncMock,
             return_value=[
                 {"product_id": "ETH-BTC", "price": "0.05"},
