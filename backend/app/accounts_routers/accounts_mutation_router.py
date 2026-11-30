@@ -714,6 +714,14 @@ async def update_rebalance_settings(
         account.rebalance_target_usdt_pct = settings.target_usdt_pct
     if settings.drift_threshold_pct is not None:
         account.rebalance_drift_threshold_pct = settings.drift_threshold_pct
+    if settings.clear_drift_over_pct:
+        account.rebalance_drift_over_pct = None
+    elif settings.drift_over_pct is not None:
+        account.rebalance_drift_over_pct = settings.drift_over_pct
+    if settings.clear_drift_under_pct:
+        account.rebalance_drift_under_pct = None
+    elif settings.drift_under_pct is not None:
+        account.rebalance_drift_under_pct = settings.drift_under_pct
     if settings.check_interval_minutes is not None:
         account.rebalance_check_interval_minutes = settings.check_interval_minutes
     if settings.min_trade_pct is not None:

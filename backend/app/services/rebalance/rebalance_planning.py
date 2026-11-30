@@ -66,14 +66,20 @@ def needs_rebalance(
     current: Dict[str, float],
     targets: Dict[str, float],
     threshold: float = 5.0,
+    over: Optional[float] = None,
+    under: Optional[float] = None,
 ) -> bool:
-    """Check if any currency allocation drifts beyond the threshold.
+    """Check if any currency allocation drifts beyond its threshold.
 
-    Returns True only if drift strictly exceeds the threshold.
+    `over` applies when a currency is ABOVE target (it gets sold), `under` when it is BELOW
+    target (it gets bought). Either omitted (None) falls back to `threshold`, so omitting both
+    is the legacy symmetric rule. Returns True only if drift strictly exceeds the limit.
     """
+    over_limit = threshold if over is None else over
+    under_limit = threshold if under is None else under
     for key in ("usd_pct", "btc_pct", "eth_pct", "usdc_pct"):
-        drift = abs(current[key] - targets[key])
-        if drift > threshold:
+        delta = current[key] - targets[key]
+        if delta > over_limit or -delta > under_limit:
             return True
     return False
 
