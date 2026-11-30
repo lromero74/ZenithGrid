@@ -8,41 +8,32 @@ definition: buys fill higher, sells fill lower. Stdlib + numpy only.
 
 import numpy as np
 
-
-def rsi(close, n=14):
-    d = np.diff(close, prepend=close[0])
-    up, dn = np.clip(d, 0, None), np.clip(-d, 0, None)
-    out = np.full(len(close), 50.0)
-    au = ad = 0.0
-    for i in range(len(close)):
-        if i < n:
-            au += up[i] / n
-            ad += dn[i] / n
-            continue
-        au = (au * (n - 1) + up[i]) / n
-        ad = (ad * (n - 1) + dn[i]) / n
-        out[i] = 100.0 if ad == 0 else 100 - 100 / (1 + au / ad)
-    return out
+from indicators import rsi  # noqa: F401  (re-exported: single implementation lives in indicators.py)
 
 
-def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=0.0):
+def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
     """One coin, bars [lo, hi). Returns (pnl, allocated_capital, trades, equity_by_day).
 
     cfg = (rsi_in, tp, n_so, so_step, so_scale, so_vol).
     slip is a fraction (10 bps -> 0.001): buys fill at price*(1+slip),
     sells at price*(1-slip). With slip 0 this is exactly quick_dca.run.
+    trail_pct (None = off): trailing take-profit. The peak ratchets with
+    each bar's high; a low at/below peak*(1-trail_pct) exits at the trail
+    price. Checked after SO fills and before the fixed TP (adverse-first:
+    exits on weakness take precedence over targets within a bar).
     """
     slip = slippage_bps / 10000.0
     rsi_in, tp, n_so, so_step, so_scale, so_vol = cfg
     alloc = 1.0 + sum(so_vol ** (k + 1) for k in range(n_so))
-    pos = None  # dict(cost, qty, filled_so k)
+    pos = None  # dict(cost, qty, filled_so k, peak)
     pnl = 0.0
     trades = 0
     eq = np.zeros(hi - lo)
     for i in range(lo, hi):
         o, h, l, c = a[i, 1], a[i, 2], a[i, 3], a[i, 4]
         if pos is not None:
-            # adverse-first: safety orders on the low, then take-profit on the high
+            # adverse-first: safety orders on the low, then trailing stop,
+            # then take-profit on the high
             while pos["k"] < n_so:
                 lvl = pos["entry"] * (1 - so_step * sum(so_scale**j for j in range(pos["k"] + 1)))
                 fill = lvl * (1 + slip)
@@ -53,6 +44,15 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=0.0):
                     pos["k"] += 1
                 else:
                     break
+            if trail_pct is not None:
+                pos["peak"] = max(pos["peak"], h)
+                trail = pos["peak"] * (1 - trail_pct)
+                if l <= trail:
+                    fill = trail * (1 - slip)
+                    pnl += pos["qty"] * fill * (1 - fee) - pos["cost"]
+                    trades += 1
+                    pos = None
+        if pos is not None:
             avg = pos["cost"] / (1 + fee) / pos["qty"]
             tpx = avg * (1 + tp)
             if h >= tpx:
@@ -62,13 +62,13 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=0.0):
         if pos is None and i > lo and rs[i - 1] < rsi_in:
             # signal on prior close, enter at today's open
             fill = o * (1 + slip)
-            pos = {"entry": o, "cost": 1 * (1 + fee), "qty": 1 / fill, "k": 0}
+            pos = {"entry": o, "cost": 1 * (1 + fee), "qty": 1 / fill, "k": 0, "peak": o}
         mtm = pnl + (pos["qty"] * c * (1 - fee) - pos["cost"] if pos else 0.0)
         eq[i - lo] = mtm
     return pnl + (pos["qty"] * a[hi - 1, 4] * (1 - fee) - pos["cost"] if pos else 0.0), alloc, trades, eq
 
 
-def evaluate(coins, rsi_map, cfg, lo_frac, hi_frac, fee=0.005, slippage_bps=0.0):
+def evaluate(coins, rsi_map, cfg, lo_frac, hi_frac, fee=0.005, slippage_bps=10.0):
     """Aggregate one config over all coins on the [lo_frac, hi_frac) window."""
     tot = 0.0
     cap = 0.0

@@ -62,3 +62,18 @@ def higher_tf_usable(higher_start, higher_seconds, t):
     closes: the bar covers [higher_start, higher_start + higher_seconds),
     so ``t`` must reach (not just touch the inside of) its end."""
     return t >= higher_start + higher_seconds
+
+
+def sample_at(bars, higher_seconds, t):
+    """Close of the latest fully-closed higher-TF bar at time ``t``.
+
+    ``bars`` is a (n, 6) array as returned by load_archive. Returns NaN
+    when no bar has closed yet — callers must not use NaN values.
+    """
+    best = float("nan")
+    for row in bars:
+        if row[0] + higher_seconds <= t:
+            best = float(row[4])
+        else:
+            break
+    return best
