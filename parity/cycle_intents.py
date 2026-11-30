@@ -200,14 +200,23 @@ async def python_intents(snapshots: List[dict], market: dict) -> List[dict]:
 
 
 def rust_bin() -> Path:
-    """Path to the built cycle-intents binary, building it if needed."""
+    """Path to a freshly built cycle-intents binary.
+
+    The build runs EVERY time (incremental, cheap): a build-if-missing
+    shortcut once let the harness silently test a STALE binary after Rust
+    edits (two spurious failures). Cargo stderr is surfaced on failure so
+    a broken build cannot pass as an empty result downstream.
+    """
     root = _HERE.parent
     binary = root / "backend-rs" / "target" / "debug" / "cycle_intents"
-    if not binary.exists():
-        subprocess.run(
-            ["cargo", "build", "--bin", "cycle_intents"],
-            cwd=root / "backend-rs", check=True, capture_output=True,
-        )
+    proc = subprocess.run(
+        ["cargo", "build", "--bin", "cycle_intents", "--quiet"],
+        cwd=root / "backend-rs", capture_output=True, text=True,
+    )
+    if proc.returncode != 0 or not binary.exists():
+        raise AssertionError(
+            "cargo build --bin cycle_intents failed "
+            f"(rc={proc.returncode}): {proc.stderr[-2000:]}")
     return binary
 
 
