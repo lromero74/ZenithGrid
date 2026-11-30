@@ -269,12 +269,72 @@ def _flat_genome():
             "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
 
 
-def test_walk_forward_splits_tile_tail():
-    splits = search.walk_forward_splits(100, n_splits=3, test_frac=0.15)
-    assert splits == [(0, 55, 55, 70), (0, 70, 70, 85), (0, 85, 85, 100)]
-    # Train starts at 0 and grows; test blocks are contiguous and ordered.
-    assert [s[0] for s in splits] == [0, 0, 0]
-    assert [s[2] for s in splits] == [55, 70, 85]
+def test_calendar_folds_expanding_train():
+    t_end = 1_700_000_000
+    folds = search.calendar_folds(t_end, n_folds=4)
+    assert len(folds) == 4
+    for tr_lo, tr_hi, te_lo, te_hi in folds:
+        assert te_hi - te_lo == 180 * DAY  # 180d unseen tests
+        assert tr_hi == te_lo  # train ends where the test starts
+    # Expanding train from one fixed anchor; contiguous ordered tests.
+    assert [f[0] for f in folds] == [folds[0][0]] * 4
+    assert [f[1] for f in folds] == sorted(f[1] for f in folds)
+    assert [f[2] for f in folds] == [
+        t_end - 720 * DAY, t_end - 540 * DAY,
+        t_end - 360 * DAY, t_end - 180 * DAY]
+    assert folds[-1][3] == t_end
+
+
+def _dated_coins(n_a=400, start_b=100, n_b=300):
+    # A listed at t=0, B 100 days later; both daily, steadily rising.
+    def mk(n, t0):
+        t = np.arange(n) * DAY + t0
+        c = 100.0 + np.arange(n) * 0.5
+        return np.column_stack([t, c - 1, c + 5, c - 5, c, np.full(n, 1000.0)])
+    return {"A-USD": mk(n_a, 0), "B-USD": mk(n_b, start_b * DAY)}
+
+
+def test_window_covers_same_dates_despite_listing():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 200 * DAY, 300 * DAY)
+    assert set(sl) == {"A-USD", "B-USD"}
+    (lo_a, _), (lo_b, _) = sl["A-USD"], sl["B-USD"]
+    assert lo_a == 200 and lo_b == 100  # different indices ...
+    assert coins["A-USD"][lo_a, 0] == coins["B-USD"][lo_b, 0] == 200 * DAY  # ... same date
+
+
+def test_warmup_and_min_bars_exclude():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 200 * DAY, 300 * DAY)
+    assert "B-USD" in sl
+    sl2 = search.slices_for(coins, 110 * DAY, 200 * DAY)  # B listed 100d: no warm-up
+    assert set(sl2) == {"A-USD"}
+    assert search.slices_for({"C-USD": _dated_coins()["A-USD"][:150]},  # under 200 bars
+                             200 * DAY, 300 * DAY) == {}
+
+
+def test_selection_never_reads_test_bars():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    tr = search.slices_for(coins, 150 * DAY, 250 * DAY)
+    te = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    champ, _, _ = search.select_champion(coins, rs, None, tr, 4, 2, seed=5, jobs=1)
+    scrambled = {c: a.copy() for c, a in coins.items()}
+    for c, (lo, hi) in te.items():  # reverse ONLY each coin's own test bars
+        scrambled[c][lo:hi] = scrambled[c][lo:hi][::-1]
+    champ2, _, _ = search.select_champion(scrambled, rs, None, tr, 4, 2, seed=5, jobs=1)
+    assert champ2 == champ
+
+
+def test_reported_test_return_matches_standalone():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    tr = search.slices_for(coins, 150 * DAY, 250 * DAY)
+    te = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    champ, _, _ = search.select_champion(coins, rs, None, tr, 4, 2, seed=5, jobs=1)
+    fold = search.score_fold(coins, rs, None, champ, tr, te, "BTC-USD")
+    assert fold["test"]["ret"] == search.evaluate_slices(
+        coins, rs, None, champ, te)["ret"]
 
 
 def test_mtf_gate_blocks_and_admits():
@@ -321,9 +381,9 @@ def test_parallel_matches_serial():
     coins = _two_coins()
     rs = {c: np.full(4, 20.0) for c in coins}
     pop = search.random_population(4, 7)
-    windows = [(0, 2, 2, 4)]
-    serial = [search.score_windows(coins, rs, None, g, windows)["test_ret"] for g in pop]
-    parallel = search.score_population(coins, rs, None, pop, windows, jobs=2)
+    slices = {c: (0, 4) for c in coins}
+    serial = [search.evaluate_slices(coins, rs, None, g, slices)["ret"] for g in pop]
+    parallel = search.score_population(coins, rs, None, pop, slices, jobs=2)
     assert parallel == serial
 
 
