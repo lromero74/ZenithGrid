@@ -14,7 +14,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quant simulator M2 (research tooling only): calendar-aligned walk-forward search over the DCA genome (`scripts/research/quant/search.py`) — UTC-range folds (180d unseen tests, expanding train), train-only selection with single-shot test scoring, same-fold baselines (equal-weight buy-hold, best-of-N random by the train rule, fold BTC for regime), fork-based multiprocessing, hourly-RSI entry gate. Honest report on the daily archive (65 coins, 6 folds, 43-63 coins/fold): evolved test mean +0.24/+0.23 (two seeds) vs buy-hold -0.07 and random-rule +0.09/+0.11, train mean +1.25/+1.46 vs test +0.24/+0.23; null control (champion on driftless panel) -0.008/+0.003 — the sim no longer leaks. Verdict: NO robust edge in this archive (small margin over random, persistent train/test gap); a valid, valuable answer. Champions are now real DCA shapes (n_so 3-5, TP 4-12%, trail 1-6%) instead of the rsi-70/tight-trail exploit. MTF-hourly arm +0.23, gate still unused by most winners. (Two voided headlines on the way: +8.0 from a price/RSI window-misalignment bug in evaluate_slices, then +4.6 from a same-bar-peak trailing-stop leak that printed +2.66 on driftless walks; both fixed with non-vacuous regression tests, the null test failing on the old trail code at mean +0.127.)
 - Quant simulator M3 (research tooling only): hourly walk-forward (45d tests + 60d initial train x 6 folds; 60d tests do not fit the ~376d hourly span), 5 seeds, per-fold null control with bar-size-scaled sigma, per-config robustness (min over folds), genome-distance family clustering with common-fold rescoring, per-regime (BTC up/down/flat) and trades/coin reporting. Honest report on 157 hourly coins (90-127/fold): test mean -0.015 (spread -0.118/+0.025, consistent across seeds), vs buy-hold -0.056 and random-rule -0.017; null +0.045 at unscaled sigma but -0.002 at realistic hourly sigma (miscalibrated null, not a sim leak — verified by probe). Regime: up +0.009 (n=10), down -0.034 (n=15), flat -0.002 (n=5). Best family robust_min -0.048 (n=16, all seeds+folds); closest-to-flat family -0.005 (n=4). Verdict: NO robust edge at hourly scale either — do not change bots on this evidence. QR- proposal table posted in the room (not recommended).
 - Quant simulator M4: driftless-price null (log-mean -sigma^2/2 so E[price] is flat; sigma scaled by sqrt(bar size)), null number per family champion in the report, and the written research summary at docs/quant_research_summary.md (method, folds, results, all bug fixes, no-robust-edge conclusion, QR- status).
-- Rust batch A2 group 1: ported GET /api/positions/exit-progress/by-account (pure-DB sale-in-progress shaping, account-scoped) and GET /api/untradable-positions (fail-open catalog + per-product dead verification, mirrored caches) to backend-rs bit-exact, with parity scenarios (incl. cross-account scoping) and recorded shaping/dead-answer unit tests on both sides.
 
 ### Changed
 
@@ -23,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+## [rust-0.9.73] - 2026-11-30
+
+### Added
+
+- Rust batch A2 group 1: ported GET /api/positions/exit-progress/by-account (pure-DB sale-in-progress shaping, account-scoped) and GET /api/untradable-positions (fail-open catalog + per-product dead verification, mirrored caches) to backend-rs bit-exact, with parity scenarios (incl. cross-account scoping) and recorded shaping/dead-answer unit tests on both sides.
 
 ## [rust-0.9.72] - 2026-11-30
 
