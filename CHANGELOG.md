@@ -212,6 +212,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
+## [v3.65.1] - 2026-11-29
+
+### Changed
+- Rebalancer drift controls redesigned: one slider by default ("Rebalance when off target by N%"); a new "Set sell and buy separately" link swaps it for two sliders ("Sell when over target by" / "Buy when under target by"), each also typeable up to 100%. "Use one value for both" returns to the single slider. No database or backend change.
+
 ## [v3.65.0] - 2026-11-30
 
 ### Added
