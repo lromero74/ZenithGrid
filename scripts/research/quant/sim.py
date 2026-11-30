@@ -11,16 +11,24 @@ import numpy as np
 from indicators import rsi  # noqa: F401  (re-exported: single implementation lives in indicators.py)
 
 
-def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
+def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None, mtf=None):
     """One coin, bars [lo, hi). Returns (pnl, allocated_capital, trades, equity_by_day).
 
     cfg = (rsi_in, tp, n_so, so_step, so_scale, so_vol).
     slip is a fraction (10 bps -> 0.001): buys fill at price*(1+slip),
     sells at price*(1-slip). With slip 0 this is exactly quick_dca.run.
-    trail_pct (None = off): trailing take-profit. The peak ratchets with
-    each bar's high; a low at/below peak*(1-trail_pct) exits at the trail
-    price. Checked after SO fills and before the fixed TP (adverse-first:
-    exits on weakness take precedence over targets within a bar).
+    trail_pct (None = off): trailing take-profit, ADVERSE-first. The stop
+    is tested against the PRIOR bar's peak only: a low at/below
+    prior_peak*(1-trail_pct) exits at min(open, stop) (gap-downs fill at
+    the open). The peak ratchets with the bar's high only AFTER the stop
+    check, for the next bar — the same bar's high can never raise a stop
+    its own low then hits (that favorable high-before-low ordering is a
+    leak: it locks in the rip). Checked after SO fills and before the
+    fixed TP; if the stop triggers, the TP is skipped (the worse fill).
+    mtf (None = off): (mtf_rsi, mtf_max) multi-timeframe entry filter.
+    The entry also requires mtf_rsi[i-1] < mtf_max (same prior-close
+    timing as the RSI signal). NaN compares False, so bars with no
+    closed higher-TF bar yet never enter.
     """
     slip = slippage_bps / 10000.0
     rsi_in, tp, n_so, so_step, so_scale, so_vol = cfg
@@ -45,13 +53,14 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
                 else:
                     break
             if trail_pct is not None:
-                pos["peak"] = max(pos["peak"], h)
-                trail = pos["peak"] * (1 - trail_pct)
-                if l <= trail:
-                    fill = trail * (1 - slip)
+                stop = pos["peak"] * (1 - trail_pct)  # PRIOR peak only
+                if l <= stop:
+                    fill = min(o, stop) * (1 - slip)  # gap-down fills at open
                     pnl += pos["qty"] * fill * (1 - fee) - pos["cost"]
                     trades += 1
                     pos = None
+            if pos is not None:
+                pos["peak"] = max(pos["peak"], h)  # ratchet for NEXT bar only
         if pos is not None:
             avg = pos["cost"] / (1 + fee) / pos["qty"]
             tpx = avg * (1 + tp)
@@ -59,7 +68,8 @@ def run(a, rs, cfg, lo, hi, fee=0.005, slippage_bps=10.0, trail_pct=None):
                 pnl += pos["qty"] * tpx * (1 - slip) * (1 - fee) - pos["cost"]
                 trades += 1
                 pos = None
-        if pos is None and i > lo and rs[i - 1] < rsi_in:
+        mtf_ok = mtf is None or mtf[0][i - 1] < mtf[1]
+        if pos is None and i > lo and rs[i - 1] < rsi_in and mtf_ok:
             # signal on prior close, enter at today's open
             fill = o * (1 + slip)
             pos = {"entry": o, "cost": 1 * (1 + fee), "qty": 1 / fill, "k": 0, "peak": o}
