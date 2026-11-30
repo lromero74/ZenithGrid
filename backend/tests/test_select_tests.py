@@ -185,6 +185,25 @@ def test_real_repo_repair_coordination_selects_a_narrow_critical_path(sel):
     assert 0 < len(selected) < 220  # +4 script-loading tests (ScriptReferences)
 
 
+def test_real_repo_research_change_stays_narrow(sel):
+    """Against this repository: a quant-research change selects only its own
+    tests. Generic words like "loader"/"sim" would otherwise match dozens
+    of unrelated backend tests through the scripts/** referencing rule."""
+    plan = sel.plan_for([
+        "scripts/research/quant/sim.py",
+        "scripts/research/quant/loader.py",
+        "scripts/research/quant/repro.py",
+        "backend/tests/research/test_quant_sim.py",
+    ], root=REPO_ROOT)
+    selected = backend_tests(plan)
+    assert "tests/research/test_quant_sim.py" in selected
+    assert selected, "research change must select its own tests"
+    for t in selected:
+        assert t == "tests/test_script_app_imports.py" or t.startswith("tests/research/"), t
+    assert plan.suites.get("parity", ()) == ()
+    assert plan.suites.get("rust", ()) == ()
+
+
 def test_real_repo_backend_change_selects_the_declared_aggregates(sel):
     """A backend/app change must also pull in the tree-wide aggregate tests
     (file-size ratchet, import-graph guard, symbol-registry snapshot) — these
