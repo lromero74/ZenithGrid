@@ -30,6 +30,7 @@ def _load(name):
 loader = _load("loader")
 sim = _load("sim")
 ind = _load("indicators")
+search = _load("search")
 
 DAY = 86400
 FEE = 0.005
@@ -174,8 +175,9 @@ def test_trailing_stop_exits_on_pullback():
 
 
 def test_trailing_sits_behind_take_profit():
-    # Same setup but the bar also reaches the TP level: the trailing stop
-    # (adverse, checked first) wins over the target.
+    # Same bar rips to 160 (TP 150 reached) and dumps to 90: the PRIOR-peak
+    # stop (100*0.95=95, low 90 breaches) wins -> exit at 95, not TP 150.
+    # The same bar's high must never raise the stop its own low hits.
     a = np.array([
         _bar(0, 100.0, 100.0, 100.0, 100.0),
         _bar(DAY, 100.0, 101.0, 99.0, 100.0),
@@ -184,10 +186,39 @@ def test_trailing_sits_behind_take_profit():
     rs = np.array([20.0, 50.0, 50.0])
     cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
     pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.05)
-    # Peak 160 -> trail 152; low 90 breaches -> exit at 152, not TP 150... but
-    # trail(152) is ABOVE tpx(150) here, so the trail gives the better fill.
     assert trades == 1
-    assert pnl == pytest.approx(0.01 * 152.0 * 0.995 - 1.005, abs=1e-9)
+    assert pnl == pytest.approx(0.01 * 95.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_trailing_uses_prior_peak_not_same_bar_high():
+    # Rip-then-dump bar (open 100, high 110, low 95), trail 2% from entry
+    # at 100: exit at the prior-peak stop 98, NOT 107.8 (same-bar peak).
+    # RSI goes hot after the exit so the (established) same-bar re-entry
+    # does not fire; fee-aware expectation pins the exact fill.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 100.0, 100.0, 100.0),
+        _bar(2 * DAY, 100.0, 110.0, 95.0, 100.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.02)
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 98.0 * 0.995 - 1.005, abs=1e-9)
+
+
+def test_trailing_gap_down_fills_at_open():
+    # Stop 98, bar opens at 90 (below the stop): exit at the open, not 98.
+    a = np.array([
+        _bar(0, 100.0, 100.0, 100.0, 100.0),
+        _bar(DAY, 100.0, 100.0, 100.0, 100.0),
+        _bar(2 * DAY, 90.0, 92.0, 85.0, 88.0),
+    ])
+    rs = np.array([20.0, 50.0, 50.0])
+    cfg = (30.0, 0.50, 0, 0.05, 1.0, 1.0)
+    pnl, _, trades, _ = sim.run(a, rs, cfg, 0, 3, slippage_bps=0.0, trail_pct=0.02)
+    assert trades == 1
+    assert pnl == pytest.approx(0.01 * 90.0 * 0.995 - 1.005, abs=1e-9)
 
 
 def test_no_trail_by_default():
@@ -249,3 +280,248 @@ def test_indicators_match_reference_values():
     c = np.full(10, 100.0)
     assert list(ind.atr(c + 2, c - 2, c, n=2)[1:]) == [4.0] * 9
     assert list(ind.atr(c, c, c, n=2)[1:]) == [0.0] * 9
+
+
+def _two_coins():
+    # Rising bars: an RSI-cold entry exits via the 50% TP on bar 2.
+    a = np.array([
+        _bar(0, 100.0, 105.0, 95.0, 104.0),
+        _bar(DAY, 104.0, 115.0, 100.0, 114.0),
+        _bar(2 * DAY, 114.0, 160.0, 110.0, 150.0),
+        _bar(3 * DAY, 150.0, 170.0, 140.0, 165.0),
+    ])
+    return {"A-USD": a.copy(), "B-USD": a.copy()}
+
+
+def _flat_genome():
+    return {"rsi_in": 30.0, "tp": 0.50, "n_so": 0, "so_step": 0.05,
+            "so_scale": 1.0, "so_vol": 1.0, "trail": None,
+            "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
+
+
+def test_calendar_folds_expanding_train():
+    t_end = 1_700_000_000
+    folds = search.calendar_folds(t_end, n_folds=4)
+    assert len(folds) == 4
+    for tr_lo, tr_hi, te_lo, te_hi in folds:
+        assert te_hi - te_lo == 180 * DAY  # 180d unseen tests
+        assert tr_hi == te_lo  # train ends where the test starts
+    # Expanding train from one fixed anchor; contiguous ordered tests.
+    assert [f[0] for f in folds] == [folds[0][0]] * 4
+    assert [f[1] for f in folds] == sorted(f[1] for f in folds)
+    assert [f[2] for f in folds] == [
+        t_end - 720 * DAY, t_end - 540 * DAY,
+        t_end - 360 * DAY, t_end - 180 * DAY]
+    assert folds[-1][3] == t_end
+
+
+def _dated_coins(n_a=400, start_b=100, n_b=300):
+    # A listed at t=0, B 100 days later; both daily, steadily rising.
+    def mk(n, t0):
+        t = np.arange(n) * DAY + t0
+        c = 100.0 + np.arange(n) * 0.5
+        return np.column_stack([t, c - 1, c + 5, c - 5, c, np.full(n, 1000.0)])
+    return {"A-USD": mk(n_a, 0), "B-USD": mk(n_b, start_b * DAY)}
+
+
+def test_window_covers_same_dates_despite_listing():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 200 * DAY, 300 * DAY)
+    assert set(sl) == {"A-USD", "B-USD"}
+    (lo_a, _), (lo_b, _) = sl["A-USD"], sl["B-USD"]
+    assert lo_a == 200 and lo_b == 100  # different indices ...
+    assert coins["A-USD"][lo_a, 0] == coins["B-USD"][lo_b, 0] == 200 * DAY  # ... same date
+
+
+def test_warmup_and_min_bars_exclude():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 200 * DAY, 300 * DAY)
+    assert "B-USD" in sl
+    sl2 = search.slices_for(coins, 110 * DAY, 200 * DAY)  # B listed 100d: no warm-up
+    assert set(sl2) == {"A-USD"}
+    assert search.slices_for({"C-USD": _dated_coins()["A-USD"][:150]},  # under 200 bars
+                             200 * DAY, 300 * DAY) == {}
+
+
+def test_selection_never_reads_test_bars():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    tr = search.slices_for(coins, 150 * DAY, 250 * DAY)
+    te = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    champ, _, _ = search.select_champion(coins, rs, None, tr, 4, 2, seed=5, jobs=1)
+    scrambled = {c: a.copy() for c, a in coins.items()}
+    for c, (lo, hi) in te.items():  # reverse ONLY each coin's own test bars
+        scrambled[c][lo:hi] = scrambled[c][lo:hi][::-1]
+    champ2, _, _ = search.select_champion(scrambled, rs, None, tr, 4, 2, seed=5, jobs=1)
+    assert champ2 == champ
+
+
+def test_reported_test_return_matches_standalone():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    tr = search.slices_for(coins, 150 * DAY, 250 * DAY)
+    te = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    champ, _, _ = search.select_champion(coins, rs, None, tr, 4, 2, seed=5, jobs=1)
+    fold = search.score_fold(coins, rs, None, champ, tr, te, "BTC-USD")
+    assert fold["test"]["ret"] == search.evaluate_slices(
+        coins, rs, None, champ, te)["ret"]
+
+
+def test_mtf_gate_blocks_and_admits():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    cfg = _flat_genome()
+    cfg["mtf_on"] = True
+    blocked = {c: np.full(4, 80.0) for c in coins}  # hot higher TF: no entry
+    assert search.evaluate_coins(coins, rs, blocked, cfg, 0, 4)["trades"] == 0
+    admitted = {c: np.full(4, 20.0) for c in coins}  # cool higher TF: entries fire
+    assert search.evaluate_coins(coins, rs, admitted, cfg, 0, 4)["trades"] > 0
+    assert search.evaluate_coins(coins, rs, None, cfg, 0, 4)["trades"] > 0  # gate off
+
+
+def test_mtf_nan_bars_never_enter():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    cfg = _flat_genome()
+    cfg["mtf_on"] = True
+    nan_map = {c: np.full(4, np.nan) for c in coins}
+    assert search.evaluate_coins(coins, rs, nan_map, cfg, 0, 4)["trades"] == 0
+
+
+def test_random_population_is_seeded_deterministic():
+    a = search.random_population(8, 1)
+    b = search.random_population(8, 1)
+    assert [g["tp"] for g in a] == [g["tp"] for g in b]
+    assert [g["n_so"] for g in a] == [g["n_so"] for g in b]
+    c = search.random_population(8, 2)
+    assert [g["tp"] for g in a] != [g["tp"] for g in c]
+
+
+def test_evolution_never_regresses_best():
+    rng = np.random.default_rng(0)
+    pop = search.random_population(6, 0)
+    scored = sorted(((float(i), g) for i, g in enumerate(pop)), reverse=True)
+    best = scored[0][1]
+    nxt = search.evolve(scored, 6, rng)
+    assert len(nxt) == 6
+    assert nxt[0] == best  # elitism keeps the champion first
+
+
+def test_parallel_matches_serial():
+    coins = _two_coins()
+    rs = {c: np.full(4, 20.0) for c in coins}
+    pop = search.random_population(4, 7)
+    slices = {c: (0, 4) for c in coins}
+    serial = [search.evaluate_slices(coins, rs, None, g, slices)["ret"] for g in pop]
+    parallel = search.score_population(coins, rs, None, pop, slices, jobs=2)
+    assert parallel == serial
+
+
+def test_align_mtf_uses_only_closed_hourly_bars():
+    daily = np.array([_bar(7200, 1, 1, 1, 1.0), _bar(90000, 1, 1, 1, 1.0)])
+    hourly = np.array([_bar(0, 1, 1, 1, 1.0), _bar(3600, 1, 1, 1, 1.0)])
+    h_rsi = np.array([10.0, 20.0])
+    out = search.align_mtf(daily, hourly, h_rsi)
+    # At t=7200 the bar starting at 3600 just closed -> rsi 20.
+    assert out[0] == 20.0
+    assert out[1] == 20.0  # no later hourly bars in this toy
+
+
+def test_align_mtf_nan_before_first_close():
+    daily = np.array([_bar(100, 1, 1, 1, 1.0)])
+    hourly = np.array([_bar(0, 1, 1, 1, 1.0)])
+    assert np.isnan(search.align_mtf(daily, hourly, np.array([10.0]))[0])
+
+
+def test_genome_distance_bounds():
+    a = search.random_population(2, 0)
+    assert search.genome_distance(a[0], a[0]) == 0.0
+    assert 0.0 < search.genome_distance(a[0], a[1]) <= 1.0
+
+
+def test_rank_handles_tied_fitness():
+    pop = search.random_population(4, 3)
+    ranked = search.rank([0.1, 0.1, 0.1, 0.1], pop)
+    assert len(ranked) == 4
+    assert [f for f, _ in ranked] == [0.1] * 4
+
+
+def _fixed_genome(**over):
+    g = {"rsi_in": 30.0, "tp": 0.50, "n_so": 1, "so_step": 0.05,
+         "so_scale": 1.5, "so_vol": 1.0, "trail": None,
+         "slippage_bps": 0.0, "mtf_on": False, "mtf_max": 40.0}
+    g.update(over)
+    return g
+
+
+def _cfg_tuple(g):
+    return (g["rsi_in"], g["tp"], g["n_so"], g["so_step"], g["so_scale"], g["so_vol"])
+
+
+def test_evaluate_slices_matches_standalone_run():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    # Non-vacuous: window prices differ from the coin's first bars.
+    assert not np.array_equal(coins["A-USD"][:100, 4], coins["A-USD"][250:350, 4])
+    g = _fixed_genome()
+    got = search.evaluate_slices(coins, rs, None, g, sl)
+    for p, (lo, hi) in sl.items():
+        pnl, alloc, t, _ = sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                                   fee=0.005, slippage_bps=0.0)
+        assert got["ret"] == pnl / alloc if len(sl) == 1 else True
+    tot = sum(sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                      fee=0.005, slippage_bps=0.0)[0] for p, (lo, hi) in sl.items())
+    cap = sum(1.0 + sum(1.0 ** (k + 1) for k in range(g["n_so"])) for _ in sl)
+    assert got["ret"] == tot / cap
+    assert got["trades"] == sum(
+        sim.run(coins[p], rs[p], _cfg_tuple(g), lo, hi,
+                fee=0.005, slippage_bps=0.0)[2] for p, (lo, hi) in sl.items())
+
+
+def test_evaluate_slices_matches_standalone_run_with_mtf():
+    coins = _dated_coins()
+    rs = {c: np.full(len(a), 20.0) for c, a in coins.items()}
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    mtf_map = {c: np.arange(len(a), dtype=float) for c, a in coins.items()}
+    g = _fixed_genome(mtf_on=True, mtf_max=1000.0)  # gate admits everywhere
+    got = search.evaluate_slices(coins, rs, mtf_map, g, sl)
+    tot, tr = 0.0, 0
+    for p, (lo, hi) in sl.items():
+        pnl, alloc, t, _ = sim.run(
+            coins[p], rs[p], _cfg_tuple(g), lo, hi, fee=0.005, slippage_bps=0.0,
+            mtf=(mtf_map[p], g["mtf_max"]))
+        tot += pnl
+        tr += t
+    n_so_alloc = 1.0 + sum(1.0 ** (k + 1) for k in range(g["n_so"]))
+    assert got["ret"] == tot / (n_so_alloc * len(sl))
+    assert got["trades"] == tr
+
+
+def test_buy_hold_slices_cross_check():
+    coins = _dated_coins()
+    sl = search.slices_for(coins, 250 * DAY, 350 * DAY)
+    mean, med, per = search.buy_hold_slices(coins, sl)
+    assert set(p for p, _ in per) == set(sl)
+    for p, (lo, hi) in sl.items():
+        a = coins[p]
+        assert dict(per)[p] == a[hi - 1, 4] / a[lo, 1] * (1 - 0.005) ** 2 - 1
+    assert mean == sum(r for _, r in per) / len(per)
+
+
+def test_null_panel_driftless_no_edge_leaks():
+    # The sim must not hand out free money: on a seeded driftless panel
+    # (40 walks x 400 bars, default 0.5%/side + 10bps) a seeded sample of
+    # 30 genomes incl. tp 1% + trail 0.5-2% must average <= 0.05 with
+    # max <= 0.25. Guards the trailing-stop leak (NO-GO #16652: old
+    # same-bar-peak code scored +2.66 here).
+    coins = search.null_panel()
+    rsi_map = {c: ind.rsi(a[:, 4]) for c, a in coins.items()}
+    slices = {c: (0, 400) for c in coins}
+    pop = search.random_population(30, 777)
+    # The exact exploit shape (high RSI entry, 1% TP, tight trail).
+    for i, tr in enumerate([0.005, 0.01, 0.02]):
+        pop[i] = {**pop[i], "rsi_in": 70.0, "tp": 0.01, "n_so": 0, "trail": tr}
+    fit = search.score_population(coins, rsi_map, None, pop, slices, jobs=1)
+    assert float(np.mean(fit)) <= 0.05
+    assert float(np.max(fit)) <= 0.25
