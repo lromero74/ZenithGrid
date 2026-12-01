@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Cycle runner fail-closed refusal (T-cycle-refuse-unsupported): run_cycle emits an `error` intent (`kind: unsupported`, `detail` = the key) instead of silently deciding when a bot config carries keys the cycle flow cannot evaluate (safety_order_conditions, safety_order_overrides, minimum-mode take-profit conditions, non-bidirectional base-order conditions, non-indicator strategy types).
 - Cycle parity boundary pins (T-cycle-parity-tp-boundary): exact-boundary cases with exactly representable numbers for take-profit (100/10%, 50/25%, 200/5% with fee-tuned floors), safety-order triggers (98.0/96.0), and stop-loss (90.0) — at / one-ulp-below / one-ulp-above on both sides, killing the take-profit `>=` mutant. Generator position ids made unique per bot.
 - Cycle parity property test (T-cycle-parity-real-state): seeded synthetic state generator (`parity/cycle_states.py`) plus a 500-case Python-vs-Rust agreement test (`parity/test_cycle_states.py`, fixed seed 20261130, corpus generated at test time, seed printed on failure). First run: 500/500 agree (buy 136, hold 208, none 275, sell 278).
 - Quant research simulator (M0): daily-only DCA/safety-order backtester under `scripts/research/quant/` (loader, strategy engine, quick_dca.py cross-check driver) with unit tests under `backend/tests/research/`, reproducing the scratch `quick_dca.py` daily results on the candle archive.
