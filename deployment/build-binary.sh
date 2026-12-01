@@ -101,47 +101,16 @@ fi
 echo "Verifying: launching binary and checking health + SPA..."
 # .env lives in backend/ and pydantic-settings resolves env_file relative to
 # CWD, not the binary's location -- run from there so config loads correctly.
-(cd "$REPO_ROOT/backend" && exec "$BINARY" > "$OUTPUT_DIR/run.log" 2>&1) &
-BIN_PID=$!
-# exec makes BIN_PID the binary itself, not a subshell (on Windows a killed
-# subshell would otherwise orphan the native .exe, whose locked files then
-# break the later zip step). taskkill covers Git Bash shells whose `kill`
-# cannot terminate native Windows processes.
-hard_kill() {
-    kill -9 "$1" 2>/dev/null || true
-    case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*|Windows_NT*)
-        taskkill //F //PID "$1" 2>/dev/null || true
-        taskkill //F //IM "$(basename "$BINARY")" 2>/dev/null || true
-        ;;
-    esac
-}
-cleanup() { hard_kill "$BIN_PID"; pkill -f "$BINARY" 2>/dev/null || true; }
-trap cleanup EXIT
-
-ATTEMPTS=0
-until curl -sf -m 2 http://127.0.0.1:8100/api/health > /dev/null 2>&1; do
-    ATTEMPTS=$((ATTEMPTS + 1))
-    if [ "$ATTEMPTS" -ge 60 ]; then
-        echo "binary did not become healthy within 60s -- see $OUTPUT_DIR/run.log" >&2
-        cat "$OUTPUT_DIR/run.log" >&2
-        exit 1
-    fi
-    sleep 1
-done
-
-HEALTH=$(curl -sf http://127.0.0.1:8100/api/health)
-echo "health: $HEALTH"
-
-SPA_STATUS=$(curl -s -o /tmp/zenithgrid-spa-check.html -w "%{http_code}" http://127.0.0.1:8100/)
-if [ "$SPA_STATUS" != "200" ] || ! grep -q "<div id=\"root\"" /tmp/zenithgrid-spa-check.html 2>/dev/null; then
-    echo "SPA root did not return the expected index.html (status $SPA_STATUS)" >&2
-    exit 1
-fi
-echo "SPA root: OK ($SPA_STATUS)"
-
-cleanup
-trap - EXIT
+# verify-binary.py owns the whole launch/poll/terminate/cleanup cycle with
+# real cross-platform process handles (no shell job-control, which breaks on
+# Windows: Git Bash signals may not reach the native .exe, orphaning it and
+# locking the files the later zip step needs).
+"$VENV_PY" "$REPO_ROOT/deployment/verify-binary.py" \
+    --binary "$BINARY" --cwd "$REPO_ROOT/backend" \
+    --poll-url http://127.0.0.1:8100/api/health \
+    --expect-content '"status"' \
+    --also-get http://127.0.0.1:8100/ \
+    --also-expect '<div id="root"'
 
 echo ""
 echo "Build succeeded: $BINARY"
