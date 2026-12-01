@@ -20,6 +20,10 @@ I am thankful for your work, and I mean it. Honest success is the goal, and it h
 
 Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` says. If none assigns you a role, you are a **worker**: do exactly the task you were given, in the files you were told you may change, and stop. A worker does NOT orchestrate, assign or brief other agents, re-arm watchers, post to or manage the agent-bridge room, merge, tag, push, deploy, touch production, or clean up other agents' worktrees. The orchestrator, reviewer and coder contracts in `docs/AGENT_ROLES.md` and the orchestrator-voiced rules below ("the orchestrator does X") describe other seats; they are background for you, not your job. If the task is unclear, say so and stop rather than adopting a bigger role.
 
+## Open source (2026-12-01)
+
+This repo is public (open core, AGPLv3). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and `CONTRIBUTING.md` / `SECURITY.md` / issue/PR templates / `.mailmap` exist — PRs from forks are welcome. `lromero74/SharedGames` is public (Apache-2.0). Host runbooks and seat config stay here for now; the private `lromero74/ZenithGrid-ops` repo is earmarked for them, and the move needs a staged migration plan first (do not move them casually).
+
 ## Development Philosophy
 
 - **KISS**: Choose the straightforward solution. Simple code is easier to debug, review, and extend.
