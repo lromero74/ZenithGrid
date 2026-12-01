@@ -35,14 +35,23 @@ command -v "$PYTHON_BIN" >/dev/null || {
     echo "$PYTHON_BIN is required (not the ambient python3) -- install Python 3.12" >&2
     exit 1
 }
+# venv layout differs on Windows (Scripts\ instead of bin/)
+VENV_PY="$BUILD_VENV/bin/python3"
+VENV_PIP="$BUILD_VENV/bin/pip"
+case "$(uname -s)" in
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    VENV_PY="$BUILD_VENV/Scripts/python.exe"
+    VENV_PIP="$BUILD_VENV/Scripts/pip.exe"
+    ;;
+esac
 
 echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
     "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
-"$BUILD_VENV/bin/pip" install --upgrade pip -q
-"$BUILD_VENV/bin/pip" install -r "$REPO_ROOT/backend/requirements.txt" -q
-"$BUILD_VENV/bin/pip" install nuitka -q
+"$VENV_PIP" install --upgrade pip -q
+"$VENV_PIP" install -r "$REPO_ROOT/backend/requirements.txt" -q
+"$VENV_PIP" install nuitka -q
 
 echo "Building frontend..."
 (cd "$REPO_ROOT/frontend" && npm ci && npm run build)
@@ -55,7 +64,7 @@ rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
 (
     cd "$REPO_ROOT/backend"
-    "$BUILD_VENV/bin/python3" -m nuitka \
+    "$VENV_PY" -m nuitka \
         --standalone \
         --assume-yes-for-downloads \
         --enable-plugin=numpy \

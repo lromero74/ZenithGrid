@@ -22,13 +22,22 @@ command -v "$PYTHON_BIN" >/dev/null || {
     echo "$PYTHON_BIN is required (not the ambient python3) -- install Python 3.12" >&2
     exit 1
 }
+# venv layout differs on Windows (Scripts\ instead of bin/)
+VENV_PY="$VENV_PY"
+VENV_PIP="$VENV_PIP"
+case "$(uname -s)" in
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    VENV_PY="$BUILD_VENV/Scripts/python.exe"
+    VENV_PIP="$BUILD_VENV/Scripts/pip.exe"
+    ;;
+esac
 
 echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
     "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
-"$BUILD_VENV/bin/pip" install --upgrade pip -q
-"$BUILD_VENV/bin/pip" install nuitka -q
+"$VENV_PIP" install --upgrade pip -q
+"$VENV_PIP" install nuitka -q
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -40,7 +49,7 @@ echo "Compiling installer with Nuitka..."
 # binary that raises ModuleNotFoundError at runtime). The fix is exporting
 # PYTHONPATH so Nuitka's own module resolution can find it, plus an explicit
 # --include-module to force bundling it.
-PYTHONPATH="$REPO_ROOT" "$BUILD_VENV/bin/python3" -m nuitka \
+PYTHONPATH="$REPO_ROOT" "$VENV_PY" -m nuitka \
     --onefile \
     --assume-yes-for-downloads \
     --include-module=setup \
