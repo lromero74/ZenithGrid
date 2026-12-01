@@ -279,6 +279,32 @@ Rust, and a one-line rollback.
     trader reads the same tables on boot under parity.
   - Until phase 8 the schema is Python-owned, so the store's tables are
     designed Python-side with a Rust reader added under parity.
+- **Horizontal service decomposition** (Louis, 2026-12-01 — direction recorded,
+  details open): once the backend is Rust, break it into services that
+  communicate across hosts so capacity scales horizontally — non-clashing
+  multiples of a service running on multiple hosts as needed.
+  - The clash problem is the core design constraint: today a single
+    `zenith:trading-leader` lease guarantees one writer. Multiples need
+    partitioned ownership, not a bigger lease. The natural shard key is
+    already in the codebase: `account_id` (every balance, position, and
+    budget path is account-scoped by hard rule). Shard leadership per
+    account (or account group), with fencing tokens on every handoff so a
+    stale shard owner cannot write.
+  - Candidate service boundaries, split only when a boundary earns it
+    (measurable load or independent deploy cadence, not upfront):
+    market-data ingest, signal evaluation (stateless — scale freely),
+    execution/order management (stateful, sharded), portfolio/accounting,
+    AI opinions, web API/auth, scheduler and reporting.
+  - Transport: start from what exists — Valkey streams already carry the
+    market-stream protocol; keep streams for data plane, plain HTTPS for
+    the control plane. Adopt NATS/gRPC only when Valkey shows a measured
+    limit, not before.
+  - The parity harness becomes the inter-service contract: today's
+    Python-vs-Rust agreement tests are the shape of tomorrow's
+    service-vs-service compatibility gates.
+  - Explicitly not now: no decomposition work until v4 ships. When it
+    starts, the first artifact is a shard-ownership design (fencing +
+    failover), not new services.
 
 ## Refinements from execution
 

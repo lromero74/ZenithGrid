@@ -17,14 +17,15 @@ REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 BUILD_VENV="$REPO_ROOT/deployment/.nuitka-build-venv"
 OUTPUT_DIR="$REPO_ROOT/deployment/dist-binary"
 
-command -v python3.12 >/dev/null || {
-    echo "python3.12 is required (not the ambient python3) -- install via Homebrew" >&2
+PYTHON_BIN="${PYTHON_BIN:-python3.12}"
+command -v "$PYTHON_BIN" >/dev/null || {
+    echo "$PYTHON_BIN is required (not the ambient python3) -- install Python 3.12" >&2
     exit 1
 }
 
 echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
-    python3.12 -m venv "$BUILD_VENV"
+    "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
 "$BUILD_VENV/bin/pip" install --upgrade pip -q
 "$BUILD_VENV/bin/pip" install nuitka -q

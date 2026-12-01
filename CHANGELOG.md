@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
+
 - Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
 
 - Cycle parity boundary pins (T-cycle-parity-tp-boundary): exact-boundary cases with exactly representable numbers for take-profit (100/10%, 50/25%, 200/5% with fee-tuned floors), safety-order triggers (98.0/96.0), and stop-loss (90.0) — at / one-ulp-below / one-ulp-above on both sides, killing the take-profit `>=` mutant. Generator position ids made unique per bot.
