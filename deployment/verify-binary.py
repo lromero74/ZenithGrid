@@ -33,9 +33,27 @@ import time
 import urllib.request
 
 
+def _no_proxy_opener():
+    # Localhost must never go through a proxy: CI runners may set
+    # HTTP(S)_PROXY globally, and a proxy refusing localhost tunnels looks
+    # exactly like a dead server ("connection closed without response").
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+_OPENER = _no_proxy_opener()
+
+
 def _get(url, timeout=10):
-    with urllib.request.urlopen(url, timeout=timeout) as r:
+    with _OPENER.open(url, timeout=timeout) as r:
         return r.status, r.read().decode("utf-8", "replace")
+
+
+def _tail(path, n=60):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return "\n".join(f.read().splitlines()[-n:])
+    except Exception as e:
+        return f"(could not read log: {e})"
 
 
 def _terminate(proc, name, timeout=15):
@@ -191,6 +209,8 @@ def main(argv=None):
         got, err = fetch_until_ok(target_url, max(args.timeout, 30))
         if err is not None:
             print(f"error: fetching {target_url} failed: {err}", flush=True)
+            print(f"--- server log tail ({log_path}) ---", flush=True)
+            print(_tail(log_path), flush=True)
             return 1
         status, body = got
         if args.expect_content and args.expect_content not in body:
@@ -204,6 +224,8 @@ def main(argv=None):
             got2, err2 = fetch_until_ok(args.also_get, 30)
             if err2 is not None:
                 print(f"error: fetching {args.also_get} failed: {err2}", flush=True)
+                print(f"--- server log tail ({log_path}) ---", flush=True)
+                print(_tail(log_path), flush=True)
                 return 1
             status2, body2 = got2
             if args.also_expect and args.also_expect not in body2:
