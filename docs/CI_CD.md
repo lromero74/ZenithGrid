@@ -38,19 +38,18 @@ without a room GATEPASS for the exact sha.
   Actions, because Actions cannot be run locally.
 - The first real run is the proof. Check its result before relying on it.
 
-## Private dependency and the SharedGames secret
+## SharedGames dependency (public since 2026-12-01)
 
-`frontend/package.json` depends on the private repo `lromero74/SharedGames`.
+`frontend/package.json` depends on `lromero74/SharedGames`, public since
+2026-12-01 (Apache-2.0) — plain `npm ci` works for everyone, no token needed.
 CI installs frontend dependencies only when a diff touches `frontend/` and only on
 trusted runs: a push to main or release/v3.x, or a manual dispatch on main or
-release/v3.x. A dispatch from any other ref is refused up front, so the token is never
-exposed to another branch. Pull requests never get
-the token: a PR that touches `frontend/` gets a warning, and its frontend suites
-are skipped by design (they run on the push after merge). Then it rewrites the `git+ssh://`
-and `ssh://` URLs for that repo to HTTPS using the repo secret
-`SHAREDGAMES_TOKEN`, masked in logs. The token must be a fine-grained PAT with
-read-only Contents access to `lromero74/SharedGames`; the repo owner creates it.
-If the secret is missing for a frontend or dispatch run, CI fails with a clear
+release/v3.x. A dispatch from any other ref is refused up front. Pull requests
+never get the token: a PR that touches `frontend/` gets a warning, and its frontend suites
+are skipped by design (they run on the push after merge). On trusted runs CI still
+rewrites the `git+ssh://` and `ssh://` URLs for that repo to HTTPS using the repo secret
+`SHAREDGAMES_TOKEN` (masked in logs) as a fallback; the token is a fine-grained PAT with
+read-only Contents access. If the secret is missing for a frontend or dispatch run, CI fails with a clear
 message naming it; it never skips frontend tests silently.
 
 Base resolution lives in `scripts/ci_resolve_base.py` and is unit-tested for
