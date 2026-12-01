@@ -204,7 +204,9 @@ climbing v2.171, v2.172, …), and thereafter every 100 minors rolls the major
 (`v3.99.x` → `v4.0.0`). Patch increments are unaffected. Major bumps therefore no
 longer imply a breaking change on this project — they're just the odometer rolling.
 
-**Repo hygiene**: Keep tidy — local AND remote. Delete merged branches. Don't leave loose files in the tree or commit `.bak`/`.fixed` copies (git history is the backup). Every branch lives in its own git worktree (`git worktree add`), never just a branch in a shared checkout, and starts with a git-ignored, never-committed `PURPOSE.md` at its root (see the PURPOSE.md-first rule in `docs/AGENT_ROLES.md`). Script locations:
+**Repo hygiene**: Keep tidy — local AND remote. Delete merged branches. Don't leave loose files in the tree or commit `.bak`/`.fixed` copies (git history is the backup). Every branch lives in its own git worktree (`git worktree add`), never just a branch in a shared checkout, and starts with a git-ignored, never-committed `PURPOSE.md` at its root (see the PURPOSE.md-first rule in `docs/AGENT_ROLES.md`). Never rebase, checkout, or clean another owner's worktree.
+
+**Worktree rebase state (2026-12-01, after merges #38–#42):** every named worktree branch is behind the open-source merges (docs-only, nothing broken). The `opencode` watchdog-hardening worktree is dirty — owner-only. `cycle-refuse-unsupported` is clean; its owner rebases onto `origin/main` and should expect a `CHANGELOG.md` Unreleased conflict (keep both entries). `release-v3-integration-20261030` is a stale Oct-30 v3-line branch — delete if done, never rebase onto `main`. The nine `/tmp/claude-501/*` trees belong to another agent — leave them. `.claude/worktrees/rust-stateful-product-monitor-freebuff-20261025/` is a stale directory with no registered worktree — owner to confirm and remove. Script locations:
 - `scripts/` (root, **tracked**) — permanent, shared tooling worth committing.
 - `backend/scripts/` (**gitignored**) — throwaway/local backend helpers; drop & forget.
 - `scratch/` (root, **gitignored**) — any other throwaway scripts/experiments. See `scratch/README.md`.

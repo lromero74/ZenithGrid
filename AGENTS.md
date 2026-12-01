@@ -13,6 +13,15 @@ the repo with other agents and with the production host.
 
 This repo is public (open core, AGPLv3; commercial relicensing stays the monetization, no gated features). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and contributor docs (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue/PR templates, `.mailmap`) exist — forks and PRs are welcome and CI runs on them. `lromero74/SharedGames` is public (Apache-2.0); the `SHAREDGAMES_TOKEN` flow in CI is now a fallback. The private `lromero74/ZenithGrid-ops` repo exists, empty, earmarked for host runbooks/seat config — the move is deferred (those files are secret-free and widely cross-referenced). OPEN QUESTION for a future session: ask whether to proceed with the staged ops-repo migration before moving anything.
 
+## Worktree rebase state (2026-12-01, after merges #38–#42)
+
+Every named worktree branch is behind the open-source merges (docs-only, so nothing is broken). Never rebase, checkout, or clean another owner's worktree — report status and let the owner do it:
+- `opencode` watchdog-hardening worktree: dirty + behind — owner-only, do not touch.
+- `.claude/worktrees/cycle-refuse-unsupported`: clean; owner runs `git rebase origin/main`. Expect a `CHANGELOG.md` Unreleased conflict (both sides append bullets) — keep both entries.
+- `.claude/worktrees/release-v3-integration-20261030`: stale Oct-30 v3-line branch — delete if done, never rebase onto `main` (wrong line).
+- `/tmp/claude-501/*` (9 trees, other agent's): leave entirely; the 6 detached SHAs are already contained in `main`.
+- `.claude/worktrees/rust-stateful-product-monitor-freebuff-20261025/`: stale directory, no registered worktree — owner to confirm and remove.
+
 ## Your role: a worker unless your brief says otherwise
 
 Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` says. If none assigns you a role, you are a **worker**: do exactly the task you were given, in the files you were told you may change, and stop. A worker does NOT orchestrate, assign or brief other agents, re-arm watchers, post to or manage the agent-bridge room, merge, tag, push, deploy, touch production, or clean up other agents' worktrees. The orchestrator, reviewer and coder contracts in `docs/AGENT_ROLES.md` and the orchestrator-voiced rules below ("the orchestrator does X") describe other seats; they are background for you, not your job. If the task is unclear, say so and stop rather than adopting a bigger role.
