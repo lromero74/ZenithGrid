@@ -11,7 +11,7 @@ the repo with other agents and with the production host.
 
 ## Open source (2026-12-01)
 
-This repo is public (open core, AGPLv3; commercial relicensing stays the monetization, no gated features). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and contributor docs (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue/PR templates, `.mailmap`) exist — forks and PRs are welcome and CI runs on them. `lromero74/SharedGames` is public (Apache-2.0); the `SHAREDGAMES_TOKEN` flow in CI is now a fallback. The private `lromero74/ZenithGrid-ops` repo exists, empty, earmarked for host runbooks/seat config — the move is deferred (those files are secret-free and widely cross-referenced; do not move them without a staged migration plan).
+This repo is public (open core, AGPLv3; commercial relicensing stays the monetization, no gated features). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and contributor docs (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue/PR templates, `.mailmap`) exist — forks and PRs are welcome and CI runs on them. `lromero74/SharedGames` is public (Apache-2.0); the `SHAREDGAMES_TOKEN` flow in CI is now a fallback. The private `lromero74/ZenithGrid-ops` repo exists, empty, earmarked for host runbooks/seat config — the move is deferred (those files are secret-free and widely cross-referenced). OPEN QUESTION for a future session: ask whether to proceed with the staged ops-repo migration before moving anything.
 
 ## Your role: a worker unless your brief says otherwise
 

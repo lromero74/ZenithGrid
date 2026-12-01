@@ -5,7 +5,7 @@
 The setup wizard handles everything:
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/lromero74/ZenithGrid.git
 cd ZenithGrid
 python3 setup.py
 ```
@@ -100,8 +100,9 @@ npm run dev
 View logs directly:
 ```bash
 ./bot.sh logs                               # Local service logs
-ssh fedora.local 'journalctl --user -u zenithgrid-web -f'  # Production web logs (trader: -u zenithgrid-trader)
 ```
+
+For production logs, see [docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
 ---
 
