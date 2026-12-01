@@ -83,6 +83,11 @@ const views = {
     setHint(''); el('next').textContent='Continue';
     const r = state.check || await (await api('/api/check')).json();
     state.check = r;
+    let upd = '';
+    try {
+      const u = await (await api('/api/update-check')).json();
+      if (u && u.update) upd = `<p class="text-amber-300/90 text-xs mt-3">⬆ Update available: <strong>${esc(u.update.version)}</strong> — <a class="underline" target="_blank" rel="noopener" href="${esc(u.update.url)}">get it here</a> (you have ${esc(u.current||'dev')}). You can still install this version.</p>`;
+    } catch (_) {}
     const isMac = r.os === 'darwin';
     const binaryMode = !!r.binary_mode;
     const brewOk = !isMac || r.homebrew_installed;
@@ -107,7 +112,7 @@ const views = {
       </div>
       ${(!binaryMode && !r.python_ok)?'<p class="text-red-400/90 text-xs mt-4">Python 3.10+ is required and cannot be auto-installed from here. Run <code class="bg-slate-800 px-1 rounded">brew install python@3.12</code> in your terminal, then re-run the wizard.</p>':
         allGood?'<p class="text-emerald-400/90 text-xs mt-4">Everything looks good — click Continue.</p>':
-        '<p class="text-slate-500 text-xs mt-4">Missing tools will be installed on the next step.</p>'}</div>`;
+        '<p class="text-slate-500 text-xs mt-4">Missing tools will be installed on the next step.</p>'}${upd}</div>`;
   },
   1: async () => {
     el('next').textContent = 'Continue';
@@ -140,22 +145,22 @@ const views = {
       <p class="text-slate-400 mb-4 text-sm">${binaryMode?'Redis is the only thing this standalone install needs from your system.':'Everything ZenithGrid needs to run. Click each button in order — on a fresh machine this takes a few minutes.'}</p>
       ${showSys ? '<p class="text-amber-400/80 text-xs mb-4">⚠ Password prompts will appear in the <strong>terminal window</strong> where you started the wizard.</p>' : ''}
       <div class="space-y-2 mb-4">
-        ${showSys ? `<p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1">System Tools</p>
+        ${showSys ? `<p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1">System Tools <span class="normal-case font-normal">— required, locked 🔒</span></p>
         ${needsBrew ? `<button id="brewBtn" onclick="runStreamAndRefresh('/api/install-homebrew','brew',this)" class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
           <span class="text-sm font-medium">🍺 Homebrew <span class="text-slate-500">(macOS package manager)</span></span>
           <span id="brewState" class="text-xs text-slate-500">click to install</span></button>` : ''}
         ${needsNode ? `<button id="nodeBtn" onclick="runStreamAndRefresh('/api/install-node','node',this)" ${!brewDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between disabled:opacity-40 disabled:cursor-not-allowed">
           <span class="text-sm font-medium">🟢 Node.js / npm <span class="text-slate-500">(frontend build tool)</span></span>
           <span id="nodeState" class="text-xs ${!brewDone ? 'text-slate-600' : 'text-slate-500'}">${!brewDone ? '(install Homebrew first)' : 'click to install'}</span></button>` : ''}
-        <p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1 mt-3">Application Dependencies</p>` : ''}
+        <p class="text-[10px] text-slate-500 uppercase tracking-wider font-semibold mb-1 mt-3">Application Dependencies <span class="normal-case font-normal">— required, locked 🔒</span></p>` : ''}
         ${binaryMode ? '' : `<button id="pipBtn" onclick="runStream('/api/install-python','pip',this)" ${pipDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">① Python packages <span class="text-slate-500">(backend)</span></span>
+          <span class="text-sm font-medium">🔒 ① Python packages <span class="text-slate-500">(backend — runs the trading engine)</span></span>
           <span id="pipState" class="text-xs ${pipDone ? 'text-emerald-400' : 'text-slate-500'}">${pipDone ? '✓ done' : 'click to install'}</span></button>`}
         <button id="redisBtn" onclick="runStream('/api/install-redis','redis',this)" ${redisDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">${binaryMode?'':'②'} Redis <span class="text-slate-500">(runtime cache)</span></span>
+          <span class="text-sm font-medium">🔒 ${binaryMode?'':'②'} Redis <span class="text-slate-500">(rate limits, live data fan-out, trading lock)</span></span>
           <span id="redisState" class="text-xs ${redisDone ? 'text-emerald-400' : 'text-slate-500'}">${redisDone ? '✓ done' : 'click to install/start'}</span></button>
         ${binaryMode ? '' : `<button id="npmBtn" onclick="runStream('/api/install-frontend','npm',this)" ${npmDone ? 'disabled' : ''} class="w-full text-left px-4 py-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 transition flex items-center justify-between">
-          <span class="text-sm font-medium">③ Frontend packages <span class="text-slate-500">(UI)</span></span>
+          <span class="text-sm font-medium">🔒 ③ Frontend packages <span class="text-slate-500">(dashboard UI + shared-games lib)</span></span>
           <span id="npmState" class="text-xs ${npmDone ? 'text-emerald-400' : 'text-slate-500'}">${npmDone ? '✓ done' : 'click to install'}</span></button>`}
       </div>
       <pre id="log" class="log font-mono text-[11px] leading-relaxed text-emerald-300/80 bg-black/40 rounded-xl p-4 h-40 overflow-auto whitespace-pre-wrap"></pre></div>`;
@@ -211,7 +216,28 @@ const views = {
         </div>`:''}
       </div>
     </div></div>`,
-  4: async () => `<div class="step-enter">
+  4: async () => {
+    const isWin4 = state.check && state.check.os === 'windows';
+    let svcChoiceHtml;
+    if (isWin4) {
+      const wm = state.winmode || 'none';
+      const opts = [['none', 'None', 'start manually'], ['task', 'Task Scheduler', 'runs at logon, no admin needed (recommended)'], ['service', 'Windows Service', 'runs without login, needs an admin shell']];
+      svcChoiceHtml = opts.map(([v, t, d]) => `<label class="flex gap-2 items-start cursor-pointer"><input type="radio" name="winmode" value="${v}" ${wm === v ? 'checked' : ''} class="mt-1 accent-brand-500"><span class="text-sm">${t} <span class="text-slate-500">— ${d}</span></span></label>`).join('');
+    } else {
+      svcChoiceHtml = `<label class="flex gap-3 cursor-pointer"><input id="installServices" type="checkbox" ${state.install_services ? 'checked' : ''} class="mt-0.5 accent-brand-500"><span><span class="block text-sm font-medium text-white">Install startup services <span class="text-slate-500 font-normal">— optional</span></span><span class="block text-xs text-slate-400 mt-1">macOS LaunchAgents can be installed and loaded now. Linux service files are created for systemd installation.</span></span></label>`;
+    }
+    let svcManageHtml = '';
+    try {
+      const s = await (await api('/api/services')).json();
+      if (s && s.services) svcManageHtml = `<div class="mt-3 pt-3 border-t border-slate-800"><div class="text-xs text-slate-400 mb-1">Current services on this machine</div>` + Object.entries(s.services).map(([name, v]) => {
+        const badge = v.installed ? (v.running ? '<span class="text-emerald-400">running</span>' : '<span class="text-amber-300">installed, stopped</span>') : '<span class="text-slate-500">not installed</span>';
+        const btns = v.installed
+          ? ['start', 'stop', 'enable', 'disable'].map(a => `<button onclick="svcAction('${name}','${a}')" class="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600">${a}</button>`).join('')
+          : '<span class="text-slate-600">installs on Continue if selected above</span>';
+        return `<div class="flex items-center justify-between gap-2 text-xs py-1"><span class="capitalize text-slate-300">${name} (${badge})</span><span class="flex gap-1">${btns}</span></div>`;
+      }).join('') + `</div>`;
+    } catch (_) {}
+    return `<div class="step-enter">
     <h2 class="text-2xl font-bold text-white mb-1">Admin account</h2>
     <p class="text-slate-400 mb-5 text-sm">Create the login you'll use to manage ZenithGrid.</p>
     <div class="space-y-3">
@@ -221,27 +247,72 @@ const views = {
         <input id="pw" type="password" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
       <div><label class="text-xs text-slate-400">Display name <span class="text-slate-600">(optional)</span></label>
         <input id="name" value="${esc(state.display_name||'')}" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm focus:border-brand-500 focus:ring-1 focus:ring-brand-500 outline-none"></div>
-      <label class="flex gap-3 rounded-xl bg-slate-800/50 border border-slate-700 p-4 cursor-pointer">
-        <input id="installServices" type="checkbox" ${state.install_services?'checked':''} class="mt-0.5 accent-brand-500">
-        <span>
-          <span class="block text-sm font-medium text-white">Install startup services</span>
-          <span class="block text-xs text-slate-400 mt-1">macOS LaunchAgents can be installed and loaded now. Linux service files are created for systemd installation.</span>
-        </span>
-      </label>
-    </div><p id="adminErr" class="text-red-400 text-xs mt-3"></p></div>`,
+      <div class="rounded-xl bg-slate-800/50 border border-slate-700 p-4">
+        <div class="text-sm font-medium text-white">Startup services <span class="text-slate-500 font-normal text-xs">— optional</span></div>
+        <div class="mt-2 space-y-2">${svcChoiceHtml}</div>${svcManageHtml}
+      </div>
+    </div><p id="adminErr" class="text-red-400 text-xs mt-3"></p></div>`;
+  },
   5: async () => {
     el('back').style.visibility='hidden'; el('next').style.visibility='hidden';
+    const _os = (state.check && state.check.os) || '';
+    const _keep = {darwin:'<strong>macOS:</strong> LaunchAgents start at login and stop at logout or sleep. For 24/7 operation: enable automatic login, let only the display sleep (never the Mac), and keep it on power.', linux:'<strong>Linux:</strong> units must be <em>enabled</em> (not just started) to survive reboots. User units additionally need lingering (<code class="bg-slate-800 px-1 rounded">loginctl enable-linger</code>).', windows:'<strong>Windows:</strong> Task Scheduler entries run at logon and stop at logoff — stay logged in, or use a Windows Service (runs without login while the PC is on) instead.'}[_os] || '<strong>Staying on:</strong> keep this machine awake and logged in, or install the startup service for your OS.';
     return `<div class="step-enter text-center py-6">
       <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-emerald-400 to-brand-600 flex items-center justify-center glow mb-5">
         <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
       <h2 class="text-2xl font-bold text-white mb-2">You're all set 🎉</h2>
       <p class="text-slate-400 text-sm mb-6 max-w-md mx-auto">ZenithGrid is installed and configured. ${esc(state.finishHint||'')}</p>
       <a href="${esc(state.finishUrl||'#')}" target="_blank" rel="noopener" class="inline-block px-6 py-2.5 rounded-lg text-sm font-semibold text-white bg-gradient-to-r from-brand-500 to-brand-600 hover:opacity-90 transition shadow-lg shadow-brand-600/30">Open ZenithGrid →</a>
+      <div class="text-left max-w-md mx-auto mt-8 space-y-3">
+        <div class="rounded-xl bg-slate-800/40 border border-slate-700 p-4">
+          <div class="text-sm font-semibold text-white mb-1">🏠 This is a local install</div>
+          <p class="text-xs text-slate-400">ZenithGrid runs on <strong>this machine only</strong> and nothing was sent anywhere. To keep it serving:</p>
+          <p class="text-xs text-slate-400 mt-2">${_keep}</p>
+        </div>
+        <div class="rounded-xl bg-slate-800/40 border border-slate-700 p-4">
+          <div class="text-sm font-semibold text-white mb-1">🌐 Want access from the internet?</div>
+          <ul class="text-xs text-slate-400 list-disc ml-4 space-y-1">
+            <li><strong>Safest:</strong> a Cloudflare Tunnel — no open ports, no public IP needed.</li>
+            <li><strong>Self-hosted:</strong> a reverse proxy (Caddy or nginx) with a TLS certificate (Let's Encrypt) in front of the app.</li>
+            <li>Never expose ports 8100/5173 directly. Require HTTPS, a strong password, and MFA on every account — and keep database backups.</li>
+          </ul>
+        </div>
+        <div class="rounded-xl bg-slate-800/40 border border-red-900/60 p-4">
+          <div class="text-sm font-semibold text-white mb-1">🧹 Uninstall</div>
+          <button id="uninstBtn" onclick="showUninstall()" class="text-xs px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-red-900/60 transition">Uninstall ZenithGrid…</button>
+          <div id="uninst" class="text-xs text-slate-400 mt-2"></div>
+        </div>
+      </div>
       <p class="text-xs text-slate-600 mt-5">You can close this window.</p></div>`;
   },
 };
 
 function setHint(t){ el('hint').textContent = t; }
+async function svcAction(svc, action){
+  setHint(action+' '+svc+'…');
+  try {
+    const r = await (await api('/api/services',{method:'POST',body:JSON.stringify({service:svc,action})})).json();
+    setHint(r.ok ? `${action} ${svc}: ok` : `failed: ${r.message||'error'}`);
+  } catch (_) { setHint('failed: network error'); }
+  rerender();
+}
+async function showUninstall(){
+  const box = el('uninst');
+  box.innerHTML = 'Loading plan…';
+  const r = await (await api('/api/uninstall',{method:'POST',body:'{}'})).json();
+  if(!r.ok && !r.plan){ box.innerHTML = 'failed: '+(r.message||'error'); return; }
+  const paths = (r.plan||[]).flatMap(p=>p.paths).map(esc).join('<br>');
+  box.innerHTML = `<div class="mt-2">Will remove:<br><span class="font-mono text-[11px]">${paths}</span></div>
+    <label class="flex gap-2 items-start mt-2 cursor-pointer"><input id="uninstData" type="checkbox" class="mt-0.5 accent-red-500">
+    <span>Also delete my data (trading.db + .env) — a backup copy is made first.</span></label>
+    <button onclick="doUninstall()" class="mt-2 px-3 py-1.5 rounded-lg bg-red-900/60 hover:bg-red-800 transition">Yes, uninstall</button>
+    <div id="uninstOut" class="mt-2"></div>`;
+}
+async function doUninstall(){
+  const out = el('uninstOut'); out.textContent = 'Uninstalling…';
+  const r = await (await api('/api/uninstall',{method:'POST',body:JSON.stringify({confirm:true,remove_data:el('uninstData').checked})})).json();
+  out.innerHTML = esc((r.messages||[r.message||'done']).join('\n'));
+}
 async function rerender(){
   renderStepper();
   el('content').innerHTML = await views[i]();
@@ -333,7 +404,9 @@ el('next').onclick = async ()=>{
     const email=el('email').value.trim(), pw=el('pw').value, name=el('name').value.trim();
     if(!email||pw.length<8){ el('adminErr').textContent='Enter an email and a password of at least 8 characters.'; return; }
     state.email=email; state.display_name=name;
-    state.install_services=el('installServices').checked;
+    const _wm = document.querySelector('input[name=winmode]:checked');
+    state.winmode = _wm ? _wm.value : 'none';
+    state.install_services = _wm ? (state.winmode !== 'none') : !!(el('installServices') && el('installServices').checked);
     el('next').disabled=true; setHint('Configuring…');
     // configure (env + db) then admin
     const cfg = { db_backend:state.db_backend };
@@ -361,9 +434,19 @@ el('next').onclick = async ()=>{
     if(!r.ok){ el('adminErr').textContent='Admin creation failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
     if(state.install_services){
       setHint('Installing startup services…');
-      r = await (await api('/api/install-services',{method:'POST',body:JSON.stringify({load_now:true})})).json();
-      if(!r.ok){ el('adminErr').textContent='Service install failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
-      state.serviceHint = r.message || '';
+      if(state.winmode && state.winmode !== 'none'){
+        r = await (await api('/api/windows-mode',{method:'POST',body:JSON.stringify({mode:state.winmode})})).json();
+        if(!r.ok){ el('adminErr').textContent='Service install failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+        for (const svc of ['backend','frontend']){
+          await api('/api/services',{method:'POST',body:JSON.stringify({service:svc,action:'enable'})});
+          await api('/api/services',{method:'POST',body:JSON.stringify({service:svc,action:'start'})});
+        }
+        state.serviceHint = (r.message || '') + ' Services enabled and started.';
+      } else {
+        r = await (await api('/api/install-services',{method:'POST',body:JSON.stringify({load_now:true})})).json();
+        if(!r.ok){ el('adminErr').textContent='Service install failed: '+(r.message||''); el('next').disabled=false; setHint(''); return; }
+        state.serviceHint = r.message || '';
+      }
     }
     const f = await (await api('/api/finish',{method:'POST',body:'{}'})).json();
     state.finishUrl=f.url; state.finishHint=[state.serviceHint,f.hint].filter(Boolean).join(' ');

@@ -131,6 +131,9 @@ dump.rdb
 # Nuitka standalone-binary build artifacts (deployment/build-binary.sh) —
 # large, machine-specific, never committed
 deployment/.nuitka-build-venv/
+# Generated at binary-build time with the release tag (see
+# .github/workflows/build-installers.yml); never commit it.
+installer/_version.py
 deployment/dist-binary/
 VERSION
 
