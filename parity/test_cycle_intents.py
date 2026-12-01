@@ -487,6 +487,6 @@ async def test_unsupported_strategy_asserted_refusal(tmp_path):
     # trader_runtime gate, pinned here): Python ignores strategy_type.
     snapshots, market = cycle_intents.load_fixture("unsupported_strategy")
     python = await cycle_intents.python_intents(snapshots, market)
-    rust = cycle_int evidenced_intents(snapshots, market, tmp_path)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
     assert [i["action"] for i in python] == ["sell"], python
     _assert_refusal_difference(python, rust, "configuration", "unsupported strategy type: grid_trading")
