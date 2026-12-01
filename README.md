@@ -516,6 +516,7 @@ Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the de
 **IMPORTANT: You must read and agree to the license terms before using this software.**
 
 Zenith Grid is licensed under the **GNU Affero General Public License v3.0 (AGPL v3)**.
+Copyright (C) 2025 Louis Romero — louis_romero@outlook.com or louis@romerotechsolutions.com.
 
 ### What This Means:
 - ✅ **Free to use, modify, and distribute**
