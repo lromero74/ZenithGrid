@@ -9,6 +9,10 @@ the repo with other agents and with the production host.
 > what's done, what's in flight, and what to do next. Keep it updated as you work
 > (and before you stop) so the next agent can continue.
 
+## Open source (2026-12-01)
+
+This repo is public (open core, AGPLv3; commercial relicensing stays the monetization, no gated features). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and contributor docs (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue/PR templates, `.mailmap`) exist — forks and PRs are welcome and CI runs on them. `lromero74/SharedGames` is public (Apache-2.0); the `SHAREDGAMES_TOKEN` flow in CI is now a fallback. The private `lromero74/ZenithGrid-ops` repo exists, empty, earmarked for host runbooks/seat config — the move is deferred (those files are secret-free and widely cross-referenced; do not move them without a staged migration plan).
+
 ## Your role: a worker unless your brief says otherwise
 
 Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` says. If none assigns you a role, you are a **worker**: do exactly the task you were given, in the files you were told you may change, and stop. A worker does NOT orchestrate, assign or brief other agents, re-arm watchers, post to or manage the agent-bridge room, merge, tag, push, deploy, touch production, or clean up other agents' worktrees. The orchestrator, reviewer and coder contracts in `docs/AGENT_ROLES.md` and the orchestrator-voiced rules below ("the orchestrator does X") describe other seats; they are background for you, not your job. If the task is unclear, say so and stop rather than adopting a bigger role.

@@ -2,6 +2,10 @@
 
 > Machine-readable catalogs: [`index.json`](architecture/index.json) (version, stack, data flow) · [`backend.json`](architecture/backend.json) (routers, models, services) · [`frontend.json`](architecture/frontend.json) (pages, components, contexts)
 
+## Open-core layout (public since 2026-12-01)
+
+This repo is the public core (AGPLv3): Python engine, Rust port, frontend, installer, and contributor docs. Louis's production operations (host units, runbooks, agent seat config) are earmarked for the private `lromero74/ZenithGrid-ops` repo. The shared game library is the public [`lromero74/SharedGames`](https://github.com/lromero74/SharedGames) package (Apache-2.0), consumed as `shared-games` in `frontend/package.json`. No features are gated: the commercial offer is relicensing, not a closed fork.
+
 ## Stack & Deployment
 
 | Layer | Technology |
