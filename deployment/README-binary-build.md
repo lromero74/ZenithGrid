@@ -189,10 +189,18 @@ backend/frontend services.
 ## Explicitly not done yet
 
 License verification, hardware fingerprinting, the RTS-integrated license
-server, GitHub Actions cross-platform matrix builds (Windows/Linux untested —
-Nuitka requires building natively on each target OS), code signing /
-notarization, the system tray helper, SaaS↔local data migration, OS-native
-credential storage.
+server, code signing / notarization, the system tray helper, SaaS↔local data
+migration, OS-native credential storage.
+
+## Tagged releases (CI-built installers)
+
+Pushing a tag named `installer-v*` triggers `.github/workflows/build-installers.yml`:
+Nuitka compiles the app binary and the installer binary natively on macOS,
+Windows, and Ubuntu runners, self-verifies each, and attaches per-OS artifacts
+(`zenithgrid-installer-<os>-<arch>[.exe]`, `zenithgrid-app-<os>-<arch>.zip`) to
+the GitHub release. Windows and Linux builds exercise the previously untested
+native-compile path — green CI on all three legs is the proof. `workflow_dispatch`
+with `dry_run=true` proves the matrix without cutting a release.
 
 ## Verifying end-to-end
 

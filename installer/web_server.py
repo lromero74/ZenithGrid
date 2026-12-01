@@ -299,7 +299,25 @@ class Handler(BaseHTTPRequestHandler):
                 self._sse("error", {"ok": False, "message": str(e)})
             return
         if path == "/api/install-frontend":
-            return self._stream_cmd(["npm", "install"], cwd=str(PROJECT_ROOT / "frontend"))
+            # --userconfig drops the ambient user .npmrc: an allow-scripts
+            # entry there breaks npm 11's git-dependency sub-install
+            # (EALLOWSCRIPTS), same failure setup.py guards against.
+            return self._stream_cmd(
+                ["npm", "install", "--userconfig=" + os.devnull],
+                cwd=str(PROJECT_ROOT / "frontend"))
+        if path == "/api/plan":
+            from installer import engine
+            return self._json(200, {"ok": True, "plan": engine.dependency_plan(PROJECT_ROOT),
+                                    "installer_version": engine.INSTALLER_VERSION})
+        if path == "/api/update-check":
+            from installer import engine
+            info = engine.check_for_update()
+            return self._json(200, {"ok": True, "update": info,
+                                    "current": engine.INSTALLER_VERSION})
+        if path == "/api/services":
+            import setup
+            return self._json(200, {"ok": True,
+                                    "services": setup.service_status(PROJECT_ROOT)})
         if path == "/api/state":
             import setup
             binary_mode = _zenithgrid_binary_path() is not None
@@ -548,6 +566,36 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"ok": False, "message": "Startup services are not supported on this OS"})
             except Exception as e:  # noqa: BLE001
                 return self._json(500, {"ok": False, "message": str(e)})
+        if path == "/api/windows-mode":
+            import setup
+            mode = (body.get("mode") or "").strip().lower()
+            if mode == "task":
+                ok = setup.create_windows_task_scheduler(PROJECT_ROOT)
+                msg = "Task Scheduler entries created (run at logon)." if ok else "Could not create scheduled tasks."
+            elif mode == "service":
+                ok = setup.create_windows_service(PROJECT_ROOT)
+                msg = ("Windows services created (start with sc start, or enable "
+                       "auto-start below).") if ok else "Could not create Windows services (admin shell required)."
+            else:
+                return self._json(400, {"ok": False, "message": "mode must be 'task' or 'service'"})
+            return self._json(200 if ok else 500, {"ok": bool(ok), "message": msg})
+        if path == "/api/services":
+            import setup
+            if body.get("action") in ("enable", "disable", "start", "stop"):
+                ok = setup.service_action(PROJECT_ROOT, body.get("service", ""),
+                                          body["action"])
+                return self._json(200 if ok else 500, {"ok": bool(ok)})
+            return self._json(400, {"ok": False,
+                                    "message": "action must be enable|disable|start|stop"})
+        if path == "/api/uninstall":
+            from installer import engine
+            if not body.get("confirm"):
+                plan = engine.uninstall_plan(PROJECT_ROOT)
+                return self._json(200, {"ok": True, "confirm_required": True, "plan": plan})
+            remove_data = bool(body.get("remove_data"))
+            ok, messages = engine.uninstall(PROJECT_ROOT, remove_data=remove_data,
+                                            backup_dir=body.get("backup_dir") or None)
+            return self._json(200 if ok else 500, {"ok": bool(ok), "messages": messages})
         if path == "/api/finish":
             if _zenithgrid_binary_path() is not None:
                 url = "http://localhost:8100"
@@ -570,6 +618,31 @@ def _idle_watchdog(httpd):
             print("\n  Wizard idle for 30 minutes — shutting down.")
             _shutdown.set()
             httpd.shutdown()
+
+
+def _installer_version():
+    """Version string for update checks and the wizard footer. Baked in at
+    binary-build time (installer/_version.py, generated, gitignored), else
+    the INSTALLER_VERSION env var, else the git tag, else 'dev'."""
+    try:
+        from installer import _version as _v
+        if getattr(_v, '__version__', None):
+            return _v.__version__
+    except Exception:
+        pass
+    env_v = os.environ.get('INSTALLER_VERSION')
+    if env_v:
+        return env_v
+    try:
+        import subprocess as _sp
+        tag = _sp.run(['git', 'describe', '--tags', '--always'],
+                      capture_output=True, text=True,
+                      cwd=str(PROJECT_ROOT)).stdout.strip()
+        if tag:
+            return tag
+    except Exception:
+        pass
+    return 'dev'
 
 
 def serve(open_browser=True):
@@ -596,4 +669,10 @@ def serve(open_browser=True):
 
 
 if __name__ == "__main__":
+    if '--tui' in sys.argv:
+        from installer import tui
+        raise SystemExit(tui.main())
+    if '--version' in sys.argv:
+        print(_installer_version())
+        raise SystemExit(0)
     serve(open_browser="--no-browser" not in sys.argv)

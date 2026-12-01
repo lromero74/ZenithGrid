@@ -1,0 +1,128 @@
+# Builds the ZenithGrid installer (all OSes) and the app binary on every
+# `installer-v*` tag push, then attaches them to the GitHub release.
+# `workflow_dispatch` (dry_run=true) proves the matrix without releasing.
+name: build-installers
+
+on:
+  push:
+    tags:
+      - 'installer-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build only, do not create a release'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout (full history for version stamping)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up MSVC (Windows only)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install system build tools (Linux only)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential patchelf
+
+      - name: Bake installer version
+        shell: bash
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            echo "__version__ = '${{ github.ref_name }}'" > installer/_version.py
+          else
+            echo "__version__ = 'dev+${{ github.sha }}'" > installer/_version.py
+          fi
+          cat installer/_version.py
+
+      - name: Resolve Python 3.12 binary
+        id: pybin
+        shell: bash
+        run: |
+          BIN="$(command -v python3.12 || command -v python3)"
+          echo "bin=$BIN" >> "$GITHUB_OUTPUT"
+          "$BIN" --version
+
+      - name: Build installer binary
+        shell: bash
+        env:
+          PYTHON_BIN: ${{ steps.pybin.outputs.bin }}
+        run: bash deployment/build-installer-binary.sh
+
+      - name: Build app binary
+        shell: bash
+        env:
+          PYTHON_BIN: ${{ steps.pybin.outputs.bin }}
+        run: bash deployment/build-binary.sh
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          mkdir -p dist-artifacts
+          OS_TAG=$(echo '${{ runner.os }}' | tr '[:upper:]' '[:lower:]')
+          ARCH_TAG=$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
+          if [ -f deployment/dist-binary/zenithgrid-installer.exe ]; then
+            cp deployment/dist-binary/zenithgrid-installer.exe "dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}.exe"
+          else
+            cp deployment/dist-binary/zenithgrid-installer "dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}"
+          fi
+          (cd deployment/dist-binary && zip -qr "$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip" zenithgrid)
+          ls -la dist-artifacts/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ runner.os }}
+          path: dist-artifacts/
+          if-no-files-found: error
+
+  release:
+    name: publish release
+    needs: [build]
+    if: github.ref_type == 'tag' && github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub release with installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ls -la dist-artifacts/
+          gh release create '${{ github.ref_name }}' \
+            --title 'ZenithGrid installers ${{ github.ref_name }}' \
+            --notes "Standalone installers for macOS, Windows, and Linux, plus the matching app binaries. Unsigned builds — see README for Gatekeeper/SmartScreen bypass steps." \
+            dist-artifacts/* || gh release upload '${{ github.ref_name }}' dist-artifacts/* --clobber
