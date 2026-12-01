@@ -70,7 +70,7 @@ echo "Verifying: launching the installer binary and checking it serves the wizar
     --env PYTHONUNBUFFERED=1 \
     --url-pattern 'http://127\.0\.0\.1:[0-9]+/\?token=[A-Za-z0-9_-]+' \
     --expect-content 'ZenithGrid' \
-    --args -- --no-browser
+    --args --no-browser
 
 echo ""
 echo "Build succeeded: $BINARY"
