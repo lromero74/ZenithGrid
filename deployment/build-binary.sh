@@ -101,12 +101,22 @@ fi
 echo "Verifying: launching binary and checking health + SPA..."
 # .env lives in backend/ and pydantic-settings resolves env_file relative to
 # CWD, not the binary's location -- run from there so config loads correctly.
-(cd "$REPO_ROOT/backend" && "$BINARY" > "$OUTPUT_DIR/run.log" 2>&1) &
+(cd "$REPO_ROOT/backend" && exec "$BINARY" > "$OUTPUT_DIR/run.log" 2>&1) &
 BIN_PID=$!
-# $BIN_PID is the subshell, not the binary directly -- pkill by path as a
-# belt-and-braces cleanup in case signal forwarding doesn't take down the
-# actual binary process.
-cleanup() { kill "$BIN_PID" 2>/dev/null || true; pkill -f "$BINARY" 2>/dev/null || true; }
+# exec makes BIN_PID the binary itself, not a subshell (on Windows a killed
+# subshell would otherwise orphan the native .exe, whose locked files then
+# break the later zip step). taskkill covers Git Bash shells whose `kill`
+# cannot terminate native Windows processes.
+hard_kill() {
+    kill -9 "$1" 2>/dev/null || true
+    case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+        taskkill //F //PID "$1" 2>/dev/null || true
+        taskkill //F //IM "$(basename "$BINARY")" 2>/dev/null || true
+        ;;
+    esac
+}
+cleanup() { hard_kill "$BIN_PID"; pkill -f "$BINARY" 2>/dev/null || true; }
 trap cleanup EXIT
 
 ATTEMPTS=0

@@ -72,10 +72,22 @@ LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/zenithgrid-installer-verify.XXXXXX.log")
 # which effectively never happens for a short-lived verification run
 # (confirmed empirically: the log stayed completely empty for 10+ seconds
 # without this, despite the server being up and serving requests correctly).
-(cd "$VERIFY_DIR" && PYTHONUNBUFFERED=1 "$BINARY" --no-browser > "$LOG_FILE" 2>&1) &
+(cd "$VERIFY_DIR" && exec env PYTHONUNBUFFERED=1 "$BINARY" --no-browser > "$LOG_FILE" 2>&1) &
 BIN_PID=$!
+# Best-effort hard kill that also works on Windows, where Git Bash `kill`
+# may only take down the subshell while the native .exe child survives
+# (leaving its CWD locked and the later rm -rf failing).
+hard_kill() {
+    kill -9 "$1" 2>/dev/null || true
+    case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+        taskkill //F //PID "$1" 2>/dev/null || true
+        taskkill //F //IM "$(basename "$BINARY")" 2>/dev/null || true
+        ;;
+    esac
+}
 cleanup() {
-    kill "$BIN_PID" 2>/dev/null || true
+    hard_kill "$BIN_PID"
     pkill -f "$BINARY" 2>/dev/null || true
     # Wait for the server to actually exit: on Windows a running process
     # locks its working directory, so rm -rf fails with "Device or resource
@@ -84,7 +96,7 @@ cleanup() {
         kill -0 "$BIN_PID" 2>/dev/null || break
         sleep 1
     done
-    kill -9 "$BIN_PID" 2>/dev/null || true
+    hard_kill "$BIN_PID"
     rm -rf "$VERIFY_DIR" "$LOG_FILE"
 }
 trap cleanup EXIT
