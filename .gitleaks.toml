@@ -11,6 +11,11 @@
 # commit is blocked with a "brew install gitleaks" hint.
 #
 # Repo-wide history scan: `gitleaks detect`.
+#
+# CI (the secret-scan job in .github/workflows/ci.yml) runs the same
+# scan on every push/PR, so contributors without the local hook are
+# still covered. New allowlist entries go below with a triage comment.
+# Allowlisting is by commit hash, so it can never mask a future leak.
 
 [extend]
 useDefault = true
@@ -38,6 +43,34 @@ commits = [
     # backend/tests/coinbase_api/test_auth.py:34 — test fixture for
     # load_cdp_credentials_from_file() happy path.
     '18c9bcd3a42b133cff139cfd7fa6c11ab5c0b19d',
+    # --- Triaged 2026-12-01 (full-history scan, 10 commits, 15 hits).
+    # All fixtures/false positives, all absent from HEAD — no rotation.
+    # backend-rs/src/config.rs (placeholder API keys in test modules)
+    # + backend-rs/src/email.rs (AWS published documentation-example
+    # key, not a real credential). Test fixtures.
+    '0367f29181e353e177c9860a62acaee3b6f0febe',
+    # backend-rs/src/exchange.rs — TEST_SEC1_PEM: test-only EC key,
+    # commented in-source as locally generated and never live.
+    '5a578d91aa2850495955cf4d6eb80ceb021f22c0',
+    # backend-rs/src/exchange.rs — TEST_PRIVATE_PEM test fixture.
+    '8c128f5d26a04807a0e32d36251217dd0c30781d',
+    # parity/test_ai.py — literal "[REDACTED]" dummy payloads.
+    # False positive.
+    '06a86768d6b426c89eab58f9aba8573a814bc441',
+    # backend-rs/src/routes/mfa.rs — RFC 4648 standard TOTP test
+    # vector (publicly documented value), not a credential.
+    'da916cae83bb3fdb7dc6c53e770517a71b78a792',
+    # backend-rs/src/dotenv.rs — parser test with AAA/BBB
+    # placeholder key body. Test fixture.
+    'b0e9337a7b97a92fbdd14cc4ab4be9731febdc93',
+    # parity/conftest.py — hermetic parity-test env key (decodes to
+    # a "zenith..." test string). Test fixture.
+    'f4192a3458c40a4dc1be5c388c68b5974a73e743',
+    # docs/PRPs/coinbase-streaming-market-data.md (x3 commits) —
+    # prose ("API probably...") in a planning doc. False positive.
+    '38d36426a0cc318efacd2e86142101768868834e',
+    'ce6a5d5255e1f8f9214a84e6e7eab979c51e1867',
+    '48e429ae4f36227902d2a899ec270a22a13ea87f',
 ]
 # Future-proof: tests and planning docs frequently contain example
 # values that match secret-shaped patterns. Trust those paths.
