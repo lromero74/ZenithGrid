@@ -122,6 +122,24 @@ def main(argv=None):
     proc = subprocess.Popen(cmd, cwd=workdir, stdout=logf, stderr=subprocess.STDOUT,
                             env=env)
     target_url = None
+
+    def fetch_until_ok(url, budget):
+        """GET with retries until HTTP 200 or the budget runs out. A fresh
+        server often prints its URL before it is ready to accept connections
+        (especially on Windows), so a single fetch proves nothing."""
+        deadline = time.monotonic() + budget
+        last_err = "timed out waiting"
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                code = proc.returncode
+                return None, f"binary exited (code {code}) while waiting for {url}"
+            try:
+                return _get(url, timeout=5), None
+            except Exception as e:  # noqa: BLE001 - any fetch failure, retry
+                last_err = e
+                time.sleep(1)
+        return None, f"gave up after {budget}s: {last_err}"
+
     deadline = time.monotonic() + args.timeout
     try:
         if args.url_pattern:
@@ -170,11 +188,11 @@ def main(argv=None):
                 print(f"error: {target_url} never returned HTTP 200", flush=True)
                 return 1
 
-        try:
-            status, body = _get(target_url, timeout=10)
-        except Exception as e:
-            print(f"error: fetching {target_url} failed: {e}", flush=True)
+        got, err = fetch_until_ok(target_url, max(args.timeout, 30))
+        if err is not None:
+            print(f"error: fetching {target_url} failed: {err}", flush=True)
             return 1
+        status, body = got
         if args.expect_content and args.expect_content not in body:
             print(f"error: expected content not found in {target_url} "
                   f"(HTTP {status})", flush=True)
@@ -183,11 +201,11 @@ def main(argv=None):
               flush=True)
 
         if args.also_get:
-            try:
-                status2, body2 = _get(args.also_get, timeout=15)
-            except Exception as e:
-                print(f"error: fetching {args.also_get} failed: {e}", flush=True)
+            got2, err2 = fetch_until_ok(args.also_get, 30)
+            if err2 is not None:
+                print(f"error: fetching {args.also_get} failed: {err2}", flush=True)
                 return 1
+            status2, body2 = got2
             if args.also_expect and args.also_expect not in body2:
                 print(f"error: expected content not found in {args.also_get} "
                       f"(HTTP {status2})", flush=True)
