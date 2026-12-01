@@ -246,7 +246,10 @@ class Handler(BaseHTTPRequestHandler):
         _last_activity[0] = time.monotonic()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
-            html = (_installer_data_dir() / "index.html").read_text()
+            # Explicit UTF-8: on Windows the locale default is cp1252, which
+            # cannot decode the wizard page's non-ASCII bytes and turns every
+            # request into a connection closed with no response.
+            html = (_installer_data_dir() / "index.html").read_text(encoding="utf-8")
             html = html.replace("__SETUP_TOKEN__", TOKEN)
             body = html.encode()
             self.send_response(200)
