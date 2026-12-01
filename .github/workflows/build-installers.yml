@@ -50,6 +50,15 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
+      # Fresh Nuitka onefile executables are routinely flagged by Defender
+      # real-time protection and terminated seconds after launch, which
+      # looks exactly like a crashed verify step. Exclude the workspace
+      # (GitHub runners run as admin, so this is allowed).
+      - name: Exclude workspace from Windows Defender
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
+
       - name: Install system build tools (Linux only)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential patchelf
