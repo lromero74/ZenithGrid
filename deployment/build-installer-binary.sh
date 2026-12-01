@@ -64,7 +64,7 @@ echo "Verifying: launching the installer binary and checking it serves the wizar
 # from its (compiled) __file__ / containing_dir, not CWD, so this proves it
 # doesn't accidentally depend on being launched from inside the repo.
 VERIFY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zenithgrid-installer-verify.XXXXXX")
-LOG_FILE="$VERIFY_DIR/run.log"
+LOG_FILE=$(mktemp "${TMPDIR:-/tmp}/zenithgrid-installer-verify.XXXXXX.log")
 
 # PYTHONUNBUFFERED: stdout is block-buffered (not line-buffered) once
 # redirected to a file/pipe instead of a TTY -- without this, the wizard-URL
@@ -74,7 +74,19 @@ LOG_FILE="$VERIFY_DIR/run.log"
 # without this, despite the server being up and serving requests correctly).
 (cd "$VERIFY_DIR" && PYTHONUNBUFFERED=1 "$BINARY" --no-browser > "$LOG_FILE" 2>&1) &
 BIN_PID=$!
-cleanup() { kill "$BIN_PID" 2>/dev/null || true; pkill -f "$BINARY" 2>/dev/null || true; rm -rf "$VERIFY_DIR"; }
+cleanup() {
+    kill "$BIN_PID" 2>/dev/null || true
+    pkill -f "$BINARY" 2>/dev/null || true
+    # Wait for the server to actually exit: on Windows a running process
+    # locks its working directory, so rm -rf fails with "Device or resource
+    # busy" if we delete too early.
+    for _ in $(seq 1 15); do
+        kill -0 "$BIN_PID" 2>/dev/null || break
+        sleep 1
+    done
+    kill -9 "$BIN_PID" 2>/dev/null || true
+    rm -rf "$VERIFY_DIR" "$LOG_FILE"
+}
 trap cleanup EXIT
 
 URL=""
