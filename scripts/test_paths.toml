@@ -87,6 +87,11 @@ suites = { backend = ["tests/research/test_quant_sim.py"] }
 globs = ["scripts/**", "bot.sh", "service.sh", "setup.py"]
 suites = { backend = "referencing" }
 
+# Installer wizard + engine (GUI server, TUI, update check, uninstall).
+[[rule]]
+globs = ["installer/**"]
+suites = { backend = ["tests/test_installer_engine.py", "tests/test_gui_setup.py"] }
+
 [[rule]]
 globs = ["docs/**", "*.md", ".claude/**", ".github/**", "frontend/public/**", "frontend/releases/**",
          ".gitignore", "LICENSE*"]
