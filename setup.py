@@ -732,13 +732,59 @@ def check_venv_exists(project_root):
     return venv_path.exists()
 
 
+def _preferred_python():
+    """Interpreter known to satisfy requirements.txt.
+
+    Pinned packages (e.g. kokoro-onnx) predate Python 3.13, so a default
+    `python3` of 3.13+ builds a venv pip can never satisfy. Prefer the
+    newest known-good interpreter, fall back to whatever runs setup.
+    """
+    for name in ('python3.12', 'python3.11'):
+        path = shutil.which(name)
+        if path:
+            return path
+    v = sys.version_info
+    if (v.major, v.minor) > (3, 12):
+        print_warning(
+            f"Running on Python {v.major}.{v.minor}; requirements are tested "
+            "on 3.12 and some pins predate 3.13. If installs fail, "
+            "`brew install python@3.12` and re-run setup."
+        )
+    return sys.executable
+
+
+def _absolute_sqlite_url(project_root, database_url):
+    """Anchor relative SQLite URLs at backend/.
+
+    SQLite URLs are resolved against the process working directory, and
+    setup runs from the repo root while the backend runs from backend/ —
+    a relative URL silently opens a *different* (empty) database file.
+    Absolute URLs behave identically everywhere.
+    """
+    scheme, sep, path = database_url.partition('://')
+    if sep and scheme.startswith('sqlite') and path:
+        if path.startswith('/'):
+            # '/./x' is CWD-relative ('/./' collapses to CWD); genuinely
+            # absolute paths and '/../x' are CWD-independent — leave those.
+            stripped = path.lstrip('/')
+            if not stripped.startswith('./'):
+                return database_url
+            rel = stripped[2:]
+        else:
+            rel = path
+        abs_path = os.path.abspath(os.path.join(str(project_root / 'backend'), rel))
+        return f'{scheme}:///{abs_path}'
+    return database_url
+
+
 def create_venv(project_root):
     """Create Python virtual environment"""
     venv_path = project_root / 'backend' / 'venv'
-    print_info("Creating Python virtual environment...")
+    python_bin = _preferred_python()
+    print_info(f"Creating Python virtual environment (using {python_bin})...")
 
     try:
-        subprocess.run([sys.executable, '-m', 'venv', str(venv_path)], check=True)
+        subprocess.run([python_bin, '-m', 'venv', str(venv_path)], check=True)
         print_success("Virtual environment created")
         return True
     except subprocess.CalledProcessError as e:
@@ -1060,7 +1106,7 @@ def ensure_runtime_ports_available(interactive=True):
     if not interactive:
         return False
 
-    if not prompt_yes_no("Stop conflicting processes so ZenithGrid can use ports 8100 and 5173?", default='yes'):
+    if not prompt_yes_no("Stop conflicting processes so ZenithGrid can use ports 8100 and 5173?", default='no'):
         return False
 
     for _, _, pids in conflicts:
@@ -1096,8 +1142,13 @@ def install_frontend_dependencies(project_root, force_reinstall=False):
     print_info("Installing frontend dependencies...")
 
     try:
+        # NOTE: --userconfig drops the ambient user .npmrc. Any
+        # `allow-scripts` entry there (e.g. placed by other tooling) is
+        # forwarded into npm's git-dependency sub-install, where npm 11
+        # rejects it as EALLOWSCRIPTS and the whole install fails. Our
+        # dependencies are all public, so no user registry auth is needed.
         result = subprocess.run(
-            ['npm', 'install'],
+            ['npm', 'install', f'--userconfig={os.devnull}'],
             cwd=str(frontend_path),
             capture_output=True,
             text=True
@@ -1136,7 +1187,7 @@ def initialize_database(project_root, db_config=None):
             venv_python = get_venv_python(project_root)
             # Use a small inline script to create tables via SQLAlchemy
             init_script = (
-                "import sys; sys.path.insert(0, 'backend'); "
+                f"import sys; sys.path.insert(0, {str(project_root / 'backend')!r}); "
                 "from app.database import Base, get_sync_engine; "
                 "from app.models import *; "  # noqa
                 "from sqlalchemy import text; "
@@ -1150,7 +1201,7 @@ def initialize_database(project_root, db_config=None):
             )
             result = subprocess.run(
                 [str(venv_python), '-c', init_script],
-                capture_output=True, text=True, cwd=str(project_root)
+                capture_output=True, text=True, cwd=str(project_root / 'backend')
             )
             if result.returncode != 0:
                 print_error(f"PostgreSQL init failed: {result.stderr}")
@@ -2225,7 +2276,7 @@ def create_admin_user(project_root, email, password, display_name=None):
     """
     venv_python = get_venv_python(project_root)
     script = (
-        "import asyncio, sys; sys.path.insert(0, 'backend'); "
+        f"import asyncio, sys; sys.path.insert(0, {str(project_root / 'backend')!r}); "
         "from app.database import async_session_maker; "
         "from app.services.admin_bootstrap import create_admin_user\n"
         "async def main():\n"
@@ -2240,7 +2291,7 @@ def create_admin_user(project_root, email, password, display_name=None):
     )
     result = subprocess.run(
         [str(venv_python), '-c', script],
-        capture_output=True, text=True, cwd=str(project_root)
+        capture_output=True, text=True, cwd=str(project_root / 'backend')
     )
 
     if result.returncode != 0:
@@ -2993,7 +3044,7 @@ ENCRYPTION_KEY={encryption_key}
 # =============================================================================
 # Database Configuration
 # =============================================================================
-DATABASE_URL={config.get('database_url', 'sqlite+aiosqlite:///./trading.db')}
+DATABASE_URL={_absolute_sqlite_url(project_root, config.get('database_url', 'sqlite+aiosqlite:///./trading.db'))}
 
 # =============================================================================
 # Single-user mode (set automatically for the compiled binary distribution --
