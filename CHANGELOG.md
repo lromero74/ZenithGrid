@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
+
 - Cycle parity boundary pins (T-cycle-parity-tp-boundary): exact-boundary cases with exactly representable numbers for take-profit (100/10%, 50/25%, 200/5% with fee-tuned floors), safety-order triggers (98.0/96.0), and stop-loss (90.0) — at / one-ulp-below / one-ulp-above on both sides, killing the take-profit `>=` mutant. Generator position ids made unique per bot.
 - Cycle parity property test (T-cycle-parity-real-state): seeded synthetic state generator (`parity/cycle_states.py`) plus a 500-case Python-vs-Rust agreement test (`parity/test_cycle_states.py`, fixed seed 20261130, corpus generated at test time, seed printed on failure). First run: 500/500 agree (buy 136, hold 208, none 275, sell 278).
 - Quant research simulator (M0): daily-only DCA/safety-order backtester under `scripts/research/quant/` (loader, strategy engine, quick_dca.py cross-check driver) with unit tests under `backend/tests/research/`, reproducing the scratch `quick_dca.py` daily results on the candle archive.
