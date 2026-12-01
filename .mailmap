@@ -1,0 +1,8 @@
+# Maps historical commit identities to one canonical author for display
+# (git log, blame, contributor graphs). Agent personas are left as-is on
+# purpose — those commits really were made by those agents.
+Louis Romero <Louis_Romero@outlook.com> lromero74 <lromero@romerotechsolutions.com>
+Louis Romero <Louis_Romero@outlook.com> claude-2 <lromero@romerotechsolutions.com>
+Louis Romero <Louis_Romero@outlook.com> lromero74 <34456304+lromero74@users.noreply.github.com>
+Louis Romero <Louis_Romero@outlook.com> Louis Orchestrator <louis@localhost>
+Louis Romero <Louis_Romero@outlook.com> EC2 Default User <ec2-user@ip-172-31-16-50.ec2.internal>

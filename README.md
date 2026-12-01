@@ -4,6 +4,8 @@ A sophisticated self-hosted cryptocurrency trading platform with **AI-powered au
 
 **IMPORTANT: This software is licensed under the GNU Affero General Public License v3.0 (AGPL v3). Please read the [LICENSE](LICENSE) file before using this software.**
 
+**Open core:** the complete self-hostable platform lives here. New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md), read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a PR, and report vulnerabilities privately per [SECURITY.md](SECURITY.md).
+
 ## 🌟 Unique Features
 
 ### 🤖 **AI Autonomous Trading Bot**
@@ -89,7 +91,7 @@ The first and only DCA bot platform with built-in AI decision-making:
 - **Exchanges**: Coinbase Advanced Trade (HMAC/CDP), ByBit V5 (linear perps), MT5 Bridge, DEX (Ethereum/L2s)
 - **AI**: Multi-provider support (Claude, GPT, Gemini, Grok, Groq)
 - **Auth**: JWT + TOTP MFA + Email MFA + email verification + trusted devices
-- **Deployment**: Nginx + Cloudflare + Cloudflare Tunnel + user systemd units on fedora.local (production since 2026-11-21; the AWS Lightsail host was deleted — see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))
+- **Deployment**: Nginx + Cloudflare Tunnel + user systemd units (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the reference self-host setup)
 
 ## 📋 Prerequisites
 
@@ -107,7 +109,7 @@ The easiest way to set up Zenith Grid is using the interactive setup wizard:
 
 ```bash
 # Clone repository
-git clone <your-repo-url>
+git clone https://github.com/lromero74/ZenithGrid.git
 cd ZenithGrid
 
 # Run the setup wizard
@@ -146,7 +148,7 @@ If you prefer manual control:
 
 ```bash
 # Clone repository
-git clone <your-repo-url>
+git clone https://github.com/lromero74/ZenithGrid.git
 cd ZenithGrid
 
 # Backend setup
@@ -463,8 +465,8 @@ python3 update.py --yes
 
 ### Backend won't start
 ```bash
-# Check production logs on fedora.local
-ssh fedora.local 'journalctl --user -u zenithgrid-web -f'
+# Check the backend logs first
+./bot.sh logs
 
 # Common issues:
 # - Missing API credentials (add to backend/.env)
@@ -504,6 +506,10 @@ npm run dev
 - ⚠️ **Use HTTPS** in production (Nginx + Let's Encrypt included)
 - ⚠️ **Rotate API keys** periodically
 - ⚠️ **Trading involves risk** - only invest what you can afford to lose
+
+## 🤝 Contributing
+
+Issues and PRs are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for the dev setup, test gates, and trading-code invariants. Security reports go through [SECURITY.md](SECURITY.md), never a public issue.
 
 ## 📄 License
 

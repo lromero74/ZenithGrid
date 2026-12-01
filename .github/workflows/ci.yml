@@ -18,6 +18,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Free stand-in for push protection (secret scanning needs paid billing):
+  # fails the run if any committed secret is detected.
+  secret-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (full history for gitleaks)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan history and tree for secrets
+        uses: gitleaks/gitleaks-action@v3
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 120
