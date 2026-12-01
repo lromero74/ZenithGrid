@@ -23,8 +23,8 @@ command -v "$PYTHON_BIN" >/dev/null || {
     exit 1
 }
 # venv layout differs on Windows (Scripts\ instead of bin/)
-VENV_PY="$VENV_PY"
-VENV_PIP="$VENV_PIP"
+VENV_PY="$BUILD_VENV/bin/python3"
+VENV_PIP="$BUILD_VENV/bin/pip"
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     VENV_PY="$BUILD_VENV/Scripts/python.exe"
