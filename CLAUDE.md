@@ -22,7 +22,7 @@ Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` 
 
 ## Open source (2026-12-01)
 
-This repo is public (open core, AGPLv3). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and `CONTRIBUTING.md` / `SECURITY.md` / issue/PR templates / `.mailmap` exist — PRs from forks are welcome. `lromero74/SharedGames` is public (Apache-2.0). Host runbooks and seat config stay here for now; the private `lromero74/ZenithGrid-ops` repo is earmarked for them, and the move needs a staged migration plan first (do not move them casually).
+This repo is public (open core, AGPLv3). Secret scanning + push protection are on, the `ci` workflow is active with a `secret-scan` job, and `CONTRIBUTING.md` / `SECURITY.md` / issue/PR templates / `.mailmap` exist — PRs from forks are welcome. `lromero74/SharedGames` is public (Apache-2.0). Host runbooks and seat config stay here for now; the private `lromero74/ZenithGrid-ops` repo exists, empty, earmarked for them. OPEN QUESTION for a future session: ask whether to proceed with the staged ops-repo migration before moving anything — do not move those files casually.
 
 ## Development Philosophy
 
