@@ -37,11 +37,9 @@ command -v "$PYTHON_BIN" >/dev/null || {
 }
 # venv layout differs on Windows (Scripts\ instead of bin/)
 VENV_PY="$BUILD_VENV/bin/python3"
-VENV_PIP="$BUILD_VENV/bin/pip"
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     VENV_PY="$BUILD_VENV/Scripts/python.exe"
-    VENV_PIP="$BUILD_VENV/Scripts/pip.exe"
     ;;
 esac
 
@@ -49,9 +47,9 @@ echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
     "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
-"$VENV_PIP" install --upgrade pip -q
-"$VENV_PIP" install -r "$REPO_ROOT/backend/requirements.txt" -q
-"$VENV_PIP" install nuitka -q
+"$VENV_PY" -m pip install --upgrade pip -q
+"$VENV_PY" -m pip install -r "$REPO_ROOT/backend/requirements.txt" -q
+"$VENV_PY" -m pip install nuitka -q
 
 echo "Building frontend..."
 (cd "$REPO_ROOT/frontend" && npm ci && npm run build)
