@@ -25,12 +25,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout (full history for gitleaks)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Scan history and tree for secrets
         uses: gitleaks/gitleaks-action@v3
+        env:
+          # Required for pull-request scans (breaks the action's own rule check otherwise).
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   test:
     runs-on: ubuntu-latest
@@ -41,7 +44,7 @@ jobs:
       PYTEST_ADDOPTS: "-vv -o faulthandler_timeout=120"
     steps:
       - name: Checkout (full history for select_tests)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 

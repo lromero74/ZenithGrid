@@ -32,7 +32,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout (full history for version stamping)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
