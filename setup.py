@@ -3565,6 +3565,272 @@ def install_systemd_services_binary(project_root, enable_now=True, start_now=Tru
         return False
 
 
+WINDOWS_TASK_NAMES = {"backend": "ZenithGridBackend", "frontend": "ZenithGridFrontend"}
+WINDOWS_SERVICE_NAMES = {"backend": "ZenithGridBackendSvc", "frontend": "ZenithGridFrontendSvc"}
+
+
+def _svc_run(argv, **kwargs):
+    """Thin subprocess seam for service management (mocked in tests)."""
+    return subprocess.run(argv, capture_output=True, text=True, **kwargs)
+
+
+def _launchd_plist_path(label):
+    return Path.home() / 'Library' / 'LaunchAgents' / f'{label}.plist'
+
+
+def service_status(project_root):
+    """Read-only service state, no sudo. Returns
+    {service: {'installed': bool, 'running': bool, 'enabled': bool}}."""
+    result = {}
+    system = platform.system().lower()
+    if system == 'darwin':
+        for svc, label in (('backend', 'com.zenithgrid.backend'),
+                           ('frontend', 'com.zenithgrid.frontend')):
+            installed = _launchd_plist_path(label).exists()
+            running = False
+            if installed:
+                try:
+                    proc = _svc_run(['launchctl', 'list', label])
+                    running = proc.returncode == 0
+                except Exception:
+                    running = False
+            result[svc] = {'installed': installed, 'running': running,
+                           'enabled': installed}
+    elif system == 'linux':
+        for svc, unit in (('backend', 'zenith-backend'),
+                          ('frontend', 'zenith-frontend')):
+            installed = ((project_root / 'deployment' / f'{unit}.service').exists()
+                         or Path(f'/etc/systemd/system/{unit}.service').exists())
+            enabled = running = False
+            try:
+                enabled = _svc_run(['systemctl', 'is-enabled', unit]).returncode == 0
+            except Exception:
+                pass
+            try:
+                running = (_svc_run(['systemctl', 'is-active', unit]).stdout.strip()
+                           == 'active')
+            except Exception:
+                pass
+            result[svc] = {'installed': installed, 'running': running,
+                           'enabled': enabled}
+    elif system == 'windows':
+        for svc in ('backend', 'frontend'):
+            task = WINDOWS_TASK_NAMES[svc]
+            svc_name = WINDOWS_SERVICE_NAMES[svc]
+            installed = task_exists = service_exists = False
+            running = enabled = False
+            try:
+                task_exists = _svc_run(['schtasks', '/query', '/tn', task]).returncode == 0
+            except Exception:
+                pass
+            try:
+                out = _svc_run(['schtasks', '/query', '/tn', task, '/v', '/fo', 'CSV']).stdout
+                task_exists = task_exists or 'SUCCESS' in out or task in out
+                running = '"Running"' in out
+                enabled = '"Disabled"' not in out
+            except Exception:
+                pass
+            try:
+                out = _svc_run(['sc', 'query', svc_name]).stdout
+                service_exists = 'FAILED' not in out and svc_name in out
+                running = running or 'RUNNING' in out
+            except Exception:
+                pass
+            installed = task_exists or service_exists
+            result[svc] = {'installed': installed, 'running': running,
+                           'enabled': enabled and installed}
+    else:
+        result = {svc: {'installed': False, 'running': False, 'enabled': False}
+                  for svc in ('backend', 'frontend')}
+    return result
+
+
+def service_action(project_root, service, action):
+    """enable/disable/start/stop a backend|frontend service. Best-effort per
+    platform; returns True on success. Stopping a macOS KeepAlive job unloads
+    it until next login (a plain `stop` would respawn immediately)."""
+    if service not in ('backend', 'frontend'):
+        print_error(f"Unknown service: {service}")
+        return False
+    if action not in ('enable', 'disable', 'start', 'stop'):
+        print_error(f"Unknown action: {action}")
+        return False
+    system = platform.system().lower()
+    try:
+        if system == 'darwin':
+            label = f'com.zenithgrid.{service}'
+            plist = _launchd_plist_path(label)
+            deployed = project_root / 'deployment' / f'{label}.plist'
+            if action == 'enable':
+                src = plist if plist.exists() else deployed
+                if not Path(src).exists():
+                    print_error(f"No plist found for {service}")
+                    return False
+                return _svc_run(['launchctl', 'load', '-w', str(plist)]).returncode == 0
+            if action == 'disable':
+                return _svc_run(['launchctl', 'unload', '-w', str(plist)]).returncode == 0
+            if action == 'start':
+                if _svc_run(['launchctl', 'list', label]).returncode != 0:
+                    if _svc_run(['launchctl', 'load', str(plist)]).returncode != 0:
+                        return False
+                return _svc_run(['launchctl', 'start', label]).returncode == 0
+            return _svc_run(['launchctl', 'unload', str(plist)]).returncode == 0
+        if system == 'linux':
+            unit = f'zenith-{service}'
+            return _svc_run(['sudo', 'systemctl', action, unit]).returncode == 0
+        if system == 'windows':
+            task = WINDOWS_TASK_NAMES[service]
+            svc_name = WINDOWS_SERVICE_NAMES[service]
+            if action == 'enable':
+                ok_task = _svc_run(['schtasks', '/change', '/tn', task, '/enable']).returncode == 0
+                ok_svc = _svc_run(['sc', 'config', svc_name, 'start=', 'auto']).returncode == 0
+                return ok_task or ok_svc
+            if action == 'disable':
+                ok_task = _svc_run(['schtasks', '/change', '/tn', task, '/disable']).returncode == 0
+                ok_svc = _svc_run(['sc', 'config', svc_name, 'start=', 'demand']).returncode == 0
+                return ok_task or ok_svc
+            if action == 'start':
+                if _svc_run(['sc', 'start', svc_name]).returncode == 0:
+                    return True
+                return _svc_run(['schtasks', '/run', '/tn', task]).returncode == 0
+            if _svc_run(['sc', 'stop', svc_name]).returncode == 0:
+                return True
+            return _svc_run(['schtasks', '/end', '/tn', task]).returncode == 0
+        print_error(f"Service management is not supported on {system}")
+        return False
+    except Exception as e:
+        print_error(f"Service {action} failed for {service}: {e}")
+        return False
+
+
+def create_windows_task_scheduler(project_root):
+    """Create per-user Task Scheduler entries (no admin needed) that start
+    the backend API and the frontend dev server at logon."""
+    backend_cmd = (f'"{project_root}\\backend\\venv\\Scripts\\python.exe" -m uvicorn '
+                   f'app.main:app --host 127.0.0.1 --port 8100')
+    frontend_cmd = '"cmd.exe" /c "cd /d {} && npm run dev"'.format(project_root / 'frontend')
+    tasks = (
+        (WINDOWS_TASK_NAMES['backend'], backend_cmd, str(project_root / 'backend')),
+        (WINDOWS_TASK_NAMES['frontend'], frontend_cmd, str(project_root / 'frontend')),
+    )
+    try:
+        for name, cmd, cwd in tasks:
+            result = _svc_run(['schtasks', '/create', '/tn', name, '/tr', cmd,
+                               '/sc', 'ONLOGON', '/rl', 'LIMITED', '/f'])
+            if result.returncode != 0:
+                print_error(f"Could not create scheduled task {name}: {result.stderr}")
+                return False
+            print_success(f"Scheduled task created: {name} (runs at logon)")
+        return True
+    except Exception as e:
+        print_error(f"Failed to create scheduled tasks: {e}")
+        return False
+
+
+def delete_windows_tasks():
+    """Remove the Task Scheduler entries created above."""
+    ok = True
+    for name in WINDOWS_TASK_NAMES.values():
+        try:
+            result = _svc_run(['schtasks', '/delete', '/tn', name, '/f'])
+            ok = ok and result.returncode == 0
+        except Exception as e:
+            print_error(f"Failed to delete scheduled task {name}: {e}")
+            ok = False
+    return ok
+
+
+def create_windows_service(project_root):
+    """Install real Windows Services (needs admin). Uses pywin32 (installed
+    into the project venv) plus a small wrapper script; `sc.exe` registers
+    one service per role. Prefer Task Scheduler for single-user machines."""
+    venv_python = get_venv_python(project_root)
+    try:
+        result = _svc_run([str(venv_python), '-m', 'pip', 'install', 'pywin32'])
+        if result.returncode != 0:
+            print_error("Could not install pywin32 into the project venv "
+                        "(required for Windows services).")
+            return False
+    except Exception as e:
+        print_error(f"Could not install pywin32: {e}")
+        return False
+
+    wrapper = project_root / 'deployment' / 'zenithgrid_service.py'
+    try:
+        wrapper.write_text(
+            '"""Windows Service wrapper: runs uvicorn (backend) or npm (frontend).\n'
+            'Installed by setup.py create_windows_service; managed via sc.exe.\n'
+            'Usage is via the service binary path, not by hand.\n'
+            '"""\n'
+            'import subprocess\n'
+            'import sys\n'
+            'import win32serviceutil\n'
+            'import win32service\n'
+            'import win32event\n'
+            '\n'
+            'COMMANDS = {\n'
+            f'    "backend": [r"{project_root}\\backend\\venv\\Scripts\\python.exe", "-m",\n'
+            '                "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8100"],\n'
+            '    "frontend": ["cmd.exe", "/c", "npm run dev"],\n'
+            '}\n'
+            'WORKDIRS = {\n'
+            f'    "backend": r"{project_root}\\backend",\n'
+            f'    "frontend": r"{project_root}\\frontend",\n'
+            '}\n'
+            '\n'
+            'ROLE = sys.argv[-1].lstrip("-") if len(sys.argv) > 1 else "backend"\n'
+            'ROLE = ROLE if ROLE in COMMANDS else "backend"\n'
+            '\n'
+            '\n'
+            'class ZenithGridService(win32serviceutil.ServiceFramework):\n'
+            '    _svc_name_ = "ZenithGridSvc"\n'
+            '    _svc_display_name_ = "ZenithGrid"\n'
+            '\n'
+            '    def SvcDoRun(self):\n'
+            '        proc = subprocess.Popen(COMMANDS[ROLE], cwd=WORKDIRS[ROLE])\n'
+            '        win32event.WaitForSingleObject(self.hWaitStop, win32service.INFINITE)\n'
+            '        proc.terminate()\n'
+            '\n'
+            '\n'
+            'if __name__ == "__main__":\n'
+            '    win32serviceutil.HandleCommandLine(ZenithGridService)\n',
+        )
+    except Exception as e:
+        print_error(f"Could not write service wrapper: {e}")
+        return False
+
+    try:
+        for svc, short in (('backend', 'Backend'), ('frontend', 'Frontend')):
+            name = WINDOWS_SERVICE_NAMES[svc]
+            binpath = (f'{venv_python} "{wrapper}" --{svc}')
+            result = _svc_run(['sc', 'create', name, f'binPath= {binpath}',
+                               'start=', 'demand'])
+            if result.returncode != 0:
+                print_error(f"Could not create Windows service {name}: {result.stderr}")
+                return False
+            print_success(f"Windows service created: {name}")
+        print_info("Start with: sc start ZenithGridBackendSvc (admin shell), "
+                   "or enable auto-start via the installer.")
+        return True
+    except Exception as e:
+        print_error(f"Failed to create Windows services: {e}")
+        return False
+
+
+def delete_windows_services():
+    """Remove the Windows services created above (admin shell required)."""
+    ok = True
+    for name in WINDOWS_SERVICE_NAMES.values():
+        try:
+            _svc_run(['sc', 'stop', name])
+            result = _svc_run(['sc', 'delete', name])
+            ok = ok and result.returncode == 0
+        except Exception as e:
+            print_error(f"Failed to delete Windows service {name}: {e}")
+            ok = False
+    return ok
+
+
 def create_db_cleanup_systemd(project_root, user):
     """Create systemd service and timer for daily database cleanup (Linux)"""
     services_dir = project_root / 'deployment'

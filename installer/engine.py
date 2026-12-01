@@ -1,0 +1,246 @@
+"""Installer engine: dependency manifest, update checks, uninstall.
+
+Shared by the GUI wizard (installer/web_server.py) and the text wizard
+(installer/tui.py). The engine only *describes* and *orchestrates* — every
+step delegates to setup.py so there is exactly one implementation.
+"""
+
+import json
+import os
+import platform
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    import setup
+except ImportError:  # pragma: no cover - running outside the repo (tests stub it)
+    setup = None
+
+
+def _engine_version():
+    try:
+        from installer import _version as _v
+        if getattr(_v, '__version__', None):
+            return _v.__version__
+    except Exception:
+        pass
+    return os.environ.get('INSTALLER_VERSION', 'dev')
+
+
+INSTALLER_VERSION = _engine_version()
+UPDATE_CHECK_URL = 'https://api.github.com/repos/lromero74/ZenithGrid/releases'
+UPDATE_TIMEOUT_S = 10
+
+
+def dependency_plan(project_root):
+    """Ordered install plan. Each item: id, label, why, mandatory flag,
+    and a live status string ('ready' | 'missing' | 'optional')."""
+    is_binary = False
+    try:
+        from installer import web_server as _ws
+        is_binary = _ws._zenithgrid_binary_path() is not None
+    except Exception:
+        pass
+    sys_name = platform.system().lower()
+
+    def _status(check_fn, *args):
+        try:
+            return 'ready' if check_fn(*args) else 'missing'
+        except Exception:
+            return 'missing'
+
+    plan = []
+    if not is_binary:
+        plan.append({
+            'id': 'python', 'label': 'Python 3.12 virtualenv + packages',
+            'why': 'Runs the backend (FastAPI trading engine). Pins predate '
+                   'Python 3.13, so the installer picks 3.12/3.11 explicitly.',
+            'mandatory': True,
+            'status': _status(setup.check_venv_exists, project_root),
+        })
+        plan.append({
+            'id': 'node', 'label': 'Node.js + npm',
+            'why': 'Builds the React frontend. Installed via Homebrew '
+                   '(macOS) or your system package manager (Linux).',
+            'mandatory': True,
+            'status': _status(setup.check_npm_installed),
+        })
+        plan.append({
+            'id': 'frontend', 'label': 'Frontend packages (npm install)',
+            'why': 'The dashboard UI. Includes the shared-games library '
+                   'from the public lromero74/SharedGames repo.',
+            'mandatory': True,
+            'status': _status(setup.check_node_modules_exists, project_root),
+        })
+    plan.append({
+        'id': 'redis', 'label': 'Redis (running)',
+        'why': 'Rate limits, WebSocket fan-out, and the trading-leader lease '
+               'live here — the backend refuses to start without it.',
+        'mandatory': True,
+        'status': _status(setup.check_redis_running),
+    })
+    plan.append({
+        'id': 'database', 'label': 'Database tables',
+        'why': 'Every position, trade, bot, and report row lives here.',
+        'mandatory': True,
+        'status': _status(
+            lambda: (project_root / 'backend' / 'trading.db').exists()),
+    })
+    plan.append({
+        'id': 'envfile', 'label': '.env secrets',
+        'why': 'JWT signing key and the database URL. Generated locally, '
+               'never leaves your machine.',
+        'mandatory': True,
+        'status': _status(lambda: (project_root / 'backend' / '.env').exists()),
+    })
+    plan.append({
+        'id': 'ai', 'label': 'System AI provider key',
+        'why': 'Coin safety categorization (APPROVED … BLACKLISTED). '
+               'Without it, bots can trade any coin unfiltered.',
+        'mandatory': False,
+        'status': 'optional',
+    })
+    plan.append({
+        'id': 'coinbase', 'label': 'Coinbase API credentials',
+        'why': 'Live trading. Skippable — add later in Settings; paper '
+               'trading works without any exchange keys.',
+        'mandatory': False,
+        'status': 'optional',
+    })
+    autostart_label = {
+        'darwin': 'Autostart (LaunchAgents)',
+        'linux': 'Autostart (systemd units)',
+        'windows': 'Autostart (Task Scheduler or Windows Service)',
+    }.get(sys_name, 'Autostart')
+    plan.append({
+        'id': 'autostart', 'label': autostart_label,
+        'why': 'Starts ZenithGrid on login/boot. Optional — `./bot.sh start` '
+               'works fine without it.',
+        'mandatory': False,
+        'status': 'optional',
+    })
+    return plan
+
+
+def check_for_update(current_version=INSTALLER_VERSION, opener=None):
+    """Return {'version': tag, 'url': html_url} for the newest
+    installer-v* GitHub release newer than current_version, else None.
+    Never raises: network failures mean 'unknown', not an error."""
+    try:
+        do_open = opener or (lambda req: urllib.request.urlopen(req, timeout=UPDATE_TIMEOUT_S))
+        req = urllib.request.Request(
+            UPDATE_CHECK_URL,
+            headers={'Accept': 'application/vnd.github+json',
+                     'User-Agent': 'zenithgrid-installer'},
+        )
+        releases = json.load(do_open(req))
+        cands = [r for r in releases
+                 if isinstance(r.get('tag_name'), str)
+                 and r['tag_name'].startswith('installer-v')]
+        if not cands:
+            return None
+        cands.sort(key=lambda r: r.get('published_at', ''))
+        newest = cands[-1]
+        tag = newest['tag_name']
+        if current_version != 'dev' and tag <= current_version:
+            return None
+        return {'version': tag, 'url': newest.get('html_url', '')}
+    except Exception:
+        return None
+
+
+def uninstall_plan(project_root):
+    """List what `uninstall` would remove. Nothing is deleted here."""
+    items = [
+        ('venv', [str(project_root / 'backend' / 'venv')]),
+        ('node_modules', [str(project_root / 'frontend' / 'node_modules')]),
+        ('launchd_agents', [str(project_root / 'deployment' /
+                                f'com.zenithgrid.{s}.plist') for s in ('backend', 'frontend')]),
+        ('systemd_units', [str(project_root / 'deployment' /
+                               f'zenith-{s}.service') for s in ('backend', 'frontend')]),
+        ('windows_tasks', list(setup.WINDOWS_TASK_NAMES.values()) if setup else []),
+        ('windows_services', list(setup.WINDOWS_SERVICE_NAMES.values()) if setup else []),
+        ('database', [str(project_root / 'backend' / 'trading.db')]),
+        ('env_file', [str(project_root / 'backend' / '.env')]),
+    ]
+    return [{'id': i, 'paths': p} for i, p in items]
+
+
+def uninstall(project_root, remove_data=False, backup_dir=None):
+    """Remove installed services, venv, and node_modules. Database and .env
+    are removed ONLY when remove_data=True, and trading.db is always backed
+    up first. Refuses paths escaping project_root. Returns (ok, messages)."""
+    messages = []
+
+    def _inside(p):
+        try:
+            return os.path.realpath(p).startswith(os.path.realpath(str(project_root)) + os.sep)
+        except Exception:
+            return False
+
+    root = str(project_root)
+    # 1. Stop + remove services first so nothing holds files open.
+    try:
+        for svc in ('backend', 'frontend'):
+            setup.service_action(project_root, svc, 'stop')
+        system = platform.system().lower()
+        if system == 'darwin':
+            for label in ('com.zenithgrid.backend', 'com.zenithgrid.frontend'):
+                p = os.path.expanduser(f'~/Library/LaunchAgents/{label}.plist')
+                if os.path.isfile(p):
+                    os.remove(p)
+                    messages.append(f'removed LaunchAgent {label}')
+        elif system == 'linux':
+            for unit in ('zenith-backend', 'zenith-frontend'):
+                setup._svc_run(['sudo', 'systemctl', 'disable', '--now', unit])
+            messages.append('systemd units disabled')
+        elif system == 'windows':
+            setup.delete_windows_tasks()
+            setup.delete_windows_services()
+            messages.append('windows tasks and services removed')
+    except Exception as e:  # noqa: BLE001
+        messages.append(f'service teardown had issues (continuing): {e}')
+
+    # 2. Generated install outputs (never user data).
+    for rel in (os.path.join('backend', 'venv'),
+                os.path.join('frontend', 'node_modules')):
+        p = os.path.join(root, rel)
+        if _inside(p) and os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+            messages.append(f'removed {rel}')
+
+    # 3. Deployment manifests this install generated.
+    for fname in ('com.zenithgrid.backend.plist', 'com.zenithgrid.frontend.plist',
+                  'zenith-backend.service', 'zenith-frontend.service',
+                  'com.zenithgrid.db-cleanup.plist', 'zenithgrid-db-cleanup.service',
+                  'zenith-db-cleanup.timer', 'zenithgrid_service.py'):
+        p = os.path.join(root, 'deployment', fname)
+        if _inside(p) and os.path.isfile(p):
+            try:
+                os.remove(p)
+                messages.append(f'removed deployment/{fname}')
+            except OSError as e:
+                messages.append(f'could not remove deployment/{fname}: {e}')
+
+    # 4. User data — only with explicit consent, always backed up first.
+    if remove_data:
+        db = os.path.join(root, 'backend', 'trading.db')
+        if os.path.isfile(db):
+            dest_dir = backup_dir or os.path.join(root, 'backups')
+            os.makedirs(dest_dir, exist_ok=True)
+            backup = os.path.join(dest_dir, 'trading.db.pre-uninstall-backup')
+            shutil.copy2(db, backup)
+            messages.append(f'database backed up to {backup}')
+            os.remove(db)
+            messages.append('database removed')
+        envf = os.path.join(root, 'backend', '.env')
+        if os.path.isfile(envf) and _inside(envf):
+            os.remove(envf)
+            messages.append('.env removed')
+    else:
+        messages.append('kept user data (trading.db, .env) — re-run with data removal to delete them')
+
+    return True, messages
