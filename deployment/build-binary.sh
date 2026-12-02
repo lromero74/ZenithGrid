@@ -66,10 +66,12 @@ rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
 # MSVC runs out of heap (fatal error C1002) on the giant google-genai types
 # translation unit when compiling the app on Windows: raise the compiler
-# heap limit. Windows-only (CL is MSVC-specific).
+# heap limit to the documented maximum (/Zm2000; /Zm1000 was measured
+# insufficient for module.google.genai.types.c). Windows-only
+# (CL is MSVC-specific).
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
-    export CL="${CL:+$CL }/Zm1000"
+    export CL="${CL:+$CL }/Zm2000"
     # Git Bash (MSYS2) rewrites POSIX-looking values in the environment of
     # the native processes it spawns: without this, /Zm1000 arrives at
     # cl.exe as "C:/Program Files/Git/Zm1000" and is ignored (D9024/D9027),
@@ -123,8 +125,13 @@ echo "Verifying: launching binary and checking health + SPA..."
 # real cross-platform process handles (no shell job-control, which breaks on
 # Windows: Git Bash signals may not reach the native .exe, orphaning it and
 # locking the files the later zip step needs).
+# The frozen binary refuses to boot without a non-default JWT secret
+# (main.py raises at startup); CI runners have no .env, so hand it a
+# throwaway verify-only value. Never a real secret -- this only unlocks the
+# health check on an ephemeral runner.
 "$VENV_PY" "$REPO_ROOT/deployment/verify-binary.py" \
     --binary "$BINARY" --cwd "$REPO_ROOT/backend" \
+    --env JWT_SECRET_KEY=verify-only-throwaway-not-a-real-secret \
     --poll-url http://127.0.0.1:8100/api/health \
     --expect-content '"status"' \
     --also-get http://127.0.0.1:8100/ \
