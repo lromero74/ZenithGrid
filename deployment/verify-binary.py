@@ -200,6 +200,8 @@ def main(argv=None):
                 if proc.poll() is not None:
                     print(f"error: binary exited early with code {proc.returncode}",
                           flush=True)
+                    print(f"--- server log tail ({log_path}) ---", flush=True)
+                    print(_tail(log_path), flush=True)
                     return 1
                 time.sleep(2)
             if not ok:

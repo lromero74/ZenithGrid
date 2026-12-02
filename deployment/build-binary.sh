@@ -70,6 +70,11 @@ mkdir -p "$OUTPUT_DIR"
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     export CL="${CL:+$CL }/Zm1000"
+    # Git Bash (MSYS2) rewrites POSIX-looking values in the environment of
+    # the native processes it spawns: without this, /Zm1000 arrives at
+    # cl.exe as "C:/Program Files/Git/Zm1000" and is ignored (D9024/D9027),
+    # so the heap-limit fix silently does nothing and C1002 persists.
+    export MSYS2_ENV_CONV_EXCL=CL
     ;;
 esac
 (
