@@ -58,6 +58,10 @@ echo "Writing VERSION file (baked-in version string for the frozen binary)..."
 git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
 
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
+# --disable-ccache (below): CI runners are ephemeral, so ccache/clcache is
+# always cold (0 hits observed) and only adds failure modes -- on
+# windows-latest its preprocessor step died with "c1: fatal error C1083:
+# Cannot open source file: 'C:/Program'" on files cl compiles fine directly.
 rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
 # MSVC runs out of heap (fatal error C1002) on the giant google-genai types
@@ -73,6 +77,7 @@ esac
     "$VENV_PY" -m nuitka \
         --standalone \
         --assume-yes-for-downloads \
+        --disable-ccache \
         --enable-plugin=numpy \
         --include-data-dir="$REPO_ROOT/frontend/dist=frontend_dist" \
         --include-data-file="$REPO_ROOT/VERSION=VERSION" \
