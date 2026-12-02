@@ -60,6 +60,14 @@ git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
 rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
+# MSVC runs out of heap (fatal error C1002) on the giant google-genai types
+# translation unit when compiling the app on Windows: raise the compiler
+# heap limit. Windows-only (CL is MSVC-specific).
+case "$(uname -s)" in
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    export CL="${CL:+$CL }/Zm1000"
+    ;;
+esac
 (
     cd "$REPO_ROOT/backend"
     "$VENV_PY" -m nuitka \
