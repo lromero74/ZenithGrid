@@ -69,14 +69,19 @@ mkdir -p "$OUTPUT_DIR"
 # heap limit to the documented maximum (/Zm2000; /Zm1000 was measured
 # insufficient for module.google.genai.types.c). Windows-only
 # (CL is MSVC-specific).
+NUITKA_EXTRA_ARGS=""
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     export CL="${CL:+$CL }/Zm2000"
     # Git Bash (MSYS2) rewrites POSIX-looking values in the environment of
-    # the native processes it spawns: without this, /Zm1000 arrives at
-    # cl.exe as "C:/Program Files/Git/Zm1000" and is ignored (D9024/D9027),
+    # the native processes it spawns: without this, /Zm2000 arrives at
+    # cl.exe as "C:/Program Files/Git/Zm2000" and is ignored (D9024/D9027),
     # so the heap-limit fix silently does nothing and C1002 persists.
     export MSYS2_ENV_CONV_EXCL=CL
+    # Windows runners OOM on the giant TUs when scons fans out to every core
+    # (C1002 even at the /Zm2000 maximum): cap parallel C jobs there. Other
+    # OSes compile fine at full parallelism, so leave them alone.
+    NUITKA_EXTRA_ARGS="--jobs=2"
     ;;
 esac
 (
@@ -85,6 +90,7 @@ esac
         --standalone \
         --assume-yes-for-downloads \
         --disable-ccache \
+        $NUITKA_EXTRA_ARGS \
         --enable-plugin=numpy \
         --include-data-dir="$REPO_ROOT/frontend/dist=frontend_dist" \
         --include-data-file="$REPO_ROOT/VERSION=VERSION" \
@@ -107,6 +113,38 @@ rm -rf "$OUTPUT_DIR/main.build"
 
 BINARY="$OUTPUT_DIR/zenithgrid/zenithgrid"
 [ -x "$BINARY" ] || { echo "build did not produce an executable at $BINARY" >&2; exit 1; }
+
+# The frozen server pings Redis during startup and refuses to boot without
+# it; CI runners have no Redis, so start a throwaway local one for
+# verification (persistence off). Left running afterwards -- harmless on
+# ephemeral runners and matches a normal dev machine.
+case "$(uname -s)" in
+Linux*)
+    command -v redis-server >/dev/null || sudo apt-get install -y redis-server
+    redis-server --daemonize yes --port 6379 --save '' --appendonly no
+    ;;
+Darwin*)
+    command -v redis-server >/dev/null || brew install redis
+    redis-server --daemonize yes --port 6379 --save '' --appendonly no
+    ;;
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    if ! command -v redis-server >/dev/null; then
+        choco install redis -y
+        hash -r
+    fi
+    powershell.exe -NoProfile -Command "Start-Process redis-server -ArgumentList '--port','6379','--save','','--appendonly','no' -WindowStyle Hidden"
+    ;;
+esac
+for i in $(seq 1 30); do
+    if "$VENV_PY" -c "import socket; socket.create_connection(('127.0.0.1', 6379), timeout=1).close()"; then
+        break
+    fi
+    if [ "$i" = 30 ]; then
+        echo "throwaway redis did not start on 127.0.0.1:6379" >&2
+        exit 1
+    fi
+    sleep 1
+done
 
 # A dev/prod backend already listening on 8100 would make the checks below
 # silently pass against THAT process instead of the binary we just built --
