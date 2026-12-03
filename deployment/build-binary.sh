@@ -78,10 +78,12 @@ MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     # cl.exe as "C:/Program Files/Git/Zm2000" and is ignored (D9024/D9027),
     # so the heap-limit fix silently does nothing and C1002 persists.
     export MSYS2_ENV_CONV_EXCL=CL
-    # Windows runners OOM on the giant TUs when scons fans out to every core
-    # (C1002 even at the /Zm2000 maximum): cap parallel C jobs there. Other
-    # OSes compile fine at full parallelism, so leave them alone.
-    NUITKA_EXTRA_ARGS="--jobs=2"
+    # Windows runners OOM on the giant TUs: two of them died within 2s of
+    # each other (system exhaustion, not per-TU limits -- C1002 persisted at
+    # the /Zm2000 maximum with only 2 jobs). Cap parallel C jobs AND use
+    # Nuitka's low-memory mode there. Other OSes compile fine at full
+    # parallelism (macOS is already green), so leave them alone.
+    NUITKA_EXTRA_ARGS="--jobs=2 --low-memory"
     ;;
 esac
 (
