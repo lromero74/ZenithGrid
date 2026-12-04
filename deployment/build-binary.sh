@@ -79,11 +79,12 @@ MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     # so the heap-limit fix silently does nothing and C1002 persists.
     export MSYS2_ENV_CONV_EXCL=CL
     # Windows runners OOM on the giant TUs: two of them died within 2s of
-    # each other (system exhaustion, not per-TU limits -- C1002 persisted at
-    # the /Zm2000 maximum with only 2 jobs). Cap parallel C jobs AND use
-    # Nuitka's low-memory mode there. Other OSes compile fine at full
-    # parallelism (macOS is already green), so leave them alone.
-    NUITKA_EXTRA_ARGS="--jobs=2 --low-memory"
+    # each other (box exhaustion -- C1002 persisted at the /Zm2000 maximum
+    # with only 2 jobs, and --low-memory didn't move it). Serialize C
+    # compilation there: one giant TU at a time gets the whole box. Slow
+    # (~4h) but the only lever left short of toolchain surgery. Other OSes
+    # compile fine in parallel (macOS is already green), so leave them alone.
+    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"
     ;;
 esac
 (
