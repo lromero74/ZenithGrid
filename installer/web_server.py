@@ -195,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authed(self):
         q = parse_qs(urlparse(self.path).query)
         token = (q.get("token", [None])[0]) or self.headers.get("X-Setup-Token")
-        return hmac.compare_digest(str(token or ''), TOKEN)
+        return hmac.compare_digest((token or '').encode('utf-8'), TOKEN.encode('utf-8'))
 
     def _json(self, code, obj):
         body = json.dumps(obj).encode()

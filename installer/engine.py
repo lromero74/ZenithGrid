@@ -11,6 +11,7 @@ import platform
 import shutil
 import sys
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -187,6 +188,18 @@ def uninstall_plan(project_root):
     return [{'id': i, 'paths': p} for i, p in items]
 
 
+def _unique_backup_path(dest_dir, name):
+    """A backup path that never overwrites an earlier one: timestamped, with a
+    counter if two uninstalls land in the same microsecond."""
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    base = os.path.join(dest_dir, f'{name}.pre-uninstall-{stamp}')
+    path, n = base, 1
+    while os.path.exists(path):
+        path = f'{base}-{n}'
+        n += 1
+    return path
+
+
 def uninstall(project_root, remove_data=False, backup_dir=None):
     """Remove installed services, venv, and node_modules. Database and .env
     are removed ONLY when remove_data=True, and trading.db is always backed
@@ -256,7 +269,7 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
         db = os.path.join(root, 'backend', 'trading.db')
         if os.path.isfile(db):
             os.makedirs(dest_dir, exist_ok=True)
-            backup = os.path.join(dest_dir, 'trading.db.pre-uninstall-backup')
+            backup = _unique_backup_path(dest_dir, 'trading.db')
             shutil.copy2(db, backup)
             messages.append(f'database backed up to {backup}')
             try:
@@ -270,7 +283,7 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
         envf = os.path.join(root, 'backend', '.env')
         if os.path.isfile(envf) and _inside(envf):
             os.makedirs(dest_dir, exist_ok=True)
-            env_backup = os.path.join(dest_dir, '.env.pre-uninstall-backup')
+            env_backup = _unique_backup_path(dest_dir, '.env')
             try:
                 shutil.copy2(envf, env_backup)
                 os.chmod(env_backup, 0o600)

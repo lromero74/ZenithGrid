@@ -211,7 +211,8 @@ def test_uninstall_with_data_flag_backs_up_first(tmp_path, monkeypatch):
     ok, _ = engine.uninstall(tmp_path, remove_data=True,
                              backup_dir=str(tmp_path / "mybackup"))
     assert ok is True
-    assert (tmp_path / "mybackup" / "trading.db.pre-uninstall-backup").exists()
+    backups = list((tmp_path / "mybackup").glob("trading.db.pre-uninstall-*"))
+    assert len(backups) == 1 and backups[0].read_text() == "data"
     assert not (tmp_path / "backend" / "trading.db").exists()
 
 
@@ -257,10 +258,12 @@ def test_uninstall_backs_up_env_before_removing_it(tmp_path, monkeypatch):
     dest = tmp_path / "bk"
     ok, messages = engine.uninstall(tmp_path, remove_data=True, backup_dir=str(dest))
     assert ok is True
-    env_backup = dest / ".env.pre-uninstall-backup"
-    assert env_backup.read_bytes() == b"ENCRYPTION_KEY=abc123\n"
-    assert _stat.S_IMODE(_os.stat(env_backup).st_mode) == 0o600
-    assert (dest / "trading.db.pre-uninstall-backup").read_bytes() == b"DB-BYTES"
+    env_backups = list(dest.glob(".env.pre-uninstall-*"))
+    assert len(env_backups) == 1
+    assert env_backups[0].read_bytes() == b"ENCRYPTION_KEY=abc123\n"
+    assert _stat.S_IMODE(_os.stat(env_backups[0]).st_mode) == 0o600
+    db_backups = list(dest.glob("trading.db.pre-uninstall-*"))
+    assert len(db_backups) == 1 and db_backups[0].read_bytes() == b"DB-BYTES"
     assert not (tmp_path / "backend" / ".env").exists()
 
 
@@ -378,10 +381,186 @@ def test_token_compare_uses_hmac_compare_digest(monkeypatch):
         _authed = web_server.Handler._authed
 
     assert _Fake()._authed() is True
-    assert calls and calls[0][1] == web_server.TOKEN
+    assert calls and calls[0][1] == web_server.TOKEN.encode("utf-8")
 
 
 def test_index_html_escapes_server_message():
     html = (Path(__file__).resolve().parents[2] / "installer" / "index.html").read_text()
     assert "box.innerHTML = 'failed: '+(r.message" not in html
     assert "box.innerHTML = 'failed: '+esc(r.message" in html
+
+
+# ---- review round 2 (NO-GO on bfc5c529f) ---------------------------------
+
+def _authed_for(token_query):
+    from installer import web_server
+
+    class _Fake:
+        path = "/?token=" + token_query
+        headers = {}
+        _authed = web_server.Handler._authed
+
+    return _Fake()._authed(), web_server
+
+
+def test_token_check_rejects_non_ascii_without_crashing():
+    ok, _ = _authed_for("%C3%A9")  # 'é' in the query string
+    assert ok is False
+
+
+def test_token_check_empty_wrong_and_right():
+    assert _authed_for("")[0] is False
+    assert _authed_for("wrong-token")[0] is False
+    ok, web_server = _authed_for(web_server_token())
+    assert ok is True
+
+
+def web_server_token():
+    from installer import web_server
+    return web_server.TOKEN
+
+
+def test_repeated_uninstalls_never_overwrite_earlier_backups(tmp_path, monkeypatch):
+    _noop_services(monkeypatch)
+    dest = tmp_path / "bk"
+    _scaffold(tmp_path)
+    (tmp_path / "backend" / "trading.db").write_bytes(b"ORIGINAL-DB")
+    (tmp_path / "backend" / ".env").write_bytes(b"KEY-ORIGINAL")
+    engine.uninstall(tmp_path, remove_data=True, backup_dir=str(dest))
+    # reinstall: fresh db and a NEW key, then uninstall again immediately
+    (tmp_path / "backend" / "trading.db").write_bytes(b"SECOND-DB")
+    (tmp_path / "backend" / ".env").write_bytes(b"KEY-SECOND")
+    engine.uninstall(tmp_path, remove_data=True, backup_dir=str(dest))
+    dbs = sorted(p.read_bytes() for p in dest.glob("trading.db.pre-uninstall-*"))
+    envs = sorted(p.read_bytes() for p in dest.glob(".env.pre-uninstall-*"))
+    assert dbs == [b"ORIGINAL-DB", b"SECOND-DB"]
+    assert envs == [b"KEY-ORIGINAL", b"KEY-SECOND"]
+
+
+def test_symlinked_venv_pointing_outside_root_is_left_alone(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    _scaffold(root)
+    _noop_services(monkeypatch)
+    outside_dir = tmp_path / "outside-venv"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("precious")
+    import shutil as _sh
+    _sh.rmtree(root / "backend" / "venv")
+    (root / "backend" / "venv").symlink_to(outside_dir, target_is_directory=True)
+    ok, messages = engine.uninstall(root)
+    assert (outside_dir / "keep.txt").read_text() == "precious"
+    assert ok is True
+    assert not any("backend/venv" in m for m in messages)
+
+
+def test_symlinked_node_modules_pointing_outside_root_is_left_alone(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    _scaffold(root)
+    _noop_services(monkeypatch)
+    outside_dir = tmp_path / "outside-nm"
+    outside_dir.mkdir()
+    (outside_dir / "keep.txt").write_text("precious")
+    import shutil as _sh
+    _sh.rmtree(root / "frontend" / "node_modules")
+    (root / "frontend" / "node_modules").symlink_to(outside_dir, target_is_directory=True)
+    ok, messages = engine.uninstall(root)
+    assert (outside_dir / "keep.txt").read_text() == "precious"
+    assert ok is True
+    assert not any("node_modules" in m for m in messages)
+
+
+def test_symlinked_env_pointing_outside_root_is_never_read_or_removed(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    _scaffold(root)
+    _noop_services(monkeypatch)
+    outside_file = tmp_path / "outside-env"
+    outside_file.write_bytes(b"OUTSIDE-SECRET")
+    (root / "backend" / ".env").unlink()
+    (root / "backend" / ".env").symlink_to(outside_file)
+    dest = tmp_path / "bk"
+    ok, messages = engine.uninstall(root, remove_data=True, backup_dir=str(dest))
+    assert outside_file.read_bytes() == b"OUTSIDE-SECRET"
+    assert not list(dest.glob(".env.pre-uninstall-*"))
+    assert not any(".env" in m for m in messages)
+    assert ok is True
+
+
+def test_path_escape_guard_refuses_when_realpath_fails(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+
+    def _no_realpath(*a, **k):
+        raise OSError("cannot resolve")
+
+    monkeypatch.setattr(engine.os.path, "realpath", _no_realpath)
+    ok, messages = engine.uninstall(tmp_path)
+    assert (tmp_path / "backend" / "venv").is_dir()
+    assert not any(m.startswith("removed backend/venv") for m in messages)
+
+
+def test_uninstall_plan_lists_exact_paths(tmp_path):
+    plan = {item["id"]: item["paths"] for item in engine.uninstall_plan(tmp_path)}
+    assert plan["venv"] == [str(tmp_path / "backend" / "venv")]
+    assert plan["node_modules"] == [str(tmp_path / "frontend" / "node_modules")]
+    assert plan["database"] == [str(tmp_path / "backend" / "trading.db")]
+    assert plan["env_file"] == [str(tmp_path / "backend" / ".env")]
+    assert plan["launchd_agents"] == [
+        str(tmp_path / "deployment" / "com.zenithgrid.backend.plist"),
+        str(tmp_path / "deployment" / "com.zenithgrid.frontend.plist"),
+    ]
+
+
+def test_linux_branch_disables_systemd_units(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    calls = []
+    monkeypatch.setattr(setup, "service_action", lambda *a: True)
+    monkeypatch.setattr(setup, "_svc_run", lambda cmd, *a, **k: calls.append(cmd) or _result(0))
+    monkeypatch.setattr(_platform_mod, "system", lambda: "Linux")
+    ok, messages = engine.uninstall(tmp_path)
+    assert ok is True
+    assert ["sudo", "systemctl", "disable", "--now", "zenith-backend"] in calls
+    assert ["sudo", "systemctl", "disable", "--now", "zenith-frontend"] in calls
+    assert "systemd units disabled" in messages
+
+
+def test_windows_branch_removes_tasks_and_services(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    seen = []
+    monkeypatch.setattr(setup, "service_action", lambda *a: True)
+    monkeypatch.setattr(setup, "delete_windows_tasks", lambda: seen.append("tasks"))
+    monkeypatch.setattr(setup, "delete_windows_services", lambda: seen.append("services"))
+    monkeypatch.setattr(_platform_mod, "system", lambda: "Windows")
+    ok, messages = engine.uninstall(tmp_path)
+    assert ok is True
+    assert seen == ["tasks", "services"]
+    assert "windows tasks and services removed" in messages
+
+
+def test_darwin_branch_removes_launch_agent_plists(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+    home = tmp_path / "home"
+    agents = home / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    plist = agents / "com.zenithgrid.backend.plist"
+    plist.write_text("<plist/>")
+    monkeypatch.setenv("HOME", str(home))
+    ok, messages = engine.uninstall(tmp_path)
+    assert ok is True
+    assert not plist.exists()
+    assert "removed LaunchAgent com.zenithgrid.backend" in messages
+
+
+def test_dependency_plan_database_and_env_status_follow_files(tmp_path):
+    def _status_of(item_id):
+        items = {i["id"]: i for i in engine.dependency_plan(tmp_path)}
+        return items[item_id]["status"]
+
+    assert _status_of("database") == "missing"
+    assert _status_of("envfile") == "missing"
+    (tmp_path / "backend").mkdir()
+    (tmp_path / "backend" / "trading.db").write_text("x")
+    assert _status_of("database") == "ready"
+    assert _status_of("envfile") == "missing"
+    (tmp_path / "backend" / ".env").write_text("x")
+    assert _status_of("envfile") == "ready"
