@@ -1,12 +1,12 @@
 {
  "summary": {
   "routes": 402,
-  "rust": 326,
-  "verified": 326,
+  "rust": 327,
+  "verified": 327,
   "api_routes": 401,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 66
+  "portable_remaining": 65
  },
  "routes": [
   {
@@ -1811,8 +1811,8 @@
    "method": "GET",
    "path": "/api/coins",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {

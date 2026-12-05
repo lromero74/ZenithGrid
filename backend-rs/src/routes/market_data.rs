@@ -48,6 +48,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/market/btc-usd-price", get(get_btc_usd_price))
         .route("/api/market/eth-usd-price", get(get_eth_usd_price))
         .route("/api/products", get(get_products))
+        .route("/api/coins", get(get_unique_coins))
 }
 
 /// What `get_coinbase` resolved to.
@@ -479,12 +480,35 @@ fn group_coins<'a>(products: &'a [Value]) -> Vec<CoinGroup<'a>> {
         entry.markets.push(quote);
         entry.product_ids.push(product_id);
     }
-    let mut out: Vec<CoinGroup> = order
-        .into_iter()
-        .filter_map(|s| groups.remove(s))
-        .collect();
+    let mut out: Vec<CoinGroup> = order.into_iter().filter_map(|s| groups.remove(s)).collect();
     out.sort_by(|a, b| a.symbol.cmp(b.symbol));
     out
+}
+
+/// `GET /api/coins` — port of `market_data_router.get_unique_coins`.
+/// No auth (the Python route takes none) and no account scoping: the
+/// system catalog feeds every caller. The shaped result caches 600s under
+/// `unique_coins`, exactly like Python.
+async fn get_unique_coins(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let cache = crate::portfolio_cache::global();
+    let key = crate::portfolio_cache::coins_key();
+    if let Some(cached) = cache.get_body(&key) {
+        return Ok(Json(cached));
+    }
+    let products = system_products(&state, false).await?;
+    let coins: Vec<Value> = group_coins(&products)
+        .into_iter()
+        .map(|g| {
+            json!({
+                "symbol": g.symbol,
+                "markets": g.markets,
+                "product_ids": g.product_ids,
+            })
+        })
+        .collect();
+    let body = json!({"coins": coins, "count": coins.len()});
+    cache.set_body(&key, body.clone(), crate::portfolio_cache::COINS_TTL);
+    Ok(Json(body))
 }
 
 #[cfg(test)]
@@ -646,6 +670,10 @@ mod tests {
         // dropped; BTC/BTC skipped while BTC/USD stays. A missing
         // base_currency_id groups under "" exactly like Python.
         assert_eq!(symbols, vec!["", "BTC", "ETH"]);
+        // The BTC/BTC row is skipped: the BTC group holds only BTC-USD.
+        let btc = grouped.iter().find(|g| g.symbol == "BTC").unwrap();
+        assert_eq!(btc.markets, vec!["USD"]);
+        assert_eq!(btc.product_ids, vec!["BTC-USD"]);
         let eth = grouped.iter().find(|g| g.symbol == "ETH").unwrap();
         assert_eq!(eth.markets, vec!["USD", "BTC"]);
         assert_eq!(eth.product_ids, vec!["ETH-USD", "ETH-BTC"]);

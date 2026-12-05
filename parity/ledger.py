@@ -153,7 +153,6 @@ PYTHON_ONLY = {
     # intervals aggregate natively-fetched candles with a shared cache.
     # Pinned by TestGetCandles (native/synthetic, cache-hit, 400s, 500).
     "GET /api/candles",
-    "GET /api/coins",
     "GET /api/orderbook/{product_id}",
     # (GET /api/coin-icons/{symbol} moved to Rust: shared disk icon cache + recorded-transport
     # fetch tests, parity/test_coin_icons.py.)
