@@ -24,6 +24,15 @@ suites = { backend = "all" }
 globs = ["backend/.env.example"]
 suites = {}
 
+# Contributor-run maintenance and migration scripts (T-paths): each has its own backend test.
+[[rule]]
+globs = ["backend/maintenance/cleanup_database.py"]
+suites = { backend = ["tests/maintenance/test_cleanup_database_defaults.py"] }
+
+[[rule]]
+globs = ["backend/scripts/migrate_sqlite_to_postgres.py"]
+suites = { backend = ["tests/scripts/test_migrate_sqlite_to_postgres_paths.py"] }
+
 # PURPOSE.md contract tooling lives partly under scripts/ (not reached by any suite): point them at backend tests.
 # Listed before any broader glob; first match wins.
 [[rule]]
