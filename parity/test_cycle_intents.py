@@ -449,3 +449,44 @@ async def test_stop_loss_exact_boundary(tmp_path):
             snapshots, market, math.nextafter(90.0, -math.inf), tmp_path):
         assert got["action"] == "sell", (name, got)
         assert "Stop loss triggered" in got["params"]["reason"], (name, got)
+
+
+def _assert_refusal_difference(python, rust, kind, detail):
+    """The asserted scope difference: Python decides, Rust refuses.
+
+    The comparator must report drift (never silent), and the drift must
+    be EXACTLY the expected refusal: same intent key on both sides (no
+    scope-set split), an action drift to 'error', and the refusal shape.
+    """
+    assert python and rust, (python, rust)
+    assert all(i["action"] != "error" for i in python), python
+    assert [i["action"] for i in rust] == ["error"], rust
+    assert rust[0]["params"]["kind"] == kind, rust
+    assert rust[0]["params"]["detail"] == detail, rust
+    problems = cycle_intents.compare(python, rust)
+    assert problems, "refusal must show as drift, never as agreement"
+    assert not any(p.startswith("SCOPE-SETS-DIFFER") for p in problems), problems
+    assert any("action" in p and "'error'" in p for p in problems), problems
+
+
+@pytest.mark.asyncio
+async def test_safety_conditions_asserted_refusal(tmp_path):
+    # The cycle flow never runs phase evaluation, so the runner fails
+    # closed on safety-gated configs; the Python harness (mocked
+    # indicators) still decides. Asserted difference, not agreement.
+    snapshots, market = cycle_intents.load_fixture("unsupported_conditions")
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["sell"], python
+    _assert_refusal_difference(python, rust, "unsupported", "safety_order_conditions")
+
+
+@pytest.mark.asyncio
+async def test_unsupported_strategy_asserted_refusal(tmp_path):
+    # Non-indicator strategies are refused before evaluation (pre-existing
+    # trader_runtime gate, pinned here): Python ignores strategy_type.
+    snapshots, market = cycle_intents.load_fixture("unsupported_strategy")
+    python = await cycle_intents.python_intents(snapshots, market)
+    rust = cycle_intents.rust_intents(snapshots, market, tmp_path)
+    assert [i["action"] for i in python] == ["sell"], python
+    _assert_refusal_difference(python, rust, "configuration", "unsupported strategy type: grid_trading")

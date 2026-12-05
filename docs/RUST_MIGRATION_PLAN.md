@@ -434,6 +434,8 @@ Decisions made while building phase 0 (2026-09-24/25), with reasons.
   change the peak: the tree was not the main cost). Follow-up: heap-profile
   why one 2.6 MB response needs ~100 MiB of working memory.
 
+- **Cycle runner fails closed on configs it cannot evaluate (T-cycle-refuse-unsupported).** The offline cycle runner (`backend-rs/src/cycle_runner.rs`) never runs phase evaluation, so indicator-gated condition lists (`safety_order_conditions`, per-order `safety_order_overrides`), minimum-mode take-profit conditions, non-bidirectional base-order conditions, non-`indicator_based` strategy types, and AI/pattern evaluator conditions have no live counterpart in that flow. `run_cycle` emits an `error` intent (`kind: "unsupported"`, `detail` = the key) per affected (bot, product) instead of silently deciding. The runner is not trading-ready until phase conditions are wired into it; until then the refusal is the contract.
+
 ## Execution status
 
 | Phase | Status | Evidence |
