@@ -17,13 +17,17 @@
 
 use std::future::Future;
 
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Method};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::account_client;
+use crate::auth::CurrentUser;
 use crate::config::Settings;
 use crate::error::{ApiError, ApiResult};
 use crate::exchange::{CoinbaseClient, Credentials, ReqwestTransport};
@@ -43,6 +47,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/prices/batch", get(get_prices_batch))
         .route("/api/market/btc-usd-price", get(get_btc_usd_price))
         .route("/api/market/eth-usd-price", get(get_eth_usd_price))
+        .route("/api/products", get(get_products))
 }
 
 /// What `get_coinbase` resolved to.
@@ -209,13 +214,210 @@ async fn get_prices_batch(
         return Err(ApiError::bad_request(format!("Invalid product_id: {bad}")));
     }
     let source = price_source(&state.settings)?;
-    let catalog = account_client::public_products().await.ok();
+    let catalog = account_client::public_products(false).await.ok();
     let prices = batch_prices(&product_list, catalog.as_deref(), |pid| {
         let source = &source;
         async move { source.price(&pid).await.ok() }
     })
     .await;
     Ok(Json(json!({"prices": prices, "time": now_iso()})))
+}
+
+/// Tradeable quote currencies, mirroring `_TRADEABLE_QUOTES` in
+/// `market_data_router.py`.
+const TRADEABLE_QUOTES: [&str; 5] = ["USD", "USDC", "BTC", "USDT", "ETH"];
+
+/// First non-empty string field, mirroring `product.get(a, "") or product.get(b, "")`.
+fn nonempty_field<'a>(obj: &'a Map<String, Value>, primary: &str, fallback: &str) -> &'a str {
+    for key in [primary, fallback] {
+        if let Some(Value::String(s)) = obj.get(key)
+            && !s.is_empty()
+        {
+            return s;
+        }
+    }
+    ""
+}
+
+/// Sort key port of the `/api/products` `sort_key`: BTC-USD first, then
+/// USD / USDC / USDT / ETH groups alphabetically, then BTC pairs.
+fn product_sort_key(product_id: &str, quote_currency: &str) -> String {
+    if product_id == "BTC-USD" {
+        return "0".to_string();
+    }
+    let group = match quote_currency {
+        "USD" => "1",
+        "USDC" => "2",
+        "USDT" => "3",
+        "ETH" => "4",
+        _ => "5",
+    };
+    format!("{group}_{product_id}")
+}
+
+/// Port of the `/api/products` filter/shape/sort: online (`online` /
+/// `Trading`) tradeable-quote products shaped to
+/// product_id/base_currency/quote_currency/display_name.
+fn shape_products(products: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = products
+        .iter()
+        .filter_map(|product| {
+            let obj = product.as_object()?;
+            let product_id = obj.get("product_id")?.as_str()?;
+            let status = obj.get("status").and_then(Value::as_str).unwrap_or("");
+            if status != "online" && status != "Trading" {
+                return None;
+            }
+            let (_base, quote) = product_id.rsplit_once('-')?;
+            if !TRADEABLE_QUOTES.contains(&quote) {
+                return None;
+            }
+            let base_currency =
+                nonempty_field(obj, "base_currency_id", "base_currency").to_string();
+            let quote_currency =
+                nonempty_field(obj, "quote_currency_id", "quote_currency").to_string();
+            // `product.get("display_name", product_id)`: the default
+            // applies only when the key is missing, not when empty.
+            let display_name = match obj.get("display_name") {
+                Some(Value::String(s)) => s.clone(),
+                Some(other) if !other.is_null() => other.to_string(),
+                _ => product_id.to_string(),
+            };
+            Some(json!({
+                "product_id": product_id,
+                "base_currency": base_currency,
+                "quote_currency": quote_currency,
+                "display_name": display_name,
+            }))
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        let ka = product_sort_key(
+            a["product_id"].as_str().unwrap_or(""),
+            a["quote_currency"].as_str().unwrap_or(""),
+        );
+        let kb = product_sort_key(
+            b["product_id"].as_str().unwrap_or(""),
+            b["quote_currency"].as_str().unwrap_or(""),
+        );
+        ka.cmp(&kb)
+    });
+    out
+}
+
+/// One account row for scoping: id, kind, exchange and paper flag feed
+/// `AccountRef` for per-account client resolution (same columns as the
+/// balances route reads).
+#[derive(Debug, sqlx::FromRow)]
+struct ProductAccountRow {
+    id: i32,
+    #[sqlx(rename = "type")]
+    account_type: String,
+    exchange: Option<String>,
+    is_paper_trading: Option<bool>,
+}
+
+fn product_account_ref(a: &ProductAccountRow) -> crate::account_client::AccountRef<'_> {
+    crate::account_client::AccountRef {
+        id: a.id,
+        account_type: &a.account_type,
+        exchange: a.exchange.as_deref(),
+        is_paper_trading: a.is_paper_trading == Some(true),
+    }
+}
+
+/// System-wide catalog: signed client when system credentials exist, else
+/// the public catalog (mirrors `get_coinbase`).
+async fn system_products(state: &AppState, force_refresh: bool) -> ApiResult<Vec<Value>> {
+    match price_source(&state.settings)? {
+        PriceSource::Hmac(client) => client
+            .list_products(force_refresh)
+            .await
+            .map_err(ApiError::internal),
+        PriceSource::Public => account_client::public_products(force_refresh).await,
+    }
+}
+
+/// `GET /api/products` — port of `market_data_router.get_products`.
+/// Account leg (rule 12: the account must be accessible, else 404) uses the
+/// per-account exchange client with fallback to the system client exactly
+/// like Python; the system leg uses the system client. Only tradeable
+/// (online / Trading) USD/USDC/USDT/ETH/BTC-quoted products are shaped,
+/// BTC-USD first, then alphabetically per quote group.
+async fn get_products(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    method: Method,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+    body: Bytes,
+) -> ApiResult<axum::response::Response> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_opt_int("account_id");
+    let force_refresh = p.query_bool("force_refresh", false);
+    p.finish()?;
+    let account_id = match account_id {
+        None => None,
+        Some(raw) => {
+            Some(i32::try_from(raw).map_err(|_| ApiError::not_found("Account not found"))?)
+        }
+    };
+    let raw_query = query.as_deref().unwrap_or("");
+    let forward_path = if raw_query.is_empty() {
+        "/api/products".to_string()
+    } else {
+        format!("/api/products?{raw_query}")
+    };
+    let products = match account_id {
+        Some(id) => {
+            let accessible_ids =
+                crate::access::accessible_account_ids(&state.db, user.user.id).await?;
+            if !accessible_ids.contains(&id) {
+                return Err(ApiError::not_found("Account not found"));
+            }
+            let row: Option<ProductAccountRow> = sqlx::query_as(
+                "SELECT a.id, a.type, a.exchange, a.is_paper_trading \
+                 FROM trading.accounts a WHERE a.id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+            let Some(row) = row else {
+                return Err(ApiError::not_found("Account not found"));
+            };
+            match crate::account_client::resolve(&state, &product_account_ref(&row)).await? {
+                crate::account_client::AccountClient::Coinbase(client) => client
+                    .list_products(force_refresh)
+                    .await
+                    .map_err(ApiError::internal)?,
+                // Paper accounts and missing credentials fall back to the
+                // system catalog exactly like Python (falsy client branch).
+                // A real but unrunnable backend fails closed: serving the
+                // wrong exchange's catalog would be silent divergence.
+                crate::account_client::AccountClient::Paper
+                | crate::account_client::AccountClient::MissingCredentials => {
+                    system_products(&state, force_refresh).await?
+                }
+                // No Rust client exists for this backend (Bybit/MT5/DEX):
+                // delegate verbatim to Python exactly like the portfolio
+                // route does, so a flip can never 501 a real account's
+                // picker. nginx has no per-account split and no 501
+                // fallback, so this arm is the only safe shape.
+                crate::account_client::AccountClient::Unsupported(_) => {
+                    return crate::delegate::delegate_to_python(
+                        &method,
+                        &forward_path,
+                        &headers,
+                        body,
+                    )
+                    .await;
+                }
+            }
+        }
+        None => system_products(&state, force_refresh).await?,
+    };
+    let shaped = shape_products(&products);
+    Ok(Json(json!({"products": shaped, "count": shaped.len()})).into_response())
 }
 
 #[cfg(test)]
@@ -315,6 +517,45 @@ mod tests {
         .await;
         assert_eq!(hit.len(), 1);
         assert_eq!(*calls2.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn shape_products_filters_shapes_and_sorts() {
+        // Coinbase-style (suffixed ids), Bybit-style (plain names),
+        // offline/unknown statuses, non-tradeable quotes, malformed ids.
+        let catalog = vec![
+            json!({"product_id": "ETH-USD", "status": "online", "base_currency_id": "ETH", "quote_currency_id": "USD", "display_name": "ETH/USD"}),
+            json!({"product_id": "BTC-USD", "status": "online", "base_currency_id": "BTC", "quote_currency_id": "USD"}),
+            json!({"product_id": "SOL-USDT", "status": "online", "base_currency_id": "SOL", "quote_currency_id": "USDT", "display_name": "SOL/USDT"}),
+            json!({"product_id": "AVAX-ETH", "status": "Trading", "base_currency": "AVAX", "quote_currency": "ETH"}),
+            json!({"product_id": "DOGE-BTC", "status": "Trading", "base_currency": "DOGE", "quote_currency": "BTC", "display_name": ""}),
+            json!({"product_id": "XLM-USDC", "status": "online", "base_currency_id": "XLM", "quote_currency_id": "USDC"}),
+            json!({"product_id": "XRP-USD", "status": "offline", "base_currency_id": "XRP", "quote_currency_id": "USD"}),
+            json!({"product_id": "LTC-EUR", "status": "online", "base_currency_id": "LTC", "quote_currency_id": "EUR"}),
+            json!({"product_id": "MALFORMED", "status": "online"}),
+            json!({"status": "online"}),
+        ];
+        let shaped = shape_products(&catalog);
+        let ids: Vec<&str> = shaped
+            .iter()
+            .map(|i| i["product_id"].as_str().unwrap())
+            .collect();
+        // BTC-USD first, then USD, USDT, ETH groups, then BTC pairs;
+        // offline, EUR-quoted, malformed and id-less rows are dropped.
+        assert_eq!(
+            ids,
+            vec![
+                "BTC-USD", "ETH-USD", "XLM-USDC", "SOL-USDT", "AVAX-ETH", "DOGE-BTC"
+            ]
+        );
+        assert_eq!(shaped[1]["display_name"], "ETH/USD");
+        // Empty display_name stays empty (Python only defaults on missing).
+        assert_eq!(shaped[5]["display_name"], "");
+        // Missing display_name falls back to the product id.
+        assert_eq!(shaped[2]["display_name"], "XLM-USDC");
+        // Plain Bybit-style names are honored as-is.
+        assert_eq!(shaped[4]["base_currency"], "AVAX");
+        assert_eq!(shaped[0]["base_currency"], "BTC");
     }
 
     #[test]

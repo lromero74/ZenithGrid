@@ -319,7 +319,7 @@ async fn get_untradable_positions(
     if coinbase.is_empty() {
         return Ok(Json(json!([])));
     }
-    let catalog = match account_client::public_products().await {
+    let catalog = match account_client::public_products(false).await {
         Ok(products) if !products.is_empty() => products,
         _ => return Ok(Json(json!([]))),
     };

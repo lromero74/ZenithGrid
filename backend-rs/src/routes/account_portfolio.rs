@@ -1068,7 +1068,7 @@ async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
         .map(|(c, _)| c.clone())
         .collect();
     let prices = price_altcoins_usd(&altcoins, btc_usd_price, || {
-        account_client::public_products()
+        account_client::public_products(false)
     })
     .await;
     Ok(assemble_paper_holdings(&balances, btc_usd_price, &prices))

@@ -140,21 +140,24 @@ pub async fn resolve(state: &AppState, a: &AccountRef<'_>) -> ApiResult<AccountC
 /// Public (unsigned) product catalog through the shared 1h
 /// `public_all_products` cache (mirrors `public_market_data.list_products`).
 /// Global market data: identical for every account, so not account-keyed.
-pub async fn public_products() -> ApiResult<Vec<Value>> {
+/// `bypass` forces a fresh fetch like Python's `bypass_cache`.
+pub async fn public_products(bypass: bool) -> ApiResult<Vec<Value>> {
     let cache = portfolio_cache::global();
     let key = portfolio_cache::products_key();
-    if let Some(Value::Array(cached)) = cache.get_body(&key) {
+    if !bypass && let Some(Value::Array(cached)) = cache.get_body(&key) {
         return Ok(cached);
     }
     let http = crate::stream::service::http_client().map_err(ApiError::internal)?;
     let products = crate::stream::service::fetch_products(&http, exchange::BASE_URL)
         .await
         .map_err(ApiError::internal)?;
-    cache.set_body(
-        &key,
-        Value::Array(products.clone()),
-        portfolio_cache::PRODUCTS_TTL,
-    );
+    if !bypass {
+        cache.set_body(
+            &key,
+            Value::Array(products.clone()),
+            portfolio_cache::PRODUCTS_TTL,
+        );
+    }
     Ok(products)
 }
 
