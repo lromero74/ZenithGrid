@@ -136,12 +136,7 @@ async fn auth_required() {
     let _guard = lock_env(root.path()).await;
     let pg = start_postgres().await;
     seed(&pg.pool).await;
-    let (status, _) = get(
-        state(pg.pool.clone(), root.path()),
-        "/api/products",
-        None,
-    )
-    .await;
+    let (status, _) = get(state(pg.pool.clone(), root.path()), "/api/products", None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 

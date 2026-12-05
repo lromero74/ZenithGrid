@@ -374,12 +374,10 @@ async fn get_products(
                 return Err(ApiError::not_found("Account not found"));
             };
             match crate::account_client::resolve(&state, &product_account_ref(&row)).await? {
-                crate::account_client::AccountClient::Coinbase(client) => {
-                    client
-                        .list_products(force_refresh)
-                        .await
-                        .map_err(ApiError::internal)?
-                }
+                crate::account_client::AccountClient::Coinbase(client) => client
+                    .list_products(force_refresh)
+                    .await
+                    .map_err(ApiError::internal)?,
                 // Paper accounts and missing credentials fall back to the
                 // system catalog exactly like Python (falsy client branch).
                 // A real but unrunnable backend fails closed: serving the
@@ -391,9 +389,7 @@ async fn get_products(
                 crate::account_client::AccountClient::Unsupported(exchange) => {
                     return Err(ApiError::new(
                         axum::http::StatusCode::NOT_IMPLEMENTED,
-                        format!(
-                            "exchange '{exchange}' not supported by the Rust products route"
-                        ),
+                        format!("exchange '{exchange}' not supported by the Rust products route"),
                     ));
                 }
             }
