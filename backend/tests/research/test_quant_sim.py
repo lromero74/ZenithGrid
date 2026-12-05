@@ -255,6 +255,9 @@ def test_repro_matches_quick_dca_family(tmp_path, monkeypatch):
                             capture_output=True, text=True).stdout.strip()
     main_root = (Path(__file__).parent / common).resolve().parent
     quick_dca = main_root / "scratch" / "research" / "quick_dca.py"
+    if not quick_dca.is_file():
+        pytest.skip("reference script scratch/research/quick_dca.py is untracked; "
+                    "cross-check runs only where it exists")
     monkeypatch.setenv("QUICK_DCA_PY", str(quick_dca))
     archive = _synthetic_archive(tmp_path / "candles")
     ok, lines = repro.compare(archive, fee=0.005, slippage_bps=0.0)
