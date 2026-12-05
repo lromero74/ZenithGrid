@@ -12,13 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- GET /api/coins served by the Rust signed client (T-rust-batch-a1b): no-auth system route with Python-identical grouping/sorting, 10-minute result cache, unsupported-backend requests delegate to Python (no hard 501); parity agreement gated, live paper diff owed before ship.
-- GET /api/products served by the Rust signed client (T-rust-batch-a1): per-account client with rule-12 scoping and system fallback, shared 1h catalog cache with bypass support, tradeable-only shaping/sort identical to Python; unsupported-exchange accounts fail closed (501). Parity: sandbox shaping/scoping/validation agreement; live paper diff still owed before ship.
 - Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
 
 - Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
 
-- Cycle runner fail-closed refusal (T-cycle-refuse-unsupported): run_cycle emits an `error` intent (`kind: unsupported`, `detail` = the key) instead of silently deciding when a bot config carries keys the cycle flow cannot evaluate (safety_order_conditions, safety_order_overrides, minimum-mode take-profit conditions, non-bidirectional base-order conditions, non-indicator strategy types).
 - Cycle parity boundary pins (T-cycle-parity-tp-boundary): exact-boundary cases with exactly representable numbers for take-profit (100/10%, 50/25%, 200/5% with fee-tuned floors), safety-order triggers (98.0/96.0), and stop-loss (90.0) — at / one-ulp-below / one-ulp-above on both sides, killing the take-profit `>=` mutant. Generator position ids made unique per bot.
 - Cycle parity property test (T-cycle-parity-real-state): seeded synthetic state generator (`parity/cycle_states.py`) plus a 500-case Python-vs-Rust agreement test (`parity/test_cycle_states.py`, fixed seed 20261130, corpus generated at test time, seed printed on failure). First run: 500/500 agree (buy 136, hold 208, none 275, sell 278).
 - Quant research simulator (M0): daily-only DCA/safety-order backtester under `scripts/research/quant/` (loader, strategy engine, quick_dca.py cross-check driver) with unit tests under `backend/tests/research/`, reproducing the scratch `quick_dca.py` daily results on the candle archive.
@@ -41,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+## [rust-0.9.74] - 2026-12-05
+
+### Added
+
+- GET /api/coins served by the Rust signed client (T-rust-batch-a1b): no-auth system route with Python-identical grouping/sorting, 10-minute result cache, unsupported-backend requests delegate to Python (no hard 501); parity agreement gated, live paper diff owed before ship.
+- GET /api/products served by the Rust signed client (T-rust-batch-a1): per-account client with rule-12 scoping and system fallback, shared 1h catalog cache with bypass support, tradeable-only shaping/sort identical to Python; unsupported-exchange accounts fail closed (501). Parity: sandbox shaping/scoping/validation agreement; live paper diff still owed before ship.
+- Cycle runner fail-closed refusal (T-cycle-refuse-unsupported): run_cycle emits an `error` intent (`kind: unsupported`, `detail` = the key) instead of silently deciding when a bot config carries keys the cycle flow cannot evaluate (safety_order_conditions, safety_order_overrides, minimum-mode take-profit conditions, non-bidirectional base-order conditions, non-indicator strategy types).
 
 ## [rust-0.9.73] - 2026-11-30
 
