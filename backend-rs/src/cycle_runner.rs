@@ -13,11 +13,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde_json::{Map, Value, json};
 
+use crate::engine::pnl::resolve_take_profit_mode;
+use crate::engine::pyconfig::truthy;
 use crate::engine::strategy::intent::TraderIntent;
 use crate::trader_runtime::{
     CapturedDecisionSnapshot, RuntimeDecisionError, evaluate_account_bot_product,
 };
-use crate::trader_state_loaders::CycleSnapshot;
+use crate::trader_state_loaders::{BotRow, CycleSnapshot, PositionRow};
 
 /// Market view for one tick. Recorded/test data only: the runner never
 /// fetches anything itself, so no live price can leak into a decision.
@@ -118,22 +120,56 @@ fn error_intent(
     }
 }
 
+/// Config keys the cycle flow cannot evaluate: it never runs phase
+/// evaluation, so indicator-gated conditions, per-order condition sets,
+/// and non-indicator strategy handling have no live counterpart here.
+/// Returns the offending key when the bot's EFFECTIVE config (position
+/// snapshot wins, else bot config — same resolution as
+/// evaluate_account_bot_product) carries one and it matters, so the tick
+/// can fail closed instead of silently deciding. Only present-and-nonempty
+/// keys refuse; inert combinations (fixed/trailing TP conditions,
+/// bidirectional base conditions) evaluate normally.
+fn unsupported_config_key(bot: &BotRow, position: Option<&PositionRow>) -> Option<&'static str> {
+    let cfg_value = position
+        .and_then(|row| row.strategy_config_snapshot.as_ref())
+        .filter(|value| !value.is_null())
+        .or(bot.strategy_config.as_ref());
+    let cfg = cfg_value?.as_object()?;
+    let present = |key: &str| cfg.get(key).is_some_and(truthy);
+    if present("safety_order_conditions") {
+        return Some("safety_order_conditions");
+    }
+    if present("safety_order_overrides") {
+        return Some("safety_order_overrides");
+    }
+    for key in ["take_profit_conditions", "short_take_profit_conditions"] {
+        if present(key) && resolve_take_profit_mode(Some(cfg)) == "minimum" {
+            return Some(key);
+        }
+    }
+    if !cfg.get("enable_bidirectional").is_some_and(truthy) {
+        for key in ["base_order_conditions", "short_base_order_conditions"] {
+            if present(key) {
+                return Some(key);
+            }
+        }
+    }
+    None
+}
+
 fn evaluate_one(
     cycle: &CycleSnapshot,
     bot_id: i32,
     product_id: &str,
     market: &CycleMarket,
 ) -> CycleIntent {
-    let position_id = cycle
-        .open_positions
-        .iter()
-        .find(|row| {
-            row.account_id == Some(cycle.account_id)
-                && row.bot_id == Some(bot_id)
-                && row.product_id.as_deref() == Some(product_id)
-                && row.status.as_deref() == Some("open")
-        })
-        .map(|row| row.id);
+    let position_row = cycle.open_positions.iter().find(|row| {
+        row.account_id == Some(cycle.account_id)
+            && row.bot_id == Some(bot_id)
+            && row.product_id.as_deref() == Some(product_id)
+            && row.status.as_deref() == Some("open")
+    });
+    let position_id = position_row.map(|row| row.id);
     let Some(price) = market.prices.get(product_id).copied() else {
         return CycleIntent {
             action: "error".to_string(),
@@ -156,6 +192,25 @@ fn evaluate_one(
             params: json!({"kind": "inputs", "detail": "no balance for account"}),
         };
     };
+    // Fail closed on configs the cycle flow cannot evaluate (no phase
+    // evaluation runs here). A missing bot row is not a refusal:
+    // evaluate_account_bot_product reports it as a scope error below.
+    if let Some(bot) = cycle
+        .bots
+        .iter()
+        .find(|row| row.id == bot_id && row.account_id == Some(cycle.account_id))
+        && let Some(key) = unsupported_config_key(bot, position_row)
+    {
+        return CycleIntent {
+            action: "error".to_string(),
+            account_id: cycle.account_id,
+            bot_id,
+            position_id,
+            product_id: product_id.to_string(),
+            side: None,
+            params: json!({"kind": "unsupported", "detail": key}),
+        };
+    }
     // Live pair_processor.py always evaluates with the fetched quote in
     // signal_data["price"]; mirror it here so evaluators never silently
     // run at price 0. setdefault (not overwrite): an explicit fixture
@@ -483,6 +538,127 @@ mod tests {
         assert_eq!(rendered[1]["bot_id"], json!(11));
         // Deterministic: same rendering twice.
         assert_eq!(rendered, intents_json(&report));
+    }
+
+    #[test]
+    fn safety_order_conditions_refuse_fail_closed() {
+        // The cycle flow never runs phase evaluation, so indicator-gated
+        // safety conditions cannot be honored: refuse with an explicit
+        // unsupported intent instead of silently deciding.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_config = Some(json!({
+            "enable_bidirectional": true,
+            "max_safety_orders": 5,
+            "price_deviation": 2.0,
+            "safety_order_conditions": [
+                {"type": "rsi", "operator": "less_than", "value": 30}
+            ],
+        }));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].intents.len(), 1);
+        let intent = &reports[0].intents[0];
+        assert_eq!(intent.action, "error", "{intent:?}");
+        assert_eq!(intent.params["kind"], "unsupported", "{intent:?}");
+        assert_eq!(
+            intent.params["detail"], "safety_order_conditions",
+            "{intent:?}"
+        );
+    }
+
+    #[test]
+    fn safety_order_overrides_refuse_fail_closed() {
+        // Per-order condition sets need the cascade's per-level gate,
+        // which the cycle DCA path does not implement: refuse.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_config = Some(json!({
+            "enable_bidirectional": true,
+            "max_safety_orders": 5,
+            "price_deviation": 2.0,
+            "safety_order_overrides": [{"order": 1, "conditions": []}],
+        }));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        let intent = &reports[0].intents[0];
+        assert_eq!(intent.action, "error", "{intent:?}");
+        assert_eq!(intent.params["kind"], "unsupported", "{intent:?}");
+        assert_eq!(
+            intent.params["detail"], "safety_order_overrides",
+            "{intent:?}"
+        );
+    }
+
+    #[test]
+    fn minimum_mode_take_profit_conditions_refuse_fail_closed() {
+        // Minimum mode fires only on the phase-evaluated take-profit
+        // signal, which the cycle flow never computes: refuse.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_config = Some(json!({
+            "enable_bidirectional": true,
+            "take_profit_mode": "minimum",
+            "take_profit_conditions": [
+                {"type": "rsi", "operator": "greater_than", "value": 70}
+            ],
+        }));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        let intent = &reports[0].intents[0];
+        assert_eq!(intent.action, "error", "{intent:?}");
+        assert_eq!(intent.params["kind"], "unsupported", "{intent:?}");
+        assert_eq!(
+            intent.params["detail"], "take_profit_conditions",
+            "{intent:?}"
+        );
+    }
+
+    #[test]
+    fn fixed_mode_take_profit_conditions_are_inert() {
+        // No false positive: in fixed mode both sides ignore the
+        // conditions list, so evaluation proceeds normally.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_config = Some(json!({
+            "enable_bidirectional": true,
+            "take_profit_mode": "fixed",
+            "take_profit_percentage": 3.0,
+            "take_profit_conditions": [
+                {"type": "rsi", "operator": "greater_than", "value": 70}
+            ],
+        }));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        assert_ne!(reports[0].intents[0].action, "error");
+    }
+
+    #[test]
+    fn bidirectional_base_conditions_use_recorded_signals() {
+        // No false positive: bidirectional entry honors the recorded
+        // entry signals, so base conditions need no refusal.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_config = Some(json!({
+            "enable_bidirectional": true,
+            "base_order_conditions": [
+                {"type": "rsi", "operator": "less_than", "value": 30}
+            ],
+        }));
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        assert_ne!(reports[0].intents[0].action, "error");
+    }
+
+    #[test]
+    fn non_indicator_strategy_type_is_already_refused() {
+        // Confirmation (b): trader_runtime refuses non-indicator
+        // strategies before any evaluation; the cycle flow surfaces it
+        // as a configuration error intent. Pinned, not changed here.
+        let mut snap = snapshot();
+        snap.bots[0].strategy_type = Some("grid_trading".to_string());
+        let reports = run_cycle(&[snap], &market()).expect("paper runs");
+        let intent = &reports[0].intents[0];
+        assert_eq!(intent.action, "error", "{intent:?}");
+        assert_eq!(intent.params["kind"], "configuration", "{intent:?}");
+        assert!(
+            intent.params["detail"]
+                .as_str()
+                .unwrap_or("")
+                .contains("unsupported strategy type"),
+            "{intent:?}"
+        );
     }
 
     #[test]
