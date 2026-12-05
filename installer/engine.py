@@ -125,10 +125,22 @@ def dependency_plan(project_root):
     return plan
 
 
+def _version_tuple(tag):
+    """Numeric version tuple for an 'installer-v<d>.<d>...' tag, else None.
+    Non-numeric or empty parts make the tag junk; junk is never offered."""
+    if not isinstance(tag, str) or not tag.startswith('installer-v'):
+        return None
+    parts = tag[len('installer-v'):].split('.')
+    if not parts or not all(p.isascii() and p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
 def check_for_update(current_version=INSTALLER_VERSION, opener=None):
-    """Return {'version': tag, 'url': html_url} for the newest
+    """Return {'version': tag, 'url': html_url} for the newest valid
     installer-v* GitHub release newer than current_version, else None.
-    Never raises: network failures mean 'unknown', not an error."""
+    Versions compare as numeric tuples (0.10.0 > 0.9.0). Never raises:
+    network failures mean 'unknown', not an error."""
     try:
         do_open = opener or (lambda req: urllib.request.urlopen(req, timeout=UPDATE_TIMEOUT_S))
         req = urllib.request.Request(
@@ -138,15 +150,21 @@ def check_for_update(current_version=INSTALLER_VERSION, opener=None):
         )
         releases = json.load(do_open(req))
         cands = [r for r in releases
-                 if isinstance(r.get('tag_name'), str)
-                 and r['tag_name'].startswith('installer-v')]
+                 if _version_tuple(r.get('tag_name')) is not None]
         if not cands:
             return None
-        cands.sort(key=lambda r: r.get('published_at', ''))
-        newest = cands[-1]
+        if current_version == 'dev':
+            cands.sort(key=lambda r: r.get('published_at', ''))
+            newest = cands[-1]
+        else:
+            current = _version_tuple(current_version)
+            if current is None:
+                return None
+            newer = [r for r in cands if _version_tuple(r['tag_name']) > current]
+            if not newer:
+                return None
+            newest = max(newer, key=lambda r: _version_tuple(r['tag_name']))
         tag = newest['tag_name']
-        if current_version != 'dev' and tag <= current_version:
-            return None
         return {'version': tag, 'url': newest.get('html_url', '')}
     except Exception:
         return None
@@ -174,6 +192,7 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
     are removed ONLY when remove_data=True, and trading.db is always backed
     up first. Refuses paths escaping project_root. Returns (ok, messages)."""
     messages = []
+    failed = False
 
     def _inside(p):
         try:
@@ -202,6 +221,7 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
             setup.delete_windows_services()
             messages.append('windows tasks and services removed')
     except Exception as e:  # noqa: BLE001
+        failed = True
         messages.append(f'service teardown had issues (continuing): {e}')
 
     # 2. Generated install outputs (never user data).
@@ -210,7 +230,11 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
         p = os.path.join(root, rel)
         if _inside(p) and os.path.isdir(p):
             shutil.rmtree(p, ignore_errors=True)
-            messages.append(f'removed {rel}')
+            if os.path.exists(p):
+                failed = True
+                messages.append(f'could not remove {rel}')
+            else:
+                messages.append(f'removed {rel}')
 
     # 3. Deployment manifests this install generated.
     for fname in ('com.zenithgrid.backend.plist', 'com.zenithgrid.frontend.plist',
@@ -223,24 +247,45 @@ def uninstall(project_root, remove_data=False, backup_dir=None):
                 os.remove(p)
                 messages.append(f'removed deployment/{fname}')
             except OSError as e:
+                failed = True
                 messages.append(f'could not remove deployment/{fname}: {e}')
 
     # 4. User data — only with explicit consent, always backed up first.
     if remove_data:
+        dest_dir = backup_dir or os.path.join(root, 'backups')
         db = os.path.join(root, 'backend', 'trading.db')
         if os.path.isfile(db):
-            dest_dir = backup_dir or os.path.join(root, 'backups')
             os.makedirs(dest_dir, exist_ok=True)
             backup = os.path.join(dest_dir, 'trading.db.pre-uninstall-backup')
             shutil.copy2(db, backup)
             messages.append(f'database backed up to {backup}')
-            os.remove(db)
-            messages.append('database removed')
+            try:
+                os.remove(db)
+                messages.append('database removed')
+            except OSError as e:
+                failed = True
+                messages.append(f'could not remove database: {e}')
+        # .env holds the key for stored exchange credentials: back it up first,
+        # and never delete it unless the backup exists.
         envf = os.path.join(root, 'backend', '.env')
         if os.path.isfile(envf) and _inside(envf):
-            os.remove(envf)
-            messages.append('.env removed')
+            os.makedirs(dest_dir, exist_ok=True)
+            env_backup = os.path.join(dest_dir, '.env.pre-uninstall-backup')
+            try:
+                shutil.copy2(envf, env_backup)
+                os.chmod(env_backup, 0o600)
+                messages.append(f'.env backed up to {env_backup}')
+            except OSError as e:
+                failed = True
+                messages.append(f'could not back up .env, left in place: {e}')
+            else:
+                try:
+                    os.remove(envf)
+                    messages.append('.env removed')
+                except OSError as e:
+                    failed = True
+                    messages.append(f'could not remove .env: {e}')
     else:
         messages.append('kept user data (trading.db, .env) — re-run with data removal to delete them')
 
-    return True, messages
+    return (not failed), messages

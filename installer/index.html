@@ -300,11 +300,11 @@ async function showUninstall(){
   const box = el('uninst');
   box.innerHTML = 'Loading plan…';
   const r = await (await api('/api/uninstall',{method:'POST',body:'{}'})).json();
-  if(!r.ok && !r.plan){ box.innerHTML = 'failed: '+(r.message||'error'); return; }
+  if(!r.ok && !r.plan){ box.innerHTML = 'failed: '+esc(r.message||'error'); return; }
   const paths = (r.plan||[]).flatMap(p=>p.paths).map(esc).join('<br>');
   box.innerHTML = `<div class="mt-2">Will remove:<br><span class="font-mono text-[11px]">${paths}</span></div>
     <label class="flex gap-2 items-start mt-2 cursor-pointer"><input id="uninstData" type="checkbox" class="mt-0.5 accent-red-500">
-    <span>Also delete my data (trading.db + .env) — a backup copy is made first.</span></label>
+    <span>Also delete my data (trading.db + .env) — backup copies of both are saved to the backups folder first.</span></label>
     <button onclick="doUninstall()" class="mt-2 px-3 py-1.5 rounded-lg bg-red-900/60 hover:bg-red-800 transition">Yes, uninstall</button>
     <div id="uninstOut" class="mt-2"></div>`;
 }

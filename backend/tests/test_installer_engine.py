@@ -233,3 +233,155 @@ def test_uninstall_plan_lists_data_separately(tmp_path):
     plan = {item["id"]: item["paths"] for item in engine.uninstall_plan(tmp_path)}
     assert any("trading.db" in p for p in plan["database"])
     assert any(".env" in p for p in plan["env_file"])
+
+
+# ---- antagonistic-review fixes (T-installer-fixes) -------------------------
+
+import hmac as _hmac  # noqa: E402
+import os as _os  # noqa: E402
+import platform as _platform_mod  # noqa: E402
+import stat as _stat  # noqa: E402
+
+
+def _noop_services(monkeypatch):
+    monkeypatch.setattr(setup, "service_action", lambda *a: True)
+    monkeypatch.setattr(setup, "_svc_run", lambda *a, **k: _result(0))
+    monkeypatch.setattr(_platform_mod, "system", lambda: "Darwin")
+
+
+def test_uninstall_backs_up_env_before_removing_it(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    (tmp_path / "backend" / "trading.db").write_bytes(b"DB-BYTES")
+    (tmp_path / "backend" / ".env").write_bytes(b"ENCRYPTION_KEY=abc123\n")
+    _noop_services(monkeypatch)
+    dest = tmp_path / "bk"
+    ok, messages = engine.uninstall(tmp_path, remove_data=True, backup_dir=str(dest))
+    assert ok is True
+    env_backup = dest / ".env.pre-uninstall-backup"
+    assert env_backup.read_bytes() == b"ENCRYPTION_KEY=abc123\n"
+    assert _stat.S_IMODE(_os.stat(env_backup).st_mode) == 0o600
+    assert (dest / "trading.db.pre-uninstall-backup").read_bytes() == b"DB-BYTES"
+    assert not (tmp_path / "backend" / ".env").exists()
+
+
+def test_uninstall_returns_false_when_env_cannot_be_removed(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+    real_remove = _os.remove
+    env_path = str(tmp_path / "backend" / ".env")
+
+    def _refuse_env(p, *a, **k):
+        if str(p) == env_path:
+            raise PermissionError("locked")
+        return real_remove(p, *a, **k)
+
+    monkeypatch.setattr(engine.os, "remove", _refuse_env)
+    ok, messages = engine.uninstall(tmp_path, remove_data=True,
+                                    backup_dir=str(tmp_path / "bk"))
+    assert ok is False
+    assert any("could not remove" in m and ".env" in m for m in messages)
+
+
+def test_uninstall_returns_false_when_service_teardown_fails(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+
+    def _boom(*a):
+        raise RuntimeError("launchctl exploded")
+
+    monkeypatch.setattr(setup, "service_action", _boom)
+    ok, messages = engine.uninstall(tmp_path)
+    assert ok is False
+    assert any("service teardown had issues" in m for m in messages)
+
+
+def test_uninstall_returns_false_when_venv_cannot_be_removed(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+    # rmtree ignores errors, so a stubborn directory must be detected afterwards.
+    monkeypatch.setattr(engine.shutil, "rmtree", lambda *a, **k: None)
+    ok, messages = engine.uninstall(tmp_path)
+    assert ok is False
+    assert any("backend/venv" in m for m in messages)
+
+
+def test_uninstall_clean_run_still_returns_true(tmp_path, monkeypatch):
+    _scaffold(tmp_path)
+    _noop_services(monkeypatch)
+    ok, _ = engine.uninstall(tmp_path)
+    assert ok is True
+
+
+def test_update_check_compares_numeric_tuples_not_strings():
+    releases = [{"tag_name": "installer-v0.10.0", "published_at": "2026-02-01T00:00:00Z",
+                 "html_url": "https://example.invalid/10"}]
+    got = engine.check_for_update("installer-v0.9.0", opener=_opener_with(releases))
+    assert got is not None and got["version"] == "installer-v0.10.0"
+
+
+def test_update_check_equal_version_is_none():
+    releases = [{"tag_name": "installer-v0.10.0", "published_at": "2026-02-01T00:00:00Z",
+                 "html_url": "https://example.invalid/10"}]
+    assert engine.check_for_update("installer-v0.10.0",
+                                   opener=_opener_with(releases)) is None
+
+
+def test_update_check_ignores_junk_tags():
+    releases = [
+        {"tag_name": "installer-vabc", "published_at": "2026-03-01T00:00:00Z",
+         "html_url": "x"},
+        {"tag_name": "installer-v1.x.0", "published_at": "2026-03-02T00:00:00Z",
+         "html_url": "y"},
+        {"tag_name": "installer-v1..2", "published_at": "2026-03-03T00:00:00Z",
+         "html_url": "z"},
+        {"tag_name": "installer-v0.9.5", "published_at": "2026-01-01T00:00:00Z",
+         "html_url": "ok"},
+    ]
+    got = engine.check_for_update("installer-v0.9.0", opener=_opener_with(releases))
+    assert got == {"version": "installer-v0.9.5", "url": "ok"}
+
+
+def test_update_check_ignores_tags_without_the_prefix_even_if_digits_follow():
+    # 'abcdefghijk1.2'[11:] == '1.2' would parse if the prefix check were skipped.
+    releases = [{"tag_name": "abcdefghijk1.2", "published_at": "2026-03-01T00:00:00Z",
+                 "html_url": "x"}]
+    assert engine.check_for_update("installer-v0.9.0", opener=_opener_with(releases)) is None
+
+
+def test_update_check_dev_build_still_reports_newest_valid_tag():
+    releases = [
+        {"tag_name": "installer-v0.9.0", "published_at": "2026-01-01T00:00:00Z",
+         "html_url": "a"},
+        {"tag_name": "installer-vjunk", "published_at": "2026-05-01T00:00:00Z",
+         "html_url": "junk"},
+        {"tag_name": "installer-v0.10.0", "published_at": "2026-02-01T00:00:00Z",
+         "html_url": "b"},
+    ]
+    got = engine.check_for_update("dev", opener=_opener_with(releases))
+    assert got == {"version": "installer-v0.10.0", "url": "b"}
+
+
+def test_token_compare_uses_hmac_compare_digest(monkeypatch):
+    from installer import web_server
+    calls = []
+    real = _hmac.compare_digest
+
+    def _spy(a, b):
+        calls.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(web_server.hmac, "compare_digest", _spy)
+
+    class _Fake:
+        path = "/?token=" + web_server.TOKEN
+        headers = {}
+        _authed = web_server.Handler._authed
+
+    assert _Fake()._authed() is True
+    assert calls and calls[0][1] == web_server.TOKEN
+
+
+def test_index_html_escapes_server_message():
+    html = (Path(__file__).resolve().parents[2] / "installer" / "index.html").read_text()
+    assert "box.innerHTML = 'failed: '+(r.message" not in html
+    assert "box.innerHTML = 'failed: '+esc(r.message" in html

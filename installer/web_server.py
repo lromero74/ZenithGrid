@@ -7,6 +7,7 @@ token-protected API that delegates to setup.py's existing functions (one source 
 truth — no duplicated install logic). Streams pip/npm progress via Server-Sent
 Events. Binds to 127.0.0.1 with a one-time token and auto-shuts down when done.
 """
+import hmac
 import json
 import os
 import platform
@@ -194,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authed(self):
         q = parse_qs(urlparse(self.path).query)
         token = (q.get("token", [None])[0]) or self.headers.get("X-Setup-Token")
-        return token == TOKEN
+        return hmac.compare_digest(str(token or ''), TOKEN)
 
     def _json(self, code, obj):
         body = json.dumps(obj).encode()
