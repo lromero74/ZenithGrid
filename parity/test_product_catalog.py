@@ -52,3 +52,18 @@ def test_products_account_leg_upstream_failure_is_500(pair):
     # Account 1 belongs to USER (passes the scope check), then the per-
     # account/system fetch fails on both sides.
     call(pair, "/api/products", seed.USER_ID, {"account_id": 1}).assert_same()
+
+
+COINS = "GET /api/coins"
+
+
+@pytest.mark.covers(COINS)
+def test_coins_needs_no_auth(pair):
+    # The route takes no credentials on either side; offline the shared
+    # catalog fetch fails identically.
+    call(pair, "/api/coins").assert_same()
+
+
+@pytest.mark.covers(COINS)
+def test_coins_upstream_failure_is_500(pair):
+    call(pair, "/api/coins").assert_same()

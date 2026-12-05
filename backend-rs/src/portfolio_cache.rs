@@ -65,6 +65,17 @@ pub fn products_key() -> String {
     "public_all_products".to_string()
 }
 
+/// Mirror of the 600s TTL on the `unique_coins` result in
+/// `market_data_router.get_unique_coins`.
+pub const COINS_TTL: Duration = Duration::from_secs(600);
+
+/// Mirror of Python's global `unique_coins` result key. Global market data
+/// like the catalog it derives from: identical for every account and
+/// every caller, so no account scoping.
+pub fn coins_key() -> String {
+    "unique_coins".to_string()
+}
+
 /// Env switch that disables the cache process-wide (parity/test only).
 pub const CACHE_OFF_ENV: &str = "ZENITH_PORTFOLIO_CACHE_OFF";
 

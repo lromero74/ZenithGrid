@@ -229,6 +229,59 @@ async fn unsupported_exchange_delegates_to_python() {
     );
 }
 
+fn seed_coins_catalog() {
+    use zenith::portfolio_cache;
+    portfolio_cache::global().set_body(
+        &portfolio_cache::products_key(),
+        serde_json::json!([
+            {"product_id": "ETH-USD", "status": "online", "base_currency_id": "ETH", "quote_currency_id": "USD"},
+            {"product_id": "ETH-BTC", "status": "online", "base_currency_id": "ETH", "quote_currency_id": "BTC"},
+            {"product_id": "BTC-USD", "status": "online", "base_currency_id": "BTC", "quote_currency_id": "USD"},
+            {"product_id": "BTC-BTC", "status": "online", "base_currency_id": "BTC", "quote_currency_id": "BTC"},
+            {"product_id": "SOL-USDT", "status": "Trading", "base_currency_id": "SOL", "quote_currency_id": "USDT"},
+            {"product_id": "XRP-USD", "status": "offline", "base_currency_id": "XRP", "quote_currency_id": "USD"}
+        ]),
+        std::time::Duration::from_secs(3600),
+    );
+    portfolio_cache::global().delete(&portfolio_cache::coins_key());
+}
+
+fn clear_coins() {
+    use zenith::portfolio_cache;
+    portfolio_cache::global().delete(&portfolio_cache::products_key());
+    portfolio_cache::global().delete(&portfolio_cache::coins_key());
+}
+
+#[tokio::test]
+async fn coins_needs_no_auth_and_shapes_catalog() {
+    let root = tempfile::tempdir().unwrap();
+    let _guard = lock_env(root.path()).await;
+    let pg = start_postgres().await;
+    seed(&pg.pool).await;
+    seed_coins_catalog();
+    let (status, body) = get(state(pg.pool.clone(), root.path()), "/api/coins", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "coins": [
+                {"symbol": "BTC", "markets": ["USD"], "product_ids": ["BTC-USD"]},
+                {"symbol": "ETH", "markets": ["USD", "BTC"], "product_ids": ["ETH-USD", "ETH-BTC"]}
+            ],
+            "count": 2
+        }),
+        "{body}"
+    );
+    // Second call serves the cached result: drop the catalog and confirm
+    // the shaped output survives without any upstream fetch.
+    use zenith::portfolio_cache;
+    portfolio_cache::global().delete(&portfolio_cache::products_key());
+    let (status, cached) = get(state(pg.pool.clone(), root.path()), "/api/coins", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cached, body);
+    clear_coins();
+}
+
 #[tokio::test]
 async fn bad_account_id_is_422() {
     let root = tempfile::tempdir().unwrap();
