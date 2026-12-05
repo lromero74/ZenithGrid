@@ -677,7 +677,7 @@ mod tests {
         let eth = grouped.iter().find(|g| g.symbol == "ETH").unwrap();
         assert_eq!(eth.markets, vec!["USD", "BTC"]);
         assert_eq!(eth.product_ids, vec!["ETH-USD", "ETH-BTC"]);
-        let empty = grouped.iter().find(|g| g.symbol == "").unwrap();
+        let empty = grouped.iter().find(|g| g.symbol.is_empty()).unwrap();
         assert_eq!(empty.markets, vec!["USD"]);
         assert_eq!(empty.product_ids, vec!["AVAX-USD"]);
     }
