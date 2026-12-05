@@ -3198,7 +3198,7 @@ async fn dust_rows(state: &AppState, a: &AccountRow) -> Vec<Value> {
     if coins.is_empty() {
         return Vec::new();
     }
-    let Ok(products) = account_client::public_products().await else {
+    let Ok(products) = account_client::public_products(false).await else {
         return Vec::new();
     };
     let Some(prices) = dust_sweep::bulk_prices(&products) else {
