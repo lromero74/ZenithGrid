@@ -420,6 +420,73 @@ async fn get_products(
     Ok(Json(json!({"products": shaped, "count": shaped.len()})).into_response())
 }
 
+/// One grouped coin: symbol, the quotes it trades on, and the product
+/// ids, in first-seen order — mirroring `get_unique_coins`.
+#[derive(serde::Serialize)]
+struct CoinGroup<'a> {
+    symbol: &'a str,
+    markets: Vec<&'a str>,
+    product_ids: Vec<&'a str>,
+}
+
+/// Port of the `GET /api/coins` grouping: online-only, tradeable-quote
+/// products grouped by `base_currency_id` (no fallback, exactly like
+/// Python), skipping BTC/BTC, groups sorted by symbol.
+fn group_coins<'a>(products: &'a [Value]) -> Vec<CoinGroup<'a>> {
+    let mut order: Vec<&str> = Vec::new();
+    let mut groups: std::collections::HashMap<&str, CoinGroup<'a>> =
+        std::collections::HashMap::new();
+    for product in products {
+        let obj = match product.as_object() {
+            Some(o) => o,
+            None => continue,
+        };
+        if obj.get("status").and_then(Value::as_str) != Some("online") {
+            continue;
+        }
+        let product_id = match obj.get("product_id").and_then(Value::as_str) {
+            Some(p) if !p.is_empty() => p,
+            _ => continue,
+        };
+        // Quote gates (must be a known non-empty quote); the base may
+        // be empty exactly like Python (only `quote` filters).
+        let (_base, quote) = match product_id.rsplit_once('-') {
+            Some((_, q)) if !q.is_empty() => ("", q),
+            _ => continue,
+        };
+        if !TRADEABLE_QUOTES.contains(&quote) {
+            continue;
+        }
+        // Missing base groups under "" exactly like Python (a null
+        // value is skipped: Python would key it None, which no consumer
+        // handles).
+        let symbol = match obj.get("base_currency_id") {
+            Some(Value::String(bc)) => bc.as_str(),
+            Some(_) => continue,
+            None => "",
+        };
+        if symbol == "BTC" && quote == "BTC" {
+            continue;
+        }
+        let entry = groups.entry(symbol).or_insert_with(|| {
+            order.push(symbol);
+            CoinGroup {
+                symbol,
+                markets: Vec::new(),
+                product_ids: Vec::new(),
+            }
+        });
+        entry.markets.push(quote);
+        entry.product_ids.push(product_id);
+    }
+    let mut out: Vec<CoinGroup> = order
+        .into_iter()
+        .filter_map(|s| groups.remove(s))
+        .collect();
+    out.sort_by(|a, b| a.symbol.cmp(b.symbol));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -556,6 +623,35 @@ mod tests {
         // Plain Bybit-style names are honored as-is.
         assert_eq!(shaped[4]["base_currency"], "AVAX");
         assert_eq!(shaped[0]["base_currency"], "BTC");
+    }
+
+    #[test]
+    fn group_coins_groups_sorts_and_skips() {
+        // Bybit-style plain names, offline rows, non-tradeable quotes,
+        // the BTC/BTC skip, and missing ids mirror the Python gate order.
+        let catalog = vec![
+            json!({"product_id": "ETH-USD", "status": "online", "base_currency_id": "ETH", "quote_currency_id": "USD"}),
+            json!({"product_id": "BTC-USD", "status": "online", "base_currency_id": "BTC", "quote_currency_id": "USD"}),
+            json!({"product_id": "ETH-BTC", "status": "online", "base_currency_id": "ETH", "quote_currency_id": "BTC"}),
+            json!({"product_id": "BTC-BTC", "status": "online", "base_currency_id": "BTC", "quote_currency_id": "BTC"}),
+            json!({"product_id": "SOL-USDT", "status": "Trading", "base_currency_id": "SOL", "quote_currency_id": "USDT"}),
+            json!({"product_id": "XRP-USD", "status": "offline", "base_currency_id": "XRP", "quote_currency_id": "USD"}),
+            json!({"product_id": "LTC-EUR", "status": "online", "base_currency_id": "LTC", "quote_currency_id": "EUR"}),
+            json!({"product_id": "AVAX-USD", "status": "online"}),
+            json!({"status": "online"}),
+        ];
+        let grouped = group_coins(&catalog);
+        let symbols: Vec<&str> = grouped.iter().map(|g| g.symbol).collect();
+        // Sorted by symbol; offline/Trading/EUR-quoted/missing-id rows
+        // dropped; BTC/BTC skipped while BTC/USD stays. A missing
+        // base_currency_id groups under "" exactly like Python.
+        assert_eq!(symbols, vec!["", "BTC", "ETH"]);
+        let eth = grouped.iter().find(|g| g.symbol == "ETH").unwrap();
+        assert_eq!(eth.markets, vec!["USD", "BTC"]);
+        assert_eq!(eth.product_ids, vec!["ETH-USD", "ETH-BTC"]);
+        let empty = grouped.iter().find(|g| g.symbol == "").unwrap();
+        assert_eq!(empty.markets, vec!["USD"]);
+        assert_eq!(empty.product_ids, vec!["AVAX-USD"]);
     }
 
     #[test]
