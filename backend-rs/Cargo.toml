@@ -35,7 +35,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 hmac = "0.13.0"
 md-5 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-jsonwebtoken = "9"
+jsonwebtoken = "10"
 mimalloc = "0.1.52"
 qrcode = { version = "0.14.1", features = ["image"] }
 rand = "0.10.3"
