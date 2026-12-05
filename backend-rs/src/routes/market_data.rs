@@ -17,7 +17,10 @@
 
 use std::future::Future;
 
+use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
+use axum::http::{HeaderMap, Method};
+use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Map, Value, json};
@@ -344,8 +347,11 @@ async fn system_products(state: &AppState, force_refresh: bool) -> ApiResult<Vec
 async fn get_products(
     State(state): State<AppState>,
     user: CurrentUser,
+    method: Method,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
-) -> ApiResult<Json<Value>> {
+    body: Bytes,
+) -> ApiResult<axum::response::Response> {
     let mut p = Params::new(query.as_deref());
     let account_id = p.query_opt_int("account_id");
     let force_refresh = p.query_bool("force_refresh", false);
@@ -355,6 +361,12 @@ async fn get_products(
         Some(raw) => {
             Some(i32::try_from(raw).map_err(|_| ApiError::not_found("Account not found"))?)
         }
+    };
+    let raw_query = query.as_deref().unwrap_or("");
+    let forward_path = if raw_query.is_empty() {
+        "/api/products".to_string()
+    } else {
+        format!("/api/products?{raw_query}")
     };
     let products = match account_id {
         Some(id) => {
@@ -386,18 +398,26 @@ async fn get_products(
                 | crate::account_client::AccountClient::MissingCredentials => {
                     system_products(&state, force_refresh).await?
                 }
-                crate::account_client::AccountClient::Unsupported(exchange) => {
-                    return Err(ApiError::new(
-                        axum::http::StatusCode::NOT_IMPLEMENTED,
-                        format!("exchange '{exchange}' not supported by the Rust products route"),
-                    ));
+                // No Rust client exists for this backend (Bybit/MT5/DEX):
+                // delegate verbatim to Python exactly like the portfolio
+                // route does, so a flip can never 501 a real account's
+                // picker. nginx has no per-account split and no 501
+                // fallback, so this arm is the only safe shape.
+                crate::account_client::AccountClient::Unsupported(_) => {
+                    return crate::delegate::delegate_to_python(
+                        &method,
+                        &forward_path,
+                        &headers,
+                        body,
+                    )
+                    .await;
                 }
             }
         }
         None => system_products(&state, force_refresh).await?,
     };
     let shaped = shape_products(&products);
-    Ok(Json(json!({"products": shaped, "count": shaped.len()})))
+    Ok(Json(json!({"products": shaped, "count": shaped.len()})).into_response())
 }
 
 #[cfg(test)]

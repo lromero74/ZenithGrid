@@ -205,22 +205,28 @@ async fn account_leg_uses_own_scope_and_fallback() {
 }
 
 #[tokio::test]
-async fn unsupported_exchange_fails_closed() {
-    // A real but unrunnable backend (Bybit here) must refuse instead of
-    // serving another exchange's catalog.
+async fn unsupported_exchange_delegates_to_python() {
+    // A real but unrunnable backend (Bybit here) is delegated verbatim to
+    // Python instead of serving another exchange's catalog. Offline the
+    // upstream is unreachable (502): the point is the route delegates
+    // instead of deciding locally.
     let root = tempfile::tempdir().unwrap();
     let _guard = lock_env(root.path()).await;
     let pg = start_postgres().await;
     seed(&pg.pool).await;
     seed_catalog();
-    let (status, _) = get(
+    let (status, body) = get(
         state(pg.pool.clone(), root.path()),
         "/api/products?account_id=14",
         Some(&token(7)),
     )
     .await;
     clear_catalog();
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert!(
+        body.to_string().contains("python backend unreachable"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
