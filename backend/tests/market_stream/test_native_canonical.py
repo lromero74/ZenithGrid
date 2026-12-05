@@ -1,6 +1,6 @@
 """Native-candle canonical (T-cutover2, epoch 3): exchange-native candle wins.
 
-Contract (design /Users/louis/zenith-probe/native_canonical_design.md,
+Contract (design doc native_canonical_design.md in the zenith-probe checkout, not in this repo,
 Louis seq1031 "exchange's own candle should always win",
 seq1038 "Exchange at close"): behind STREAM_NATIVE_CANONICAL, default OFF.
 Flag-off behavior is byte-identical to current; flag-on paths are new.

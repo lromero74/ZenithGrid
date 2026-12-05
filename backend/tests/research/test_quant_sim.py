@@ -248,10 +248,17 @@ def test_repro_matches_quick_dca_family(tmp_path, monkeypatch):
     # End-to-end: the simulator and the unmodified quick_dca.py agree on
     # identical inputs (same grid, same windows, slippage off). The scratch
     # file lives outside worktrees, so point at the main checkout copy.
-    monkeypatch.setenv(
-        "QUICK_DCA_PY",
-        "/Users/louis/New/01_Projects/GetRidOf3CommasBecauseTheyGoDownTooOften/scratch/research/quick_dca.py",
-    )
+    # The scratch file is untracked, so it lives in the MAIN checkout, which is the
+    # parent of the shared git dir (also correct when this test runs in a worktree).
+    import subprocess
+    common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=Path(__file__).parent,
+                            capture_output=True, text=True).stdout.strip()
+    main_root = (Path(__file__).parent / common).resolve().parent
+    quick_dca = main_root / "scratch" / "research" / "quick_dca.py"
+    if not quick_dca.is_file():
+        pytest.skip("reference script scratch/research/quick_dca.py is untracked; "
+                    "cross-check runs only where it exists")
+    monkeypatch.setenv("QUICK_DCA_PY", str(quick_dca))
     archive = _synthetic_archive(tmp_path / "candles")
     ok, lines = repro.compare(archive, fee=0.005, slippage_bps=0.0)
     assert ok, "\n".join(lines)

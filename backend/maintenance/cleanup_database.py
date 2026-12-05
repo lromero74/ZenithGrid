@@ -19,8 +19,8 @@ Usage:
     python3 cleanup_database.py [--db-path PATH] [--log-path PATH]
 
 Defaults:
-    --db-path:  /home/louis/ZenithGrid/backend/trading.db
-    --log-path: /home/louis/cleanup-database.log
+    --db-path:  <repo>/backend/trading.db (default)
+    --log-path: ~/cleanup-database.log (default)
 """
 
 import sqlite3
@@ -28,8 +28,8 @@ import os
 import argparse
 from datetime import datetime
 
-DEFAULT_DB_PATH = "/home/louis/ZenithGrid/backend/trading.db"
-DEFAULT_LOG_PATH = "/home/louis/cleanup-database.log"
+DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "trading.db")
+DEFAULT_LOG_PATH = os.path.join(os.path.expanduser("~"), "cleanup-database.log")
 
 # Retention periods in days
 NEWS_RETENTION_DAYS = 14
