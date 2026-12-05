@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GET /api/products served by the Rust signed client (T-rust-batch-a1): per-account client with rule-12 scoping and system fallback, shared 1h catalog cache with bypass support, tradeable-only shaping/sort identical to Python; unsupported-exchange accounts fail closed (501). Parity: sandbox shaping/scoping/validation agreement; live paper diff still owed before ship.
 - Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
 
 - Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
