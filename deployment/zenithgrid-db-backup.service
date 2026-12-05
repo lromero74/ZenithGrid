@@ -7,7 +7,8 @@ Wants=network-online.target
 Type=oneshot
 User=ubuntu
 Group=ubuntu
-Environment=S3_BUCKET=REDACTED-BACKUP-BUCKET
+# Set your own bucket (no default is shipped): systemctl --user edit zenithgrid-db-backup
+Environment=S3_BUCKET=SET-ME-BACKUP-BUCKET
 Environment=S3_PREFIX=zenithgrid
 Environment=AWS_SHARED_CREDENTIALS_FILE=/home/ubuntu/.config/zenithgrid-backup/aws-creds
 Environment=BACKEND_ENV=/home/ubuntu/ZenithGrid/backend/.env

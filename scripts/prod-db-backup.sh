@@ -9,7 +9,7 @@
 #   DATABASE_URL  full asyncpg/SQLAlchemy URL (read from backend/.env by the
 #                 systemd unit via EnvironmentFile; only host/port/db/user
 #                 parts are used — the password travels inside the URL)
-#   S3_BUCKET     backup bucket (default: REDACTED-BACKUP-BUCKET)
+#   S3_BUCKET     backup bucket (REQUIRED: no default; set it in the environment or unit file)
 #   S3_PREFIX     key prefix (default: zenithgrid)
 #   AWS_SHARED_CREDENTIALS_FILE  600 file with the zenithgrid-db-backup keys
 #                                (default: /home/ubuntu/.config/zenithgrid-backup/aws-creds)
@@ -23,7 +23,7 @@
 # Exit non-zero on any failure so the systemd timer reports it.
 set -euo pipefail
 
-S3_BUCKET="${S3_BUCKET:-REDACTED-BACKUP-BUCKET}"
+S3_BUCKET="${S3_BUCKET:?set S3_BUCKET to your backup bucket (no default is shipped)}"
 S3_PREFIX="${S3_PREFIX:-zenithgrid}"
 export AWS_SHARED_CREDENTIALS_FILE="${AWS_SHARED_CREDENTIALS_FILE:-$HOME/.config/zenithgrid-backup/aws-creds}"
 : "${BACKEND_ENV:?BACKEND_ENV must be set (path to backend/.env)}"

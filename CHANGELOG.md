@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- Public repository history was rewritten on 2026-12-05: internal operations documents (host runbook, backup and host-switch procedures) moved to a private repository and infrastructure identifiers (tunnel id, backup bucket name, old server addresses) were removed from every commit. Existing clones must re-clone or hard-reset. The database backup script and unit no longer ship a default bucket: set `S3_BUCKET` yourself.
+
 ### Added
 
 - Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
