@@ -301,8 +301,26 @@ async def update_position_settings(
         if position.status != "open":
             raise HTTPException(status_code=400, detail="Can only update settings for open positions")
 
-        # Get current config snapshot (or empty dict if none)
-        config = position.strategy_config_snapshot or {}
+        if settings.add_grace_orders is not None and settings.max_safety_orders is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="ambiguous: add_grace_orders cannot be combined with a changed max_safety_orders")
+
+        # Current config snapshot. An empty or NULL snapshot is seeded from the bot's
+        # strategy_config so the other bot keys survive the edit.
+        config = position.strategy_config_snapshot
+        if not config:
+            seed_bot = None
+            if position.bot_id:
+                seed_bot = (await db.execute(select(Bot).where(Bot.id == position.bot_id))).scalars().first()
+            if seed_bot:
+                from app.services.strategy_config import build_effective_strategy_config
+
+                # The config the engine uses for a deal with no snapshot (split budget applied).
+                config = build_effective_strategy_config(seed_bot, None)
+                config.pop("user_id", None)
+            else:
+                config = {}
 
         # Track what was updated
         updated_fields = []
@@ -337,6 +355,21 @@ async def update_position_settings(
             old_value = config.get("stop_loss_percentage")
             config["stop_loss_percentage"] = settings.stop_loss_percentage
             updated_fields.append(f"stop_loss_percentage: {old_value} → {settings.stop_loss_percentage}")
+
+        grace_info = {}
+        if settings.add_grace_orders is not None:
+            from app.services.bot_validation_service import SO_PREVIEW_MAX_COUNT
+
+            old_grace = int(config.get("grace_safety_orders", 0) or 0)
+            new_grace = old_grace + settings.add_grace_orders
+            ceiling = int(config.get("max_safety_orders", 5) or 0) + new_grace
+            if ceiling > SO_PREVIEW_MAX_COUNT:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"safety order ceiling {ceiling} exceeds the maximum of {SO_PREVIEW_MAX_COUNT}")
+            config["grace_safety_orders"] = new_grace
+            updated_fields.append(f"grace_safety_orders: {old_grace} → {new_grace}")
+            grace_info = {"grace_safety_orders": new_grace, "safety_order_ceiling": ceiling}
 
         if not updated_fields:
             raise HTTPException(status_code=400, detail="No settings provided to update")
@@ -379,6 +412,7 @@ async def update_position_settings(
             "updated_fields": updated_fields,
             "new_config": config,
             **resize_info,
+            **grace_info,
         }
     except HTTPException:
         raise
