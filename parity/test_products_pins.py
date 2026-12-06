@@ -1,15 +1,15 @@
-"""Certification: GET /api/products stays Python (T-cert-products).
+"""Certification: GET /api/products is Rust-served (T-rust-batch-a1).
 
-Product listing + filtering (tradeable pairs only) comes from the Coinbase
-exchange client (network-dependent, cached up to 1h), so parity (which
-blocks network) could never prove a port live. It places no order, so it
-is NOT
-trading-path. The STAY marker on the ledger entry is machine-checked below
-(same line, 120-char flake8 gate) so a dropped or overlong marker fails.
+Product listing + filtering moved to the Rust signed client
+(backend-rs/src/routes/market_data.rs); parity covers the offline
+shape/scoping contract (parity/test_product_catalog.py) and the ledger
+flags the route rust:true + covered. It places no order, so it is NOT
+trading-path. The removal from PYTHON_ONLY is machine-checked below, as
+is the absence of stale STAY markers (a resurrected marker fails).
 
-Static only (no servers): set membership in parity/ledger.py, exclusion
-documentation in test_sources.py, flags in the committed ledger, and the
-STAY marker on the ledger entry line.
+Static only (no servers): PYTHON_ONLY non-membership in parity/ledger.py,
+coverage documentation in test_product_catalog.py, and flags in the
+committed ledger.
 """
 
 import json
@@ -22,9 +22,9 @@ PRODUCTS = "GET /api/products"
 _HERE = Path(__file__).resolve().parent
 
 
-def test_products_pin_is_python_only():
-    assert PRODUCTS in ledger.PYTHON_ONLY, (
-        "products missing from PYTHON_ONLY: live listing would be portable"
+def test_products_pin_left_python_only():
+    assert PRODUCTS not in ledger.PYTHON_ONLY, (
+        "products still in PYTHON_ONLY: the Rust port is live"
     )
 
 
@@ -34,10 +34,14 @@ def test_products_pin_is_not_trading_path():
     )
 
 
-def test_products_exclusion_is_deliberate():
-    body = (_HERE / "test_sources.py").read_text()
+def test_products_coverage_is_deliberate():
+    body = (_HERE / "test_product_catalog.py").read_text()
     assert PRODUCTS in body, (
-        "products excluded from parity without documentation in test_sources.py"
+        "products parity coverage missing from test_product_catalog.py"
+    )
+    sources = (_HERE / "test_sources.py").read_text()
+    assert PRODUCTS not in sources, (
+        "products still listed as parity-excluded in test_sources.py"
     )
 
 
@@ -45,14 +49,15 @@ def test_committed_ledger_flags_products():
     committed = json.loads((_HERE / "route_ledger.json").read_text())
     flags = {r["method"] + " " + r["path"]: r for r in committed["routes"]}
     assert PRODUCTS in flags, "products missing from committed ledger"
-    assert not flags[PRODUCTS].get("rust"), "products rendered to Rust in ledger"
+    assert flags[PRODUCTS].get("rust") is True, (
+        "products not marked rust:true in ledger"
+    )
+    assert flags[PRODUCTS].get("covered") is True, (
+        "products not marked covered in ledger"
+    )
 
 
-def test_products_stay_is_marked_in_ledger():
+def test_products_stay_marker_is_gone():
     lines = (_HERE / "ledger.py").read_text().splitlines()
-    entry = [ln for ln in lines if '"GET /api/products"' in ln]
-    assert entry, "products entry missing from parity/ledger.py"
-    marked = [ln for ln in entry if "STAY" in ln]
-    assert marked, "products entry lacks same-line STAY marker in ledger.py"
-    long_lines = [ln for ln in marked if len(ln) > 120]
-    assert not long_lines, f"STAY marker exceeds 120-char gate: {long_lines}"
+    stale = [ln for ln in lines if '"GET /api/products"' in ln and "STAY" in ln]
+    assert not stale, f"stale STAY marker for products: {stale}"
