@@ -39,7 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
-## [rust-0.9.74] - 2026-12-05
+## [rust-0.9.75] - 2026-12-06
+
+(rust-0.9.74 was tagged but its ship stopped at the parity gate before reaching production; these changes ship as 0.9.75.)
 
 ### Added
 
