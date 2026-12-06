@@ -58,3 +58,33 @@ describe('EditPositionSettingsModal: add grace orders', () => {
     expect(body).not.toHaveProperty('max_safety_orders')
   })
 })
+
+describe('EditPositionSettingsModal: grace default is zero', () => {
+  beforeEach(() => {
+    updateSettings.mockReset()
+    updateSettings.mockResolvedValue({ message: 'ok' })
+  })
+  afterEach(() => cleanup())
+
+  test('an exhausted deal starts with no changes: Save is disabled', () => {
+    render(
+      <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    const grace = screen.getByTestId('add-grace-section').querySelector('input') as HTMLInputElement
+    expect(grace.value).toBe('0')
+    expect((screen.getByText('Save Changes') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  test('changing only take-profit on an exhausted deal adds no grace orders', async () => {
+    render(
+      <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    const tp = screen.getByDisplayValue('1.5') as HTMLInputElement
+    fireEvent.change(tp, { target: { value: '2.5' } })
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
+    const [, body] = updateSettings.mock.calls[0]
+    expect(body).toEqual({ take_profit_percentage: 2.5 })
+    expect(body).not.toHaveProperty('add_grace_orders')
+  })
+})

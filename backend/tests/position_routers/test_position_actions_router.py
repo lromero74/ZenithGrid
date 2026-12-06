@@ -1655,3 +1655,59 @@ class TestAddGraceCeilingBoundary:
                 current_user=user,
             )
         assert exc_info.value.status_code == 400
+
+
+class TestGraceSeedingMatchesEngine:
+    """An empty snapshot is seeded with the config the engine itself would use (split-adjusted)."""
+
+    @pytest.mark.asyncio
+    async def test_empty_snapshot_seeds_split_budget_effective_config(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from app.services.strategy_config import build_effective_strategy_config
+
+        user, account = await _create_user_with_account(db_session, email="seed_split@example.com")
+        bot = await _create_bot(
+            db_session, user, account,
+            split_budget_across_pairs=True,
+            strategy_config={
+                "base_order_percentage": 10.0, "safety_order_percentage": 6.0,
+                "max_concurrent_deals": 2, "max_safety_orders": 4, "grace_safety_orders": 0,
+                "take_profit_percentage": 2.0,
+            },
+        )
+        pos = await _create_position(db_session, account, bot=bot, status="open",
+                                     strategy_config_snapshot=None)
+        effective = build_effective_strategy_config(bot, None)
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+            db=db_session,
+            current_user=user,
+        )
+
+        cfg = result["new_config"]
+        assert cfg["base_order_percentage"] == pytest.approx(5.0)
+        assert cfg["base_order_percentage"] == effective["base_order_percentage"]
+        assert cfg["safety_order_percentage"] == effective["safety_order_percentage"]
+        assert "user_id" not in cfg
+        assert cfg["grace_safety_orders"] == 1
+
+    @pytest.mark.asyncio
+    async def test_empty_snapshot_without_bot_seeds_nothing_but_the_edit(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        user, account = await _create_user_with_account(db_session, email="seed_nobot@example.com")
+        pos = await _create_position(db_session, account, status="open",
+                                     strategy_config_snapshot=None)
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result["new_config"] == {"grace_safety_orders": 1}

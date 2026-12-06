@@ -313,7 +313,14 @@ async def update_position_settings(
             seed_bot = None
             if position.bot_id:
                 seed_bot = (await db.execute(select(Bot).where(Bot.id == position.bot_id))).scalars().first()
-            config = dict(seed_bot.strategy_config or {}) if seed_bot else {}
+            if seed_bot:
+                from app.services.strategy_config import build_effective_strategy_config
+
+                # The config the engine uses for a deal with no snapshot (split budget applied).
+                config = build_effective_strategy_config(seed_bot, None)
+                config.pop("user_id", None)
+            else:
+                config = {}
 
         # Track what was updated
         updated_fields = []

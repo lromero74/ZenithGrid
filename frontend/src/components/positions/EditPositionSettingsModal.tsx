@@ -29,7 +29,7 @@ export function EditPositionSettingsModal({
   )
   // Edit Deal: once every max safety order is deployed (slots at/into grace), the
   // user can add grace orders. Grace orders inherit the latest order's conditions.
-  const [addGraceOrders, setAddGraceOrders] = useState<string>('1')
+  const [addGraceOrders, setAddGraceOrders] = useState<string>('0')
   const [trailingTakeProfit, setTrailingTakeProfit] = useState<boolean>(
     config.trailing_take_profit ?? false
   )
@@ -259,9 +259,9 @@ export function EditPositionSettingsModal({
                   type="number"
                   value={addGraceOrders}
                   onChange={(e) => setAddGraceOrders(e.target.value)}
-                  onBlur={() => { if (addGraceOrders === '' || isNaN(parseInt(addGraceOrders))) setAddGraceOrders('1') }}
+                  onBlur={() => { if (addGraceOrders === '' || isNaN(parseInt(addGraceOrders))) setAddGraceOrders('0') }}
                   step="1"
-                  min="1"
+                  min="0"
                   max="50"
                   className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
