@@ -1208,3 +1208,91 @@ def test_capped_param_source_writes_nothing_to_stdout(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "NOTE param account_id" in captured.err
+
+
+COINS = "/api/coins"
+PRODUCTS = "/api/products"
+
+
+def coins_body(markets, product_ids, symbol="ALGO"):
+    return body(
+        {
+            "coins": [
+                {"symbol": symbol, "markets": markets, "product_ids": product_ids}
+            ],
+            "count": 1,
+        }
+    )
+
+
+def test_coins_markets_and_products_reordered_equal():
+    # Live finding: Coinbase's catalog order is not stable between fetches,
+    # so the same coin group arrives with markets/product_ids permuted.
+    # Both sides group in first-seen catalog order; compare as sorted lists.
+    a = coins_body(["USD", "USDC"], ["ALGO-USD", "ALGO-USDC"])
+    b = coins_body(["USDC", "USD"], ["ALGO-USDC", "ALGO-USD"])
+    assert live_parity.bodies_equal(COINS, a, b)
+
+
+def test_coins_missing_or_extra_entry_still_diffs():
+    a = coins_body(["USD", "USDC"], ["ALGO-USD", "ALGO-USDC"])
+    missing = coins_body(["USD"], ["ALGO-USD"])
+    assert not live_parity.bodies_equal(COINS, a, missing)
+    extra = coins_body(["USD", "USDC", "EUR"], ["ALGO-USD", "ALGO-USDC", "ALGO-EUR"])
+    assert not live_parity.bodies_equal(COINS, a, extra)
+
+
+def test_coins_reordered_coin_list_still_diffs():
+    # The coin ORDER (symbol-sorted) stays strict: only the contents of each
+    # group's markets/product_ids are order-insensitive.
+    a = body(
+        {
+            "coins": [
+                {"symbol": "BTC", "markets": ["USD"], "product_ids": ["BTC-USD"]},
+                {"symbol": "ETH", "markets": ["USD"], "product_ids": ["ETH-USD"]},
+            ],
+            "count": 2,
+        }
+    )
+    b = body(
+        {
+            "coins": [
+                {"symbol": "ETH", "markets": ["USD"], "product_ids": ["ETH-USD"]},
+                {"symbol": "BTC", "markets": ["USD"], "product_ids": ["BTC-USD"]},
+            ],
+            "count": 2,
+        }
+    )
+    assert not live_parity.bodies_equal(COINS, a, b)
+
+
+def test_products_route_not_affected_by_tolerance():
+    # /api/products has no nested unordered lists: reordered top-level
+    # products must still differ (no blanket tolerance was added).
+    a = body(
+        {
+            "products": [
+                {"product_id": "BTC-USD", "base_currency": "BTC"},
+                {"product_id": "ETH-USD", "base_currency": "ETH"},
+            ],
+            "count": 2,
+        }
+    )
+    b = body(
+        {
+            "products": [
+                {"product_id": "ETH-USD", "base_currency": "ETH"},
+                {"product_id": "BTC-USD", "base_currency": "BTC"},
+            ],
+            "count": 2,
+        }
+    )
+    assert not live_parity.bodies_equal(PRODUCTS, a, b)
+
+
+def test_coins_same_length_different_content_still_diffs():
+    # A length-only comparison would wrongly pass here: same count, but
+    # different markets must still diverge.
+    a = coins_body(["USD"], ["ALGO-USD"])
+    b = coins_body(["EUR"], ["ALGO-EUR"])
+    assert not live_parity.bodies_equal(COINS, a, b)
