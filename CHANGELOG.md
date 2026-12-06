@@ -12,8 +12,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Live parity tolerates unstable catalog order for /api/coins (T-coins-order-tolerance): each coin group's markets/product_ids compare as sorted lists while coin order and all other fields stay strict; unit tests pin reorder==equal, missing/extra==DIFF, and same-length-different-content==DIFF.
-
 - Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
 
 - Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
@@ -40,6 +38,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add a default-off Redis coordinator for Python and Rust market-stream public
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+## [rust-0.9.76] - 2026-12-06
+
+(rust-0.9.75 was tagged but its ship rolled back at the live parity smoke on coin group ordering; the products/coins routes ship as 0.9.76 with the compare fixed.)
+
+### Fixed
+
+- Live parity tolerates unstable catalog order for /api/coins (T-coins-order-tolerance): each coin group's markets/product_ids compare as sorted lists while coin order and all other fields stay strict; unit tests pin reorder==equal, missing/extra==DIFF, and same-length-different-content==DIFF.
 
 ## [rust-0.9.75] - 2026-12-06
 
