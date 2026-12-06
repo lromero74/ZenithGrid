@@ -27,6 +27,9 @@ export function EditPositionSettingsModal({
   const [maxSafetyOrders, setMaxSafetyOrders] = useState<string>(
     String(config.max_safety_orders ?? 5)
   )
+  // Edit Deal: once every max safety order is deployed (slots at/into grace), the
+  // user can add grace orders. Grace orders inherit the latest order's conditions.
+  const [addGraceOrders, setAddGraceOrders] = useState<string>('1')
   const [trailingTakeProfit, setTrailingTakeProfit] = useState<boolean>(
     config.trailing_take_profit ?? false
   )
@@ -49,6 +52,9 @@ export function EditPositionSettingsModal({
   const parsedMaxSafety = parseInt(maxSafetyOrders) || 0
   const parsedTrailingDev = parseFloat(trailingTpDeviation) || 0
   const parsedStopLoss = parseFloat(stopLossPercentage) || 0
+  const deployedSafetyOrders = position.safety_orders_deployed ?? 0
+  const showAddGrace = deployedSafetyOrders >= (config.max_safety_orders ?? 5)
+  const parsedAddGrace = showAddGrace ? (parseInt(addGraceOrders) || 0) : 0
 
   // Track which fields have been modified
   const hasChanges = () => {
@@ -59,7 +65,8 @@ export function EditPositionSettingsModal({
       trailingTakeProfit !== (originalConfig.trailing_take_profit ?? false) ||
       parsedTrailingDev !== (originalConfig.trailing_tp_deviation ?? 0.5) ||
       stopLossEnabled !== (originalConfig.stop_loss_enabled ?? false) ||
-      parsedStopLoss !== (originalConfig.stop_loss_percentage ?? -10)
+      parsedStopLoss !== (originalConfig.stop_loss_percentage ?? -10) ||
+      parsedAddGrace > 0
     )
   }
 
@@ -76,7 +83,10 @@ export function EditPositionSettingsModal({
       if (parsedTakeProfit !== (originalConfig.take_profit_percentage ?? 1.5)) {
         request.take_profit_percentage = parsedTakeProfit
       }
-      if (parsedMaxSafety !== (originalConfig.max_safety_orders ?? 5)) {
+      // Adding grace orders is its own request: the max field is not sent with it.
+      if (parsedAddGrace > 0) {
+        request.add_grace_orders = parsedAddGrace
+      } else if (parsedMaxSafety !== (originalConfig.max_safety_orders ?? 5)) {
         request.max_safety_orders = parsedMaxSafety
       }
       if (trailingTakeProfit !== (originalConfig.trailing_take_profit ?? false)) {
@@ -239,6 +249,28 @@ export function EditPositionSettingsModal({
                 Current trades: {position.trade_count ?? 1} (including base order)
               </p>
             </div>
+
+            {showAddGrace && (
+              <div className="space-y-2" data-testid="add-grace-section">
+                <label className="block text-sm font-medium text-slate-300">
+                  Add grace safety orders
+                </label>
+                <input
+                  type="number"
+                  value={addGraceOrders}
+                  onChange={(e) => setAddGraceOrders(e.target.value)}
+                  onBlur={() => { if (addGraceOrders === '' || isNaN(parseInt(addGraceOrders))) setAddGraceOrders('1') }}
+                  step="1"
+                  min="1"
+                  max="50"
+                  className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="text-xs text-slate-500">
+                  All {config.max_safety_orders ?? 5} safety orders are deployed ({deployedSafetyOrders}).
+                  New orders inherit the latest order's entry conditions.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Stop Loss Section */}

@@ -1424,3 +1424,234 @@ class TestResizeAllBudgets:
         assert position_b.max_quote_allowed == original_max
         assert result["total_count"] == 0
         assert result["updated_count"] == 0
+
+
+# =============================================================================
+# PATCH /{position_id}/settings  add_grace_orders (Edit Deal: add grace orders)
+# =============================================================================
+
+
+def _rsi_cond(tf="FIVE_MINUTE", cid="c1"):
+    return {"id": cid, "type": "rsi", "operator": "less_than", "value": 30, "timeframe": tf}
+
+
+class TestAddGraceOrders:
+    """Edit Deal: adding orders after max safety orders are used up grows grace_safety_orders."""
+
+    @pytest.mark.asyncio
+    async def test_add_grace_grows_grace_only_and_keeps_budget(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        user, account = await _create_user_with_account(db_session, email="grace_grow@example.com")
+        pos = await _create_position(
+            db_session, account, status="open", max_quote_allowed=0.25,
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        budget_before = pos.max_quote_allowed
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=2),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result["new_config"]["grace_safety_orders"] == 3
+        assert result["new_config"]["max_safety_orders"] == 4
+        assert result["grace_safety_orders"] == 3
+        assert result["safety_order_ceiling"] == 7
+        assert "budget_resized" not in result
+        await db_session.refresh(pos)
+        assert pos.max_quote_allowed == budget_before
+
+    @pytest.mark.asyncio
+    async def test_new_grace_orders_inherit_latest_order_conditions(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from app.strategies.safety_order_calculator import resolve_safety_order_sets
+
+        user, account = await _create_user_with_account(db_session, email="grace_inherit@example.com")
+        escalated = [_rsi_cond(tf="ONE_HOUR")]
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={
+                "max_safety_orders": 4, "grace_safety_orders": 1,
+                "safety_order_conditions": [_rsi_cond()],
+                "safety_order_overrides": [
+                    {"order_number": 5, "mode": "escalate", "conditions": escalated},
+                ],
+            },
+        )
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=2),
+            db=db_session,
+            current_user=user,
+        )
+
+        sets = resolve_safety_order_sets(result["new_config"])
+        assert sets[5]["conditions"] == escalated
+        assert sets[6]["conditions"] == escalated
+        assert sets[7]["conditions"] == escalated
+        assert sets[6]["source"] == sets[5]["source"]
+        # Inherited, not copied: the stored overrides still hold only order 5.
+        stored = result["new_config"]["safety_order_overrides"]
+        assert [e["order_number"] for e in stored] == [5]
+
+    @pytest.mark.asyncio
+    async def test_empty_snapshot_is_seeded_from_bot_config(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        user, account = await _create_user_with_account(db_session, email="grace_seed@example.com")
+        bot = await _create_bot(db_session, user, account, strategy_config={
+            "take_profit_percentage": 2.0, "max_safety_orders": 4, "grace_safety_orders": 0,
+            "stop_loss_enabled": True,
+        })
+        pos = await _create_position(db_session, account, bot=bot, status="open",
+                                     strategy_config_snapshot=None)
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+            db=db_session,
+            current_user=user,
+        )
+
+        cfg = result["new_config"]
+        assert cfg["grace_safety_orders"] == 1
+        assert cfg["take_profit_percentage"] == 2.0
+        assert cfg["stop_loss_enabled"] is True
+        assert cfg["max_safety_orders"] == 4
+
+    @pytest.mark.asyncio
+    async def test_ceiling_over_preview_max_is_400(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_cap@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=100),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "100" in exc_info.value.detail
+
+    @pytest.mark.asyncio
+    async def test_add_grace_with_changed_max_is_ambiguous_400(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_amb@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=1, max_safety_orders=6),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "ambiguous" in exc_info.value.detail
+
+    @pytest.mark.asyncio
+    async def test_add_grace_on_closed_position_is_400(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_closed@example.com")
+        pos = await _create_position(db_session, account, status="closed")
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_add_grace_on_another_users_position_is_404(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from fastapi import HTTPException
+
+        owner, owner_account = await _create_user_with_account(db_session, email="grace_owner@example.com")
+        other, _ = await _create_user_with_account(db_session, email="grace_other@example.com")
+        pos = await _create_position(
+            db_session, owner_account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 0},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+                db=db_session,
+                current_user=other,
+            )
+        assert exc_info.value.status_code == 404
+
+    def test_add_grace_rejects_zero_negative_and_non_integer(self):
+        from pydantic import ValidationError
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        for bad in (0, -1, 2.5, "x"):
+            with pytest.raises(ValidationError):
+                UpdatePositionSettingsRequest(add_grace_orders=bad)
+
+
+class TestAddGraceCeilingBoundary:
+    @pytest.mark.asyncio
+    async def test_ceiling_exactly_at_preview_max_is_allowed(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from app.services.bot_validation_service import SO_PREVIEW_MAX_COUNT
+
+        user, account = await _create_user_with_account(db_session, email="grace_edge@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": SO_PREVIEW_MAX_COUNT - 5},
+        )
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+            db=db_session,
+            current_user=user,
+        )
+        assert result["safety_order_ceiling"] == SO_PREVIEW_MAX_COUNT
+
+    @pytest.mark.asyncio
+    async def test_ceiling_one_over_preview_max_is_rejected(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from app.services.bot_validation_service import SO_PREVIEW_MAX_COUNT
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_edge2@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": SO_PREVIEW_MAX_COUNT - 4},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=1),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
