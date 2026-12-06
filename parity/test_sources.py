@@ -5,7 +5,7 @@ see parity/ledger.py PYTHON_ONLY):
 - POST /api/sources/add + POST /api/sources/check-robots (live robots.txt
   fetch; parity blocks network and Rust has no fetch counterpart — a Rust
   copy would silently allow what robots.txt blocks in production)
-- GET /api/candles, GET /api/products, GET /api/coins,
+- GET /api/candles,
   GET /api/orderbook/{product_id} (live
   signed/public exchange client; parity has no network so green proves
   nothing live)
