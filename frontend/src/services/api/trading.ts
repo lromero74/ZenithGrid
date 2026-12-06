@@ -43,6 +43,7 @@ export interface UntradablePosition {
 export interface UpdatePositionSettingsRequest {
   take_profit_percentage?: number;
   max_safety_orders?: number;
+  add_grace_orders?: number;
   trailing_take_profit?: boolean;
   trailing_tp_deviation?: number;
   stop_loss_enabled?: boolean;

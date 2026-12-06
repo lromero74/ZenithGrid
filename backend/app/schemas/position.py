@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class LadderStep(BaseModel):
@@ -257,3 +257,5 @@ class UpdatePositionSettingsRequest(BaseModel):
     trailing_tp_deviation: Optional[float] = None
     stop_loss_enabled: Optional[bool] = None
     stop_loss_percentage: Optional[float] = None
+    # Edit Deal: append N grace orders (grace_safety_orders += N). Never resizes the budget.
+    add_grace_orders: Optional[int] = Field(default=None, ge=1)
