@@ -71,7 +71,15 @@ UNORDERED = {"/api/auth/me": {"groups", "permissions"}}
 # (SQLAlchemy relationship, no order_by) — 8,572 of 12,720 junction rows
 # are out of id order on prod, so the order is undefined and can change on
 # VACUUM. Rust returns product_id order deterministically; compare as sets.
-UNORDERED_NESTED = {"/api/accounts/{account_id}/bots": (("bots", "product_ids"),)}
+# /api/coins: Coinbase's catalog order is not stable between fetches, so the
+# same coin groups arrive with markets/product_ids permuted on each side.
+# Both engines group in first-seen catalog order, so compare each group's
+# markets/product_ids as sorted lists. Coin order and every other field
+# stay strict: only these two per-group lists tolerate reordering.
+UNORDERED_NESTED = {
+    "/api/accounts/{account_id}/bots": (("bots", "product_ids"),),
+    "/api/coins": (("coins", "markets"), ("coins", "product_ids")),
+}
 # Verified GETs that are not safe or not meaningful to replay live.
 # Giphy trending/search mirror the upstream API per request: every media and
 # analytics URL embeds a per-request token, so two backends can never agree.
