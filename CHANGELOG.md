@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.65.5] - 2026-12-05
+
+### Added
+- Edit Deal: new "Add grace safety orders" control for deals that have used all of their regular safety orders. It adds to the deal's grace orders (the regular maximum is unchanged and the deal's budget is not resized); the new grace orders inherit the entry conditions of the latest order. Backed by a new `add_grace_orders` field on the deal-settings request.
+
+### Fixed
+- Editing a deal that had no stored settings copy no longer replaces the bot's whole configuration with just the edited field; the copy is now seeded from the bot's effective configuration first.
+
 ## [v3.65.4] - 2026-11-30
 
 ### Tests
