@@ -85,9 +85,9 @@ def test_client_dependent_routes_stay_python_side(generated, rust_server):
     import re as _re
 
     rust_regexes = [
-        line.split(None, 1)[0][2:]
+        line.split('"')[1][1:]
         for line in rendered.splitlines()
-        if line.strip().startswith("~^") and line.rstrip().endswith("zg_rust;")
+        if line.rstrip().endswith("zg_rust;") and line.split('"')[1].startswith("~")
     ]
     for r in generated["routes"]:
         if not r.get("pinned"):
