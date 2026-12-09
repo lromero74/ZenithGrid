@@ -178,6 +178,7 @@ class ReportGoal(Base):
     chart_horizon = Column(String, default="auto")  # "auto", "full", or integer days as string
     show_minimap = Column(Boolean, default=True)
     minimap_threshold_days = Column(Integer, default=90)  # Show minimap when >N days from target
+    link_group_id = Column(String(64), nullable=True, index=True)  # Shared sync group across accounts
 
     # Relationships
     user = relationship("User", back_populates="report_goals")
@@ -236,6 +237,7 @@ class ExpenseItem(Base):
     savings_recurrence_months = Column(Integer, nullable=True)  # e.g. 24 for every 2 yrs
     assumed_growth_rate_pct = Column(Float, nullable=True)  # Annual return assumption
     savings_current_balance = Column(Float, default=0.0)  # Amount saved so far
+    link_group_id = Column(String(64), nullable=True, index=True)  # Shared sync group across linked goals
 
     # Relationships
     goal = relationship("ReportGoal", back_populates="expense_items")
@@ -318,6 +320,7 @@ class ReportSchedule(Base):
     # If both are set, a report is deleted only when BOTH limits are exceeded.
     retention_count = Column(Integer, nullable=True)   # Keep last N reports
     retention_days = Column(Integer, nullable=True)    # Delete reports older than N days
+    link_group_id = Column(String(64), nullable=True, index=True)  # Shared sync group across accounts
 
     # Relationships
     user = relationship("User", back_populates="report_schedules")

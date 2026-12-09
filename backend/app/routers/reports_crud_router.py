@@ -8,7 +8,7 @@ and viewing/downloading generated reports.
 import json
 from app.utils.timeutil import NaiveUtcDatetime, utcnow
 import logging
-from typing import List, Optional
+from typing import List, Optional, Set
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -26,15 +26,27 @@ from app.models import (
     Report,
     ReportGoal,
     ReportSchedule,
+    ReportScheduleGoal,
     User,
 )
 from app.services.account.account_access import accessible_accounts_filter, manager_accounts_filter
 from app.services.reports.report_access import (
+    get_accessible_goal,
     get_writable_goal,
     get_writable_schedule,
     report_to_dict,
 )
 from app.services.reports.report_ai_service import get_report_ai_provider_options
+from app.services.reports.report_link_service import (
+    clone_goal_to_account,
+    clone_schedule_to_account,
+    get_linked_accounts_map,
+    resolve_writable_target_accounts,
+    sync_linked_goal_update,
+    sync_linked_schedule_update,
+    unlink_goal,
+    unlink_schedule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +105,9 @@ class GoalCreate(BaseModel):
     time_horizon_months: int = Field(..., ge=1, le=120)
     target_date: Optional[NaiveUtcDatetime] = None
     account_id: Optional[int] = None
+    link_account_ids: Optional[List[int]] = Field(
+        None, description="Also create linked goals on these accounts (shared link_group_id)",
+    )
     chart_horizon: Optional[str] = Field("auto", pattern=r"^(auto|elapsed|full|[0-9]+)$")
     show_minimap: Optional[bool] = True  # Legacy; minimap now controlled per schedule
     minimap_threshold_days: Optional[int] = Field(90, ge=1)
@@ -242,7 +257,7 @@ def _normalize_recipient_for_api(item) -> dict:
     return {"email": str(item), "color_scheme": "dark"}
 
 
-def _goal_to_dict(goal: ReportGoal) -> dict:
+def _goal_to_dict(goal: ReportGoal, linked_account_ids: Optional[List[int]] = None) -> dict:
     d = {
         "id": goal.id,
         "account_id": goal.account_id,
@@ -265,6 +280,8 @@ def _goal_to_dict(goal: ReportGoal) -> dict:
         "chart_horizon": goal.chart_horizon or "auto",
         "show_minimap": goal.show_minimap if goal.show_minimap is not None else True,
         "minimap_threshold_days": goal.minimap_threshold_days or 90,
+        "link_group_id": getattr(goal, "link_group_id", None),
+        "linked_account_ids": list(linked_account_ids) if linked_account_ids else [],
     }
     # Include expense item count split (only if relationship is already loaded)
     if goal.target_type == "expenses":
@@ -312,7 +329,9 @@ def _parse_json_list(raw: Optional[str]) -> Optional[list]:
         return None
 
 
-def _schedule_to_dict(schedule: ReportSchedule) -> dict:
+def _schedule_to_dict(
+    schedule: ReportSchedule, linked_account_ids: Optional[List[int]] = None,
+) -> dict:
     goal_ids = (
         [link.goal_id for link in schedule.goal_links]
         if schedule.goal_links else []
@@ -370,6 +389,8 @@ def _schedule_to_dict(schedule: ReportSchedule) -> dict:
         ),
         "retention_count": schedule.retention_count,
         "retention_days": schedule.retention_days,
+        "link_group_id": getattr(schedule, "link_group_id", None),
+        "linked_account_ids": list(linked_account_ids) if linked_account_ids else [],
     }
 
 
@@ -489,8 +510,9 @@ async def list_goals(
         .options(selectinload(ReportGoal.expense_items))
         .order_by(ReportGoal.created_at.desc())
     )
-    goals = result.scalars().all()
-    return [_goal_to_dict(g) for g in goals]
+    goals = list(result.scalars().all())
+    link_map = await get_linked_accounts_map(db, ReportGoal, goals)
+    return [_goal_to_dict(g, link_map.get(g.id, [])) for g in goals]
 
 
 @router.post("/goals")
@@ -546,7 +568,18 @@ async def create_goal(
     db.add(goal)
     await db.commit()
     await db.refresh(goal)
-    return _goal_to_dict(goal)
+
+    if body.link_account_ids:
+        targets = await resolve_writable_target_accounts(
+            db, current_user, list(body.link_account_ids), body.account_id,
+        )
+        for target in targets:
+            await clone_goal_to_account(db, goal, target, current_user.id, link=True)
+        await db.commit()
+        await db.refresh(goal)
+
+    link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []))
 
 
 @router.put("/goals/{goal_id}")
@@ -602,21 +635,345 @@ async def update_goal(
     goal.updated_at = utcnow()
     await db.commit()
     await db.refresh(goal)
-    return _goal_to_dict(goal)
+
+    if goal.link_group_id:
+        await sync_linked_goal_update(db, goal)
+        await db.commit()
+        await db.refresh(goal)
+
+    link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []))
 
 
 @router.delete("/goals/{goal_id}")
 async def delete_goal(
     goal_id: int,
+    delete_linked: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Perm.REPORTS_DELETE)),
 ) -> dict:
-    """Delete a goal."""
+    """Delete a goal.
+
+    Detach-only by default (siblings in the same link group are kept).
+    Pass delete_linked=true to also delete every linked sibling.
+    """
     goal = await get_writable_goal(db, goal_id, current_user)
 
+    siblings: List[ReportGoal] = []
+    if delete_linked and goal.link_group_id:
+        result = await db.execute(
+            select(ReportGoal).where(
+                ReportGoal.link_group_id == goal.link_group_id,
+                ReportGoal.user_id == goal.user_id,
+                ReportGoal.id != goal.id,
+            )
+        )
+        siblings = list(result.scalars().all())
+        # Validate FIRST: every sibling must pass write access. A single
+        # failure raises before anything is deleted (all-or-nothing).
+        for sibling in siblings:
+            await get_writable_goal(db, sibling.id, current_user)
+
+    deleted_linked_ids = [s.id for s in siblings]
+
+    # Unlink first so the deleted goal leaves its group; a remaining
+    # singleton has its link_group_id cleared by cleanup.
+    await unlink_goal(db, goal)
     await db.delete(goal)
+    for sibling in siblings:
+        await db.delete(sibling)
     await db.commit()
-    return {"detail": "Goal deleted"}
+    return {"detail": "Goal deleted", "deleted_linked_ids": deleted_linked_ids}
+
+
+@router.post("/goals/{goal_id}/unlink")
+async def unlink_goal_endpoint(
+    goal_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Detach a goal from its link group (siblings are untouched)."""
+    goal = await get_writable_goal(db, goal_id, current_user)
+    await unlink_goal(db, goal)
+    await db.commit()
+    await db.refresh(goal)
+    link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []))
+
+
+class GoalCopyRequest(BaseModel):
+    target_account_ids: Optional[List[int]] = Field(
+        None, description="Target accounts (alternative to ?target_account_id=)",
+    )
+    link: bool = Field(False, description="Create linked goals sharing link_group_id")
+    include_schedules: bool = False
+    schedule_ids: Optional[List[int]] = None
+    link_schedules: bool = Field(False, description="Link (instead of copy) all selected schedules")
+    link_schedule_ids: Optional[List[int]] = Field(
+        None, description="Per-schedule link choice; listed schedules are linked, rest copied",
+    )
+
+
+class ScheduleCopyRequest(BaseModel):
+    target_account_ids: List[int] = Field(..., min_length=1)
+    link: bool = Field(False, description="Create linked schedules sharing link_group_id")
+
+
+async def _schedule_goal_link_groups(db: AsyncSession, schedule: ReportSchedule) -> Set[str]:
+    """Return the link_group_ids of goals currently linked to a schedule."""
+    goal_ids = [link.goal_id for link in schedule.goal_links or []]
+    if not goal_ids:
+        return set()
+    res = await db.execute(
+        select(ReportGoal.link_group_id).where(
+            ReportGoal.id.in_(goal_ids),
+            ReportGoal.link_group_id.isnot(None),
+        )
+    )
+    return {row[0] for row in res.fetchall() if row[0]}
+
+
+async def _clone_schedules_for_goal_copy(
+    db: AsyncSession,
+    source_goal: ReportGoal,
+    new_goal_id: int,
+    target_account: Account,
+    write_uid: int,
+    body: Optional[GoalCopyRequest],
+    link_goal: bool,
+) -> List[ReportSchedule]:
+    """Clone schedules linked to source_goal onto target_account, mapped to new_goal.
+
+    schedule_ids selects which schedules; link_schedule_ids / link_schedules
+    choose per-schedule link vs plain copy. include_schedules without ids
+    copies all as plain copies (backwards compat).
+    """
+    requested_ids = body.schedule_ids if body and body.schedule_ids is not None else None
+    include_all = bool(body and body.include_schedules)
+    if not include_all and not requested_ids:
+        return []
+
+    linked_res = await db.execute(
+        select(ReportSchedule)
+        .join(ReportScheduleGoal, ReportScheduleGoal.schedule_id == ReportSchedule.id)
+        .where(
+            ReportScheduleGoal.goal_id == source_goal.id,
+            ReportSchedule.user_id == source_goal.user_id,
+        )
+        .order_by(ReportSchedule.id)
+    )
+    linked_by_id = {s.id: s for s in linked_res.scalars().all()}
+
+    if requested_ids is not None:
+        invalid = set(requested_ids) - set(linked_by_id.keys())
+        if invalid:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Schedule IDs not linked to source goal: {sorted(invalid)}",
+            )
+        to_copy = [linked_by_id[sid] for sid in dict.fromkeys(requested_ids)]
+    else:
+        to_copy = list(linked_by_id.values())
+
+    link_ids = set(body.link_schedule_ids) if body and body.link_schedule_ids is not None else None
+    link_all = bool(body and body.link_schedules)
+
+    explicit_map = {source_goal.id: new_goal_id}
+    out: List[ReportSchedule] = []
+    for src in to_copy:
+        if link_ids is not None:
+            sched_link = link_goal and src.id in link_ids
+        elif link_all:
+            sched_link = link_goal
+        elif requested_ids is not None:
+            # Explicit per-goal selection inherits the goal link mode.
+            sched_link = link_goal
+        else:
+            # include_schedules without ids: plain copies (backwards compat).
+            sched_link = False
+        out.append(await clone_schedule_to_account(
+            db, src, target_account, write_uid,
+            link=sched_link, explicit_goal_map=explicit_map,
+        ))
+    if not out:
+        return []
+    await db.flush()
+    loaded = await db.execute(
+        select(ReportSchedule)
+        .where(ReportSchedule.id.in_([s.id for s in out]))
+        .options(selectinload(ReportSchedule.goal_links))
+        .order_by(ReportSchedule.id)
+    )
+    return list(loaded.scalars().all())
+
+
+async def _copy_goal_to_target_accounts(
+    db: AsyncSession,
+    current_user: User,
+    source_goal: ReportGoal,
+    requested_ids: List[int],
+    body: Optional[GoalCopyRequest],
+    link: bool,
+) -> dict:
+    """Clone source_goal onto each target account (linked when link=True).
+
+    Returns the first clone's dict, enriched with copied_goals (link or
+    multi-target mode) and copied_schedules (first target's schedules).
+    """
+    targets = await resolve_writable_target_accounts(
+        db, current_user, requested_ids, source_goal.account_id,
+    )
+
+    clones: List[ReportGoal] = []
+    first_schedules: List[ReportSchedule] = []
+    for idx, target in enumerate(targets):
+        write_uid = target.user_id if target.user_id is not None else current_user.id
+        new_goal = await clone_goal_to_account(db, source_goal, target, write_uid, link=link)
+        scheds = await _clone_schedules_for_goal_copy(
+            db, source_goal, new_goal.id, target, write_uid, body, link,
+        )
+        clones.append(new_goal)
+        if idx == 0:
+            first_schedules = scheds
+
+    await db.commit()
+    loaded_res = await db.execute(
+        select(ReportGoal)
+        .where(ReportGoal.id.in_([c.id for c in clones]))
+        .options(selectinload(ReportGoal.expense_items))
+        .order_by(ReportGoal.id)
+    )
+    loaded_goals = list(loaded_res.scalars().all())
+    link_map = await get_linked_accounts_map(db, ReportGoal, loaded_goals)
+    sched_map = await get_linked_accounts_map(db, ReportSchedule, first_schedules)
+
+    primary = loaded_goals[0]
+    result = _goal_to_dict(primary, link_map.get(primary.id, []))
+    if link or len(loaded_goals) > 1:
+        result["copied_goals"] = [
+            _goal_to_dict(g, link_map.get(g.id, [])) for g in loaded_goals
+        ]
+    result["copied_schedules"] = [
+        _schedule_to_dict(s, sched_map.get(s.id, [])) for s in first_schedules
+    ]
+    return result
+
+
+@router.post("/goals/{goal_id}/copy-to-account", status_code=201)
+async def copy_goal_to_account(
+    goal_id: int,
+    target_account_id: Optional[int] = Query(None, description="Target account ID"),
+    body: Optional[GoalCopyRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Copy a financial goal (and optionally its expense items & linked schedules) to other account(s).
+
+    Pass link=true in the body to create linked goals (shared link_group_id)
+    instead of independent copies. Target accounts come from
+    body.target_account_ids or the legacy ?target_account_id= query param.
+    """
+    source_goal = await get_accessible_goal(db, goal_id, current_user.id)
+    if source_goal.account_id is not None and source_goal.user_id != current_user.id:
+        src_acc_res = await db.execute(
+            select(Account.id).where(
+                Account.id == source_goal.account_id,
+                accessible_accounts_filter(current_user.id),
+            )
+        )
+        if src_acc_res.first() is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+
+    link = bool(body and body.link)
+    requested_ids = list(body.target_account_ids) if body and body.target_account_ids else None
+    if requested_ids is None:
+        if target_account_id is None:
+            raise HTTPException(status_code=400, detail="Target account is required")
+        requested_ids = [target_account_id]
+
+    return await _copy_goal_to_target_accounts(db, current_user, source_goal, requested_ids, body, link)
+
+
+@router.post("/goals/{goal_id}/link-to-account", status_code=201)
+async def link_goal_to_account(
+    goal_id: int,
+    target_account_id: int = Query(..., description="Target account ID"),
+    body: Optional[GoalCopyRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Create a linked copy of a goal on another account in one call (link=true clone)."""
+    source_goal = await get_accessible_goal(db, goal_id, current_user.id)
+    if source_goal.account_id is not None and source_goal.user_id != current_user.id:
+        src_acc_res = await db.execute(
+            select(Account.id).where(
+                Account.id == source_goal.account_id,
+                accessible_accounts_filter(current_user.id),
+            )
+        )
+        if src_acc_res.first() is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+
+    merged = body.model_copy(update={"link": True}) if body else GoalCopyRequest(link=True)
+    requested_ids = list(merged.target_account_ids) if merged.target_account_ids else [target_account_id]
+    return await _copy_goal_to_target_accounts(
+        db, current_user, source_goal, requested_ids, merged, True,
+    )
+
+
+@router.post("/schedules/{schedule_id}/copy-to-account", status_code=201)
+async def copy_schedule_to_account(
+    schedule_id: int,
+    body: ScheduleCopyRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Copy (or link) a report schedule to other account(s), mapping linked goals."""
+    schedule, _uid = await get_writable_schedule(db, schedule_id, current_user)
+    targets = await resolve_writable_target_accounts(
+        db, current_user, list(body.target_account_ids), schedule.account_id,
+    )
+    clones: List[ReportSchedule] = []
+    for target in targets:
+        write_uid = target.user_id if target.user_id is not None else current_user.id
+        clones.append(await clone_schedule_to_account(
+            db, schedule, target, write_uid, link=body.link,
+        ))
+    await db.commit()
+    loaded = await db.execute(
+        select(ReportSchedule)
+        .where(ReportSchedule.id.in_([c.id for c in clones]))
+        .options(selectinload(ReportSchedule.goal_links))
+        .order_by(ReportSchedule.id)
+    )
+    loaded_clones = list(loaded.scalars().all())
+    link_map = await get_linked_accounts_map(db, ReportSchedule, loaded_clones)
+    result = _schedule_to_dict(loaded_clones[0], link_map.get(loaded_clones[0].id, []))
+    if len(loaded_clones) > 1:
+        result["copied_schedules"] = [
+            _schedule_to_dict(s, link_map.get(s.id, [])) for s in loaded_clones
+        ]
+    return result
+
+
+@router.post("/schedules/{schedule_id}/unlink")
+async def unlink_schedule_endpoint(
+    schedule_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Detach a schedule from its link group (siblings are untouched)."""
+    schedule, _uid = await get_writable_schedule(db, schedule_id, current_user)
+    await unlink_schedule(db, schedule)
+    await db.commit()
+    loaded = await db.execute(
+        select(ReportSchedule)
+        .where(ReportSchedule.id == schedule.id)
+        .options(selectinload(ReportSchedule.goal_links))
+    )
+    reloaded = loaded.scalar_one()
+    link_map = await get_linked_accounts_map(db, ReportSchedule, [reloaded])
+    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []))
 
 
 # ----- Schedules CRUD -----
@@ -638,8 +995,9 @@ async def list_schedules(
         .options(selectinload(ReportSchedule.goal_links))
         .order_by(ReportSchedule.created_at.desc())
     )
-    schedules = result.scalars().all()
-    return [_schedule_to_dict(s) for s in schedules]
+    schedules = list(result.scalars().all())
+    link_map = await get_linked_accounts_map(db, ReportSchedule, schedules)
+    return [_schedule_to_dict(s, link_map.get(s.id, [])) for s in schedules]
 
 
 @router.post("/schedules")
@@ -652,7 +1010,8 @@ async def create_schedule(
     from app.services.reports.report_schedule_service import create_schedule_record
     write_uid = await _resolve_write_user_id(db, current_user, body.account_id)
     schedule = await create_schedule_record(db, write_uid, body)
-    return _schedule_to_dict(schedule)
+    link_map = await get_linked_accounts_map(db, ReportSchedule, [schedule])
+    return _schedule_to_dict(schedule, link_map.get(schedule.id, []))
 
 
 @router.put("/schedules/{schedule_id}")
@@ -665,21 +1024,65 @@ async def update_schedule(
     """Update an existing report schedule."""
     from app.services.reports.report_schedule_service import update_schedule_record
     _schedule, effective_uid = await get_writable_schedule(db, schedule_id, current_user)
+    prev_goal_groups = await _schedule_goal_link_groups(db, _schedule)
     schedule = await update_schedule_record(db, effective_uid, schedule_id, body)
-    return _schedule_to_dict(schedule)
+    # None when goal_ids untouched: propagate definition only, keep sibling goal links.
+    new_goal_groups = (
+        await _schedule_goal_link_groups(db, schedule)
+        if body.goal_ids is not None else None
+    )
+    if schedule.link_group_id:
+        await sync_linked_schedule_update(db, schedule, prev_goal_groups, new_goal_groups)
+        await db.commit()
+    loaded = await db.execute(
+        select(ReportSchedule)
+        .where(ReportSchedule.id == schedule.id)
+        .options(selectinload(ReportSchedule.goal_links))
+    )
+    reloaded = loaded.scalar_one()
+    link_map = await get_linked_accounts_map(db, ReportSchedule, [reloaded])
+    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []))
 
 
 @router.delete("/schedules/{schedule_id}")
 async def delete_schedule(
     schedule_id: int,
+    delete_linked: bool = False,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Perm.REPORTS_DELETE)),
 ) -> dict:
-    """Delete a report schedule."""
+    """Delete a report schedule.
+
+    Detach-only by default (siblings in the same link group are kept).
+    Pass delete_linked=true to also delete every linked sibling.
+    """
     schedule, _uid = await get_writable_schedule(db, schedule_id, current_user)
+
+    siblings: List[ReportSchedule] = []
+    if delete_linked and schedule.link_group_id:
+        result = await db.execute(
+            select(ReportSchedule).where(
+                ReportSchedule.link_group_id == schedule.link_group_id,
+                ReportSchedule.user_id == schedule.user_id,
+                ReportSchedule.id != schedule.id,
+            )
+        )
+        siblings = list(result.scalars().all())
+        # Validate FIRST: every sibling must pass write access. A single
+        # failure raises before anything is deleted (all-or-nothing).
+        for sibling in siblings:
+            await get_writable_schedule(db, sibling.id, current_user)
+
+    deleted_linked_ids = [s.id for s in siblings]
+
+    # Unlink first so the deleted schedule leaves its group; a remaining
+    # singleton has its link_group_id cleared by cleanup.
+    await unlink_schedule(db, schedule)
     await db.delete(schedule)
+    for sibling in siblings:
+        await db.delete(sibling)
     await db.commit()
-    return {"detail": "Schedule deleted"}
+    return {"detail": "Schedule deleted", "deleted_linked_ids": deleted_linked_ids}
 
 
 # ----- Reports -----

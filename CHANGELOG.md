@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.66.0] - 2026-12-09
+
+### Added
+- Financial Goals: added a copy-to-account button on each goal card to duplicate a goal (including all expense and savings-target items) to your paired Paper/Live account in one click, or pick from a dropdown when you have multiple active accounts. When the goal is linked to report schedules, a dialog lets you optionally copy any of those related schedules along with the goal (re-linked to the copied goal). Copies keep the original name unless that name already exists on the target account, in which case ` (Copy)` / ` (Copy 2)` is appended.
+- Financial Goals: goals (and report schedules) can now be linked across accounts instead of copied. Edits to a linked goal — definitions, expense items, ordering — sync to its counterparts on other accounts, while each account keeps its own progress, saved-so-far balances, and snapshots. The copy dialog offers Copy (independent) or Link (synced), per-schedule link-or-copy choice, Linked badges, one-click unlink, and an opt-in "also delete linked goals/schedules" checkbox on delete (plain delete only detaches).
+
 ## [v3.65.5] - 2026-12-05
 
 ### Added

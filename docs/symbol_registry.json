@@ -3950,6 +3950,8 @@
       ]
     },
     "functions": [
+      "_clone_schedules_for_goal_copy",
+      "_copy_goal_to_target_accounts",
       "_get_accessible_report",
       "_get_user_goal",
       "_goal_to_dict",
@@ -3957,8 +3959,11 @@
       "_parse_json_list",
       "_resolve_report_user_id",
       "_resolve_write_user_id",
+      "_schedule_goal_link_groups",
       "_schedule_to_dict",
       "bulk_delete_reports",
+      "copy_goal_to_account",
+      "copy_schedule_to_account",
       "create_goal",
       "create_schedule",
       "delete_goal",
@@ -3967,9 +3972,12 @@
       "download_report_pdf",
       "get_report",
       "get_report_ai_providers",
+      "link_goal_to_account",
       "list_goals",
       "list_reports",
       "list_schedules",
+      "unlink_goal_endpoint",
+      "unlink_schedule_endpoint",
       "update_goal",
       "update_schedule"
     ]
@@ -5721,6 +5729,29 @@
       "_expense_trajectory_on_track",
       "_lookback_realized_income",
       "compute_goal_progress"
+    ]
+  },
+  "backend/app/services/reports/report_link_service.py": {
+    "classes": {},
+    "functions": [
+      "_ensure_source_expense_link_groups",
+      "_get_sibling_goals",
+      "_map_goal_ids_for_target_account",
+      "cleanup_singleton_goal_group",
+      "cleanup_singleton_schedule_group",
+      "clone_goal_to_account",
+      "clone_schedule_to_account",
+      "get_linked_accounts_map",
+      "resolve_writable_target_accounts",
+      "sync_linked_expense_create",
+      "sync_linked_expense_delete",
+      "sync_linked_expense_reorder",
+      "sync_linked_expense_update",
+      "sync_linked_goal_update",
+      "sync_linked_schedule_update",
+      "unique_copied_name",
+      "unlink_goal",
+      "unlink_schedule"
     ]
   },
   "backend/app/services/reports/report_schedule_service.py": {

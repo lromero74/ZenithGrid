@@ -3,13 +3,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Target, Calendar, FileText, Plus, Pencil, Trash2, Play, Eye, Download,
   CheckCircle, Clock, AlertCircle, ChevronLeft, ChevronRight, Receipt, Square, CheckSquare, TrendingUp,
-  Pause, PlayCircle, Loader2
+  Pause, PlayCircle, Loader2, ArrowRightLeft, Unlink
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { reportsApi } from '../services/api'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { useNotifications } from '../contexts/NotificationContext'
-import { useAccount } from '../contexts/AccountContext'
+import { useAccount, type Account } from '../contexts/AccountContext'
 import { usePermission } from '../hooks/usePermission'
 import { GoalForm, type GoalFormData } from '../components/reports/GoalForm'
 import { ScheduleForm, type ScheduleFormData } from '../components/reports/ScheduleForm'
@@ -17,6 +17,8 @@ import { ReportViewModal } from '../components/reports/ReportViewModal'
 import { GoalProgressBar } from '../components/reports/GoalProgressBar'
 import { GoalTrendChart } from '../components/reports/GoalTrendChart'
 import { ExpenseItemsEditor } from '../components/reports/ExpenseItemsEditor'
+import { CopyGoalModal } from '../components/reports/CopyGoalModal'
+import { getCopyTargetAccounts } from '../components/reports/goalCopyHelpers'
 import type { ReportGoal, ReportSchedule, ReportSummary } from '../types'
 import { formatShortDate } from '../utils/dateFormat'
 
@@ -93,7 +95,7 @@ export default function Reports() {
   const tabParam = searchParams.get('tab')
   const activeTab: TabId = (tabParam && VALID_TABS.has(tabParam) ? tabParam : 'goals') as TabId
   const queryClient = useQueryClient()
-  const { selectedAccount } = useAccount()
+  const { accounts = [], selectedAccount } = useAccount()
   const canWriteReportsRaw = usePermission('reports', 'write')
   const canDeleteReportsRaw = usePermission('reports', 'delete')
   // Shadow members on shared accounts have read-only access regardless of RBAC permissions
@@ -113,6 +115,33 @@ export default function Reports() {
   const [editingGoal, setEditingGoal] = useState<ReportGoal | null>(null)
   const [expenseEditorGoal, setExpenseEditorGoal] = useState<ReportGoal | null>(null)
   const [trendGoalId, setTrendGoalId] = useState<number | null>(null)
+  const [openCopyMenuGoalId, setOpenCopyMenuGoalId] = useState<number | null>(null)
+  const [copyModalState, setCopyModalState] = useState<{
+    goal: ReportGoal
+    targetAccount: Account
+    targets: Account[]
+  } | null>(null)
+  const [deleteDialogState, setDeleteDialogState] = useState<{
+    kind: 'goal' | 'schedule'
+    id: number
+    name: string
+    linkedCount: number
+  } | null>(null)
+  const [deleteLinkedChecked, setDeleteLinkedChecked] = useState(false)
+
+  useEffect(() => {
+    if (openCopyMenuGoalId === null) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCopyMenuGoalId(null)
+    }
+    const handleClickOutside = () => setOpenCopyMenuGoalId(null)
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('click', handleClickOutside)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('click', handleClickOutside)
+    }
+  }, [openCopyMenuGoalId])
 
   // Schedule state
   const [showScheduleForm, setShowScheduleForm] = useState(false)
@@ -163,9 +192,105 @@ export default function Reports() {
   })
 
   const deleteGoal = useMutation({
-    mutationFn: (id: number) => reportsApi.deleteGoal(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['report-goals'] }),
+    mutationFn: ({ id, deleteLinked }: { id: number; deleteLinked?: boolean }) =>
+      reportsApi.deleteGoal(id, deleteLinked),
+    onSuccess: () => {
+      setDeleteDialogState(null)
+      queryClient.invalidateQueries({ queryKey: ['report-goals'] })
+    },
   })
+
+  const unlinkGoal = useMutation({
+    mutationFn: (id: number) => reportsApi.unlinkGoal(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['report-goals'] })
+      addToast({ type: 'success', title: 'Goal unlinked', message: 'Goal is now independent.' })
+    },
+    onError: () => {
+      addToast({
+        type: 'error',
+        title: 'Unlink failed',
+        message: 'Could not unlink goal.',
+      })
+    },
+  })
+
+  const unlinkSchedule = useMutation({
+    mutationFn: (id: number) => reportsApi.unlinkSchedule(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
+      addToast({
+        type: 'success',
+        title: 'Schedule unlinked',
+        message: 'Schedule is now independent.',
+      })
+    },
+    onError: () => {
+      addToast({
+        type: 'error',
+        title: 'Unlink failed',
+        message: 'Could not unlink schedule.',
+      })
+    },
+  })
+
+  const copyGoalToAccount = useMutation({
+    mutationFn: ({
+      goalId,
+      targetAccount,
+      scheduleIds,
+      link,
+      linkScheduleIds,
+    }: {
+      goalId: number
+      targetAccount: Account
+      scheduleIds?: number[]
+      link?: boolean
+      linkScheduleIds?: number[]
+    }) => {
+      const options: Parameters<typeof reportsApi.copyGoalToAccount>[2] = {}
+      if (scheduleIds && scheduleIds.length > 0) options.scheduleIds = scheduleIds
+      if (link) options.link = true
+      if (linkScheduleIds && linkScheduleIds.length > 0) {
+        options.linkScheduleIds = linkScheduleIds
+      }
+      return Object.keys(options).length > 0
+        ? reportsApi.copyGoalToAccount(goalId, targetAccount.id, options)
+        : reportsApi.copyGoalToAccount(goalId, targetAccount.id)
+    },
+    onSuccess: (copied, { targetAccount, link }) => {
+      queryClient.invalidateQueries({ queryKey: ['report-goals'] })
+      const copiedSchedCount = copied.copied_schedules?.length ?? 0
+      if (copiedSchedCount > 0) {
+        queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
+      }
+      setCopyModalState(null)
+      const schedMsg = copiedSchedCount > 0
+        ? ` with ${copiedSchedCount} schedule${copiedSchedCount === 1 ? '' : 's'}`
+        : ''
+      addToast({
+        type: 'success',
+        title: link ? 'Goal linked' : 'Goal copied',
+        message: `"${copied.name}" ${link ? 'linked' : 'copied'} to ` +
+          `${targetAccount.name}${schedMsg}`,
+      })
+    },
+    onError: (_, { link }) => {
+      addToast({
+        type: 'error',
+        title: link ? 'Link failed' : 'Copy failed',
+        message: `Could not ${link ? 'link' : 'copy'} goal to target account.`,
+      })
+    },
+  })
+
+  const handleStartCopyGoal = (
+    goal: ReportGoal,
+    targetAccount: Account,
+    targets: Account[],
+  ) => {
+    setCopyModalState({ goal, targetAccount, targets })
+  }
 
   const createSchedule = useMutation({
     mutationFn: (data: ScheduleFormData) => reportsApi.createSchedule(data),
@@ -179,8 +304,12 @@ export default function Reports() {
   })
 
   const deleteSchedule = useMutation({
-    mutationFn: (id: number) => reportsApi.deleteSchedule(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['report-schedules'] }),
+    mutationFn: ({ id, deleteLinked }: { id: number; deleteLinked?: boolean }) =>
+      reportsApi.deleteSchedule(id, deleteLinked),
+    onSuccess: () => {
+      setDeleteDialogState(null)
+      queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
+    },
   })
 
   const generateReport = useMutation({
@@ -315,7 +444,17 @@ export default function Reports() {
               <div key={goal.id} className="bg-slate-800 border border-slate-700 rounded-lg p-4">
                 <div className="flex items-start justify-between mb-3">
                   <div>
-                    <h4 className="font-medium text-white">{goal.name}</h4>
+                    <div className="flex items-center gap-2">
+                      <h4 className="font-medium text-white">{goal.name}</h4>
+                      {(goal.linked_account_ids?.length ?? 0) > 0 && (
+                        <span
+                          className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
+                          title={`Linked across ${(goal.linked_account_ids?.length ?? 0) + 1} accounts`}
+                        >
+                          Linked · {goal.linked_account_ids?.length}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-xs text-slate-400">
                         {goal.target_type === 'balance' ? 'Balance' :
@@ -347,6 +486,69 @@ export default function Reports() {
                         <TrendingUp className="w-4 h-4" />
                       </button>
                     )}
+                    {canWriteReports && (() => {
+                      const { targets } = getCopyTargetAccounts(
+                        accounts,
+                        goal.account_id,
+                        selectedAccount,
+                      )
+                      if (targets.length === 0) return null
+                      if (targets.length === 1) {
+                        const target = targets[0]
+                        return (
+                          <button
+                            onClick={() => handleStartCopyGoal(goal, target, targets)}
+                            disabled={copyGoalToAccount.isPending}
+                            className="p-1 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-50"
+                            title={`Copy to ${target.name}`}
+                            aria-label={`Copy to ${target.name}`}
+                          >
+                            <ArrowRightLeft className="w-4 h-4" />
+                          </button>
+                        )
+                      }
+                      const isMenuOpen = openCopyMenuGoalId === goal.id
+                      return (
+                        <div className="relative" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() =>
+                              setOpenCopyMenuGoalId(isMenuOpen ? null : goal.id)
+                            }
+                            disabled={copyGoalToAccount.isPending}
+                            className={`p-1 transition-colors disabled:opacity-50 ${
+                              isMenuOpen
+                                ? 'text-purple-400'
+                                : 'text-slate-400 hover:text-purple-400'
+                            }`}
+                            title="Copy goal to another account"
+                            aria-label="Copy goal to another account"
+                            aria-expanded={isMenuOpen}
+                          >
+                            <ArrowRightLeft className="w-4 h-4" />
+                          </button>
+                          {isMenuOpen && (
+                            <div className="absolute right-0 mt-1 w-60 bg-slate-800 border border-slate-600 rounded-lg shadow-xl py-1 z-30">
+                              {targets.map((target) => (
+                                <button
+                                  key={target.id}
+                                  onClick={() => {
+                                    setOpenCopyMenuGoalId(null)
+                                    handleStartCopyGoal(goal, target, targets)
+                                  }}
+                                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-left text-slate-200 hover:bg-slate-700 transition-colors"
+                                >
+                                  <ArrowRightLeft className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                                  <span className="truncate">Copy to {target.name}</span>
+                                  {target.is_paper_trading && (
+                                    <span className="text-[11px] text-slate-400 shrink-0">(Paper)</span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })()}
                     <button
                       onClick={() => { setEditingGoal(goal); setShowGoalForm(true) }}
                       className="p-1 text-slate-400 hover:text-blue-400 transition-colors"
@@ -354,9 +556,28 @@ export default function Reports() {
                     >
                       {canWriteReports ? <Pencil className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
+                    {canWriteReports && (goal.linked_account_ids?.length ?? 0) > 0 && (
+                      <button
+                        onClick={() => unlinkGoal.mutate(goal.id)}
+                        disabled={unlinkGoal.isPending}
+                        className="p-1 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-50"
+                        title="Unlink from other accounts"
+                        aria-label={`Unlink ${goal.name} from other accounts`}
+                      >
+                        <Unlink className="w-4 h-4" />
+                      </button>
+                    )}
                     {canWriteReports && (
                       <button
-                        onClick={async () => { if (await confirm({ title: 'Delete Goal', message: 'Delete this goal?', variant: 'danger', confirmLabel: 'Delete' })) deleteGoal.mutate(goal.id) }}
+                        onClick={() => {
+                          setDeleteLinkedChecked(false)
+                          setDeleteDialogState({
+                            kind: 'goal',
+                            id: goal.id,
+                            name: goal.name,
+                            linkedCount: goal.linked_account_ids?.length ?? 0,
+                          })
+                        }}
                         className="p-1 text-slate-400 hover:text-red-400 transition-colors"
                         title="Delete"
                       >
@@ -474,6 +695,14 @@ export default function Reports() {
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <h4 className="font-medium text-white">{schedule.name}</h4>
+                    {(schedule.linked_account_ids?.length ?? 0) > 0 && (
+                      <span
+                        className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
+                        title={`Linked across ${(schedule.linked_account_ids?.length ?? 0) + 1} accounts`}
+                      >
+                        Linked · {schedule.linked_account_ids?.length}
+                      </span>
+                    )}
                     <span className={`text-xs px-2 py-0.5 rounded ${
                       schedule.is_enabled
                         ? 'bg-emerald-900/50 text-emerald-400 border border-emerald-800'
@@ -528,9 +757,28 @@ export default function Reports() {
                   >
                     {canWriteReports ? <Pencil className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
+                  {canWriteReports && (schedule.linked_account_ids?.length ?? 0) > 0 && (
+                    <button
+                      onClick={() => unlinkSchedule.mutate(schedule.id)}
+                      disabled={unlinkSchedule.isPending}
+                      className="p-1.5 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-60"
+                      title="Unlink from other accounts"
+                      aria-label={`Unlink ${schedule.name} from other accounts`}
+                    >
+                      <Unlink className="w-4 h-4" />
+                    </button>
+                  )}
                   {canWriteReports && (
                     <button
-                      onClick={async () => { if (await confirm({ title: 'Delete Schedule', message: 'Delete this schedule?', variant: 'danger', confirmLabel: 'Delete' })) deleteSchedule.mutate(schedule.id) }}
+                      onClick={() => {
+                        setDeleteLinkedChecked(false)
+                        setDeleteDialogState({
+                          kind: 'schedule',
+                          id: schedule.id,
+                          name: schedule.name,
+                          linkedCount: schedule.linked_account_ids?.length ?? 0,
+                        })
+                      }}
                       className="p-1.5 text-slate-400 hover:text-red-400 transition-colors"
                       title="Delete"
                     >
@@ -836,6 +1084,94 @@ export default function Reports() {
           onClose={() => setExpenseEditorGoal(null)}
           readOnly={!canWriteReports}
         />
+      )}
+
+      <CopyGoalModal
+        goal={copyModalState?.goal ?? null}
+        targetAccount={copyModalState?.targetAccount ?? null}
+        targetAccounts={copyModalState?.targets ?? []}
+        relatedSchedules={
+          copyModalState
+            ? schedules.filter((s) => (s.goal_ids ?? []).includes(copyModalState.goal.id))
+            : []
+        }
+        isSubmitting={copyGoalToAccount.isPending}
+        onClose={() => setCopyModalState(null)}
+        onSelectTarget={(account) =>
+          setCopyModalState((prev) => (prev ? { ...prev, targetAccount: account } : null))
+        }
+        onConfirm={(targetAccount, scheduleIds, linkMode, linkScheduleIds) => {
+          if (!copyModalState) return
+          copyGoalToAccount.mutate({
+            goalId: copyModalState.goal.id,
+            targetAccount,
+            scheduleIds,
+            link: linkMode,
+            linkScheduleIds,
+          })
+        }}
+      />
+
+      {deleteDialogState && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-lg shadow-2xl">
+            <div className="p-4 border-b border-slate-700">
+              <h3 className="text-base font-semibold text-white">
+                Delete {deleteDialogState.kind === 'goal' ? 'Goal' : 'Schedule'}
+              </h3>
+            </div>
+            <div className="p-4 space-y-3">
+              <p className="text-sm text-slate-300">
+                Delete &ldquo;{deleteDialogState.name}&rdquo;? This cannot be undone.
+              </p>
+              {deleteDialogState.linkedCount > 0 && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg bg-slate-900/60 border border-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deleteLinkedChecked}
+                    onChange={(e) => setDeleteLinkedChecked(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-600 bg-slate-800 text-red-500"
+                  />
+                  <span className="text-xs text-slate-300">
+                    Also delete {deleteDialogState.linkedCount} linked{' '}
+                    {deleteDialogState.kind === 'goal' ? 'goal' : 'schedule'}
+                    {deleteDialogState.linkedCount === 1 ? '' : 's'} on other
+                    account{deleteDialogState.linkedCount === 1 ? '' : 's'}
+                  </span>
+                </label>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 p-4 border-t border-slate-700">
+              <button
+                type="button"
+                onClick={() => setDeleteDialogState(null)}
+                className="px-3 py-1.5 text-sm text-slate-300 hover:text-white rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteGoal.isPending || deleteSchedule.isPending}
+                onClick={() => {
+                  if (deleteDialogState.kind === 'goal') {
+                    deleteGoal.mutate({
+                      id: deleteDialogState.id,
+                      deleteLinked: deleteLinkedChecked,
+                    })
+                  } else {
+                    deleteSchedule.mutate({
+                      id: deleteDialogState.id,
+                      deleteLinked: deleteLinkedChecked,
+                    })
+                  }
+                }}
+                className="px-4 py-1.5 bg-red-600 hover:bg-red-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+              >
+                {deleteLinkedChecked ? 'Delete All' : 'Delete this only (detach)'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
