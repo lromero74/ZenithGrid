@@ -261,7 +261,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a minute; a failed or missing lookup is now retried on the next request, like the Python backend.
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
-@@@@SEP@@@@
+## [v3.67.1] - 2026-12-09
+
+### Fixed
+- API routing: the 14 bot/goal/schedule read-write routes whose responses grew link fields (`link_group_id`, `linked_account_ids`, `in_sync`) are served by Python again until the Rust port catches up. The Rust strangler map only routes verified-identical responses, and the new keys broke that identity — so linked badges, yellow drift icons, and sync buttons now actually render instead of silently receiving the old shape.
+
 ## [v3.67.0] - 2026-12-09
 
 ### Added
