@@ -17,6 +17,7 @@ interface CopyGoalModalProps {
     scheduleIds: number[],
     linkMode: boolean,
     linkScheduleIds: number[],
+    acknowledgeLiveRisk: boolean,
   ) => void
 }
 
@@ -33,12 +34,14 @@ export function CopyGoalModal({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [linkMode, setLinkMode] = useState(false)
   const [linkSchedules, setLinkSchedules] = useState(false)
+  const [ackLiveRisk, setAckLiveRisk] = useState(false)
 
   useEffect(() => {
     setSelectedIds(new Set())
     setLinkMode(false)
     setLinkSchedules(false)
-  }, [goal?.id])
+    setAckLiveRisk(false)
+  }, [goal?.id, targetAccount?.id])
 
   if (!goal || !targetAccount) return null
 
@@ -64,9 +67,13 @@ export function CopyGoalModal({
       ? 'Copy Goal Only'
       : `Copy Goal & ${count} Schedule${count === 1 ? '' : 's'}`
 
+  const targetIsLive = targetAccount.is_paper_trading !== true
+  const canConfirm = !isSubmitting && (!targetIsLive || ackLiveRisk)
+
   const handleConfirm = () => {
+    if (!canConfirm) return
     const ids = Array.from(selectedIds)
-    onConfirm(targetAccount, ids, linkMode, linkSchedules ? ids : [])
+    onConfirm(targetAccount, ids, linkMode, linkSchedules ? ids : [], targetIsLive && ackLiveRisk)
   }
 
   return (
@@ -108,14 +115,14 @@ export function CopyGoalModal({
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              Link (synced edits)
+              Link (manual sync)
             </button>
           </div>
 
           {linkMode && (
             <p className="text-xs text-slate-400 bg-slate-900/60 border border-slate-700 rounded-lg p-2.5">
-              Edits sync across accounts. Each account keeps its own progress
-              and saved-so-far balances.
+              Linked. Changes apply only when you press Sync. Each account
+              keeps its own progress and saved-so-far balances.
             </p>
           )}
 
@@ -149,6 +156,22 @@ export function CopyGoalModal({
               </div>
             )}
           </div>
+
+          {targetIsLive && (
+            <label className="flex items-start gap-2 text-xs text-amber-300">
+              <input
+                type="checkbox"
+                aria-label="I understand this copies to a live account"
+                checked={ackLiveRisk}
+                onChange={(e) => setAckLiveRisk(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                I understand this copies to a live account. Linked syncs can
+                later push live config.
+              </span>
+            </label>
+          )}
 
           {relatedSchedules.length > 0 && (
             <div>
@@ -221,7 +244,7 @@ export function CopyGoalModal({
           </button>
           <button
             type="button"
-            disabled={isSubmitting}
+            disabled={!canConfirm}
             onClick={handleConfirm}
             className="px-4 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
           >

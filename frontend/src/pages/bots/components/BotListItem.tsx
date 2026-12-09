@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef, memo } from 'react'
 import { Bot, StrategyDefinition, MutationLike } from '../../../types'
 import { Account } from '../../../contexts/AccountContext'
-import { Edit, Eye, Trash2, Copy, Brain, MoreVertical, BarChart2, XCircle, DollarSign, ScanLine, ArrowRightLeft, ChevronDown, ChevronUp, Download, Clipboard } from 'lucide-react'
+import { Edit, Eye, Trash2, Copy, Brain, MoreVertical, BarChart2, XCircle, DollarSign, ScanLine, ArrowRightLeft, ChevronDown, ChevronUp, Download, Clipboard, Link2, RefreshCw, Unlink } from 'lucide-react'
 import { botUsesAIIndicators, botUsesBullFlagIndicator, botUsesNonAIIndicators } from '../helpers'
+import { BotLinkBadge } from './BotLinkModals'
+import { isBotLinked } from './botLinkUtils'
 import { useNotifications } from '../../../contexts/NotificationContext'
 import { useConfirm } from '../../../contexts/ConfirmContext'
 import { getConfiguredMaxConcurrentDeals } from '../../../components/bots'
@@ -31,6 +33,9 @@ interface BotListItemProps {
   portfolio?: unknown
   botsFetching?: boolean
   canWrite?: boolean
+  onLinkBot?: (bot: Bot) => void
+  onSyncBot?: (bot: Bot) => void
+  onUnlinkBot?: (bot: Bot) => void
 }
 
 export const BotListItem = memo(function BotListItem({
@@ -57,6 +62,9 @@ export const BotListItem = memo(function BotListItem({
   portfolio: _portfolio,
   botsFetching: _botsFetching,
   canWrite = true,
+  onLinkBot,
+  onSyncBot,
+  onUnlinkBot,
 }: BotListItemProps) {
   const { addToast } = useNotifications()
   const confirm = useConfirm()
@@ -146,6 +154,7 @@ export const BotListItem = memo(function BotListItem({
         <div className="flex flex-col">
           <div className="flex items-center gap-1.5">
             <span className="font-medium text-white">{bot.name}</span>
+            <BotLinkBadge bot={bot} accounts={accounts} />
             {exchangeName !== 'coinbase' && (
               <span className="px-1 py-0.5 text-[9px] font-medium bg-purple-500/20 text-purple-300 rounded">
                 {exchangeName === 'bybit' ? 'BYBIT' : exchangeName === 'mt5_bridge' ? 'MT5' : exchangeName.toUpperCase()}
@@ -674,6 +683,47 @@ export const BotListItem = memo(function BotListItem({
                     </>
                   )
                 })()}
+
+                {/* Manual-sync link actions */}
+                {canWrite && onLinkBot && (
+                  <>
+                    <div className="border-t border-slate-600 my-1"></div>
+                    <button
+                      onClick={() => {
+                        onLinkBot(bot)
+                        setOpenMenuId(null)
+                      }}
+                      className="w-full flex items-center space-x-2 px-4 py-2 hover:bg-slate-700 text-left transition-colors"
+                    >
+                      <Link2 className="w-4 h-4 text-teal-400" />
+                      <span>Link to Account…</span>
+                    </button>
+                    {isBotLinked(bot) && onSyncBot && (
+                      <button
+                        onClick={() => {
+                          onSyncBot(bot)
+                          setOpenMenuId(null)
+                        }}
+                        className="w-full flex items-center space-x-2 px-4 py-2 hover:bg-slate-700 text-left transition-colors"
+                      >
+                        <RefreshCw className="w-4 h-4 text-teal-400" />
+                        <span>Sync to Linked…</span>
+                      </button>
+                    )}
+                    {isBotLinked(bot) && onUnlinkBot && (
+                      <button
+                        onClick={() => {
+                          onUnlinkBot(bot)
+                          setOpenMenuId(null)
+                        }}
+                        className="w-full flex items-center space-x-2 px-4 py-2 hover:bg-slate-700 text-left transition-colors"
+                      >
+                        <Unlink className="w-4 h-4 text-slate-400" />
+                        <span>Unlink</span>
+                      </button>
+                    )}
+                  </>
+                )}
 
                 {/* Separator if bot has open positions and user can write */}
                 {canWrite && (bot.open_positions_count ?? 0) > 0 && (

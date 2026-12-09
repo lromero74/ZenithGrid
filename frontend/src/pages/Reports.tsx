@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Target, Calendar, FileText, Plus, Pencil, Trash2, Play, Eye, Download,
   CheckCircle, Clock, AlertCircle, ChevronLeft, ChevronRight, Receipt, Square, CheckSquare, TrendingUp,
-  Pause, PlayCircle, Loader2, ArrowRightLeft, Unlink
+  Pause, PlayCircle, Loader2, ArrowRightLeft, Unlink, RefreshCw
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { reportsApi } from '../services/api'
@@ -19,6 +19,8 @@ import { GoalTrendChart } from '../components/reports/GoalTrendChart'
 import { ExpenseItemsEditor } from '../components/reports/ExpenseItemsEditor'
 import { CopyGoalModal } from '../components/reports/CopyGoalModal'
 import { getCopyTargetAccounts } from '../components/reports/goalCopyHelpers'
+import { SyncGoalModal, SyncScheduleModal } from '../components/reports/ReportSyncModals'
+import { isReportLinked, linkTooltipText } from '../components/reports/reportLinkUtils'
 import type { ReportGoal, ReportSchedule, ReportSummary } from '../types'
 import { formatShortDate } from '../utils/dateFormat'
 
@@ -121,6 +123,8 @@ export default function Reports() {
     targetAccount: Account
     targets: Account[]
   } | null>(null)
+  const [syncGoal, setSyncGoal] = useState<ReportGoal | null>(null)
+  const [syncSchedule, setSyncSchedule] = useState<ReportSchedule | null>(null)
   const [deleteDialogState, setDeleteDialogState] = useState<{
     kind: 'goal' | 'schedule'
     id: number
@@ -168,6 +172,30 @@ export default function Reports() {
     queryKey: ['report-schedules', selectedAccount?.id],
     queryFn: () => reportsApi.getSchedules(selectedAccount?.id),
   })
+
+  // Unfiltered lists resolve cross-account link siblings for the sync dialogs.
+  const { data: allGoals = [] } = useQuery({
+    queryKey: ['report-goals-all'],
+    queryFn: () => reportsApi.getGoals(),
+    enabled: canWriteReports,
+  })
+  const { data: allSchedules = [] } = useQuery({
+    queryKey: ['report-schedules-all'],
+    queryFn: () => reportsApi.getSchedules(),
+    enabled: canWriteReports,
+  })
+
+  const goalSiblings = (goal: ReportGoal): ReportGoal[] =>
+    allGoals.filter(
+      (g) => g.link_group_id != null && g.link_group_id === goal.link_group_id && g.id !== goal.id,
+    )
+  const scheduleSiblings = (schedule: ReportSchedule): ReportSchedule[] =>
+    allSchedules.filter(
+      (s) =>
+        s.link_group_id != null &&
+        s.link_group_id === schedule.link_group_id &&
+        s.id !== schedule.id,
+    )
 
   const { data: historyData, isLoading: historyLoading } = useQuery({
     queryKey: ['report-history', historyPage, selectedAccount?.id],
@@ -241,18 +269,23 @@ export default function Reports() {
       scheduleIds,
       link,
       linkScheduleIds,
+      acknowledgeLiveRisk,
     }: {
       goalId: number
       targetAccount: Account
       scheduleIds?: number[]
       link?: boolean
       linkScheduleIds?: number[]
+      acknowledgeLiveRisk?: boolean
     }) => {
       const options: Parameters<typeof reportsApi.copyGoalToAccount>[2] = {}
       if (scheduleIds && scheduleIds.length > 0) options.scheduleIds = scheduleIds
       if (link) options.link = true
       if (linkScheduleIds && linkScheduleIds.length > 0) {
         options.linkScheduleIds = linkScheduleIds
+      }
+      if (acknowledgeLiveRisk !== undefined) {
+        options.acknowledgeLiveRisk = acknowledgeLiveRisk
       }
       return Object.keys(options).length > 0
         ? reportsApi.copyGoalToAccount(goalId, targetAccount.id, options)
@@ -291,6 +324,68 @@ export default function Reports() {
   ) => {
     setCopyModalState({ goal, targetAccount, targets })
   }
+
+  const syncGoalToLinked = useMutation({
+    mutationFn: ({
+      id,
+      targetGoalIds,
+      acknowledgeLiveRisk,
+    }: {
+      id: number
+      targetGoalIds: number[]
+      acknowledgeLiveRisk: boolean
+    }) => reportsApi.syncGoalToLinked(id, { targetGoalIds, acknowledgeLiveRisk }),
+    onSuccess: (synced) => {
+      queryClient.invalidateQueries({ queryKey: ['report-goals'] })
+      queryClient.invalidateQueries({ queryKey: ['report-goals-all'] })
+      setSyncGoal(null)
+      addToast({
+        type: 'success',
+        title: 'Goal synced',
+        message: `"${synced.name}" pushed to linked goals.`,
+      })
+    },
+    onError: () => {
+      addToast({
+        type: 'error',
+        title: 'Sync failed',
+        message: 'Could not sync goal to linked accounts.',
+      })
+    },
+  })
+
+  const syncScheduleToLinked = useMutation({
+    mutationFn: ({
+      id,
+      targetScheduleIds,
+      acknowledgeLiveRisk,
+    }: {
+      id: number
+      targetScheduleIds: number[]
+      acknowledgeLiveRisk: boolean
+    }) =>
+      reportsApi.syncScheduleToLinked(id, {
+        targetScheduleIds,
+        acknowledgeLiveRisk,
+      }),
+    onSuccess: (synced) => {
+      queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
+      queryClient.invalidateQueries({ queryKey: ['report-schedules-all'] })
+      setSyncSchedule(null)
+      addToast({
+        type: 'success',
+        title: 'Schedule synced',
+        message: `"${synced.name}" pushed to linked schedules.`,
+      })
+    },
+    onError: () => {
+      addToast({
+        type: 'error',
+        title: 'Sync failed',
+        message: 'Could not sync schedule to linked accounts.',
+      })
+    },
+  })
 
   const createSchedule = useMutation({
     mutationFn: (data: ScheduleFormData) => reportsApi.createSchedule(data),
@@ -449,7 +544,7 @@ export default function Reports() {
                       {(goal.linked_account_ids?.length ?? 0) > 0 && (
                         <span
                           className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
-                          title={`Linked across ${(goal.linked_account_ids?.length ?? 0) + 1} accounts`}
+                          title={linkTooltipText(goal, accounts) ?? undefined}
                         >
                           Linked · {goal.linked_account_ids?.length}
                         </span>
@@ -556,6 +651,16 @@ export default function Reports() {
                     >
                       {canWriteReports ? <Pencil className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
+                    {canWriteReports && isReportLinked(goal) && (
+                      <button
+                        onClick={() => setSyncGoal(goal)}
+                        className="p-1 text-slate-400 hover:text-purple-400 transition-colors"
+                        title="Sync to linked accounts"
+                        aria-label={`Sync ${goal.name} to linked accounts`}
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                      </button>
+                    )}
                     {canWriteReports && (goal.linked_account_ids?.length ?? 0) > 0 && (
                       <button
                         onClick={() => unlinkGoal.mutate(goal.id)}
@@ -698,7 +803,7 @@ export default function Reports() {
                     {(schedule.linked_account_ids?.length ?? 0) > 0 && (
                       <span
                         className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
-                        title={`Linked across ${(schedule.linked_account_ids?.length ?? 0) + 1} accounts`}
+                        title={linkTooltipText(schedule, accounts) ?? undefined}
                       >
                         Linked · {schedule.linked_account_ids?.length}
                       </span>
@@ -757,6 +862,16 @@ export default function Reports() {
                   >
                     {canWriteReports ? <Pencil className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
+                  {canWriteReports && isReportLinked(schedule) && (
+                    <button
+                      onClick={() => setSyncSchedule(schedule)}
+                      className="p-1.5 text-slate-400 hover:text-purple-400 transition-colors"
+                      title="Sync to linked accounts"
+                      aria-label={`Sync ${schedule.name} to linked accounts`}
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                    </button>
+                  )}
                   {canWriteReports && (schedule.linked_account_ids?.length ?? 0) > 0 && (
                     <button
                       onClick={() => unlinkSchedule.mutate(schedule.id)}
@@ -1086,6 +1201,40 @@ export default function Reports() {
         />
       )}
 
+      {syncGoal && (
+        <SyncGoalModal
+          isOpen
+          goal={syncGoal}
+          siblings={goalSiblings(syncGoal)}
+          accounts={accounts}
+          onClose={() => setSyncGoal(null)}
+          onSubmit={(targetGoalIds, acknowledgeLiveRisk) =>
+            syncGoalToLinked.mutate({
+              id: syncGoal.id,
+              targetGoalIds,
+              acknowledgeLiveRisk,
+            })
+          }
+          isPending={syncGoalToLinked.isPending}
+        />
+      )}
+      {syncSchedule && (
+        <SyncScheduleModal
+          isOpen
+          schedule={syncSchedule}
+          siblings={scheduleSiblings(syncSchedule)}
+          accounts={accounts}
+          onClose={() => setSyncSchedule(null)}
+          onSubmit={(targetScheduleIds, acknowledgeLiveRisk) =>
+            syncScheduleToLinked.mutate({
+              id: syncSchedule.id,
+              targetScheduleIds,
+              acknowledgeLiveRisk,
+            })
+          }
+          isPending={syncScheduleToLinked.isPending}
+        />
+      )}
       <CopyGoalModal
         goal={copyModalState?.goal ?? null}
         targetAccount={copyModalState?.targetAccount ?? null}
@@ -1100,7 +1249,7 @@ export default function Reports() {
         onSelectTarget={(account) =>
           setCopyModalState((prev) => (prev ? { ...prev, targetAccount: account } : null))
         }
-        onConfirm={(targetAccount, scheduleIds, linkMode, linkScheduleIds) => {
+        onConfirm={(targetAccount, scheduleIds, linkMode, linkScheduleIds, ackLiveRisk) => {
           if (!copyModalState) return
           copyGoalToAccount.mutate({
             goalId: copyModalState.goal.id,
@@ -1108,6 +1257,7 @@ export default function Reports() {
             scheduleIds,
             link: linkMode,
             linkScheduleIds,
+            ...(ackLiveRisk ? { acknowledgeLiveRisk: true as const } : {}),
           })
         }}
       />

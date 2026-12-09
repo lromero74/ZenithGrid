@@ -15,6 +15,17 @@ const TARGET: Account = {
   updated_at: '2026-01-01T00:00:00Z',
 }
 
+const LIVE_TARGET: Account = {
+  id: 1,
+  name: 'Coinbase (Primary)',
+  type: 'cex',
+  is_default: true,
+  is_active: true,
+  is_paper_trading: false,
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
 const GOAL: ReportGoal = {
   id: 4,
   account_id: 1,
@@ -76,16 +87,19 @@ describe('CopyGoalModal copy/link mode', () => {
     renderModal()
     expect(screen.getByRole('button', { name: /Copy Goal Only/i })).toBeInTheDocument()
     expect(
-      screen.queryByText(/Each account keeps its own progress/i),
+      screen.queryByText(/Changes apply only when you press Sync/i),
     ).not.toBeInTheDocument()
   })
 
-  test('Link mode shows explainer and Link submit label', () => {
+  test('Link mode shows manual-sync explainer and Link submit label', () => {
     renderModal()
-    fireEvent.click(screen.getByRole('button', { name: /Link \(synced edits\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
     expect(
-      screen.getByText(/Each account keeps its own progress/i),
+      screen.getByText(/Linked\. Changes apply only when you press Sync/i),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Edits sync across accounts/i),
+    ).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Link Goal…' })).toBeInTheDocument()
   })
 
@@ -93,30 +107,72 @@ describe('CopyGoalModal copy/link mode', () => {
     const { onConfirm } = renderModal()
     fireEvent.click(screen.getByRole('checkbox', { name: /Weekly Report/i }))
     fireEvent.click(screen.getByRole('button', { name: /Copy Goal & 1 Schedule/i }))
-    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], false, [])
+    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], false, [], false)
   })
 
   test('link confirm passes linkMode=true with selected schedule ids', () => {
     const { onConfirm } = renderModal()
-    fireEvent.click(screen.getByRole('button', { name: /Link \(synced edits\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Weekly Report/i }))
     fireEvent.click(screen.getByRole('button', { name: /Link Goal & 1 Schedule/i }))
-    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], true, [])
+    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], true, [], false)
   })
 
   test('link-selected-schedules toggle forwards linkScheduleIds', () => {
     const { onConfirm } = renderModal()
-    fireEvent.click(screen.getByRole('button', { name: /Link \(synced edits\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Weekly Report/i }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Link selected schedule too/i }))
     fireEvent.click(screen.getByRole('button', { name: /Link Goal & 1 Schedule/i }))
-    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], true, [5])
+    expect(onConfirm).toHaveBeenCalledWith(TARGET, [5], true, [5], false)
   })
 
   test('link confirm without schedules passes empty arrays', () => {
     const { onConfirm } = renderModal({ relatedSchedules: [] })
-    fireEvent.click(screen.getByRole('button', { name: /Link \(synced edits\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Link Goal…' }))
-    expect(onConfirm).toHaveBeenCalledWith(TARGET, [], true, [])
+    expect(onConfirm).toHaveBeenCalledWith(TARGET, [], true, [], false)
+  })
+})
+
+describe('CopyGoalModal live-risk acknowledgement', () => {
+  test('live target shows ack checkbox blocking link until ticked', () => {
+    const { onConfirm } = renderModal({
+      targetAccount: LIVE_TARGET,
+      targetAccounts: [LIVE_TARGET],
+    })
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
+    const ack = screen.getByLabelText(/copies to a live account/i)
+    expect(ack).toBeInTheDocument()
+    const submit = screen.getByRole('button', { name: /Link Goal/i })
+    expect(submit).toBeDisabled()
+    fireEvent.click(ack)
+    expect(submit).not.toBeDisabled()
+    fireEvent.click(submit)
+    expect(onConfirm).toHaveBeenCalledWith(LIVE_TARGET, [], true, [], true)
+  })
+
+  test('live target blocks copy until ack ticked', () => {
+    const { onConfirm } = renderModal({
+      targetAccount: LIVE_TARGET,
+      targetAccounts: [LIVE_TARGET],
+      relatedSchedules: [],
+    })
+    const ack = screen.getByLabelText(/copies to a live account/i)
+    const submit = screen.getByRole('button', { name: /Copy Goal Only/i })
+    expect(submit).toBeDisabled()
+    fireEvent.click(ack)
+    fireEvent.click(submit)
+    expect(onConfirm).toHaveBeenCalledWith(LIVE_TARGET, [], false, [], true)
+  })
+
+  test('paper target needs no ack checkbox', () => {
+    renderModal()
+    expect(
+      screen.queryByLabelText(/copies to a live account/i),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /Copy Goal Only/i }),
+    ).not.toBeDisabled()
   })
 })
