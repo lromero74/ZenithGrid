@@ -1,12 +1,12 @@
 {
  "summary": {
   "routes": 412,
-  "rust": 327,
-  "verified": 327,
+  "rust": 313,
+  "verified": 313,
   "api_routes": 411,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 75
+  "portable_remaining": 89
  },
  "routes": [
   {
@@ -1283,9 +1283,9 @@
    "auth": [
     "get_current_user_cached"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1293,9 +1293,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1361,9 +1361,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -1371,9 +1371,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1391,9 +1391,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -1401,9 +1401,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3174,9 +3174,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3184,9 +3184,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "DELETE",
@@ -3194,9 +3194,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -3204,9 +3204,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3334,9 +3334,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
@@ -3344,9 +3344,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "DELETE",
@@ -3354,9 +3354,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "PUT",
@@ -3364,9 +3364,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
-   "covered": false,
-   "pinned": false
+   "rust": false,
+   "covered": true,
+   "pinned": true
   },
   {
    "method": "POST",
