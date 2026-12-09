@@ -7,6 +7,266 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.67.3] - 2026-12-09
+
+### Fixed
+- Goal and schedule cards now use the linked chain icon (yellow when configs drifted out of sync) instead of the static "Linked" pill, so drift is actually visible. Hovering the icon or the Unlink button names the linked accounts and their sync state.
+
+### Security
+- Public repository history was rewritten on 2026-12-05: internal operations documents (host runbook, backup and host-switch procedures) moved to a private repository and infrastructure identifiers (tunnel id, backup bucket name, old server addresses) were removed from every commit. Existing clones must re-clone or hard-reset. The database backup script and unit no longer ship a default bucket: set `S3_BUCKET` yourself.
+
+### Added
+
+- Standalone installer program: dependency plan with mandatory/optional labeling, text-mode wizard (`--tui`), self update check, uninstaller with mandatory backup, service enable/disable/start/stop, and a Windows choice between Task Scheduler and real Windows Services. Tagged `installer-v*` releases now ship CI-built macOS, Windows, and Linux binaries via `.github/workflows/build-installers.yml`.
+
+- Open-source prep: the repo is public (open core, AGPLv3). Added CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, issue/PR templates, .mailmap, and a CI secret-scan job; SharedGames is public (Apache-2.0). No live secrets were found in the full history; secret scanning and push protection are enabled.
+
+- Cycle parity boundary pins (T-cycle-parity-tp-boundary): exact-boundary cases with exactly representable numbers for take-profit (100/10%, 50/25%, 200/5% with fee-tuned floors), safety-order triggers (98.0/96.0), and stop-loss (90.0) — at / one-ulp-below / one-ulp-above on both sides, killing the take-profit `>=` mutant. Generator position ids made unique per bot.
+- Cycle parity property test (T-cycle-parity-real-state): seeded synthetic state generator (`parity/cycle_states.py`) plus a 500-case Python-vs-Rust agreement test (`parity/test_cycle_states.py`, fixed seed 20261130, corpus generated at test time, seed printed on failure). First run: 500/500 agree (buy 136, hold 208, none 275, sell 278).
+- Quant research simulator (M0): daily-only DCA/safety-order backtester under `scripts/research/quant/` (loader, strategy engine, quick_dca.py cross-check driver) with unit tests under `backend/tests/research/`, reproducing the scratch `quick_dca.py` daily results on the candle archive.
+- Quant simulator M1: multi-timeframe loader alignment, vectorized RSI/MACD/SMA/ATR indicators, adverse-first trailing take-profit, and configurable slippage (10 bps default).
+- Quant simulator M2 (research tooling only): calendar-aligned walk-forward search over the DCA genome (`scripts/research/quant/search.py`) — UTC-range folds (180d unseen tests, expanding train), train-only selection with single-shot test scoring, same-fold baselines (equal-weight buy-hold, best-of-N random by the train rule, fold BTC for regime), fork-based multiprocessing, hourly-RSI entry gate. Honest report on the daily archive (65 coins, 6 folds, 43-63 coins/fold): evolved test mean +0.24/+0.23 (two seeds) vs buy-hold -0.07 and random-rule +0.09/+0.11, train mean +1.25/+1.46 vs test +0.24/+0.23; null control (champion on driftless panel) -0.008/+0.003 — the sim no longer leaks. Verdict: NO robust edge in this archive (small margin over random, persistent train/test gap); a valid, valuable answer. Champions are now real DCA shapes (n_so 3-5, TP 4-12%, trail 1-6%) instead of the rsi-70/tight-trail exploit. MTF-hourly arm +0.23, gate still unused by most winners. (Two voided headlines on the way: +8.0 from a price/RSI window-misalignment bug in evaluate_slices, then +4.6 from a same-bar-peak trailing-stop leak that printed +2.66 on driftless walks; both fixed with non-vacuous regression tests, the null test failing on the old trail code at mean +0.127.)
+- Quant simulator M3 (research tooling only): hourly walk-forward (45d tests + 60d initial train x 6 folds; 60d tests do not fit the ~376d hourly span), 5 seeds, per-fold null control with bar-size-scaled sigma, per-config robustness (min over folds), genome-distance family clustering with common-fold rescoring, per-regime (BTC up/down/flat) and trades/coin reporting. Honest report on 157 hourly coins (90-127/fold): test mean -0.015 (spread -0.118/+0.025, consistent across seeds), vs buy-hold -0.056 and random-rule -0.017; null +0.045 at unscaled sigma but -0.002 at realistic hourly sigma (miscalibrated null, not a sim leak — verified by probe). Regime: up +0.009 (n=10), down -0.034 (n=15), flat -0.002 (n=5). Best family robust_min -0.048 (n=16, all seeds+folds); closest-to-flat family -0.005 (n=4). Verdict: NO robust edge at hourly scale either — do not change bots on this evidence. QR- proposal table posted in the room (not recommended).
+- Quant simulator M4: driftless-price null (log-mean -sigma^2/2 so E[price] is flat; sigma scaled by sqrt(bar size)), null number per family champion in the report, and the written research summary at docs/quant_research_summary.md (method, folds, results, all bug fixes, no-robust-edge conclusion, QR- status).
+- Rust cycle runner step 1 (library only, not wired into the server): read-only paper-tick (scoped snapshots in, intents out), hard refusal on any non-paper snapshot, no PgPool/exchange types in the public API by construction, mutation-hardened guards (7/7 mutants killed), golden intent run pinned. Missing market inputs (price, balance) are explicit error intents, never silent defaults.
+- Cycle parity harness (test tooling only): Python-side comparator (parity/cycle_intents.py) that runs the Python strategy evaluators on recorded states and diffs intent sets against the new gated Rust bin (backend-rs/src/bin/cycle_intents.rs, JSON snapshots/market in, intents JSON out; not wired into the server). Fixture: sandbox-shaped paper account with open position. First agreement: identical buy cascade (amount 91.66666666666667) on both sides; teeth via missing-price divergence plus mirrored-guard agreement; scope-mismatch taxonomy tests.
+- Cycle parity cases group 1 (test tooling only): recorded fixtures + asserted Python-vs-Rust intent equality for the DCA safety-order trigger (price below next SO) and the fixed take-profit sell; trades ride on positions as plain namespaces (SQLAlchemy-safe, no lazy loads); comparator teeth via missing-price divergence; each fixture names its expected action (the take-profit fixture initially yielded buy on both sides because DCA fired first — fixed by disabling DCA in its config so the sell path is exercised).
+- Cycle parity price injection (test tooling only): the comparator and the Rust cycle runner now inject the market price into signal_data["price"] per product, mirroring live pair_processor.py:303 (previously both sides silently evaluated at price 0, which made every dip-buy trigger fire). Golden intent updated to the truthful take-profit sell; teeth test asserts price 0 differs from real prices, plus a documented single-SO saturation case. The harness-side market-JSON injection was removed again so the Rust lib injection stands alone (a wrapper injection would mask a lib regression - proven by mutant).
+- Cycle parity cases-2 group A (test tooling only): trailing-stop fixture (TSL trigger at 114 vs price 113 -> sell; boundary at 116 -> TP sell instead, both sides agree), bidirectional entry-signal fixture (signal on -> buy; off -> none), short-entry fixture (short signal -> buy-side SHORT intent), two-accounts fixture (combined run equals separate runs on both sides). Runner seeds signal_data from recorded inputs plus per-product price injection; Python harness mirrors it. Mutant-proofed: removing the Rust injection makes entry/dca tests fail.
+- Cycle parity rebuild guard (test tooling only): the harness always runs `cargo build --bin cycle_intents` (incremental) instead of build-if-missing, surfaces cargo stderr on failure, and a rebuild-proof test touches the bin source and asserts the binary got newer (verified it fails when the build is skipped).
+ again so the Rust lib injection stands alone (a wrapper injection would mask a lib regression - proven by mutant: deleting the lib injection fails agreement + teeth tests).
+
+### Changed
+
+- Add a Rust base-entry and exit intent router that reuses the existing strategy
+  evaluators. This is an integration primitive; production trading remains Python.
+- Add a default-off Redis coordinator for Python and Rust market-stream public
+  REST requests, preserving each stream's existing local request owners while
+  sharing the rolling cap, request spacing, and 429 cooldown when enabled.
+
+## [rust-0.9.77] - 2026-12-06
+
+(rust-0.9.76 was tagged but its ship stopped at the parity gate on the Edit-deal config seeding; the coins/products routes and the Edit-deal change ship together as 0.9.77.)
+
+### Added
+
+- Edit deal can add grace safety orders (T-edit-deal-grace-rust): PATCH /api/positions/{id}/settings accepts add_grace_orders, bumps the position's grace count (new orders inherit the latest order's conditions), refuses to combine it with a max change or exceed the 100-order ceiling, and seeds an empty snapshot with the engine-effective config like Python v3.65.5.
+
+## [rust-0.9.76] - 2026-12-06
+
+(rust-0.9.75 was tagged but its ship rolled back at the live parity smoke on coin group ordering; the products/coins routes ship as 0.9.76 with the compare fixed.)
+
+### Fixed
+
+- Live parity tolerates unstable catalog order for /api/coins (T-coins-order-tolerance): each coin group's markets/product_ids compare as sorted lists while coin order and all other fields stay strict; unit tests pin reorder==equal, missing/extra==DIFF, and same-length-different-content==DIFF.
+
+## [rust-0.9.75] - 2026-12-06
+
+(rust-0.9.74 was tagged but its ship stopped at the parity gate before reaching production; these changes ship as 0.9.75.)
+
+### Added
+
+- GET /api/coins served by the Rust signed client (T-rust-batch-a1b): no-auth system route with Python-identical grouping/sorting, 10-minute result cache, unsupported-backend requests delegate to Python (no hard 501); parity agreement gated, live paper diff owed before ship.
+- GET /api/products served by the Rust signed client (T-rust-batch-a1): per-account client with rule-12 scoping and system fallback, shared 1h catalog cache with bypass support, tradeable-only shaping/sort identical to Python; unsupported-exchange accounts fail closed (501). Parity: sandbox shaping/scoping/validation agreement; live paper diff still owed before ship.
+- Cycle runner fail-closed refusal (T-cycle-refuse-unsupported): run_cycle emits an `error` intent (`kind: unsupported`, `detail` = the key) instead of silently deciding when a bot config carries keys the cycle flow cannot evaluate (safety_order_conditions, safety_order_overrides, minimum-mode take-profit conditions, non-bidirectional base-order conditions, non-indicator strategy types).
+
+## [rust-0.9.73] - 2026-11-30
+
+### Added
+
+- Rust batch A2 group 1: ported GET /api/positions/exit-progress/by-account (pure-DB sale-in-progress shaping, account-scoped) and GET /api/untradable-positions (fail-open catalog + per-product dead verification, mirrored caches) to backend-rs bit-exact, with parity scenarios (incl. cross-account scoping) and recorded shaping/dead-answer unit tests on both sides.
+
+## [rust-0.9.72] - 2026-11-30
+
+### Added
+
+- The Rust server now reads and saves the separate sell/buy drift thresholds for the portfolio rebalancer (`drift_over_pct`, `drift_under_pct`, with the clear flags and the effective values), matching Python v3.65.0. Without it, saving the new limits through the Rust-served settings route would not persist.
+
+## [rust-0.9.71] - 2026-11-30
+
+### Fixed
+
+- The live production check now judges portfolio prices by how much a price gap moves the portfolio total (a small holding priced from Python's up-to-one-hour-old cache no longer fails the check), keeps totals and balances strict, and prints the first differing fields when a route differs. rust-0.9.70 passed every other route (220 of 222) and was held back only by this.
+
+## [rust-0.9.70] - 2026-11-30 (tagged, activated then rolled back by the live smoke: stale Python prices on small portfolio holdings; shipped in 0.9.71)
+
+### Fixed
+
+- The live production check no longer fails on a cold Python cache: Python probes get a 120 s timeout (Rust 60 s) and each parameter source is warmed once first. This was the only thing that stopped rust-0.9.69 (all of its routes passed the full parity suite) from going live.
+
+## [rust-0.9.69] - 2026-11-29 (tagged, activated then rolled back by the live smoke: cold-cache timeout in the smoke itself; shipped in 0.9.70)
+
+### Added
+
+- The Rust backend now serves the user-level aggregate portfolio read (`GET /api/account/portfolio`), merging the caller's owned live CEX accounts (shared memberships excluded) with a paper fallback and user-keyed caches, reusing the per-account portfolio math bit-for-bit and delegating nothing (DEX accounts simply do not merge).
+
+### Fixed
+
+- The public rate-limit parity check sends its setup requests concurrently so a loaded machine can no longer push them outside the limiter's 60-second window.
+
+## [rust-0.9.68] - 2026-11-29 (tagged, never deployed: passed every gate except a load-sensitive limiter parity test; shipped in 0.9.69)
+
+### Fixed
+
+- Bots product lists follow product_id order from the junction table (deterministic and explicit); Python reads undefined heap order, so the live smoke compares product_ids unordered for that route.
+- Live parity gains a per-route volatile tolerance: dust-sweep and paper portfolio bodies allow 3% on price-derived floats (Python's 1h-cached bulk prices versus fresh Rust fetches), while live Coinbase reads stay at the tight default.
+
+## [rust-0.9.67] - 2026-11-29 (tagged, activated then rolled back by the live smoke: bots pair order and price tolerance; shipped in 0.9.68)
+
+### Fixed
+
+- Paper portfolio parity: the Rust port keeps unpriced altcoins as zero-value holdings in file order (never drops or sorts them) and prices them with one bulk catalog fetch (USD pairs, then a BTC-pair fallback) instead of one network call per coin, matching Python's `paper_valuation_service` exactly.
+- Bots product lists preserve the bot's configured pair order instead of junction index order, matching Python's `get_trading_pairs`.
+
+## [rust-0.9.66] - 2026-11-29 (tagged, activated then rolled back by the live smoke: paper-portfolio, bots-order and tolerance divergences; shipped in 0.9.67)
+
+### Fixed
+
+- The post-activation live check now finds the account ids it needs from the real accounts list (the old path returned the web app page and quietly skipped every per-account route), refuses to skip a route that must be proven live, and waits out a backend restart by the watchdog instead of failing the whole release.
+
+## [rust-0.9.65] - 2026-11-29 (tagged, activated then rolled back by the live smoke: tooling issues; shipped in 0.9.66)
+
+### Fixed
+
+- Release the certified per-account portfolio read from the Python-side pin guard: `GET /api/accounts/{account_id}/portfolio` is explicitly listed in `RELEASED_TO_RUST` and the pin tests assert the 5 remaining account-read routes stay pinned plus the released route is `rust:true` in the committed ledger.
+
+## [rust-0.9.64] - 2026-11-29 (tagged, never deployed: failed the ship gate on the pin guards; shipped in 0.9.65)
+
+### Added
+
+- The Rust backend now serves the per-account portfolio read (`GET /api/accounts/{account_id}/portfolio`), mirroring Python's holdings, PnL, and balance math bit-for-bit with the same shared file cache, and delegating unsupported account kinds (DEX, non-Coinbase CEX) to Python verbatim.
+
+## [rust-0.9.63] - 2026-11-29
+
+### Fixed
+
+- The Rust check-bot route answers a missing `bot_type` query parameter with FastAPI's 422 `missing` shape instead of a plain-text 400, matching Python exactly (caught by the live parity smoke on the rust-0.9.62 train).
+
+## [rust-0.9.62] - 2026-11-29 (tagged, deployed then rolled back by the live parity smoke; shipped in 0.9.63)
+
+### Added
+
+- The Rust backend now serves the soft-block config write (`PUT /api/positions/soft-block-config`), an owner-or-manager upsert mirroring the ORM no-op semantics.
+
+### Fixed
+
+- Test helpers that start throwaway Redis and PostgreSQL servers now retry on port races and wait for a real reply before use.
+
+## [rust-0.9.61] - 2026-11-29 (tagged, never deployed; shipped in 0.9.62)
+
+### Added
+
+- The Rust backend now serves the account toggle write (`PUT /api/accounts/{account_id}/blacklist-liquidation-settings`), owner-scoped with the accounts write permission, completing the pair with the already-ported GET.
+
+- The Rust backend now serves the pure-compute safety-order preview route (`POST /api/bots/so-condition-preview`), resolving per-order inheritance exactly like Python with no database, exchange, or auth involved.
+
+### Fixed
+
+- A flaky public rate-limit parity check now tolerates the limiter window rolling during setup.
+
+## [rust-0.9.60] - 2026-11-29 (tagged, never deployed; shipped in 0.9.62)
+
+### Added
+
+- The Rust backend now serves the read-only collapse-risk route (`GET /api/blacklist/collapse-risk`), reading the same `coin_collapse_risk` settings row as Python and matching its fail-open staleness and entry-shape behavior bit-for-bit.
+
+### Fixed
+
+- A flaky parity check on invitation rate-limit timing now tolerates a one-second boundary.
+
+## [rust-0.9.59] - 2026-11-29 (tagged, never deployed; shipped in 0.9.62)
+
+### Fixed
+
+- Tidied one Telegram send check so the Rust build passes the stricter lint gate; behavior is unchanged.
+
+## [rust-0.9.58] - 2026-11-29 (tagged, never deployed; shipped in 0.9.59)
+
+### Added
+
+- The Rust backend now serves the read-only seasonality routes (`GET /api/seasonality` and
+  `GET /api/seasonality/check-bot`), resolving the same Fear & Greed / CoinGecko ATH / BTC
+  dominance metric caches and matching the Python responses bit-for-bit. `POST /api/seasonality`
+  stays on Python.
+
+## [rust-0.9.57] - 2026-11-23
+
+### Added
+
+- The Rust backend now serves coin icons (`/api/coin-icons/{symbol}`), sharing the Python backend's icon cache
+  folder and matching its responses, including cache headers and partial-content requests, and its letter
+  fallback when an icon cannot be fetched.
+
+## [rust-0.9.56] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves the positions page summary (completed-trade stats, realized profit and loss, and
+  balances for one account), matching the Python backend, including per-account and per-user scoping and its
+  20-second cache.
+
+## [rust-0.9.55] - 2026-11-22
+
+### Changed
+
+- The live comparison that gates every Rust release now also tolerates live market prices and rolling
+  evaluation counts moving between two requests, while still failing on any change in structure or fixed fields.
+  This release also carries the market-data routes and public rate limiter first built as rust-0.9.54.
+
+## [rust-0.9.54] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves the ticker, batch prices, and the BTC and ETH price routes, matching the Python
+  backend (live market data, cached the same way).
+- The Rust backend now rate-limits its public market-data routes the same way the Python backend does (120
+  requests per minute per client address), including routes it already served.
+
+### Fixed
+
+- A failed market-price lookup was cached for five minutes for any error; now only a "not found" answer is cached,
+  as in the Python backend.
+- The Rust backend now works out a visitor's address from the proxy headers exactly as the Python backend does.
+
+## [rust-0.9.53] - 2026-11-22
+
+### Changed
+
+- The Rust backend now decides in one place whether an account is a paper account, a Coinbase account or an
+  unsupported exchange, instead of each route doing it separately. An account on an unsupported exchange can no
+  longer be quietly treated as a Coinbase account. No change to the answers for the current accounts.
+
+## [rust-0.9.52] - 2026-11-22
+
+### Added
+
+- The Rust backend now serves an account's dust-sweep settings (which small balances count as dust and what the
+  sweep would convert), matching the Python backend exactly, including per-account scoping.
+
+## [rust-0.9.51] - 2026-11-22
+
+### Changed
+
+- The live comparison that gates every Rust release now tolerates the parts of a busy production system that
+  legitimately move between two requests (new log rows, live price-derived bot numbers) while still failing on
+  any real difference in structure, identifiers or fixed fields. No change to what the Rust backend serves.
+
+## [rust-0.9.50] - 2026-11-22
+
+### Fixed
+
+- The Rust account balances route now reads tiny ETH amounts the exchange leaves out of its portfolio
+  summary from the account list instead of reporting zero, matching the Python backend.
+
+## [rust-0.9.49] - 2026-11-21
+
+### Fixed
+
+- The Rust account balances route no longer holds a briefly failed ETH balance lookup as a real zero
+  for a minute; a failed or missing lookup is now retried on the next request, like the Python backend.
+- The Rust market-data stream's request budget now heals gradually after a rate-limit response,
+  matching the Python budget.
+
 ## [v3.67.2] - 2026-12-09
 
 ### Note

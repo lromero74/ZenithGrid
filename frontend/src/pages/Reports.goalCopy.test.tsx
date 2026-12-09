@@ -304,7 +304,8 @@ describe('Reports goal copy to account', () => {
 
     renderReports()
 
-    expect(await screen.findByText('Linked · 1')).toBeInTheDocument()
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'In sync with Paper Trading')
     fireEvent.click(
       screen.getByRole('button', { name: /Unlink .* from other accounts/i }),
     )
@@ -406,7 +407,8 @@ describe('Reports schedule links', () => {
 
     renderSchedulesTab()
 
-    expect(await screen.findByText('Linked · 1')).toBeInTheDocument()
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'In sync with Paper Trading')
 
     fireEvent.click(
       screen.getByRole('button', { name: /Unlink .* from other accounts/i }),
@@ -461,8 +463,42 @@ describe('Reports manual sync to linked', () => {
 
     renderReports()
 
-    const badge = await screen.findByText('Linked · 1')
+    const badge = await screen.findByTestId('report-link-badge')
     expect(badge).toHaveAttribute('title', 'Out of sync with Paper Trading')
+  })
+
+  test('drifted goal card renders yellow chain badge, no purple pill', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL])
+
+    renderReports()
+
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'Out of sync with Paper Trading')
+    expect(badge.className).toMatch(/text-yellow-400/)
+    expect(screen.queryByText(/Linked ·/)).not.toBeInTheDocument()
+  })
+
+  test('in-sync goal card renders neutral chain badge', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([
+      { ...LINKED_GOAL, in_sync: true },
+    ])
+
+    renderReports()
+
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'In sync with Paper Trading')
+    expect(badge.className).toMatch(/text-slate-400/)
+  })
+
+  test('goal unlink hover names the linked account', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL])
+    mockReportsApi.unlinkGoal.mockResolvedValue({ ...SAMPLE_GOAL })
+
+    renderReports()
+
+    expect(
+      await screen.findByTitle('Unlink from Paper Trading'),
+    ).toBeInTheDocument()
   })
 
   test('sync button pushes to all siblings by default (paper target)', async () => {
@@ -614,8 +650,10 @@ describe('Reports schedule manual sync', () => {
 
     renderSchedulesTab()
 
-    const badges = await screen.findAllByText('Linked · 1')
+    const badges = await screen.findAllByTestId('report-link-badge')
     expect(badges[0]).toHaveAttribute('title', 'In sync with Paper Trading')
+    expect(badges[0].className).toMatch(/text-slate-400/)
+    expect(screen.queryByText(/Linked ·/)).not.toBeInTheDocument()
 
     fireEvent.click(
       screen.getAllByRole('button', { name: /Sync .* to linked accounts/i })[0],
@@ -632,5 +670,29 @@ describe('Reports schedule manual sync', () => {
         acknowledgeLiveRisk: false,
       })
     })
+  })
+
+  test('drifted schedule card renders yellow chain badge, no purple pill', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([
+      { ...LINKED_SCHEDULE, in_sync: false },
+    ])
+
+    renderSchedulesTab()
+
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'Out of sync with Paper Trading')
+    expect(badge.className).toMatch(/text-yellow-400/)
+    expect(screen.queryByText(/Linked ·/)).not.toBeInTheDocument()
+  })
+
+  test('schedule unlink hover names the linked account', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([LINKED_SCHEDULE])
+    mockReportsApi.unlinkSchedule.mockResolvedValue(LINKED_SCHEDULE)
+
+    renderSchedulesTab()
+
+    expect(
+      await screen.findByTitle('Unlink from Paper Trading'),
+    ).toBeInTheDocument()
   })
 })
