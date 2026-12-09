@@ -1,12 +1,8 @@
 {
  "summary": {
-  "routes": 402,
-  "rust": 327,
-  "verified": 327,
-  "api_routes": 401,
-  "nginx_served": 1,
-  "retires_with_python_trader": 9,
-  "portable_remaining": 65
+  "routes": 412,
+  "api_routes": 411,
+  "portable_remaining": 75
  },
  "routes": [
   {
@@ -1456,6 +1452,16 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/link-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/bots/{bot_id}/logs",
    "auth": [
@@ -1544,6 +1550,26 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "DELETE",
@@ -3179,6 +3205,16 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/reports/goals/{goal_id}/expenses",
    "auth": [
@@ -3229,6 +3265,26 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/link-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/reports/goals/{goal_id}/trend",
    "auth": [
@@ -3236,6 +3292,16 @@
    ],
    "rust": true,
    "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
    "pinned": false
   },
   {
@@ -3296,6 +3362,36 @@
    ],
    "rust": true,
    "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
    "pinned": false
   },
   {

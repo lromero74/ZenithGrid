@@ -254,6 +254,17 @@ async def _populate(url: str) -> None:
             # surface stored dynamic_max_* columns (T-rust-rebalancer-dynamic-max
             # — prod showed the toggle snapping off because the Rust GET omitted
             # them). Values mirror a live prod row (ceiling 120, floor 50).
+            # Link-group columns (migrations 115 + 116): schema.sql is a
+            # prod dump that predates them, so add idempotently here.
+            # (Same precedent as the migration 110 columns below.)
+            "ALTER TABLE reporting.report_goals "
+            "ADD COLUMN IF NOT EXISTS link_group_id character varying(64)",
+            "ALTER TABLE reporting.expense_items "
+            "ADD COLUMN IF NOT EXISTS link_group_id character varying(64)",
+            "ALTER TABLE reporting.report_schedules "
+            "ADD COLUMN IF NOT EXISTS link_group_id character varying(64)",
+            "ALTER TABLE trading.bots "
+            "ADD COLUMN IF NOT EXISTS link_group_id character varying(64)",
             # Migration 110 columns (persisted pass status): schema.sql is a
             # prod dump that predates them, so add idempotently here.
             "ALTER TABLE trading.bot_rebalancer_groups "

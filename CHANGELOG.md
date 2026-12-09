@@ -261,6 +261,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a minute; a failed or missing lookup is now retried on the next request, like the Python backend.
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
+@@@@SEP@@@@
+## [v3.67.0] - 2026-12-09
+
+### Added
+- Manual-only sync for linked bots, goals, and schedules: nothing propagates automatically anymore. Bots get a Link action (stopped, zero-balance config twin on another account), a Sync dialog (push this bot's strategy, parameters, pairs, and budget to chosen siblings — never positions, orders, trade history, P&L, or enabled state), and Unlink. Goals and schedules get Sync-to-linked buttons with the same push model. Linked items show a chain icon (yellow when configs drifted out of sync); hovering names the linked accounts and their sync state. Syncing or linking toward a live account requires explicit acknowledgment — typing the bot/goal name for paper-to-live syncs.
+- Manual-only sync for linked bots, goals, and schedules (API): `POST /bots/{id}/link-to-account`, `POST /bots/{id}/sync-to-linked`, `POST /bots/{id}/unlink`, `POST /goals/{id}/sync-to-linked` and `POST /schedules/{id}/sync-to-linked` (subset-selectable; whole config including expense items and goal links, with schedule run state recomputed rather than copied). List and detail views carry an `in_sync` drift flag with the already-present linked-account info. Any copy, link, or sync toward a non-paper (live) account now requires `acknowledge_live_risk: true`, so live configuration can never change silently.
 
 ## [v3.66.2] - 2026-12-09
 

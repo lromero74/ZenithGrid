@@ -21,6 +21,38 @@ from app.services.reports.report_schedule_timing import compute_next_run_flexibl
 from app.utils.timeutil import utcnow
 
 
+async def ensure_live_ack_for_accounts(
+    accounts: Sequence[Account], acknowledge_live_risk: bool = False,
+) -> None:
+    """Require explicit opt-in when an operation targets a non-paper (live) account.
+
+    Copy/link/sync toward a live account never happens silently: without
+    ``acknowledge_live_risk=True`` in the request body the operation is refused
+    with 400. Accounts with no paper flag set (NULL) are treated as live.
+    """
+    live_names = [a.name for a in accounts if not a.is_paper_trading]
+    if live_names and not acknowledge_live_risk:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Target includes non-paper (live) account(s) "
+                f"({', '.join(live_names)}). Pass acknowledge_live_risk=true "
+                "to confirm you understand this affects live configuration."
+            ),
+        )
+
+
+async def ensure_live_ack_for_account_ids(
+    db: AsyncSession, account_ids: Sequence[int], acknowledge_live_risk: bool = False,
+) -> None:
+    """Load accounts by ID and enforce the live-risk acknowledgement."""
+    ids = sorted({a for a in account_ids if a is not None})
+    if not ids:
+        return
+    res = await db.execute(select(Account).where(Account.id.in_(ids)))
+    await ensure_live_ack_for_accounts(list(res.scalars().all()), acknowledge_live_risk)
+
+
 def unique_copied_name(base_name: str, existing_names: Set[str], max_len: int = 200) -> str:
     """Keep base_name when unused on target account; else append ' (Copy)' / ' (Copy N)'."""
     if base_name not in existing_names:
@@ -31,6 +63,85 @@ def unique_copied_name(base_name: str, existing_names: Set[str], max_len: int = 
         if candidate not in existing_names:
             return candidate
     raise HTTPException(status_code=409, detail="Too many copies on target account")
+
+
+# ----- Manual-sync field contracts -----
+#
+# These tuples are the single source of truth for what manual sync copies AND
+# what the drift compare checks. Per-account state is NEVER listed here:
+# goal achieved_at / progress snapshots, expense savings_current_balance,
+# schedule last_run_at / next_run_at (recomputed on sync instead of copied).
+
+GOAL_SYNC_FIELDS = (
+    "name", "target_type", "target_currency", "target_value",
+    "target_balance_value", "target_profit_value", "income_period",
+    "lookback_days", "time_horizon_months", "start_date", "target_date",
+    "is_active", "expense_period", "tax_withholding_pct",
+    "expense_sort_mode", "chart_horizon", "show_minimap",
+    "minimap_threshold_days",
+)
+
+ITEM_SYNC_FIELDS = (
+    "category", "name", "amount", "frequency", "frequency_n",
+    "frequency_anchor", "due_day", "due_month", "login_url",
+    "amount_mode", "percent_of_income", "percent_basis", "is_active",
+    "sort_order", "item_type", "savings_target_amount",
+    "savings_target_date", "savings_is_recurring",
+    "savings_recurrence_months", "assumed_growth_rate_pct",
+)
+
+SCHEDULE_SYNC_FIELDS = (
+    "name", "periodicity", "schedule_type", "schedule_days",
+    "quarter_start_month", "period_window", "lookback_value",
+    "lookback_unit", "force_standard_days", "show_expense_lookahead",
+    "is_enabled", "ai_provider", "generate_ai_summary", "chart_horizon",
+    "chart_lookahead_multiplier", "show_minimap", "retention_count",
+    "retention_days",
+)
+
+
+def _normalize_recipient_key(raw) -> tuple:
+    """Normalize a stored recipient (object or plain string) to a comparable key."""
+    if isinstance(raw, dict) and "email" in raw:
+        return (str(raw["email"]), str(raw.get("color_scheme", "dark")))
+    return (str(raw), "dark")
+
+
+def compare_goal_fields(a: ReportGoal, b: ReportGoal) -> bool:
+    """Pure compare of the synced goal definition (ignores per-account state)."""
+    return all(getattr(a, f) == getattr(b, f) for f in GOAL_SYNC_FIELDS)
+
+
+def _item_config_key(item: ExpenseItem) -> tuple:
+    """Comparable config tuple for one expense item (excludes saved-so-far balance)."""
+    return tuple(getattr(item, f) for f in ITEM_SYNC_FIELDS)
+
+
+def compare_goal_items(items_a: Sequence[ExpenseItem], items_b: Sequence[ExpenseItem]) -> bool:
+    """Pure compare of two goals' expense item sets (ignores saved-so-far balances).
+
+    Items carrying a link_group_id are matched by group; ungrouped (never
+    synced, local-only) items are compared as multisets of config tuples.
+    """
+    groups_a = {i.link_group_id: i for i in items_a if i.link_group_id}
+    groups_b = {i.link_group_id: i for i in items_b if i.link_group_id}
+    if set(groups_a) != set(groups_b):
+        return False
+    for grp, item_a in groups_a.items():
+        if _item_config_key(item_a) != _item_config_key(groups_b[grp]):
+            return False
+    local_a = sorted(_item_config_key(i) for i in items_a if not i.link_group_id)
+    local_b = sorted(_item_config_key(i) for i in items_b if not i.link_group_id)
+    return local_a == local_b
+
+
+def compare_schedule_fields(a: ReportSchedule, b: ReportSchedule) -> bool:
+    """Pure compare of the synced schedule definition (ignores run state)."""
+    if any(getattr(a, f) != getattr(b, f) for f in SCHEDULE_SYNC_FIELDS):
+        return False
+    rec_a = sorted(_normalize_recipient_key(r) for r in (a.recipients or []))
+    rec_b = sorted(_normalize_recipient_key(r) for r in (b.recipients or []))
+    return rec_a == rec_b
 
 
 async def get_linked_accounts_map(
@@ -65,8 +176,13 @@ async def resolve_writable_target_accounts(
     current_user: User,
     target_account_ids: Sequence[int],
     source_account_id: Optional[int],
+    acknowledge_live_risk: bool = False,
 ) -> List[Account]:
-    """Validate target account IDs for copy/link operations (writable + active + distinct)."""
+    """Validate target account IDs for copy/link operations (writable + active + distinct).
+
+    Copy/link toward a non-paper (live) account additionally requires
+    ``acknowledge_live_risk=True`` (paper->live safety).
+    """
     ordered_ids = list(dict.fromkeys(target_account_ids))
     if not ordered_ids:
         raise HTTPException(status_code=400, detail="At least one target account ID is required")
@@ -97,6 +213,7 @@ async def resolve_writable_target_accounts(
         if not account.is_active:
             raise HTTPException(status_code=400, detail="Target account is inactive")
         accounts.append(account)
+    await ensure_live_ack_for_accounts(accounts, acknowledge_live_risk)
     return accounts
 
 
@@ -311,10 +428,80 @@ async def clone_schedule_to_account(
     return new_sched
 
 
-async def sync_linked_goal_update(db: AsyncSession, source_goal: ReportGoal) -> None:
-    """Propagate goal definition fields to sibling goals sharing source_goal.link_group_id."""
-    if not source_goal.link_group_id:
+async def sync_linked_goal_items(
+    db: AsyncSession, source_goal: ReportGoal, siblings: Sequence[ReportGoal],
+) -> None:
+    """Reconcile expense items from source_goal onto each sibling (whole-config sync).
+
+    Items matched by link_group_id are updated in place (never touching the
+    sibling's saved-so-far balance); source items missing on a sibling are
+    created with a zero balance; sibling items whose group no longer exists on
+    the source are deleted. Local-only items (no group) on either side are left
+    alone. Runs only for expenses-type goals.
+    """
+    if source_goal.target_type != "expenses" or not siblings:
         return
+    src_res = await db.execute(
+        select(ExpenseItem)
+        .where(ExpenseItem.goal_id == source_goal.id)
+        .order_by(ExpenseItem.sort_order, ExpenseItem.id)
+    )
+    src_items = list(src_res.scalars().all())
+    await _ensure_source_expense_link_groups(db, src_items)
+    source_groups = {i.link_group_id for i in src_items if i.link_group_id}
+
+    sib_ids = [s.id for s in siblings]
+    items_res = await db.execute(
+        select(ExpenseItem).where(ExpenseItem.goal_id.in_(sib_ids))
+    )
+    items_by_goal: Dict[int, List[ExpenseItem]] = {}
+    for it in items_res.scalars().all():
+        items_by_goal.setdefault(it.goal_id, []).append(it)
+
+    for sib in siblings:
+        by_group = {
+            it.link_group_id: it
+            for it in items_by_goal.get(sib.id, [])
+            if it.link_group_id
+        }
+        for item in src_items:
+            sib_item = by_group.get(item.link_group_id)
+            if sib_item is None:
+                # NOTE: savings_current_balance is per-account ("amount saved
+                # so far") — sync-created items start at zero, mirroring the
+                # old per-item expense-create propagation.
+                db.add(ExpenseItem(
+                    goal_id=sib.id,
+                    user_id=sib.user_id,
+                    link_group_id=item.link_group_id,
+                    savings_current_balance=0.0,
+                    **{f: getattr(item, f) for f in ITEM_SYNC_FIELDS},
+                ))
+            else:
+                for f in ITEM_SYNC_FIELDS:
+                    setattr(sib_item, f, getattr(item, f))
+        for grp, stale in by_group.items():
+            if grp not in source_groups:
+                await db.delete(stale)
+        await recalculate_goal_target(db, sib)
+    await db.flush()
+
+
+async def sync_linked_goal_update(
+    db: AsyncSession,
+    source_goal: ReportGoal,
+    target_goal_ids: Optional[Iterable[int]] = None,
+) -> List[ReportGoal]:
+    """Manual whole-config sync: goal definition + expense items to linked siblings.
+
+    Called ONLY from the explicit POST /goals/{id}/sync-to-linked endpoint
+    (never automatically). When target_goal_ids is given, only those siblings
+    are updated; otherwise every sibling in the link group is updated.
+    Per-account state (saved-so-far balances, progress snapshots,
+    achieved_at) is never touched. Returns the updated siblings.
+    """
+    if not source_goal.link_group_id:
+        return []
     res = await db.execute(
         select(ReportGoal).where(
             ReportGoal.link_group_id == source_goal.link_group_id,
@@ -323,31 +510,20 @@ async def sync_linked_goal_update(db: AsyncSession, source_goal: ReportGoal) -> 
         )
     )
     siblings = list(res.scalars().all())
+    if target_goal_ids is not None:
+        wanted = set(target_goal_ids)
+        siblings = [s for s in siblings if s.id in wanted]
     now = utcnow()
     for sib in siblings:
-        sib.name = source_goal.name
-        sib.target_type = source_goal.target_type
-        sib.target_currency = source_goal.target_currency
-        sib.target_value = source_goal.target_value
-        sib.target_balance_value = source_goal.target_balance_value
-        sib.target_profit_value = source_goal.target_profit_value
-        sib.income_period = source_goal.income_period
-        sib.lookback_days = source_goal.lookback_days
-        sib.time_horizon_months = source_goal.time_horizon_months
-        sib.start_date = source_goal.start_date
-        sib.target_date = source_goal.target_date
-        sib.is_active = source_goal.is_active
-        sib.expense_period = source_goal.expense_period
-        sib.tax_withholding_pct = source_goal.tax_withholding_pct
-        sib.expense_sort_mode = source_goal.expense_sort_mode
-        sib.chart_horizon = source_goal.chart_horizon
-        sib.show_minimap = source_goal.show_minimap
-        sib.minimap_threshold_days = source_goal.minimap_threshold_days
+        for f in GOAL_SYNC_FIELDS:
+            setattr(sib, f, getattr(source_goal, f))
         sib.updated_at = now
         if sib.target_type == "expenses":
             recalc = await recalculate_goal_target(db, sib)
             if recalc == 0 and source_goal.target_value > 0:
                 sib.target_value = source_goal.target_value
+    await sync_linked_goal_items(db, source_goal, siblings)
+    return siblings
 
 
 async def _get_sibling_goals(db: AsyncSession, goal: ReportGoal) -> List[ReportGoal]:
@@ -500,15 +676,35 @@ async def sync_linked_expense_reorder(
             sib_item.sort_order = order_by_group[sib_item.link_group_id]
 
 
+async def _schedule_goal_link_groups(db: AsyncSession, schedule: ReportSchedule) -> Set[str]:
+    """Return the link_group_ids of goals currently linked to a schedule."""
+    goal_ids = [link.goal_id for link in schedule.goal_links or []]
+    if not goal_ids:
+        return set()
+    res = await db.execute(
+        select(ReportGoal.link_group_id).where(
+            ReportGoal.id.in_(goal_ids),
+            ReportGoal.link_group_id.isnot(None),
+        )
+    )
+    return {row[0] for row in res.fetchall() if row[0]}
+
+
 async def sync_linked_schedule_update(
     db: AsyncSession,
     schedule: ReportSchedule,
-    prev_linked_goal_groups: Set[str],
-    new_linked_goal_groups: Optional[Set[str]],
-) -> None:
-    """Propagate schedule definition updates (and linked-goal changes) across link_group_id."""
+    target_schedule_ids: Optional[Iterable[int]] = None,
+) -> List[ReportSchedule]:
+    """Manual whole-config sync: schedule definition + goal links to linked siblings.
+
+    Called ONLY from the explicit POST /schedules/{id}/sync-to-linked
+    endpoint (never automatically). When target_schedule_ids is given, only
+    those siblings are updated; otherwise every sibling in the link group is
+    updated. Run state is never copied: last_run_at is untouched and
+    next_run_at is recomputed for each sibling. Returns the updated siblings.
+    """
     if not schedule.link_group_id:
-        return
+        return []
     res = await db.execute(
         select(ReportSchedule).where(
             ReportSchedule.link_group_id == schedule.link_group_id,
@@ -517,65 +713,59 @@ async def sync_linked_schedule_update(
         )
     )
     siblings = list(res.scalars().all())
+    if target_schedule_ids is not None:
+        wanted = set(target_schedule_ids)
+        siblings = [s for s in siblings if s.id in wanted]
+
+    new_linked_goal_groups = await _schedule_goal_link_groups(db, schedule)
     now = utcnow()
     for sib in siblings:
-        sib.name = schedule.name
-        sib.periodicity = schedule.periodicity
-        sib.schedule_type = schedule.schedule_type
-        sib.schedule_days = schedule.schedule_days
-        sib.quarter_start_month = schedule.quarter_start_month
-        sib.period_window = schedule.period_window
-        sib.lookback_value = schedule.lookback_value
-        sib.lookback_unit = schedule.lookback_unit
-        sib.force_standard_days = schedule.force_standard_days
-        sib.show_expense_lookahead = schedule.show_expense_lookahead
-        sib.is_enabled = schedule.is_enabled
+        for f in SCHEDULE_SYNC_FIELDS:
+            setattr(sib, f, getattr(schedule, f))
         sib.recipients = (
             list(schedule.recipients) if isinstance(schedule.recipients, list) else schedule.recipients
         )
-        sib.ai_provider = schedule.ai_provider
-        sib.generate_ai_summary = schedule.generate_ai_summary
-        sib.chart_horizon = schedule.chart_horizon
-        sib.chart_lookahead_multiplier = schedule.chart_lookahead_multiplier
-        sib.show_minimap = schedule.show_minimap
-        sib.retention_count = schedule.retention_count
-        sib.retention_days = schedule.retention_days
-        sib.next_run_at = schedule.next_run_at
+        # Recompute (never copy): run timing derives from definition + now,
+        # and last_run_at stays exactly as the sibling's own runs left it.
+        sib.next_run_at = compute_next_run_flexible(sib, utcnow())
         sib.updated_at = now
 
-        if new_linked_goal_groups is not None and sib.account_id is not None:
-            removed_groups = prev_linked_goal_groups - new_linked_goal_groups
-            if removed_groups:
-                rem_res = await db.execute(
-                    select(ReportGoal.id).where(
-                        ReportGoal.user_id == sib.user_id,
-                        ReportGoal.account_id == sib.account_id,
-                        ReportGoal.link_group_id.in_(removed_groups),
+        if sib.account_id is None:
+            continue
+        sib_groups = await _schedule_goal_link_groups(db, sib)
+        removed_groups = sib_groups - new_linked_goal_groups
+        if removed_groups:
+            rem_res = await db.execute(
+                select(ReportGoal.id).where(
+                    ReportGoal.user_id == sib.user_id,
+                    ReportGoal.account_id == sib.account_id,
+                    ReportGoal.link_group_id.in_(removed_groups),
+                )
+            )
+            rem_goal_ids = [r[0] for r in rem_res.fetchall()]
+            if rem_goal_ids:
+                await db.execute(
+                    delete(ReportScheduleGoal).where(
+                        ReportScheduleGoal.schedule_id == sib.id,
+                        ReportScheduleGoal.goal_id.in_(rem_goal_ids),
                     )
                 )
-                rem_goal_ids = [r[0] for r in rem_res.fetchall()]
-                if rem_goal_ids:
-                    await db.execute(
-                        delete(ReportScheduleGoal).where(
-                            ReportScheduleGoal.schedule_id == sib.id,
-                            ReportScheduleGoal.goal_id.in_(rem_goal_ids),
-                        )
-                    )
-            if new_linked_goal_groups:
-                add_res = await db.execute(
-                    select(ReportGoal.id).where(
-                        ReportGoal.user_id == sib.user_id,
-                        ReportGoal.account_id == sib.account_id,
-                        ReportGoal.link_group_id.in_(new_linked_goal_groups),
-                    )
+        if new_linked_goal_groups:
+            add_res = await db.execute(
+                select(ReportGoal.id).where(
+                    ReportGoal.user_id == sib.user_id,
+                    ReportGoal.account_id == sib.account_id,
+                    ReportGoal.link_group_id.in_(new_linked_goal_groups),
                 )
-                existing_links_res = await db.execute(
-                    select(ReportScheduleGoal.goal_id).where(ReportScheduleGoal.schedule_id == sib.id)
-                )
-                existing_link_ids = {r[0] for r in existing_links_res.fetchall()}
-                for (gid,) in add_res.fetchall():
-                    if gid not in existing_link_ids:
-                        db.add(ReportScheduleGoal(schedule_id=sib.id, goal_id=gid))
+            )
+            existing_links_res = await db.execute(
+                select(ReportScheduleGoal.goal_id).where(ReportScheduleGoal.schedule_id == sib.id)
+            )
+            existing_link_ids = {r[0] for r in existing_links_res.fetchall()}
+            for (gid,) in add_res.fetchall():
+                if gid not in existing_link_ids:
+                    db.add(ReportScheduleGoal(schedule_id=sib.id, goal_id=gid))
+    return siblings
 
 
 async def cleanup_singleton_goal_group(db: AsyncSession, link_group_id: Optional[str]) -> None:
@@ -624,3 +814,104 @@ async def unlink_schedule(db: AsyncSession, schedule: ReportSchedule) -> None:
     schedule.link_group_id = None
     await db.flush()
     await cleanup_singleton_schedule_group(db, old_group)
+
+
+async def goals_in_sync_map(
+    db: AsyncSession, goals: Sequence[ReportGoal],
+) -> Dict[int, bool]:
+    """Map each goal ID to whether it matches every linked sibling.
+
+    Compares the synced definition (GOAL_SYNC_FIELDS) and the full expense
+    item set, ignoring per-account state. Ungrouped goals are trivially in
+    sync. Siblings and their items are batch-loaded (two queries total, no
+    N+1), and — like every other query here — scoped to the same owner via
+    (user_id, link_group_id).
+    """
+    result: Dict[int, bool] = {g.id: True for g in goals if not g.link_group_id}
+    grouped = [g for g in goals if g.link_group_id]
+    if not grouped:
+        return result
+    pairs = {(g.user_id, g.link_group_id) for g in grouped}
+    user_ids = {u for u, _ in pairs}
+    group_ids = {grp for _, grp in pairs}
+    sib_res = await db.execute(
+        select(ReportGoal).where(
+            ReportGoal.user_id.in_(user_ids),
+            ReportGoal.link_group_id.in_(group_ids),
+        )
+    )
+    all_goals = list(sib_res.scalars().all())
+    by_group: Dict[tuple, List[ReportGoal]] = {}
+    for row in all_goals:
+        by_group.setdefault((row.user_id, row.link_group_id), []).append(row)
+    items_res = await db.execute(
+        select(ExpenseItem).where(
+            ExpenseItem.goal_id.in_([row.id for row in all_goals])
+        )
+    )
+    items_by_goal: Dict[int, List[ExpenseItem]] = {}
+    for it in items_res.scalars().all():
+        items_by_goal.setdefault(it.goal_id, []).append(it)
+    for goal in grouped:
+        others = [s for s in by_group.get((goal.user_id, goal.link_group_id), []) if s.id != goal.id]
+        goal_items = items_by_goal.get(goal.id, [])
+        result[goal.id] = all(
+            compare_goal_fields(goal, sib)
+            and compare_goal_items(goal_items, items_by_goal.get(sib.id, []))
+            for sib in others
+        )
+    return result
+
+
+async def schedules_in_sync_map(
+    db: AsyncSession, schedules: Sequence[ReportSchedule],
+) -> Dict[int, bool]:
+    """Map each schedule ID to whether it matches every linked sibling.
+
+    Compares the synced definition (SCHEDULE_SYNC_FIELDS + recipients) and
+    the linked-goal set (by goal link_group_id, falling back to goal name
+    for unlinked goals). Siblings and goal links are batch-loaded (two
+    queries total). Run state (last_run_at/next_run_at) is ignored.
+    """
+    result: Dict[int, bool] = {s.id: True for s in schedules if not s.link_group_id}
+    grouped = [s for s in schedules if s.link_group_id]
+    if not grouped:
+        return result
+    pairs = {(s.user_id, s.link_group_id) for s in grouped}
+    user_ids = {u for u, _ in pairs}
+    group_ids = {grp for _, grp in pairs}
+    sib_res = await db.execute(
+        select(ReportSchedule).where(
+            ReportSchedule.user_id.in_(user_ids),
+            ReportSchedule.link_group_id.in_(group_ids),
+        )
+    )
+    all_scheds = list(sib_res.scalars().all())
+    by_group: Dict[tuple, List[ReportSchedule]] = {}
+    for row in all_scheds:
+        by_group.setdefault((row.user_id, row.link_group_id), []).append(row)
+    link_res = await db.execute(
+        select(
+            ReportScheduleGoal.schedule_id,
+            ReportGoal.link_group_id,
+            ReportGoal.name,
+        )
+        .join(ReportGoal, ReportGoal.id == ReportScheduleGoal.goal_id)
+        .where(ReportScheduleGoal.schedule_id.in_([s.id for s in all_scheds]))
+    )
+    goal_keys: Dict[int, List[tuple]] = {}
+    for sched_id, grp, name in link_res.fetchall():
+        goal_keys.setdefault(sched_id, []).append((grp or "", name or ""))
+
+    def _key(sched: ReportSchedule) -> tuple:
+        return (
+            tuple(getattr(sched, f) for f in SCHEDULE_SYNC_FIELDS),
+            tuple(sorted(_normalize_recipient_key(r) for r in (sched.recipients or []))),
+            tuple(sorted(goal_keys.get(sched.id, []))),
+        )
+
+    for sched in grouped:
+        others = [s for s in by_group.get((sched.user_id, sched.link_group_id), []) if s.id != sched.id]
+        own_key = _key(sched)
+        result[sched.id] = all(_key(sib) == own_key for sib in others)
+    return result

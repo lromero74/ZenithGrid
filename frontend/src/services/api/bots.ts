@@ -179,6 +179,22 @@ export const botsApi = {
     api.post<Bot>(`/bots/${id}/clone`).then((res) => res.data),
   copyToAccount: (id: number, targetAccountId: number) =>
     api.post<Bot>(`/bots/${id}/copy-to-account?target_account_id=${targetAccountId}`).then((res) => res.data),
+  linkBotToAccount: (id: number, targetAccountId: number, acknowledgeLiveRisk = false) =>
+    api.post<Bot>(`/bots/${id}/link-to-account`, {
+      target_account_id: targetAccountId,
+      acknowledge_live_risk: acknowledgeLiveRisk,
+    }).then((res) => res.data),
+  syncBotToLinked: (
+    id: number,
+    opts: { targetBotId?: number; targetAccountId?: number; acknowledgeLiveRisk?: boolean } = {},
+  ) =>
+    api.post<Bot & { synced_bot_ids?: number[] }>(`/bots/${id}/sync-to-linked`, {
+      target_bot_id: opts.targetBotId ?? null,
+      target_account_id: opts.targetAccountId ?? null,
+      acknowledge_live_risk: opts.acknowledgeLiveRisk ?? false,
+    }).then((res) => res.data),
+  unlinkBot: (id: number) =>
+    api.post<Bot>(`/bots/${id}/unlink`).then((res) => res.data),
   getStats: (id: number) =>
     api.get<BotStats>(`/bots/${id}/stats`).then((res) => res.data),
   getLogs: (id: number, limit = 50, offset = 0, productId?: string, since?: string) => {
