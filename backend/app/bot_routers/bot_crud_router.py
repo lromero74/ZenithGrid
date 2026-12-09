@@ -13,8 +13,21 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import case, delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services.bots.bot_link_service import (
+    bots_in_sync_map,
+    clone_bot_to_account as clone_bot_to_link_account,
+    resolve_bot_sync_targets,
+    sync_bot_config,
+    unlink_bot as unlink_bot_service,
+)
+from app.services.reports.report_link_service import (
+    ensure_live_ack_for_accounts,
+    get_linked_accounts_map,
+)
 
 from app.bot_routers.schemas import BotCreate, BotResponse, BotStats, BotUpdate
 from app.database import get_db
@@ -354,6 +367,10 @@ async def list_bots(
     bots = result.scalars().all()
     bot_account_ids = {b.account_id for b in bots if b.account_id is not None}
 
+    # Manual-sync link status (batch-loaded: two extra queries only when groups exist).
+    bot_link_map = await get_linked_accounts_map(db, Bot, bots)
+    bot_sync_map = await bots_in_sync_map(db, bots)
+
     # Initialize exchange client for budget calculations (from database)
     try:
         coinbase = await get_coinbase_from_db(db, user_id=current_user.id)
@@ -387,6 +404,9 @@ async def list_bots(
             response.open_positions_count = open_count
             response.total_positions_count = total_count
             response.quote_currency = bot.get_quote_currency()
+            response.link_group_id = bot.link_group_id
+            response.linked_account_ids = bot_link_map.get(bot.id, [])
+            response.in_sync = bot_sync_map.get(bot.id, True)
             sanitize_bot_response(response, bot, reveal_secret=False)
             bot_responses.append(response)
         return bot_responses
@@ -440,6 +460,9 @@ async def list_bots(
         )
 
         bot_response = BotResponse.model_validate(bot)
+        bot_response.link_group_id = bot.link_group_id
+        bot_response.linked_account_ids = bot_link_map.get(bot.id, [])
+        bot_response.in_sync = bot_sync_map.get(bot.id, True)
         bot_response.open_positions_count = len(open_positions)
         bot_response.total_positions_count = len(all_positions)
         bot_response.closed_positions_count = len(closed_positions)
@@ -494,6 +517,9 @@ async def get_bot(
     bot_response.open_positions_count = open_count
     bot_response.total_positions_count = total_count
     bot_response.quote_currency = bot.get_quote_currency()
+    bot_response.link_group_id = bot.link_group_id
+    bot_response.linked_account_ids = (await get_linked_accounts_map(db, Bot, [bot])).get(bot.id, [])
+    bot_response.in_sync = (await bots_in_sync_map(db, [bot])).get(bot.id, True)
     sanitize_bot_response(bot_response, bot, reveal_secret=False)
 
     return bot_response
@@ -989,6 +1015,137 @@ async def copy_bot_to_account(
     bot_response = BotResponse.model_validate(copied_bot)
     sanitize_bot_response(bot_response, copied_bot, reveal_secret=False)
     return bot_response
+
+
+class BotLinkRequest(BaseModel):
+    target_account_id: int
+    acknowledge_live_risk: bool = False
+
+
+class BotSyncRequest(BaseModel):
+    target_bot_id: Optional[int] = None
+    target_account_id: Optional[int] = None
+    acknowledge_live_risk: bool = False
+
+
+async def _bot_link_response(
+    db: AsyncSession, bot: Bot, *, reveal_secret: bool = False,
+    synced_bot_ids: Optional[List[int]] = None,
+) -> dict:
+    """Serialize a bot with its manual-sync link status (link group + drift)."""
+    response = BotResponse.model_validate(bot)
+    response.link_group_id = bot.link_group_id
+    response.linked_account_ids = (
+        await get_linked_accounts_map(db, Bot, [bot])
+    ).get(bot.id, [])
+    response.in_sync = (await bots_in_sync_map(db, [bot])).get(bot.id, True)
+    sanitize_bot_response(response, bot, reveal_secret=reveal_secret)
+    data = response.model_dump(mode="json")
+    if synced_bot_ids is not None:
+        data["synced_bot_ids"] = synced_bot_ids
+    return data
+
+
+@router.post("/{bot_id}/link-to-account", status_code=201)
+async def link_bot_to_account(
+    bot_id: int,
+    body: BotLinkRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.BOTS_WRITE)),
+):
+    """Create a linked config twin of a bot on another account.
+
+    The twin starts stopped with zero reserved balances, copies strategy,
+    parameters, pairs, and budget settings, and shares the source's
+    link_group_id for later manual sync. Sync toward a non-paper (live)
+    account requires acknowledge_live_risk=true.
+    """
+    query = select(Bot).where(Bot.id == bot_id, await bot_write_filter(db, current_user.id))
+    result = await db.execute(query)
+    source_bot = result.scalars().first()
+    if not source_bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    account_query = select(Account).where(
+        Account.id == body.target_account_id,
+        manager_accounts_filter(current_user.id),
+    )
+    account_result = await db.execute(account_query)
+    target_account = account_result.scalars().first()
+    if not target_account:
+        raise HTTPException(status_code=404, detail="Target account not found or not accessible")
+    if source_bot.account_id is not None and target_account.id == source_bot.account_id:
+        raise HTTPException(
+            status_code=400, detail="Target account must be different from source account"
+        )
+    if not target_account.is_active:
+        raise HTTPException(status_code=400, detail="Target account is inactive")
+    await ensure_live_ack_for_accounts([target_account], body.acknowledge_live_risk)
+
+    write_uid = target_account.user_id if target_account.user_id is not None else current_user.id
+    new_bot = await clone_bot_to_link_account(
+        db, source_bot, target_account, write_uid, link=True,
+    )
+    await db.commit()
+    await db.refresh(new_bot)
+
+    logger.info(f"Linked bot {bot_id} to account {target_account.id} as bot {new_bot.id}")
+    return await _bot_link_response(db, new_bot, reveal_secret=True)
+
+
+@router.post("/{bot_id}/sync-to-linked")
+async def sync_bot_to_linked(
+    bot_id: int,
+    body: BotSyncRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.BOTS_WRITE)),
+):
+    """Manually push this bot's config to linked siblings (config only, never trades).
+
+    Default: every sibling in the link group. Narrow with target_bot_id or
+    target_account_id. Sync toward a non-paper (live) account requires
+    acknowledge_live_risk=true. Enabled/paused state, positions, orders,
+    balances, and runtime fields are never touched.
+    """
+    query = select(Bot).where(Bot.id == bot_id, await bot_write_filter(db, current_user.id))
+    result = await db.execute(query)
+    source_bot = result.scalars().first()
+    if not source_bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    targets = await resolve_bot_sync_targets(
+        db,
+        current_user,
+        source_bot,
+        target_bot_id=body.target_bot_id,
+        target_account_id=body.target_account_id,
+        acknowledge_live_risk=body.acknowledge_live_risk,
+    )
+    synced = await sync_bot_config(db, source_bot, [t.id for t in targets])
+    await db.commit()
+    await db.refresh(source_bot)
+    return await _bot_link_response(
+        db, source_bot, synced_bot_ids=[s.id for s in synced],
+    )
+
+
+@router.post("/{bot_id}/unlink")
+async def unlink_bot_endpoint(
+    bot_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.BOTS_WRITE)),
+):
+    """Detach a bot from its link group (siblings are untouched)."""
+    query = select(Bot).where(Bot.id == bot_id, await bot_write_filter(db, current_user.id))
+    result = await db.execute(query)
+    source_bot = result.scalars().first()
+    if not source_bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    await unlink_bot_service(db, source_bot)
+    await db.commit()
+    await db.refresh(source_bot)
+    return await _bot_link_response(db, source_bot)
 
 
 @router.get("/{bot_id}/stats", response_model=BotStats)

@@ -1,10 +1,12 @@
 {
  "summary": {
-  "routes": 402,
-  "rust": 306,
-  "verified": 306,
-  "api_routes": 401,
-  "nginx_served": 1
+  "routes": 412,
+  "rust": 327,
+  "verified": 327,
+  "api_routes": 411,
+  "nginx_served": 1,
+  "retires_with_python_trader": 9,
+  "portable_remaining": 75
  },
  "routes": [
   {
@@ -101,8 +103,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -211,8 +213,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -221,8 +223,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -251,8 +253,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -301,8 +303,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -1211,8 +1213,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -1329,8 +1331,8 @@
    "method": "POST",
    "path": "/api/bots/so-condition-preview",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -1454,6 +1456,16 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/link-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/bots/{bot_id}/logs",
    "auth": [
@@ -1542,6 +1554,26 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/bots/{bot_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "DELETE",
@@ -1801,16 +1833,16 @@
    "method": "GET",
    "path": "/api/coin-icons/{symbol}",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
    "method": "GET",
    "path": "/api/coins",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -1821,7 +1853,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -2165,16 +2198,16 @@
    "method": "GET",
    "path": "/api/market/btc-usd-price",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
    "method": "GET",
    "path": "/api/market/eth-usd-price",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2185,7 +2218,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -2195,7 +2229,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -2763,8 +2798,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2783,8 +2818,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2793,8 +2828,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -2863,8 +2898,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3031,8 +3066,8 @@
    "method": "GET",
    "path": "/api/prices/batch",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3049,8 +3084,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3174,6 +3209,16 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/reports/goals/{goal_id}/expenses",
    "auth": [
@@ -3224,6 +3269,26 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/link-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "GET",
    "path": "/api/reports/goals/{goal_id}/trend",
    "auth": [
@@ -3231,6 +3296,16 @@
    ],
    "rust": true,
    "covered": true,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/goals/{goal_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
    "pinned": false
   },
   {
@@ -3294,6 +3369,36 @@
    "pinned": false
   },
   {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/sync-to-linked",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "POST",
+   "path": "/api/reports/schedules/{schedule_id}/unlink",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "DELETE",
    "path": "/api/reports/{report_id}",
    "auth": [
@@ -3329,8 +3434,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3349,8 +3454,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3526,7 +3631,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3556,7 +3662,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3566,7 +3673,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -3576,7 +3684,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "POST",
@@ -3586,7 +3695,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "GET",
@@ -3596,7 +3706,8 @@
    ],
    "rust": false,
    "covered": false,
-   "pinned": false
+   "pinned": false,
+   "retires_with": "python-trader"
   },
   {
    "method": "DELETE",
@@ -3720,8 +3831,8 @@
    "method": "GET",
    "path": "/api/ticker/{product_id}",
    "auth": [],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {
@@ -3900,8 +4011,8 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": false,
-   "covered": false,
+   "rust": true,
+   "covered": true,
    "pinned": false
   },
   {

@@ -1249,14 +1249,18 @@ class TestCopyGoalToAccount:
         dst_acct = await _make_account(db_session, user.id, name="Paper")
         goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Freedom")
 
+        ack = GoalCopyRequest(acknowledge_live_risk=True)
         first = await copy_goal_to_account(
-            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+            goal_id=goal.id, target_account_id=dst_acct.id, body=ack,
+            db=db_session, current_user=user,
         )
         second = await copy_goal_to_account(
-            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+            goal_id=goal.id, target_account_id=dst_acct.id, body=ack,
+            db=db_session, current_user=user,
         )
         third = await copy_goal_to_account(
-            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+            goal_id=goal.id, target_account_id=dst_acct.id, body=ack,
+            db=db_session, current_user=user,
         )
 
         assert first["name"] == "Freedom"
@@ -1272,11 +1276,14 @@ class TestCopyGoalToAccount:
         long_name = "A" * 200
         goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name=long_name)
 
+        ack = GoalCopyRequest(acknowledge_live_risk=True)
         first = await copy_goal_to_account(
-            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+            goal_id=goal.id, target_account_id=dst_acct.id, body=ack,
+            db=db_session, current_user=user,
         )
         second = await copy_goal_to_account(
-            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+            goal_id=goal.id, target_account_id=dst_acct.id, body=ack,
+            db=db_session, current_user=user,
         )
         assert first["name"] == long_name
         assert len(second["name"]) <= 200
@@ -1390,7 +1397,7 @@ class TestCopyGoalToAccount:
         copied = await copy_goal_to_account(
             goal_id=goal.id,
             target_account_id=dst_acct.id,
-            body=GoalCopyRequest(include_schedules=True),
+            body=GoalCopyRequest(include_schedules=True, acknowledge_live_risk=True),
             db=db_session,
             current_user=user,
         )
@@ -1434,7 +1441,7 @@ class TestCopyGoalToAccount:
         copied = await copy_goal_to_account(
             goal_id=goal.id,
             target_account_id=dst_acct.id,
-            body=GoalCopyRequest(schedule_ids=[s1.id]),
+            body=GoalCopyRequest(schedule_ids=[s1.id], acknowledge_live_risk=True),
             db=db_session,
             current_user=user,
         )
@@ -1456,7 +1463,9 @@ class TestCopyGoalToAccount:
             await copy_goal_to_account(
                 goal_id=goal.id,
                 target_account_id=dst_acct.id,
-                body=GoalCopyRequest(schedule_ids=[unrelated.id]),
+                body=GoalCopyRequest(
+                    schedule_ids=[unrelated.id], acknowledge_live_risk=True,
+                ),
                 db=db_session,
                 current_user=user,
             )
@@ -1468,8 +1477,9 @@ class TestLinkedGoalBalanceIsPerAccount:
 
     @pytest.mark.asyncio
     async def test_linked_clone_and_sync_ignore_balance(self, db_session):
-        """Link clone shares link_group_id; expense create/update sync everything but balance."""
+        """Manual-only sync: expense create/update stay local; sync carries everything but balance."""
         from sqlalchemy import select
+        from app.routers.reports_crud_router import GoalSyncRequest, sync_goal_to_linked
         from app.routers.reports_generation_router import (
             ExpenseItemCreate,
             ExpenseItemUpdate,
@@ -1485,13 +1495,27 @@ class TestLinkedGoalBalanceIsPerAccount:
             target_type="expenses", target_value=1.0,
         )
 
+        # dst is a live (non-paper) account: linking requires the risk acknowledgement.
+        with pytest.raises(HTTPException) as exc_info:
+            await copy_goal_to_account(
+                goal_id=goal.id,
+                body=GoalCopyRequest(target_account_ids=[dst_acct.id], link=True),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+
         copied = await copy_goal_to_account(
             goal_id=goal.id,
-            body=GoalCopyRequest(target_account_ids=[dst_acct.id], link=True),
+            body=GoalCopyRequest(
+                target_account_ids=[dst_acct.id], link=True,
+                acknowledge_live_risk=True,
+            ),
             db=db_session,
             current_user=user,
         )
         assert copied["link_group_id"] is not None
+        assert copied["in_sync"] is True
         clone_id = copied["id"]
 
         item = await create_expense_item(
@@ -1505,16 +1529,38 @@ class TestLinkedGoalBalanceIsPerAccount:
             current_user=user,
         )
 
+        # Nothing propagates automatically.
+        sib_items = (await db_session.execute(
+            select(ExpenseItem).where(ExpenseItem.goal_id == clone_id)
+        )).scalars().all()
+        assert sib_items == []
+
+        # Manual sync creates the sibling item with a zero balance.
+        await sync_goal_to_linked(
+            goal_id=goal.id,
+            body=GoalSyncRequest(acknowledge_live_risk=True),
+            db=db_session,
+            current_user=user,
+        )
         sib_items = (await db_session.execute(
             select(ExpenseItem).where(ExpenseItem.goal_id == clone_id)
         )).scalars().all()
         assert len(sib_items) == 1
         assert (sib_items[0].savings_current_balance or 0.0) == pytest.approx(0.0)
 
+        # Update stays local; the next manual sync carries the definition but not the balance.
         await update_expense_item(
             goal_id=goal.id,
             item_id=item["id"],
             body=ExpenseItemUpdate(name="Rainy Day Fund", savings_current_balance=500.0),
+            db=db_session,
+            current_user=user,
+        )
+        await db_session.refresh(sib_items[0])
+        assert sib_items[0].name == "Emergency Fund"
+        await sync_goal_to_linked(
+            goal_id=goal.id,
+            body=GoalSyncRequest(acknowledge_live_risk=True),
             db=db_session,
             current_user=user,
         )

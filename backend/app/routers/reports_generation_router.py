@@ -462,8 +462,9 @@ async def create_expense_item(
     await db.flush()
 
     await recalculate_goal_target(db, goal)
-    from app.services.reports.report_link_service import sync_linked_expense_create
-    await sync_linked_expense_create(db, goal, item)
+    # Manual-only sync: expense changes never propagate automatically. The
+    # whole goal config (definition + items) syncs solely through
+    # POST /goals/{goal_id}/sync-to-linked.
     await db.commit()
     await db.refresh(item)
     return _expense_item_to_dict(item, goal.expense_period)
@@ -499,8 +500,6 @@ async def reorder_expense_items(
     for idx, item_id in enumerate(body.item_ids):
         items_by_id[item_id].sort_order = idx
 
-    from app.services.reports.report_link_service import sync_linked_expense_reorder
-    await sync_linked_expense_reorder(db, goal, [items_by_id[i] for i in body.item_ids])
     await db.commit()
     return {"detail": "Expense items reordered", "count": len(body.item_ids)}
 
@@ -543,8 +542,6 @@ async def update_expense_item(
         setattr(item, key, value)
     item.updated_at = utcnow()
 
-    from app.services.reports.report_link_service import sync_linked_expense_update
-    await sync_linked_expense_update(db, goal, item)
     await recalculate_goal_target(db, goal)
     await db.commit()
     await db.refresh(item)
@@ -572,11 +569,8 @@ async def delete_expense_item(
     if not item:
         raise HTTPException(status_code=404, detail="Expense item not found")
 
-    deleted_group = item.link_group_id
     await db.delete(item)
     await recalculate_goal_target(db, goal)
-    from app.services.reports.report_link_service import sync_linked_expense_delete
-    await sync_linked_expense_delete(db, goal, deleted_group)
     await db.commit()
     return {"detail": "Expense item deleted"}
 
