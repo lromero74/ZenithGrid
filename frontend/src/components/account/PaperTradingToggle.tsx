@@ -26,8 +26,14 @@ export function PaperTradingToggle() {
     }
   }, [selectedAccount])
 
-  const paperAccount = accounts.find((acc) => acc.is_paper_trading)
-  const liveAccount = accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading)
+  // Prefer owned accounts over shared ones (a shared paper account sorts before an
+  // owned one in backend order); fall back to any match so shared-only users keep access.
+  const paperAccount = accounts.find((acc) => acc.is_paper_trading && !acc.membership_role)
+    ?? accounts.find((acc) => acc.is_paper_trading)
+  const liveAccount = accounts.find(
+      (acc) => acc.type === 'cex' && !acc.is_paper_trading && !acc.membership_role,
+    )
+    ?? accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading)
   const hasLiveAccount = !!liveAccount
   const isLiveRestricted = isLiveAccountAccessRestricted(user)
 
@@ -52,8 +58,16 @@ export function PaperTradingToggle() {
         console.error('No paper trading account found')
       }
     } else {
-      // Switch back to default CEX account (or first non-paper CEX account)
-      const cexAccount = accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading && acc.is_default)
+      // Switch back to default CEX account (or first non-paper CEX account),
+      // preferring owned accounts over shared ones at each step
+      const cexAccount = accounts.find(
+          (acc) => acc.type === 'cex' && !acc.is_paper_trading && acc.is_default
+            && !acc.membership_role,
+        )
+        || accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading && acc.is_default)
+        || accounts.find(
+          (acc) => acc.type === 'cex' && !acc.is_paper_trading && !acc.membership_role,
+        )
         || accounts.find((acc) => acc.type === 'cex' && !acc.is_paper_trading)
 
       if (cexAccount) {

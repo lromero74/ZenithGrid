@@ -33,7 +33,10 @@ export function getCopyTargetAccounts(
       candidates.find((acc) => acc.type === 'cex' && !acc.is_paper_trading) ??
       null
   } else {
-    pairedTarget = candidates.find((acc) => acc.is_paper_trading) ?? null
+    // Prefer an owned paper account over a shared (manager-role) one; fall back to any
+    // paper account so manager-only users still get a target.
+    pairedTarget = candidates.find((acc) => acc.is_paper_trading && !acc.membership_role)
+      ?? candidates.find((acc) => acc.is_paper_trading) ?? null
   }
 
   const targets = pairedTarget
