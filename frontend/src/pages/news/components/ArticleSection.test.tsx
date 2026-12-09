@@ -2,6 +2,7 @@ import { beforeEach, describe, test, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ArticleSection } from './ArticleSection'
+import { NEWS_CATEGORIES } from '../../../types/newsTypes'
 import type { NewsItem, NewsResponse } from '../../../types/newsTypes'
 
 const readerState = vi.hoisted(() => ({
@@ -98,6 +99,67 @@ describe('ArticleSection mobile targets', () => {
     readerState.currentArticle = { url: article.url, title: article.title }
     renderSection()
     expect(screen.getByTitle('Scroll to currently reading article').className).toContain('min-h-11')
+  })
+})
+
+describe('ArticleSection empty-selection parity', () => {
+  const emptyNewsData: NewsResponse = {
+    ...newsData,
+    news: [],
+    total_items: 0,
+    total_pages: 1,
+  }
+
+  function renderEmptySelection() {
+    return render(
+      <ArticleSection
+        newsData={emptyNewsData}
+        paginatedNews={[]}
+        selectedCategories={new Set()}
+        toggleCategory={vi.fn()}
+        toggleAllCategories={vi.fn()}
+        allCategoriesSelected={false}
+        selectedSources={new Set()}
+        toggleSource={vi.fn()}
+        toggleAllSources={vi.fn()}
+        allSourcesSelected={false}
+        seenFilter="all"
+        currentPage={1}
+        setCurrentPage={vi.fn()}
+        totalPages={1}
+        totalFilteredItems={0}
+        pageSize={50}
+        markSeen={vi.fn()}
+        findArticle={vi.fn()}
+      />,
+    )
+  }
+
+  test('shows the full source list when no sources are selected', () => {
+    renderEmptySelection()
+
+    // Source pills stay visible so the user can pick a handful back.
+    // (Both filter rows render an "All" toggle, so expect two of them.)
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'All' })).toHaveLength(2)
+  })
+
+  test('matches categories: empty selection keeps every option visible', () => {
+    renderEmptySelection()
+
+    // Categories render from the NEWS_CATEGORIES constant regardless of
+    // selection; sources must behave the same way.
+    NEWS_CATEGORIES.forEach((category) => {
+      expect(screen.getByRole('button', { name: category })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+  })
+
+  test('empty grid still offers Show all sources', () => {
+    renderEmptySelection()
+
+    expect(screen.getByText('No news articles found')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all sources' })).toBeInTheDocument()
   })
 })
 
