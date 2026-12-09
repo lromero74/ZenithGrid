@@ -28,14 +28,18 @@ from fastapi import HTTPException
 from app.auth.dependencies import Perm
 from app.models import (
     Account,
+    AccountMembership,
     AIProviderCredential,
+    ExpenseItem,
     Report,
     ReportGoal,
     ReportSchedule,
+    ReportScheduleGoal,
     User,
 )
 from app.routers.reports_crud_router import (
     BulkDeleteRequest,
+    GoalCopyRequest,
     GoalCreate,
     GoalUpdate,
     ScheduleCreate,
@@ -47,6 +51,7 @@ from app.routers.reports_crud_router import (
     _resolve_write_user_id,
     _schedule_to_dict,
     bulk_delete_reports,
+    copy_goal_to_account,
     create_goal,
     delete_goal,
     delete_report,
@@ -575,7 +580,7 @@ class TestDeleteGoal:
         result = await delete_goal(
             goal_id=goal.id, db=db_session, current_user=user,
         )
-        assert result == {"detail": "Goal deleted"}
+        assert result == {"detail": "Goal deleted", "deleted_linked_ids": []}
 
     @pytest.mark.asyncio
     async def test_other_user_cannot_delete(self, db_session):
@@ -716,7 +721,7 @@ class TestDeleteSchedule:
         result = await delete_schedule(
             schedule_id=schedule.id, db=db_session, current_user=user,
         )
-        assert result == {"detail": "Schedule deleted"}
+        assert result == {"detail": "Schedule deleted", "deleted_linked_ids": []}
 
     @pytest.mark.asyncio
     async def test_other_user_gets_403(self, db_session):
@@ -1107,3 +1112,559 @@ class TestRBACAnnotations:
     def test_list_goals_uses_get_current_user(self):
         inner = self._get_inner(list_goals)
         assert "require_permission" not in inner.__qualname__
+
+    def test_copy_goal_to_account_requires_reports_write(self):
+        inner = self._get_inner(copy_goal_to_account)
+        assert "require_permission" in inner.__qualname__
+        assert str(Perm.REPORTS_WRITE) in self._get_perms(inner)
+
+
+# ---------------------------------------------------------------------------
+# copy_goal_to_account tests
+# ---------------------------------------------------------------------------
+
+
+class TestCopyGoalToAccount:
+    """Tests for POST /api/reports/goals/{goal_id}/copy-to-account."""
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_copies_fields_and_clears_achieved_at(self, db_session):
+        """Happy path: copying a balance goal preserves config on target account."""
+        user = await _make_user(db_session, "copy_goal_happy@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Coinbase")
+        dst_acct = Account(
+            user_id=user.id, name="Paper Trading", type="cex",
+            exchange="paper", is_paper_trading=True, is_active=True,
+        )
+        db_session.add(dst_acct)
+        await db_session.flush()
+
+        goal = await _make_goal(
+            db_session, user.id, account_id=src_acct.id,
+            name="Reach 1 BTC", target_type="balance", target_currency="BTC",
+            target_value=1.0, time_horizon_months=24,
+        )
+        goal.achieved_at = utcnow()
+        goal.chart_horizon = "full"
+        goal.show_minimap = False
+        goal.minimap_threshold_days = 60
+        await db_session.flush()
+
+        copied = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id,
+            db=db_session, current_user=user,
+        )
+
+        assert copied["id"] != goal.id
+        assert copied["account_id"] == dst_acct.id
+        assert copied["name"] == "Reach 1 BTC"
+        assert copied["target_type"] == "balance"
+        assert copied["target_currency"] == "BTC"
+        assert copied["target_value"] == pytest.approx(1.0)
+        assert copied["time_horizon_months"] == 24
+        assert copied["achieved_at"] is None
+        assert copied["chart_horizon"] == "full"
+        assert copied["show_minimap"] is False
+        assert copied["minimap_threshold_days"] == 60
+        assert goal.account_id == src_acct.id
+
+    @pytest.mark.asyncio
+    async def test_copy_expenses_goal_copies_all_items_and_recalculates_target(self, db_session):
+        """Happy path: expenses goal copies expense & savings items and recalculates target."""
+        from datetime import date
+        from sqlalchemy import select
+
+        user = await _make_user(db_session, "copy_expenses@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = Account(
+            user_id=user.id, name="Paper Trading", type="cex",
+            exchange="paper", is_paper_trading=True, is_active=True,
+        )
+        db_session.add(dst_acct)
+        await db_session.flush()
+
+        goal = await _make_goal(
+            db_session, user.id, account_id=src_acct.id,
+            name="Make Employment Optional", target_type="expenses",
+            target_currency="USD", target_value=1.0, time_horizon_months=27,
+        )
+        goal.expense_period = "monthly"
+        goal.tax_withholding_pct = 37.0
+        goal.expense_sort_mode = "amount_asc"
+        await db_session.flush()
+
+        item1 = ExpenseItem(
+            goal_id=goal.id, user_id=user.id, category="Utilities",
+            name="Internet", amount=100.0, frequency="monthly",
+            due_day=15, sort_order=0, amount_mode="fixed", item_type="expense",
+        )
+        item2 = ExpenseItem(
+            goal_id=goal.id, user_id=user.id, category="Donations",
+            name="Tithes", amount=0.0, frequency="monthly",
+            sort_order=1, amount_mode="percent_of_income",
+            percent_of_income=10.0, percent_basis="post_tax", item_type="expense",
+        )
+        item3 = ExpenseItem(
+            goal_id=goal.id, user_id=user.id, category="Buffer",
+            name="Emergency Fund", amount=0.0, frequency="monthly",
+            sort_order=2, amount_mode="fixed", item_type="savings_target",
+            savings_target_amount=500.0, savings_target_date=date(2027, 1, 1),
+            savings_is_recurring=True, savings_recurrence_months=12,
+            savings_current_balance=50.0,
+        )
+        db_session.add_all([item1, item2, item3])
+        await db_session.flush()
+
+        copied = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id,
+            db=db_session, current_user=user,
+        )
+
+        assert copied["name"] == "Make Employment Optional"
+        assert copied["expense_period"] == "monthly"
+        assert copied["tax_withholding_pct"] == pytest.approx(37.0)
+        assert copied["expense_sort_mode"] == "amount_asc"
+        assert copied["expense_item_count"] == 3
+        assert copied["savings_target_count"] == 1
+        assert copied["target_value"] == pytest.approx(100.0)
+
+        items_res = await db_session.execute(
+            select(ExpenseItem)
+            .where(ExpenseItem.goal_id == copied["id"])
+            .order_by(ExpenseItem.sort_order)
+        )
+        copied_items = items_res.scalars().all()
+        assert len(copied_items) == 3
+        assert [i.name for i in copied_items] == ["Internet", "Tithes", "Emergency Fund"]
+        assert copied_items[1].percent_of_income == pytest.approx(10.0)
+        assert copied_items[2].savings_target_amount == pytest.approx(500.0)
+        assert copied_items[2].savings_is_recurring is True
+        assert copied_items[2].savings_current_balance == pytest.approx(50.0)
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_handles_duplicate_names_with_copy_suffix(self, db_session):
+        """Edge case: exact name first, then ' (Copy)', then ' (Copy 2)'."""
+        user = await _make_user(db_session, "copy_dup@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Freedom")
+
+        first = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+        )
+        second = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+        )
+        third = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+        )
+
+        assert first["name"] == "Freedom"
+        assert second["name"] == "Freedom (Copy)"
+        assert third["name"] == "Freedom (Copy 2)"
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_truncates_long_name_for_copy_suffix(self, db_session):
+        """Edge case: 200-char goal name still fits within 200 chars when suffixed."""
+        user = await _make_user(db_session, "copy_long@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+        long_name = "A" * 200
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name=long_name)
+
+        first = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+        )
+        second = await copy_goal_to_account(
+            goal_id=goal.id, target_account_id=dst_acct.id, db=db_session, current_user=user,
+        )
+        assert first["name"] == long_name
+        assert len(second["name"]) <= 200
+        assert second["name"].endswith(" (Copy)")
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_rejects_same_account_and_inactive_account(self, db_session):
+        """Failure cases: copying to same account or inactive account returns 400."""
+        user = await _make_user(db_session, "copy_fail_400@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        inactive_acct = Account(
+            user_id=user.id, name="Old", type="cex", exchange="coinbase", is_active=False,
+        )
+        db_session.add(inactive_acct)
+        await db_session.flush()
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Test")
+
+        with pytest.raises(HTTPException) as exc_same:
+            await copy_goal_to_account(
+                goal_id=goal.id, target_account_id=src_acct.id, db=db_session, current_user=user,
+            )
+        assert exc_same.value.status_code == 400
+
+        with pytest.raises(HTTPException) as exc_inactive:
+            await copy_goal_to_account(
+                goal_id=goal.id, target_account_id=inactive_acct.id, db=db_session, current_user=user,
+            )
+        assert exc_inactive.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_cross_user_isolation_and_observer_denied(self, db_session):
+        """Security: user B cannot copy user A's goal or write into user A's account."""
+        owner = await _make_user(db_session, "copy_owner@example.com", superuser=False)
+        other = await _make_user(db_session, "copy_other@example.com", superuser=False)
+        observer = await _make_user(db_session, "copy_observer@example.com", superuser=False)
+
+        owner_src = await _make_account(db_session, owner.id, name="Owner Live")
+        owner_dst = await _make_account(db_session, owner.id, name="Owner Paper")
+        other_acct = await _make_account(db_session, other.id, name="Other Live")
+        goal = await _make_goal(db_session, owner.id, account_id=owner_src.id, name="Private")
+
+        db_session.add(AccountMembership(
+            account_id=owner_dst.id, user_id=observer.id, role="observer",
+        ))
+        db_session.add(AccountMembership(
+            account_id=owner_src.id, user_id=observer.id, role="observer",
+        ))
+        await db_session.flush()
+
+        # Unrelated user cannot see source goal -> 404
+        with pytest.raises(HTTPException) as exc_src:
+            await copy_goal_to_account(
+                goal_id=goal.id, target_account_id=other_acct.id, db=db_session, current_user=other,
+            )
+        assert exc_src.value.status_code == 404
+
+        # Owner cannot copy into unrelated user's account -> 404
+        with pytest.raises(HTTPException) as exc_dst:
+            await copy_goal_to_account(
+                goal_id=goal.id, target_account_id=other_acct.id, db=db_session, current_user=owner,
+            )
+        assert exc_dst.value.status_code == 404
+
+        # Observer on owner's accounts cannot write to target account -> 403
+        with pytest.raises(HTTPException) as exc_obs:
+            await copy_goal_to_account(
+                goal_id=goal.id, target_account_id=owner_dst.id, db=db_session, current_user=observer,
+            )
+        assert exc_obs.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_with_include_schedules_clones_only_target_goal_link(self, db_session):
+        """Happy path: include_schedules copies linked schedules without leaking other source goals."""
+        from sqlalchemy import select
+
+        user = await _make_user(db_session, "copy_sched_all@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Freedom")
+        other_src_goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Other")
+
+        sched = ReportSchedule(
+            user_id=user.id,
+            account_id=src_acct.id,
+            name="Weekly Report",
+            periodicity="Weekly (Monday)",
+            schedule_type="weekly",
+            schedule_days="[0]",
+            period_window="full_prior",
+            is_enabled=True,
+            show_expense_lookahead=True,
+            recipients=[{"email": "a@example.com", "color_scheme": "emerald"}],
+            ai_provider="claude",
+            generate_ai_summary=True,
+            last_run_at=utcnow(),
+            chart_horizon="full",
+            chart_lookahead_multiplier=1.5,
+            show_minimap=False,
+            retention_count=10,
+            retention_days=90,
+        )
+        db_session.add(sched)
+        await db_session.flush()
+        db_session.add_all([
+            ReportScheduleGoal(schedule_id=sched.id, goal_id=goal.id),
+            ReportScheduleGoal(schedule_id=sched.id, goal_id=other_src_goal.id),
+        ])
+        await db_session.flush()
+
+        copied = await copy_goal_to_account(
+            goal_id=goal.id,
+            target_account_id=dst_acct.id,
+            body=GoalCopyRequest(include_schedules=True),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert len(copied["copied_schedules"]) == 1
+        cs = copied["copied_schedules"][0]
+        assert cs["id"] != sched.id
+        assert cs["account_id"] == dst_acct.id
+        assert cs["name"] == "Weekly Report"
+        assert cs["goal_ids"] == [copied["id"]]
+        assert cs["last_run_at"] is None
+        assert cs["next_run_at"] is not None
+        assert cs["ai_provider"] == "claude"
+        assert cs["retention_count"] == 10
+
+        links_res = await db_session.execute(
+            select(ReportScheduleGoal.goal_id).where(ReportScheduleGoal.schedule_id == cs["id"])
+        )
+        assert list(links_res.scalars().all()) == [copied["id"]]
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_with_selected_schedule_ids_and_duplicate_name_suffix(self, db_session):
+        """Edge case: copies only selected schedule_ids and suffixes duplicate schedule names."""
+        user = await _make_user(db_session, "copy_sched_sel@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Freedom")
+
+        s1 = await _make_schedule(db_session, user.id, account_id=src_acct.id, name="Weekly Report")
+        s2 = await _make_schedule(db_session, user.id, account_id=src_acct.id, name="Monthly Report")
+        existing_dst = await _make_schedule(
+            db_session, user.id, account_id=dst_acct.id, name="Weekly Report",
+        )
+        assert existing_dst.id is not None
+        db_session.add_all([
+            ReportScheduleGoal(schedule_id=s1.id, goal_id=goal.id),
+            ReportScheduleGoal(schedule_id=s2.id, goal_id=goal.id),
+        ])
+        await db_session.flush()
+
+        copied = await copy_goal_to_account(
+            goal_id=goal.id,
+            target_account_id=dst_acct.id,
+            body=GoalCopyRequest(schedule_ids=[s1.id]),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert [s["name"] for s in copied["copied_schedules"]] == ["Weekly Report (Copy)"]
+
+    @pytest.mark.asyncio
+    async def test_copy_goal_rejects_unlinked_schedule_id(self, db_session):
+        """Failure case: passing a schedule_id not linked to the source goal raises 400."""
+        user = await _make_user(db_session, "copy_sched_bad@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+        goal = await _make_goal(db_session, user.id, account_id=src_acct.id, name="Freedom")
+        unrelated = await _make_schedule(
+            db_session, user.id, account_id=src_acct.id, name="Unrelated",
+        )
+
+        with pytest.raises(HTTPException) as exc:
+            await copy_goal_to_account(
+                goal_id=goal.id,
+                target_account_id=dst_acct.id,
+                body=GoalCopyRequest(schedule_ids=[unrelated.id]),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc.value.status_code == 400
+
+
+class TestLinkedGoalBalanceIsPerAccount:
+    """Decision 1: savings_current_balance never syncs; siblings keep their own value."""
+
+    @pytest.mark.asyncio
+    async def test_linked_clone_and_sync_ignore_balance(self, db_session):
+        """Link clone shares link_group_id; expense create/update sync everything but balance."""
+        from sqlalchemy import select
+        from app.routers.reports_generation_router import (
+            ExpenseItemCreate,
+            ExpenseItemUpdate,
+            create_expense_item,
+            update_expense_item,
+        )
+
+        user = await _make_user(db_session, "link_bal@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Live")
+        dst_acct = await _make_account(db_session, user.id, name="Paper")
+        goal = await _make_goal(
+            db_session, user.id, account_id=src_acct.id, name="Savings",
+            target_type="expenses", target_value=1.0,
+        )
+
+        copied = await copy_goal_to_account(
+            goal_id=goal.id,
+            body=GoalCopyRequest(target_account_ids=[dst_acct.id], link=True),
+            db=db_session,
+            current_user=user,
+        )
+        assert copied["link_group_id"] is not None
+        clone_id = copied["id"]
+
+        item = await create_expense_item(
+            goal_id=goal.id,
+            body=ExpenseItemCreate(
+                category="Buffer", name="Emergency Fund", amount=0.0, frequency="monthly",
+                item_type="savings_target", savings_target_amount=1200.0,
+                savings_target_date="2027-06-01", savings_current_balance=300.0,
+            ),
+            db=db_session,
+            current_user=user,
+        )
+
+        sib_items = (await db_session.execute(
+            select(ExpenseItem).where(ExpenseItem.goal_id == clone_id)
+        )).scalars().all()
+        assert len(sib_items) == 1
+        assert (sib_items[0].savings_current_balance or 0.0) == pytest.approx(0.0)
+
+        await update_expense_item(
+            goal_id=goal.id,
+            item_id=item["id"],
+            body=ExpenseItemUpdate(name="Rainy Day Fund", savings_current_balance=500.0),
+            db=db_session,
+            current_user=user,
+        )
+        await db_session.refresh(sib_items[0])
+        assert sib_items[0].name == "Rainy Day Fund"
+        assert (sib_items[0].savings_current_balance or 0.0) == pytest.approx(0.0)
+
+
+# ---------------------------------------------------------------------------
+# delete_goal / delete_schedule with delete_linked=true
+# ---------------------------------------------------------------------------
+
+
+class TestDeleteLinkedSiblings:
+    """Opt-in 'also delete linked siblings' for goal/schedule deletion."""
+
+    async def _make_linked_goals(self, db_session, user, group="grp-1"):
+        acct_a = await _make_account(db_session, user.id, name="Linked A")
+        acct_b = await _make_account(db_session, user.id, name="Linked B")
+        goal_a = await _make_goal(db_session, user.id, account_id=acct_a.id, name="Goal A")
+        goal_b = await _make_goal(db_session, user.id, account_id=acct_b.id, name="Goal B")
+        goal_a.link_group_id = group
+        goal_b.link_group_id = group
+        await db_session.flush()
+        return acct_a, acct_b, goal_a, goal_b
+
+    @pytest.mark.asyncio
+    async def test_default_detaches_only(self, db_session):
+        """Default: target deleted, linked sibling survives (unlinked by singleton cleanup)."""
+        user = await _make_user(db_session, "dls_default@example.com")
+        _, _, goal_a, goal_b = await self._make_linked_goals(db_session, user)
+
+        result = await delete_goal(goal_id=goal_a.id, db=db_session, current_user=user)
+
+        assert result == {"detail": "Goal deleted", "deleted_linked_ids": []}
+        assert await db_session.get(ReportGoal, goal_a.id) is None
+        survivor = await db_session.get(ReportGoal, goal_b.id)
+        assert survivor is not None
+        await db_session.refresh(survivor)
+        assert survivor.link_group_id is None
+
+    @pytest.mark.asyncio
+    async def test_true_deletes_siblings_and_cascades_expense_items(self, db_session):
+        """delete_linked=true: siblings deleted, ORM cascade removes their expense items."""
+        from sqlalchemy import select
+
+        user = await _make_user(db_session, "dls_cascade@example.com")
+        _, _, goal_a, goal_b = await self._make_linked_goals(db_session, user, group="grp-cascade")
+        db_session.add(ExpenseItem(
+            goal_id=goal_b.id, user_id=user.id, category="Rent",
+            name="Rent", amount=500.0, frequency="monthly",
+        ))
+        await db_session.flush()
+
+        result = await delete_goal(
+            goal_id=goal_a.id, delete_linked=True, db=db_session, current_user=user,
+        )
+
+        assert result["detail"] == "Goal deleted"
+        assert result["deleted_linked_ids"] == [goal_b.id]
+        assert await db_session.get(ReportGoal, goal_a.id) is None
+        assert await db_session.get(ReportGoal, goal_b.id) is None
+        remaining_items = (await db_session.execute(
+            select(ExpenseItem).where(ExpenseItem.goal_id == goal_b.id)
+        )).scalars().all()
+        assert remaining_items == []
+
+    @pytest.mark.asyncio
+    async def test_true_with_unwritable_sibling_deletes_nothing(self, db_session):
+        """All-or-nothing: a sibling the caller cannot write to 403s before anything is deleted."""
+        from app.models.sharing import AccountMembership
+
+        owner = await _make_user(db_session, "dls_owner@example.com")
+        manager = await _make_user(db_session, "dls_mgr@example.com")
+        acct_a = await _make_account(db_session, owner.id, name="Owner A")
+        acct_b = await _make_account(db_session, owner.id, name="Owner B")
+        db_session.add_all([
+            AccountMembership(
+                account_id=acct_a.id, user_id=manager.id, role="manager",
+                invited_by_user_id=owner.id, expires_at=None,
+            ),
+            AccountMembership(
+                account_id=acct_b.id, user_id=manager.id, role="observer",
+                invited_by_user_id=owner.id, expires_at=None,
+            ),
+        ])
+        await db_session.flush()
+        goal_a = await _make_goal(db_session, owner.id, account_id=acct_a.id, name="Goal A")
+        goal_b = await _make_goal(db_session, owner.id, account_id=acct_b.id, name="Goal B")
+        goal_a.link_group_id = "grp-mixed"
+        goal_b.link_group_id = "grp-mixed"
+        await db_session.flush()
+
+        with pytest.raises(HTTPException) as exc:
+            await delete_goal(
+                goal_id=goal_a.id, delete_linked=True, db=db_session, current_user=manager,
+            )
+        assert exc.value.status_code == 403
+        assert await db_session.get(ReportGoal, goal_a.id) is not None
+        assert await db_session.get(ReportGoal, goal_b.id) is not None
+        await db_session.refresh(goal_a)
+        await db_session.refresh(goal_b)
+        assert goal_a.link_group_id == "grp-mixed"
+        assert goal_b.link_group_id == "grp-mixed"
+
+    @pytest.mark.asyncio
+    async def test_true_on_unlinked_goal_is_plain_delete(self, db_session):
+        """delete_linked=true with no link_group_id behaves exactly like false."""
+        user = await _make_user(db_session, "dls_plain@example.com")
+        goal = await _make_goal(db_session, user.id)
+        assert goal.link_group_id is None
+
+        result = await delete_goal(
+            goal_id=goal.id, delete_linked=True, db=db_session, current_user=user,
+        )
+
+        assert result == {"detail": "Goal deleted", "deleted_linked_ids": []}
+        assert await db_session.get(ReportGoal, goal.id) is None
+
+    @pytest.mark.asyncio
+    async def test_schedule_default_detaches_only(self, db_session):
+        """Default: target schedule deleted, linked sibling survives."""
+        user = await _make_user(db_session, "dls_sched_def@example.com")
+        sched_a = await _make_schedule(db_session, user.id, name="Sched A")
+        sched_b = await _make_schedule(db_session, user.id, name="Sched B")
+        sched_a.link_group_id = "sched-grp-1"
+        sched_b.link_group_id = "sched-grp-1"
+        await db_session.flush()
+
+        result = await delete_schedule(schedule_id=sched_a.id, db=db_session, current_user=user)
+
+        assert result == {"detail": "Schedule deleted", "deleted_linked_ids": []}
+        assert await db_session.get(ReportSchedule, sched_a.id) is None
+        assert await db_session.get(ReportSchedule, sched_b.id) is not None
+
+    @pytest.mark.asyncio
+    async def test_schedule_true_deletes_siblings(self, db_session):
+        """delete_linked=true: every schedule in the group is deleted."""
+        user = await _make_user(db_session, "dls_sched_true@example.com")
+        sched_a = await _make_schedule(db_session, user.id, name="Sched A")
+        sched_b = await _make_schedule(db_session, user.id, name="Sched B")
+        sched_a.link_group_id = "sched-grp-2"
+        sched_b.link_group_id = "sched-grp-2"
+        await db_session.flush()
+
+        result = await delete_schedule(
+            schedule_id=sched_a.id, delete_linked=True, db=db_session, current_user=user,
+        )
+
+        assert result["detail"] == "Schedule deleted"
+        assert result["deleted_linked_ids"] == [sched_b.id]
+        assert await db_session.get(ReportSchedule, sched_a.id) is None
+        assert await db_session.get(ReportSchedule, sched_b.id) is None
