@@ -446,6 +446,9 @@ export interface Bot {
   insufficient_funds?: boolean;
   budget_utilization_percentage?: number;
   soft_ceiling_effective_max?: number | null;  // Backend-computed effective concurrent-deal cap
+  link_group_id?: string | null;  // Shared manual-sync group across accounts
+  linked_account_ids?: number[];  // Distinct account IDs sharing this bot's link group
+  in_sync?: boolean | null;  // Null = unknown/ungrouped; else matches every linked sibling
   account_id?: number | null;  // For multi-account support
   account_name?: string;  // Human-readable account label (joined by backend)
   exchange_type?: 'cex' | 'dex';  // Exchange type
@@ -745,6 +748,7 @@ export interface ReportGoal {
   minimap_threshold_days?: number
   link_group_id?: string | null
   linked_account_ids?: number[]
+  in_sync?: boolean | null
 }
 
 export interface ExpenseItem {
@@ -825,6 +829,7 @@ export interface ReportSchedule {
   created_at: string | null
   link_group_id?: string | null
   linked_account_ids?: number[]
+  in_sync?: boolean | null
 }
 
 export interface ReportSummary {

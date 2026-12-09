@@ -1,0 +1,330 @@
+"""Manual-only bot sync across accounts: clone (link), sync, compare, unlink.
+
+Config-only contract: strategy, parameters, trading pairs, and budget
+settings propagate through explicit endpoints. These NEVER sync and are never
+touched by sync: positions, open deals, orders, trade history, P&L, the
+enabled/paused (is_active) state, reserved balances, webhook secrets,
+wallet private keys, and all runtime fields (soft-ceiling values, check
+timestamps, running-time tracking). Sync never starts, stops, or otherwise
+affects trading.
+"""
+
+import copy as _copy
+import uuid
+from typing import Dict, Iterable, List, Optional, Sequence
+
+from fastapi import HTTPException
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Account, Bot, BotProduct, User
+from app.services.reports.report_link_service import (
+    ensure_live_ack_for_account_ids,
+    unique_copied_name,
+)
+from app.utils.timeutil import utcnow
+
+
+# Single source of truth for what bot sync copies AND what drift compare
+# checks. Everything runtime, financial, secret, or trading-state is absent.
+BOT_SYNC_FIELDS = (
+    "description",
+    "strategy_type",
+    "strategy_config",
+    "product_id",
+    "product_ids",
+    "split_budget_across_pairs",
+    "budget_percentage",
+    "exchange_type",
+    "market_type",
+    "chain_id",
+    "dex_router",
+    "rpc_url",
+    "wallet_address",
+    "check_interval_seconds",
+    "bot_rebalancer_enabled",
+    "bot_rebalancer_target_pct",
+)
+
+
+def compare_bot_config(
+    a: Bot,
+    b: Bot,
+    products_a: Sequence[str] = (),
+    products_b: Sequence[str] = (),
+) -> bool:
+    """Pure compare of the synced bot config (ignores runtime/trading state)."""
+    if any(getattr(a, f) != getattr(b, f) for f in BOT_SYNC_FIELDS):
+        return False
+    return sorted(products_a) == sorted(products_b)
+
+
+async def clone_bot_to_account(
+    db: AsyncSession,
+    source_bot: Bot,
+    target_account: Account,
+    write_uid: int,
+    link: bool = False,
+) -> Bot:
+    """Create a config twin of source_bot on target_account (stopped, zero balances).
+
+    Mirrors the single-bot clone semantics: no positions/orders/history, no
+    reserved capital, stays stopped, fresh webhook token when the source used
+    webhooks (never shares the secret), wallet private key never copied.
+    With link=True the twin shares source_bot's link_group_id (created when
+    missing) for later manual sync.
+    """
+    if link and not source_bot.link_group_id:
+        source_bot.link_group_id = uuid.uuid4().hex
+        await db.flush()
+
+    existing_res = await db.execute(
+        select(Bot.name).where(Bot.user_id == write_uid)
+    )
+    copied_name = unique_copied_name(source_bot.name, set(existing_res.scalars().all()))
+
+    import secrets as _secrets
+
+    cloned_webhook = None
+    if getattr(source_bot, "webhook_token", None):
+        cloned_webhook = _secrets.token_urlsafe(32)
+
+    new_bot = Bot(
+        name=copied_name,
+        description=source_bot.description,
+        user_id=write_uid,
+        account_id=target_account.id,
+        strategy_type=source_bot.strategy_type,
+        strategy_config=_copy.deepcopy(source_bot.strategy_config)
+        if isinstance(source_bot.strategy_config, dict) else {},
+        product_id=source_bot.product_id,
+        product_ids=list(source_bot.product_ids) if source_bot.product_ids else [],
+        split_budget_across_pairs=source_bot.split_budget_across_pairs,
+        budget_percentage=source_bot.budget_percentage,
+        exchange_type=source_bot.exchange_type,
+        market_type=getattr(source_bot, "market_type", None) or "spot",
+        chain_id=getattr(source_bot, "chain_id", None),
+        dex_router=getattr(source_bot, "dex_router", None),
+        rpc_url=getattr(source_bot, "rpc_url", None),
+        wallet_address=getattr(source_bot, "wallet_address", None),
+        check_interval_seconds=source_bot.check_interval_seconds,
+        bot_rebalancer_enabled=bool(getattr(source_bot, "bot_rebalancer_enabled", False)),
+        bot_rebalancer_target_pct=float(
+            getattr(source_bot, "bot_rebalancer_target_pct", 0.0) or 0.0
+        ),
+        webhook_token=cloned_webhook,
+        reserved_btc_balance=0.0,
+        reserved_usd_balance=0.0,
+        reserved_usd_for_longs=0.0,
+        reserved_btc_for_shorts=0.0,
+        is_active=False,
+        seasonality_paused=False,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        link_group_id=source_bot.link_group_id if link else None,
+    )
+    db.add(new_bot)
+    await db.flush()
+
+    pair_list = list(source_bot.product_ids) if source_bot.product_ids else []
+    if not pair_list and source_bot.product_id:
+        pair_list = [source_bot.product_id]
+    for pid in pair_list:
+        if pid:
+            db.add(BotProduct(bot_id=new_bot.id, product_id=pid))
+    if pair_list:
+        await db.flush()
+    return new_bot
+
+
+async def sync_bot_config(
+    db: AsyncSession,
+    source_bot: Bot,
+    target_bot_ids: Optional[Iterable[int]] = None,
+) -> List[Bot]:
+    """Manual config sync from source_bot to linked siblings. Never trades.
+
+    Copies BOT_SYNC_FIELDS and reconciles BotProduct rows. Never touches
+    is_active, reserved balances, positions, orders, P&L, secrets, or runtime
+    fields. Returns the updated siblings.
+    """
+    if not source_bot.link_group_id:
+        return []
+    res = await db.execute(
+        select(Bot).where(
+            Bot.link_group_id == source_bot.link_group_id,
+            Bot.user_id == source_bot.user_id,
+            Bot.id != source_bot.id,
+        )
+    )
+    siblings = list(res.scalars().all())
+    if target_bot_ids is not None:
+        wanted = set(target_bot_ids)
+        siblings = [s for s in siblings if s.id in wanted]
+    if not siblings:
+        return []
+
+    source_pairs = list(source_bot.product_ids) if source_bot.product_ids else []
+    if not source_pairs and source_bot.product_id:
+        source_pairs = [source_bot.product_id]
+
+    now = utcnow()
+    for sib in siblings:
+        for f in BOT_SYNC_FIELDS:
+            value = getattr(source_bot, f)
+            setattr(sib, f, _copy.deepcopy(value) if isinstance(value, (dict, list)) else value)
+        sib.updated_at = now
+        prod_res = await db.execute(
+            select(BotProduct).where(BotProduct.bot_id == sib.id)
+        )
+        existing_rows = list(prod_res.scalars().all())
+        existing = {row.product_id for row in existing_rows}
+        wanted_pairs = set(source_pairs)
+        stale = existing - wanted_pairs
+        if stale:
+            await db.execute(
+                delete(BotProduct).where(
+                    BotProduct.bot_id == sib.id,
+                    BotProduct.product_id.in_(stale),
+                )
+            )
+        for pid in sorted(wanted_pairs - existing):
+            db.add(BotProduct(bot_id=sib.id, product_id=pid))
+    await db.flush()
+    return siblings
+
+
+async def cleanup_singleton_bot_group(db: AsyncSession, link_group_id: Optional[str]) -> None:
+    """Clear link_group_id if only one bot remains in that group."""
+    if not link_group_id:
+        return
+    res = await db.execute(select(Bot.id).where(Bot.link_group_id == link_group_id))
+    remaining = [r[0] for r in res.fetchall()]
+    if len(remaining) == 1:
+        await db.execute(
+            update(Bot).where(Bot.id == remaining[0]).values(link_group_id=None)
+        )
+
+
+async def unlink_bot(db: AsyncSession, bot: Bot) -> None:
+    """Detach a bot from its link group (siblings are untouched)."""
+    old_group = bot.link_group_id
+    bot.link_group_id = None
+    await db.flush()
+    await cleanup_singleton_bot_group(db, old_group)
+
+
+async def bots_in_sync_map(
+    db: AsyncSession, bots: Sequence[Bot],
+) -> Dict[int, bool]:
+    """Map each bot ID to whether it matches every linked sibling.
+
+    Compares the synced config (BOT_SYNC_FIELDS + trading-pair set), ignoring
+    positions, orders, P&L, enabled state, and runtime fields. Ungrouped bots
+    are trivially in sync. Siblings and their products are batch-loaded (two
+    queries total), scoped to the same owner via (user_id, link_group_id).
+    """
+    result: Dict[int, bool] = {b.id: True for b in bots if not b.link_group_id}
+    grouped = [b for b in bots if b.link_group_id]
+    if not grouped:
+        return result
+    pairs = {(b.user_id, b.link_group_id) for b in grouped}
+    user_ids = {u for u, _ in pairs}
+    group_ids = {grp for _, grp in pairs}
+    sib_res = await db.execute(
+        select(Bot).where(
+            Bot.user_id.in_(user_ids),
+            Bot.link_group_id.in_(group_ids),
+        )
+    )
+    all_bots = list(sib_res.scalars().all())
+    by_group: Dict[tuple, List[Bot]] = {}
+    for row in all_bots:
+        by_group.setdefault((row.user_id, row.link_group_id), []).append(row)
+    prod_res = await db.execute(
+        select(BotProduct.bot_id, BotProduct.product_id).where(
+            BotProduct.bot_id.in_([b.id for b in all_bots])
+        )
+    )
+    products_by_bot: Dict[int, List[str]] = {}
+    for bot_id, product_id in prod_res.fetchall():
+        products_by_bot.setdefault(bot_id, []).append(product_id)
+
+    def _key(bot: Bot) -> tuple:
+        return (
+            tuple(
+                tuple(sorted(v.items())) if isinstance(v, dict)
+                else tuple(v) if isinstance(v, list)
+                else v
+                for v in (getattr(bot, f) for f in BOT_SYNC_FIELDS)
+            ),
+            tuple(sorted(products_by_bot.get(bot.id, []))),
+        )
+
+    for bot in grouped:
+        others = [s for s in by_group.get((bot.user_id, bot.link_group_id), []) if s.id != bot.id]
+        own_key = _key(bot)
+        result[bot.id] = all(_key(sib) == own_key for sib in others)
+    return result
+
+
+async def resolve_bot_sync_targets(
+    db: AsyncSession,
+    current_user: User,
+    source_bot: Bot,
+    target_bot_id: Optional[int] = None,
+    target_account_id: Optional[int] = None,
+    acknowledge_live_risk: bool = False,
+) -> List[Bot]:
+    """Resolve + authorize sync targets for a bot manual sync.
+
+    Default (no target given): every sibling in the source's link group.
+    A target_bot_id must name a sibling the user may write; a
+    target_account_id must host exactly one writable sibling. Sync toward a
+    non-paper (live) account requires acknowledge_live_risk=True.
+    """
+    from app.bot_routers._shared import bot_write_filter
+
+    if not source_bot.link_group_id:
+        raise HTTPException(status_code=400, detail="Bot is not linked to any group")
+    write_filter = await bot_write_filter(db, current_user.id)
+
+    siblings_res = await db.execute(
+        select(Bot).where(
+            Bot.link_group_id == source_bot.link_group_id,
+            Bot.user_id == source_bot.user_id,
+            Bot.id != source_bot.id,
+            write_filter,
+        )
+    )
+    siblings = list(siblings_res.scalars().all())
+
+    if target_bot_id is not None:
+        chosen = [s for s in siblings if s.id == target_bot_id]
+        if not chosen:
+            raise HTTPException(
+                status_code=404, detail="Target bot not found in this link group or not writable",
+            )
+        targets = chosen
+    elif target_account_id is not None:
+        chosen = [s for s in siblings if s.account_id == target_account_id]
+        if not chosen:
+            raise HTTPException(
+                status_code=404, detail="No linked bot on the target account",
+            )
+        if len(chosen) > 1:
+            raise HTTPException(
+                status_code=400, detail="Multiple linked bots on target account — pick target_bot_id",
+            )
+        targets = chosen
+    else:
+        targets = siblings
+
+    writable_ids = {s.id for s in siblings}
+    for t in targets:
+        if t.id not in writable_ids:
+            raise HTTPException(status_code=403, detail="Insufficient access to target bot")
+    await ensure_live_ack_for_account_ids(
+        db, [t.account_id for t in targets], acknowledge_live_risk,
+    )
+    return targets

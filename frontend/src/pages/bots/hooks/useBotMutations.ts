@@ -145,6 +145,74 @@ export function useBotMutations({
     },
   })
 
+  // Link bot to another account (manual-sync twin)
+  const linkBotToAccount = useMutation({
+    mutationFn: ({
+      id,
+      targetAccountId,
+      acknowledgeLiveRisk,
+    }: {
+      id: number
+      targetAccountId: number
+      acknowledgeLiveRisk: boolean
+    }) => botsApi.linkBotToAccount(id, targetAccountId, acknowledgeLiveRisk),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['bots'] })
+      const bot = bots?.find((b) => b.id === vars.id)
+      addToast({
+        type: 'success',
+        title: 'Bot Linked',
+        message: `"${bot?.name ?? `Bot #${vars.id}`}" linked to account #${vars.targetAccountId}`,
+      })
+    },
+    onError: (error: Error) => {
+      addToast({ type: 'error', title: 'Link Failed', message: error.message })
+    },
+  })
+
+  // Sync bot config to linked siblings (config only, never trades)
+  const syncBotToLinked = useMutation({
+    mutationFn: ({
+      id,
+      targetBotId,
+      acknowledgeLiveRisk,
+    }: {
+      id: number
+      targetBotId?: number
+      acknowledgeLiveRisk?: boolean
+    }) => botsApi.syncBotToLinked(id, { targetBotId, acknowledgeLiveRisk }),
+    onSuccess: (data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['bots'] })
+      const bot = bots?.find((b) => b.id === vars.id)
+      const count = data.synced_bot_ids?.length ?? 1
+      addToast({
+        type: 'success',
+        title: 'Sync Complete',
+        message: `"${bot?.name ?? `Bot #${vars.id}`}" pushed to ${count} linked bot(s)`,
+      })
+    },
+    onError: (error: Error) => {
+      addToast({ type: 'error', title: 'Sync Failed', message: error.message })
+    },
+  })
+
+  // Detach a bot from its link group (siblings untouched)
+  const unlinkBot = useMutation({
+    mutationFn: (id: number) => botsApi.unlinkBot(id),
+    onSuccess: (_data, id) => {
+      queryClient.invalidateQueries({ queryKey: ['bots'] })
+      const bot = bots?.find((b) => b.id === id)
+      addToast({
+        type: 'success',
+        title: 'Bot Unlinked',
+        message: `"${bot?.name ?? `Bot #${id}`}" detached from its link group`,
+      })
+    },
+    onError: (error: Error) => {
+      addToast({ type: 'error', title: 'Unlink Failed', message: error.message })
+    },
+  })
+
   // Force run mutation
   const forceRunBot = useMutation({
     mutationFn: (id: number) => botsApi.forceRun(id),
@@ -199,6 +267,9 @@ export function useBotMutations({
     stopBot,
     cloneBot,
     copyToAccount,
+    linkBotToAccount,
+    syncBotToLinked,
+    unlinkBot,
     forceRunBot,
     cancelAllPositions,
     sellAllPositions

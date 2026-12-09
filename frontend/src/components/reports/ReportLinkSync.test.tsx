@@ -1,0 +1,290 @@
+import { describe, it, expect, vi } from 'vitest'
+import { render, screen, fireEvent } from '@testing-library/react'
+import type { Account } from '../../../contexts/AccountContext'
+import type { ReportGoal, ReportSchedule } from '../../../types'
+import {
+  isLiveAccount,
+  isReportLinked,
+  linkedAccountNames,
+  linkTooltipText,
+  defaultSyncTargetIds,
+  syncRequiresTypedConfirm,
+} from './reportLinkUtils'
+import {
+  ReportLinkBadge,
+  SyncGoalModal,
+  SyncScheduleModal,
+} from './ReportSyncModals'
+
+const paperAcc = {
+  id: 1,
+  name: 'Paper',
+  is_active: true,
+  is_paper_trading: true,
+} as Account
+const liveAcc = {
+  id: 2,
+  name: 'Coinbase Live',
+  is_active: true,
+  is_paper_trading: false,
+} as Account
+const otherPaperAcc = {
+  id: 3,
+  name: 'Second Paper',
+  is_active: true,
+  is_paper_trading: true,
+} as Account
+const accounts = [paperAcc, liveAcc, otherPaperAcc]
+
+const baseGoal = {
+  id: 10,
+  name: 'Retire Early',
+  account_id: 1,
+  link_group_id: 'grp-1',
+  linked_account_ids: [1, 2],
+  in_sync: true,
+} as ReportGoal
+
+const baseSchedule = {
+  id: 20,
+  name: 'Weekly Report',
+  account_id: 1,
+  link_group_id: 'grp-s',
+  linked_account_ids: [1, 2],
+  in_sync: true,
+} as ReportSchedule
+
+describe('reportLinkUtils', () => {
+  it('treats paper accounts as not live and live accounts as live', () => {
+    expect(isLiveAccount(accounts, 1)).toBe(false)
+    expect(isLiveAccount(accounts, 2)).toBe(true)
+  })
+
+  it('treats an unknown account as live (fail closed)', () => {
+    expect(isLiveAccount(accounts, 999)).toBe(true)
+  })
+
+  it('detects linked goals and schedules', () => {
+    expect(isReportLinked(baseGoal)).toBe(true)
+    expect(isReportLinked(baseSchedule)).toBe(true)
+    expect(isReportLinked({ ...baseGoal, link_group_id: null })).toBe(true)
+    expect(
+      isReportLinked({ ...baseGoal, link_group_id: null, linked_account_ids: [] }),
+    ).toBe(false)
+  })
+
+  it('resolves linked account names by id', () => {
+    expect(linkedAccountNames(baseGoal, accounts)).toEqual([
+      'Paper',
+      'Coinbase Live',
+    ])
+  })
+
+  it('builds an in-sync tooltip naming accounts', () => {
+    expect(linkTooltipText(baseGoal, accounts)).toBe(
+      'In sync with Paper, Coinbase Live',
+    )
+  })
+
+  it('builds an out-of-sync tooltip naming accounts', () => {
+    expect(linkTooltipText({ ...baseGoal, in_sync: false }, accounts)).toBe(
+      'Out of sync with Paper, Coinbase Live',
+    )
+  })
+
+  it('returns null tooltip for an unlinked item', () => {
+    const goal = { ...baseGoal, link_group_id: null, linked_account_ids: [] }
+    expect(linkTooltipText(goal, accounts)).toBeNull()
+  })
+
+  it('defaults sync targets to all siblings', () => {
+    expect(defaultSyncTargetIds([{ id: 11 }, { id: 12 }])).toEqual([11, 12])
+  })
+
+  it('requires typed confirm when a selected target is live', () => {
+    const siblings = [
+      { id: 11, account_id: 1 },
+      { id: 12, account_id: 2 },
+    ]
+    expect(syncRequiresTypedConfirm(siblings, [11, 12], accounts)).toBe(true)
+    expect(syncRequiresTypedConfirm(siblings, [11], accounts)).toBe(false)
+  })
+
+  it('uses standard confirm for live->paper direction', () => {
+    const siblings = [{ id: 11, account_id: 1 }]
+    expect(syncRequiresTypedConfirm(siblings, [11], accounts)).toBe(false)
+  })
+})
+
+describe('ReportLinkBadge', () => {
+  it('hover tooltip shows names and in-sync drift state', () => {
+    render(<ReportLinkBadge item={baseGoal} accounts={accounts} />)
+    const badge = screen.getByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'In sync with Paper, Coinbase Live')
+  })
+
+  it('names accounts and drift state for schedules too', () => {
+    render(
+      <ReportLinkBadge
+        item={{ ...baseSchedule, in_sync: false }}
+        accounts={accounts}
+      />,
+    )
+    expect(screen.getByTestId('report-link-badge')).toHaveAttribute(
+      'title',
+      'Out of sync with Paper, Coinbase Live',
+    )
+  })
+
+  it('renders nothing for an unlinked item', () => {
+    const goal = { ...baseGoal, link_group_id: null, linked_account_ids: [] }
+    const { container } = render(
+      <ReportLinkBadge item={goal} accounts={accounts} />,
+    )
+    expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('SyncGoalModal', () => {
+  const liveSibling = { id: 12, name: 'Twin Live', account_id: 2 } as ReportGoal
+  const paperSibling = {
+    id: 11,
+    name: 'Twin Paper',
+    account_id: 1,
+  } as ReportGoal
+
+  it('states push direction and defaults to all siblings', () => {
+    render(
+      <SyncGoalModal
+        isOpen
+        goal={baseGoal}
+        siblings={[paperSibling, liveSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    )
+    expect(screen.getByText(/this goal → chosen siblings/i)).toBeInTheDocument()
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.length).toBe(2)
+    expect(boxes.every((b) => b.checked)).toBe(true)
+  })
+
+  it('paper->live requires typing the goal name to confirm', () => {
+    const onSubmit = vi.fn()
+    render(
+      <SyncGoalModal
+        isOpen
+        goal={baseGoal}
+        siblings={[liveSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    const confirmBtn = screen.getByRole('button', { name: /push config/i })
+    expect(confirmBtn).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/type "retire early" to confirm/i), {
+      target: { value: 'Wrong' },
+    })
+    expect(confirmBtn).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/type "retire early" to confirm/i), {
+      target: { value: 'Retire Early' },
+    })
+    expect(confirmBtn).not.toBeDisabled()
+    fireEvent.click(confirmBtn)
+    expect(onSubmit).toHaveBeenCalledWith([12], true)
+  })
+
+  it('paper->paper uses a standard confirm without typing', () => {
+    const onSubmit = vi.fn()
+    render(
+      <SyncGoalModal
+        isOpen
+        goal={baseGoal}
+        siblings={[paperSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    expect(
+      screen.queryByLabelText(/type "retire early" to confirm/i),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /push config/i }))
+    expect(onSubmit).toHaveBeenCalledWith([11], false)
+  })
+})
+
+describe('SyncScheduleModal', () => {
+  const liveSibling = {
+    id: 22,
+    name: 'Twin Live Sched',
+    account_id: 2,
+  } as ReportSchedule
+  const paperSibling = {
+    id: 21,
+    name: 'Twin Paper Sched',
+    account_id: 1,
+  } as ReportSchedule
+
+  it('states push direction and defaults to all siblings', () => {
+    render(
+      <SyncScheduleModal
+        isOpen
+        schedule={baseSchedule}
+        siblings={[paperSibling, liveSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    )
+    expect(
+      screen.getByText(/this schedule → chosen siblings/i),
+    ).toBeInTheDocument()
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.length).toBe(2)
+    expect(boxes.every((b) => b.checked)).toBe(true)
+  })
+
+  it('toward live requires typing the schedule name to confirm', () => {
+    const onSubmit = vi.fn()
+    render(
+      <SyncScheduleModal
+        isOpen
+        schedule={baseSchedule}
+        siblings={[liveSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    const confirmBtn = screen.getByRole('button', { name: /push config/i })
+    expect(confirmBtn).toBeDisabled()
+    fireEvent.change(
+      screen.getByLabelText(/type "weekly report" to confirm/i),
+      { target: { value: 'Weekly Report' } },
+    )
+    fireEvent.click(confirmBtn)
+    expect(onSubmit).toHaveBeenCalledWith([22], true)
+  })
+
+  it('toward paper uses a standard confirm without typing', () => {
+    const onSubmit = vi.fn()
+    render(
+      <SyncScheduleModal
+        isOpen
+        schedule={baseSchedule}
+        siblings={[paperSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+      />,
+    )
+    expect(
+      screen.queryByLabelText(/type "weekly report" to confirm/i),
+    ).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /push config/i }))
+    expect(onSubmit).toHaveBeenCalledWith([21], false)
+  })
+})

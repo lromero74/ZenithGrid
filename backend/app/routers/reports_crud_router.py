@@ -8,7 +8,7 @@ and viewing/downloading generated reports.
 import json
 from app.utils.timeutil import NaiveUtcDatetime, utcnow
 import logging
-from typing import List, Optional, Set
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -40,8 +40,11 @@ from app.services.reports.report_ai_service import get_report_ai_provider_option
 from app.services.reports.report_link_service import (
     clone_goal_to_account,
     clone_schedule_to_account,
+    ensure_live_ack_for_account_ids,
     get_linked_accounts_map,
+    goals_in_sync_map,
     resolve_writable_target_accounts,
+    schedules_in_sync_map,
     sync_linked_goal_update,
     sync_linked_schedule_update,
     unlink_goal,
@@ -107,6 +110,9 @@ class GoalCreate(BaseModel):
     account_id: Optional[int] = None
     link_account_ids: Optional[List[int]] = Field(
         None, description="Also create linked goals on these accounts (shared link_group_id)",
+    )
+    acknowledge_live_risk: bool = Field(
+        False, description="Required when any link_account_ids target is non-paper (live)",
     )
     chart_horizon: Optional[str] = Field("auto", pattern=r"^(auto|elapsed|full|[0-9]+)$")
     show_minimap: Optional[bool] = True  # Legacy; minimap now controlled per schedule
@@ -257,7 +263,11 @@ def _normalize_recipient_for_api(item) -> dict:
     return {"email": str(item), "color_scheme": "dark"}
 
 
-def _goal_to_dict(goal: ReportGoal, linked_account_ids: Optional[List[int]] = None) -> dict:
+def _goal_to_dict(
+    goal: ReportGoal,
+    linked_account_ids: Optional[List[int]] = None,
+    in_sync: Optional[bool] = None,
+) -> dict:
     d = {
         "id": goal.id,
         "account_id": goal.account_id,
@@ -282,6 +292,8 @@ def _goal_to_dict(goal: ReportGoal, linked_account_ids: Optional[List[int]] = No
         "minimap_threshold_days": goal.minimap_threshold_days or 90,
         "link_group_id": getattr(goal, "link_group_id", None),
         "linked_account_ids": list(linked_account_ids) if linked_account_ids else [],
+        # Drift indicator: True when unlinked or matching every linked sibling.
+        "in_sync": in_sync,
     }
     # Include expense item count split (only if relationship is already loaded)
     if goal.target_type == "expenses":
@@ -330,7 +342,9 @@ def _parse_json_list(raw: Optional[str]) -> Optional[list]:
 
 
 def _schedule_to_dict(
-    schedule: ReportSchedule, linked_account_ids: Optional[List[int]] = None,
+    schedule: ReportSchedule,
+    linked_account_ids: Optional[List[int]] = None,
+    in_sync: Optional[bool] = None,
 ) -> dict:
     goal_ids = (
         [link.goal_id for link in schedule.goal_links]
@@ -391,6 +405,8 @@ def _schedule_to_dict(
         "retention_days": schedule.retention_days,
         "link_group_id": getattr(schedule, "link_group_id", None),
         "linked_account_ids": list(linked_account_ids) if linked_account_ids else [],
+        # Drift indicator: True when unlinked or matching every linked sibling.
+        "in_sync": in_sync,
     }
 
 
@@ -512,7 +528,8 @@ async def list_goals(
     )
     goals = list(result.scalars().all())
     link_map = await get_linked_accounts_map(db, ReportGoal, goals)
-    return [_goal_to_dict(g, link_map.get(g.id, [])) for g in goals]
+    sync_map = await goals_in_sync_map(db, goals)
+    return [_goal_to_dict(g, link_map.get(g.id, []), sync_map.get(g.id)) for g in goals]
 
 
 @router.post("/goals")
@@ -572,6 +589,7 @@ async def create_goal(
     if body.link_account_ids:
         targets = await resolve_writable_target_accounts(
             db, current_user, list(body.link_account_ids), body.account_id,
+            acknowledge_live_risk=body.acknowledge_live_risk,
         )
         for target in targets:
             await clone_goal_to_account(db, goal, target, current_user.id, link=True)
@@ -579,7 +597,8 @@ async def create_goal(
         await db.refresh(goal)
 
     link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
-    return _goal_to_dict(goal, link_map.get(goal.id, []))
+    sync_map = await goals_in_sync_map(db, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []), sync_map.get(goal.id))
 
 
 @router.put("/goals/{goal_id}")
@@ -636,13 +655,11 @@ async def update_goal(
     await db.commit()
     await db.refresh(goal)
 
-    if goal.link_group_id:
-        await sync_linked_goal_update(db, goal)
-        await db.commit()
-        await db.refresh(goal)
-
+    # Manual-only sync: edits never propagate automatically. Siblings are
+    # updated solely through POST /goals/{id}/sync-to-linked.
     link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
-    return _goal_to_dict(goal, link_map.get(goal.id, []))
+    sync_map = await goals_in_sync_map(db, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []), sync_map.get(goal.id))
 
 
 @router.delete("/goals/{goal_id}")
@@ -698,7 +715,8 @@ async def unlink_goal_endpoint(
     await db.commit()
     await db.refresh(goal)
     link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
-    return _goal_to_dict(goal, link_map.get(goal.id, []))
+    sync_map = await goals_in_sync_map(db, [goal])
+    return _goal_to_dict(goal, link_map.get(goal.id, []), sync_map.get(goal.id))
 
 
 class GoalCopyRequest(BaseModel):
@@ -712,25 +730,17 @@ class GoalCopyRequest(BaseModel):
     link_schedule_ids: Optional[List[int]] = Field(
         None, description="Per-schedule link choice; listed schedules are linked, rest copied",
     )
+    acknowledge_live_risk: bool = Field(
+        False, description="Required when any target account is non-paper (live)",
+    )
 
 
 class ScheduleCopyRequest(BaseModel):
     target_account_ids: List[int] = Field(..., min_length=1)
     link: bool = Field(False, description="Create linked schedules sharing link_group_id")
-
-
-async def _schedule_goal_link_groups(db: AsyncSession, schedule: ReportSchedule) -> Set[str]:
-    """Return the link_group_ids of goals currently linked to a schedule."""
-    goal_ids = [link.goal_id for link in schedule.goal_links or []]
-    if not goal_ids:
-        return set()
-    res = await db.execute(
-        select(ReportGoal.link_group_id).where(
-            ReportGoal.id.in_(goal_ids),
-            ReportGoal.link_group_id.isnot(None),
-        )
+    acknowledge_live_risk: bool = Field(
+        False, description="Required when any target account is non-paper (live)",
     )
-    return {row[0] for row in res.fetchall() if row[0]}
 
 
 async def _clone_schedules_for_goal_copy(
@@ -822,6 +832,7 @@ async def _copy_goal_to_target_accounts(
     """
     targets = await resolve_writable_target_accounts(
         db, current_user, requested_ids, source_goal.account_id,
+        acknowledge_live_risk=bool(body and body.acknowledge_live_risk),
     )
 
     clones: List[ReportGoal] = []
@@ -846,15 +857,19 @@ async def _copy_goal_to_target_accounts(
     loaded_goals = list(loaded_res.scalars().all())
     link_map = await get_linked_accounts_map(db, ReportGoal, loaded_goals)
     sched_map = await get_linked_accounts_map(db, ReportSchedule, first_schedules)
+    goal_sync_map = await goals_in_sync_map(db, loaded_goals)
+    sched_sync_map = await schedules_in_sync_map(db, first_schedules)
 
     primary = loaded_goals[0]
-    result = _goal_to_dict(primary, link_map.get(primary.id, []))
+    result = _goal_to_dict(primary, link_map.get(primary.id, []), goal_sync_map.get(primary.id))
     if link or len(loaded_goals) > 1:
         result["copied_goals"] = [
-            _goal_to_dict(g, link_map.get(g.id, [])) for g in loaded_goals
+            _goal_to_dict(g, link_map.get(g.id, []), goal_sync_map.get(g.id))
+            for g in loaded_goals
         ]
     result["copied_schedules"] = [
-        _schedule_to_dict(s, sched_map.get(s.id, [])) for s in first_schedules
+        _schedule_to_dict(s, sched_map.get(s.id, []), sched_sync_map.get(s.id))
+        for s in first_schedules
     ]
     return result
 
@@ -921,6 +936,86 @@ async def link_goal_to_account(
     )
 
 
+class GoalSyncRequest(BaseModel):
+    target_goal_ids: Optional[List[int]] = Field(
+        None, description="Sync only these siblings (default: all siblings in the link group)",
+    )
+    acknowledge_live_risk: bool = Field(
+        False, description="Required when any target account is non-paper (live)",
+    )
+
+
+class ScheduleSyncRequest(BaseModel):
+    target_schedule_ids: Optional[List[int]] = Field(
+        None, description="Sync only these siblings (default: all siblings in the link group)",
+    )
+    acknowledge_live_risk: bool = Field(
+        False, description="Required when any target account is non-paper (live)",
+    )
+
+
+async def _resolve_goal_sync_targets(
+    db: AsyncSession,
+    current_user: User,
+    source_goal: ReportGoal,
+    target_goal_ids: Optional[List[int]],
+) -> List[ReportGoal]:
+    """Validate explicit sync targets: siblings the user may write, else all siblings."""
+    res = await db.execute(
+        select(ReportGoal).where(
+            ReportGoal.link_group_id == source_goal.link_group_id,
+            ReportGoal.user_id == source_goal.user_id,
+            ReportGoal.id != source_goal.id,
+        )
+    )
+    siblings = list(res.scalars().all())
+    if target_goal_ids is None:
+        chosen = siblings
+    else:
+        by_id = {s.id: s for s in siblings}
+        unknown = [gid for gid in dict.fromkeys(target_goal_ids) if gid not in by_id]
+        if unknown:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Target goals not in this link group: {unknown}",
+            )
+        chosen = [by_id[gid] for gid in dict.fromkeys(target_goal_ids)]
+    for target in chosen:
+        await get_writable_goal(db, target.id, current_user)
+    return chosen
+
+
+@router.post("/goals/{goal_id}/sync-to-linked")
+async def sync_goal_to_linked(
+    goal_id: int,
+    body: GoalSyncRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Manually push this goal's definition + expense items to linked siblings.
+
+    Nothing syncs automatically: edits, expense changes, and reorders only
+    reach siblings through this endpoint. Sync toward a non-paper (live)
+    account requires acknowledge_live_risk=true. Per-account state
+    (saved-so-far balances, progress snapshots, achieved_at) is never touched.
+    """
+    goal = await get_writable_goal(db, goal_id, current_user)
+    if not goal.link_group_id:
+        raise HTTPException(status_code=400, detail="Goal is not linked to any group")
+    targets = await _resolve_goal_sync_targets(db, current_user, goal, body.target_goal_ids)
+    await ensure_live_ack_for_account_ids(
+        db, [t.account_id for t in targets], body.acknowledge_live_risk,
+    )
+    synced = await sync_linked_goal_update(db, goal, [t.id for t in targets])
+    await db.commit()
+    await db.refresh(goal)
+    link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
+    sync_map = await goals_in_sync_map(db, [goal])
+    result = _goal_to_dict(goal, link_map.get(goal.id, []), sync_map.get(goal.id))
+    result["synced_goal_ids"] = [s.id for s in synced]
+    return result
+
+
 @router.post("/schedules/{schedule_id}/copy-to-account", status_code=201)
 async def copy_schedule_to_account(
     schedule_id: int,
@@ -932,6 +1027,7 @@ async def copy_schedule_to_account(
     schedule, _uid = await get_writable_schedule(db, schedule_id, current_user)
     targets = await resolve_writable_target_accounts(
         db, current_user, list(body.target_account_ids), schedule.account_id,
+        acknowledge_live_risk=body.acknowledge_live_risk,
     )
     clones: List[ReportSchedule] = []
     for target in targets:
@@ -948,10 +1044,14 @@ async def copy_schedule_to_account(
     )
     loaded_clones = list(loaded.scalars().all())
     link_map = await get_linked_accounts_map(db, ReportSchedule, loaded_clones)
-    result = _schedule_to_dict(loaded_clones[0], link_map.get(loaded_clones[0].id, []))
+    sync_map = await schedules_in_sync_map(db, loaded_clones)
+    result = _schedule_to_dict(
+        loaded_clones[0], link_map.get(loaded_clones[0].id, []), sync_map.get(loaded_clones[0].id)
+    )
     if len(loaded_clones) > 1:
         result["copied_schedules"] = [
-            _schedule_to_dict(s, link_map.get(s.id, [])) for s in loaded_clones
+            _schedule_to_dict(s, link_map.get(s.id, []), sync_map.get(s.id))
+            for s in loaded_clones
         ]
     return result
 
@@ -973,7 +1073,77 @@ async def unlink_schedule_endpoint(
     )
     reloaded = loaded.scalar_one()
     link_map = await get_linked_accounts_map(db, ReportSchedule, [reloaded])
-    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []))
+    sync_map = await schedules_in_sync_map(db, [reloaded])
+    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []), sync_map.get(reloaded.id))
+
+
+async def _resolve_schedule_sync_targets(
+    db: AsyncSession,
+    current_user: User,
+    source_schedule: ReportSchedule,
+    target_schedule_ids: Optional[List[int]],
+) -> List[ReportSchedule]:
+    """Validate explicit sync targets: siblings the user may write, else all siblings."""
+    res = await db.execute(
+        select(ReportSchedule).where(
+            ReportSchedule.link_group_id == source_schedule.link_group_id,
+            ReportSchedule.user_id == source_schedule.user_id,
+            ReportSchedule.id != source_schedule.id,
+        )
+    )
+    siblings = list(res.scalars().all())
+    if target_schedule_ids is None:
+        chosen = siblings
+    else:
+        by_id = {s.id: s for s in siblings}
+        unknown = [sid for sid in dict.fromkeys(target_schedule_ids) if sid not in by_id]
+        if unknown:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Target schedules not in this link group: {unknown}",
+            )
+        chosen = [by_id[sid] for sid in dict.fromkeys(target_schedule_ids)]
+    for target in chosen:
+        await get_writable_schedule(db, target.id, current_user)
+    return chosen
+
+
+@router.post("/schedules/{schedule_id}/sync-to-linked")
+async def sync_schedule_to_linked(
+    schedule_id: int,
+    body: ScheduleSyncRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
+) -> dict:
+    """Manually push this schedule's definition + goal links to linked siblings.
+
+    Nothing syncs automatically: edits only reach siblings through this
+    endpoint. Sync toward a non-paper (live) account requires
+    acknowledge_live_risk=true. Run state is never copied: last_run_at is
+    untouched and next_run_at is recomputed per sibling.
+    """
+    schedule, _uid = await get_writable_schedule(db, schedule_id, current_user)
+    if not schedule.link_group_id:
+        raise HTTPException(status_code=400, detail="Schedule is not linked to any group")
+    targets = await _resolve_schedule_sync_targets(
+        db, current_user, schedule, body.target_schedule_ids,
+    )
+    await ensure_live_ack_for_account_ids(
+        db, [t.account_id for t in targets], body.acknowledge_live_risk,
+    )
+    synced = await sync_linked_schedule_update(db, schedule, [t.id for t in targets])
+    await db.commit()
+    loaded = await db.execute(
+        select(ReportSchedule)
+        .where(ReportSchedule.id == schedule.id)
+        .options(selectinload(ReportSchedule.goal_links))
+    )
+    reloaded = loaded.scalar_one()
+    link_map = await get_linked_accounts_map(db, ReportSchedule, [reloaded])
+    sync_map = await schedules_in_sync_map(db, [reloaded])
+    result = _schedule_to_dict(reloaded, link_map.get(reloaded.id, []), sync_map.get(reloaded.id))
+    result["synced_schedule_ids"] = [s.id for s in synced]
+    return result
 
 
 # ----- Schedules CRUD -----
@@ -997,7 +1167,8 @@ async def list_schedules(
     )
     schedules = list(result.scalars().all())
     link_map = await get_linked_accounts_map(db, ReportSchedule, schedules)
-    return [_schedule_to_dict(s, link_map.get(s.id, [])) for s in schedules]
+    sync_map = await schedules_in_sync_map(db, schedules)
+    return [_schedule_to_dict(s, link_map.get(s.id, []), sync_map.get(s.id)) for s in schedules]
 
 
 @router.post("/schedules")
@@ -1011,7 +1182,8 @@ async def create_schedule(
     write_uid = await _resolve_write_user_id(db, current_user, body.account_id)
     schedule = await create_schedule_record(db, write_uid, body)
     link_map = await get_linked_accounts_map(db, ReportSchedule, [schedule])
-    return _schedule_to_dict(schedule, link_map.get(schedule.id, []))
+    sync_map = await schedules_in_sync_map(db, [schedule])
+    return _schedule_to_dict(schedule, link_map.get(schedule.id, []), sync_map.get(schedule.id))
 
 
 @router.put("/schedules/{schedule_id}")
@@ -1021,19 +1193,14 @@ async def update_schedule(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Perm.REPORTS_WRITE)),
 ) -> dict:
-    """Update an existing report schedule."""
+    """Update an existing report schedule.
+
+    Manual-only sync: edits never propagate automatically. Siblings are
+    updated solely through POST /schedules/{id}/sync-to-linked.
+    """
     from app.services.reports.report_schedule_service import update_schedule_record
     _schedule, effective_uid = await get_writable_schedule(db, schedule_id, current_user)
-    prev_goal_groups = await _schedule_goal_link_groups(db, _schedule)
     schedule = await update_schedule_record(db, effective_uid, schedule_id, body)
-    # None when goal_ids untouched: propagate definition only, keep sibling goal links.
-    new_goal_groups = (
-        await _schedule_goal_link_groups(db, schedule)
-        if body.goal_ids is not None else None
-    )
-    if schedule.link_group_id:
-        await sync_linked_schedule_update(db, schedule, prev_goal_groups, new_goal_groups)
-        await db.commit()
     loaded = await db.execute(
         select(ReportSchedule)
         .where(ReportSchedule.id == schedule.id)
@@ -1041,7 +1208,8 @@ async def update_schedule(
     )
     reloaded = loaded.scalar_one()
     link_map = await get_linked_accounts_map(db, ReportSchedule, [reloaded])
-    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []))
+    sync_map = await schedules_in_sync_map(db, [reloaded])
+    return _schedule_to_dict(reloaded, link_map.get(reloaded.id, []), sync_map.get(reloaded.id))
 
 
 @router.delete("/schedules/{schedule_id}")

@@ -22,6 +22,7 @@ import { useBotMutations } from './bots/hooks/useBotMutations'
 import { useTemplateMutations } from './bots/hooks/useTemplateMutations'
 import { BotFormModal } from './bots/components/BotFormModal'
 import { BotListItem } from './bots/components/BotListItem'
+import { LinkBotModal, SyncBotsModal } from './bots/components/BotLinkModals'
 import { QuickStartBotModal } from './bots/components/QuickStartBotModal'
 import type { SampleBot } from './bots/data/sampleBots'
 import { usePermission } from '../hooks/usePermission'
@@ -69,6 +70,8 @@ function Bots() {
   const [readOnlyTitle, setReadOnlyTitle] = useState('')
   const [showQuickStart, setShowQuickStart] = useState(false)
   const [savingTemplateBotId, setSavingTemplateBotId] = useState<number | null>(null)
+  const [linkModalBot, setLinkModalBot] = useState<Bot | null>(null)
+  const [syncModalBot, setSyncModalBot] = useState<Bot | null>(null)
   const [showImportModal, setShowImportModal] = useState(false)
   const [importMode, setImportMode] = useState<'file' | 'paste'>('file')
   const [pasteInput, setPasteInput] = useState('')
@@ -162,10 +165,40 @@ function Bots() {
     stopBot,
     cloneBot,
     copyToAccount,
+    linkBotToAccount,
+    syncBotToLinked,
+    unlinkBot,
     forceRunBot,
     cancelAllPositions,
     sellAllPositions
   } = useBotMutations({ selectedAccount, bots, setShowModal, resetForm, onCloneSuccess: handleCloneSuccess, projectionTimeframe: projectionBasis })
+
+  // Manual-sync link groups: link_group_id -> member bots (for sync targets).
+  const botsByLinkGroup = useMemo(() => {
+    const groups = new Map<string, Bot[]>()
+    for (const b of bots) {
+      if (!b.link_group_id) continue
+      const members = groups.get(b.link_group_id) ?? []
+      members.push(b)
+      groups.set(b.link_group_id, members)
+    }
+    return groups
+  }, [bots])
+
+  const syncSiblingsOf = (bot: Bot): Bot[] =>
+    (bot.link_group_id ? botsByLinkGroup.get(bot.link_group_id) ?? [] : [])
+      .filter((b) => b.id !== bot.id)
+
+  const handleUnlinkBot = async (bot: Bot) => {
+    if (await confirm({
+      title: 'Unlink Bot',
+      message: `Detach "${bot.name}" from its link group? Siblings are untouched.`,
+      variant: 'warning',
+      confirmLabel: 'Unlink',
+    })) {
+      unlinkBot.mutate(bot.id)
+    }
+  }
 
   const { saveAsTemplate } = useTemplateMutations()
 
@@ -611,6 +644,9 @@ function Bots() {
                     forceRunBot={forceRunBot}
                     cancelAllPositions={cancelAllPositions}
                     sellAllPositions={sellAllPositions}
+                    onLinkBot={setLinkModalBot}
+                    onSyncBot={setSyncModalBot}
+                    onUnlinkBot={handleUnlinkBot}
                     openMenuId={openMenuId}
                     setOpenMenuId={setOpenMenuId}
                     setAiLogsBotId={setAiLogsBotId}
@@ -650,6 +686,40 @@ function Bots() {
         readOnly={readOnly}
         readOnlyTitle={readOnlyTitle}
       />
+
+      {/* Manual-sync link modals (bots slice only; schedules UI is separate) */}
+      {linkModalBot && (
+        <LinkBotModal
+          isOpen={linkModalBot !== null}
+          bot={linkModalBot}
+          accounts={accounts}
+          onClose={() => setLinkModalBot(null)}
+          onSubmit={(targetAccountId, acknowledgeLiveRisk) => {
+            linkBotToAccount.mutate(
+              { id: linkModalBot.id, targetAccountId, acknowledgeLiveRisk },
+              { onSuccess: () => setLinkModalBot(null) },
+            )
+          }}
+          isPending={linkBotToAccount.isPending}
+        />
+      )}
+      {syncModalBot && (
+        <SyncBotsModal
+          isOpen={syncModalBot !== null}
+          bot={syncModalBot}
+          siblings={syncSiblingsOf(syncModalBot)}
+          accounts={accounts}
+          onClose={() => setSyncModalBot(null)}
+          onSubmit={(targetBotIds, acknowledgeLiveRisk) => {
+            const source = syncModalBot
+            for (const targetBotId of targetBotIds) {
+              syncBotToLinked.mutate({ id: source.id, targetBotId, acknowledgeLiveRisk })
+            }
+            setSyncModalBot(null)
+          }}
+          isPending={syncBotToLinked.isPending}
+        />
+      )}
 
       {/* Quick-Start Bot Repo */}
       {showQuickStart && (

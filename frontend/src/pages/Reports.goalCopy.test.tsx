@@ -23,8 +23,12 @@ const {
     updateGoal: vi.fn(),
     deleteGoal: vi.fn(),
     copyGoalToAccount: vi.fn(),
+    linkGoalToAccount: vi.fn(),
     unlinkGoal: vi.fn(),
     unlinkSchedule: vi.fn(),
+    syncGoalToLinked: vi.fn(),
+    syncScheduleToLinked: vi.fn(),
+    copyScheduleToAccount: vi.fn(),
     getSchedules: vi.fn(),
     createSchedule: vi.fn(),
     updateSchedule: vi.fn(),
@@ -205,7 +209,7 @@ describe('Reports goal copy to account', () => {
 
     expect(await screen.findByText('Copy Goal')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Link \(synced edits\)/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
     fireEvent.click(screen.getByRole('button', { name: /Link Goal/i }))
 
     await waitFor(() => {
@@ -421,6 +425,212 @@ describe('Reports schedule links', () => {
 
     await waitFor(() => {
       expect(mockReportsApi.deleteSchedule).toHaveBeenCalledWith(5, true)
+    })
+  })
+})
+
+describe('Reports manual sync to linked', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUsePermission.mockReturnValue(true)
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: LIVE_ACCOUNT,
+    })
+    mockReportsApi.getHistory.mockResolvedValue({ total: 0, reports: [] })
+    mockReportsApi.getSchedules.mockResolvedValue([])
+  })
+
+  const LINKED_GOAL = {
+    ...SAMPLE_GOAL,
+    link_group_id: 'grp-1',
+    linked_account_ids: [3],
+    in_sync: false,
+  }
+  const SIBLING_GOAL = {
+    ...SAMPLE_GOAL,
+    id: 22,
+    account_id: 3,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1],
+    in_sync: false,
+  }
+
+  test('linked badge hover names accounts plus drift state', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL])
+
+    renderReports()
+
+    const badge = await screen.findByText('Linked · 1')
+    expect(badge).toHaveAttribute('title', 'Out of sync with Paper Trading')
+  })
+
+  test('sync button pushes to all siblings by default (paper target)', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL, SIBLING_GOAL])
+    mockReportsApi.syncGoalToLinked.mockResolvedValue(LINKED_GOAL)
+
+    renderReports()
+
+    const syncBtns = await screen.findAllByRole('button', {
+      name: /Sync .* to linked accounts/i,
+    })
+    fireEvent.click(syncBtns[0])
+
+    expect(
+      await screen.findByText(/this goal → chosen siblings/i),
+    ).toBeInTheDocument()
+    const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect(boxes.length).toBe(1)
+    expect(boxes[0].checked).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: /Push Config/i }))
+
+    await waitFor(() => {
+      expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(4, {
+        targetGoalIds: [22],
+        acknowledgeLiveRisk: false,
+      })
+    })
+  })
+
+  test('sync toward live sibling requires typing the goal name', async () => {
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: PAPER_ACCOUNT,
+    })
+    const paperGoal = { ...LINKED_GOAL, id: 22, account_id: 3 }
+    const liveSibling = { ...SAMPLE_GOAL, link_group_id: 'grp-1' }
+    mockReportsApi.getGoals.mockResolvedValue([paperGoal, liveSibling])
+    mockReportsApi.syncGoalToLinked.mockResolvedValue(paperGoal)
+
+    renderReports()
+
+    const syncBtns = await screen.findAllByRole('button', {
+      name: /Sync .* to linked accounts/i,
+    })
+    fireEvent.click(syncBtns[0])
+
+    const pushBtn = await screen.findByRole('button', { name: /Push Config/i })
+    expect(pushBtn).toBeDisabled()
+    fireEvent.change(
+      screen.getByLabelText(/type "make employment optional" to confirm/i),
+      { target: { value: 'Make Employment Optional' } },
+    )
+    fireEvent.click(pushBtn)
+
+    await waitFor(() => {
+      expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(22, {
+        targetGoalIds: [4],
+        acknowledgeLiveRisk: true,
+      })
+    })
+  })
+
+  test('live-bound link requires the ack checkbox', async () => {
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: PAPER_ACCOUNT,
+    })
+    mockReportsApi.getGoals.mockResolvedValue([
+      { ...SAMPLE_GOAL, id: 22, account_id: 3 },
+    ])
+    mockReportsApi.copyGoalToAccount.mockResolvedValue({
+      ...SAMPLE_GOAL,
+      id: 23,
+      account_id: 1,
+    })
+
+    renderReports()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Copy to Coinbase/i }),
+    )
+    expect(await screen.findByText('Copy Goal')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Link \(manual sync\)/i }))
+    const submit = screen.getByRole('button', { name: /Link Goal/i })
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByLabelText(/copies to a live account/i))
+    fireEvent.click(submit)
+
+    await waitFor(() => {
+      expect(mockReportsApi.copyGoalToAccount).toHaveBeenCalledWith(22, 1, {
+        link: true,
+        acknowledgeLiveRisk: true,
+      })
+    })
+  })
+})
+
+describe('Reports schedule manual sync', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockUsePermission.mockReturnValue(true)
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: LIVE_ACCOUNT,
+    })
+    mockReportsApi.getGoals.mockResolvedValue([])
+    mockReportsApi.getHistory.mockResolvedValue({ total: 0, reports: [] })
+  })
+
+  function renderSchedulesTab() {
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    })
+    return render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reports?tab=schedules']}>
+          <Reports />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  const LINKED_SCHEDULE = {
+    id: 5,
+    name: 'Weekly Report',
+    periodicity: 'Weekly (Monday)',
+    schedule_type: 'weekly',
+    is_enabled: true,
+    recipients: [],
+    goal_ids: [4],
+    link_group_id: 'grp-s',
+    linked_account_ids: [3],
+    in_sync: true,
+  }
+  const SIBLING_SCHEDULE = {
+    ...LINKED_SCHEDULE,
+    id: 25,
+    account_id: 3,
+  }
+
+  test('schedule badge hover names accounts and sync pushes default-all', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([
+      LINKED_SCHEDULE,
+      SIBLING_SCHEDULE,
+    ])
+    mockReportsApi.syncScheduleToLinked.mockResolvedValue(LINKED_SCHEDULE)
+
+    renderSchedulesTab()
+
+    const badges = await screen.findAllByText('Linked · 1')
+    expect(badges[0]).toHaveAttribute('title', 'In sync with Paper Trading')
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: /Sync .* to linked accounts/i })[0],
+    )
+    expect(
+      await screen.findByText(/this schedule → chosen siblings/i),
+    ).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Push Config/i }))
+
+    await waitFor(() => {
+      expect(mockReportsApi.syncScheduleToLinked).toHaveBeenCalledWith(5, {
+        targetScheduleIds: [25],
+        acknowledgeLiveRisk: false,
+      })
     })
   })
 })

@@ -97,6 +97,9 @@ class BotResponse(BaseModel):
     webhook_token: Optional[str] = None  # TradingView webhook token (only on fresh issuance, else None)
     webhook_configured: bool = False  # True when a token exists (safe to expose; the secret itself is not)
     check_interval_seconds: Optional[int] = None  # Seconds between signal checks
+    link_group_id: Optional[str] = None  # Shared manual-sync group across accounts
+    linked_account_ids: List[int] = []  # Distinct account IDs sharing this bot's link group
+    in_sync: Optional[bool] = None  # None = unknown/ungrouped; else matches every linked sibling
 
     model_config = ConfigDict(from_attributes=True)
 

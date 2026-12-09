@@ -190,6 +190,11 @@ class Bot(Base):
     # Cleared on manual start/stop so user intent is not overridden.
     seasonality_paused = Column(Boolean, default=False, nullable=False)
 
+    # Shared manual-sync group across accounts (bot link feature).
+    # Config-only sync: strategy, parameters, and budget settings propagate
+    # via explicit sync endpoints; positions/orders/runtime state never sync.
+    link_group_id = Column(String(64), nullable=True, index=True)
+
     # Check interval (seconds between signal checks)
     # Default varies by AI provider: Gemini=10800s (3h), Claude=300s (5min)
     check_interval_seconds = Column(Integer, default=300, nullable=True)

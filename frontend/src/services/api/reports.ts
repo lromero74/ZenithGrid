@@ -12,6 +12,17 @@ export interface GoalCopyOptions {
   link?: boolean
   linkSchedules?: boolean
   linkScheduleIds?: number[]
+  acknowledgeLiveRisk?: boolean
+}
+
+export interface GoalSyncOptions {
+  targetGoalIds?: number[]
+  acknowledgeLiveRisk?: boolean
+}
+
+export interface ScheduleSyncOptions {
+  targetScheduleIds?: number[]
+  acknowledgeLiveRisk?: boolean
 }
 
 export type GoalCopyResponse = ReportGoal & {
@@ -63,7 +74,8 @@ export const reportsApi = {
       options?.includeSchedules !== undefined ||
       options?.link ||
       options?.linkSchedules ||
-      options?.linkScheduleIds !== undefined
+      options?.linkScheduleIds !== undefined ||
+      options?.acknowledgeLiveRisk !== undefined
     ) {
       const body: Record<string, unknown> = {
         include_schedules: options.includeSchedules ?? false,
@@ -73,6 +85,9 @@ export const reportsApi = {
       if (options.linkSchedules) body.link_schedules = true
       if (options.linkScheduleIds !== undefined) {
         body.link_schedule_ids = options.linkScheduleIds
+      }
+      if (options.acknowledgeLiveRisk !== undefined) {
+        body.acknowledge_live_risk = options.acknowledgeLiveRisk
       }
       return api.post<GoalCopyResponse>(url, body).then(r => r.data)
     }
@@ -88,7 +103,8 @@ export const reportsApi = {
       options?.scheduleIds !== undefined ||
       options?.includeSchedules !== undefined ||
       options?.linkSchedules ||
-      options?.linkScheduleIds !== undefined
+      options?.linkScheduleIds !== undefined ||
+      options?.acknowledgeLiveRisk !== undefined
     ) {
       const body: Record<string, unknown> = {
         include_schedules: options.includeSchedules ?? false,
@@ -98,6 +114,9 @@ export const reportsApi = {
       if (options.linkScheduleIds !== undefined) {
         body.link_schedule_ids = options.linkScheduleIds
       }
+      if (options.acknowledgeLiveRisk !== undefined) {
+        body.acknowledge_live_risk = options.acknowledgeLiveRisk
+      }
       return api.post<GoalCopyResponse>(url, body).then(r => r.data)
     }
     return api.post<GoalCopyResponse>(url).then(r => r.data)
@@ -106,10 +125,28 @@ export const reportsApi = {
     api.post<ReportGoal>(`/reports/goals/${id}/unlink`).then(r => r.data),
   unlinkSchedule: (id: number) =>
     api.post<ReportSchedule>(`/reports/schedules/${id}/unlink`).then(r => r.data),
-  copyScheduleToAccount: (scheduleId: number, targetAccountIds: number[], link?: boolean) =>
+  syncGoalToLinked: (goalId: number, options?: GoalSyncOptions) =>
+    api.post<ReportGoal>(`/reports/goals/${goalId}/sync-to-linked`, {
+      target_goal_ids: options?.targetGoalIds ?? null,
+      acknowledge_live_risk: options?.acknowledgeLiveRisk ?? false,
+    }).then(r => r.data),
+  syncScheduleToLinked: (scheduleId: number, options?: ScheduleSyncOptions) =>
+    api.post<ReportSchedule>(`/reports/schedules/${scheduleId}/sync-to-linked`, {
+      target_schedule_ids: options?.targetScheduleIds ?? null,
+      acknowledge_live_risk: options?.acknowledgeLiveRisk ?? false,
+    }).then(r => r.data),
+  copyScheduleToAccount: (
+    scheduleId: number,
+    targetAccountIds: number[],
+    link?: boolean,
+    acknowledgeLiveRisk?: boolean,
+  ) =>
     api.post<ReportSchedule>(`/reports/schedules/${scheduleId}/copy-to-account`, {
       target_account_ids: targetAccountIds,
       link: link ?? false,
+      ...(acknowledgeLiveRisk !== undefined
+        ? { acknowledge_live_risk: acknowledgeLiveRisk }
+        : {}),
     }).then(r => r.data),
   getGoalTrend: (goalId: number, fromDate?: string, toDate?: string) => {
     const params: Record<string, string> = {}
