@@ -19,8 +19,15 @@ import { GoalTrendChart } from '../components/reports/GoalTrendChart'
 import { ExpenseItemsEditor } from '../components/reports/ExpenseItemsEditor'
 import { CopyGoalModal } from '../components/reports/CopyGoalModal'
 import { getCopyTargetAccounts } from '../components/reports/goalCopyHelpers'
-import { SyncGoalModal, SyncScheduleModal } from '../components/reports/ReportSyncModals'
-import { isReportLinked, linkTooltipText } from '../components/reports/reportLinkUtils'
+import {
+  ReportLinkBadge,
+  SyncGoalModal,
+  SyncScheduleModal,
+} from '../components/reports/ReportSyncModals'
+import {
+  isReportLinked,
+  linkedAccountNames,
+} from '../components/reports/reportLinkUtils'
 import type { ReportGoal, ReportSchedule, ReportSummary } from '../types'
 import { formatShortDate } from '../utils/dateFormat'
 
@@ -541,14 +548,7 @@ export default function Reports() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h4 className="font-medium text-white">{goal.name}</h4>
-                      {(goal.linked_account_ids?.length ?? 0) > 0 && (
-                        <span
-                          className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
-                          title={linkTooltipText(goal, accounts) ?? undefined}
-                        >
-                          Linked · {goal.linked_account_ids?.length}
-                        </span>
-                      )}
+                      <ReportLinkBadge item={goal} accounts={accounts} />
                     </div>
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-xs text-slate-400">
@@ -666,7 +666,7 @@ export default function Reports() {
                         onClick={() => unlinkGoal.mutate(goal.id)}
                         disabled={unlinkGoal.isPending}
                         className="p-1 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-50"
-                        title="Unlink from other accounts"
+                        title={`Unlink from ${linkedAccountNames(goal, accounts).join(', ')}`}
                         aria-label={`Unlink ${goal.name} from other accounts`}
                       >
                         <Unlink className="w-4 h-4" />
@@ -800,14 +800,7 @@ export default function Reports() {
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <h4 className="font-medium text-white">{schedule.name}</h4>
-                    {(schedule.linked_account_ids?.length ?? 0) > 0 && (
-                      <span
-                        className="text-[11px] bg-purple-900/40 text-purple-300 border border-purple-800/50 px-1.5 py-0.5 rounded"
-                        title={linkTooltipText(schedule, accounts) ?? undefined}
-                      >
-                        Linked · {schedule.linked_account_ids?.length}
-                      </span>
-                    )}
+                    <ReportLinkBadge item={schedule} accounts={accounts} />
                     <span className={`text-xs px-2 py-0.5 rounded ${
                       schedule.is_enabled
                         ? 'bg-emerald-900/50 text-emerald-400 border border-emerald-800'
@@ -877,7 +870,7 @@ export default function Reports() {
                       onClick={() => unlinkSchedule.mutate(schedule.id)}
                       disabled={unlinkSchedule.isPending}
                       className="p-1.5 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-60"
-                      title="Unlink from other accounts"
+                      title={`Unlink from ${linkedAccountNames(schedule, accounts).join(', ')}`}
                       aria-label={`Unlink ${schedule.name} from other accounts`}
                     >
                       <Unlink className="w-4 h-4" />
