@@ -246,7 +246,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
-## [v3.66.0] - 2026-12-09
+## [v3.66.1] - 2026-12-09
+
+### Note
+- `v3.66.0` was tagged on the wrong commit and never deployed; the goal copy/link release below ships as `v3.66.1`.
 
 ### Added
 - Financial Goals: added a copy-to-account button on each goal card to duplicate a goal (including all expense and savings-target items) to your paired Paper/Live account in one click, or pick from a dropdown when you have multiple active accounts. When the goal is linked to report schedules, a dialog lets you optionally copy any of those related schedules along with the goal (re-linked to the copied goal). Copies keep the original name unless that name already exists on the target account, in which case ` (Copy)` / ` (Copy 2)` is appended.

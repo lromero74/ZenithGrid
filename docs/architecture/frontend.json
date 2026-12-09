@@ -441,11 +441,11 @@
       },
       {
         "file": "components/reports/goalCopyHelpers.ts",
-        "purpose": "Computes valid writable target accounts for copying a goal and sorts the paired Paper/Live account first (v3.66.0)."
+        "purpose": "Computes valid writable target accounts for copying a goal and sorts the paired Paper/Live account first (v3.66.1)."
       },
       {
         "file": "components/reports/CopyGoalModal.tsx",
-        "purpose": "Confirmation modal shown when copying a goal that has linked report schedules, letting the user choose destination account and any related schedules to copy alongside the goal (v3.66.0)."
+        "purpose": "Confirmation modal shown when copying a goal that has linked report schedules, letting the user choose destination account and any related schedules to copy alongside the goal (v3.66.1)."
       }
     ],
     "prop_firm": [
@@ -1188,7 +1188,7 @@
       },
       {
         "name": "reportsApi",
-        "purpose": "Goals CRUD (including copyGoalToAccount in v3.66.0), goal trend data, report schedules, generated reports; v3.13.27 adds getReportAIProviders() for GET /reports/ai-providers so schedule forms can show current-user configured AI providers. v3.14.0: generateReport uses the default (fast) axios timeout since the endpoint returns immediately with a pending row; previewReport retains its 180s timeout."
+        "purpose": "Goals CRUD (including copyGoalToAccount in v3.66.1), goal trend data, report schedules, generated reports; v3.13.27 adds getReportAIProviders() for GET /reports/ai-providers so schedule forms can show current-user configured AI providers. v3.14.0: generateReport uses the default (fast) axios timeout since the endpoint returns immediately with a pending row; previewReport retains its 180s timeout."
       },
       {
         "name": "speculativeBucketApi",
