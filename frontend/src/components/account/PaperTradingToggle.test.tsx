@@ -97,3 +97,54 @@ describe('PaperTradingToggle no-live-account guidance', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/settings')
   })
 })
+
+describe('PaperTradingToggle owned-paper preference', () => {
+  const user = { id: 7, is_superuser: false, groups: [] }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mockUseAuth.mockReturnValue({ user })
+    mockIsLiveAccountAccessRestricted.mockReturnValue(false)
+  })
+
+  it('picks the owned paper account over an older shared one', () => {
+    const selectAccount = vi.fn()
+    mockUseAccount.mockReturnValue({
+      accounts: [
+        {
+          id: 2,
+          name: 'Demo USD Paper',
+          type: 'cex',
+          is_paper_trading: true,
+          is_default: false,
+          membership_role: 'manager',
+        },
+        {
+          id: 3,
+          name: 'Paper Trading',
+          type: 'cex',
+          is_paper_trading: true,
+          is_default: false,
+        },
+        {
+          id: 1,
+          name: 'Coinbase (Primary)',
+          type: 'cex',
+          is_paper_trading: false,
+          is_default: true,
+        },
+      ],
+      selectedAccount: {
+        id: 1,
+        is_paper_trading: false,
+      },
+      selectAccount,
+    })
+
+    render(<PaperTradingToggle />)
+
+    fireEvent.click(screen.getByRole('switch'))
+
+    expect(selectAccount).toHaveBeenCalledWith(3)
+  })
+})

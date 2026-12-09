@@ -34,6 +34,44 @@ describe('getCopyTargetAccounts', () => {
     expect(targets.map(a => a.id)).toEqual([1, 2])
   })
 
+  test('prefers an owned paper account over a manager-role paper account', () => {
+    const live = makeAccount({ id: 1, name: 'Coinbase (Primary)' })
+    const sharedPaper = makeAccount({
+      id: 2,
+      name: 'Demo USD Paper',
+      is_paper_trading: true,
+      is_default: false,
+      membership_role: 'manager',
+    })
+    const ownedPaper = makeAccount({
+      id: 3,
+      name: 'Paper Trading',
+      is_paper_trading: true,
+      is_default: false,
+    })
+
+    const { targets, pairedTarget } = getCopyTargetAccounts(
+      [live, sharedPaper, ownedPaper], 1, live,
+    )
+    expect(pairedTarget?.id).toBe(3)
+    expect(targets.map(a => a.id)).toEqual([3, 2])
+  })
+
+  test('still returns a manager-role paper account when it is the only paper target', () => {
+    const live = makeAccount({ id: 1, name: 'Coinbase (Primary)' })
+    const sharedPaper = makeAccount({
+      id: 2,
+      name: 'Demo USD Paper',
+      is_paper_trading: true,
+      is_default: false,
+      membership_role: 'manager',
+    })
+
+    const { targets, pairedTarget } = getCopyTargetAccounts([live, sharedPaper], 1, live)
+    expect(pairedTarget?.id).toBe(2)
+    expect(targets.map(a => a.id)).toEqual([2])
+  })
+
   test('excludes inactive and shadow (read-only) accounts', () => {
     const live = makeAccount({ id: 1, name: 'Coinbase (Primary)' })
     const inactive = makeAccount({ id: 2, name: 'Inactive Paper', is_paper_trading: true, is_active: false })

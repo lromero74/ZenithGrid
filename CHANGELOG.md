@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+<<<<<<< HEAD
 ### Security
 - Public repository history was rewritten on 2026-12-05: internal operations documents (host runbook, backup and host-switch procedures) moved to a private repository and infrastructure identifiers (tunnel id, backup bucket name, old server addresses) were removed from every commit. Existing clones must re-clone or hard-reset. The database backup script and unit no longer ship a default bucket: set `S3_BUCKET` yourself.
 
@@ -262,10 +263,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
+## [v3.66.2] - 2026-12-09
+
+### Fixed
+- Account toggle: switching between Live and Paper now prefers an account you own, falling back to a shared one. Previously the first paper account in server order won, so a shared "Demo USD Paper" could beat your owned "Paper Trading". Goal copy/link pairing uses the same owned-first preference.
+- News: deselecting all sources no longer wipes the source filter list — the full list stays visible (parity with categories), so you can pick a handful directly.
+
 ## [v3.66.1] - 2026-12-09
 
 ### Note
 - `v3.66.0` was tagged on the wrong commit and never deployed; the goal copy/link release below ships as `v3.66.1`.
+
+## [v3.66.0] - 2026-12-09
 
 ### Added
 - Financial Goals: added a copy-to-account button on each goal card to duplicate a goal (including all expense and savings-target items) to your paired Paper/Live account in one click, or pick from a dropdown when you have multiple active accounts. When the goal is linked to report schedules, a dialog lets you optionally copy any of those related schedules along with the goal (re-linked to the copied goal). Copies keep the original name unless that name already exists on the target account, in which case ` (Copy)` / ` (Copy 2)` is appended.

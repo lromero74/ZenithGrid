@@ -190,6 +190,40 @@ describe('useNewsData successful fetch', () => {
     expect(result.current.newsData?.news).toEqual([])
     expect(mockedAuthFetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/news/?'))
   })
+
+  test('keeps the full source list when filters change to match nothing (deselect-all)', async () => {
+    mockedAuthFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/api/news/videos')) {
+        return { ok: true, json: async () => mockVideoResponse } as Response
+      }
+      return { ok: true, json: async () => mockNewsResponse } as Response
+    })
+
+    const { result, rerender } = renderHook(
+      ({ articleParams }: { articleParams: ArticleQueryParams | null }) =>
+        useNewsData({ articleParams }),
+      { wrapper: createWrapper(), initialProps: { articleParams: defaultArticleParams } },
+    )
+
+    await waitFor(() => {
+      expect(result.current.newsLoading).toBe(false)
+    })
+    expect(result.current.newsData?.sources).toEqual(mockNewsResponse.sources)
+    mockedAuthFetch.mockClear()
+
+    // User deselects every source: selection matches nothing, fetch is skipped.
+    rerender({ articleParams: null })
+
+    await waitFor(() => {
+      expect(result.current.newsData?.news).toEqual([])
+    })
+
+    // Grid stays empty (matches nothing, like empty categories) but the
+    // full option list survives so the user can pick sources back.
+    expect(result.current.newsData?.total_items).toBe(0)
+    expect(result.current.newsData?.sources).toEqual(mockNewsResponse.sources)
+    expect(mockedAuthFetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/news/?'))
+  })
 })
 
 describe('useNewsData error handling', () => {
