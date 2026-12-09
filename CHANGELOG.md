@@ -261,6 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a minute; a failed or missing lookup is now retried on the next request, like the Python backend.
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
+
 ## [v3.67.1] - 2026-12-09
 
 ### Fixed
