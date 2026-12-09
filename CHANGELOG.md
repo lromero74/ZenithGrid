@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.67.3] - 2026-12-09
+
+### Fixed
+- Goal and schedule cards now use the linked chain icon (yellow when configs drifted out of sync) instead of the static "Linked" pill, so drift is actually visible. Hovering the icon or the Unlink button names the linked accounts and their sync state.
+
 ### Security
 - Public repository history was rewritten on 2026-12-05: internal operations documents (host runbook, backup and host-switch procedures) moved to a private repository and infrastructure identifiers (tunnel id, backup bucket name, old server addresses) were removed from every commit. Existing clones must re-clone or hard-reset. The database backup script and unit no longer ship a default bucket: set `S3_BUCKET` yourself.
 

@@ -143,6 +143,29 @@ describe('ReportLinkBadge', () => {
     )
     expect(container).toBeEmptyDOMElement()
   })
+
+  it('renders a yellow chain when drifted', () => {
+    render(
+      <ReportLinkBadge
+        item={{ ...baseGoal, in_sync: false }}
+        accounts={accounts}
+      />,
+    )
+    const badge = screen.getByTestId('report-link-badge')
+    expect(badge.className).toMatch(/text-yellow-400/)
+    expect(badge).toHaveAttribute(
+      'title',
+      'Out of sync with Paper, Coinbase Live',
+    )
+  })
+
+  it('renders a neutral chain when in sync', () => {
+    render(<ReportLinkBadge item={baseGoal} accounts={accounts} />)
+    const badge = screen.getByTestId('report-link-badge')
+    expect(badge.className).toMatch(/text-slate-400/)
+    expect(badge.className).not.toMatch(/text-yellow-400/)
+    expect(badge).toHaveAttribute('title', 'In sync with Paper, Coinbase Live')
+  })
 })
 
 describe('SyncGoalModal', () => {
