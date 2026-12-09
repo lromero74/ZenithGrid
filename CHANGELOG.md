@@ -262,10 +262,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Rust market-data stream's request budget now heals gradually after a rate-limit response,
   matching the Python budget.
 
-## [v3.67.1] - 2026-12-09
+## [v3.67.2] - 2026-12-09
+
+### Note
+- `v3.67.1` was tagged on a commit whose ledger flip could not route (the map generator only pinned unported routes) and never deployed; the working fix below ships as `v3.67.2`.
 
 ### Fixed
-- API routing: the 14 bot/goal/schedule read-write routes whose responses grew link fields (`link_group_id`, `linked_account_ids`, `in_sync`) are served by Python again until the Rust port catches up. The Rust strangler map only routes verified-identical responses, and the new keys broke that identity — so linked badges, yellow drift icons, and sync buttons now actually render instead of silently receiving the old shape.
+- API routing: the 14 bot/goal/schedule read-write routes whose responses grew link fields (`link_group_id`, `linked_account_ids`, `in_sync`) are pinned to Python (`parity/ledger.py` `PYTHON_ROUTED`) until the Rust port catches up — so linked badges, yellow drift icons, and sync buttons actually render instead of silently receiving the old shape. The two list routes additionally needed exact nginx pins: they are shadowed by the `GET /api/reports/{report_id}` catch-all. Also fixed the map generator to pin any uncovered static route shadowed by a covered capture pattern, and fixed a vacuous regex assertion in `test_ledger.py` that never actually matched rendered Rust routes.
 
 ## [v3.67.0] - 2026-12-09
 
