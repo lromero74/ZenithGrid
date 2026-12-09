@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.66.2] - 2026-12-09
+
+### Fixed
+- Account toggle: switching between Live and Paper now prefers an account you own, falling back to a shared one. Previously the first paper account in server order won, so a shared "Demo USD Paper" could beat your owned "Paper Trading". Goal copy/link pairing uses the same owned-first preference.
+- News: deselecting all sources no longer wipes the source filter list — the full list stays visible (parity with categories), so you can pick a handful directly.
+
+### Note
+- `v3.66.1` shipped the goal copy/link release from `main` (tag `19e3f00b0`); `release/v3.x` carries the same content under its `v3.66.0` heading.
+
 ## [v3.66.0] - 2026-12-09
 
 ### Added
