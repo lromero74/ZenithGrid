@@ -743,6 +743,8 @@ export interface ReportGoal {
   chart_horizon?: string
   show_minimap?: boolean
   minimap_threshold_days?: number
+  link_group_id?: string | null
+  linked_account_ids?: number[]
 }
 
 export interface ExpenseItem {
@@ -821,6 +823,8 @@ export interface ReportSchedule {
   last_run_at: string | null
   next_run_at: string | null
   created_at: string | null
+  link_group_id?: string | null
+  linked_account_ids?: number[]
 }
 
 export interface ReportSummary {

@@ -1487,6 +1487,141 @@ describe('reportsApi', () => {
     expect(api.delete).toHaveBeenCalledWith('/reports/goals/1')
   })
 
+  test('copyGoalToAccount posts to target account endpoint', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 22, account_id: 3 } })
+
+    const copied = await reportsApi.copyGoalToAccount(4, 3)
+    expect(api.post).toHaveBeenCalledWith('/reports/goals/4/copy-to-account?target_account_id=3')
+    expect(copied).toEqual({ id: 22, account_id: 3 })
+  })
+
+  test('copyGoalToAccount sends scheduleIds body when provided', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      data: { id: 22, account_id: 3, copied_schedules: [{ id: 30, name: 'Weekly Report' }] },
+    })
+
+    const copied = await reportsApi.copyGoalToAccount(4, 3, { scheduleIds: [5, 6] })
+    expect(api.post).toHaveBeenCalledWith(
+      '/reports/goals/4/copy-to-account?target_account_id=3',
+      { include_schedules: false, schedule_ids: [5, 6] },
+    )
+    expect(copied.copied_schedules).toHaveLength(1)
+  })
+
+  test('copyGoalToAccount sends link flags when linking', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 23, account_id: 3 } })
+
+    await reportsApi.copyGoalToAccount(4, 3, { link: true })
+    expect(api.post).toHaveBeenCalledWith(
+      '/reports/goals/4/copy-to-account?target_account_id=3',
+      { include_schedules: false, schedule_ids: undefined, link: true },
+    )
+  })
+
+  test('copyGoalToAccount sends link_schedule_ids for linked schedules', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 23, account_id: 3 } })
+
+    await reportsApi.copyGoalToAccount(4, 3, {
+      scheduleIds: [5, 6],
+      link: true,
+      linkScheduleIds: [5],
+    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/reports/goals/4/copy-to-account?target_account_id=3',
+      {
+        include_schedules: false,
+        schedule_ids: [5, 6],
+        link: true,
+        link_schedule_ids: [5],
+      },
+    )
+  })
+
+  test('copyGoalToAccount sends link_schedules when set', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 23, account_id: 3 } })
+
+    await reportsApi.copyGoalToAccount(4, 3, {
+      includeSchedules: true,
+      linkSchedules: true,
+    })
+    expect(api.post).toHaveBeenCalledWith(
+      '/reports/goals/4/copy-to-account?target_account_id=3',
+      { include_schedules: true, schedule_ids: undefined, link_schedules: true },
+    )
+  })
+
+  test('linkGoalToAccount posts to link endpoint without body by default', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 23, account_id: 3 } })
+
+    await reportsApi.linkGoalToAccount(4, 3)
+    expect(api.post).toHaveBeenCalledWith('/reports/goals/4/link-to-account?target_account_id=3')
+  })
+
+  test('linkGoalToAccount sends schedule body when provided', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 23, account_id: 3 } })
+
+    await reportsApi.linkGoalToAccount(4, 3, { scheduleIds: [5], linkScheduleIds: [5] })
+    expect(api.post).toHaveBeenCalledWith(
+      '/reports/goals/4/link-to-account?target_account_id=3',
+      { include_schedules: false, schedule_ids: [5], link_schedule_ids: [5] },
+    )
+  })
+
+  test('unlinkGoal posts to unlink endpoint', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 4 } })
+
+    await reportsApi.unlinkGoal(4)
+    expect(api.post).toHaveBeenCalledWith('/reports/goals/4/unlink')
+  })
+
+  test('unlinkSchedule posts to unlink endpoint', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 5 } })
+
+    await reportsApi.unlinkSchedule(5)
+    expect(api.post).toHaveBeenCalledWith('/reports/schedules/5/unlink')
+  })
+
+  test('copyScheduleToAccount sends target ids and link flag', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 30 } })
+
+    await reportsApi.copyScheduleToAccount(5, [3], true)
+    expect(api.post).toHaveBeenCalledWith('/reports/schedules/5/copy-to-account', {
+      target_account_ids: [3],
+      link: true,
+    })
+  })
+
+  test('copyScheduleToAccount defaults link to false', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { id: 30 } })
+
+    await reportsApi.copyScheduleToAccount(5, [3])
+    expect(api.post).toHaveBeenCalledWith('/reports/schedules/5/copy-to-account', {
+      target_account_ids: [3],
+      link: false,
+    })
+  })
+
+  test('deleteGoal appends delete_linked when requested', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: {} })
+
+    await reportsApi.deleteGoal(1, true)
+    expect(api.delete).toHaveBeenCalledWith('/reports/goals/1?delete_linked=true')
+  })
+
+  test('deleteSchedule calls plain endpoint by default', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: {} })
+
+    await reportsApi.deleteSchedule(5)
+    expect(api.delete).toHaveBeenCalledWith('/reports/schedules/5')
+  })
+
+  test('deleteSchedule appends delete_linked when requested', async () => {
+    vi.mocked(api.delete).mockResolvedValue({ data: {} })
+
+    await reportsApi.deleteSchedule(5, true)
+    expect(api.delete).toHaveBeenCalledWith('/reports/schedules/5?delete_linked=true')
+  })
+
   test('getGoalTrend with date range', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: {} })
 

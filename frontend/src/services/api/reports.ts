@@ -6,6 +6,20 @@ import type {
 } from '../../types';
 
 
+export interface GoalCopyOptions {
+  includeSchedules?: boolean
+  scheduleIds?: number[]
+  link?: boolean
+  linkSchedules?: boolean
+  linkScheduleIds?: number[]
+}
+
+export type GoalCopyResponse = ReportGoal & {
+  copied_schedules?: ReportSchedule[]
+  copied_goals?: ReportGoal[]
+  linked_account_ids?: number[]
+}
+
 export interface ReportAIProviderOption {
   value: string
   label: string
@@ -38,7 +52,65 @@ export const reportsApi = {
     api.post<ReportGoal>('/reports/goals', data).then(r => r.data),
   updateGoal: (id: number, data: Partial<ReportGoal>) =>
     api.put<ReportGoal>(`/reports/goals/${id}`, data).then(r => r.data),
-  deleteGoal: (id: number) => api.delete(`/reports/goals/${id}`).then(r => r.data),
+  deleteGoal: (id: number, deleteLinked?: boolean) =>
+    api.delete(
+      deleteLinked ? `/reports/goals/${id}?delete_linked=true` : `/reports/goals/${id}`,
+    ).then(r => r.data),
+  copyGoalToAccount: (goalId: number, targetAccountId: number, options?: GoalCopyOptions) => {
+    const url = `/reports/goals/${goalId}/copy-to-account?target_account_id=${targetAccountId}`
+    if (
+      options?.scheduleIds !== undefined ||
+      options?.includeSchedules !== undefined ||
+      options?.link ||
+      options?.linkSchedules ||
+      options?.linkScheduleIds !== undefined
+    ) {
+      const body: Record<string, unknown> = {
+        include_schedules: options.includeSchedules ?? false,
+        schedule_ids: options.scheduleIds,
+      }
+      if (options.link) body.link = true
+      if (options.linkSchedules) body.link_schedules = true
+      if (options.linkScheduleIds !== undefined) {
+        body.link_schedule_ids = options.linkScheduleIds
+      }
+      return api.post<GoalCopyResponse>(url, body).then(r => r.data)
+    }
+    return api.post<GoalCopyResponse>(url).then(r => r.data)
+  },
+  linkGoalToAccount: (
+    goalId: number,
+    targetAccountId: number,
+    options?: Omit<GoalCopyOptions, 'link'>,
+  ) => {
+    const url = `/reports/goals/${goalId}/link-to-account?target_account_id=${targetAccountId}`
+    if (
+      options?.scheduleIds !== undefined ||
+      options?.includeSchedules !== undefined ||
+      options?.linkSchedules ||
+      options?.linkScheduleIds !== undefined
+    ) {
+      const body: Record<string, unknown> = {
+        include_schedules: options.includeSchedules ?? false,
+        schedule_ids: options.scheduleIds,
+      }
+      if (options.linkSchedules) body.link_schedules = true
+      if (options.linkScheduleIds !== undefined) {
+        body.link_schedule_ids = options.linkScheduleIds
+      }
+      return api.post<GoalCopyResponse>(url, body).then(r => r.data)
+    }
+    return api.post<GoalCopyResponse>(url).then(r => r.data)
+  },
+  unlinkGoal: (id: number) =>
+    api.post<ReportGoal>(`/reports/goals/${id}/unlink`).then(r => r.data),
+  unlinkSchedule: (id: number) =>
+    api.post<ReportSchedule>(`/reports/schedules/${id}/unlink`).then(r => r.data),
+  copyScheduleToAccount: (scheduleId: number, targetAccountIds: number[], link?: boolean) =>
+    api.post<ReportSchedule>(`/reports/schedules/${scheduleId}/copy-to-account`, {
+      target_account_ids: targetAccountIds,
+      link: link ?? false,
+    }).then(r => r.data),
   getGoalTrend: (goalId: number, fromDate?: string, toDate?: string) => {
     const params: Record<string, string> = {}
     if (fromDate) params.from_date = fromDate
@@ -71,7 +143,12 @@ export const reportsApi = {
     api.post<ReportSchedule>('/reports/schedules', data).then(r => r.data),
   updateSchedule: (id: number, data: Record<string, unknown>) =>
     api.put<ReportSchedule>(`/reports/schedules/${id}`, data).then(r => r.data),
-  deleteSchedule: (id: number) => api.delete(`/reports/schedules/${id}`).then(r => r.data),
+  deleteSchedule: (id: number, deleteLinked?: boolean) =>
+    api.delete(
+      deleteLinked
+        ? `/reports/schedules/${id}?delete_linked=true`
+        : `/reports/schedules/${id}`,
+    ).then(r => r.data),
 
   // Reports
   getHistory: (limit: number = 20, offset: number = 0, scheduleId?: number, accountId?: number) =>
