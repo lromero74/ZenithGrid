@@ -406,6 +406,25 @@ def test_settings_errors(pair, uid, pid, body):
 
 
 @pytest.mark.covers(SETTINGS)
+def test_settings_add_grace(pair):
+    pair.call("PATCH", "/api/positions/102/settings", token=tok(seed.USER_ID),
+              json_body={"add_grace_orders": 2}, tables=POS_TABLES,
+              ignore_columns=POS_TS).assert_same()
+
+
+@pytest.mark.covers(SETTINGS)
+@pytest.mark.parametrize("body", [
+    {"add_grace_orders": 0},
+    {"add_grace_orders": 2, "max_safety_orders": 6},
+    {"add_grace_orders": 100},
+])
+def test_settings_add_grace_errors(pair, body):
+    pair.call("PATCH", "/api/positions/102/settings", token=tok(seed.USER_ID),
+              json_body=body, tables=POS_TABLES,
+              ignore_columns=POS_TS).assert_same()
+
+
+@pytest.mark.covers(SETTINGS)
 def test_settings_no_body(pair):
     pair.call("PATCH", "/api/positions/101/settings",
               token=tok(seed.USER_ID)).assert_same()

@@ -2392,6 +2392,79 @@ async fn bot_config(state: &AppState, bot_id: Option<i32>) -> ApiResult<Option<V
     }
 }
 
+/// Preview cap for max + grace safety orders. Mirrors the Python
+/// `bot_validation_service.SO_PREVIEW_MAX_COUNT` (parity test pins it).
+const EDIT_DEAL_SO_CEILING_MAX: i64 = 100;
+
+const SPLIT_PERCENTAGE_KEYS: [&str; 3] = [
+    "base_order_percentage",
+    "safety_order_percentage",
+    "max_btc_usage_percentage",
+];
+
+/// Config the engine uses for a position with no snapshot
+/// (`build_effective_strategy_config(bot, None)` without its `user_id`):
+/// split-budget bots have their percentage keys divided by max_concurrent_deals.
+fn seed_effective_config(bot: Option<&Map<String, Value>>, split: bool) -> Map<String, Value> {
+    let Some(bot) = bot else {
+        return Map::new();
+    };
+    let mut config = bot.clone();
+    let auto = config
+        .get("auto_calculate_order_sizes")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if split && !auto {
+        let mcd = config
+            .get("max_concurrent_deals")
+            .and_then(Value::as_f64)
+            .map(|f| f as i64)
+            .filter(|v| *v != 0)
+            .unwrap_or(1)
+            .max(1) as f64;
+        for key in SPLIT_PERCENTAGE_KEYS {
+            if let Some(v) = config.get(key).and_then(Value::as_f64) {
+                config.insert(key.to_string(), json!(v / mcd));
+            }
+        }
+    }
+    config
+}
+
+/// Add `add` grace orders on top of `grace`; the ceiling is max + new grace.
+/// Err carries the ceiling when it exceeds the preview maximum.
+fn grace_ceiling(max: i64, grace: i64, add: i64) -> Result<(i64, i64), i64> {
+    let new_grace = grace + add;
+    let ceiling = max + new_grace;
+    if ceiling > EDIT_DEAL_SO_CEILING_MAX {
+        Err(ceiling)
+    } else {
+        Ok((new_grace, ceiling))
+    }
+}
+
+/// Bot strategy config plus its split-budget flag (for seeding an empty snapshot).
+async fn bot_seed(
+    state: &AppState,
+    bot_id: Option<i32>,
+) -> ApiResult<Option<(Map<String, Value>, bool)>> {
+    match bot_id {
+        None => Ok(None),
+        Some(id) => {
+            let row: Option<(Option<Value>, Option<bool>)> = sqlx::query_as(
+                "SELECT strategy_config, split_budget_across_pairs FROM trading.bots WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await?;
+            Ok(row.map(|(c, split)| {
+                let map = c.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+                (map, split.unwrap_or(false))
+            }))
+        }
+    }
+}
+
 /// PATCH /api/positions/{position_id}/settings (deal editing).
 async fn update_settings(
     State(state): State<AppState>,
@@ -2402,8 +2475,8 @@ async fn update_settings(
     require_permission(&user, POSITIONS_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
-    let (tp, max_so, ttp, ttp_dev, sl_en, sl_pct) = match &obj {
-        None => (None, None, None, None, None, None),
+    let (tp, max_so, ttp, ttp_dev, sl_en, sl_pct, add_grace) = match &obj {
+        None => (None, None, None, None, None, None, None),
         Some(o) => (
             jbody::opt_float_present(&mut errors, o, "take_profit_percentage", None, None),
             jbody::opt_int_present(&mut errors, o, "max_safety_orders", None, None),
@@ -2411,17 +2484,24 @@ async fn update_settings(
             jbody::opt_float_present(&mut errors, o, "trailing_tp_deviation", None, None),
             jbody::opt_bool_present(&mut errors, o, "stop_loss_enabled"),
             jbody::opt_float_present(&mut errors, o, "stop_loss_percentage", None, None),
+            jbody::opt_int_present(&mut errors, o, "add_grace_orders", Some(1), None),
         ),
     };
     errors.finish()?;
-    let (tp, max_so, ttp, ttp_dev, sl_en, sl_pct) = (
+    let (tp, max_so, ttp, ttp_dev, sl_en, sl_pct, add_grace) = (
         tp.expect("validated"),
         max_so.expect("validated"),
         ttp.expect("validated"),
         ttp_dev.expect("validated"),
         sl_en.expect("validated"),
         sl_pct.expect("validated"),
+        add_grace.expect("validated"),
     );
+    if add_grace.is_some() && max_so.is_some() {
+        return Err(ApiError::bad_request(
+            "ambiguous: add_grace_orders cannot be combined with a changed max_safety_orders",
+        ));
+    }
     let mut p = Params::new(None);
     let position_id = p.path_int("position_id", &raw_id);
     p.finish()?;
@@ -2433,12 +2513,21 @@ async fn update_settings(
         ));
     }
 
-    let mut config: Map<String, Value> = pos
+    let snapshot = pos
         .strategy_config_snapshot
         .as_ref()
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let mut config: Map<String, Value> = if snapshot.is_empty() {
+        let seed = bot_seed(&state, pos.bot_id).await?;
+        match seed {
+            Some((bot_cfg, split)) => seed_effective_config(Some(&bot_cfg), split),
+            None => Map::new(),
+        }
+    } else {
+        snapshot
+    };
     let mut updated_fields: Vec<String> = Vec::new();
     if let Some(v) = tp {
         let old = config
@@ -2508,6 +2597,30 @@ async fn update_settings(
         ));
         config.insert("stop_loss_percentage".to_string(), json!(v));
     }
+    let mut grace_info = Map::new();
+    if let Some(n) = add_grace {
+        let old_grace = config
+            .get("grace_safety_orders")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        let max_now = config
+            .get("max_safety_orders")
+            .and_then(Value::as_i64)
+            .unwrap_or(5);
+        match grace_ceiling(max_now, old_grace, n) {
+            Ok((new_grace, ceiling)) => {
+                updated_fields.push(format!("grace_safety_orders: {old_grace} → {new_grace}"));
+                config.insert("grace_safety_orders".to_string(), json!(new_grace));
+                grace_info.insert("grace_safety_orders".to_string(), json!(new_grace));
+                grace_info.insert("safety_order_ceiling".to_string(), json!(ceiling));
+            }
+            Err(ceiling) => {
+                return Err(ApiError::bad_request(format!(
+                    "safety order ceiling {ceiling} exceeds the maximum of {EDIT_DEAL_SO_CEILING_MAX}"
+                )));
+            }
+        }
+    }
     if updated_fields.is_empty() {
         return Err(ApiError::bad_request("No settings provided to update"));
     }
@@ -2561,6 +2674,7 @@ async fn update_settings(
     resp.insert("updated_fields".to_string(), json!(updated_fields));
     resp.insert("new_config".to_string(), Value::Object(config));
     resp.extend(resize_info);
+    resp.extend(grace_info);
     Ok(Json(Value::Object(resp)))
 }
 
@@ -3978,5 +4092,69 @@ mod exit_progress_tests {
             ),
         ];
         assert_eq!(render_ladder_steps(&rows).len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod edit_deal_grace_tests {
+    use super::*;
+
+    fn obj(v: Value) -> Map<String, Value> {
+        v.as_object().cloned().expect("object")
+    }
+
+    #[test]
+    fn seed_without_bot_is_empty() {
+        assert!(seed_effective_config(None, false).is_empty());
+    }
+
+    #[test]
+    fn seed_split_budget_divides_percentage_keys_like_the_engine() {
+        let bot = obj(json!({
+            "base_order_percentage": 10.0, "safety_order_percentage": 6.0,
+            "max_concurrent_deals": 2, "max_safety_orders": 4, "take_profit_percentage": 2.0,
+        }));
+        let seeded = seed_effective_config(Some(&bot), true);
+        assert_eq!(seeded["base_order_percentage"], json!(5.0));
+        assert_eq!(seeded["safety_order_percentage"], json!(3.0));
+        assert_eq!(seeded["max_safety_orders"], json!(4));
+        assert_eq!(seeded["take_profit_percentage"], json!(2.0));
+        assert!(!seeded.contains_key("user_id"));
+    }
+
+    #[test]
+    fn seed_without_split_keeps_raw_values() {
+        let bot = obj(json!({"base_order_percentage": 10.0, "max_concurrent_deals": 2}));
+        assert_eq!(
+            seed_effective_config(Some(&bot), false)["base_order_percentage"],
+            json!(10.0)
+        );
+    }
+
+    #[test]
+    fn seed_auto_calculated_sizes_are_not_divided() {
+        let bot = obj(json!({
+            "base_order_percentage": 10.0, "max_concurrent_deals": 2,
+            "auto_calculate_order_sizes": true,
+        }));
+        assert_eq!(
+            seed_effective_config(Some(&bot), true)["base_order_percentage"],
+            json!(10.0)
+        );
+    }
+
+    #[test]
+    fn grace_ceiling_adds_and_reports_the_ceiling() {
+        assert_eq!(grace_ceiling(4, 1, 2), Ok((3, 7)));
+    }
+
+    #[test]
+    fn grace_ceiling_at_the_preview_max_is_allowed() {
+        assert_eq!(grace_ceiling(4, 95, 1), Ok((96, 100)));
+    }
+
+    #[test]
+    fn grace_ceiling_one_over_the_preview_max_is_rejected() {
+        assert!(grace_ceiling(4, 96, 1).is_err());
     }
 }

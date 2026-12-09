@@ -39,6 +39,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   REST requests, preserving each stream's existing local request owners while
   sharing the rolling cap, request spacing, and 429 cooldown when enabled.
 
+## [rust-0.9.77] - 2026-12-06
+
+(rust-0.9.76 was tagged but its ship stopped at the parity gate on the Edit-deal config seeding; the coins/products routes and the Edit-deal change ship together as 0.9.77.)
+
+### Added
+
+- Edit deal can add grace safety orders (T-edit-deal-grace-rust): PATCH /api/positions/{id}/settings accepts add_grace_orders, bumps the position's grace count (new orders inherit the latest order's conditions), refuses to combine it with a max change or exceed the 100-order ceiling, and seeds an empty snapshot with the engine-effective config like Python v3.65.5.
+
+## [rust-0.9.76] - 2026-12-06
+
+(rust-0.9.75 was tagged but its ship rolled back at the live parity smoke on coin group ordering; the products/coins routes ship as 0.9.76 with the compare fixed.)
+
+### Fixed
+
+- Live parity tolerates unstable catalog order for /api/coins (T-coins-order-tolerance): each coin group's markets/product_ids compare as sorted lists while coin order and all other fields stay strict; unit tests pin reorder==equal, missing/extra==DIFF, and same-length-different-content==DIFF.
+
 ## [rust-0.9.75] - 2026-12-06
 
 (rust-0.9.74 was tagged but its ship stopped at the parity gate before reaching production; these changes ship as 0.9.75.)
