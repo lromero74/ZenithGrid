@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import {
+  clearCachedDeltas,
+  getCachedDelta,
+  setCachedDelta,
+} from '../../../components/shared/syncPreviewDelta'
 import type { Bot } from '../../../types'
 import type { Account } from '../../../contexts/AccountContext'
 import {
@@ -129,6 +134,48 @@ describe('BotLinkBadge', () => {
     const bot = { ...baseBot, link_group_id: null, linked_account_ids: [] } as Bot
     const { container } = render(<BotLinkBadge bot={bot} accounts={accounts} />)
     expect(container).toBeEmptyDOMElement()
+  })
+})
+
+describe('delta cache invalidation', () => {
+  beforeEach(() => {
+    clearCachedDeltas()
+  })
+
+  it('hover serves the cached delta without refetching', () => {
+    setCachedDelta('bot:10', 'stale drift')
+    const fetchPreview = vi.fn().mockResolvedValue({})
+    render(
+      <BotLinkBadge
+        bot={{ ...baseBot, in_sync: false } as Bot}
+        fetchPreview={fetchPreview}
+        accounts={accounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('bot-link-badge'))
+    expect(fetchPreview).not.toHaveBeenCalled()
+    expect(screen.getByTestId('bot-link-badge')).toHaveAttribute(
+      'title',
+      'stale drift',
+    )
+  })
+
+  it('hover refetches after the cache is cleared', async () => {
+    setCachedDelta('bot:10', 'stale drift')
+    clearCachedDeltas()
+    expect(getCachedDelta('bot:10')).toBeUndefined()
+    const fetchPreview = vi.fn().mockResolvedValue({})
+    render(
+      <BotLinkBadge
+        bot={{ ...baseBot, in_sync: false } as Bot}
+        fetchPreview={fetchPreview}
+        accounts={accounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('bot-link-badge'))
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(10, 'all')
+    })
   })
 })
 

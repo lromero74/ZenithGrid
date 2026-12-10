@@ -122,3 +122,18 @@ export function getCachedDelta(key: string): string | undefined {
 export function setCachedDelta(key: string, value: string): void {
   deltaCache.set(key, value)
 }
+
+/**
+ * Drop cached hover deltas so the next badge hover refetches. Call after the
+ * mutations that change drift state (manual sync, unlink). With no prefix the
+ * whole cache is cleared; with one only matching keys (e.g. `'goal:'`) are.
+ */
+export function clearCachedDeltas(keyPrefix?: string): void {
+  if (keyPrefix === undefined) {
+    deltaCache.clear()
+    return
+  }
+  for (const key of deltaCache.keys()) {
+    if (key.startsWith(keyPrefix)) deltaCache.delete(key)
+  }
+}
