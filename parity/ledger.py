@@ -298,6 +298,11 @@ PYTHON_ROUTED = {
     "POST /api/reports/schedules",
     "PUT /api/reports/schedules/{schedule_id}",
     "DELETE /api/reports/schedules/{schedule_id}",
+    # v3.69.0 absolute grace_safety_orders setter: the Rust handler only
+    # implements the old add_grace_orders field and silently drops the new
+    # absolute value, so every absolute set 400s with "No settings provided".
+    # Unpin when Rust implements grace_safety_orders and parity re-verifies.
+    "PATCH /api/positions/{position_id}/settings",
 }
 PYTHON_ROUTED |= UNWIRED_SIDE_EFFECTS
 
