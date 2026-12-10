@@ -28,6 +28,8 @@ const {
     unlinkSchedule: vi.fn(),
     syncGoalToLinked: vi.fn(),
     syncScheduleToLinked: vi.fn(),
+    getGoalSyncPreview: vi.fn().mockResolvedValue({}),
+    getScheduleSyncPreview: vi.fn().mockResolvedValue({}),
     copyScheduleToAccount: vi.fn(),
     getSchedules: vi.fn(),
     createSchedule: vi.fn(),
@@ -292,7 +294,7 @@ describe('Reports goal copy to account', () => {
     })
   })
 
-  test('linked goal shows badge and unlink action', async () => {
+  test('goal unlink asks for confirmation, then unlinks on accept', async () => {
     mockUseAccount.mockReturnValue({
       accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
       selectedAccount: LIVE_ACCOUNT,
@@ -300,6 +302,7 @@ describe('Reports goal copy to account', () => {
     mockReportsApi.getGoals.mockResolvedValue([
       { ...SAMPLE_GOAL, link_group_id: 'grp-1', linked_account_ids: [3] },
     ])
+    mockConfirm.mockResolvedValue(true)
     mockReportsApi.unlinkGoal.mockResolvedValue({ ...SAMPLE_GOAL })
 
     renderReports()
@@ -309,9 +312,44 @@ describe('Reports goal copy to account', () => {
     fireEvent.click(
       screen.getByRole('button', { name: /Unlink .* from other accounts/i }),
     )
+
+    await waitFor(() => {
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Unlink goal',
+          variant: 'danger',
+          confirmLabel: 'Unlink',
+        }),
+      )
+    })
+    expect(mockConfirm.mock.calls[0][0].message).toContain('Make Employment Optional')
+    expect(mockConfirm.mock.calls[0][0].message).toContain('Paper Trading')
     await waitFor(() => {
       expect(mockReportsApi.unlinkGoal).toHaveBeenCalledWith(4)
     })
+  })
+
+  test('goal unlink does nothing when the confirm is cancelled', async () => {
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: LIVE_ACCOUNT,
+    })
+    mockReportsApi.getGoals.mockResolvedValue([
+      { ...SAMPLE_GOAL, link_group_id: 'grp-1', linked_account_ids: [3] },
+    ])
+    mockConfirm.mockResolvedValue(false)
+    mockReportsApi.unlinkGoal.mockResolvedValue({ ...SAMPLE_GOAL })
+
+    renderReports()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Unlink .* from other accounts/i }),
+    )
+
+    await waitFor(() => {
+      expect(mockConfirm).toHaveBeenCalled()
+    })
+    expect(mockReportsApi.unlinkGoal).not.toHaveBeenCalled()
   })
 
   test('delete dialog offers delete-linked choice for linked goals', async () => {
@@ -400,10 +438,10 @@ describe('Reports schedule links', () => {
     linked_account_ids: [3],
   }
 
-  test('linked schedule shows badge, unlink and delete-linked choice', async () => {
+  test('schedule unlink asks for confirmation, then unlinks on accept', async () => {
     mockReportsApi.getSchedules.mockResolvedValue([SAMPLE_SCHEDULE])
+    mockConfirm.mockResolvedValue(true)
     mockReportsApi.unlinkSchedule.mockResolvedValue(SAMPLE_SCHEDULE)
-    mockReportsApi.deleteSchedule.mockResolvedValue({ detail: 'Schedule deleted' })
 
     renderSchedulesTab()
 
@@ -413,9 +451,48 @@ describe('Reports schedule links', () => {
     fireEvent.click(
       screen.getByRole('button', { name: /Unlink .* from other accounts/i }),
     )
+
+    await waitFor(() => {
+      expect(mockConfirm).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Unlink schedule',
+          variant: 'danger',
+          confirmLabel: 'Unlink',
+        }),
+      )
+    })
+    expect(mockConfirm.mock.calls[0][0].message).toContain('Weekly Report')
+    expect(mockConfirm.mock.calls[0][0].message).toContain('Paper Trading')
     await waitFor(() => {
       expect(mockReportsApi.unlinkSchedule).toHaveBeenCalledWith(5)
     })
+  })
+
+  test('schedule unlink does nothing when the confirm is cancelled', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([SAMPLE_SCHEDULE])
+    mockConfirm.mockResolvedValue(false)
+    mockReportsApi.unlinkSchedule.mockResolvedValue(SAMPLE_SCHEDULE)
+
+    renderSchedulesTab()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Unlink .* from other accounts/i }),
+    )
+
+    await waitFor(() => {
+      expect(mockConfirm).toHaveBeenCalled()
+    })
+    expect(mockReportsApi.unlinkSchedule).not.toHaveBeenCalled()
+  })
+
+  test('linked schedule shows badge and delete-linked choice', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([SAMPLE_SCHEDULE])
+    mockReportsApi.deleteSchedule.mockResolvedValue({ detail: 'Schedule deleted' })
+
+    renderSchedulesTab()
+
+    const badge = await screen.findByTestId('report-link-badge')
+    expect(badge).toHaveAttribute('title', 'In sync with Paper Trading')
 
     fireEvent.click(screen.getByTitle('Delete'))
     expect(
@@ -501,6 +578,48 @@ describe('Reports manual sync to linked', () => {
     ).toBeInTheDocument()
   })
 
+  test('sync hover states push direction with sibling and account names', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([
+      LINKED_GOAL,
+      { ...SIBLING_GOAL, name: 'Paper Copy' },
+    ])
+
+    renderReports()
+
+    expect(
+      await screen.findByTitle(
+        'Push this goal\'s settings to Paper Trading: "Paper Copy"',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  test('linked goal card names the other end under the title', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([
+      LINKED_GOAL,
+      { ...SIBLING_GOAL, name: 'Paper Copy' },
+    ])
+
+    renderReports()
+
+    expect(
+      await screen.findByText('Linked to Paper Trading: "Paper Copy"'),
+    ).toBeInTheDocument()
+  })
+
+  test('linked goal card collapses extra siblings to "+N more"', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([
+      LINKED_GOAL,
+      { ...SIBLING_GOAL, name: 'Paper Copy' },
+      { ...SIBLING_GOAL, id: 23, name: 'Paper Copy 2' },
+    ])
+
+    renderReports()
+
+    expect(
+      await screen.findByText('Linked to Paper Trading: "Paper Copy" +1 more'),
+    ).toBeInTheDocument()
+  })
+
   test('sync button pushes to all siblings by default (paper target)', async () => {
     mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL, SIBLING_GOAL])
     mockReportsApi.syncGoalToLinked.mockResolvedValue(LINKED_GOAL)
@@ -525,6 +644,7 @@ describe('Reports manual sync to linked', () => {
       expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(4, {
         targetGoalIds: [22],
         acknowledgeLiveRisk: false,
+        scope: 'all',
       })
     })
   })
@@ -558,6 +678,7 @@ describe('Reports manual sync to linked', () => {
       expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(22, {
         targetGoalIds: [4],
         acknowledgeLiveRisk: true,
+        scope: 'all',
       })
     })
   })
@@ -668,6 +789,7 @@ describe('Reports schedule manual sync', () => {
       expect(mockReportsApi.syncScheduleToLinked).toHaveBeenCalledWith(5, {
         targetScheduleIds: [25],
         acknowledgeLiveRisk: false,
+        scope: 'all',
       })
     })
   })
@@ -693,6 +815,34 @@ describe('Reports schedule manual sync', () => {
 
     expect(
       await screen.findByTitle('Unlink from Paper Trading'),
+    ).toBeInTheDocument()
+  })
+
+  test('schedule sync hover states push direction with sibling names', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([
+      LINKED_SCHEDULE,
+      { ...SIBLING_SCHEDULE, name: 'Paper Weekly' },
+    ])
+
+    renderSchedulesTab()
+
+    expect(
+      await screen.findByTitle(
+        'Push this schedule\'s settings to Paper Trading: "Paper Weekly"',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  test('linked schedule card names the other end under the title', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([
+      LINKED_SCHEDULE,
+      { ...SIBLING_SCHEDULE, name: 'Paper Weekly' },
+    ])
+
+    renderSchedulesTab()
+
+    expect(
+      await screen.findByText('Linked to Paper Trading: "Paper Weekly"'),
     ).toBeInTheDocument()
   })
 })

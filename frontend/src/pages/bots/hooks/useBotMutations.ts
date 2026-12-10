@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { botsApi } from '../../../services/api'
+import { botsApi, type BotSyncScope } from '../../../services/api'
 import type { Bot, BotCreate } from '../../../types'
 import { useNotifications } from '../../../contexts/NotificationContext'
 
@@ -176,11 +176,13 @@ export function useBotMutations({
       id,
       targetBotId,
       acknowledgeLiveRisk,
+      scope,
     }: {
       id: number
       targetBotId?: number
       acknowledgeLiveRisk?: boolean
-    }) => botsApi.syncBotToLinked(id, { targetBotId, acknowledgeLiveRisk }),
+      scope?: BotSyncScope
+    }) => botsApi.syncBotToLinked(id, { targetBotId, acknowledgeLiveRisk, scope }),
     onSuccess: (data, vars) => {
       queryClient.invalidateQueries({ queryKey: ['bots'] })
       const bot = bots?.find((b) => b.id === vars.id)

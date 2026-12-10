@@ -3,6 +3,7 @@ import { Bot, StrategyDefinition, MutationLike } from '../../../types'
 import { Account } from '../../../contexts/AccountContext'
 import { Edit, Eye, Trash2, Copy, Brain, MoreVertical, BarChart2, XCircle, DollarSign, ScanLine, ArrowRightLeft, ChevronDown, ChevronUp, Download, Clipboard, Link2, RefreshCw, Unlink } from 'lucide-react'
 import { botUsesAIIndicators, botUsesBullFlagIndicator, botUsesNonAIIndicators } from '../helpers'
+import { botsApi } from '../../../services/api'
 import { BotLinkBadge } from './BotLinkModals'
 import { isBotLinked } from './botLinkUtils'
 import { useNotifications } from '../../../contexts/NotificationContext'
@@ -154,7 +155,11 @@ export const BotListItem = memo(function BotListItem({
         <div className="flex flex-col">
           <div className="flex items-center gap-1.5">
             <span className="font-medium text-white">{bot.name}</span>
-            <BotLinkBadge bot={bot} accounts={accounts} />
+            <BotLinkBadge
+              bot={bot}
+              fetchPreview={(id, scope) => botsApi.getBotSyncPreview(id, { scope })}
+              accounts={accounts}
+            />
             {exchangeName !== 'coinbase' && (
               <span className="px-1 py-0.5 text-[9px] font-medium bg-purple-500/20 text-purple-300 rounded">
                 {exchangeName === 'bybit' ? 'BYBIT' : exchangeName === 'mt5_bridge' ? 'MT5' : exchangeName.toUpperCase()}

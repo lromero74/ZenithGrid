@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.68.0] - 2026-12-09
+
+### Added
+- Unlinking a goal or schedule now asks for confirmation first, naming the item and the linked accounts it will detach from.
+- Sync is explicit about direction everywhere: buttons and hovers state that syncing pushes the current card's settings to its linked siblings, and each linked card shows the other end ("Linked to Paper Trading: ...") under its title.
+- Hovering a yellow (drifted) link icon now lists the actual differences instead of just "out of sync": changed fields as old → new, added/removed items by name.
+- Sync scope choice: All (default, current behavior), Definition only, or Items only (goals; bots offer All / Definition only).
+- Linked hover text now names what drifted: read-only sync-preview endpoints (`GET /api/reports/goals/{id}/sync-preview`, `GET /api/reports/schedules/{id}/sync-preview`, `GET /api/bots/{id}/sync-preview`) return the structured per-sibling diff a manual sync would apply — changed fields plus added/removed/changed expense items for goals, goal-link changes by name for schedules, trading-pair changes for bots. Nothing is written; previewing never touches your data. Manual sync endpoints also accept a `scope` option (`all`, `definition`, `items`) to push only part of the config — bots accept `all`/`definition` and reject `items`, since a bot has no separate item set.
+
 ## [v3.67.3] - 2026-12-09
 
 ### Fixed

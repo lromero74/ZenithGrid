@@ -19,7 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, Bot, BotProduct, User
 from app.services.reports.report_link_service import (
+    validate_sync_scope,
     ensure_live_ack_for_account_ids,
+    json_safe,
     unique_copied_name,
 )
 from app.utils.timeutil import utcnow
@@ -141,13 +143,19 @@ async def sync_bot_config(
     db: AsyncSession,
     source_bot: Bot,
     target_bot_ids: Optional[Iterable[int]] = None,
+    scope: str = "all",
 ) -> List[Bot]:
     """Manual config sync from source_bot to linked siblings. Never trades.
 
     Copies BOT_SYNC_FIELDS and reconciles BotProduct rows. Never touches
     is_active, reserved balances, positions, orders, P&L, secrets, or runtime
-    fields. Returns the updated siblings.
+    fields. Scope is "all" (default) or "definition" — identical for bots,
+    since the config has no separate item set that syncs apart from it;
+    "items" raises ValueError. Returns the updated siblings.
     """
+    if scope == "items":
+        raise ValueError("Bots have no items to sync: scope must be 'all' or 'definition'")
+    validate_sync_scope(scope)
     if not source_bot.link_group_id:
         return []
     res = await db.execute(
@@ -328,3 +336,40 @@ async def resolve_bot_sync_targets(
         db, [t.account_id for t in targets], acknowledge_live_risk,
     )
     return targets
+
+
+def bot_sync_diff(
+    source_bot: Bot,
+    sibling_bot: Bot,
+    source_products: Sequence[str] = (),
+    sibling_products: Sequence[str] = (),
+    scope: str = "all",
+) -> dict:
+    """Pure preview of what ``sync_bot_config(source -> sibling)`` would change.
+
+    Compares exactly what sync copies (BOT_SYNC_FIELDS plus the trading-pair
+    set — never a second allowlist). Scope is "all" (default) or
+    "definition", which behave identically: the bot config has no separate
+    item set, so trading pairs ride with the definition. "items" raises
+    ValueError. Performs no I/O. ``in_sync`` is True when the sync would
+    change nothing.
+    """
+    if scope == "items":
+        raise ValueError("Bots have no items to sync: scope must be 'all' or 'definition'")
+    validate_sync_scope(scope)
+    field_diffs = []
+    for f in BOT_SYNC_FIELDS:
+        new, old = getattr(source_bot, f), getattr(sibling_bot, f)
+        if old != new:
+            field_diffs.append(
+                {"field": f, "source": json_safe(new), "target": json_safe(old)}
+            )
+    added_pairs = sorted(set(source_products) - set(sibling_products))
+    removed_pairs = sorted(set(sibling_products) - set(source_products))
+    in_sync = not (field_diffs or added_pairs or removed_pairs)
+    return {
+        "in_sync": in_sync,
+        "field_diffs": field_diffs,
+        "added_pairs": added_pairs,
+        "removed_pairs": removed_pairs,
+    }

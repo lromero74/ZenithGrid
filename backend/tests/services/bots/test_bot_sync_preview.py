@@ -1,0 +1,198 @@
+"""Read-only sync-preview for linked bots: what would a manual sync change?"""
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.models import Account, Bot, BotProduct, User
+from app.services.bots.bot_link_service import bot_sync_diff, bots_in_sync_map
+
+
+async def _make_user(db, email: str) -> User:
+    user = User(email=email, hashed_password="x", is_active=True, is_superuser=False)
+    db.add(user)
+    await db.flush()
+    return user
+
+
+async def _make_account(db, user_id: int, name: str, paper: bool = False) -> Account:
+    acct = Account(
+        user_id=user_id, name=name, type="cex", exchange="coinbase" if not paper else "paper",
+        is_active=True, is_paper_trading=paper,
+    )
+    db.add(acct)
+    await db.flush()
+    return acct
+
+
+async def _make_bot(
+    db, user_id: int, account_id: int, name: str = "Grid Bot",
+    strategy_config: dict | None = None, product_ids: list | None = None,
+) -> Bot:
+    bot = Bot(
+        user_id=user_id,
+        name=name,
+        account_id=account_id,
+        strategy_type="grid_trading",
+        strategy_config=strategy_config or {"upper_price": 1.0, "lower_price": 0.5,
+                                            "grid_levels": 5},
+        product_id="ETH-BTC",
+        product_ids=product_ids if product_ids is not None else ["ETH-BTC"],
+        budget_percentage=5.0,
+        check_interval_seconds=300,
+    )
+    db.add(bot)
+    await db.flush()
+    db.add(BotProduct(bot_id=bot.id, product_id="ETH-BTC"))
+    await db.flush()
+    return bot
+
+
+async def _linked_pair(db_session, email):
+    from app.bot_routers.bot_crud_router import BotLinkRequest, link_bot_to_account
+
+    user = await _make_user(db_session, email)
+    paper = await _make_account(db_session, user.id, "Paper", paper=True)
+    paper2 = await _make_account(db_session, user.id, "Paper2", paper=True)
+    bot = await _make_bot(db_session, user.id, paper.id)
+    linked = await link_bot_to_account(
+        bot_id=bot.id, body=BotLinkRequest(target_account_id=paper2.id),
+        db=db_session, current_user=user,
+    )
+    return user, bot, linked["id"]
+
+
+async def _products(db_session, bot_id):
+    res = await db_session.execute(
+        select(BotProduct.product_id).where(BotProduct.bot_id == bot_id))
+    return sorted(row[0] for row in res.fetchall())
+
+
+async def _snapshot_bot_state(db_session, bot_ids):
+    snap = {}
+    for bid in bot_ids:
+        bot = await db_session.get(Bot, bid)
+        snap[bid] = ((bot.description, bot.budget_percentage, bot.check_interval_seconds,
+                      bot.strategy_config, bot.link_group_id),
+                     tuple(await _products(db_session, bid)))
+    return snap
+
+
+class TestBotSyncDiffHelper:
+    @pytest.mark.asyncio
+    async def test_drifted_pair_names_field_and_pair_changes(self, db_session):
+        user, bot, target_id = await _linked_pair(db_session, "bdiff_drift@example.com")
+        bot.check_interval_seconds = 600
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC", "SOL-USD"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert {"check_interval_seconds", "product_ids"} <= {
+            d["field"] for d in diff["field_diffs"]}
+        assert diff["added_pairs"] == ["SOL-USD"]
+        assert diff["removed_pairs"] == []
+
+    @pytest.mark.asyncio
+    async def test_identical_pair_in_sync_empty(self, db_session):
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_same@example.com")
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        assert bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"]) == {
+            "in_sync": True, "field_diffs": [], "added_pairs": [], "removed_pairs": []}
+
+    @pytest.mark.asyncio
+    async def test_items_scope_rejected(self, db_session):
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_items@example.com")
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        with pytest.raises(ValueError, match="no items"):
+            bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"], scope="items")
+
+
+class TestBotSyncPreviewEndpoint:
+    @pytest.mark.asyncio
+    async def test_preview_names_delta_and_leaves_db_untouched(self, db_session):
+        from app.bot_routers.bot_crud_router import bot_sync_preview
+
+        user, bot, target_id = await _linked_pair(db_session, "bprev_drift@example.com")
+        bot.check_interval_seconds = 600
+        await db_session.flush()
+        before = await _snapshot_bot_state(db_session, [bot.id, target_id])
+        preview = await bot_sync_preview(
+            bot_id=bot.id, target_bot_id=target_id, scope="all",
+            db=db_session, current_user=user,
+        )
+        entry = preview[target_id]
+        assert entry["in_sync"] is False
+        assert [d["field"] for d in entry["field_diffs"]] == ["check_interval_seconds"]
+        assert await _snapshot_bot_state(db_session, [bot.id, target_id]) == before
+
+    @pytest.mark.asyncio
+    async def test_preview_identical_default_covers_siblings(self, db_session):
+        from app.bot_routers.bot_crud_router import bot_sync_preview
+
+        user, bot, target_id = await _linked_pair(db_session, "bprev_same@example.com")
+        preview = await bot_sync_preview(
+            bot_id=bot.id, target_bot_id=None, scope="all",
+            db=db_session, current_user=user,
+        )
+        assert preview == {target_id: {"in_sync": True, "field_diffs": [],
+                                       "added_pairs": [], "removed_pairs": []}}
+
+    @pytest.mark.asyncio
+    async def test_preview_unknown_target_404_and_ungrouped_400(self, db_session):
+        from app.bot_routers.bot_crud_router import bot_sync_preview
+
+        user, bot, _ = await _linked_pair(db_session, "bprev_404@example.com")
+        with pytest.raises(HTTPException) as exc404:
+            await bot_sync_preview(bot_id=bot.id, target_bot_id=999999,
+                                   db=db_session, current_user=user)
+        assert exc404.value.status_code == 404
+
+        solo_acct = await _make_account(db_session, user.id, "Solo")
+        solo = await _make_bot(db_session, user.id, solo_acct.id, name="Solo")
+        assert solo.link_group_id is None
+        with pytest.raises(HTTPException) as exc400:
+            await bot_sync_preview(bot_id=solo.id, db=db_session, current_user=user)
+        assert exc400.value.status_code == 400
+
+    @pytest.mark.asyncio
+    async def test_preview_items_scope_400(self, db_session):
+        from app.bot_routers.bot_crud_router import bot_sync_preview
+
+        user, bot, _ = await _linked_pair(db_session, "bprev_items@example.com")
+        with pytest.raises(HTTPException) as exc:
+            await bot_sync_preview(bot_id=bot.id, scope="items",
+                                   db=db_session, current_user=user)
+        assert exc.value.status_code == 400
+
+
+class TestBotSyncScope:
+    @pytest.mark.asyncio
+    async def test_definition_scope_syncs_config(self, db_session):
+        from app.bot_routers.bot_crud_router import BotSyncRequest, sync_bot_to_linked
+
+        user, bot, target_id = await _linked_pair(db_session, "bscope_def@example.com")
+        bot.check_interval_seconds = 600
+        await db_session.flush()
+        result = await sync_bot_to_linked(
+            bot_id=bot.id, body=BotSyncRequest(scope="definition"),
+            db=db_session, current_user=user,
+        )
+        assert result["synced_bot_ids"] == [target_id]
+        assert (await db_session.get(Bot, target_id)).check_interval_seconds == 600
+        assert (await bots_in_sync_map(db_session, [await db_session.get(Bot, bot.id)]))[bot.id]
+
+    @pytest.mark.asyncio
+    async def test_items_scope_sync_rejected(self, db_session):
+        from app.bot_routers.bot_crud_router import BotSyncRequest
+
+        user, bot, _ = await _linked_pair(db_session, "bscope_items@example.com")
+        body = BotSyncRequest(scope="items")
+        assert body.scope == "items"  # schema accepts; service/router refuses below
+        from app.services.bots.bot_link_service import sync_bot_config
+
+        with pytest.raises(ValueError, match="no items"):
+            await sync_bot_config(db_session, bot, scope="items")

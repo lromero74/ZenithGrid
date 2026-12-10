@@ -149,6 +149,17 @@ export interface BotTemplate {
   [key: string]: unknown;
 }
 
+export type BotSyncScope = 'all' | 'definition'
+
+export interface BotSyncPreviewEntry {
+  in_sync: boolean
+  field_diffs: { field: string; source: unknown; target: unknown }[]
+  added_pairs: string[]
+  removed_pairs: string[]
+}
+
+export type BotSyncPreview = Record<string, BotSyncPreviewEntry>
+
 export const botsApi = {
   getStrategies: () =>
     api.get<StrategyDefinition[]>('/strategies/').then((res) => res.data),
@@ -186,12 +197,28 @@ export const botsApi = {
     }).then((res) => res.data),
   syncBotToLinked: (
     id: number,
-    opts: { targetBotId?: number; targetAccountId?: number; acknowledgeLiveRisk?: boolean } = {},
+    opts: {
+      targetBotId?: number
+      targetAccountId?: number
+      acknowledgeLiveRisk?: boolean
+      scope?: BotSyncScope
+    } = {},
   ) =>
     api.post<Bot & { synced_bot_ids?: number[] }>(`/bots/${id}/sync-to-linked`, {
       target_bot_id: opts.targetBotId ?? null,
       target_account_id: opts.targetAccountId ?? null,
       acknowledge_live_risk: opts.acknowledgeLiveRisk ?? false,
+      ...(opts.scope !== undefined ? { scope: opts.scope } : {}),
+    }).then((res) => res.data),
+  getBotSyncPreview: (
+    id: number,
+    opts: { targetBotId?: number; scope?: BotSyncScope } = {},
+  ) =>
+    api.get<BotSyncPreview>(`/bots/${id}/sync-preview`, {
+      params: {
+        ...(opts.targetBotId != null ? { target_bot_id: opts.targetBotId } : {}),
+        ...(opts.scope !== undefined ? { scope: opts.scope } : {}),
+      },
     }).then((res) => res.data),
   unlinkBot: (id: number) =>
     api.post<Bot>(`/bots/${id}/unlink`).then((res) => res.data),

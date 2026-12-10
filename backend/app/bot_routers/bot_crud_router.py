@@ -10,14 +10,15 @@ import logging
 from app.utils.timeutil import utcnow
 from app.bot_routers._shared import bot_write_filter
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import case, delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.bots.bot_link_service import (
+    bot_sync_diff,
     bots_in_sync_map,
     clone_bot_to_account as clone_bot_to_link_account,
     resolve_bot_sync_targets,
@@ -1026,6 +1027,7 @@ class BotSyncRequest(BaseModel):
     target_bot_id: Optional[int] = None
     target_account_id: Optional[int] = None
     acknowledge_live_risk: bool = False
+    scope: Literal["all", "definition", "items"] = "all"
 
 
 async def _bot_link_response(
@@ -1103,10 +1105,17 @@ async def sync_bot_to_linked(
     """Manually push this bot's config to linked siblings (config only, never trades).
 
     Default: every sibling in the link group. Narrow with target_bot_id or
-    target_account_id. Sync toward a non-paper (live) account requires
-    acknowledge_live_risk=true. Enabled/paused state, positions, orders,
-    balances, and runtime fields are never touched.
+    target_account_id. Scope is "all" (default) or "definition" (identical:
+    the bot config has no separate item set); "items" is rejected with 400.
+    Sync toward a non-paper (live) account requires acknowledge_live_risk=true.
+    Enabled/paused state, positions, orders, balances, and runtime fields are
+    never touched.
     """
+    if body.scope == "items":
+        raise HTTPException(
+            status_code=400,
+            detail="Bots have no items to sync: scope must be 'all' or 'definition'",
+        )
     query = select(Bot).where(Bot.id == bot_id, await bot_write_filter(db, current_user.id))
     result = await db.execute(query)
     source_bot = result.scalars().first()
@@ -1121,12 +1130,74 @@ async def sync_bot_to_linked(
         target_account_id=body.target_account_id,
         acknowledge_live_risk=body.acknowledge_live_risk,
     )
-    synced = await sync_bot_config(db, source_bot, [t.id for t in targets])
+    synced = await sync_bot_config(db, source_bot, [t.id for t in targets], scope=body.scope)
     await db.commit()
     await db.refresh(source_bot)
     return await _bot_link_response(
         db, source_bot, synced_bot_ids=[s.id for s in synced],
     )
+
+
+@router.get("/{bot_id}/sync-preview")
+async def bot_sync_preview(
+    bot_id: int,
+    target_bot_id: Optional[int] = Query(
+        None, description="Preview only this sibling (default: all siblings in the link group)",
+    ),
+    scope: Literal["all", "definition", "items"] = Query(
+        "all", description="Preview the whole config or definition only (bots have no items)",
+    ),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Read-only preview of what POST sync-to-linked would change per sibling.
+
+    Compares the same config lists the sync copies (never a second
+    allowlist) and reports field diffs plus added/removed trading pairs,
+    keyed by sibling bot ID. Values are JSON-safe primitives. Performs no
+    writes. Scope "items" is rejected with 400: the bot config has no
+    separate item set, so pairs ride with the definition.
+    """
+    if scope == "items":
+        raise HTTPException(
+            status_code=400,
+            detail="Bots have no items to sync: scope must be 'all' or 'definition'",
+        )
+    query = select(Bot).where(Bot.id == bot_id, await _accessible_bot_filter(db, current_user.id))
+    source_bot = (await db.execute(query)).scalars().first()
+    if not source_bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    if not source_bot.link_group_id:
+        raise HTTPException(status_code=400, detail="Bot is not linked to any group")
+    sib_res = await db.execute(
+        select(Bot).where(
+            Bot.link_group_id == source_bot.link_group_id,
+            Bot.user_id == source_bot.user_id,
+            Bot.id != source_bot.id,
+        )
+    )
+    siblings = list(sib_res.scalars().all())
+    if target_bot_id is not None:
+        siblings = [s for s in siblings if s.id == target_bot_id]
+        if not siblings:
+            raise HTTPException(
+                status_code=404, detail="Target bot not found in this link group",
+            )
+    prod_res = await db.execute(
+        select(BotProduct.bot_id, BotProduct.product_id).where(
+            BotProduct.bot_id.in_([source_bot.id] + [s.id for s in siblings])
+        )
+    )
+    products_by_bot: Dict[int, List[str]] = {}
+    for row_bot_id, product_id in prod_res.fetchall():
+        products_by_bot.setdefault(row_bot_id, []).append(product_id)
+    source_products = products_by_bot.get(source_bot.id, [])
+    return {
+        s.id: bot_sync_diff(
+            source_bot, s, source_products, products_by_bot.get(s.id, []), scope=scope,
+        )
+        for s in siblings
+    }
 
 
 @router.post("/{bot_id}/unlink")
