@@ -6,7 +6,7 @@ import {
   Pause, PlayCircle, Loader2, ArrowRightLeft, Unlink, RefreshCw
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
-import { reportsApi } from '../services/api'
+import { reportsApi, type ReportSyncScope } from '../services/api'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { useNotifications } from '../contexts/NotificationContext'
 import { useAccount, type Account } from '../contexts/AccountContext'
@@ -388,11 +388,13 @@ export default function Reports() {
       id,
       targetGoalIds,
       acknowledgeLiveRisk,
+      scope,
     }: {
       id: number
       targetGoalIds: number[]
       acknowledgeLiveRisk: boolean
-    }) => reportsApi.syncGoalToLinked(id, { targetGoalIds, acknowledgeLiveRisk }),
+      scope?: ReportSyncScope
+    }) => reportsApi.syncGoalToLinked(id, { targetGoalIds, acknowledgeLiveRisk, scope }),
     onSuccess: (synced) => {
       queryClient.invalidateQueries({ queryKey: ['report-goals'] })
       queryClient.invalidateQueries({ queryKey: ['report-goals-all'] })
@@ -417,14 +419,17 @@ export default function Reports() {
       id,
       targetScheduleIds,
       acknowledgeLiveRisk,
+      scope,
     }: {
       id: number
       targetScheduleIds: number[]
       acknowledgeLiveRisk: boolean
+      scope?: ReportSyncScope
     }) =>
       reportsApi.syncScheduleToLinked(id, {
         targetScheduleIds,
         acknowledgeLiveRisk,
+        scope,
       }),
     onSuccess: (synced) => {
       queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
@@ -629,7 +634,14 @@ export default function Reports() {
                   <div>
                     <div className="flex items-center gap-2">
                       <h4 className="font-medium text-white">{goal.name}</h4>
-                      <ReportLinkBadge item={goal} accounts={accounts} />
+                      <ReportLinkBadge
+                        item={goal}
+                        kind="goal"
+                        fetchPreview={(id, scope) =>
+                          reportsApi.getGoalSyncPreview(id, { scope })
+                        }
+                        accounts={accounts}
+                      />
                     </div>
                     {linkSummary != null && (
                       <div className="mt-0.5 text-xs text-slate-500">{linkSummary}</div>
@@ -896,7 +908,14 @@ export default function Reports() {
                 <div className="flex-1">
                   <div className="flex items-center gap-2">
                     <h4 className="font-medium text-white">{schedule.name}</h4>
-                    <ReportLinkBadge item={schedule} accounts={accounts} />
+                    <ReportLinkBadge
+                      item={schedule}
+                      kind="schedule"
+                      fetchPreview={(id, scope) =>
+                        reportsApi.getScheduleSyncPreview(id, { scope })
+                      }
+                      accounts={accounts}
+                    />
                     <span className={`text-xs px-2 py-0.5 rounded ${
                       schedule.is_enabled
                         ? 'bg-emerald-900/50 text-emerald-400 border border-emerald-800'
@@ -1306,14 +1325,16 @@ export default function Reports() {
           siblings={goalSiblings(syncGoal)}
           accounts={accounts}
           onClose={() => setSyncGoal(null)}
-          onSubmit={(targetGoalIds, acknowledgeLiveRisk) =>
+          onSubmit={(targetGoalIds, acknowledgeLiveRisk, scope) =>
             syncGoalToLinked.mutate({
               id: syncGoal.id,
               targetGoalIds,
               acknowledgeLiveRisk,
+              scope,
             })
           }
           isPending={syncGoalToLinked.isPending}
+          fetchPreview={(id, scope) => reportsApi.getGoalSyncPreview(id, { scope })}
         />
       )}
       {syncSchedule && (
@@ -1323,14 +1344,18 @@ export default function Reports() {
           siblings={scheduleSiblings(syncSchedule)}
           accounts={accounts}
           onClose={() => setSyncSchedule(null)}
-          onSubmit={(targetScheduleIds, acknowledgeLiveRisk) =>
+          onSubmit={(targetScheduleIds, acknowledgeLiveRisk, scope) =>
             syncScheduleToLinked.mutate({
               id: syncSchedule.id,
               targetScheduleIds,
               acknowledgeLiveRisk,
+              scope,
             })
           }
           isPending={syncScheduleToLinked.isPending}
+          fetchPreview={(id, scope) =>
+            reportsApi.getScheduleSyncPreview(id, { scope })
+          }
         />
       )}
       <CopyGoalModal

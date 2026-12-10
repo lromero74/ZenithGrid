@@ -1,7 +1,9 @@
 """Service helpers for copying and linking financial goals and report schedules across accounts."""
 
 import uuid
-from typing import Dict, Iterable, List, Optional, Sequence, Set
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import delete, select, update
@@ -491,15 +493,20 @@ async def sync_linked_goal_update(
     db: AsyncSession,
     source_goal: ReportGoal,
     target_goal_ids: Optional[Iterable[int]] = None,
+    scope: str = "all",
 ) -> List[ReportGoal]:
     """Manual whole-config sync: goal definition + expense items to linked siblings.
 
     Called ONLY from the explicit POST /goals/{id}/sync-to-linked endpoint
     (never automatically). When target_goal_ids is given, only those siblings
     are updated; otherwise every sibling in the link group is updated.
-    Per-account state (saved-so-far balances, progress snapshots,
-    achieved_at) is never touched. Returns the updated siblings.
+    Scope narrows what is copied: "all" (default, definition + items),
+    "definition" (GOAL_SYNC_FIELDS only, items untouched), "items" (expense
+    items only, definition untouched). Per-account state (saved-so-far
+    balances, progress snapshots, achieved_at) is never touched. Returns the
+    updated siblings.
     """
+    scope = validate_sync_scope(scope)
     if not source_goal.link_group_id:
         return []
     res = await db.execute(
@@ -513,16 +520,18 @@ async def sync_linked_goal_update(
     if target_goal_ids is not None:
         wanted = set(target_goal_ids)
         siblings = [s for s in siblings if s.id in wanted]
-    now = utcnow()
-    for sib in siblings:
-        for f in GOAL_SYNC_FIELDS:
-            setattr(sib, f, getattr(source_goal, f))
-        sib.updated_at = now
-        if sib.target_type == "expenses":
-            recalc = await recalculate_goal_target(db, sib)
-            if recalc == 0 and source_goal.target_value > 0:
-                sib.target_value = source_goal.target_value
-    await sync_linked_goal_items(db, source_goal, siblings)
+    if scope in ("all", "definition"):
+        now = utcnow()
+        for sib in siblings:
+            for f in GOAL_SYNC_FIELDS:
+                setattr(sib, f, getattr(source_goal, f))
+            sib.updated_at = now
+            if sib.target_type == "expenses":
+                recalc = await recalculate_goal_target(db, sib)
+                if recalc == 0 and source_goal.target_value > 0:
+                    sib.target_value = source_goal.target_value
+    if scope in ("all", "items"):
+        await sync_linked_goal_items(db, source_goal, siblings)
     return siblings
 
 
@@ -694,15 +703,20 @@ async def sync_linked_schedule_update(
     db: AsyncSession,
     schedule: ReportSchedule,
     target_schedule_ids: Optional[Iterable[int]] = None,
+    scope: str = "all",
 ) -> List[ReportSchedule]:
     """Manual whole-config sync: schedule definition + goal links to linked siblings.
 
     Called ONLY from the explicit POST /schedules/{id}/sync-to-linked
     endpoint (never automatically). When target_schedule_ids is given, only
     those siblings are updated; otherwise every sibling in the link group is
-    updated. Run state is never copied: last_run_at is untouched and
-    next_run_at is recomputed for each sibling. Returns the updated siblings.
+    updated. Scope narrows what is copied: "all" (default, definition +
+    goal links), "definition" (SCHEDULE_SYNC_FIELDS + recipients only, goal
+    links untouched), "items" (goal links only, definition untouched). Run
+    state is never copied: last_run_at is untouched and next_run_at is
+    recomputed for each sibling. Returns the updated siblings.
     """
+    scope = validate_sync_scope(scope)
     if not schedule.link_group_id:
         return []
     res = await db.execute(
@@ -717,19 +731,26 @@ async def sync_linked_schedule_update(
         wanted = set(target_schedule_ids)
         siblings = [s for s in siblings if s.id in wanted]
 
-    new_linked_goal_groups = await _schedule_goal_link_groups(db, schedule)
+    new_linked_goal_groups: Set[str] = set()
+    if scope in ("all", "items"):
+        new_linked_goal_groups = await _schedule_goal_link_groups(db, schedule)
     now = utcnow()
     for sib in siblings:
-        for f in SCHEDULE_SYNC_FIELDS:
-            setattr(sib, f, getattr(schedule, f))
-        sib.recipients = (
-            list(schedule.recipients) if isinstance(schedule.recipients, list) else schedule.recipients
-        )
-        # Recompute (never copy): run timing derives from definition + now,
-        # and last_run_at stays exactly as the sibling's own runs left it.
-        sib.next_run_at = compute_next_run_flexible(sib, utcnow())
-        sib.updated_at = now
+        if scope in ("all", "definition"):
+            for f in SCHEDULE_SYNC_FIELDS:
+                setattr(sib, f, getattr(schedule, f))
+            sib.recipients = (
+                list(schedule.recipients)
+                if isinstance(schedule.recipients, list)
+                else schedule.recipients
+            )
+            # Recompute (never copy): run timing derives from definition + now,
+            # and last_run_at stays exactly as the sibling's own runs left it.
+            sib.next_run_at = compute_next_run_flexible(sib, utcnow())
+            sib.updated_at = now
 
+        if scope not in ("all", "items"):
+            continue
         if sib.account_id is None:
             continue
         sib_groups = await _schedule_goal_link_groups(db, sib)
@@ -915,3 +936,149 @@ async def schedules_in_sync_map(
         own_key = _key(sched)
         result[sched.id] = all(_key(sib) == own_key for sib in others)
     return result
+
+
+SYNC_SCOPES = ("all", "definition", "items")
+
+
+def validate_sync_scope(scope: str) -> str:
+    """Reject unknown manual-sync scopes (endpoints validate via Literal; services re-check)."""
+    if scope not in SYNC_SCOPES:
+        raise ValueError(f"Unknown sync scope: {scope!r} (expected one of {SYNC_SCOPES})")
+    return scope
+
+
+def json_safe(value: Any) -> Any:
+    """Recursively convert ORM values to JSON-safe primitives.
+
+    Floats pass through; datetimes/dates become ISO strings, Decimals become
+    floats, dict keys are stringified, tuples become lists. Anything else
+    (str/int/bool/None) is returned unchanged.
+    """
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return value
+
+
+def _item_to_preview_dict(item: ExpenseItem) -> Dict[str, Any]:
+    """Serialize one expense item's synced config (never the saved-so-far balance)."""
+    return {f: json_safe(getattr(item, f)) for f in ITEM_SYNC_FIELDS}
+
+
+def goal_sync_diff(
+    source_goal: ReportGoal,
+    source_items: Sequence[ExpenseItem],
+    sibling_goal: ReportGoal,
+    sibling_items: Sequence[ExpenseItem],
+    scope: str = "all",
+) -> Dict[str, Any]:
+    """Pure preview of what ``sync_linked_goal_update(source -> sibling)`` would change.
+
+    Compares exactly the field lists that sync copies (GOAL_SYNC_FIELDS for
+    the definition, ITEM_SYNC_FIELDS for items matched by link_group_id —
+    never a second allowlist). Source items with no group yet are reported
+    as added: sync groups and propagates them. Sibling local-only items are
+    ignored, mirroring sync, which leaves them alone. Scope narrows the
+    preview the same way it narrows sync: "definition" reports field diffs
+    only, "items" item diffs only. Performs no I/O and never assigns
+    link_group_ids. ``in_sync`` is scope-aware: True when the scoped sync
+    would change nothing.
+    """
+    validate_sync_scope(scope)
+    field_diffs: List[Dict[str, Any]] = []
+    added_items: List[Dict[str, Any]] = []
+    removed_items: List[Dict[str, Any]] = []
+    changed_items: List[Dict[str, Any]] = []
+    if scope in ("all", "definition"):
+        for f in GOAL_SYNC_FIELDS:
+            new, old = getattr(source_goal, f), getattr(sibling_goal, f)
+            if old != new:
+                field_diffs.append({"field": f, "source": json_safe(new), "target": json_safe(old)})
+    if scope in ("all", "items"):
+        src_by_group = {i.link_group_id: i for i in source_items if i.link_group_id}
+        sib_by_group = {i.link_group_id: i for i in sibling_items if i.link_group_id}
+        for grp, item in src_by_group.items():
+            if grp not in sib_by_group:
+                added_items.append(_item_to_preview_dict(item))
+        for item in source_items:
+            if not item.link_group_id:
+                added_items.append(_item_to_preview_dict(item))
+        for grp, item in sib_by_group.items():
+            if grp not in src_by_group:
+                removed_items.append(_item_to_preview_dict(item))
+        for grp, src_item in src_by_group.items():
+            if grp in sib_by_group:
+                sib_item = sib_by_group[grp]
+                changed = [f for f in ITEM_SYNC_FIELDS
+                           if getattr(src_item, f) != getattr(sib_item, f)]
+                if changed:
+                    changed_items.append({"name": src_item.name, "changed_fields": changed})
+    in_sync = not (field_diffs or added_items or removed_items or changed_items)
+    return {
+        "in_sync": in_sync,
+        "field_diffs": field_diffs,
+        "added_items": added_items,
+        "removed_items": removed_items,
+        "changed_items": changed_items,
+    }
+
+
+def schedule_sync_diff(
+    source: ReportSchedule,
+    sibling: ReportSchedule,
+    source_goal_keys: Sequence[Tuple[str, str]] = (),
+    sibling_goal_keys: Sequence[Tuple[str, str]] = (),
+    scope: str = "all",
+) -> Dict[str, Any]:
+    """Pure preview of what ``sync_linked_schedule_update(source -> sibling)`` would change.
+
+    Compares exactly what sync copies (SCHEDULE_SYNC_FIELDS + recipients for
+    the definition; linked-goal sets for the links — never a second
+    allowlist). Goal keys are ``(link_group_id, goal name)`` tuples for
+    grouped goals only: sync maps goals across accounts by link_group_id, so
+    ungrouped goal links are left alone by sync (and by this preview), even
+    though the drift badge counts them. Added/removed links are reported BY
+    NAME for hover text. Scope narrows the preview the same way it narrows
+    sync. Performs no I/O. ``in_sync`` is scope-aware: True when the scoped
+    sync would change nothing.
+    """
+    from collections import Counter
+
+    validate_sync_scope(scope)
+    field_diffs: List[Dict[str, Any]] = []
+    added_goal_links: List[str] = []
+    removed_goal_links: List[str] = []
+    if scope in ("all", "definition"):
+        for f in SCHEDULE_SYNC_FIELDS:
+            new, old = getattr(source, f), getattr(sibling, f)
+            if old != new:
+                field_diffs.append({"field": f, "source": json_safe(new), "target": json_safe(old)})
+        src_recips = sorted(_normalize_recipient_key(r) for r in (source.recipients or []))
+        sib_recips = sorted(_normalize_recipient_key(r) for r in (sibling.recipients or []))
+        if src_recips != sib_recips:
+            field_diffs.append({
+                "field": "recipients",
+                "source": [list(k) for k in src_recips],
+                "target": [list(k) for k in sib_recips],
+            })
+    if scope in ("all", "items"):
+        src_names = sorted(n for _, n in source_goal_keys)
+        sib_names = sorted(n for _, n in sibling_goal_keys)
+        added_goal_links = sorted((Counter(src_names) - Counter(sib_names)).elements())
+        removed_goal_links = sorted((Counter(sib_names) - Counter(src_names)).elements())
+        links_match = sorted(source_goal_keys) == sorted(sibling_goal_keys)
+    else:
+        links_match = True
+    in_sync = links_match and not (field_diffs or added_goal_links or removed_goal_links)
+    return {
+        "in_sync": in_sync,
+        "field_diffs": field_diffs,
+        "added_goal_links": added_goal_links,
+        "removed_goal_links": removed_goal_links,
+    }

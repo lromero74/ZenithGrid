@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Linked hover text now names what drifted: read-only sync-preview endpoints (`GET /api/reports/goals/{id}/sync-preview`, `GET /api/reports/schedules/{id}/sync-preview`, `GET /api/bots/{id}/sync-preview`) return the structured per-sibling diff a manual sync would apply — changed fields plus added/removed/changed expense items for goals, goal-link changes by name for schedules, trading-pair changes for bots. Nothing is written; previewing never touches your data. Manual sync endpoints also accept a `scope` option (`all`, `definition`, `items`) to push only part of the config — bots accept `all`/`definition` and reject `items`, since a bot has no separate item set.
+
 ## [v3.67.3] - 2026-12-09
 
 ### Fixed

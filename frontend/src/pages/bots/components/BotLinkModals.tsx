@@ -1,8 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import type { Bot } from '../../../types'
 import type { Account } from '../../../contexts/AccountContext'
 import { ModalClose } from '../../../components/shared/ModalClose'
+import {
+  botPreviewToDelta,
+  firstOutOfSyncDelta,
+  formatPreviewDelta,
+  getCachedDelta,
+  setCachedDelta,
+} from '../../../components/shared/syncPreviewDelta'
+import type { BotSyncPreview, BotSyncScope } from '../../../services/api/bots'
 import {
   defaultSyncTargetIds,
   isBotLinked,
@@ -11,23 +19,53 @@ import {
   syncRequiresTypedConfirm,
 } from './botLinkUtils'
 
+export type BotSyncPreviewFetch = (
+  sourceId: number,
+  scope: BotSyncScope,
+) => Promise<BotSyncPreview>
+
 // Linked chain icon next to the bot name. Yellow while drifted, neutral
 // otherwise; the hover tooltip names linked accounts plus the drift state.
+// On a drifted bot the first hover lazily fetches the sync preview and swaps
+// the tooltip for the first out-of-sync sibling's delta (cached per bot).
 export function BotLinkBadge({
   bot,
+  fetchPreview,
   accounts,
 }: {
   bot: Bot
+  fetchPreview?: BotSyncPreviewFetch
   accounts: Account[]
 }) {
   const tooltip = linkTooltipText(bot, accounts)
+  const [detail, setDetail] = useState<{ id: number; text: string } | null>(null)
   if (!isBotLinked(bot) || tooltip == null) return null
   const drifted = bot.in_sync === false
+  const shown = detail?.id === bot.id ? detail.text : null
+  const onEnter = () => {
+    if (!drifted || shown != null || !fetchPreview) return
+    const cacheKey = `bot:${bot.id}`
+    const cached = getCachedDelta(cacheKey)
+    if (cached !== undefined) {
+      setDetail({ id: bot.id, text: cached })
+      return
+    }
+    setDetail({ id: bot.id, text: 'Loading…' })
+    fetchPreview(bot.id, 'all').then(
+      (preview) => {
+        const resolved = firstOutOfSyncDelta(preview, botPreviewToDelta) ?? tooltip
+        setCachedDelta(cacheKey, resolved)
+        setDetail({ id: bot.id, text: resolved })
+      },
+      () => setDetail({ id: bot.id, text: tooltip }),
+    )
+  }
   return (
     <span
       data-testid="bot-link-badge"
-      title={tooltip}
-      aria-label={tooltip}
+      title={shown ?? tooltip}
+      aria-label={shown ?? tooltip}
+      onMouseEnter={onEnter}
       className={drifted ? 'text-yellow-400' : 'text-slate-400'}
     >
       <Link2 className="inline h-3.5 w-3.5" />
@@ -162,6 +200,8 @@ export function LinkBotModal({
 
 // Sync dialog: push direction is always this bot → chosen siblings, all
 // checked by default. Any live target escalates to type-the-name confirm.
+// The scope radio drives both the live preview fetch and the sync payload.
+// Bots have no items to sync, so only All / Definition only are offered.
 export function SyncBotsModal({
   isOpen,
   bot,
@@ -170,17 +210,46 @@ export function SyncBotsModal({
   onClose,
   onSubmit,
   isPending = false,
+  fetchPreview,
 }: {
   isOpen: boolean
   bot: Bot
   siblings: Bot[]
   accounts: Account[]
   onClose: () => void
-  onSubmit: (targetBotIds: number[], acknowledgeLiveRisk: boolean) => void
+  onSubmit: (
+    targetBotIds: number[],
+    acknowledgeLiveRisk: boolean,
+    scope: BotSyncScope,
+  ) => void
   isPending?: boolean
+  fetchPreview?: BotSyncPreviewFetch
 }) {
   const [selected, setSelected] = useState<number[] | null>(null)
   const [typedName, setTypedName] = useState('')
+  const [scope, setScope] = useState<BotSyncScope>('all')
+  const [preview, setPreview] = useState<BotSyncPreview | null>(null)
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'error'>(
+    'idle',
+  )
+  useEffect(() => {
+    if (!isOpen || !fetchPreview) return
+    let cancelled = false
+    setPreviewState('loading')
+    fetchPreview(bot.id, scope).then(
+      (result) => {
+        if (cancelled) return
+        setPreview(result)
+        setPreviewState('idle')
+      },
+      () => {
+        if (!cancelled) setPreviewState('error')
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, bot.id, scope, fetchPreview])
   if (!isOpen) return null
 
   const selectedIds = selected ?? defaultSyncTargetIds(siblings)
@@ -231,6 +300,74 @@ export function SyncBotsModal({
           ))}
         </div>
       )}
+      <fieldset>
+        <legend className="text-sm font-medium text-slate-300">Sync scope</legend>
+        <div className="mt-1 flex flex-wrap gap-4 text-sm text-slate-200">
+          <label className="flex items-center gap-1">
+            <input
+              type="radio"
+              name="sync-scope-bot"
+              checked={scope === 'all'}
+              onChange={() => setScope('all')}
+            />
+            All
+          </label>
+          <label className="flex items-center gap-1">
+            <input
+              type="radio"
+              name="sync-scope-bot"
+              checked={scope === 'definition'}
+              onChange={() => setScope('definition')}
+            />
+            Definition only
+          </label>
+        </div>
+      </fieldset>
+      {fetchPreview && (
+        <div
+          aria-live="polite"
+          className="rounded border border-slate-700 bg-slate-900 p-2 text-sm"
+        >
+          {previewState === 'loading' && <p className="text-slate-400">Loading preview…</p>}
+          {previewState === 'error' && (
+            <p className="text-amber-300">Preview unavailable.</p>
+          )}
+          {previewState === 'idle' && preview != null && (
+            <div className="space-y-1">
+              {selectedIds.map((id) => {
+                const sibling = siblings.find((s) => s.id === id)
+                const name = sibling?.name ?? `Bot ${id}`
+                const entry = preview[String(id)]
+                if (!entry) {
+                  return (
+                    <p key={id} className="text-slate-400">
+                      {name}: preview unavailable.
+                    </p>
+                  )
+                }
+                const lines = formatPreviewDelta(botPreviewToDelta(entry))
+                if (lines == null) {
+                  return (
+                    <p key={id} className="text-slate-300">
+                      {name}: in sync.
+                    </p>
+                  )
+                }
+                return (
+                  <div key={id}>
+                    <p className="text-slate-300">{name}:</p>
+                    {lines.split('\n').map((line, i) => (
+                      <p key={`${id}-${i}`} className="text-slate-400">
+                        {line}
+                      </p>
+                    ))}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {requiresTyping && selectedIds.length > 0 && (
         <label className="block text-sm font-medium text-amber-300">
           {`Type "${bot.name}" to confirm — a selected target is live`}
@@ -255,7 +392,7 @@ export function SyncBotsModal({
         <button
           type="button"
           disabled={!canSubmit}
-          onClick={() => onSubmit(selectedIds, requiresTyping)}
+          onClick={() => onSubmit(selectedIds, requiresTyping, scope)}
           className={PRIMARY_BTN_CLS}
         >
           Push Config

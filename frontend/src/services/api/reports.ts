@@ -15,14 +15,42 @@ export interface GoalCopyOptions {
   acknowledgeLiveRisk?: boolean
 }
 
+export type ReportSyncScope = 'all' | 'definition' | 'items'
+
+export interface SyncFieldDiff {
+  field: string
+  source: unknown
+  target: unknown
+}
+
+export interface GoalSyncPreviewEntry {
+  in_sync: boolean
+  field_diffs: SyncFieldDiff[]
+  added_items: { name?: string; [key: string]: unknown }[]
+  removed_items: { name?: string; [key: string]: unknown }[]
+  changed_items: { name: string; changed_fields: string[] }[]
+}
+
+export interface ScheduleSyncPreviewEntry {
+  in_sync: boolean
+  field_diffs: SyncFieldDiff[]
+  added_goal_links: string[]
+  removed_goal_links: string[]
+}
+
+export type GoalSyncPreview = Record<string, GoalSyncPreviewEntry>
+export type ScheduleSyncPreview = Record<string, ScheduleSyncPreviewEntry>
+
 export interface GoalSyncOptions {
   targetGoalIds?: number[]
   acknowledgeLiveRisk?: boolean
+  scope?: ReportSyncScope
 }
 
 export interface ScheduleSyncOptions {
   targetScheduleIds?: number[]
   acknowledgeLiveRisk?: boolean
+  scope?: ReportSyncScope
 }
 
 export type GoalCopyResponse = ReportGoal & {
@@ -129,11 +157,35 @@ export const reportsApi = {
     api.post<ReportGoal>(`/reports/goals/${goalId}/sync-to-linked`, {
       target_goal_ids: options?.targetGoalIds ?? null,
       acknowledge_live_risk: options?.acknowledgeLiveRisk ?? false,
+      ...(options?.scope !== undefined ? { scope: options.scope } : {}),
     }).then(r => r.data),
   syncScheduleToLinked: (scheduleId: number, options?: ScheduleSyncOptions) =>
     api.post<ReportSchedule>(`/reports/schedules/${scheduleId}/sync-to-linked`, {
       target_schedule_ids: options?.targetScheduleIds ?? null,
       acknowledge_live_risk: options?.acknowledgeLiveRisk ?? false,
+      ...(options?.scope !== undefined ? { scope: options.scope } : {}),
+    }).then(r => r.data),
+  getGoalSyncPreview: (
+    goalId: number,
+    options?: { targetGoalId?: number; scope?: ReportSyncScope },
+  ) =>
+    api.get<GoalSyncPreview>(`/reports/goals/${goalId}/sync-preview`, {
+      params: {
+        ...(options?.targetGoalId != null ? { target_goal_id: options.targetGoalId } : {}),
+        ...(options?.scope !== undefined ? { scope: options.scope } : {}),
+      },
+    }).then(r => r.data),
+  getScheduleSyncPreview: (
+    scheduleId: number,
+    options?: { targetScheduleId?: number; scope?: ReportSyncScope },
+  ) =>
+    api.get<ScheduleSyncPreview>(`/reports/schedules/${scheduleId}/sync-preview`, {
+      params: {
+        ...(options?.targetScheduleId != null
+          ? { target_schedule_id: options.targetScheduleId }
+          : {}),
+        ...(options?.scope !== undefined ? { scope: options.scope } : {}),
+      },
     }).then(r => r.data),
   copyScheduleToAccount: (
     scheduleId: number,

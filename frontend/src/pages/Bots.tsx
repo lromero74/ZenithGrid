@@ -22,6 +22,7 @@ import { useBotMutations } from './bots/hooks/useBotMutations'
 import { useTemplateMutations } from './bots/hooks/useTemplateMutations'
 import { BotFormModal } from './bots/components/BotFormModal'
 import { BotListItem } from './bots/components/BotListItem'
+import { botsApi } from '../services/api'
 import { LinkBotModal, SyncBotsModal } from './bots/components/BotLinkModals'
 import { QuickStartBotModal } from './bots/components/QuickStartBotModal'
 import type { SampleBot } from './bots/data/sampleBots'
@@ -710,14 +711,15 @@ function Bots() {
           siblings={syncSiblingsOf(syncModalBot)}
           accounts={accounts}
           onClose={() => setSyncModalBot(null)}
-          onSubmit={(targetBotIds, acknowledgeLiveRisk) => {
+          onSubmit={(targetBotIds, acknowledgeLiveRisk, scope) => {
             const source = syncModalBot
             for (const targetBotId of targetBotIds) {
-              syncBotToLinked.mutate({ id: source.id, targetBotId, acknowledgeLiveRisk })
+              syncBotToLinked.mutate({ id: source.id, targetBotId, acknowledgeLiveRisk, scope })
             }
             setSyncModalBot(null)
           }}
           isPending={syncBotToLinked.isPending}
+          fetchPreview={(id, scope) => botsApi.getBotSyncPreview(id, { scope })}
         />
       )}
 
