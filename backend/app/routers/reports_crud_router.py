@@ -8,7 +8,7 @@ and viewing/downloading generated reports.
 import json
 from app.utils.timeutil import NaiveUtcDatetime, utcnow
 import logging
-from typing import List, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -23,13 +23,18 @@ from app.database import get_db, get_read_db
 from app.models import (
     Account,
     AIProviderCredential,
+    ExpenseItem,
     Report,
     ReportGoal,
     ReportSchedule,
     ReportScheduleGoal,
     User,
 )
-from app.services.account.account_access import accessible_accounts_filter, manager_accounts_filter
+from app.services.account.account_access import (
+    accessible_account_ids,
+    accessible_accounts_filter,
+    manager_accounts_filter,
+)
 from app.services.reports.report_access import (
     get_accessible_goal,
     get_writable_goal,
@@ -42,8 +47,10 @@ from app.services.reports.report_link_service import (
     clone_schedule_to_account,
     ensure_live_ack_for_account_ids,
     get_linked_accounts_map,
+    goal_sync_diff,
     goals_in_sync_map,
     resolve_writable_target_accounts,
+    schedule_sync_diff,
     schedules_in_sync_map,
     sync_linked_goal_update,
     sync_linked_schedule_update,
@@ -943,6 +950,10 @@ class GoalSyncRequest(BaseModel):
     acknowledge_live_risk: bool = Field(
         False, description="Required when any target account is non-paper (live)",
     )
+    scope: Literal["all", "definition", "items"] = Field(
+        "all",
+        description="What to sync: whole config (default), definition fields only, or expense items only",
+    )
 
 
 class ScheduleSyncRequest(BaseModel):
@@ -951,6 +962,10 @@ class ScheduleSyncRequest(BaseModel):
     )
     acknowledge_live_risk: bool = Field(
         False, description="Required when any target account is non-paper (live)",
+    )
+    scope: Literal["all", "definition", "items"] = Field(
+        "all",
+        description="What to sync: whole config (default), definition fields only, or goal links only",
     )
 
 
@@ -995,9 +1010,10 @@ async def sync_goal_to_linked(
     """Manually push this goal's definition + expense items to linked siblings.
 
     Nothing syncs automatically: edits, expense changes, and reorders only
-    reach siblings through this endpoint. Sync toward a non-paper (live)
-    account requires acknowledge_live_risk=true. Per-account state
-    (saved-so-far balances, progress snapshots, achieved_at) is never touched.
+    reach siblings through this endpoint. Scope narrows the push ("all",
+    "definition", "items"). Sync toward a non-paper (live) account requires
+    acknowledge_live_risk=true. Per-account state (saved-so-far balances,
+    progress snapshots, achieved_at) is never touched.
     """
     goal = await get_writable_goal(db, goal_id, current_user)
     if not goal.link_group_id:
@@ -1006,7 +1022,7 @@ async def sync_goal_to_linked(
     await ensure_live_ack_for_account_ids(
         db, [t.account_id for t in targets], body.acknowledge_live_risk,
     )
-    synced = await sync_linked_goal_update(db, goal, [t.id for t in targets])
+    synced = await sync_linked_goal_update(db, goal, [t.id for t in targets], scope=body.scope)
     await db.commit()
     await db.refresh(goal)
     link_map = await get_linked_accounts_map(db, ReportGoal, [goal])
@@ -1014,6 +1030,59 @@ async def sync_goal_to_linked(
     result = _goal_to_dict(goal, link_map.get(goal.id, []), sync_map.get(goal.id))
     result["synced_goal_ids"] = [s.id for s in synced]
     return result
+
+
+@router.get("/goals/{goal_id}/sync-preview")
+async def goal_sync_preview(
+    goal_id: int,
+    target_goal_id: Optional[int] = Query(
+        None, description="Preview only this sibling (default: all siblings in the link group)",
+    ),
+    scope: Literal["all", "definition", "items"] = Query(
+        "all", description="Preview the whole config, definition fields only, or expense items only",
+    ),
+    db: AsyncSession = Depends(get_read_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Read-only preview of what POST sync-to-linked would change per sibling.
+
+    Compares the same field lists the sync copies (never a second
+    allowlist) and reports field diffs plus added/removed/changed expense
+    items, keyed by sibling goal ID. Values are JSON-safe primitives.
+    Performs no writes and assigns no link groups.
+    """
+    source = await get_accessible_goal(db, goal_id, current_user.id)
+    if not source.link_group_id:
+        raise HTTPException(status_code=400, detail="Goal is not linked to any group")
+    res = await db.execute(
+        select(ReportGoal).where(
+            ReportGoal.link_group_id == source.link_group_id,
+            ReportGoal.user_id == source.user_id,
+            ReportGoal.id != source.id,
+        )
+    )
+    siblings = list(res.scalars().all())
+    if target_goal_id is not None:
+        siblings = [s for s in siblings if s.id == target_goal_id]
+        if not siblings:
+            raise HTTPException(
+                status_code=404, detail="Target goal not found in this link group",
+            )
+    items_res = await db.execute(
+        select(ExpenseItem).where(
+            ExpenseItem.goal_id.in_([source.id] + [s.id for s in siblings])
+        )
+    )
+    items_by_goal: Dict[int, List[ExpenseItem]] = {}
+    for item in items_res.scalars().all():
+        items_by_goal.setdefault(item.goal_id, []).append(item)
+    source_items = items_by_goal.get(source.id, [])
+    return {
+        s.id: goal_sync_diff(
+            source, source_items, s, items_by_goal.get(s.id, []), scope=scope,
+        )
+        for s in siblings
+    }
 
 
 @router.post("/schedules/{schedule_id}/copy-to-account", status_code=201)
@@ -1118,7 +1187,8 @@ async def sync_schedule_to_linked(
     """Manually push this schedule's definition + goal links to linked siblings.
 
     Nothing syncs automatically: edits only reach siblings through this
-    endpoint. Sync toward a non-paper (live) account requires
+    endpoint. Scope narrows the push ("all", "definition", "items" meaning
+    goal links). Sync toward a non-paper (live) account requires
     acknowledge_live_risk=true. Run state is never copied: last_run_at is
     untouched and next_run_at is recomputed per sibling.
     """
@@ -1131,7 +1201,7 @@ async def sync_schedule_to_linked(
     await ensure_live_ack_for_account_ids(
         db, [t.account_id for t in targets], body.acknowledge_live_risk,
     )
-    synced = await sync_linked_schedule_update(db, schedule, [t.id for t in targets])
+    synced = await sync_linked_schedule_update(db, schedule, [t.id for t in targets], scope=body.scope)
     await db.commit()
     loaded = await db.execute(
         select(ReportSchedule)
@@ -1144,6 +1214,76 @@ async def sync_schedule_to_linked(
     result = _schedule_to_dict(reloaded, link_map.get(reloaded.id, []), sync_map.get(reloaded.id))
     result["synced_schedule_ids"] = [s.id for s in synced]
     return result
+
+
+@router.get("/schedules/{schedule_id}/sync-preview")
+async def schedule_sync_preview(
+    schedule_id: int,
+    target_schedule_id: Optional[int] = Query(
+        None, description="Preview only this sibling (default: all siblings in the link group)",
+    ),
+    scope: Literal["all", "definition", "items"] = Query(
+        "all",
+        description="Preview the whole config, definition fields only, or goal links only",
+    ),
+    db: AsyncSession = Depends(get_read_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Read-only preview of what POST sync-to-linked would change per sibling.
+
+    Compares the same field lists the sync copies (never a second
+    allowlist) and reports field diffs plus added/removed goal links BY
+    NAME, keyed by sibling schedule ID. Values are JSON-safe primitives.
+    Performs no writes and assigns no link groups.
+    """
+    src_res = await db.execute(
+        select(ReportSchedule).where(ReportSchedule.id == schedule_id)
+    )
+    source = src_res.scalar_one_or_none()
+    if source is None:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    if source.user_id != current_user.id:
+        readable = await accessible_account_ids(db, current_user.id)
+        if source.account_id not in readable:
+            raise HTTPException(status_code=404, detail="Schedule not found")
+    if not source.link_group_id:
+        raise HTTPException(status_code=400, detail="Schedule is not linked to any group")
+    sib_res = await db.execute(
+        select(ReportSchedule).where(
+            ReportSchedule.link_group_id == source.link_group_id,
+            ReportSchedule.user_id == source.user_id,
+            ReportSchedule.id != source.id,
+        )
+    )
+    siblings = list(sib_res.scalars().all())
+    if target_schedule_id is not None:
+        siblings = [s for s in siblings if s.id == target_schedule_id]
+        if not siblings:
+            raise HTTPException(
+                status_code=404, detail="Target schedule not found in this link group",
+            )
+    link_res = await db.execute(
+        select(
+            ReportScheduleGoal.schedule_id,
+            ReportGoal.link_group_id,
+            ReportGoal.name,
+        )
+        .join(ReportGoal, ReportGoal.id == ReportScheduleGoal.goal_id)
+        .where(ReportScheduleGoal.schedule_id.in_([source.id] + [s.id for s in siblings]))
+    )
+    keys_by_sched: Dict[int, List[tuple]] = {}
+    for sched_id, grp, name in link_res.fetchall():
+        # Grouped links only: sync maps goals across accounts by
+        # link_group_id and leaves ungrouped goal links alone.
+        if grp:
+            keys_by_sched.setdefault(sched_id, []).append((grp, name or ""))
+    source_keys = keys_by_sched.get(source.id, [])
+    return {
+        s.id: schedule_sync_diff(
+            source, s, source_keys, keys_by_sched.get(s.id, []), scope=scope,
+        )
+        for s in siblings
+    }
 
 
 # ----- Schedules CRUD -----

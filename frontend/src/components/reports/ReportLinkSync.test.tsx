@@ -118,7 +118,7 @@ describe('reportLinkUtils', () => {
 
 describe('ReportLinkBadge', () => {
   it('hover tooltip shows names and in-sync drift state', () => {
-    render(<ReportLinkBadge item={baseGoal} accounts={accounts} />)
+    render(<ReportLinkBadge item={baseGoal} kind="goal" accounts={accounts} />)
     const badge = screen.getByTestId('report-link-badge')
     expect(badge).toHaveAttribute('title', 'In sync with Paper, Coinbase Live')
   })
@@ -127,6 +127,7 @@ describe('ReportLinkBadge', () => {
     render(
       <ReportLinkBadge
         item={{ ...baseSchedule, in_sync: false }}
+        kind="schedule"
         accounts={accounts}
       />,
     )
@@ -148,6 +149,7 @@ describe('ReportLinkBadge', () => {
     render(
       <ReportLinkBadge
         item={{ ...baseGoal, in_sync: false }}
+        kind="goal"
         accounts={accounts}
       />,
     )
@@ -160,7 +162,7 @@ describe('ReportLinkBadge', () => {
   })
 
   it('renders a neutral chain when in sync', () => {
-    render(<ReportLinkBadge item={baseGoal} accounts={accounts} />)
+    render(<ReportLinkBadge item={baseGoal} kind="goal" accounts={accounts} />)
     const badge = screen.getByTestId('report-link-badge')
     expect(badge.className).toMatch(/text-slate-400/)
     expect(badge.className).not.toMatch(/text-yellow-400/)
@@ -216,7 +218,7 @@ describe('SyncGoalModal', () => {
     })
     expect(confirmBtn).not.toBeDisabled()
     fireEvent.click(confirmBtn)
-    expect(onSubmit).toHaveBeenCalledWith([12], true)
+    expect(onSubmit).toHaveBeenCalledWith([12], true, 'all')
   })
 
   it('paper->paper uses a standard confirm without typing', () => {
@@ -235,7 +237,7 @@ describe('SyncGoalModal', () => {
       screen.queryByLabelText(/type "retire early" to confirm/i),
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /push config/i }))
-    expect(onSubmit).toHaveBeenCalledWith([11], false)
+    expect(onSubmit).toHaveBeenCalledWith([11], false, 'all')
   })
 })
 
@@ -289,7 +291,7 @@ describe('SyncScheduleModal', () => {
       { target: { value: 'Weekly Report' } },
     )
     fireEvent.click(confirmBtn)
-    expect(onSubmit).toHaveBeenCalledWith([22], true)
+    expect(onSubmit).toHaveBeenCalledWith([22], true, 'all')
   })
 
   it('toward paper uses a standard confirm without typing', () => {
@@ -308,6 +310,6 @@ describe('SyncScheduleModal', () => {
       screen.queryByLabelText(/type "weekly report" to confirm/i),
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /push config/i }))
-    expect(onSubmit).toHaveBeenCalledWith([21], false)
+    expect(onSubmit).toHaveBeenCalledWith([21], false, 'all')
   })
 })

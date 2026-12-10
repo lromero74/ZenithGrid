@@ -455,6 +455,7 @@
       "_apply_risk_preset_defaults",
       "_bot_link_response",
       "_get_paper_account",
+      "bot_sync_preview",
       "build_account_budget_aggregates",
       "clone_bot",
       "copy_bot_to_account",
@@ -3978,10 +3979,12 @@
       "download_report_pdf",
       "get_report",
       "get_report_ai_providers",
+      "goal_sync_preview",
       "link_goal_to_account",
       "list_goals",
       "list_reports",
       "list_schedules",
+      "schedule_sync_preview",
       "sync_goal_to_linked",
       "sync_schedule_to_linked",
       "unlink_goal_endpoint",
@@ -4421,6 +4424,7 @@
   "backend/app/services/bots/bot_link_service.py": {
     "classes": {},
     "functions": [
+      "bot_sync_diff",
       "bots_in_sync_map",
       "cleanup_singleton_bot_group",
       "clone_bot_to_account",
@@ -5757,6 +5761,7 @@
       "_ensure_source_expense_link_groups",
       "_get_sibling_goals",
       "_item_config_key",
+      "_item_to_preview_dict",
       "_map_goal_ids_for_target_account",
       "_normalize_recipient_key",
       "_schedule_goal_link_groups",
@@ -5770,8 +5775,11 @@
       "ensure_live_ack_for_account_ids",
       "ensure_live_ack_for_accounts",
       "get_linked_accounts_map",
+      "goal_sync_diff",
       "goals_in_sync_map",
+      "json_safe",
       "resolve_writable_target_accounts",
+      "schedule_sync_diff",
       "schedules_in_sync_map",
       "sync_linked_expense_create",
       "sync_linked_expense_delete",
@@ -5782,7 +5790,8 @@
       "sync_linked_schedule_update",
       "unique_copied_name",
       "unlink_goal",
-      "unlink_schedule"
+      "unlink_schedule",
+      "validate_sync_scope"
     ]
   },
   "backend/app/services/reports/report_schedule_service.py": {

@@ -225,7 +225,7 @@ describe('SyncBotsModal', () => {
     })
     expect(confirmBtn).not.toBeDisabled()
     fireEvent.click(confirmBtn)
-    expect(onSubmit).toHaveBeenCalledWith([12], true)
+    expect(onSubmit).toHaveBeenCalledWith([12], true, 'all')
   })
 
   it('live->paper uses a standard confirm without typing', () => {
@@ -245,6 +245,6 @@ describe('SyncBotsModal', () => {
       screen.queryByLabelText(/type "grid bot" to confirm/i),
     ).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /push config/i }))
-    expect(onSubmit).toHaveBeenCalledWith([11], false)
+    expect(onSubmit).toHaveBeenCalledWith([11], false, 'all')
   })
 })
