@@ -18,14 +18,14 @@ logger = logging.getLogger(__name__)
 # total open loss (actual -$83.2), sign-flipped a -$1.85 residual to +$1.85,
 # and blessed 1% coverage as ON TRACK -- while the prompt held the correct
 # figures. The model copies the structured ECHO block correctly every time
-# and then freelances different numbers in the prose tiers, and policing
-# prose figure-by-figure misfires on punctuation and phrasing -- so the
-# failure class is removed instead: PROSE CARRIES NO NUMBERS. After _call_ai
-# produces the tiered dict and BEFORE it is stored, (a) the ECHO block is
-# checked exactly as before and (b) the prose tiers must contain zero
-# $-amounts, zero % figures and zero W/L counts. On failure the summary is
-# discarded like a provider failure (log which figure failed, try the next
-# provider); passing summaries are returned byte-identical to today.
+# and then freelances different numbers in the prose tiers, so prose may
+# cite figures ONLY as «TOKEN» placeholders (exact by construction after
+# server-side substitution); any raw $-amount, % figure or W/L count in
+# prose fails. After _call_ai produces the tiered dict and BEFORE it is
+# stored, (a) the ECHO block is checked exactly as before and (b) prose is
+# checked with token spans masked. On failure the summary is discarded like
+# a provider failure (log which figure failed, try the next provider);
+# passing summaries are returned byte-identical to today.
 
 # Cents-only tolerance: a cited 2dp figure must match a known metric to the
 # cent (sub-cent stored values, e.g. -83.199 cited as -$83.20, still pass).
@@ -200,16 +200,17 @@ def _strip_echo_and_figures_blocks(text: str) -> str:
 
 
 def _prose_figure_failure(prose: str) -> Optional[str]:
-    """Fail when prose cites a figure; the ECHO block carries every number.
+    """Fail when prose cites a RAW figure; «TOKEN» placeholders are allowed.
 
     Production evidence: the model copies the structured ECHO block
     correctly every time and then freelances different numbers in the prose
     tiers (a lifted 1.62% win rate, an unattributed $0.99, a ($5.13) paren
-    read as negative, the period change cited as the total). Policing those
-    figure-by-figure misfires on punctuation and phrasing, so prose must
-    contain zero $-amounts, zero % figures and zero W/L counts, and point at
-    the block instead ("the win rate above", "total open loss").
+    read as negative, the period change cited as the total). Tokens are
+    exact by construction (the server substitutes them before checking),
+    so prose may cite figures ONLY as «TOKEN» placeholders -- any raw
+    $-amount, % figure or W/L count still fails naming the snippet.
     """
+    prose = _TOKEN_RE.sub(" ", prose)
     candidates: List[Tuple[int, int, str]] = []
     for match in _MONEY_RE.finditer(prose):
         cited, raw = _parse_money_match(match)
@@ -241,9 +242,9 @@ def _prose_figure_failure(prose: str) -> Optional[str]:
 # goal-trend 0.19 as win rate 0.2%). Retries, verbatim blocks, and FACTS
 # sentences do not fix systematic misattribution -- the model must be
 # structurally prevented from emitting raw numbers. So the prompt hands the
-# model «TOKEN» placeholders for the ECHO block; the server substitutes
-# the exact formatted value BEFORE validation, and any $/% figure or W/L
-# count in the prose tiers fails — prose carries no numbers.
+# model «TOKEN» placeholders; the server substitutes the exact formatted
+# value BEFORE validation, and any raw $/% figure or W/L count in the prose
+# tiers fails -- tokens are the only way to cite a figure in prose.
 _TOKEN_RE = re.compile(r"«([A-Z][A-Z0-9_]+)»")
 
 # Canonical token order for the prompt block (fixed vocabulary).
@@ -564,31 +565,33 @@ def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[st
 
 def _substituted_tiered_text(
     tiered: dict, report_data: Dict[str, Any],
-) -> Tuple[str, Dict[str, Tuple[str, float, str]], Optional[str]]:
+) -> Tuple[str, str, Dict[str, Tuple[str, float, str]], Optional[str]]:
     """Join tiers and substitute «TOKEN» placeholders.
 
-    Returns (text, token_values, failure): failure names a leftover token
-    the report has no value for; empty text yields ("", {}, None) and the
-    caller keeps the legacy empty-means-valid early return.
+    Returns (text, raw, token_values, failure): failure names a leftover
+    token the report has no value for; empty text yields ("", "", {}, None)
+    and the caller keeps the legacy empty-means-valid early return. ``raw``
+    is the joined tiers BEFORE substitution, so the prose check can tell a
+    «TOKEN» placeholder (allowed) from a freelanced raw figure (banned).
     """
-    text = "\n".join(
+    raw = "\n".join(
         t for t in (tiered.get("simple"), tiered.get("detailed"))
         if isinstance(t, str) and t
     )
-    if not text.strip():
-        return "", {}, None
+    if not raw.strip():
+        return "", "", {}, None
     # Every known «TOKEN» becomes the exact formatted value BEFORE any
     # check, so the cue-based checks see the figures the reader will see.
     # A leftover token names a placeholder the report has no value for --
     # the model must not invent figures via tokens.
-    text = substitute_token_figures(text, report_data)
+    text = substitute_token_figures(raw, report_data)
     leftover = _TOKEN_RE.search(text)
     if leftover is not None:
-        return "", {}, (
+        return "", "", {}, (
             f"unknown token: cited «{leftover.group(1)}» matches no defined "
             f"figure token for this report"
         )
-    return text, build_token_values(report_data), None
+    return text, raw, build_token_values(report_data), None
 
 
 def validate_summary_figures(
@@ -598,17 +601,16 @@ def validate_summary_figures(
 
     Two checks, both fail closed: (a) the ECHO/FIGURES block must reproduce
     the report figures exactly (unchanged logic -- the model copies the
-    block correctly); (b) the prose tiers (everything outside the ECHO block
-    and FIGURES lines) must contain zero $-amounts, zero % figures and zero
-    W/L counts, referring to figures qualitatively instead. Returns None
-    when both hold, else a human-readable failure reason naming the
-    offending snippet. Pure: never mutates ``tiered`` and never invents
-    corrections -- the caller discards the summary and fails closed like a
-    provider failure.
+    block correctly); (b) the prose tiers may cite figures ONLY as
+    «TOKEN» placeholders (exact by construction); any raw $-amount, %
+    figure or W/L count fails naming the snippet. Returns None when both
+    hold, else a human-readable failure reason. Pure: never mutates
+    ``tiered`` and never invents corrections -- the caller discards the
+    summary and fails closed like a provider failure.
     """
     if not isinstance(tiered, dict):
         return None
-    text, token_values, failure = _substituted_tiered_text(tiered, report_data)
+    text, raw, token_values, failure = _substituted_tiered_text(tiered, report_data)
     if failure is not None:
         return failure
     if not text.strip():
@@ -619,10 +621,8 @@ def validate_summary_figures(
     if echo_failure is not None:
         return echo_failure
 
-    # (b) PROSE CARRIES NO NUMBERS: any figure in prose fails, naming the
-    # offending snippet with its ~40-char window so the cause is instantly
-    # visible. This replaces the old figure-by-figure prose policing, which
-    # misfired on punctuation and phrasing. The accounting-paren convention
-    # stays enforced inside the ECHO block, where the format is controlled;
-    # prose has no $ at all, so the ($5.13)-as-negative trap cannot fire.
-    return _prose_figure_failure(_strip_echo_and_figures_blocks(text))
+    # (b) TOKEN-ONLY PROSE: check the pre-substitution tiers with «TOKEN»
+    # spans masked, so placeholders pass and only freelanced raw figures
+    # fail. Checking substituted text would false-positive on every token
+    # the model used correctly.
+    return _prose_figure_failure(_strip_echo_and_figures_blocks(raw))
