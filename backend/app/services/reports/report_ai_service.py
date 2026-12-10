@@ -808,7 +808,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
 
     elif provider == "groq":
         response = await client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             max_tokens=MAX_SUMMARY_TOKENS,
             messages=[
                 {"role": "system", "content": _SYSTEM_MESSAGE},

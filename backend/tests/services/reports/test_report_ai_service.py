@@ -311,7 +311,7 @@ class TestCallAI:
 
         assert result == FAKE_TIERED_RESPONSE
         call_args = mock_client.chat.completions.create.call_args
-        assert call_args.kwargs["model"] == "llama-3.3-70b-versatile"
+        assert call_args.kwargs["model"] == "openai/gpt-oss-120b"
         assert call_args.kwargs["max_tokens"] == 4096
 
 

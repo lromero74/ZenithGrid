@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.9] - 2026-12-10
+
+### Fixed
+- Groq retired `llama-3.3-70b-versatile` and report insights via Groq were 404ing. Now calls `openai/gpt-oss-120b` (Groq's official replacement, free tier). If your Groq key is a free one, insights flow again at zero spend.
+
 ## [v3.69.8] - 2026-12-10
 
 ### Fixed
