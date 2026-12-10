@@ -94,6 +94,147 @@ describe('useNewsFilterState category toggling', () => {
   })
 })
 
+describe('useNewsFilterState category deselect cascades to sources', () => {
+  const sources = [
+    {
+      id: 'bitcoin-magazine',
+      name: 'Bitcoin Magazine',
+      website: 'https://bitcoinmagazine.com',
+      category: 'CryptoCurrency',
+    },
+    {
+      id: 'coindesk',
+      name: 'CoinDesk',
+      website: 'https://coindesk.com',
+      category: 'CryptoCurrency',
+    },
+    { id: 'ft', name: 'FT', website: 'https://ft.com', category: 'Finance' },
+  ]
+
+  const selectSources = (result: { current: {
+    setSourceSelectAll: (v: boolean) => void
+    setSelectedSources: (s: Set<string>) => void
+  } }, ids: string[]) => {
+    act(() => {
+      result.current.setSourceSelectAll(false)
+      result.current.setSelectedSources(new Set(ids))
+    })
+  }
+
+  test('deselecting a category drops its sources and keeps the rest', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+    selectSources(result, ['bitcoin-magazine', 'ft'])
+
+    act(() => { result.current.toggleCategory('CryptoCurrency', sources) })
+
+    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(false)
+    expect(result.current.selectedSources.has('bitcoin-magazine')).toBe(false)
+    expect(result.current.selectedSources.has('ft')).toBe(true)
+  })
+
+  test('selecting a category does not auto-select sources', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+
+    act(() => { result.current.toggleCategory('CryptoCurrency') })
+    selectSources(result, ['ft'])
+
+    act(() => { result.current.toggleCategory('CryptoCurrency', sources) })
+
+    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(true)
+    expect(result.current.selectedSources).toEqual(new Set(['ft']))
+  })
+
+  test('deselecting without a source list leaves sources untouched', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+    selectSources(result, ['bitcoin-magazine'])
+
+    act(() => { result.current.toggleCategory('CryptoCurrency') })
+
+    expect(result.current.selectedCategories.has('CryptoCurrency')).toBe(false)
+    expect(result.current.selectedSources.has('bitcoin-magazine')).toBe(true)
+  })
+
+  test('deselecting the last category keeps sources (empty = all)', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+
+    for (const c of NEWS_CATEGORIES.filter((c) => c !== 'CryptoCurrency')) {
+      act(() => { result.current.toggleCategory(c) })
+    }
+    expect(result.current.selectedCategories).toEqual(new Set(['CryptoCurrency']))
+    selectSources(result, ['bitcoin-magazine'])
+
+    act(() => { result.current.toggleCategory('CryptoCurrency', sources) })
+
+    expect(result.current.selectedCategories.size).toBe(0)
+    expect(result.current.selectedSources.has('bitcoin-magazine')).toBe(true)
+  })
+
+  test('toggleAllCategories to all and to empty never drops sources', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+
+    act(() => { result.current.toggleCategory('CryptoCurrency') })
+    selectSources(result, ['bitcoin-magazine'])
+
+    act(() => { result.current.toggleAllCategories() })
+    expect(result.current.allCategoriesSelected).toBe(true)
+    expect(result.current.selectedSources.has('bitcoin-magazine')).toBe(true)
+
+    act(() => { result.current.toggleAllCategories() })
+    expect(result.current.selectedCategories.size).toBe(0)
+    expect(result.current.selectedSources.has('bitcoin-magazine')).toBe(true)
+  })
+})
+
+describe('useNewsFilterState video category deselect cascades to channels', () => {
+  const channels = [
+    {
+      id: 'coin-bureau',
+      name: 'Coin Bureau',
+      website: 'https://youtube.com',
+      description: 'Crypto channel',
+      category: 'CryptoCurrency',
+    },
+    {
+      id: 'linus',
+      name: 'Linus',
+      website: 'https://youtube.com',
+      description: 'Tech channel',
+      category: 'Technology',
+    },
+  ]
+
+  test('deselecting a video category drops its channels and keeps the rest', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+    act(() => {
+      result.current.setVideoSourceSelectAll(false)
+      result.current.setSelectedVideoSources(new Set(['coin-bureau', 'linus']))
+    })
+
+    act(() => { result.current.toggleVideoCategory('CryptoCurrency', channels) })
+
+    expect(result.current.selectedVideoCategories.has('CryptoCurrency')).toBe(false)
+    expect(result.current.selectedVideoSources.has('coin-bureau')).toBe(false)
+    expect(result.current.selectedVideoSources.has('linus')).toBe(true)
+  })
+
+  test('deselecting the last video category keeps channels (empty = all)', () => {
+    const { result } = renderHook(() => useNewsFilterState())
+
+    for (const c of NEWS_CATEGORIES.filter((c) => c !== 'CryptoCurrency')) {
+      act(() => { result.current.toggleVideoCategory(c) })
+    }
+    act(() => {
+      result.current.setVideoSourceSelectAll(false)
+      result.current.setSelectedVideoSources(new Set(['coin-bureau']))
+    })
+
+    act(() => { result.current.toggleVideoCategory('CryptoCurrency', channels) })
+
+    expect(result.current.selectedVideoCategories.size).toBe(0)
+    expect(result.current.selectedVideoSources.has('coin-bureau')).toBe(true)
+  })
+})
+
 describe('useNewsFilterState source toggling', () => {
   test('toggleAllSources switches from all to none', () => {
     const { result } = renderHook(() => useNewsFilterState())

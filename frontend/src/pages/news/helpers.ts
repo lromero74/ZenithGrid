@@ -72,6 +72,33 @@ export const filterSourcesByCategories = <T extends { category?: string }>(
 }
 
 /**
+ * Drop selected source/channel IDs whose own category is no longer selected.
+ *
+ * Uses the same per-entry `category` predicate as filterSourcesByCategories
+ * so the selection can never hold what the pills hide: a source left
+ * selected under a deselected category would otherwise keep filtering
+ * articles by a category the user removed. IDs absent from the source
+ * list are kept — without an entry their category is unprovable.
+ * An empty category set means "all categories" and keeps every selection.
+ */
+export const pruneSelectedSourcesForCategories = (
+  selectedSources: Set<string>,
+  selectedCategories: Set<string>,
+  sources: Array<{ id: string; category?: string }>,
+): Set<string> => {
+  if (selectedCategories.size === 0 || selectedSources.size === 0) {
+    return new Set(selectedSources)
+  }
+  const categoryById = new Map(sources.map((s) => [s.id, s.category ?? '']))
+  const next = new Set<string>()
+  for (const id of selectedSources) {
+    const category = categoryById.get(id)
+    if (category === undefined || selectedCategories.has(category)) next.add(id)
+  }
+  return next
+}
+
+/**
  * Paginate an array of items
  * @param items - Items to paginate
  * @param page - Current page (1-indexed)

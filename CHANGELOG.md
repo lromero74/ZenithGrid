@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.4] - 2026-12-10
+
+### Fixed
+- Deselecting a News category now also deselects its sources (same for Videos channels): the selection can no longer hold sources from a removed category, which kept filtering by a category you took away. Clearing all categories still means "all" and keeps your source picks.
+
 ## [v3.69.3] - 2026-12-10
 
 ### Fixed

@@ -26,7 +26,7 @@ interface VideoSectionProps {
   filteredVideos: VideoItem[]
   paginatedVideos: VideoItem[]
   selectedVideoCategories: Set<string>
-  toggleVideoCategory: (category: string) => void
+  toggleVideoCategory: (category: string, channels?: VideoResponse['sources']) => void
   toggleAllVideoCategories: () => void
   allVideoCategoriesSelected: boolean
   selectedVideoSources: Set<string>
@@ -121,7 +121,7 @@ export function VideoSection({
         {NEWS_CATEGORIES.map((category) => (
           <button
             key={category}
-            onClick={() => toggleVideoCategory(category)}
+            onClick={() => toggleVideoCategory(category, videoData?.sources)}
             className={`px-3 py-1.5 rounded-lg text-sm transition-colors border ${
               selectedVideoCategories.has(category)
                 ? CATEGORY_COLORS[category]
