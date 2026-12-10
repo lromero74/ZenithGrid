@@ -554,7 +554,7 @@ class TestGetAiAnalysis:
 
         assert result == "Groq says wait"
         mock_client.chat.completions.create.assert_called_once_with(
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             messages=[{"role": "user", "content": "Analyze ETH"}],
             max_tokens=2000,
         )

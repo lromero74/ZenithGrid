@@ -168,7 +168,7 @@ async def get_ai_analysis(
 
     elif provider == "groq":
         if not model:
-            model = "llama-3.3-70b-versatile"
+            model = "openai/gpt-oss-120b"
 
         response = await client.chat.completions.create(
             model=model,
