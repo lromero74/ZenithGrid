@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.3] - 2026-12-10
+
+### Fixed
+- AI summaries now speak in tokens: the model emits placeholders like «WIN_RATE» and the server fills exact figures before checking, so misattribution is structurally impossible instead of merely validated. Any freelanced $ or % fails closed.
+
 ## [v3.70.2] - 2026-12-10
 
 ### Fixed

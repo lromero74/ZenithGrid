@@ -5675,11 +5675,17 @@
       "_fmt_echo_value",
       "_fmt_money",
       "_fmt_signed_money",
+      "_goal_pct_value",
       "_goal_percentages",
+      "_goal_token_source",
       "_is_num",
       "_parse_money_match",
+      "_substituted_tiered_text",
       "build_facts_block",
+      "build_token_figures_block",
+      "build_token_values",
       "build_verbatim_figures_block",
+      "substitute_token_figures",
       "validate_figures_echo",
       "validate_summary_figures"
     ]

@@ -17,7 +17,9 @@ from app.services.ai_model_ids import REPORT_MODEL_IDS  # noqa: F401 -- re-expor
 from app.services.ai_drift_monitor import classify_ai_error
 from app.services.reports.report_figure_validation import (
     build_facts_block,
+    build_token_figures_block,
     build_verbatim_figures_block,
+    substitute_token_figures,
     validate_figures_echo,
     validate_summary_figures,
 )
@@ -254,6 +256,10 @@ async def generate_report_summary(
                     prov, MAX_SUMMARY_ATTEMPTS,
                 )
                 break
+            # Token substitution first: the model emits «TOKEN» placeholders
+            # for covered facts, and the stored tiers keep the substituted
+            # exact figures. Validation then runs on the substituted text.
+            raw_text = substitute_token_figures(raw_text, report_data)
             # The ECHO block lives at the top of the raw response (before the
             # tier delimiters, which _parse_tiered_summary strips), so it is
             # checked against the raw text; the tiered prose is checked after.
@@ -843,6 +849,7 @@ def _build_summary_prompt(data: Dict[str, Any], period_label: str) -> str:
 
     verbatim_block = build_verbatim_figures_block(data)
     facts_block = build_facts_block(data)
+    token_block = build_token_figures_block(data)
 
     return f"""Analyze this trading report for the period: {period_label}.
 
@@ -853,6 +860,7 @@ Report Data:
 {trade_stats}
 {verbatim_block}
 {facts_block}
+{token_block}
 {goals_section}{capital_section}{prior_section}{strategy_section}
 
 IMPORTANT: If there were zero trades in the period, do NOT mention win rate, \
