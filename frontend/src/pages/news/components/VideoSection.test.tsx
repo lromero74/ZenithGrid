@@ -104,3 +104,90 @@ describe('VideoSection mobile targets', () => {
   })
 })
 
+describe('VideoSection category narrows channel pills', () => {
+  const cryptoVideo: VideoItem = {
+    ...video,
+    id: 11,
+    video_id: 'crypto1',
+    source: 'yt-crypto',
+    source_name: 'CryptoChan',
+    channel_name: 'CryptoChan',
+    category: 'CryptoCurrency',
+  }
+  const finVideo: VideoItem = {
+    ...video,
+    id: 12,
+    video_id: 'fin1',
+    source: 'yt-fin',
+    source_name: 'FinChan',
+    channel_name: 'FinChan',
+    category: 'Finance',
+  }
+  const multiChannelData: VideoResponse = {
+    ...videoData,
+    videos: [cryptoVideo, finVideo],
+    sources: [
+      { id: 'yt-crypto', name: 'CryptoChan', website: 'https://youtube.com',
+        description: 'Crypto channel', category: 'CryptoCurrency' },
+      { id: 'yt-fin', name: 'FinChan', website: 'https://youtube.com',
+        description: 'Finance channel', category: 'Finance' },
+      { id: 'yt-quiet', name: 'QuietChan', website: 'https://youtube.com',
+        description: 'Crypto channel with no videos yet', category: 'CryptoCurrency' },
+    ],
+  }
+
+  function renderNarrowed(selected: Set<string>, allSelected: boolean) {
+    return render(
+      <VideoSection
+        videoData={multiChannelData}
+        filteredVideos={[cryptoVideo, finVideo]}
+        paginatedVideos={[cryptoVideo, finVideo]}
+        selectedVideoCategories={selected}
+        toggleVideoCategory={vi.fn()}
+        toggleAllVideoCategories={vi.fn()}
+        allVideoCategoriesSelected={allSelected}
+        selectedVideoSources={new Set(['yt-crypto'])}
+        toggleVideoSource={vi.fn()}
+        toggleAllVideoSources={vi.fn()}
+        allVideoSourcesSelected={false}
+        videoPage={1}
+        setVideoPage={vi.fn()}
+        videoTotalPages={1}
+        pageSize={50}
+        markSeen={vi.fn()}
+        findVideo={vi.fn()}
+      />,
+    )
+  }
+
+  test('selecting CryptoCurrency narrows channels to crypto channels only', () => {
+    renderNarrowed(new Set(['CryptoCurrency']), false)
+
+    expect(screen.getByRole('button', { name: /CryptoChan/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /FinChan/ })).not.toBeInTheDocument()
+  })
+
+  test('a selected-category channel with no videos stays visible greyed', () => {
+    renderNarrowed(new Set(['CryptoCurrency']), false)
+
+    // Zero-video entries keep the greyed unselected treatment, not removal.
+    expect(screen.getByRole('button', { name: /QuietChan/ })).toBeInTheDocument()
+  })
+
+  test('clearing the categories restores every channel', () => {
+    renderNarrowed(new Set(), false)
+
+    expect(screen.getByRole('button', { name: /CryptoChan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /FinChan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /QuietChan/ })).toBeInTheDocument()
+  })
+
+  test('all categories selected shows every channel', () => {
+    renderNarrowed(new Set(['CryptoCurrency', 'Finance']), true)
+
+    expect(screen.getByRole('button', { name: /CryptoChan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /FinChan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /QuietChan/ })).toBeInTheDocument()
+  })
+})
+

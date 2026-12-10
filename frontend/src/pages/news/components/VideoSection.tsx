@@ -5,7 +5,7 @@
  * video grid, pagination, and empty state.
  */
 
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useMemo } from 'react'
 import { ExternalLink, Filter, Video, Play, ListVideo, ChevronDown, Crosshair, Check, Eye, EyeOff } from 'lucide-react'
 import { useVideoPlayer, VideoItem as ContextVideoItem } from '../../../contexts/VideoPlayerContext'
 import {
@@ -13,7 +13,13 @@ import {
   sortSourcesByCategory,
 } from '../../../components/news'
 import { VideoItem, VideoResponse, NEWS_CATEGORIES, CATEGORY_COLORS } from '../../../types/newsTypes'
-import { cleanupHoverHighlights, highlightVideo, unhighlightVideo, countItemsBySource } from '../helpers'
+import {
+  cleanupHoverHighlights,
+  countItemsBySource,
+  filterSourcesByCategories,
+  highlightVideo,
+  unhighlightVideo,
+} from '../helpers'
 
 interface VideoSectionProps {
   videoData: VideoResponse | undefined
@@ -76,7 +82,20 @@ export function VideoSection({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [showPlaylistDropdown])
 
-  const availableVideoSources = videoData?.sources || []
+  // Videos under the selected categories (or every video when the
+  // selection is cleared or covers all categories) — drives the per-pill
+  // counts below without changing which videos are filtered or fetched.
+  const categoryVideos = useMemo(() => {
+    const all = videoData?.videos || []
+    if (allVideoCategoriesSelected || selectedVideoCategories.size === 0) return all
+    return all.filter((v) => selectedVideoCategories.has(v.category))
+  }, [videoData?.videos, selectedVideoCategories, allVideoCategoriesSelected])
+
+  // Channel pills narrow to the selected categories, same as the article
+  // source pills; a cleared or select-all selection restores the full list.
+  const availableVideoSources = useMemo(() => filterSourcesByCategories(
+    videoData?.sources || [], selectedVideoCategories, allVideoCategoriesSelected,
+  ), [videoData?.sources, selectedVideoCategories, allVideoCategoriesSelected])
 
   // Scroll to currently playing video with pulse effect
   const scrollToPlayingVideo = () => {
@@ -127,13 +146,7 @@ export function VideoSection({
         >
           All
         </button>
-        {sortSourcesByCategory(
-          availableVideoSources.filter(source => {
-            const categoryVideos = (videoData?.videos || []).filter(v => selectedVideoCategories.has(v.category))
-            return categoryVideos.some(v => v.source === source.id)
-          }),
-        ).map((source) => {
-          const categoryVideos = (videoData?.videos || []).filter(v => selectedVideoCategories.has(v.category))
+        {sortSourcesByCategory(availableVideoSources).map((source) => {
           const count = countItemsBySource(categoryVideos, source.id)
           return (
             <button
