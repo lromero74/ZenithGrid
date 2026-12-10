@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.68.2] - 2026-12-09
+
+### Fixed
+- The linked-goal hover no longer shows a stale pre-sync delta: the cached preview is dropped whenever a sync or unlink succeeds, so the next hover refetches the current state.
+- Creating a goal with link targets no longer creates the goal when the link is rejected: target validation (including the live-risk acknowledgment) now runs before anything is written, so a 400 leaves no orphaned goal behind.
+
 ## [v3.68.1] - 2026-12-09
 
 ### Fixed

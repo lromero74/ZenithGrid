@@ -1,5 +1,10 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import {
+  clearCachedDeltas,
+  getCachedDelta,
+  setCachedDelta,
+} from '../shared/syncPreviewDelta'
 import type { Account } from '../../../contexts/AccountContext'
 import type { ReportGoal, ReportSchedule } from '../../../types'
 import {
@@ -167,6 +172,67 @@ describe('ReportLinkBadge', () => {
     expect(badge.className).toMatch(/text-slate-400/)
     expect(badge.className).not.toMatch(/text-yellow-400/)
     expect(badge).toHaveAttribute('title', 'In sync with Paper, Coinbase Live')
+  })
+})
+
+describe('delta cache invalidation', () => {
+  beforeEach(() => {
+    clearCachedDeltas()
+  })
+
+  it('clears every cached hover delta when called without a prefix', () => {
+    setCachedDelta('goal:10', 'goal drift')
+    setCachedDelta('schedule:20', 'schedule drift')
+    setCachedDelta('bot:10', 'bot drift')
+    clearCachedDeltas()
+    expect(getCachedDelta('goal:10')).toBeUndefined()
+    expect(getCachedDelta('schedule:20')).toBeUndefined()
+    expect(getCachedDelta('bot:10')).toBeUndefined()
+  })
+
+  it('clears only keys with the given prefix', () => {
+    setCachedDelta('goal:10', 'goal drift')
+    setCachedDelta('bot:10', 'bot drift')
+    clearCachedDeltas('goal:')
+    expect(getCachedDelta('goal:10')).toBeUndefined()
+    expect(getCachedDelta('bot:10')).toBe('bot drift')
+  })
+
+  it('hover serves the cached delta without refetching', () => {
+    setCachedDelta('goal:10', 'stale drift')
+    const fetchPreview = vi.fn().mockResolvedValue({})
+    render(
+      <ReportLinkBadge
+        item={{ ...baseGoal, in_sync: false }}
+        kind="goal"
+        fetchPreview={fetchPreview}
+        accounts={accounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('report-link-badge'))
+    expect(fetchPreview).not.toHaveBeenCalled()
+    expect(screen.getByTestId('report-link-badge')).toHaveAttribute(
+      'title',
+      'stale drift',
+    )
+  })
+
+  it('hover refetches after the cache is cleared', async () => {
+    setCachedDelta('goal:10', 'stale drift')
+    clearCachedDeltas()
+    const fetchPreview = vi.fn().mockResolvedValue({})
+    render(
+      <ReportLinkBadge
+        item={{ ...baseGoal, in_sync: false }}
+        kind="goal"
+        fetchPreview={fetchPreview}
+        accounts={accounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('report-link-badge'))
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(10, 'all')
+    })
   })
 })
 

@@ -569,6 +569,15 @@ async def create_goal(
 
     write_uid = await _resolve_write_user_id(db, current_user, body.account_id)
 
+    # Validate link targets BEFORE creating anything: resolving here enforces
+    # the live-risk acknowledgement up front so a refused link leaves no goal behind.
+    targets = []
+    if body.link_account_ids:
+        targets = await resolve_writable_target_accounts(
+            db, current_user, list(body.link_account_ids), body.account_id,
+            acknowledge_live_risk=body.acknowledge_live_risk,
+        )
+
     goal = ReportGoal(
         user_id=write_uid,
         account_id=body.account_id,
@@ -593,11 +602,7 @@ async def create_goal(
     await db.commit()
     await db.refresh(goal)
 
-    if body.link_account_ids:
-        targets = await resolve_writable_target_accounts(
-            db, current_user, list(body.link_account_ids), body.account_id,
-            acknowledge_live_risk=body.acknowledge_live_risk,
-        )
+    if targets:
         for target in targets:
             await clone_goal_to_account(db, goal, target, current_user.id, link=True)
         await db.commit()

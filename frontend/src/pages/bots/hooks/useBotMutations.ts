@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { botsApi, type BotSyncScope } from '../../../services/api'
+import { clearCachedDeltas } from '../../../components/shared/syncPreviewDelta'
 import type { Bot, BotCreate } from '../../../types'
 import { useNotifications } from '../../../contexts/NotificationContext'
 
@@ -184,6 +185,7 @@ export function useBotMutations({
       scope?: BotSyncScope
     }) => botsApi.syncBotToLinked(id, { targetBotId, acknowledgeLiveRisk, scope }),
     onSuccess: (data, vars) => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['bots'] })
       const bot = bots?.find((b) => b.id === vars.id)
       const count = data.synced_bot_ids?.length ?? 1
@@ -202,6 +204,7 @@ export function useBotMutations({
   const unlinkBot = useMutation({
     mutationFn: (id: number) => botsApi.unlinkBot(id),
     onSuccess: (_data, id) => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['bots'] })
       const bot = bots?.find((b) => b.id === id)
       addToast({
