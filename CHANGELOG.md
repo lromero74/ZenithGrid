@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.6] - 2026-12-10
+
+### Fixed
+- AI summaries no longer freelance numbers in prose: prose tiers must contain zero figures (the validated figures block carries every number), so misattribution has nowhere to hide. Failed validations now log the full text plus the offending snippet.
+
 ## [v3.70.5] - 2026-12-10
 
 ### Fixed

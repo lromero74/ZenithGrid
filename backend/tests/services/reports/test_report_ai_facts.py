@@ -72,7 +72,12 @@ def mock_db():
 
 
 class TestFactsBlock:
-    """The FACTS block carries exact copy-ready sentences for every figure."""
+    """The FACTS block carries exact copy-ready sentences for the ECHO block.
+
+    PROSE CARRIES NO NUMBERS: figure-bearing sentences belong to the block,
+    never to the tiers — a FACTS sentence copied into prose fails, naming
+    the smuggled figure.
+    """
 
     def test_facts_block_contains_exact_sentences_for_fixture(
         self, prod_report_data
@@ -92,18 +97,21 @@ class TestFactsBlock:
         )
         assert "Goal 'Cover bills' coverage is 1% (behind target)." in block
 
-    def test_summary_copying_facts_sentence_passes(self, prod_report_data):
-        """test_summary_copying_facts_sentence_passes."""
+    def test_facts_sentence_in_prose_fails(self, prod_report_data):
+        """test_facts_sentence_in_prose_fails."""
         block = build_facts_block(prod_report_data)
         copied = "\n".join(
             line for line in block.splitlines() if line.startswith("Win rate")
         )
         assert copied
         tiered = {"simple": copied, "detailed": None}
-        assert validate_summary_figures(tiered, prod_report_data) is None
+        reason = validate_summary_figures(tiered, prod_report_data)
+        assert reason is not None
+        assert "prose carries a figure" in reason
+        assert "100.0%" in reason
 
-    def test_all_facts_sentences_pass_validation(self, prod_report_data):
-        """test_all_facts_sentences_pass_validation."""
+    def test_all_facts_sentences_in_prose_fail(self, prod_report_data):
+        """test_all_facts_sentences_in_prose_fail."""
         block = build_facts_block(prod_report_data)
         sentences = [
             line for line in block.splitlines()
@@ -112,11 +120,17 @@ class TestFactsBlock:
         assert len(sentences) >= 5
         for sentence in sentences:
             tiered = {"simple": sentence, "detailed": None}
-            assert validate_summary_figures(tiered, prod_report_data) is None
+            reason = validate_summary_figures(tiered, prod_report_data)
+            assert reason is not None
+            assert "prose carries a figure" in reason
 
 
 class TestProductionFailuresStillFail:
-    """The three production failure signatures must still be rejected."""
+    """The three production failure signatures must still be rejected.
+
+    Any figure in prose fails now — the verdict names the smuggled figure
+    with its cause window instead of attributing it figure-by-figure.
+    """
 
     def test_change_cited_as_total_still_fails(self, prod_report_data):
         """test_change_cited_as_total_still_fails."""
@@ -126,7 +140,8 @@ class TestProductionFailuresStillFail:
         }
         reason = validate_summary_figures(tiered, prod_report_data)
         assert reason is not None
-        assert "conflation" in reason
+        assert "prose carries a figure" in reason
+        assert "-$4.09" in reason
 
     def test_unknown_dollar_figure_still_fails(self, prod_report_data):
         """test_unknown_dollar_figure_still_fails."""
@@ -136,7 +151,8 @@ class TestProductionFailuresStillFail:
         }
         reason = validate_summary_figures(tiered, prod_report_data)
         assert reason is not None
-        assert "unknown figure" in reason
+        assert "prose carries a figure" in reason
+        assert "$0.99" in reason
 
     def test_config_value_as_win_rate_still_fails(self, prod_report_data):
         """test_config_value_as_win_rate_still_fails."""
@@ -146,17 +162,18 @@ class TestProductionFailuresStillFail:
         }
         reason = validate_summary_figures(tiered, prod_report_data)
         assert reason is not None
-        assert "win-rate" in reason
+        assert "prose carries a figure" in reason
+        assert "1.62%" in reason
 
 
 class TestFailedTextWarningLog:
-    """Failed summary text must be visible in prod (WARNING, truncated)."""
+    """Failed summary text must be visible in prod (WARNING, in full)."""
 
     @pytest.mark.asyncio
-    async def test_failed_text_logged_at_warning(
+    async def test_failed_text_logged_in_full_at_warning(
         self, mock_db, prod_report_data, caplog
     ):
-        """test_failed_text_logged_at_warning."""
+        """test_failed_text_logged_in_full_at_warning."""
         bad_text = "Win rate was 1.62% this period. " + "x" * 5000
         with patch(
             "app.services.reports.report_ai_service._call_ai",
@@ -187,7 +204,6 @@ class TestFailedTextWarningLog:
         assert all(
             r.levelno == logging.WARNING for r in failed_text_records
         )
-        # ~2000 chars of failed text, not the whole 5k+ blob.
-        assert all(
-            len(r.getMessage()) <= 2200 for r in failed_text_records
-        )
+        # The full 5k+ blob, not a 2000-char truncation (truncation hid
+        # evidence before; failed responses are rare and small).
+        assert bad_text in failed_text_records[0].getMessage()

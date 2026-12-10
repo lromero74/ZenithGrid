@@ -17,17 +17,20 @@ logger = logging.getLogger(__name__)
 # Production incident: a summary cited the period uPnL change (-$4.09) as the
 # total open loss (actual -$83.2), sign-flipped a -$1.85 residual to +$1.85,
 # and blessed 1% coverage as ON TRACK -- while the prompt held the correct
-# figures. So after _call_ai produces the tiered dict and BEFORE it is stored,
-# every cited figure is checked against the same report_data that built the
-# prompt. On failure the summary is discarded like a provider failure (log
-# which figure failed with expected vs cited, try the next provider); passing
-# summaries are returned byte-identical to today.
+# figures. The model copies the structured ECHO block correctly every time
+# and then freelances different numbers in the prose tiers, and policing
+# prose figure-by-figure misfires on punctuation and phrasing -- so the
+# failure class is removed instead: PROSE CARRIES NO NUMBERS. After _call_ai
+# produces the tiered dict and BEFORE it is stored, (a) the ECHO block is
+# checked exactly as before and (b) the prose tiers must contain zero
+# $-amounts, zero % figures and zero W/L counts. On failure the summary is
+# discarded like a provider failure (log which figure failed, try the next
+# provider); passing summaries are returned byte-identical to today.
 
 # Cents-only tolerance: a cited 2dp figure must match a known metric to the
 # cent (sub-cent stored values, e.g. -83.199 cited as -$83.20, still pass).
 _MONEY_TOLERANCE = 0.015
-# Prompt percentages print at 0-2dp, so allow a point of rounding slack.
-_PCT_TOLERANCE = 0.6
+# Win-rate tolerance for the ECHO block (prompt prints it at 0-1dp).
 _WIN_RATE_TOLERANCE = 0.15
 
 _MONEY_PAT = (
@@ -38,27 +41,8 @@ _MONEY_PAT = (
     r"(?P<num>\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d|[kKmMbB])(?(lparen)\))"
 )
 _MONEY_RE = re.compile(_MONEY_PAT)
-# The money figure a residual/unreconciled cue directly introduces (no other
-# $ figure may sit between the cue and its figure).
-_RESIDUAL_INTRO_RE = re.compile(
-    r"(?:residual|unreconcil)[^$\n]{0,60}?" + _MONEY_PAT, re.IGNORECASE
-)
 _PCT_RE = re.compile(r"(?P<num>\d+(?:\.\d+)?)\s*%")
 _WL_RE = re.compile(r"(?P<w>\d+)\s*W\s*/\s*(?P<l>\d+)\s*L")
-_TOTAL_TRADES_RE = re.compile(
-    r"total[^\n$]{0,40}?(?P<n1>\d+)\s+trades"
-    r"|(?P<n2>\d+)\s+trades\s+(?:closed|in the period|total)"
-    r"|(?P<n3>\d+)\s+total\s+trades"
-    r"|total\s+trades[:\s]+(?P<n4>\d+)",
-    re.IGNORECASE,
-)
-_TOTAL_CUE_RE = re.compile(
-    r"total|right now|currently|\bactive\b|altogether|open loss|open positions (?:are|right)",
-    re.IGNORECASE,
-)
-_CHANGE_CUE_RE = re.compile(r"change|movement|this period|shift", re.IGNORECASE)
-_ON_TRACK_RE = re.compile(r"(?<!not )\bon[\s-]*track\b", re.IGNORECASE)
-_OFF_TRACK_RE = re.compile(r"\bbehind\b|\boff[\s-]*track\b|not on[\s-]*track\b", re.IGNORECASE)
 
 
 def _is_num(value: Any) -> bool:
@@ -202,99 +186,50 @@ def _compute_reconciliation_residual(
     )
 
 
-def _expected_money_figures(data: Dict[str, Any]) -> List[Tuple[str, float]]:
-    """Every money figure the prompt feeds the model, as (label, value)."""
-    figs: List[Tuple[str, float]] = []
+def _strip_echo_and_figures_blocks(text: str) -> str:
+    """Prose tiers: everything outside the ECHO block and FIGURES lines.
 
-    def add(label: str, value: Any) -> None:
-        if _is_num(value):
-            figs.append((label, float(value)))
-
-    add("account value", data.get("account_value_usd"))
-    add("period start value", data.get("period_start_value_usd"))
-    add("period profit", data.get("period_profit_usd"))
-    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
-    account_change: Optional[float] = None
-    if _is_num(start) and _is_num(end):
-        account_change = round(float(end) - float(start), 2)
-        figs.append(("account value change", account_change))
-    add("net deposits", data.get("net_deposits_usd"))
-    add("total deposits", data.get("total_deposits_usd"))
-    add("total withdrawals", data.get("total_withdrawals_usd"))
-    add("adjusted growth", data.get("adjusted_account_growth_usd"))
-    add("total unrealized P&L", data.get("unrealized_pnl_usd"))
-    add("unrealized P&L change", data.get("unrealized_pnl_change_usd"))
-    add("market value effect", data.get("market_value_effect_usd"))
-    residual = _compute_reconciliation_residual(data, account_change)
-    if residual is not None and abs(residual) >= 0.005:
-        figs.append(("accounting residual", residual))
-    prior = data.get("prior_period")
-    if isinstance(prior, dict) and prior:
-        add("prior period profit", prior.get("period_profit_usd"))
-        add("prior account value", prior.get("account_value_usd"))
-        if _is_num(data.get("period_profit_usd")) and _is_num(prior.get("period_profit_usd")):
-            figs.append((
-                "prior-to-current profit change",
-                round(float(data["period_profit_usd"]) - float(prior["period_profit_usd"]), 2),
-            ))
-    trade_summary = data.get("trade_summary")
-    if isinstance(trade_summary, dict) and trade_summary.get("total_trades"):
-        add("trading P&L", trade_summary.get("net_profit_usd"))
-        if _is_num(trade_summary.get("net_profit_usd")):
-            figs.append((
-                "avg P&L per trade",
-                round(float(trade_summary["net_profit_usd"]) / trade_summary["total_trades"], 2),
-            ))
-    for bot in data.get("bot_strategies") or []:
-        if isinstance(bot, dict):
-            add(f"bot {bot.get('name', '?')} P&L", bot.get("profit_usd_in_period"))
-    for tr in data.get("transfer_records") or []:
-        if isinstance(tr, dict) and _is_num(tr.get("amount_usd")):
-            signed = abs(float(tr["amount_usd"])) if tr.get("type") == "deposit" else -abs(float(tr["amount_usd"]))
-            figs.append((f"transfer {tr.get('date', '')}", signed))
-    for dep in data.get("post_window_deposits") or []:
-        if isinstance(dep, dict):
-            add("post-window deposit", dep.get("amount_usd"))
-    add("BTC start price", data.get("start_btc_usd_price"))
-    add("BTC end price", data.get("end_btc_usd_price"))
-    for goal in data.get("goals") or []:
-        if not isinstance(goal, dict):
-            continue
-        label = goal.get("name", "goal")
-        add(f"{label} target", goal.get("target_value"))
-        add(f"{label} current value", goal.get("current_value"))
-        add(f"{label} projected income (linear)", goal.get("projected_income_linear"))
-        add(f"{label} projected income (compound)", goal.get("projected_income_compound"))
-        add(f"{label} daily income", goal.get("current_daily_income"))
-        add(f"{label} deposit needed (linear)", goal.get("deposit_needed_linear"))
-        add(f"{label} deposit needed (compound)", goal.get("deposit_needed_compound"))
-        add(f"{label} deposit needed", goal.get("deposit_needed"))
-        coverage = goal.get("expense_coverage")
-        if isinstance(coverage, dict):
-            add(f"{label} total expenses", coverage.get("total_expenses"))
-            add(f"{label} income after tax", coverage.get("income_after_tax"))
-            add(f"{label} partial shortfall", coverage.get("partial_item_shortfall"))
-            add(f"{label} next uncovered amount", coverage.get("next_uncovered_amount"))
-    return figs
+    Removes the verbatim ECHO block spans (validated separately by
+    validate_figures_echo) and any stray key=value FIGURE lines, so the
+    no-figures rule below judges only the model's own prose.
+    """
+    without_echo = _ECHO_BLOCK_RE.sub(" ", text)
+    return "\n".join(
+        line for line in without_echo.splitlines() if _ECHO_LINE_RE.match(line.strip()) is None
+    )
 
 
-def _goal_percentages(data: Dict[str, Any], *keys: str) -> List[float]:
-    """Collect goal percentage metrics (coverage, projections, progress...)."""
-    out: List[float] = []
-    for goal in data.get("goals") or []:
-        if not isinstance(goal, dict):
-            continue
-        for key in keys:
-            value = goal.get(key)
-            if _is_num(value):
-                out.append(float(value))
-        coverage = goal.get("expense_coverage")
-        if isinstance(coverage, dict):
-            for key in keys:
-                value = coverage.get(key)
-                if _is_num(value):
-                    out.append(float(value))
-    return out
+def _prose_figure_failure(prose: str) -> Optional[str]:
+    """Fail when prose cites a figure; the ECHO block carries every number.
+
+    Production evidence: the model copies the structured ECHO block
+    correctly every time and then freelances different numbers in the prose
+    tiers (a lifted 1.62% win rate, an unattributed $0.99, a ($5.13) paren
+    read as negative, the period change cited as the total). Policing those
+    figure-by-figure misfires on punctuation and phrasing, so prose must
+    contain zero $-amounts, zero % figures and zero W/L counts, and point at
+    the block instead ("the win rate above", "total open loss").
+    """
+    candidates: List[Tuple[int, int, str]] = []
+    for match in _MONEY_RE.finditer(prose):
+        cited, raw = _parse_money_match(match)
+        if cited is not None:
+            candidates.append((match.start(), match.end(), f"cited {raw}"))
+    for match in _PCT_RE.finditer(prose):
+        candidates.append((match.start(), match.end(), f"cited {match.group('num')}%"))
+    for match in _WL_RE.finditer(prose):
+        w_l = f"{match.group('w')}W/{match.group('l')}L"
+        candidates.append((match.start(), match.end(), f"cited {w_l}"))
+    if not candidates:
+        return None
+    candidates.sort()
+    start, end, cited = candidates[0]
+    window = prose[max(0, start - 20):end + 20]
+    return (
+        f'prose carries a figure: {cited} near "...{window}..." but prose tiers must contain '
+        'no $ amounts, % figures or W/L counts -- refer to the ECHO block instead '
+        '("the win rate above", "total open loss")'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -306,9 +241,9 @@ def _goal_percentages(data: Dict[str, Any], *keys: str) -> List[float]:
 # goal-trend 0.19 as win rate 0.2%). Retries, verbatim blocks, and FACTS
 # sentences do not fix systematic misattribution -- the model must be
 # structurally prevented from emitting raw numbers. So the prompt hands the
-# model «TOKEN» placeholders for every covered fact; the server substitutes
-# the exact formatted value BEFORE validation, and any raw $/% figure that
-# is not a substituted token value fails as an unknown figure.
+# model «TOKEN» placeholders for the ECHO block; the server substitutes
+# the exact formatted value BEFORE validation, and any $/% figure or W/L
+# count in the prose tiers fails — prose carries no numbers.
 _TOKEN_RE = re.compile(r"«([A-Z][A-Z0-9_]+)»")
 
 # Canonical token order for the prompt block (fixed vocabulary).
@@ -661,10 +596,15 @@ def validate_summary_figures(
 ) -> Optional[str]:
     """Cross-check a generated summary against the report data that built it.
 
-    Returns None when every cited figure reconciles, else a human-readable
-    failure reason naming the cited figure and the expected value. Pure:
-    never mutates ``tiered`` and never invents corrections -- the caller
-    discards the summary and fails closed like a provider failure.
+    Two checks, both fail closed: (a) the ECHO/FIGURES block must reproduce
+    the report figures exactly (unchanged logic -- the model copies the
+    block correctly); (b) the prose tiers (everything outside the ECHO block
+    and FIGURES lines) must contain zero $-amounts, zero % figures and zero
+    W/L counts, referring to figures qualitatively instead. Returns None
+    when both hold, else a human-readable failure reason naming the
+    offending snippet. Pure: never mutates ``tiered`` and never invents
+    corrections -- the caller discards the summary and fails closed like a
+    provider failure.
     """
     if not isinstance(tiered, dict):
         return None
@@ -673,197 +613,16 @@ def validate_summary_figures(
         return failure
     if not text.strip():
         return None
-    token_money = [number for (_text, number, kind) in token_values.values() if kind == "money"]
-    token_pcts = [number for (_text, number, kind) in token_values.values() if kind == "pct"]
-
-    # 0. ECHO block: the verbatim reproduction has an unambiguous target, so
-    # it is checked before the cue-based prose checks below.
+    # (a) ECHO block: the verbatim reproduction has an unambiguous target, so
+    # it is checked exactly as before (the model copies the block correctly).
     echo_failure = validate_figures_echo(text, report_data)
     if echo_failure is not None:
         return echo_failure
 
-    upnl_abs = report_data.get("unrealized_pnl_usd")
-    upnl_chg = report_data.get("unrealized_pnl_change_usd")
-
-    # 1. uPnL conflation: the change value dressed in totality language (or
-    # vice versa) fails even though the bare figure exists in report data.
-    if (
-        _is_num(upnl_abs) and _is_num(upnl_chg)
-        and abs(float(upnl_abs) - float(upnl_chg)) > 0.02
-    ):
-        for m in _MONEY_RE.finditer(text):
-            cited, raw = _parse_money_match(m)
-            if cited is None:
-                continue
-            window = text[max(0, m.start() - 120):m.end() + 120]
-            has_total = bool(_TOTAL_CUE_RE.search(window))
-            has_change = bool(_CHANGE_CUE_RE.search(window))
-            if abs(cited - float(upnl_chg)) <= _MONEY_TOLERANCE < abs(cited - float(upnl_abs)):
-                if has_total and not has_change:
-                    return (
-                        f"uPnL conflation: cited {raw} as the total open figure "
-                        f"but it is the period change "
-                        f"(change {_fmt_money(float(upnl_chg))} vs "
-                        f"total {_fmt_money(float(upnl_abs))})"
-                    )
-            if abs(cited - float(upnl_abs)) <= _MONEY_TOLERANCE < abs(cited - float(upnl_chg)):
-                if has_change and not has_total:
-                    return (
-                        f"uPnL conflation: cited {raw} as the period change "
-                        f"but it is the total open figure "
-                        f"(total {_fmt_money(float(upnl_abs))} vs "
-                        f"change {_fmt_money(float(upnl_chg))})"
-                    )
-
-    # 2. Residual: the figure a residual/unreconciled cue introduces must equal
-    # the signed computed residual (catches sign flips).
-    start = report_data.get("period_start_value_usd")
-    end = report_data.get("account_value_usd")
-    account_change = round(float(end) - float(start), 2) if _is_num(start) and _is_num(end) else None
-    residual = _compute_reconciliation_residual(report_data, account_change)
-    if residual is not None and abs(residual) >= 0.005:
-        for m in _RESIDUAL_INTRO_RE.finditer(text):
-            cited, raw = _parse_money_match(m)
-            if cited is None:
-                continue
-            if abs(cited - residual) > _MONEY_TOLERANCE:
-                return (
-                    f"residual mismatch: cited {raw} but the report residual is "
-                    f"{_fmt_money(residual)} (account change minus recorded "
-                    f"deposits, realized profit, unrealized change and market effect)"
-                )
-
-    # 3. Trade counts and win rate.
-    wins, losses = report_data.get("winning_trades"), report_data.get("losing_trades")
-    if _is_num(wins) and _is_num(losses):
-        for m in _WL_RE.finditer(text):
-            if (int(m.group("w")), int(m.group("l"))) != (int(wins), int(losses)):
-                return (
-                    f"trade count mismatch: cited {m.group('w')}W/{m.group('l')}L "
-                    f"but the report has {int(wins)}W/{int(losses)}L"
-                )
-    total_trades = report_data.get("total_trades")
-    if _is_num(total_trades):
-        for m in _TOTAL_TRADES_RE.finditer(text):
-            cited_n = next(int(g) for g in m.groups() if g is not None)
-            if cited_n != int(total_trades):
-                return (
-                    f"total-trades mismatch: cited {cited_n} trades "
-                    f"but the report has {int(total_trades)}"
-                )
-
-    # 4. Percentages tied to known metrics (win rate, coverage, progress,
-    # elapsed). Bare derived percentages with no metric cue are allowed.
-    win_rate = report_data.get("win_rate")
-    coverages = _goal_percentages(report_data, "coverage_pct", "projected_coverage_pct")
-    progresses = _goal_percentages(report_data, "progress_pct")
-    elapseds = _goal_percentages(report_data, "time_elapsed_pct")
-    for m in _PCT_RE.finditer(text):
-        cited_pct = float(m.group("num"))
-        near = (text[max(0, m.start() - 30):m.start()] + text[m.end():m.end() + 30]).lower()
-        # Every metric cue present in the window is a candidate reading: a
-        # coverage figure in a sentence that also mentions "win rate" belongs
-        # to coverage, not to the win rate (the old win-takes-precedence rule
-        # misattributed exactly such sentences as win-rate hallucinations).
-        # The figure passes when it matches ANY cued metric.
-        cued = []
-        if "win" in near and _is_num(win_rate):
-            cued.append((
-                "win",
-                [float(win_rate)],
-                _WIN_RATE_TOLERANCE,
-                f"win-rate mismatch: cited {m.group('num')}% "
-                f"but the report win rate is {float(win_rate):.1f}%",
-            ))
-        if "cover" in near and coverages:
-            cued.append((
-                "cover",
-                list(coverages),
-                _PCT_TOLERANCE,
-                f"coverage mismatch: cited {m.group('num')}% "
-                f"but the report coverage is "
-                f"{', '.join(f'{c:g}%' for c in coverages)}",
-            ))
-        if ("progress" in near or "complete" in near) and progresses:
-            cued.append((
-                "progress",
-                list(progresses),
-                _PCT_TOLERANCE,
-                f"progress mismatch: cited {m.group('num')}% "
-                f"but the report progress is "
-                f"{', '.join(f'{c:g}%' for c in progresses)}",
-            ))
-        if "elapsed" in near and elapseds:
-            cued.append((
-                "elapsed",
-                list(elapseds),
-                _PCT_TOLERANCE,
-                f"timeline mismatch: cited {m.group('num')}% elapsed "
-                f"but the report has {', '.join(f'{c:g}%' for c in elapseds)} elapsed",
-            ))
-        if not cued:
-            # No metric cue nearby: the figure must still be a real report
-            # percentage (a substituted token value). A bare derived figure
-            # with no cue is exactly how goal-trend 0.19 slipped through as
-            # an unattributed number -- fail closed instead of waving it by.
-            if not any(
-                abs(cited_pct - value) <= _PCT_TOLERANCE for value in token_pcts
-            ):
-                return (
-                    f"unknown figure: cited {m.group('num')}% matches no "
-                    f"report metric"
-                )
-            continue
-        if any(
-            abs(cited_pct - value) <= tol
-            for _, values, tol, _ in cued
-            for value in values
-        ):
-            continue
-        return cued[0][3]
-
-    # 5. Goal verdicts: an on-track claim next to a behind-target goal (or
-    # vice versa) fails even when the cited percentage itself is right.
-    lowered = text.lower()
-    for goal in report_data.get("goals") or []:
-        if not isinstance(goal, dict) or not goal.get("name"):
-            continue
-        name = str(goal["name"])
-        idx = lowered.find(name.lower())
-        if idx < 0:
-            continue
-        window = text[max(0, idx - 300):idx + len(name) + 300]
-        claims_on = bool(_ON_TRACK_RE.search(window))
-        claims_off = bool(_OFF_TRACK_RE.search(window))
-        if goal.get("on_track") is False and claims_on and not claims_off:
-            return (
-                f"goal verdict mismatch: '{name}' described as on track "
-                f"but the report has it behind target"
-            )
-        if goal.get("on_track") is True and claims_off and not claims_on:
-            return (
-                f"goal verdict mismatch: '{name}' described as behind target "
-                f"but the report has it on track"
-            )
-
-    # 6. Backstop: every cited money figure must be one of the substituted
-    # token values to the cent (absolute and change values are distinct
-    # tokens, so sign and conflation errors without cue words fail here).
-    # The model must emit «TOKEN» placeholders for covered facts instead of
-    # its own $ figures; anything else is an unknown figure.
-    for m in _MONEY_RE.finditer(text):
-        cited, raw = _parse_money_match(m)
-        if cited is None:
-            continue
-        if not any(abs(cited - value) <= _MONEY_TOLERANCE for value in token_money):
-            closest = min(
-                token_values.values(),
-                key=lambda tv: abs(tv[1] - cited),
-                default=None,
-            )
-            hint = (
-                f" (closest token value: {closest[0]})"
-                if closest is not None else ""
-            )
-            return f"unknown figure: cited {raw} matches no report metric{hint}"
-    return None
+    # (b) PROSE CARRIES NO NUMBERS: any figure in prose fails, naming the
+    # offending snippet with its ~40-char window so the cause is instantly
+    # visible. This replaces the old figure-by-figure prose policing, which
+    # misfired on punctuation and phrasing. The accounting-paren convention
+    # stays enforced inside the ECHO block, where the format is controlled;
+    # prose has no $ at all, so the ($5.13)-as-negative trap cannot fire.
+    return _prose_figure_failure(_strip_echo_and_figures_blocks(text))

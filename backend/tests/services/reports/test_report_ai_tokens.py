@@ -7,9 +7,9 @@ time citing a figure lifted from an unrelated prompt section as the metric
 as win rate 0.2%). Retries, verbatim blocks, and FACTS sentences do not fix
 systematic misattribution -- the model must be structurally prevented from
 emitting raw numbers. So the prompt hands the model copy-safe «TOKEN»
-placeholders for every covered fact, the server substitutes the exact
-formatted value BEFORE validation, and any raw $/% figure that is not a
-substituted token value fails as an unknown figure.
+placeholders for the ECHO block, the server substitutes the exact
+formatted value BEFORE validation, and any raw $/% figure or W/L count in
+the prose tiers fails — prose carries no numbers.
 """
 
 import pytest
@@ -87,6 +87,27 @@ TOKEN_REWRITE_SIMPLE = (
     "Market value effect was «MKT_EFFECT». "
     "Net deposits were «NET_DEPOSITS». "
     "Goal 'Cover bills' coverage is «GOAL_COV_PCT» (behind target)."
+)
+
+TOKEN_ECHO_SIMPLE = (
+    "ECHO-BEGIN\n"
+    "account_start=«ACCT_START»\n"
+    "account_end=«ACCT_END»\n"
+    "account_change=«ACCT_CHANGE»\n"
+    "period_profit=«PERIOD_PROFIT»\n"
+    "total_trades=«TOTAL_TRADES»\n"
+    "win_rate=«WIN_RATE»\n"
+    "unrealized_total=«UPNL_ABS»\n"
+    "unrealized_change=«UPNL_CHG»\n"
+    "market_effect=«MKT_EFFECT»\n"
+    "net_deposits=«NET_DEPOSITS»\n"
+    "residual=«RESIDUAL»\n"
+    "ECHO-END\n"
+    "---SUMMARY---\n"
+    "The account moved as shown above; trading profit is in the block, "
+    "the win rate above held firm, and the residual is explained in the block.\n"
+    "---DETAILED---\n"
+    "See the block for every figure; coverage for the goal remains behind target."
 )
 
 
@@ -175,12 +196,23 @@ class TestTokenSubstitution:
         )
         assert "«BOGUS_TOKEN»" in substituted
 
-    def test_token_using_rewrite_passes_validation(
+    def test_token_using_rewrite_in_echo_passes_validation(
         self, prod_9x9_data
     ):
-        """test_token_using_rewrite_passes_validation."""
-        tiered = {"simple": TOKEN_REWRITE_SIMPLE, "detailed": None}
+        """test_token_using_rewrite_in_echo_passes_validation."""
+        tiered = {"simple": TOKEN_ECHO_SIMPLE, "detailed": None}
         assert validate_summary_figures(tiered, prod_9x9_data) is None
+
+    def test_token_using_rewrite_in_prose_fails(self, prod_9x9_data):
+        """test_token_using_rewrite_in_prose_fails.
+
+        Tokens substitute to exact figures before validation, so a
+        token-bearing rewrite lands figures in prose and fails there.
+        """
+        tiered = {"simple": TOKEN_REWRITE_SIMPLE, "detailed": None}
+        reason = validate_summary_figures(tiered, prod_9x9_data)
+        assert reason is not None
+        assert "prose carries a figure" in reason
 
     def test_leftover_token_fails_validation(self, prod_9x9_data):
         """test_leftover_token_fails_validation."""
@@ -204,7 +236,8 @@ class TestProductionSignaturesFailPreSubstitution:
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
         assert reason is not None
-        assert "conflation" in reason
+        assert "prose carries a figure" in reason
+        assert "-$4.09" in reason
 
     def test_config_value_cited_as_win_rate_fails(self, prod_9x9_data):
         """test_config_value_cited_as_win_rate_fails."""
@@ -214,7 +247,8 @@ class TestProductionSignaturesFailPreSubstitution:
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
         assert reason is not None
-        assert "win-rate" in reason
+        assert "prose carries a figure" in reason
+        assert "1.62%" in reason
 
     def test_goal_trend_cited_as_win_rate_fails(self, prod_9x9_data):
         """test_goal_trend_cited_as_win_rate_fails."""
@@ -224,7 +258,8 @@ class TestProductionSignaturesFailPreSubstitution:
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
         assert reason is not None
-        assert "win-rate" in reason
+        assert "prose carries a figure" in reason
+        assert "0.2%" in reason
 
     def test_unknown_dollar_figure_fails(self, prod_9x9_data):
         """test_unknown_dollar_figure_fails."""
@@ -234,7 +269,8 @@ class TestProductionSignaturesFailPreSubstitution:
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
         assert reason is not None
-        assert "unknown figure" in reason
+        assert "prose carries a figure" in reason
+        assert "$0.99" in reason
 
     def test_cueless_stray_percentage_fails_without_cue(
         self, prod_9x9_data
@@ -250,7 +286,8 @@ class TestProductionSignaturesFailPreSubstitution:
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
         assert reason is not None
-        assert "unknown figure" in reason
+        assert "prose carries a figure" in reason
+        assert "5%" in reason
 
 
 class TestTokenRetryLoop:
@@ -264,7 +301,7 @@ class TestTokenRetryLoop:
         with patch(
             "app.services.reports.report_ai_service._call_ai",
             new_callable=AsyncMock,
-            return_value=TOKEN_REWRITE_SIMPLE,
+            return_value=TOKEN_ECHO_SIMPLE,
         ) as mock_call, patch(
             "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
@@ -279,7 +316,8 @@ class TestTokenRetryLoop:
             )
         assert mock_call.call_count == 1
         assert provider_used == "groq"
-        assert "+$7.02" in result["simple"]
+        assert result is not None and "_error" not in result
+        assert "win rate above" in result["simple"]
         assert "«" not in result["simple"]
 
     @pytest.mark.asyncio
@@ -296,7 +334,7 @@ class TestTokenRetryLoop:
         with patch(
             "app.services.reports.report_ai_service._call_ai",
             new_callable=AsyncMock,
-            return_value=TOKEN_REWRITE_SIMPLE,
+            return_value=TOKEN_ECHO_SIMPLE,
         ), patch(
             "app.services.ai_service.get_ai_client",
             side_effect=fake_get_client,
