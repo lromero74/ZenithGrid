@@ -29,6 +29,9 @@ vi.mock('../../../services/api', () => ({
     stop: vi.fn(),
     clone: vi.fn(),
     copyToAccount: vi.fn(),
+    linkBotToAccount: vi.fn(),
+    syncBotToLinked: vi.fn(),
+    unlinkBot: vi.fn(),
     forceRun: vi.fn(),
     cancelAllPositions: vi.fn(),
     sellAllPositions: vi.fn(),
@@ -404,5 +407,47 @@ describe('useBotMutations', () => {
         title: 'Partial Sell',
       }),
     )
+  })
+
+  // ---- sync/unlink cache invalidation ----
+
+  test('syncBotToLinked clears cached hover deltas on success', async () => {
+    const { setCachedDelta, getCachedDelta } =
+      await import('../../../components/shared/syncPreviewDelta')
+    setCachedDelta('bot:1', 'stale drift')
+    vi.mocked(botsApi.syncBotToLinked).mockResolvedValue({ synced_bot_ids: [2] })
+
+    const props = createDefaultProps()
+    const { result } = renderHook(() => useBotMutations(props), { wrapper: createWrapper() })
+
+    await act(async () => {
+      result.current.syncBotToLinked.mutate({ id: 1 })
+    })
+
+    await waitFor(() => {
+      expect(result.current.syncBotToLinked.isSuccess).toBe(true)
+    })
+
+    expect(getCachedDelta('bot:1')).toBeUndefined()
+  })
+
+  test('unlinkBot clears cached hover deltas on success', async () => {
+    const { setCachedDelta, getCachedDelta } =
+      await import('../../../components/shared/syncPreviewDelta')
+    setCachedDelta('bot:1', 'stale drift')
+    vi.mocked(botsApi.unlinkBot).mockResolvedValue({})
+
+    const props = createDefaultProps()
+    const { result } = renderHook(() => useBotMutations(props), { wrapper: createWrapper() })
+
+    await act(async () => {
+      result.current.unlinkBot.mutate(1)
+    })
+
+    await waitFor(() => {
+      expect(result.current.unlinkBot.isSuccess).toBe(true)
+    })
+
+    expect(getCachedDelta('bot:1')).toBeUndefined()
   })
 })

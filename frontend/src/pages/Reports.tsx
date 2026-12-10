@@ -24,6 +24,7 @@ import {
   SyncGoalModal,
   SyncScheduleModal,
 } from '../components/reports/ReportSyncModals'
+import { clearCachedDeltas } from '../components/shared/syncPreviewDelta'
 import {
   isReportLinked,
   linkedAccountNames,
@@ -289,6 +290,7 @@ export default function Reports() {
   const unlinkGoal = useMutation({
     mutationFn: (id: number) => reportsApi.unlinkGoal(id),
     onSuccess: () => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['report-goals'] })
       addToast({ type: 'success', title: 'Goal unlinked', message: 'Goal is now independent.' })
     },
@@ -304,6 +306,7 @@ export default function Reports() {
   const unlinkSchedule = useMutation({
     mutationFn: (id: number) => reportsApi.unlinkSchedule(id),
     onSuccess: () => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
       addToast({
         type: 'success',
@@ -396,6 +399,7 @@ export default function Reports() {
       scope?: ReportSyncScope
     }) => reportsApi.syncGoalToLinked(id, { targetGoalIds, acknowledgeLiveRisk, scope }),
     onSuccess: (synced) => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['report-goals'] })
       queryClient.invalidateQueries({ queryKey: ['report-goals-all'] })
       setSyncGoal(null)
@@ -432,6 +436,7 @@ export default function Reports() {
         scope,
       }),
     onSuccess: (synced) => {
+      clearCachedDeltas()
       queryClient.invalidateQueries({ queryKey: ['report-schedules'] })
       queryClient.invalidateQueries({ queryKey: ['report-schedules-all'] })
       setSyncSchedule(null)

@@ -1049,6 +1049,80 @@ class TestCreateGoal:
         result = await create_goal(body=body, db=db_session, current_user=user)
         assert result["target_date"] == target.replace(tzinfo=None).isoformat()
 
+    @pytest.mark.asyncio
+    async def test_create_goal_with_live_link_without_ack_leaves_no_goal(self, db_session):
+        """Failure case: linking toward a live account without ack is refused AND persists nothing."""
+        from sqlalchemy import select
+
+        user = await _make_user(db_session, "create_link_noack@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Src")
+        dst_acct = await _make_account(db_session, user.id, name="Live Dst")
+        body = GoalCreate(
+            name="No Persist Goal",
+            target_type="balance", target_currency="USD",
+            target_value=1000.0, time_horizon_months=12,
+            account_id=src_acct.id, link_account_ids=[dst_acct.id],
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_goal(body=body, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 400
+
+        rows = (await db_session.execute(
+            select(ReportGoal).where(ReportGoal.name == "No Persist Goal")
+        )).scalars().all()
+        assert rows == []
+
+    @pytest.mark.asyncio
+    async def test_create_goal_with_live_link_and_ack_creates_linked_twin(self, db_session):
+        """Happy path: linking toward a live account with ack creates the goal and its twin."""
+        from sqlalchemy import select
+
+        user = await _make_user(db_session, "create_link_ack@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Src")
+        dst_acct = await _make_account(db_session, user.id, name="Live Dst")
+        body = GoalCreate(
+            name="Acked Link Goal",
+            target_type="balance", target_currency="USD",
+            target_value=1000.0, time_horizon_months=12,
+            account_id=src_acct.id, link_account_ids=[dst_acct.id],
+            acknowledge_live_risk=True,
+        )
+
+        result = await create_goal(body=body, db=db_session, current_user=user)
+
+        assert result["account_id"] == src_acct.id
+        assert result["link_group_id"] is not None
+        assert dst_acct.id in result["linked_account_ids"]
+        twins = (await db_session.execute(
+            select(ReportGoal).where(ReportGoal.account_id == dst_acct.id)
+        )).scalars().all()
+        assert len(twins) == 1
+        assert twins[0].link_group_id == result["link_group_id"]
+
+    @pytest.mark.asyncio
+    async def test_create_goal_with_paper_link_without_ack_succeeds(self, db_session):
+        """Edge case: linking toward a paper account needs no ack (unchanged behavior)."""
+        user = await _make_user(db_session, "create_link_paper@example.com")
+        src_acct = await _make_account(db_session, user.id, name="Src")
+        dst_acct = Account(
+            user_id=user.id, name="Paper Trading", type="cex",
+            exchange="paper", is_paper_trading=True, is_active=True,
+        )
+        db_session.add(dst_acct)
+        await db_session.flush()
+        body = GoalCreate(
+            name="Paper Link Goal",
+            target_type="balance", target_currency="USD",
+            target_value=1000.0, time_horizon_months=12,
+            account_id=src_acct.id, link_account_ids=[dst_acct.id],
+        )
+
+        result = await create_goal(body=body, db=db_session, current_user=user)
+
+        assert result["account_id"] == src_acct.id
+        assert dst_acct.id in result["linked_account_ids"]
+
     def test_goal_create_rejects_missing_income_period_for_income_target(self):
         """Failure case: income target_type without income_period is rejected."""
         with pytest.raises(ValueError):

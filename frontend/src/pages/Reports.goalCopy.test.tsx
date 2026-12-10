@@ -4,6 +4,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { Account } from '../contexts/AccountContext'
 import type { ReportGoal } from '../types'
+import {
+  clearCachedDeltas,
+  getCachedDelta,
+  setCachedDelta,
+} from '../components/shared/syncPreviewDelta'
 import Reports from './Reports'
 
 const {
@@ -844,5 +849,115 @@ describe('Reports schedule manual sync', () => {
     expect(
       await screen.findByText('Linked to Paper Trading: "Paper Weekly"'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('Reports delta cache invalidation', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    clearCachedDeltas()
+    mockUsePermission.mockReturnValue(true)
+    mockUseAccount.mockReturnValue({
+      accounts: [LIVE_ACCOUNT, PAPER_ACCOUNT],
+      selectedAccount: LIVE_ACCOUNT,
+    })
+    mockReportsApi.getGoals.mockResolvedValue([])
+    mockReportsApi.getSchedules.mockResolvedValue([])
+    mockReportsApi.getHistory.mockResolvedValue({ total: 0, reports: [] })
+  })
+
+  const LINKED_GOAL = {
+    ...SAMPLE_GOAL,
+    link_group_id: 'grp-1',
+    linked_account_ids: [3],
+    in_sync: false,
+  }
+  const SIBLING_GOAL = {
+    ...SAMPLE_GOAL,
+    id: 22,
+    account_id: 3,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1],
+    in_sync: false,
+  }
+
+  test('goal sync success clears cached hover deltas so hover refetches', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL, SIBLING_GOAL])
+    mockReportsApi.syncGoalToLinked.mockResolvedValue(LINKED_GOAL)
+    setCachedDelta('goal:4', 'stale drift')
+
+    renderReports()
+
+    const syncBtns = await screen.findAllByRole('button', {
+      name: /Sync .* to linked accounts/i,
+    })
+    fireEvent.click(syncBtns[0])
+    fireEvent.click(screen.getByRole('button', { name: /Push Config/i }))
+
+    await waitFor(() => {
+      expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(4, {
+        targetGoalIds: [22],
+        acknowledgeLiveRisk: false,
+        scope: 'all',
+      })
+    })
+    expect(getCachedDelta('goal:4')).toBeUndefined()
+  })
+
+  test('goal unlink success clears cached hover deltas so hover refetches', async () => {
+    mockReportsApi.getGoals.mockResolvedValue([LINKED_GOAL])
+    mockConfirm.mockResolvedValue(true)
+    mockReportsApi.unlinkGoal.mockResolvedValue({ ...SAMPLE_GOAL })
+    setCachedDelta('goal:4', 'stale drift')
+
+    renderReports()
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Unlink .* from other accounts/i }),
+    )
+
+    await waitFor(() => {
+      expect(mockReportsApi.unlinkGoal).toHaveBeenCalledWith(4)
+    })
+    expect(getCachedDelta('goal:4')).toBeUndefined()
+  })
+
+  test('schedule unlink success clears cached hover deltas so hover refetches', async () => {
+    mockReportsApi.getSchedules.mockResolvedValue([
+      {
+        id: 5,
+        name: 'Weekly Report',
+        periodicity: 'Weekly (Monday)',
+        schedule_type: 'weekly',
+        is_enabled: true,
+        recipients: [],
+        goal_ids: [4],
+        link_group_id: 'grp-s',
+        linked_account_ids: [3],
+      },
+    ])
+    mockConfirm.mockResolvedValue(true)
+    mockReportsApi.unlinkSchedule.mockResolvedValue({})
+    setCachedDelta('schedule:5', 'stale drift')
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reports?tab=schedules']}>
+          <Reports />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /Unlink .* from other accounts/i }),
+    )
+
+    await waitFor(() => {
+      expect(mockReportsApi.unlinkSchedule).toHaveBeenCalledWith(5)
+    })
+    expect(getCachedDelta('schedule:5')).toBeUndefined()
   })
 })
