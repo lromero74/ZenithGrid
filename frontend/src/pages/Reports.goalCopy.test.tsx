@@ -28,6 +28,8 @@ const {
     unlinkSchedule: vi.fn(),
     syncGoalToLinked: vi.fn(),
     syncScheduleToLinked: vi.fn(),
+    getGoalSyncPreview: vi.fn().mockResolvedValue({}),
+    getScheduleSyncPreview: vi.fn().mockResolvedValue({}),
     copyScheduleToAccount: vi.fn(),
     getSchedules: vi.fn(),
     createSchedule: vi.fn(),
@@ -642,6 +644,7 @@ describe('Reports manual sync to linked', () => {
       expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(4, {
         targetGoalIds: [22],
         acknowledgeLiveRisk: false,
+        scope: 'all',
       })
     })
   })
@@ -675,6 +678,7 @@ describe('Reports manual sync to linked', () => {
       expect(mockReportsApi.syncGoalToLinked).toHaveBeenCalledWith(22, {
         targetGoalIds: [4],
         acknowledgeLiveRisk: true,
+        scope: 'all',
       })
     })
   })
@@ -785,6 +789,7 @@ describe('Reports schedule manual sync', () => {
       expect(mockReportsApi.syncScheduleToLinked).toHaveBeenCalledWith(5, {
         targetScheduleIds: [25],
         acknowledgeLiveRisk: false,
+        scope: 'all',
       })
     })
   })
