@@ -51,6 +51,16 @@ export interface UpdatePositionSettingsRequest {
   stop_loss_percentage?: number;
 }
 
+export interface PositionSettingsUpdateResult {
+  message: string;
+  updated_fields: string[];
+  new_config: Record<string, unknown>;
+  budget_recommendation?: {
+    old_budget: number;
+    recommended_budget: number;
+  };
+}
+
 export const positionsApi = {
   getUntradablePositions: () =>
     api.get<UntradablePosition[]>('/untradable-positions').then((res) => res.data),
@@ -86,8 +96,9 @@ export const positionsApi = {
     api.post<{ message: string; trade_id: number; price: number; eth_acquired: number }>(`/positions/${id}/add-funds`, { btc_amount: btcAmount })
       .then((res) => res.data),
   updateSettings: (id: number, settings: UpdatePositionSettingsRequest) =>
-    api.patch<{ message: string; updated_fields: string[]; new_config: Record<string, unknown>; budget_resized?: boolean; old_budget?: number; new_budget?: number }>(`/positions/${id}/settings`, settings)
-      .then((res) => res.data),
+    api.patch<PositionSettingsUpdateResult>(
+      `/positions/${id}/settings`, settings
+    ).then((res) => res.data),
   getCompletedStats: (accountId?: number) =>
     api.get<{
       total_profit_btc: number;

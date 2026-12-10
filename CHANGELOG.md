@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.8] - 2026-12-10
+
+### Fixed
+- Saving "Edit deal" changes that affect the budget math now prompts with the recommended resized budget (old → new) for that deal, applied only if you approve. Nothing is written silently anymore; keeping the current budget is one click. Bot saves still never touch existing deals.
+
 ## [v3.69.7] - 2026-12-10
 
 ### Fixed
