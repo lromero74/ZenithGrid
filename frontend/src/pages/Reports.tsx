@@ -87,6 +87,57 @@ const getReportStatus = (report: ReportSummary) => {
   return getStatusBadge(report.delivery_status)
 }
 
+/** A link sibling (goal or schedule): only its home account and name are needed. */
+interface LinkSibling {
+  account_id?: number | null
+  name: string
+}
+
+/** Display name for an account id; unknown ids fail open with a stable label. */
+const accountDisplayName = (
+  accounts: Pick<Account, 'id' | 'name'>[],
+  accountId: number | null | undefined,
+): string => {
+  if (accountId == null) return 'Unknown account'
+  return accounts.find((a) => a.id === accountId)?.name ?? `Account ${accountId}`
+}
+
+/**
+ * Sync-button hover: explicit push direction (this item → named siblings).
+ * Falls back to linked account names when siblings aren't loaded.
+ */
+const syncPushTitle = (
+  kind: 'goal' | 'schedule',
+  siblings: LinkSibling[],
+  accounts: Pick<Account, 'id' | 'name'>[],
+  fallbackNames: string[],
+): string => {
+  const targets =
+    siblings.length > 0
+      ? siblings.map((s) => `${accountDisplayName(accounts, s.account_id)}: "${s.name}"`)
+      : fallbackNames
+  return `Push this ${kind}'s settings to ${targets.join(', ')}`
+}
+
+/**
+ * One-line "other end" summary for a linked card: first sibling + "+N more".
+ * Falls back to linked account names when siblings aren't loaded.
+ */
+const linkedOtherEndText = (
+  siblings: LinkSibling[],
+  accounts: Pick<Account, 'id' | 'name'>[],
+  fallbackNames: string[],
+): string | null => {
+  if (siblings.length > 0) {
+    const first = siblings[0]
+    const rest = siblings.length > 1 ? ` +${siblings.length - 1} more` : ''
+    const acct = accountDisplayName(accounts, first.account_id)
+    return `Linked to ${acct}: "${first.name}"${rest}`
+  }
+  if (fallbackNames.length > 0) return `Linked to ${fallbackNames.join(', ')}`
+  return null
+}
+
 const getTimeRemaining = (targetDate: string | null) => {
   if (!targetDate) return ''
   const now = new Date()
@@ -472,6 +523,30 @@ export default function Reports() {
     }
   }, [deleteReport, confirm])
 
+  const handleUnlinkGoal = useCallback(async (goal: ReportGoal) => {
+    const names = linkedAccountNames(goal, accounts).join(', ')
+    if (await confirm({
+      title: 'Unlink goal',
+      message: `Unlink "${goal.name}" from ${names}? It will stay here but stop syncing.`,
+      variant: 'danger',
+      confirmLabel: 'Unlink',
+    })) {
+      unlinkGoal.mutate(goal.id)
+    }
+  }, [accounts, confirm, unlinkGoal])
+
+  const handleUnlinkSchedule = useCallback(async (schedule: ReportSchedule) => {
+    const names = linkedAccountNames(schedule, accounts).join(', ')
+    if (await confirm({
+      title: 'Unlink schedule',
+      message: `Unlink "${schedule.name}" from ${names}? It will stay here but stop syncing.`,
+      variant: 'danger',
+      confirmLabel: 'Unlink',
+    })) {
+      unlinkSchedule.mutate(schedule.id)
+    }
+  }, [accounts, confirm, unlinkSchedule])
+
   const toggleReportSelection = useCallback((id: number) => {
     setSelectedReportIds(prev => {
       const next = new Set(prev)
@@ -536,6 +611,12 @@ export default function Reports() {
         <div className="grid gap-3 sm:grid-cols-2">
           {goals.map(goal => {
             // Simple client-side progress calculation (F14: now hoisted outside map)
+            const siblings = goalSiblings(goal)
+            const linkSummary = linkedOtherEndText(
+              siblings,
+              accounts,
+              linkedAccountNames(goal, accounts),
+            )
             const start = new Date(goal.start_date || now)
             const target = new Date(goal.target_date || now)
             const totalMs = target.getTime() - start.getTime()
@@ -550,6 +631,9 @@ export default function Reports() {
                       <h4 className="font-medium text-white">{goal.name}</h4>
                       <ReportLinkBadge item={goal} accounts={accounts} />
                     </div>
+                    {linkSummary != null && (
+                      <div className="mt-0.5 text-xs text-slate-500">{linkSummary}</div>
+                    )}
                     <div className="flex items-center gap-2 mt-1">
                       <span className="text-xs text-slate-400">
                         {goal.target_type === 'balance' ? 'Balance' :
@@ -655,7 +739,12 @@ export default function Reports() {
                       <button
                         onClick={() => setSyncGoal(goal)}
                         className="p-1 text-slate-400 hover:text-purple-400 transition-colors"
-                        title="Sync to linked accounts"
+                        title={syncPushTitle(
+                          'goal',
+                          siblings,
+                          accounts,
+                          linkedAccountNames(goal, accounts),
+                        )}
                         aria-label={`Sync ${goal.name} to linked accounts`}
                       >
                         <RefreshCw className="w-4 h-4" />
@@ -663,7 +752,7 @@ export default function Reports() {
                     )}
                     {canWriteReports && (goal.linked_account_ids?.length ?? 0) > 0 && (
                       <button
-                        onClick={() => unlinkGoal.mutate(goal.id)}
+                        onClick={() => handleUnlinkGoal(goal)}
                         disabled={unlinkGoal.isPending}
                         className="p-1 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-50"
                         title={`Unlink from ${linkedAccountNames(goal, accounts).join(', ')}`}
@@ -794,7 +883,14 @@ export default function Reports() {
         </div>
       ) : (
         <div className="space-y-3">
-          {schedules.map(schedule => (
+          {schedules.map(schedule => {
+            const siblings = scheduleSiblings(schedule)
+            const linkSummary = linkedOtherEndText(
+              siblings,
+              accounts,
+              linkedAccountNames(schedule, accounts),
+            )
+            return (
             <div key={schedule.id} className="bg-slate-800 border border-slate-700 rounded-lg p-4">
               <div className="flex items-start justify-between">
                 <div className="flex-1">
@@ -809,6 +905,9 @@ export default function Reports() {
                       {schedule.is_enabled ? 'Active' : 'Paused'}
                     </span>
                   </div>
+                  {linkSummary != null && (
+                    <div className="mt-0.5 text-xs text-slate-500">{linkSummary}</div>
+                  )}
                   <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-slate-400">
                     <span>{schedule.periodicity}</span>
                     {schedule.recipients.length > 0 && (
@@ -859,7 +958,12 @@ export default function Reports() {
                     <button
                       onClick={() => setSyncSchedule(schedule)}
                       className="p-1.5 text-slate-400 hover:text-purple-400 transition-colors"
-                      title="Sync to linked accounts"
+                      title={syncPushTitle(
+                        'schedule',
+                        siblings,
+                        accounts,
+                        linkedAccountNames(schedule, accounts),
+                      )}
                       aria-label={`Sync ${schedule.name} to linked accounts`}
                     >
                       <RefreshCw className="w-4 h-4" />
@@ -867,7 +971,7 @@ export default function Reports() {
                   )}
                   {canWriteReports && (schedule.linked_account_ids?.length ?? 0) > 0 && (
                     <button
-                      onClick={() => unlinkSchedule.mutate(schedule.id)}
+                      onClick={() => handleUnlinkSchedule(schedule)}
                       disabled={unlinkSchedule.isPending}
                       className="p-1.5 text-slate-400 hover:text-purple-400 transition-colors disabled:opacity-60"
                       title={`Unlink from ${linkedAccountNames(schedule, accounts).join(', ')}`}
@@ -896,7 +1000,8 @@ export default function Reports() {
                 </div>
               </div>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>
