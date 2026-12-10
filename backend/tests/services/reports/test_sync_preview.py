@@ -99,7 +99,10 @@ class TestGoalSyncDiffHelper:
             sibling, await _goal_items(db_session, sib["id"]),
         )
         assert diff["in_sync"] is False
-        assert {d["field"] for d in diff["field_diffs"]} >= {"name", "target_value"}
+        # target_value is derived for expenses goals (recalculated from items),
+        # so even an explicitly stored 99.0 must not count as drift.
+        assert {d["field"] for d in diff["field_diffs"]} >= {"name"}
+        assert "target_value" not in {d["field"] for d in diff["field_diffs"]}
         assert [i["name"] for i in diff["added_items"]] == ["Rent"]
         assert diff["removed_items"] == [] and diff["changed_items"] == []
 
@@ -161,8 +164,10 @@ class TestGoalSyncDiffHelper:
         src_items = await _goal_items(db_session, src["id"])
         sib_items = await _goal_items(db_session, sib["id"])
         defn = goal_sync_diff(source, src_items, sibling, sib_items, scope="definition")
-        # name edited directly; target_value also drifted via expense recalc on the source.
-        assert {"name", "target_value"} <= {d["field"] for d in defn["field_diffs"]}
+        # name edited directly; the expense recalc also moved target_value on the
+        # source, but that derived value must not count as drift.
+        assert {"name"} <= {d["field"] for d in defn["field_diffs"]}
+        assert "target_value" not in {d["field"] for d in defn["field_diffs"]}
         assert defn["added_items"] == [] and defn["changed_items"] == []
         items = goal_sync_diff(source, src_items, sibling, sib_items, scope="items")
         assert items["field_diffs"] == []
@@ -192,7 +197,8 @@ class TestGoalSyncPreviewEndpoint:
         )
         entry = preview[sib["id"]]
         assert entry["in_sync"] is False
-        assert {"name", "target_value"} <= {d["field"] for d in entry["field_diffs"]}
+        assert {"name"} <= {d["field"] for d in entry["field_diffs"]}
+        assert "target_value" not in {d["field"] for d in entry["field_diffs"]}
         assert [i["name"] for i in entry["added_items"]] == ["Rent"]
         # Read-only: no field, item, balance, or link-group change from previewing.
         assert await _snapshot_goal_state(db_session, [src["id"], sib["id"]]) == before

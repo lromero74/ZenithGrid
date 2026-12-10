@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.68.1] - 2026-12-09
+
+### Fixed
+- Linked expenses goals no longer report or sync the derived `target_value`: it is recomputed from items, so values saved at different recalc times showed phantom drift (and a confusing hover line). Sync now leaves it for the post-sync recalculation; balance/profit/income goals still compare and sync it normally.
+
 ## [v3.68.0] - 2026-12-09
 
 ### Added

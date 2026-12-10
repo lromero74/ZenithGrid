@@ -5775,6 +5775,7 @@
       "ensure_live_ack_for_account_ids",
       "ensure_live_ack_for_accounts",
       "get_linked_accounts_map",
+      "goal_compare_fields",
       "goal_sync_diff",
       "goals_in_sync_map",
       "json_safe",
