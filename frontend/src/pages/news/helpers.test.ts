@@ -7,6 +7,7 @@
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  filterSourcesByCategories,
   filterVideosBySource,
   filterVideosByCategory,
   paginateItems,
@@ -41,6 +42,41 @@ const news = (
 
 const video = (source: string, category: string) =>
   ({ source, category }) as unknown as VideoItem
+
+describe('filterSourcesByCategories', () => {
+  const sources = [
+    { id: 'coindesk', category: 'CryptoCurrency' },
+    { id: 'ft', category: 'Finance' },
+    { id: 'techcrunch', category: 'Technology' },
+  ]
+
+  test('returns every source when no categories are selected', () => {
+    expect(filterSourcesByCategories(sources, new Set(), false)).toEqual(sources)
+  })
+
+  test('returns every source when all categories are selected', () => {
+    const all = new Set(['CryptoCurrency', 'Finance', 'Technology'])
+    expect(filterSourcesByCategories(sources, all, true)).toEqual(sources)
+  })
+
+  test('narrows to sources of the selected categories only', () => {
+    const visible = filterSourcesByCategories(sources, new Set(['CryptoCurrency']), false)
+    expect(visible.map((s) => s.id)).toEqual(['coindesk'])
+  })
+
+  test('keeps sources from each of several selected categories', () => {
+    const visible = filterSourcesByCategories(
+      sources, new Set(['CryptoCurrency', 'Finance']), false,
+    )
+    expect(visible.map((s) => s.id)).toEqual(['coindesk', 'ft'])
+  })
+
+  test('hides sources with no category once a category is selected', () => {
+    const withUnknown = [...sources, { id: 'mystery' }]
+    const visible = filterSourcesByCategories(withUnknown, new Set(['Finance']), false)
+    expect(visible.map((s) => s.id)).toEqual(['ft'])
+  })
+})
 
 describe('filterVideosBySource', () => {
   test('returns all when sources set is empty', () => {

@@ -55,6 +55,23 @@ export const filterVideosByCategory = (
 }
 
 /**
+ * Narrow a source/channel list to the selected categories.
+ * @param sources - Full source list (each entry carries its own category)
+ * @param selectedCategories - Currently selected categories
+ * @param allCategoriesSelected - True when every category is selected
+ * @returns Sources belonging to the selected categories; the full list when
+ * the selection is empty (cleared) or covers every category.
+ */
+export const filterSourcesByCategories = <T extends { category?: string }>(
+  sources: T[],
+  selectedCategories: Set<string>,
+  allCategoriesSelected: boolean,
+): T[] => {
+  if (allCategoriesSelected || selectedCategories.size === 0) return sources
+  return sources.filter((source) => selectedCategories.has(source.category ?? ''))
+}
+
+/**
  * Paginate an array of items
  * @param items - Items to paginate
  * @param page - Current page (1-indexed)
