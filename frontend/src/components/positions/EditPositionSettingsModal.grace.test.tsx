@@ -23,43 +23,100 @@ const makePosition = (deployed: number, max = 4, grace = 1) =>
     },
   }) as never
 
-describe('EditPositionSettingsModal: add grace orders', () => {
+describe('EditPositionSettingsModal: grace total control', () => {
   beforeEach(() => {
     updateSettings.mockReset()
     updateSettings.mockResolvedValue({ message: 'ok' })
   })
   afterEach(() => cleanup())
 
-  test('shows the add-grace stepper only when deployed >= max safety orders', () => {
+  test('shows the grace section only when exhausted or grace is already set', () => {
     const { unmount } = render(
-      <EditPositionSettingsModal position={makePosition(3)} onClose={() => {}} onSuccess={() => {}} />
+      <EditPositionSettingsModal position={makePosition(3, 4, 0)} onClose={() => {}} onSuccess={() => {}} />
     )
-    expect(screen.queryByTestId('add-grace-section')).toBeNull()
+    expect(screen.queryByTestId('grace-section')).toBeNull()
     unmount()
 
+    // Exhausted deal: section shows.
     render(
       <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
     )
-    expect(screen.getByTestId('add-grace-section')).toBeTruthy()
+    expect(screen.getByTestId('grace-section')).toBeTruthy()
     expect(screen.getByText(/New orders inherit the latest order's entry conditions/)).toBeTruthy()
+    cleanup()
+
+    // Not exhausted but grace set (test leftovers): section shows so it can be trimmed.
+    render(
+      <EditPositionSettingsModal position={makePosition(2, 4, 3)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    expect(screen.getByTestId('grace-section')).toBeTruthy()
   })
 
-  test('submitting sends add_grace_orders and no max_safety_orders', async () => {
+  test('control shows the current grace total and resulting ceiling', () => {
     render(
-      <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
+      <EditPositionSettingsModal position={makePosition(4, 4, 2)} onClose={() => {}} onSuccess={() => {}} />
     )
-    const grace = screen.getByTestId('add-grace-section').querySelector('input') as HTMLInputElement
-    fireEvent.change(grace, { target: { value: '2' } })
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    expect(grace.value).toBe('2')
+    expect(screen.getByText(/Resulting ceiling: 4 max \+ 2 grace = 6 safety orders/)).toBeTruthy()
+  })
+
+  test('submitting a new total sends absolute grace_safety_orders, never add_grace_orders', async () => {
+    render(
+      <EditPositionSettingsModal position={makePosition(4, 4, 1)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    fireEvent.change(grace, { target: { value: '5' } })
     fireEvent.click(screen.getByText('Save Changes'))
     await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
     const [id, body] = updateSettings.mock.calls[0]
     expect(id).toBe(7)
-    expect(body).toEqual({ add_grace_orders: 2 })
+    expect(body).toEqual({ grace_safety_orders: 5 })
+    expect(body).not.toHaveProperty('add_grace_orders')
     expect(body).not.toHaveProperty('max_safety_orders')
+  })
+
+  test('reducing grace back to zero sends an explicit zero', async () => {
+    render(
+      <EditPositionSettingsModal position={makePosition(4, 4, 3)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    fireEvent.change(grace, { target: { value: '0' } })
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
+    const [, body] = updateSettings.mock.calls[0]
+    expect(body).toEqual({ grace_safety_orders: 0 })
+  })
+
+  test('+1 quick-add bumps the total and submits the absolute value', async () => {
+    render(
+      <EditPositionSettingsModal position={makePosition(4, 4, 1)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    fireEvent.click(screen.getByText('+1'))
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    expect(grace.value).toBe('2')
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
+    const [, body] = updateSettings.mock.calls[0]
+    expect(body).toEqual({ grace_safety_orders: 2 })
+    expect(body).not.toHaveProperty('add_grace_orders')
+  })
+
+  test('backend 400 (over ceiling) surfaces its message', async () => {
+    updateSettings.mockRejectedValue({ response: { data: { detail: 'safety order ceiling 101 exceeds the maximum of 100' } } })
+    render(
+      <EditPositionSettingsModal position={makePosition(4, 4, 1)} onClose={() => {}} onSuccess={() => {}} />
+    )
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    fireEvent.change(grace, { target: { value: '97' } })
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(
+      screen.getByText(/safety order ceiling 101 exceeds the maximum of 100/)
+    ).toBeTruthy())
   })
 })
 
-describe('EditPositionSettingsModal: grace default is zero', () => {
+describe('EditPositionSettingsModal: grace default is unchanged', () => {
   beforeEach(() => {
     updateSettings.mockReset()
     updateSettings.mockResolvedValue({ message: 'ok' })
@@ -68,14 +125,14 @@ describe('EditPositionSettingsModal: grace default is zero', () => {
 
   test('an exhausted deal starts with no changes: Save is disabled', () => {
     render(
-      <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
+      <EditPositionSettingsModal position={makePosition(4, 4, 1)} onClose={() => {}} onSuccess={() => {}} />
     )
-    const grace = screen.getByTestId('add-grace-section').querySelector('input') as HTMLInputElement
-    expect(grace.value).toBe('0')
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    expect(grace.value).toBe('1')
     expect((screen.getByText('Save Changes') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  test('changing only take-profit on an exhausted deal adds no grace orders', async () => {
+  test('changing only take-profit on an exhausted deal sends no grace fields', async () => {
     render(
       <EditPositionSettingsModal position={makePosition(4)} onClose={() => {}} onSuccess={() => {}} />
     )
@@ -85,6 +142,7 @@ describe('EditPositionSettingsModal: grace default is zero', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
     const [, body] = updateSettings.mock.calls[0]
     expect(body).toEqual({ take_profit_percentage: 2.5 })
+    expect(body).not.toHaveProperty('grace_safety_orders')
     expect(body).not.toHaveProperty('add_grace_orders')
   })
 })
