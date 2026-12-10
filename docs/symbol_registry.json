@@ -5634,9 +5634,11 @@
       "_call_ai",
       "_client_provider_name",
       "_fmt_ai_coverage_pct",
+      "_is_hard_provider_error",
       "_parse_tiered_summary",
       "_record_report_ai_failure",
       "_summarize_conditions",
+      "_truncate_detail",
       "generate_report_summary",
       "get_report_ai_provider_options"
     ]
@@ -5668,11 +5670,15 @@
     "classes": {},
     "functions": [
       "_compute_reconciliation_residual",
+      "_expected_echo_figures",
       "_expected_money_figures",
+      "_fmt_echo_value",
       "_fmt_money",
       "_goal_percentages",
       "_is_num",
       "_parse_money_match",
+      "build_verbatim_figures_block",
+      "validate_figures_echo",
       "validate_summary_figures"
     ]
   },

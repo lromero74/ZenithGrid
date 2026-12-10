@@ -41,6 +41,7 @@ def _make_body(**overrides):
     body.is_enabled = overrides.get("is_enabled", True)
     body.show_expense_lookahead = overrides.get("show_expense_lookahead", True)
     body.ai_provider = overrides.get("ai_provider", None)
+    body.ai_provider_fallback = overrides.get("ai_provider_fallback", False)
     body.generate_ai_summary = overrides.get("generate_ai_summary", True)
     body.goal_ids = overrides.get("goal_ids", [])
     body.periodicity = overrides.get("periodicity", None)

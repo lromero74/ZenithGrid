@@ -257,7 +257,16 @@ def build_report_html(params: BuildReportHtmlParams) -> str:
     # section and made this branch dead code (insights silently missing).
     ai_html = ""
     if isinstance(params.ai_summary, dict) and "_error" in params.ai_summary:
-        ai_html = """
+        if params.ai_summary.get("_error") == "validation_failed":
+            ai_html = """
+        <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
+                    border-radius: 8px; border: 1px solid #334155; text-align: center;">
+            <p style="color: #94a3b8; margin: 0; font-size: 13px;">
+                AI insights unavailable — the AI checked its own math and failed.
+                Showing the report without an AI summary; your figures below are unaffected.</p>
+        </div>"""
+        else:
+            ai_html = """
         <div style="margin: 25px 0; padding: 15px; background-color: #1e293b;
                     border-radius: 8px; border: 1px solid #334155; text-align: center;">
             <p style="color: #94a3b8; margin: 0; font-size: 13px;">

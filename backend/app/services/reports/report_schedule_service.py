@@ -108,6 +108,7 @@ async def create_schedule_record(
         retention_days=getattr(body, "retention_days", None),
         recipients=recipients_data,
         ai_provider=body.ai_provider,
+        ai_provider_fallback=body.ai_provider_fallback,
         generate_ai_summary=body.generate_ai_summary,
         next_run_at=next_run,
     )

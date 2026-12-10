@@ -118,7 +118,7 @@ class TestProviderFallback:
 
     @pytest.mark.asyncio
     async def test_fallback_when_preferred_fails(self, mock_db, sample_report_data):
-        """When preferred provider raises ValueError, fall back to next."""
+        """With fallback opted in, a missing selected key falls to the next provider."""
         call_count = 0
 
         async def mock_get_client(provider, user_id, db):
@@ -146,12 +146,38 @@ class TestProviderFallback:
                 report_data=sample_report_data,
                 period_label="Jan 1 - Jan 7, 2026",
                 provider="gemini",
+                allow_fallback=True,
             )
 
         # Should have tried gemini first (failed), then claude (succeeded)
         assert call_count >= 2
         assert provider_used == "claude"
         assert result is not None
+
+    @pytest.mark.asyncio
+    async def test_pinned_preferred_failure_stays_pinned(self, mock_db, sample_report_data):
+        """A selected provider stays pinned: no other provider is ever tried."""
+        providers_tried = []
+
+        async def mock_get_client(provider, user_id, db):
+            providers_tried.append(provider)
+            raise ValueError("No API key configured for provider: gemini")
+
+        with patch(
+            "app.services.ai_service.get_ai_client",
+            side_effect=mock_get_client,
+        ):
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=sample_report_data,
+                period_label="Jan 1 - Jan 7, 2026",
+                provider="gemini",
+            )
+
+        assert providers_tried == ["gemini"]
+        assert result is None
+        assert provider_used is None
 
     @pytest.mark.asyncio
     async def test_all_providers_no_credentials_returns_none(self, mock_db, sample_report_data):
@@ -174,7 +200,7 @@ class TestProviderFallback:
 
     @pytest.mark.asyncio
     async def test_all_providers_fail_at_call_returns_error(self, mock_db, sample_report_data):
-        """When credentials found but all AI calls fail, returns error dict."""
+        """Pinned provider whose calls fail reports its own accurate error."""
         mock_client = MagicMock()
         mock_model = MagicMock()
         mock_model.generate_content_async = AsyncMock(
@@ -195,6 +221,35 @@ class TestProviderFallback:
 
         assert isinstance(result, dict)
         assert "_error" in result
+        assert result["_error"] == "provider_failed"
+        assert result["provider"] == "gemini"
+        assert provider_used is None
+
+    @pytest.mark.asyncio
+    async def test_auto_mode_call_failures_return_all_providers_failed(
+        self, mock_db, sample_report_data
+    ):
+        """Auto mode with every call failing keeps the chain error shape."""
+        err = Exception("429 Rate limited")
+        err.status_code = 429
+        with patch(
+            "app.services.reports.report_ai_service._call_ai",
+            new_callable=AsyncMock,
+            side_effect=err,
+        ), patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+            return_value=MagicMock(),
+        ):
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=sample_report_data,
+                period_label="Jan 1 - Jan 7, 2026",
+                provider=None,
+            )
+
+        assert isinstance(result, dict)
         assert result["_error"] == "all_providers_failed"
         assert provider_used is None
 
@@ -223,7 +278,7 @@ class TestProviderFallback:
 
     @pytest.mark.asyncio
     async def test_preferred_gemini_fallback_order(self, mock_db, sample_report_data):
-        """preferred=gemini → tries gemini first, then the normal fallback order."""
+        """preferred=gemini + fallback opt-in → gemini first, then the normal order."""
         providers_tried = []
 
         async def mock_get_client(provider, user_id, db):
@@ -240,6 +295,7 @@ class TestProviderFallback:
                 report_data=sample_report_data,
                 period_label="Jan 1 - Jan 7, 2026",
                 provider="gemini",
+                allow_fallback=True,
             )
 
         assert providers_tried == ["gemini", "anthropic", "openai", "grok", "groq"]
@@ -1058,6 +1114,7 @@ class TestSummaryCrossCheck:
     ):
         """A hallucinating provider is retried then yields the error sentinel."""
         from app.services.reports import report_ai_service as service
+        from app.services.reports.report_ai_service import MAX_SUMMARY_ATTEMPTS
 
         bad_text = (
             "---SUMMARY---\nAccount ended at $5,000.00. "
@@ -1077,9 +1134,11 @@ class TestSummaryCrossCheck:
                 period_label="Jun 29 - Jun 30",
                 provider=None,
             )
-        assert result == {"_error": "all_providers_failed"}
+        assert result["_error"] == "validation_failed"
+        assert "detail" in result
         assert provider_used is None
-        assert mock_call.await_count == 5  # every provider tried, none stored
+        # every provider retried to the cap, none stored
+        assert mock_call.await_count == 5 * MAX_SUMMARY_ATTEMPTS
 
     @pytest.mark.asyncio
     async def test_e2e_good_summary_stores_byte_identical(

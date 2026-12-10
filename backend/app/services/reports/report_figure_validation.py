@@ -208,6 +208,132 @@ def _goal_percentages(data: Dict[str, Any], *keys: str) -> List[float]:
     return out
 
 
+# Markers bounding the model's verbatim ECHO reproduction in its response.
+_ECHO_BEGIN = "ECHO-BEGIN"
+_ECHO_END = "ECHO-END"
+_ECHO_BLOCK_RE = re.compile(
+    r"ECHO-BEGIN(.*?)ECHO-END", re.DOTALL | re.IGNORECASE
+)
+_ECHO_LINE_RE = re.compile(
+    r"^\s*([a-z_]+)\s*=\s*\$?\s*(-?[\d,]+(?:\.\d+)?)\s*%?\s*$"
+)
+
+
+def _expected_echo_figures(data: Dict[str, Any]) -> Dict[str, Tuple[float, str]]:
+    """Single source of truth for the ECHO block: key -> (value, kind).
+
+    Kind is "money" (cent tolerance), "pct" (win-rate tolerance) or "int"
+    (exact). build_verbatim_figures_block() renders this mapping and
+    validate_figures_echo() checks the model's reproduction against it, so
+    the prompt and the validator cannot drift apart.
+    """
+    out: Dict[str, Tuple[float, str]] = {}
+    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
+    if _is_num(start) and _is_num(end):
+        out["account_start"] = (round(float(start), 2), "money")
+        out["account_end"] = (round(float(end), 2), "money")
+        out["account_change"] = (round(float(end) - float(start), 2), "money")
+    profit = data.get("period_profit_usd")
+    if _is_num(profit):
+        out["period_profit"] = (round(float(profit), 2), "money")
+    total = data.get("total_trades", 0)
+    if _is_num(total) and int(total) > 0:
+        out["total_trades"] = (float(int(total)), "int")
+        wr = data.get("win_rate")
+        if _is_num(wr):
+            out["win_rate"] = (round(float(wr), 1), "pct")
+    upnl_abs = data.get("unrealized_pnl_usd")
+    if _is_num(upnl_abs):
+        out["unrealized_total"] = (round(float(upnl_abs), 2), "money")
+    upnl_chg = data.get("unrealized_pnl_change_usd")
+    if _is_num(upnl_chg):
+        out["unrealized_change"] = (round(float(upnl_chg), 2), "money")
+    mve = data.get("market_value_effect_usd")
+    if _is_num(mve):
+        out["market_effect"] = (round(float(mve), 2), "money")
+    net_dep = data.get("net_deposits_usd")
+    if _is_num(net_dep):
+        out["net_deposits"] = (round(float(net_dep), 2), "money")
+    change = (
+        round(float(end) - float(start), 2)
+        if _is_num(start) and _is_num(end) else None
+    )
+    residual = _compute_reconciliation_residual(data, change)
+    if residual is not None and abs(residual) >= 0.005:
+        out["residual"] = (round(residual, 2), "money")
+    return out
+
+
+def _fmt_echo_value(value: float, kind: str) -> str:
+    """Render an echo value the way the model must reproduce it."""
+    if kind == "int":
+        return str(int(value))
+    if kind == "pct":
+        return f"{value:.1f}%"
+    return _fmt_money(value)
+
+
+def build_verbatim_figures_block(data: Dict[str, Any]) -> str:
+    """Compact VERBATIM FIGURES block for the AI summary prompt.
+
+    Lists the exact numbers the model must quote unchanged (same sign,
+    same decimals, to the cent) as key=value lines, and requires the model
+    to reproduce the ECHO block verbatim at the top of its response — a
+    copying task with an unambiguous validation target. Skips metrics whose
+    inputs are missing; the numeric cross-check remains the enforcer.
+    """
+    figs = _expected_echo_figures(data)
+    lines = [
+        "VERBATIM FIGURES — quote these numbers EXACTLY as written "
+        "(same sign, same decimals, to the cent). Never recompute, round, "
+        "or re-derive them. Reproduce the ECHO block below verbatim as the "
+        "first lines of your response, then write the two versions:",
+        _ECHO_BEGIN,
+    ]
+    lines.extend(f"{key}={_fmt_echo_value(value, kind)}" for key, (value, kind) in figs.items())
+    lines.append(_ECHO_END)
+    return "\n".join(lines)
+
+
+def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[str]:
+    """Check the model's verbatim ECHO reproduction against the report data.
+
+    Returns None when the echo block is absent (the prose cross-checks still
+    apply) or when every reproduced figure reconciles; otherwise a reason
+    naming the mismatched key. Only keys the model actually echoed are
+    checked — a dropped line is not a failure, a changed number is.
+    """
+    match = _ECHO_BLOCK_RE.search(text)
+    if match is None:
+        return None
+    expected = _expected_echo_figures(report_data)
+    if not expected:
+        return None
+    tolerances = {"money": _MONEY_TOLERANCE, "pct": _WIN_RATE_TOLERANCE, "int": 0.0}
+    checked = 0
+    for line in match.group(1).strip().splitlines():
+        parsed = _ECHO_LINE_RE.match(line.strip())
+        if parsed is None:
+            continue
+        key, raw = parsed.group(1), parsed.group(2).replace(",", "")
+        if key not in expected:
+            continue
+        try:
+            cited = float(raw)
+        except ValueError:
+            continue
+        want, kind = expected[key]
+        checked += 1
+        if abs(cited - want) > tolerances[kind]:
+            return (
+                f"echo mismatch: {key}={line.strip()} but the report has "
+                f"{key}={_fmt_echo_value(want, kind)}"
+            )
+    if checked == 0:
+        return "echo block present but has no parseable figures"
+    return None
+
+
 def validate_summary_figures(
     tiered: Optional[dict], report_data: Dict[str, Any],
 ) -> Optional[str]:
@@ -226,6 +352,12 @@ def validate_summary_figures(
     )
     if not text.strip():
         return None
+
+    # 0. ECHO block: the verbatim reproduction has an unambiguous target, so
+    # it is checked before the cue-based prose checks below.
+    echo_failure = validate_figures_echo(text, report_data)
+    if echo_failure is not None:
+        return echo_failure
 
     upnl_abs = report_data.get("unrealized_pnl_usd")
     upnl_chg = report_data.get("unrealized_pnl_change_usd")
@@ -306,38 +438,55 @@ def validate_summary_figures(
     for m in _PCT_RE.finditer(text):
         cited_pct = float(m.group("num"))
         near = (text[max(0, m.start() - 30):m.start()] + text[m.end():m.end() + 30]).lower()
-        if "win" in near:
-            # Win-rate cue takes precedence (a nearby "coverage" word belongs
-            # to a different clause).
-            if _is_num(win_rate) and abs(cited_pct - float(win_rate)) > _WIN_RATE_TOLERANCE:
-                return (
-                    f"win-rate mismatch: cited {m.group('num')}% "
-                    f"but the report win rate is {float(win_rate):.1f}%"
-                )
+        # Every metric cue present in the window is a candidate reading: a
+        # coverage figure in a sentence that also mentions "win rate" belongs
+        # to coverage, not to the win rate (the old win-takes-precedence rule
+        # misattributed exactly such sentences as win-rate hallucinations).
+        # The figure passes when it matches ANY cued metric.
+        cued = []
+        if "win" in near and _is_num(win_rate):
+            cued.append((
+                "win",
+                [float(win_rate)],
+                _WIN_RATE_TOLERANCE,
+                f"win-rate mismatch: cited {m.group('num')}% "
+                f"but the report win rate is {float(win_rate):.1f}%",
+            ))
+        if "cover" in near and coverages:
+            cued.append((
+                "cover",
+                list(coverages),
+                _PCT_TOLERANCE,
+                f"coverage mismatch: cited {m.group('num')}% "
+                f"but the report coverage is "
+                f"{', '.join(f'{c:g}%' for c in coverages)}",
+            ))
+        if ("progress" in near or "complete" in near) and progresses:
+            cued.append((
+                "progress",
+                list(progresses),
+                _PCT_TOLERANCE,
+                f"progress mismatch: cited {m.group('num')}% "
+                f"but the report progress is "
+                f"{', '.join(f'{c:g}%' for c in progresses)}",
+            ))
+        if "elapsed" in near and elapseds:
+            cued.append((
+                "elapsed",
+                list(elapseds),
+                _PCT_TOLERANCE,
+                f"timeline mismatch: cited {m.group('num')}% elapsed "
+                f"but the report has {', '.join(f'{c:g}%' for c in elapseds)} elapsed",
+            ))
+        if not cued:
             continue
-        if "cover" in near:
-            if coverages and min(abs(cited_pct - c) for c in coverages) > _PCT_TOLERANCE:
-                return (
-                    f"coverage mismatch: cited {m.group('num')}% "
-                    f"but the report coverage is "
-                    f"{', '.join(f'{c:g}%' for c in coverages)}"
-                )
+        if any(
+            abs(cited_pct - value) <= tol
+            for _, values, tol, _ in cued
+            for value in values
+        ):
             continue
-        if "progress" in near or "complete" in near:
-            if progresses and min(abs(cited_pct - c) for c in progresses) > _PCT_TOLERANCE:
-                return (
-                    f"progress mismatch: cited {m.group('num')}% "
-                    f"but the report progress is "
-                    f"{', '.join(f'{c:g}%' for c in progresses)}"
-                )
-            continue
-        if "elapsed" in near:
-            if elapseds and min(abs(cited_pct - c) for c in elapseds) > _PCT_TOLERANCE:
-                return (
-                    f"timeline mismatch: cited {m.group('num')}% elapsed "
-                    f"but the report has {', '.join(f'{c:g}%' for c in elapseds)} elapsed"
-                )
-            continue
+        return cued[0][3]
 
     # 5. Goal verdicts: an on-track claim next to a behind-target goal (or
     # vice versa) fails even when the cited percentage itself is right.

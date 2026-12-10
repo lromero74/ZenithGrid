@@ -817,6 +817,7 @@ export interface ReportSchedule {
   is_enabled: boolean
   recipients: RecipientEntry[]
   ai_provider?: string | null
+  ai_provider_fallback?: boolean | null
   generate_ai_summary: boolean
   chart_horizon?: string
   chart_lookahead_multiplier?: number

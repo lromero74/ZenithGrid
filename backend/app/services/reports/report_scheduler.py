@@ -311,7 +311,8 @@ async def generate_report_for_schedule(
     # Generate AI summary (returns dict of tiers or None)
     if schedule.generate_ai_summary is not False:
         ai_summary, ai_provider_used = await generate_report_summary(
-            db, user.id, report_data, period_label, schedule.ai_provider
+            db, user.id, report_data, period_label, schedule.ai_provider,
+            allow_fallback=getattr(schedule, "ai_provider_fallback", False) or False,
         )
     else:
         ai_summary, ai_provider_used = None, None
