@@ -50,14 +50,28 @@ export function EditPositionSettingsModal({
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
-  // Parse string state to numbers for comparison and submission
-  const parsedTakeProfit = parseFloat(takeProfitPercentage) || 0
-  const parsedMaxSafety = parseInt(maxSafetyOrders) || 0
-  const parsedTrailingDev = parseFloat(trailingTpDeviation) || 0
-  const parsedStopLoss = parseFloat(stopLossPercentage) || 0
   const deployedSafetyOrders = position.safety_orders_deployed ?? 0
   const showGrace = deployedSafetyOrders >= (config.max_safety_orders ?? 5) || currentGrace > 0
-  const parsedGraceTotal = showGrace ? Math.max(0, parseInt(graceTotal) || 0) : currentGrace
+
+  // Single source of truth for the effective numeric values: the SAME
+  // normalization serves hasChanges, the ceiling display, the +1/+5 buttons
+  // and the request builder. Clearing the grace field means "set to 0", so the
+  // grace input must NOT reset "" back to the current value on blur: the blur
+  // fires on mousedown BEFORE the Save click handler runs, silently dropping
+  // the change and submitting an empty request (backend 400 "No settings").
+  const getEffectiveValues = () => ({
+    takeProfit: parseFloat(takeProfitPercentage) || 0,
+    maxSafety: parseInt(maxSafetyOrders) || 0,
+    graceTotal: showGrace ? Math.max(0, parseInt(graceTotal) || 0) : currentGrace,
+    trailingDev: parseFloat(trailingTpDeviation) || 0,
+    stopLoss: parseFloat(stopLossPercentage) || 0,
+  })
+  const effective = getEffectiveValues()
+  const parsedTakeProfit = effective.takeProfit
+  const parsedMaxSafety = effective.maxSafety
+  const parsedTrailingDev = effective.trailingDev
+  const parsedStopLoss = effective.stopLoss
+  const parsedGraceTotal = effective.graceTotal
   const graceCeiling = parsedMaxSafety + parsedGraceTotal
 
   // Track which fields have been modified
@@ -266,7 +280,6 @@ export function EditPositionSettingsModal({
                     type="number"
                     value={graceTotal}
                     onChange={(e) => setGraceTotal(e.target.value)}
-                    onBlur={() => { if (graceTotal === '' || isNaN(parseInt(graceTotal))) setGraceTotal(String(currentGrace)) }}
                     step="1"
                     min="0"
                     max="50"
