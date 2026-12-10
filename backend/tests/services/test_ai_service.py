@@ -384,9 +384,9 @@ class TestGeminiClientWrapper:
     def test_generative_model_binds_api_key_and_creates(self, MockModel):
         """GenerativeModel() builds a GeminiModel bound to this wrapper's key."""
         wrapper = GeminiClientWrapper(api_key="gem-key")
-        result = wrapper.GenerativeModel("gemini-2.0-flash")
+        result = wrapper.GenerativeModel("gemini-3.8-flash")
 
-        MockModel.assert_called_once_with("gem-key", "gemini-2.0-flash")
+        MockModel.assert_called_once_with("gem-key", "gemini-3.8-flash")
         assert result == MockModel.return_value
 
     @patch("app.utils.gemini_client.GeminiModel")
@@ -401,10 +401,10 @@ class TestGeminiClientWrapper:
 
     @patch("app.utils.gemini_client.GeminiModel")
     def test_generative_model_default_model_name(self, MockModel):
-        """Default model name is gemini-2.0-flash."""
+        """Default model name is gemini-3.8-flash."""
         GeminiClientWrapper(api_key="key").GenerativeModel()
 
-        MockModel.assert_called_once_with("key", "gemini-2.0-flash")
+        MockModel.assert_called_once_with("key", "gemini-3.8-flash")
 
     @patch("app.utils.gemini_client.GeminiModel")
     def test_each_model_gets_own_key_binding(self, MockModel):
@@ -503,7 +503,7 @@ class TestGetAiAnalysis:
         result = await get_ai_analysis(mock_client, "gemini", "Analyze SOL")
 
         assert result == "Gemini says hold"
-        mock_client.GenerativeModel.assert_called_once_with("gemini-2.0-flash")
+        mock_client.GenerativeModel.assert_called_once_with("gemini-3.8-flash")
         mock_model.generate_content_async.assert_called_once_with("Analyze SOL")
 
     @pytest.mark.asyncio
@@ -617,4 +617,4 @@ class TestGetAiAnalysis:
 
         await get_ai_analysis(mock_client, "gemini", "test", model=None)
 
-        mock_client.GenerativeModel.assert_called_once_with("gemini-2.0-flash")
+        mock_client.GenerativeModel.assert_called_once_with("gemini-3.8-flash")

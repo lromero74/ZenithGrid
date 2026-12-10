@@ -101,7 +101,7 @@ class GeminiClientWrapper:
     def __init__(self, api_key: str):
         self.api_key = api_key
 
-    def GenerativeModel(self, model_name: str = "gemini-2.0-flash", **kwargs):
+    def GenerativeModel(self, model_name: str = "gemini-3.8-flash", **kwargs):
         """Create a model instance bound to this wrapper's API key."""
         from app.utils.gemini_client import GeminiModel
         return GeminiModel(self.api_key, model_name, **kwargs)

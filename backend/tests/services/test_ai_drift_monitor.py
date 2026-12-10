@@ -176,9 +176,9 @@ class TestExtractModelIds:
     @pytest.mark.asyncio
     async def test_gemini_payload_strips_models_prefix(self):
         from app.services.ai_drift_monitor import extract_model_ids
-        payload = {"models": [{"name": "models/gemini-2.0-flash"}, {"name": "models/gemini-1.5-pro"}]}
+        payload = {"models": [{"name": "models/gemini-3.8-flash"}, {"name": "models/gemini-1.5-pro"}]}
         live, retired = extract_model_ids("gemini", payload)
-        assert "gemini-2.0-flash" in live
+        assert "gemini-3.8-flash" in live
 
     @pytest.mark.asyncio
     async def test_deprecated_flag_lands_in_retired(self):

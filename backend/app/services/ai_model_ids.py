@@ -13,7 +13,7 @@ so neither call site nor the monitor gains an import-graph edge through it.
 AI_ANALYSIS_MODEL_IDS = {
     "anthropic": "claude-sonnet-4-5-20250929",
     "openai": "gpt-4-turbo-preview",
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-3.8-flash",
     "grok": "grok-3",
     "groq": "openai/gpt-oss-120b",
 }
@@ -22,7 +22,7 @@ AI_ANALYSIS_MODEL_IDS = {
 REPORT_MODEL_IDS = {
     "claude": "claude-sonnet-4-5-20250929",
     "openai": "gpt-4o-mini",
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-3.8-flash",
     "grok": "grok-3",
     "groq": "openai/gpt-oss-120b",
 }
