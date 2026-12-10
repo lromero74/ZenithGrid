@@ -156,6 +156,8 @@ export interface BotSyncPreviewEntry {
   field_diffs: { field: string; source: unknown; target: unknown }[]
   added_pairs: string[]
   removed_pairs: string[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 export type BotSyncPreview = Record<string, BotSyncPreviewEntry>

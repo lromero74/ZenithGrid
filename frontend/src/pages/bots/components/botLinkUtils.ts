@@ -23,13 +23,29 @@ export function isLiveAccount(
   return account.is_paper_trading !== true
 }
 
+/**
+ * Display name for one account: the stored name when known, `Account <id>`
+ * otherwise (mirrors the backend sync-preview sibling fallback).
+ */
+export function accountDisplayName(
+  accounts: Pick<Account, 'id' | 'name'>[],
+  accountId: number | null | undefined,
+  fallback?: string,
+): string {
+  return (
+    accounts.find((a) => a.id === accountId)?.name ??
+    fallback ??
+    `Account ${accountId}`
+  )
+}
+
 /** Linked account names in stable linked_account_ids order. */
 export function linkedAccountNames(
   bot: Bot,
   accounts: Pick<Account, 'id' | 'name'>[],
 ): string[] {
   const ids = bot.linked_account_ids ?? []
-  return ids.map((id) => accounts.find((a) => a.id === id)?.name ?? `Account ${id}`)
+  return ids.map((id) => accountDisplayName(accounts, id))
 }
 
 /** Hover tooltip for the linked chain icon; null when the bot is unlinked. */

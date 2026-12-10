@@ -4,7 +4,7 @@ import type { Account } from '../../contexts/AccountContext'
 import type { ReportGoal, ReportSchedule } from '../../types'
 import { ModalClose } from '../shared/ModalClose'
 import {
-  firstOutOfSyncDelta,
+  firstOutOfSyncHoverDelta,
   formatPreviewDelta,
   getCachedDelta,
   goalPreviewToDelta,
@@ -20,6 +20,7 @@ import type {
   ScheduleSyncPreviewEntry,
 } from '../../services/api/reports'
 import {
+  accountDisplayName,
   defaultSyncTargetIds,
   isReportLinked,
   linkTooltipText,
@@ -36,6 +37,7 @@ export type ReportSyncPreviewFetch = (
 // otherwise; the hover tooltip names linked accounts plus the drift state.
 // On a drifted item the first hover lazily fetches the sync preview and swaps
 // the tooltip for the first out-of-sync sibling's delta (cached per item).
+// Hover field lines name both account ends and never use the modal's arrow.
 export function ReportLinkBadge({
   item,
   kind,
@@ -69,7 +71,18 @@ export function ReportLinkBadge({
     setDetail({ id: item.id, text: 'Loading…' })
     fetchPreview(item.id, 'all').then(
       (preview) => {
-        const resolved = firstOutOfSyncDelta(preview, toDelta) ?? tooltip
+        const resolved =
+          firstOutOfSyncHoverDelta(
+            preview,
+            toDelta,
+            accountDisplayName(accounts, item.account_id),
+            (_key, entry) =>
+              accountDisplayName(
+                accounts,
+                entry.sibling_account_id,
+                entry.sibling_account_name,
+              ),
+          ) ?? tooltip
         setCachedDelta(cacheKey, resolved)
         setDetail({ id: item.id, text: resolved })
       },

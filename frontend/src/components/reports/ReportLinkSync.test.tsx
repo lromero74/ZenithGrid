@@ -236,6 +236,108 @@ describe('delta cache invalidation', () => {
   })
 })
 
+describe('ReportLinkBadge labeled hover', () => {
+  const paperTradingAcc = {
+    id: 1,
+    name: 'Paper Trading',
+    is_active: true,
+    is_paper_trading: true,
+  } as Account
+  const mainAcc = {
+    id: 2,
+    name: 'Main',
+    is_active: true,
+    is_paper_trading: true,
+  } as Account
+  const hoverAccounts = [paperTradingAcc, mainAcc]
+  const driftedGoal = {
+    id: 10,
+    name: 'AI Summary',
+    account_id: 1,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1, 2],
+    in_sync: false,
+  } as ReportGoal
+  const driftEntry = {
+    in_sync: false,
+    field_diffs: [{ field: 'ai_provider', source: 'gemini', target: 'groq' }],
+    added_items: [],
+    removed_items: [],
+    changed_items: [],
+    sibling_account_id: 2,
+    sibling_account_name: 'Main',
+  }
+  const driftPreview = { 21: driftEntry }
+
+  beforeEach(() => {
+    clearCachedDeltas()
+  })
+
+  it('test_hover_field_diff_labels_both_account_ends', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftPreview)
+    render(
+      <ReportLinkBadge
+        item={driftedGoal}
+        kind="goal"
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('report-link-badge'))
+    await waitFor(() => {
+      expect(screen.getByTestId('report-link-badge')).toHaveAttribute(
+        'title',
+        'ai_provider — Paper Trading: gemini, Main: groq',
+      )
+    })
+  })
+
+  it('test_hover_field_diff_omits_direction_arrow', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftPreview)
+    render(
+      <ReportLinkBadge
+        item={driftedGoal}
+        kind="goal"
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('report-link-badge'))
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(10, 'all')
+    })
+    const title =
+      screen.getByTestId('report-link-badge').getAttribute('title') ?? ''
+    expect(title).not.toContain('→')
+  })
+
+  it('test_hover_missing_account_falls_back_to_account_label', async () => {
+    const missingPreview = {
+      21: {
+        ...driftEntry,
+        sibling_account_id: 99,
+        sibling_account_name: 'Account 99',
+      },
+    }
+    const fetchPreview = vi.fn().mockResolvedValue(missingPreview)
+    render(
+      <ReportLinkBadge
+        item={driftedGoal}
+        kind="goal"
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('report-link-badge'))
+    await waitFor(() => {
+      expect(screen.getByTestId('report-link-badge')).toHaveAttribute(
+        'title',
+        'ai_provider — Paper Trading: gemini, Account 99: groq',
+      )
+    })
+  })
+})
+
 describe('SyncGoalModal', () => {
   const liveSibling = { id: 12, name: 'Twin Live', account_id: 2 } as ReportGoal
   const paperSibling = {

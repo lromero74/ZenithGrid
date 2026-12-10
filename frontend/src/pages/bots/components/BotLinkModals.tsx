@@ -5,13 +5,14 @@ import type { Account } from '../../../contexts/AccountContext'
 import { ModalClose } from '../../../components/shared/ModalClose'
 import {
   botPreviewToDelta,
-  firstOutOfSyncDelta,
+  firstOutOfSyncHoverDelta,
   formatPreviewDelta,
   getCachedDelta,
   setCachedDelta,
 } from '../../../components/shared/syncPreviewDelta'
 import type { BotSyncPreview, BotSyncScope } from '../../../services/api/bots'
 import {
+  accountDisplayName,
   defaultSyncTargetIds,
   isBotLinked,
   isLiveAccount,
@@ -28,6 +29,7 @@ export type BotSyncPreviewFetch = (
 // otherwise; the hover tooltip names linked accounts plus the drift state.
 // On a drifted bot the first hover lazily fetches the sync preview and swaps
 // the tooltip for the first out-of-sync sibling's delta (cached per bot).
+// Hover field lines name both account ends and never use the modal's arrow.
 export function BotLinkBadge({
   bot,
   fetchPreview,
@@ -53,7 +55,18 @@ export function BotLinkBadge({
     setDetail({ id: bot.id, text: 'Loading…' })
     fetchPreview(bot.id, 'all').then(
       (preview) => {
-        const resolved = firstOutOfSyncDelta(preview, botPreviewToDelta) ?? tooltip
+        const resolved =
+          firstOutOfSyncHoverDelta(
+            preview,
+            botPreviewToDelta,
+            accountDisplayName(accounts, bot.account_id),
+            (_key, entry) =>
+              accountDisplayName(
+                accounts,
+                entry.sibling_account_id,
+                entry.sibling_account_name,
+              ),
+          ) ?? tooltip
         setCachedDelta(cacheKey, resolved)
         setDetail({ id: bot.id, text: resolved })
       },

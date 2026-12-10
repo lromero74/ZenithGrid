@@ -29,6 +29,7 @@ from app.services.reports.report_access import (
 )
 from app.services.reports.report_ai_service import get_report_ai_provider_options
 from app.services.reports.report_link_service import (
+    account_display_name,
     clone_goal_to_account,
     clone_schedule_to_account,
     ensure_live_ack_for_account_ids,
@@ -598,9 +599,17 @@ async def goal_sync_preview(
     for item in items_res.scalars().all():
         items_by_goal.setdefault(item.goal_id, []).append(item)
     source_items = items_by_goal.get(source.id, [])
+    acct_ids = {s.account_id for s in siblings if s.account_id is not None}
+    names: Dict[int, str] = {}
+    if acct_ids:
+        acc_res = await db.execute(
+            select(Account.id, Account.name).where(Account.id.in_(acct_ids))
+        )
+        names = {row[0]: row[1] for row in acc_res.fetchall()}
     return {
         s.id: goal_sync_diff(
             source, source_items, s, items_by_goal.get(s.id, []), scope=scope,
+            sibling_account_name=account_display_name(s.account_id, names),
         )
         for s in siblings
     }

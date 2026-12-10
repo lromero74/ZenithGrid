@@ -100,7 +100,9 @@ class TestBotSyncDiffHelper:
         source = await db_session.get(Bot, bot.id)
         sibling = await db_session.get(Bot, target_id)
         assert bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"]) == {
-            "in_sync": True, "field_diffs": [], "added_pairs": [], "removed_pairs": []}
+            "in_sync": True, "field_diffs": [], "added_pairs": [], "removed_pairs": [],
+            "sibling_account_id": sibling.account_id,
+            "sibling_account_name": f"Account {sibling.account_id}"}
 
     @pytest.mark.asyncio
     async def test_items_scope_rejected(self, db_session):
@@ -138,8 +140,11 @@ class TestBotSyncPreviewEndpoint:
             bot_id=bot.id, target_bot_id=None, scope="all",
             db=db_session, current_user=user,
         )
+        sibling = await db_session.get(Bot, target_id)
         assert preview == {target_id: {"in_sync": True, "field_diffs": [],
-                                       "added_pairs": [], "removed_pairs": []}}
+                                       "added_pairs": [], "removed_pairs": [],
+                                       "sibling_account_id": sibling.account_id,
+                                       "sibling_account_name": "Paper2"}}
 
     @pytest.mark.asyncio
     async def test_preview_unknown_target_404_and_ungrouped_400(self, db_session):
@@ -167,6 +172,31 @@ class TestBotSyncPreviewEndpoint:
             await bot_sync_preview(bot_id=bot.id, scope="items",
                                    db=db_session, current_user=user)
         assert exc.value.status_code == 400
+
+
+class TestBotSyncPreviewSiblingIdentity:
+    @pytest.mark.asyncio
+    async def test_preview_entry_carries_sibling_identity(self, db_session):
+        from app.bot_routers.bot_link_router import bot_sync_preview
+
+        user, bot, target_id = await _linked_pair(db_session, "bprev_sib@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        preview = await bot_sync_preview(
+            bot_id=bot.id, target_bot_id=target_id, scope="all",
+            db=db_session, current_user=user,
+        )
+        entry = preview[target_id]
+        assert entry["sibling_account_id"] == sibling.account_id
+        assert entry["sibling_account_name"] == "Paper2"
+
+    @pytest.mark.asyncio
+    async def test_diff_without_name_falls_back_to_account_label(self, db_session):
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_sib@example.com")
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["sibling_account_id"] == sibling.account_id
+        assert diff["sibling_account_name"] == f"Account {sibling.account_id}"
 
 
 class TestBotSyncScope:

@@ -343,6 +343,7 @@ def bot_sync_diff(
     source_products: Sequence[str] = (),
     sibling_products: Sequence[str] = (),
     scope: str = "all",
+    sibling_account_name: Optional[str] = None,
 ) -> dict:
     """Pure preview of what ``sync_bot_config(source -> sibling)`` would change.
 
@@ -351,7 +352,11 @@ def bot_sync_diff(
     "definition", which behave identically: the bot config has no separate
     item set, so trading pairs ride with the definition. "items" raises
     ValueError. Performs no I/O. ``in_sync`` is True when the sync would
-    change nothing.
+    change nothing. Each entry also carries the sibling's identity
+    (``sibling_account_id`` / ``sibling_account_name``) so hover text can
+    label both ends of every field diff; pass ``sibling_account_name`` from
+    the endpoint (resolved against Account rows), otherwise it falls back
+    to ``Account <id>``.
     """
     if scope == "items":
         raise ValueError("Bots have no items to sync: scope must be 'all' or 'definition'")
@@ -366,9 +371,13 @@ def bot_sync_diff(
     added_pairs = sorted(set(source_products) - set(sibling_products))
     removed_pairs = sorted(set(sibling_products) - set(source_products))
     in_sync = not (field_diffs or added_pairs or removed_pairs)
+    if sibling_account_name is None:
+        sibling_account_name = f"Account {sibling_bot.account_id}"
     return {
         "in_sync": in_sync,
         "field_diffs": field_diffs,
         "added_pairs": added_pairs,
         "removed_pairs": removed_pairs,
+        "sibling_account_id": sibling_bot.account_id,
+        "sibling_account_name": sibling_account_name,
     }

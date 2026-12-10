@@ -29,6 +29,8 @@ export interface GoalSyncPreviewEntry {
   added_items: { name?: string; [key: string]: unknown }[]
   removed_items: { name?: string; [key: string]: unknown }[]
   changed_items: { name: string; changed_fields: string[] }[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 export interface ScheduleSyncPreviewEntry {
@@ -36,6 +38,8 @@ export interface ScheduleSyncPreviewEntry {
   field_diffs: SyncFieldDiff[]
   added_goal_links: string[]
   removed_goal_links: string[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 export type GoalSyncPreview = Record<string, GoalSyncPreviewEntry>

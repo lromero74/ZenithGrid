@@ -55,6 +55,11 @@ async def ensure_live_ack_for_account_ids(
     await ensure_live_ack_for_accounts(list(res.scalars().all()), acknowledge_live_risk)
 
 
+def account_display_name(account_id: Optional[int], names_by_id: Dict[int, str]) -> str:
+    """Stored account name, or ``Account <id>`` (mirrors the badge tooltip fallback)."""
+    return names_by_id.get(account_id, f"Account {account_id}")
+
+
 def unique_copied_name(base_name: str, existing_names: Set[str], max_len: int = 200) -> str:
     """Keep base_name when unused on target account; else append ' (Copy)' / ' (Copy N)'."""
     if base_name not in existing_names:
@@ -1003,6 +1008,7 @@ def goal_sync_diff(
     sibling_goal: ReportGoal,
     sibling_items: Sequence[ExpenseItem],
     scope: str = "all",
+    sibling_account_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Pure preview of what ``sync_linked_goal_update(source -> sibling)`` would change.
 
@@ -1014,7 +1020,8 @@ def goal_sync_diff(
     preview the same way it narrows sync: "definition" reports field diffs
     only, "items" item diffs only. Performs no I/O and never assigns
     link_group_ids. ``in_sync`` is scope-aware: True when the scoped sync
-    would change nothing.
+    would change nothing. Each entry also carries the sibling's identity;
+    the endpoint passes the resolved name, else ``Account <id>``.
     """
     validate_sync_scope(scope)
     field_diffs: List[Dict[str, Any]] = []
@@ -1046,12 +1053,16 @@ def goal_sync_diff(
                 if changed:
                     changed_items.append({"name": src_item.name, "changed_fields": changed})
     in_sync = not (field_diffs or added_items or removed_items or changed_items)
+    if sibling_account_name is None:
+        sibling_account_name = f"Account {sibling_goal.account_id}"
     return {
         "in_sync": in_sync,
         "field_diffs": field_diffs,
         "added_items": added_items,
         "removed_items": removed_items,
         "changed_items": changed_items,
+        "sibling_account_id": sibling_goal.account_id,
+        "sibling_account_name": sibling_account_name,
     }
 
 
@@ -1061,6 +1072,7 @@ def schedule_sync_diff(
     source_goal_keys: Sequence[Tuple[str, str]] = (),
     sibling_goal_keys: Sequence[Tuple[str, str]] = (),
     scope: str = "all",
+    sibling_account_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Pure preview of what ``sync_linked_schedule_update(source -> sibling)`` would change.
 
@@ -1072,7 +1084,8 @@ def schedule_sync_diff(
     though the drift badge counts them. Added/removed links are reported BY
     NAME for hover text. Scope narrows the preview the same way it narrows
     sync. Performs no I/O. ``in_sync`` is scope-aware: True when the scoped
-    sync would change nothing.
+    sync would change nothing. Each entry also carries the sibling's
+    identity; the endpoint passes the resolved name, else ``Account <id>``.
     """
     from collections import Counter
 
@@ -1102,9 +1115,13 @@ def schedule_sync_diff(
     else:
         links_match = True
     in_sync = links_match and not (field_diffs or added_goal_links or removed_goal_links)
+    if sibling_account_name is None:
+        sibling_account_name = f"Account {sibling.account_id}"
     return {
         "in_sync": in_sync,
         "field_diffs": field_diffs,
         "added_goal_links": added_goal_links,
         "removed_goal_links": removed_goal_links,
+        "sibling_account_id": sibling.account_id,
+        "sibling_account_name": sibling_account_name,
     }

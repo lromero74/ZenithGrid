@@ -29,6 +29,7 @@ from app.services.bots.bot_link_service import (
     unlink_bot as unlink_bot_service,
 )
 from app.services.reports.report_link_service import (
+    account_display_name,
     ensure_live_ack_for_accounts,
     get_linked_accounts_map,
 )
@@ -212,9 +213,17 @@ async def bot_sync_preview(
     for row_bot_id, product_id in prod_res.fetchall():
         products_by_bot.setdefault(row_bot_id, []).append(product_id)
     source_products = products_by_bot.get(source_bot.id, [])
+    acct_ids = {s.account_id for s in siblings if s.account_id is not None}
+    names: Dict[int, str] = {}
+    if acct_ids:
+        acc_res = await db.execute(
+            select(Account.id, Account.name).where(Account.id.in_(acct_ids))
+        )
+        names = {row[0]: row[1] for row in acc_res.fetchall()}
     return {
         s.id: bot_sync_diff(
             source_bot, s, source_products, products_by_bot.get(s.id, []), scope=scope,
+            sibling_account_name=account_display_name(s.account_id, names),
         )
         for s in siblings
     }
