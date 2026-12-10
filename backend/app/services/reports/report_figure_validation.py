@@ -297,6 +297,210 @@ def _goal_percentages(data: Dict[str, Any], *keys: str) -> List[float]:
     return out
 
 
+# ---------------------------------------------------------------------------
+# Token-substituted figures (copy-safe placeholders)
+# ---------------------------------------------------------------------------
+# Production evidence: gpt-oss-120b failed numeric validation 9/9 rolls,
+# each time citing a figure lifted from an unrelated prompt section as the
+# metric (period-change as total, price_deviation 1.62 as win rate,
+# goal-trend 0.19 as win rate 0.2%). Retries, verbatim blocks, and FACTS
+# sentences do not fix systematic misattribution -- the model must be
+# structurally prevented from emitting raw numbers. So the prompt hands the
+# model «TOKEN» placeholders for every covered fact; the server substitutes
+# the exact formatted value BEFORE validation, and any raw $/% figure that
+# is not a substituted token value fails as an unknown figure.
+_TOKEN_RE = re.compile(r"«([A-Z][A-Z0-9_]+)»")
+
+# Canonical token order for the prompt block (fixed vocabulary).
+_TOKEN_ORDER = (
+    "ACCT_START",
+    "ACCT_END",
+    "ACCT_CHANGE",
+    "PERIOD_PROFIT",
+    "PRIOR_PROFIT",
+    "WIN_RATE",
+    "WINS",
+    "LOSSES",
+    "TOTAL_TRADES",
+    "UPNL_ABS",
+    "UPNL_CHG",
+    "MKT_EFFECT",
+    "NET_DEPOSITS",
+    "RESIDUAL",
+    "GOAL_COV_PCT",
+    "GOAL_PROJ_PCT",
+    "GOAL_PROG_PCT",
+    "ELAPSED_PCT",
+)
+
+_TOKEN_DESCRIPTIONS = {
+    "ACCT_START": "account value at period start",
+    "ACCT_END": "account value at period end",
+    "ACCT_CHANGE": "account value change over the period",
+    "PERIOD_PROFIT": "realized trading profit for the period",
+    "PRIOR_PROFIT": "realized trading profit for the prior period",
+    "WIN_RATE": "win rate",
+    "WINS": "winning trade count",
+    "LOSSES": "losing trade count",
+    "TOTAL_TRADES": "total closed trade count",
+    "UPNL_ABS": "total unrealized P&L on open positions right now",
+    "UPNL_CHG": "open-position value change this period",
+    "MKT_EFFECT": "market value effect (BTC price movement)",
+    "NET_DEPOSITS": "net deposits (unexplained residual when no records)",
+    "RESIDUAL": "unreconciled accounting residual",
+    "GOAL_COV_PCT": "goal expense coverage",
+    "GOAL_PROJ_PCT": "goal projected coverage at the target date",
+    "GOAL_PROG_PCT": "goal progress",
+    "ELAPSED_PCT": "goal timeline elapsed",
+}
+
+
+def _goal_token_source(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Goals usable for token mapping (dicts with a name)."""
+    return [
+        goal for goal in data.get("goals") or []
+        if isinstance(goal, dict) and goal.get("name")
+    ]
+
+
+def _goal_pct_value(goal: Dict[str, Any], *keys: str) -> Optional[float]:
+    """First numeric goal percentage under any of ``keys`` (goal or coverage dict)."""
+    for key in keys:
+        value = goal.get(key)
+        if _is_num(value):
+            return float(value)
+    coverage = goal.get("expense_coverage")
+    if isinstance(coverage, dict):
+        for key in keys:
+            value = coverage.get(key)
+            if _is_num(value):
+                return float(value)
+    return None
+
+
+def build_token_values(data: Dict[str, Any]) -> Dict[str, Tuple[str, float, str]]:
+    """Copy-safe token vocabulary for this report: token -> (text, number, kind).
+
+    Kind is "money" (cent tolerance), "pct" (point tolerance) or "int"
+    (exact). Only metrics whose inputs are present get a token; the prompt
+    block and the substitution both derive from this single mapping so they
+    cannot drift apart.
+    """
+    values: Dict[str, Tuple[str, float, str]] = {}
+
+    def money(token: str, value: Any, signed: bool = False) -> None:
+        if _is_num(value):
+            amount = round(float(value), 2)
+            text = _fmt_signed_money(amount) if signed else _fmt_money(amount)
+            values[token] = (text, amount, "money")
+
+    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
+    money("ACCT_START", start)
+    money("ACCT_END", end)
+    if _is_num(start) and _is_num(end):
+        money("ACCT_CHANGE", round(float(end) - float(start), 2))
+    money("PERIOD_PROFIT", data.get("period_profit_usd"), signed=True)
+    prior = data.get("prior_period")
+    if isinstance(prior, dict):
+        money("PRIOR_PROFIT", prior.get("period_profit_usd"))
+    total = data.get("total_trades")
+    wins, losses = data.get("winning_trades"), data.get("losing_trades")
+    if _is_num(total) and int(total) > 0 and _is_num(wins) and _is_num(losses):
+        values["WINS"] = (str(int(wins)), float(int(wins)), "int")
+        values["LOSSES"] = (str(int(losses)), float(int(losses)), "int")
+        values["TOTAL_TRADES"] = (str(int(total)), float(int(total)), "int")
+        win_rate = data.get("win_rate")
+        if _is_num(win_rate):
+            wr = round(float(win_rate), 1)
+            values["WIN_RATE"] = (f"{wr:.1f}%", wr, "pct")
+    money("UPNL_ABS", data.get("unrealized_pnl_usd"))
+    money("UPNL_CHG", data.get("unrealized_pnl_change_usd"))
+    money("MKT_EFFECT", data.get("market_value_effect_usd"))
+    money("NET_DEPOSITS", data.get("net_deposits_usd"))
+    change = (
+        round(float(end) - float(start), 2)
+        if _is_num(start) and _is_num(end) else None
+    )
+    residual = _compute_reconciliation_residual(data, change)
+    if residual is not None and abs(residual) >= 0.005:
+        money("RESIDUAL", round(residual, 2))
+
+    goals = _goal_token_source(data)
+
+    def pct(token: str, value: Optional[float]) -> None:
+        if value is not None:
+            values[token] = (f"{value:g}%", float(value), "pct")
+
+    if len(goals) == 1:
+        goal = goals[0]
+        pct("GOAL_COV_PCT", _goal_pct_value(goal, "coverage_pct"))
+        pct("GOAL_PROJ_PCT", _goal_pct_value(goal, "projected_coverage_pct"))
+        pct("GOAL_PROG_PCT", _goal_pct_value(goal, "progress_pct"))
+        pct("ELAPSED_PCT", _goal_pct_value(goal, "time_elapsed_pct"))
+    else:
+        for idx, goal in enumerate(goals, start=1):
+            cov = _goal_pct_value(goal, "coverage_pct")
+            if cov is not None:
+                values[f"GOAL{idx}_COV_PCT"] = (f"{cov:g}%", cov, "pct")
+            proj = _goal_pct_value(goal, "projected_coverage_pct")
+            if proj is not None:
+                values[f"GOAL{idx}_PROJ_PCT"] = (f"{proj:g}%", proj, "pct")
+            prog = _goal_pct_value(goal, "progress_pct")
+            if prog is not None:
+                values[f"GOAL{idx}_PROG_PCT"] = (f"{prog:g}%", prog, "pct")
+            elapsed = _goal_pct_value(goal, "time_elapsed_pct")
+            if elapsed is not None:
+                values[f"GOAL{idx}_ELAPSED_PCT"] = (f"{elapsed:g}%", elapsed, "pct")
+    return values
+
+
+def build_token_figures_block(data: Dict[str, Any]) -> str:
+    """Copy-safe TOKEN FIGURES block for the AI summary prompt.
+
+    Lists each available «TOKEN» with what it means (never the raw number --
+    the server fills the exact figure in). The model must emit ONLY the
+    token for a covered fact and never write its own $ or % figure for one.
+    Skips metrics whose inputs are missing.
+    """
+    values = build_token_values(data)
+    lines = [
+        "TOKEN FIGURES — copy-safe placeholders. When stating one of these facts, "
+        "emit ONLY the token (e.g. «WIN_RATE»); never write your own $ or % figure "
+        "for a covered fact. The server replaces each token with the exact figure "
+        "before checking, so a token can never be mistyped or misattributed. "
+        "Any $ or % figure you write yourself must exactly equal one of these "
+        "values or the summary is rejected.",
+    ]
+    for token in _TOKEN_ORDER:
+        if token in values:
+            lines.append(f"«{token}» = {_TOKEN_DESCRIPTIONS[token]}")
+    goals = _goal_token_source(data)
+    if len(goals) > 1:
+        for idx, goal in enumerate(goals, start=1):
+            for suffix, desc in (
+                ("COV_PCT", "expense coverage"),
+                ("PROJ_PCT", "projected coverage at the target date"),
+                ("PROG_PCT", "progress"),
+                ("ELAPSED_PCT", "timeline elapsed"),
+            ):
+                token = f"GOAL{idx}_{suffix}"
+                if token in values:
+                    lines.append(f"«{token}» = {desc} for goal '{goal['name']}'")
+    return "\n".join(lines)
+
+
+def substitute_token_figures(text: str, report_data: Dict[str, Any]) -> str:
+    """Replace every known «TOKEN» with its exact formatted value.
+
+    Unknown tokens are left intact so the validator can reject them by name.
+    Idempotent: substituted text contains no known tokens.
+    """
+    values = build_token_values(report_data)
+    for token, (formatted, _number, _kind) in values.items():
+        text = text.replace(f"«{token}»", formatted)
+    return text
+
+
 # Markers bounding the model's verbatim ECHO reproduction in its response.
 _ECHO_BEGIN = "ECHO-BEGIN"
 _ECHO_END = "ECHO-END"
@@ -423,6 +627,35 @@ def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[st
     return None
 
 
+def _substituted_tiered_text(
+    tiered: dict, report_data: Dict[str, Any],
+) -> Tuple[str, Dict[str, Tuple[str, float, str]], Optional[str]]:
+    """Join tiers and substitute «TOKEN» placeholders.
+
+    Returns (text, token_values, failure): failure names a leftover token
+    the report has no value for; empty text yields ("", {}, None) and the
+    caller keeps the legacy empty-means-valid early return.
+    """
+    text = "\n".join(
+        t for t in (tiered.get("simple"), tiered.get("detailed"))
+        if isinstance(t, str) and t
+    )
+    if not text.strip():
+        return "", {}, None
+    # Every known «TOKEN» becomes the exact formatted value BEFORE any
+    # check, so the cue-based checks see the figures the reader will see.
+    # A leftover token names a placeholder the report has no value for --
+    # the model must not invent figures via tokens.
+    text = substitute_token_figures(text, report_data)
+    leftover = _TOKEN_RE.search(text)
+    if leftover is not None:
+        return "", {}, (
+            f"unknown token: cited «{leftover.group(1)}» matches no defined "
+            f"figure token for this report"
+        )
+    return text, build_token_values(report_data), None
+
+
 def validate_summary_figures(
     tiered: Optional[dict], report_data: Dict[str, Any],
 ) -> Optional[str]:
@@ -435,12 +668,13 @@ def validate_summary_figures(
     """
     if not isinstance(tiered, dict):
         return None
-    text = "\n".join(
-        t for t in (tiered.get("simple"), tiered.get("detailed"))
-        if isinstance(t, str) and t
-    )
+    text, token_values, failure = _substituted_tiered_text(tiered, report_data)
+    if failure is not None:
+        return failure
     if not text.strip():
         return None
+    token_money = [number for (_text, number, kind) in token_values.values() if kind == "money"]
+    token_pcts = [number for (_text, number, kind) in token_values.values() if kind == "pct"]
 
     # 0. ECHO block: the verbatim reproduction has an unambiguous target, so
     # it is checked before the cue-based prose checks below.
@@ -568,6 +802,17 @@ def validate_summary_figures(
                 f"but the report has {', '.join(f'{c:g}%' for c in elapseds)} elapsed",
             ))
         if not cued:
+            # No metric cue nearby: the figure must still be a real report
+            # percentage (a substituted token value). A bare derived figure
+            # with no cue is exactly how goal-trend 0.19 slipped through as
+            # an unattributed number -- fail closed instead of waving it by.
+            if not any(
+                abs(cited_pct - value) <= _PCT_TOLERANCE for value in token_pcts
+            ):
+                return (
+                    f"unknown figure: cited {m.group('num')}% matches no "
+                    f"report metric"
+                )
             continue
         if any(
             abs(cited_pct - value) <= tol
@@ -601,19 +846,23 @@ def validate_summary_figures(
                 f"but the report has it on track"
             )
 
-    # 6. Backstop: every other cited money figure must match at least one
-    # known metric to the cent (absolute and change values are distinct
-    # entries, so sign and conflation errors without cue words fail here).
-    figs = _expected_money_figures(report_data)
-    known = [value for _, value in figs]
+    # 6. Backstop: every cited money figure must be one of the substituted
+    # token values to the cent (absolute and change values are distinct
+    # tokens, so sign and conflation errors without cue words fail here).
+    # The model must emit «TOKEN» placeholders for covered facts instead of
+    # its own $ figures; anything else is an unknown figure.
     for m in _MONEY_RE.finditer(text):
         cited, raw = _parse_money_match(m)
         if cited is None:
             continue
-        if not any(abs(cited - value) <= _MONEY_TOLERANCE for value in known):
-            closest = min(figs, key=lambda lv: abs(lv[1] - cited), default=None)
+        if not any(abs(cited - value) <= _MONEY_TOLERANCE for value in token_money):
+            closest = min(
+                token_values.values(),
+                key=lambda tv: abs(tv[1] - cited),
+                default=None,
+            )
             hint = (
-                f" (closest known figure: {closest[0]} {_fmt_money(closest[1])})"
+                f" (closest token value: {closest[0]})"
                 if closest is not None else ""
             )
             return f"unknown figure: cited {raw} matches no report metric{hint}"
