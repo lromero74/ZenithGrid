@@ -1,12 +1,12 @@
 {
  "summary": {
-  "routes": 412,
-  "rust": 313,
-  "verified": 313,
-  "api_routes": 411,
+  "routes": 415,
+  "rust": 312,
+  "verified": 312,
+  "api_routes": 414,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 89
+  "portable_remaining": 93
  },
  "routes": [
   {
@@ -1556,6 +1556,16 @@
    "pinned": true
   },
   {
+   "method": "GET",
+   "path": "/api/bots/{bot_id}/sync-preview",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "POST",
    "path": "/api/bots/{bot_id}/sync-to-linked",
    "auth": [
@@ -3018,9 +3028,9 @@
    "auth": [
     "get_current_user"
    ],
-   "rust": true,
+   "rust": false,
    "covered": true,
-   "pinned": false
+   "pinned": true
   },
   {
    "method": "GET",
@@ -3279,6 +3289,16 @@
    "pinned": false
   },
   {
+   "method": "GET",
+   "path": "/api/reports/goals/{goal_id}/sync-preview",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
    "method": "POST",
    "path": "/api/reports/goals/{goal_id}/sync-to-linked",
    "auth": [
@@ -3371,6 +3391,16 @@
   {
    "method": "POST",
    "path": "/api/reports/schedules/{schedule_id}/copy-to-account",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
+  },
+  {
+   "method": "GET",
+   "path": "/api/reports/schedules/{schedule_id}/sync-preview",
    "auth": [
     "get_current_user"
    ],

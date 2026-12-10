@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.2] - 2026-12-09
+
+### Fixed
+- The new absolute grace control actually works in production now: `PATCH /api/positions/{id}/settings` was being served by Rust, whose handler predates the feature and silently drops the new field — every trim attempt 400d with "No settings provided". The route is pinned to Python until the Rust port catches up (same mechanism as the v3.67.1/v3.67.2 link-field pins).
+
 ## [v3.69.1] - 2026-12-09
 
 ### Fixed
