@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.1] - 2026-12-09
+
+### Fixed
+- Clearing the grace-orders field and hitting Save no longer fails with "No settings provided to update". The Save-gating and the submit used different values around the input's blur-reset; both now read one normalized value, and clearing the field consistently means "set to 0".
+
 ## [v3.69.0] - 2026-12-09
 
 ### Added

@@ -116,6 +116,55 @@ describe('EditPositionSettingsModal: grace total control', () => {
   })
 })
 
+describe('EditPositionSettingsModal: grace clear-to-zero blur race', () => {
+  beforeEach(() => {
+    updateSettings.mockReset()
+    updateSettings.mockResolvedValue({ message: 'ok' })
+  })
+  afterEach(() => cleanup())
+
+  test('clearing grace then saving without blur sends an explicit zero', async () => {
+    render(
+      <EditPositionSettingsModal
+        position={makePosition(4, 4, 8)}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    expect(grace.value).toBe('8')
+    fireEvent.change(grace, { target: { value: '' } })
+    // No blur before the click: the cleared value must count as a change.
+    expect((screen.getByText('Save Changes') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
+    const [, body] = updateSettings.mock.calls[0]
+    expect(body).toEqual({ grace_safety_orders: 0 })
+  })
+
+  test('blurring a cleared grace field does not resurrect the old value', async () => {
+    render(
+      <EditPositionSettingsModal
+        position={makePosition(4, 4, 8)}
+        onClose={() => {}}
+        onSuccess={() => {}}
+      />
+    )
+    const grace = screen.getByTestId('grace-section').querySelector('input') as HTMLInputElement
+    fireEvent.change(grace, { target: { value: '' } })
+    // Real browsers blur (mousedown) before the Save click handler runs: the
+    // cleared value must survive the blur instead of resetting to 8, or the
+    // submit sends an empty request (backend 400 "No settings provided").
+    fireEvent.blur(grace)
+    expect(grace.value).toBe('')
+    expect((screen.getByText('Save Changes') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByText('Save Changes'))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1))
+    const [, body] = updateSettings.mock.calls[0]
+    expect(body).toEqual({ grace_safety_orders: 0 })
+  })
+})
+
 describe('EditPositionSettingsModal: grace default is unchanged', () => {
   beforeEach(() => {
     updateSettings.mockReset()
